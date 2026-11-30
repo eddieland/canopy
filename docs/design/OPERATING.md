@@ -102,8 +102,8 @@ or not, and, when any is, whether `srt` is the pinned one and the templates load
 the sandbox is opt-in.
 
 Two more read-only commands serve those chores. `canopy config show` lists each number, switch, and choice in the
-merged config with its default, bounds, and the file that set it, and `trust.trusted_reviewers`; other text, commands,
-and paths are left out, since they may carry a host or a token and an agent reports what it reads.
+merged config with its default, bounds, and the file that set it, and the list of trusted reviewers; other text,
+commands, and paths are left out, since they may carry a host or a token and an agent reports what it reads.
 `canopy config commands` shows those commands, rendered as a run would start them, to the operator alone: it is
 refused inside a tick or a run. `canopy agents` asks the runtime what each of canopy's agents is offered, MCP servers,
 skills, and its own tools, once it has merged the operator's own runtime config into canopy's definitions, so a
