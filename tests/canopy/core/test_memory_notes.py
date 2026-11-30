@@ -40,6 +40,8 @@ if TYPE_CHECKING:
 WORK: Final = dispatches(slug="work")
 #: The overseer dispatches a resume of KEY to fix CI.
 FIX_CI: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CI])
+#: A resume for review, which no cooldown holds back, so one may follow another.
+FOR_REVIEW: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.REVIEW])
 #: Ticket notes at `record`, in the workspace's private file.
 RECORDING: Final = {"ticket_notes": "record"}
 NOTE: Final = "The lint job fails on a cold cache: run `make lint` twice before trusting it."
@@ -97,6 +99,8 @@ def test_at_record_a_run_is_journaled_with_its_modes_and_no_ids(scenario: Scenar
     rendered = present(memory.run_memory(scenario.conn, second.id))
     assert (rendered.ticket_notes, rendered.proposals) == (MemoryMode.RECORD, MemoryMode.OFF)
     assert memory.read_by(scenario.conn, second.id) == []
+    # Served no digest, it was left nothing out of one.
+    assert (rendered.notes_left_out, rendered.lessons_left_out) == (None, None)
 
 
 @pytest.mark.parametrize("field", ["memory_used", "memory_wrong", "drop_notes"])
@@ -449,6 +453,33 @@ def test_the_digest_keeps_the_most_recently_used_within_its_cap(conn: sqlite3.Co
     keys = [line.split("`")[1] for line in digest.text.splitlines() if line.startswith("Note ")]
     assert keys == sorted(keys)
     assert len(digest.text.encode()) < memory.MAX_TICKET_DIGEST + 1024
+
+
+def test_a_run_journals_how_many_notes_the_digests_cap_left_out_of_its_prompt(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`run_memory.notes_left_out` is the digest's count as the run's prompt was rendered (#2227)."""
+    scenario.configures("private", memory={"ticket_notes": "use"})
+    scenario.run(WORK, worker=pushes(notes=long_notes("a")))
+    fits = scenario.run(FIX_CI, worker=pushes(notes=long_notes("b")))
+    capped = scenario.run(FOR_REVIEW, worker=pushes())
+    served = [len(memory.read_by(scenario.conn, run.id)) for run in (fits, capped)]
+    assert served[0] == memory.MAX_NOTES_PER_RUN
+    assert 0 < served[1] < 2 * memory.MAX_NOTES_PER_RUN
+    left_out = [present(memory.run_memory(scenario.conn, run.id)) for run in (fits, capped)]
+    assert [(r.notes_left_out, r.lessons_left_out) for r in left_out] == [
+        (0, None),
+        (2 * memory.MAX_NOTES_PER_RUN - served[1], None),
+    ]
+
+
+def long_notes(prefix: str) -> list[dict[str, str]]:
+    """As many notes as a run may write, each near the longest a note may be, under keys starting `prefix`."""
+    return [
+        {"key": f"{prefix}{i}", "text": f"{prefix}{i} " + "y" * (memory.MAX_NOTE_CHARS - 10)}
+        for i in range(memory.MAX_NOTES_PER_RUN)
+    ]
 
 
 def test_ticket_notes_counts_each_tickets_notes_in_force_the_newest_first(conn: sqlite3.Connection) -> None:
