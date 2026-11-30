@@ -33,7 +33,7 @@ import { SearchField } from '@/components/input'
 import { JsonTokens } from '@/components/json-text'
 import { LetteredOption } from '@/components/lettered-option'
 import { LinkedText } from '@/components/linked-text'
-import { MarkedText } from '@/components/marked-text'
+import { Mark, MarkedText } from '@/components/marked-text'
 import { MoreLines } from '@/components/more-lines'
 import { OrderToggle } from '@/components/order-toggle'
 import { Empty, Panel, PanelHeader, PanelScroll, PanelSkeleton } from '@/components/panel'
@@ -54,8 +54,8 @@ import { tokenize } from '@/lib/json-lines'
 import { LETTERS } from '@/lib/lettered-options'
 import { ordered, useListOrder } from '@/lib/list-order'
 import { removedAfter } from '@/lib/retention'
-import { inline } from '@/lib/rich-text'
-import type { Inline } from '@/lib/rich-text'
+import { textOf } from '@/lib/rich-text'
+import type { Inline, Line } from '@/lib/rich-text'
 import { rowLineFrom } from '@/lib/rows'
 import { marked, markedTokens } from '@/lib/search'
 import { localTime } from '@/lib/time'
@@ -69,7 +69,7 @@ import {
     duration,
     elapsed,
     findQueryOf,
-    foldText,
+    foldThought,
     heardOf,
     hitsIn,
     moreLabel,
@@ -590,45 +590,43 @@ function Said({ text, words }: { text: string; words: readonly string[] }) {
 
 /**
  * The agent's reasoning, muted and italic under its `thinking` label, its inline Markdown set as rich text sets it
- * (`ThoughtText`). Past `THINKING_LINES` it shows its first lines and a toggle for the rest (`foldText`), whole from
+ * (`ThoughtText`). Past `THINKING_LINES` it shows its first lines and a toggle for the rest (`foldThought`), whole from
  * the start when the row is opened (All open, or shown from the chart) or the search holds a line the fold would hide.
  * The toggle, once clicked, wins over both.
  */
 function Thinking({ text, open, words }: { text: string; open: boolean; words: readonly string[] }) {
     const [toggled, setToggled] = useState<boolean | null>(null)
-    // A model's thinking often ends on a blank line, and a fold can too; pre-wrap would show it as an empty line.
-    const said = text.trimEnd()
-    const fold = foldText(said, THINKING_LINES)
-    const shown = fold.shown.trimEnd()
-    const whole = toggled ?? (open || matches(said, words) > matches(shown, words))
+    const fold = foldThought(text, THINKING_LINES)
+    const whole = toggled ?? (open || matches(fold.lines, words) > matches(fold.shown, words))
     return (
         <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-muted-foreground italic">
             <p className="max-w-[96ch] text-sm wrap-break-word whitespace-pre-wrap">
                 <span className="mr-2 panel-label not-italic">thinking</span>
-                <ThoughtText text={whole ? said : shown} words={words} />
+                <ThoughtText lines={whole ? fold.lines : fold.shown} words={words} />
             </p>
             {fold.hidden > 0 && <MoreLines hidden={fold.hidden} open={whole} onToggle={() => setToggled(!whole)} />}
         </div>
     )
 }
 
-// Thinking's text, its line breaks kept and each line's `code`, **strong**, *emphasis*, and ~~struck~~ runs set as rich
-// text sets them (`inline`), emphasis upright in the italic. The rest of Markdown stays as written, as a thought is
-// rarely a document. A search marks its matches inside each piece.
-function ThoughtText({ text, words }: { text: string; words: readonly string[] }) {
+// Thinking's lines, their breaks kept and each line's `code`, **strong**, *emphasis*, and ~~struck~~ runs set as rich
+// text sets them, emphasis upright in the italic. The rest of Markdown stays as written, as a thought is rarely a
+// document. A search is marked in each line as it reads (`markedTokens`), so a match across a marker is marked on
+// both sides of it.
+function ThoughtText({ lines, words }: { lines: readonly Line[]; words: readonly string[] }) {
     // A text's lines and a line's pieces never reorder, so their index is their key.
-    return text.split('\n').map((line, i) => (
+    return lines.map((line, i) => (
         <Fragment key={i}>
             {i > 0 && '\n'}
-            {inline(line).map((piece, j) => (
-                <ThoughtPiece key={j} piece={piece} words={words} />
+            {markedTokens(line, words).map((piece, j) => (
+                <ThoughtPiece key={j} piece={piece} />
             ))}
         </Fragment>
     ))
 }
 
-function ThoughtPiece({ piece, words }: { piece: Inline; words: readonly string[] }) {
-    const said = <MarkedText text={piece.text} words={words} />
+function ThoughtPiece({ piece }: { piece: Inline & { mark: boolean } }) {
+    const said = piece.mark ? <Mark>{piece.text}</Mark> : piece.text
     switch (piece.kind) {
         case 'text': {
             return said
@@ -648,9 +646,9 @@ function ThoughtPiece({ piece, words }: { piece: Inline; words: readonly string[
     }
 }
 
-// How many matches of `words` `text` holds.
-function matches(text: string, words: readonly string[]): number {
-    return marked(text, words).filter((piece) => piece.mark).length
+// How many matches of `words` thinking's `lines` hold, each line searched as it reads.
+function matches(lines: readonly Line[], words: readonly string[]): number {
+    return lines.reduce((sum, line) => sum + marked(textOf(line), words).filter((piece) => piece.mark).length, 0)
 }
 
 /**

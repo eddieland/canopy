@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { RunWorktree, TranscriptEntry, TranscriptStep, TranscriptTool } from '@/api/types'
+import { textOf } from '@/lib/rich-text'
+import type { Line } from '@/lib/rich-text'
 
 import {
     cardOf,
@@ -15,7 +17,7 @@ import {
     elapsed,
     endedOn,
     findQueryOf,
-    foldText,
+    foldThought,
     hitsIn,
     moreLabel,
     namedModels,
@@ -545,6 +547,12 @@ describe('hitsIn', () => {
         expect(hitsIn(said, 'box.\nthe')).toEqual({ row: 0, body: 0 })
     })
 
+    it('reads thinking as it reads, its markers gone, and what an agent said as written', () => {
+        expect(hitsIn(text('**fix** the `box` now', null, true), 'fix the box')).toEqual({ row: 1, body: 0 })
+        expect(hitsIn(text('**fix** the box', null, true), '**fix')).toEqual({ row: 0, body: 0 })
+        expect(hitsIn(text('**fix** the box', null), '**fix')).toEqual({ row: 1, body: 0 })
+    })
+
     it("reads a tool call's row as shown, and its input and output as it opens to them", () => {
         const call = shell('gh pr view 88', '{"number": 88,\n"title": "Debounce search"}')
         // The row's command, and the output's pretty lines.
@@ -569,27 +577,29 @@ describe('hitsIn', () => {
     })
 })
 
-describe('foldText', () => {
-    it('shows text up to one line over its lines whole', () => {
-        expect(foldText('a\nb\nc\nd\ne', 4)).toEqual({ shown: 'a\nb\nc\nd\ne', hidden: 0 })
-        expect(foldText('one line', 4)).toEqual({ shown: 'one line', hidden: 0 })
+describe('foldThought', () => {
+    it('shows text up to one line over its lines whole, without the blank lines it ends on', () => {
+        expect(readsAs(foldThought('a\nb\nc\nd\ne', 4).shown)).toBe('a\nb\nc\nd\ne')
+        const line = [{ kind: 'text', text: 'one line' }]
+        expect(foldThought('one line\n\n', 4)).toEqual({ lines: [line], shown: [line], hidden: 0 })
     })
 
-    it('keeps the first lines of longer text, and counts the rest', () => {
-        expect(foldText('a\nb\nc\nd\ne\nf', 4)).toEqual({ shown: 'a\nb\nc\nd', hidden: 2 })
+    it('keeps the first lines of longer text, and counts the rest, without a blank line it ends the fold on', () => {
+        expect(foldThought('a\nb\nc\nd\ne\nf', 4).hidden).toBe(2)
+        expect(readsAs(foldThought('a\nb\nc\n\ne\nf', 4).shown)).toBe('a\nb\nc')
     })
 
     it('counts a long line as the lines it wraps to, and cuts it where a word ends', () => {
-        const long = 'word '.repeat(200).trim()
-        const { shown, hidden } = foldText(long, 4)
+        const { shown, hidden } = foldThought('word '.repeat(200).trim(), 4)
         expect(hidden).toBe(6)
-        expect(shown.endsWith('word…')).toBe(true)
-        expect(shown.length).toBeLessThanOrEqual(400)
+        expect(readsAs(shown).endsWith('word…')).toBe(true)
+        expect(readsAs(shown).length).toBeLessThanOrEqual(400)
     })
 
-    it('cuts one long word mid-word, past an indent, rather than to the ellipsis alone', () => {
-        const { shown } = foldText(`    ${'x'.repeat(600)}`, 4)
-        expect(shown).toBe(`    ${'x'.repeat(395)}…`)
+    it('reads a line before it cuts it, so a run cut short keeps its setting and shows no marker', () => {
+        const { shown } = foldThought(`**${'bold '.repeat(100).trim()}**`, 2)
+        expect(shown[0]?.[0]?.kind).toBe('strong')
+        expect(readsAs(shown)).not.toContain('*')
     })
 })
 
@@ -599,6 +609,9 @@ describe('shownOutput', () => {
         expect(shownOutput(tool('completed'))).toBe('no output')
     })
 })
+
+// What thinking's folded lines read as, a cut line's ellipsis among it.
+const readsAs = (lines: readonly Line[]) => lines.map((line) => textOf(line)).join('\n')
 
 const text = (value: string, call: number | null, reasoning = false): TranscriptEntry => ({
     kind: 'text',
