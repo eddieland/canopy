@@ -830,6 +830,69 @@ def test_a_slow_check_beside_one_pending_or_failed_raises_nothing(
     assert attention.CHECK_STUCK not in {reason for _, reason in scenario.attention()}
 
 
+def test_a_required_check_that_never_reports_holds_the_pr_and_names_the_key_to_fix(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """A CI check the map requires, its name mistyped or its workflow gone, never lets the PR pass its checks."""
+    scenario.configures("workspace", repos={"repo": {"checks": {"ci/main": {"required": True}}}})
+    queued_on_a_pr(scenario, github_state)
+    # Only the build reported: the PR does not pass its checks, so no one is asked to review it.
+    assert scenario.attention() == []
+    scenario.time_passes(minutes=61)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario) == (
+        f"`ci/main` has not reported on {PR} at abc1234, over 60 minutes after its other checks finished, and "
+        '`[repos.repo.checks]` requires it, holding it at ci_running; if `"ci/main"` is not the check\'s name there, '
+        "or it no longer runs, correct it or drop its `required`"
+    )
+    # Once it reports and passes, the PR waits on its reviewer.
+    github_checks(github_state, {"name": "ci/main", "status": "completed", "conclusion": "success", "run_id": 12})
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "needs_reviewer")]
+
+
+def test_required_checks_that_never_report_are_named_together(scenario: Scenario, github_state: Path) -> None:
+    """Two required checks not reported are not two slow builds: one item names both, and each key to check."""
+    required = {"ci/main": {"required": True}, "ci/e2e": {"required": True}}
+    scenario.configures("workspace", repos={"repo": {"checks": required}})
+    queued_on_a_pr(scenario, github_state)
+    scenario.time_passes(minutes=61)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario) == (
+        f"`ci/e2e`, `ci/main` have not reported on {PR} at abc1234, over 60 minutes after its other checks finished, "
+        'and `[repos.repo.checks]` requires them, holding it at ci_running; where one of `"ci/e2e"`, `"ci/main"` '
+        "is not the check's name there, or it no longer runs, correct it or drop its `required`"
+    )
+    # One of them reporting, still running, leaves a build that may be slow: nothing is raised.
+    github_checks(github_state, {"name": "ci/main", "status": "in_progress", "run_id": 12})
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == []
+
+
+def test_a_required_check_beside_commit_statuses_alone_is_timed_from_their_runs(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """A commit status has no run id, so its ended run at the head times the wait, as a check run's would."""
+    scenario.configures("workspace", repos={"repo": {"checks": {"ci/main": {"required": True}}}})
+    scenario.operator("start", KEY)
+    db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=PR)
+    scenario.conn.commit()
+    status = {"name": "ci/legacy", "status": "completed", "conclusion": "success"}
+    github_state.write_text(json.dumps({"prs": {PR: {"checks": [status]}}}))
+    scenario.tick(*waits(KEY))
+    scenario.time_passes(minutes=59)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == []
+    scenario.time_passes(minutes=2)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario).startswith(f"`ci/main` has not reported on {PR} at abc1234, over 60 minutes after")
+
+
 @pytest.mark.parametrize("reason", sorted(harness_items.REASONS))
 def test_the_overseer_is_refused_an_item_the_harness_raises(
     canopy_env: CanopyEnv,
