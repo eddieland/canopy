@@ -6,8 +6,11 @@ named, beside what became of each: the operator's dismissal by reason, or else t
 `not_worth_it`, or `out_of_scope` one is a finding that held and was not acted on here, the last left for another PR. A
 dismissal from before canopy asked why counts as `unrecorded`. The operator's dismissal wins over a worker's answer,
 since it is the operator's word on the finding: a finding both dismissed and answered counts as dismissed alone. One
-neither dismissed nor answered counts in the total only. Apart from those, a finding the harness held as a rebuttal of a
-worker's decline counts as one, whether the operator has released it or not. Read from the journal only.
+neither dismissed nor answered counts as `neither`, so a large share there says the other rates rest on few findings.
+Apart from those, a finding the harness held as a rebuttal of a worker's decline counts as one, whether the operator has
+released it or not. The reviews counted may be those of the loop's own PRs alone, or of other people's alone: only a
+finding on the loop's own PR goes to a worker, and so can be `fixed`, and only there does `review.min_severity` hold
+one back. Read from the journal only.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal, assert_never
 
-from canopy.core import review_answers, review_runs, run_models
+from canopy.core import review_answers, review_drafts, review_runs, run_models
 from canopy.core import review_result as result
 from canopy.core.vocab import DismissalReason, FindingAnswer, HoldKind, ReviewRunStatus
 
@@ -26,6 +29,8 @@ if TYPE_CHECKING:
 
 #: What the findings are grouped by.
 type Dimension = Literal["severity", "persona", "model"]
+#: Whose PRs' reviews are counted: the loop's own, other people's, or both.
+type Whose = Literal["own", "others", "all"]
 
 #: Each dimension, in the order the tables print.
 DIMENSIONS: Final[tuple[Dimension, ...]] = ("severity", "persona", "model")
@@ -35,11 +40,15 @@ NO_PERSONA: Final = "(no persona)"
 NO_MODEL: Final = "(no model read)"
 #: What a dismissal from before canopy asked why is counted as.
 UNRECORDED: Final = "unrecorded"
+#: The column of the findings neither dismissed nor answered.
+NEITHER: Final = "neither"
 #: What the text's columns mean, after its first line's count of reviews.
 LEGEND: Final = (
     "A `wrong` dismissal is the reviewer's noise; `fixed` and `declined` are workers' answers to the findings not "
-    "dismissed, and a rebuttal answers a decline."
+    "dismissed, `neither` counts those neither dismissed nor answered, and a rebuttal answers a decline."
 )
+#: How the first line names the reviews counted, by whose PRs they are of.
+_OF: Final[Mapping[Whose, str]] = {"own": " of the loop's own PRs", "others": " of other people's PRs", "all": ""}
 
 
 @dataclass
@@ -55,6 +64,11 @@ class Tally:
     answered: Counter[str] = field(default_factory=Counter)
     #: The findings the harness held as a rebuttal of a worker's decline, released since or not.
     rebuttals: int = 0
+
+    @property
+    def neither(self) -> int:
+        """The group's findings neither dismissed nor answered."""
+        return self.findings - self.dismissed.total() - self.answered.total()
 
     def rate(self, outcome: DismissalReason | FindingAnswer) -> float:
         """Return the share of the group's findings dismissed for `outcome`, or answered so, from 0 to 1."""
@@ -73,6 +87,8 @@ class Noise:
     """The findings of the `done` reviews started since a time, in a tally per group of each dimension."""
 
     since: str
+    #: Whose PRs' reviews were counted.
+    whose: Whose
     reviews: int
     #: Each dimension's groups, the most findings first.
     groups: Mapping[Dimension, Sequence[Tally]]
@@ -81,11 +97,13 @@ class Noise:
         """Return the tallies as one JSON object, each rate the share of its group's findings.
 
         Returns:
-            `since`, `reviews`, and for each dimension a list of its groups' `key`, `findings`, `dismissed` by
-            reason, `answered` by answer, `rebuttals`, and `rates` by reason and answer.
+            `since`, `whose` PRs' reviews were counted (`own`, `others`, or `all`), `reviews`, and for each dimension
+            a list of its groups' `key`, `findings`, `dismissed` by reason, `answered` by answer, `neither`,
+            `rebuttals`, and `rates` by reason, by answer, and of `neither`.
         """
         return {
             "since": self.since,
+            "whose": self.whose,
             "reviews": self.reviews,
             **{
                 dimension: [
@@ -94,8 +112,12 @@ class Noise:
                         "findings": t.findings,
                         "dismissed": dict(t.dismissed),
                         "answered": dict(t.answered),
+                        NEITHER: t.neither,
                         "rebuttals": t.rebuttals,
-                        "rates": {str(o): round(t.rate(o), 4) for o in (*DismissalReason, *FindingAnswer)},
+                        "rates": {
+                            **{str(o): round(t.rate(o), 4) for o in (*DismissalReason, *FindingAnswer)},
+                            NEITHER: round(t.neither / t.findings, 4) if t.findings else 0.0,
+                        },
                     }
                     for t in tallies
                 ]
@@ -104,13 +126,23 @@ class Noise:
         }
 
 
-def tally(conn: sqlite3.Connection, since: str) -> Noise:
+def tally(conn: sqlite3.Connection, since: str, whose: Whose = "all") -> Noise:
     """Count the findings of every `done` review started at or after `since`, and what became of each.
+
+    Args:
+        conn: The journal.
+        since: The earliest start of a review counted.
+        whose: `own` to count the reviews of the loop's own PRs alone, `others` those of other people's PRs alone, and
+            `all` both.
 
     Returns:
         The tallies by severity, persona, and model.
     """
-    runs = [r for r in review_runs.review_runs_since(conn, since) if r.status is ReviewRunStatus.DONE]
+    runs = [
+        r
+        for r in review_runs.review_runs_since(conn, since)
+        if r.status is ReviewRunStatus.DONE and whose in {"all", "own" if r.purpose == review_drafts.OWN else "others"}
+    ]
     models = run_models.of_runs(conn, "review_runs", [r.id for r in runs])
     groups: dict[Dimension, dict[str, Tally]] = {d: {} for d in DIMENSIONS}
     for run in runs:
@@ -139,6 +171,7 @@ def tally(conn: sqlite3.Connection, since: str) -> Noise:
                     group.rebuttals += 1
     return Noise(
         since=since,
+        whose=whose,
         reviews=len(runs),
         groups={d: sorted(g.values(), key=lambda t: (-t.findings, t.key)) for d, g in groups.items()},
     )
@@ -150,7 +183,7 @@ def lines(noise: Noise) -> list[str]:
     Returns:
         The lines to print; one saying so when the reviews found nothing.
     """
-    head = f"{noise.reviews} done reviews since {noise.since}"
+    head = f"{noise.reviews} done reviews{_OF[noise.whose]} since {noise.since}"
     if not any(noise.groups.values()):
         return [f"{head}: no findings."]
     reasons = [*(str(r) for r in DismissalReason), UNRECORDED]
@@ -158,9 +191,14 @@ def lines(noise: Noise) -> list[str]:
     found = [f"{head}. {LEGEND}"]
     for dimension, tallies in noise.groups.items():
         width = max(len(dimension), *(len(t.key) for t in tallies))
-        found += ["", f"{dimension:<{width}}  findings  {'  '.join([*reasons, *answers])}  rebuttals  wrong rate"]
+        columns = "  ".join([*reasons, *answers, NEITHER])
+        found += ["", f"{dimension:<{width}}  findings  {columns}  rebuttals  wrong rate"]
         for t in tallies:
-            counts = [f"{t.dismissed[c]:>{len(c)}}" for c in reasons] + [f"{t.answered[c]:>{len(c)}}" for c in answers]
+            counts = [
+                *(f"{t.dismissed[c]:>{len(c)}}" for c in reasons),
+                *(f"{t.answered[c]:>{len(c)}}" for c in answers),
+                f"{t.neither:>{len(NEITHER)}}",
+            ]
             rate = f"{t.rate(DismissalReason.WRONG):>10.0%}"
             found.append(f"{t.key:<{width}}  {t.findings:>8}  {'  '.join(counts)}  {t.rebuttals:>9}  {rate}")
     return found
