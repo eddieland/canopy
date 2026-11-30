@@ -161,7 +161,10 @@ class MemoryList(Request):
 
 
 class ConfigShow(Request):
-    """`config-show`: each number, switch, and choice in the config, with its default and the file that set it."""
+    """`config-show`: each number, switch, and choice in the config, and `trust.trusted_reviewers`.
+
+    Each with its default and the file that set it.
+    """
 
 
 class Agents(Request):
