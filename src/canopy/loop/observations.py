@@ -195,16 +195,18 @@ class PrObservation(TypedDict):
 class ChecksState(TypedDict):
     """The named checks at a PR's head, summarized: CI that passed is only counted, so a busy repository's stay short.
 
-    `stale` only when a check ended neither passing nor failing, and `human` only when a check at the head is one its
-    repository says waits on a person: those are not CI, and count in none of the others. A check its repository says
-    gates the merge, or ignores, is in none of them (DESIGN §30).
+    `stale` only when a check ended neither passing nor failing, `human` only when a check at the head is one its
+    repository says waits on a person, and `merge` only when one is one it says gates the merge itself: those gates are
+    not CI, and count in none of the others. A check its repository calls a rollup, or ignores, is in none of them
+    (DESIGN §30).
     """
 
     passed: int
     pending: list[str]
     failed: list[FailedCheck]
     stale: NotRequired[list[str]]
-    human: NotRequired[list[HumanCheck]]
+    human: NotRequired[list[GateCheck]]
+    merge: NotRequired[list[GateCheck]]
 
 
 class FailedCheck(TypedDict):
@@ -217,8 +219,8 @@ class FailedCheck(TypedDict):
     url: str | None
 
 
-class HumanCheck(TypedDict):
-    """A check its repository says waits on a person, at a PR's head, as it stands."""
+class GateCheck(TypedDict):
+    """A check its repository says waits on a person or gates the merge, at a PR's head, as it stands."""
 
     name: str
     status: str
@@ -844,38 +846,47 @@ def _checks(checks: Iterable[records.ObservedCheck], roles: Mapping[str, CheckRo
         roles: The role its repository gives each check it names; every other one is CI (DESIGN §30).
 
     Returns:
-        How many passed, the names of those pending, each failure whole, and the stale and human checks when any.
+        How many passed, the names of those pending, each failure whole, and the stale, human, and merge checks when
+        any.
     """
     found: ChecksState = {"passed": 0, "pending": [], "failed": []}
     stale: list[str] = []
-    people: list[HumanCheck] = []
+    people: list[GateCheck] = []
+    merge: list[GateCheck] = []
     for c in checks:
         role = roles.get(c.name, CheckRole.CI)
         match role:
             case CheckRole.CI:
-                pass
+                _count_ci(found, stale, c)
             case CheckRole.HUMAN:
                 people.append({"name": c.name, "status": c.status, "conclusion": c.conclusion})
-                continue
-            case CheckRole.MERGE | CheckRole.IGNORE | CheckRole.ROLLUP:
-                continue
+            case CheckRole.MERGE:
+                merge.append({"name": c.name, "status": c.status, "conclusion": c.conclusion})
+            case CheckRole.IGNORE | CheckRole.ROLLUP:
+                pass
             case _:
                 assert_never(role)
-        if c.status is not CheckStatus.COMPLETED:
-            found["pending"].append(c.name)
-        elif c.conclusion in observe.PASSED:
-            found["passed"] += 1
-        elif c.conclusion is not None and c.conclusion in observe.FAILED:
-            found["failed"].append(
-                {"number": c.number, "name": c.name, "conclusion": c.conclusion, "run_id": c.run_id, "url": c.url},
-            )
-        else:
-            stale.append(c.name)
     if stale:
         found["stale"] = stale
     if people:
         found["human"] = people
+    if merge:
+        found["merge"] = merge
     return found
+
+
+def _count_ci(found: ChecksState, stale: list[str], c: records.ObservedCheck) -> None:
+    """Count CI check `c` in `found` as pending, passed, or failed, or name it in `stale` if it ended neither way."""
+    if c.status is not CheckStatus.COMPLETED:
+        found["pending"].append(c.name)
+    elif c.conclusion in observe.PASSED:
+        found["passed"] += 1
+    elif c.conclusion is not None and c.conclusion in observe.FAILED:
+        found["failed"].append(
+            {"number": c.number, "name": c.name, "conclusion": c.conclusion, "run_id": c.run_id, "url": c.url},
+        )
+    else:
+        stale.append(c.name)
 
 
 def _verdicts(reviews: Collection[records.ObservedReview], trusted: AbstractSet[str]) -> list[VerdictState]:

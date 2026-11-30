@@ -223,9 +223,10 @@ it. A fresh candidate carries:
   replier, and `worker`, it carries the workers' marks (see "Workers' comments");
 - `units`: each one's `pr` (`state`, `head`, `base`, `draft`, `mergeable`, `mergeable_state`, `author`), the PR at the
   unit's `pr_url` in `tickets`; its `checks` at the head: how many `passed`, the names of those `pending`, each `failed`
-  one with its `number`, `conclusion`, `run_id`, and `url`, `stale` naming any that ended neither way, and `human` the
-  checks that wait on a person, which are not CI and never make a unit `ci_running` or `ci_red`; `verdicts`, each
-  person's latest approval, change request, or dismissal, whenever it came; and `reviews`, the reviews, review
+  one with its `number`, `conclusion`, `run_id`, and `url`, `stale` naming any that ended neither way, `human` the
+  checks that wait on a person, and `merge` those that gate the merge itself, such as a merge queue's: gates, not CI,
+  which never make a unit `ci_running` or `ci_red`, and whose failure is the operator's, never a worker's; `verdicts`,
+  each person's latest approval, change request, or dismissal, whenever it came; and `reviews`, the reviews, review
   comments (`comment`, on a line of the diff), and comments on the PR's conversation (`pr_comment`) past the unit's
   `review` cursor, oldest first, each with its `number` and marked `trusted` and `worker` by
   canopy. An item's `body` is shown once, to the first overseer that decides the ticket with it listed and ends its
