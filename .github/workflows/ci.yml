@@ -121,8 +121,35 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
+      # Every linter runs, each in a group of the log, where `make lint` stops at the first that fails. The ones that
+      # failed are named in an error each and on the run's page. ruff and rumdl print each finding as an annotation
+      # on the line it is about, as the Makefile has pyrefly do.
       - name: Lint and type check
-        run: make lint
+        env:
+          RUFF_OUTPUT_FORMAT: github
+          RUMDL_OUTPUT_FORMAT: github
+        run: |
+          failed=()
+          for linter in $(make -s linters); do
+            echo "::group::$linter"
+            status=0
+            make "lint-$linter" || status=$?
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              failed+=("$linter")
+              echo "::error title=Lint: $linter failed::Run \`make lint-$linter\`; its output is in the group above."
+            fi
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            {
+              echo "### Lint failed"
+              echo
+              for linter in "${failed[@]}"; do
+                echo "- \`$linter\`: run \`make lint-$linter\`"
+              done
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   # The Python tests, in slices run side by side (`make test SHARD=i/n`, tests/conftest.py): on one runner they took
   # about 20 minutes (2026-11-04), longer than every other job together. Each slice keeps the runner's workers, and a

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import html
 import json
 import os
 import re
@@ -61,6 +62,15 @@ SHARD_RE: Final = re.compile(r"(?P<index>[1-9][0-9]*)/(?P<total>[1-9][0-9]*)")
 #: The marker of a test that tells OpenCode 1's own story, such as its commands' names or its events' shape: its
 #: workspace runs OpenCode 1 whatever `--runtime` says. Those left are what keeps OpenCode 1 from being dropped.
 OPENCODE1_MARKER: Final = "opencode1"
+#: The file GitHub Actions shows on a run's page, which a step appends Markdown to.
+STEP_SUMMARY: Final = "GITHUB_STEP_SUMMARY"
+#: How much of a failed test's report the run's page keeps, from its end, where the assertion is. A step's summary
+#: holds 1 MiB, and a report with a scenario's story or a captured log runs long.
+SUMMARY_REPORT_CHARS: Final = 6000
+#: How many failed tests the run's page shows the report of: GitHub drops a whole summary that is too long.
+SUMMARY_REPORTS: Final = 40
+#: How many failed tests are named in an annotation each: GitHub shows ten errors of a step.
+ANNOTATIONS: Final = 10
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -112,6 +122,73 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         (kept if zlib.crc32(function.encode()) % total == index else deselected).append(item)
     config.hook.pytest_deselected(items=deselected)
     items[:] = kept
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """On GitHub Actions, name each failed test on the run's page, so none is looked for in a job's log.
+
+    The page gets the tests' ids, a command that runs them again, and each one's report; the first few are also
+    annotations, which GitHub shows on the pull request at the test's line. Under xdist this runs once, in the
+    process that holds every worker's reports.
+    """
+    path = os.environ.get(STEP_SUMMARY)
+    failed: list[pytest.TestReport] = [
+        report for outcome in ("failed", "error") for report in terminalreporter.getreports(outcome)
+    ]
+    if not path or not failed:
+        return
+    with Path(path).open("a", encoding="utf-8") as summary:
+        summary.write(failures_markdown(failed))
+    for report in failed[:ANNOTATIONS]:
+        terminalreporter.write_line(failure_annotation(report))
+
+
+def failures_markdown(failed: Sequence[pytest.TestReport]) -> str:
+    """The failed tests as Markdown for a run's page: their ids, the command to run them again, and their reports.
+
+    Returns:
+        The Markdown, ending in a blank line so the next step's summary starts a block of its own.
+    """
+    ids = list(dict.fromkeys(report.nodeid for report in failed))
+    lines = [
+        f"### {len(ids)} failed",
+        "",
+        *(f"- `{node}`" for node in ids),
+        "",
+        "```sh",
+        "uv run pytest " + " ".join(f"'{node}'" for node in ids),
+        "```",
+        "",
+    ]
+    for report in failed[:SUMMARY_REPORTS]:
+        text = report.longreprtext
+        cut = "... (the job's log has the whole report)\n" if len(text) > SUMMARY_REPORT_CHARS else ""
+        lines += [
+            f"<details><summary><code>{html.escape(report.nodeid)}</code></summary>",
+            f"<pre>{html.escape(cut + text[-SUMMARY_REPORT_CHARS:])}</pre>",
+            "</details>",
+            "",
+        ]
+    if len(failed) > SUMMARY_REPORTS:
+        lines += [f"The job's log has the other {len(failed) - SUMMARY_REPORTS} reports.", ""]
+    return "\n".join(lines) + "\n"
+
+
+def failure_annotation(report: pytest.TestReport) -> str:
+    """The workflow command that names a failed test in an error at its line, with what it raised.
+
+    Returns:
+        The command, one line, for the job's log.
+    """
+    file, line, _ = report.location
+    # The exception's own message where the report has one; a report that is plain text gives its last line.
+    crash = getattr(report.longrepr, "reprcrash", None)
+    lines = report.longreprtext.strip().splitlines()
+    message = str(crash.message) if crash is not None else lines[-1] if lines else report.outcome
+    # GitHub reads these characters back from their escapes, and would otherwise end the command or a property early.
+    escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    title = report.nodeid.replace("%", "%25").replace(",", "%2C").replace("::", " ")
+    return f"::error file={file},line={(line or 0) + 1},title={title}::{escaped}"
 
 
 @pytest.fixture(autouse=True)
