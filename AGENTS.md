@@ -92,6 +92,8 @@ If code and the design disagree, the design doc wins until a decision entry says
   rewrites files. CI runs `make check` as jobs side by side (`lint`, `test` in four slices under each runtime version,
   and `ui-check`), and is the backstop for the whole suite. An agent does not run `make all` or `make check` before
   pushing unless the operator asks.
+  A failed job says what failed on the run's page and in annotations, so read those before its log: each linter that
+  failed, by its own target (`make lint-pyrefly`), and each failed test with its report and the command to run it.
   Every formatter and linter is cheap, so it runs them all; the tests it runs are the ones its change reaches.
   - Always `make fmt` and `make lint`: every formatter, then every linter and the type checker, over the whole
     repository, in seconds. A change under `ui/` also runs `npm --prefix ui run lint` and `typecheck`.
