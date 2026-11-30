@@ -697,6 +697,47 @@ describe('TranscriptPanel', () => {
         expect(rows().getByText(/one/u).closest('p')?.textContent).toBe('thinkingone\ntwo\nthree')
     })
 
+    it('sets thinking’s inline Markdown as rich text, its line breaks kept', () => {
+        const entries: TranscriptEntry[] = [
+            {
+                kind: 'text',
+                call: 1,
+                at: AT,
+                text: '**Planning the fix**\nRun `make lint`, *then* ~~push~~ open the PR.\n2*3*4 stays\n*see `ui/`*',
+                reasoning: true,
+                cut: false,
+            },
+        ]
+        render(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        expect(rows().getByRole('strong').textContent).toBe('Planning the fix')
+        expect(
+            rows()
+                .getAllByRole('code')
+                .map((code) => code.textContent),
+        ).toEqual(['make lint', 'ui/'])
+        // `2*3*4` is arithmetic, not emphasis: only the runs written as emphasis are set so, the code within one in it.
+        const emphasis = rows().getAllByRole('emphasis')
+        expect(emphasis.map((em) => em.textContent)).toEqual(['then', 'see ', 'ui/'])
+        expect(within(emphasis[2] ?? document.body).getByRole('code').textContent).toBe('ui/')
+        expect(rows().getByRole('deletion').textContent).toBe('push')
+        expect(rows().getByRole('listitem').textContent).toContain(
+            'thinkingPlanning the fix\nRun make lint, then push open the PR.\n2*3*4 stays\nsee ui/',
+        )
+    })
+
+    it('marks a search in thinking as it reads, across a run’s markers', () => {
+        const entries: TranscriptEntry[] = [
+            { kind: 'text', call: 1, at: AT, text: 'first **fix** the `lint` now', reasoning: true, cut: false },
+        ]
+        render(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        search('fix the lint')
+        expect(
+            rows()
+                .getAllByRole('mark')
+                .map((mark) => mark.textContent),
+        ).toEqual(['fix', ' the ', 'lint'])
+    })
+
     it('shows long thinking whole with All open, or when the search holds a line it folds away', () => {
         const thought = Array.from({ length: 8 }, (_, i) => `thought ${i + 1}`).join('\n')
         const entries: TranscriptEntry[] = [

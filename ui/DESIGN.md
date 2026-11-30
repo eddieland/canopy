@@ -1018,7 +1018,8 @@ reader, so no table repeats them.
   dot, a model call a diamond. A model call's line sits in a band of the canvas's color, so the rows between two bands
   read as one turn. The agent's text keeps its line breaks, held to a paragraph's measure, and text that is JSON whole,
   as a worker's result is, is colored as a call's output is; its reasoning is muted and italic
-  under a `thinking` label, folded past four lines as rich text folds. A tool call is a native `<details>` whose line
+  under a `thinking` label, its inline runs and code set as rich text's are (emphasis upright in the italic), folded
+  past four lines as rich text folds. A tool call is a native `<details>` whose line
   says what it did and how it ended (`src/lib/transcript.ts`): a `RunDot` in `done` or `failed`, a muted icon for its
   kind, read from its input's keys and never from its name (`toolKind`), the tool's name in medium weight, and in
   monospace a shell call's command after the directory it ran in, muted: on a run's page named from its repository

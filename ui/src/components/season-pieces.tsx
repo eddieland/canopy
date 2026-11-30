@@ -56,6 +56,16 @@ const SPIDER_LEGS = [
     'M5.2 17.8 Q3.6 19.2 3.2 21.4',
 ].join(' ')
 
+/** A snowflake cut from folded paper: a six-pointed star, centered on 0 0, a unit from its center to each point. */
+const PAPER_FLAKE = `M${Array.from({ length: 12 }, (_, i) => {
+    const radius = i % 2 === 0 ? 1 : 0.46
+    const angle = (i * Math.PI) / 6 - Math.PI / 2
+    return `${(radius * Math.cos(angle)).toFixed(3)} ${(radius * Math.sin(angle)).toFixed(3)}`
+}).join(' L')} Z`
+
+/** The folds the paper was cut along, from the star's center toward each point. */
+const PAPER_FOLDS = 'M0 -0.62 L0 0.62 M-0.54 -0.31 L0.54 0.31 M-0.54 0.31 L0.54 -0.31'
+
 /** One piece on the floor: a drawing 26 units tall and `width` wide, over its shadow, as tall as the others. */
 export function Piece({ width, className, children }: { width: number; className: string; children: ReactNode }) {
     return (
@@ -207,6 +217,47 @@ export function Spider() {
             <circle cx="6.6" cy="14.6" r="0.55" className="fill-buddy-eye" />
             <circle cx="5.5" cy="14.75" r="0.25" className="fill-buddy-pupil" />
             <circle cx="6.7" cy="14.75" r="0.25" className="fill-buddy-pupil" />
+        </g>
+    )
+}
+
+/**
+ * A paper snowflake hung at `x`, `y` on a thread `drop` long, `size` from its center to a point, swinging from where
+ * it hangs, starting at `pace`. Paper rather than ice, so it never reads as the snow falling past it.
+ */
+export function PaperFlake({
+    x,
+    y,
+    drop,
+    size,
+    pace,
+}: {
+    x: number
+    y: number
+    drop: number
+    size: number
+    pace: string
+}) {
+    return (
+        <g transform={`translate(${x} ${y})`}>
+            <g className={cn('animate-buddy-swing', pace)}>
+                <path d={`M0 0 L0 ${drop}`} strokeWidth="0.35" className="stroke-buddy-ghost-facet" />
+                <g transform={`translate(0 ${drop + size * 0.9}) scale(${size})`}>
+                    <path
+                        d={PAPER_FLAKE}
+                        strokeWidth={0.3 / size}
+                        strokeLinejoin="round"
+                        className="fill-buddy-hat-cloth stroke-buddy-ghost-facet"
+                    />
+                    <path
+                        d={PAPER_FOLDS}
+                        fill="none"
+                        strokeWidth={0.3 / size}
+                        strokeLinecap="round"
+                        className="stroke-buddy-ghost-facet opacity-50"
+                    />
+                </g>
+            </g>
         </g>
     )
 }

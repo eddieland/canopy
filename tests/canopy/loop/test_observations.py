@@ -143,7 +143,7 @@ def test_a_unit_shows_the_checks_at_its_head_and_new_review_items_by_who_wrote_t
     }
 
 
-def test_a_check_that_gates_the_merge_or_is_ignored_is_in_none_of_a_units_checks(
+def test_a_units_gates_are_shown_apart_from_ci_and_an_ignored_check_nowhere(
     canopy_env: CanopyEnv,
     tracked: sqlite3.Connection,
 ) -> None:
@@ -163,6 +163,7 @@ def test_a_check_that_gates_the_merge_or_is_ignored_is_in_none_of_a_units_checks
         "pending": [],
         "failed": [],
         "human": [{"name": "owners", "status": "completed", "conclusion": "failure"}],
+        "merge": [{"name": "merge-queue", "status": "pending", "conclusion": None}],
     }
 
 

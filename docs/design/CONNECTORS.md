@@ -110,9 +110,11 @@ repository that runs, spends, and authorizes nothing (TRUST_MODEL T7): `human`, 
 fans the others in, or `ignore`; every other is `ci`. It names a check exactly or by a pattern, an exact name first,
 then the most specific pattern, though one that catches a CI job hides it red. A non-CI check never holds a unit at
 `ci_running`, makes it `ci_red`, has to pass, becomes a feedback plan's item, makes a waiting one stale, or counts a run
-on the CI report (§11); the overseer is shown a `human` one, and not the others. A CI check the map requires holds a
-unit at `ci_running` until it reports at the head, so CI not yet started is not green. One unnamed that stalls a PR long
-after the rest finished, or one required that never reports, raises `check_stuck` (§14). The map names the exceptions,
-not the CI: a job left off a list of CI would hide a red build, while a check left off this one holds a PR where the
-operator sees it waiting. Rejected: branch protection's required checks (reading them needs admin, and one can be the
-human check); a time past which a pending check counts as human (a slow build crosses any threshold).
+on the CI report (§11). A `human` or `merge` one is a gate: the overseer is shown it apart from CI, and
+`needs_reviewer` and `ready_to_merge` name one pending or failed, so the operator, not a worker, sees to it. A CI check
+the map requires holds a unit at `ci_running` until it reports at the head, so CI not yet started is not green. One
+unnamed that stalls a PR long after the rest finished, or one required that never reports, raises `check_stuck` (§14):
+it only asks, and the role stays the operator's. The map names the exceptions, not the CI: a job left off a list of CI
+would hide a red build, while a check left off this one holds a PR where the operator sees it waiting. Rejected: branch
+protection's required checks (reading them needs admin, and one can be the human check); a time past which a pending
+check counts as human (a slow build crosses any threshold).

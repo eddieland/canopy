@@ -4,7 +4,8 @@ Eight reasons the overseer once recorded every tick their cause held are the har
 tick, after the derivation (§30) and before the overseer runs, the harness raises each one whose cause holds, read from
 the derivation's rows and the journal, and records it marked as its own, so no item hangs on a tick recording it again:
 
-- `needs_reviewer` and `ready_to_merge`, for a unit whose first row of §7 is `green_unreviewed` or `approved`;
+- `needs_reviewer` and `ready_to_merge`, for a unit whose first row of §7 is `green_unreviewed` or `approved`, naming
+  the PR's gates, its `human` and `merge` checks, still pending or failed (§30);
   `untrusted_review` while that row holds on a unit, unless feedback plans are on, which plan untrusted feedback too
   (§32);
 - `review_limit`, for a unit `review_pending` whose PR has had its review runs (§21); `review_failed`, for a PR whose
@@ -249,7 +250,8 @@ def _of_unit(
     """The items a unit's rows raise, from its PR at `url`, observed at `head`, at `now` (DESIGN §7, §21, §30).
 
     `needs_reviewer` and `ready_to_merge` count the feedback on it `passed` with no worker that is still left, so the
-    operator looks before a merge.
+    operator looks before a merge, and name the PR's gates still open, so a sign-off pending or a merge queue's status
+    failed is not read as CI.
 
     Yields:
         Each.
@@ -270,11 +272,50 @@ def _of_unit(
         yield Raised(key, REVIEW_LIMIT, limited, repo, pr=url)
         # At its limit, the unit is the next row's (DESIGN §21).
         phase = unit.phases[1] if len(unit.phases) > 1 else None
+    if phase is not Phase.GREEN_UNREVIEWED and phase is not Phase.APPROVED:
+        return
     left = f"; {passed_reviews.summary(passed)}: canopy show {key}" if passed else ""
+    gates, ci = _open_gates(ctx, repo, url, head) if head is not None else ("", False)
     if phase is Phase.GREEN_UNREVIEWED:
-        yield Raised(key, NEEDS_REVIEWER, f"{url} passes its checks and no person has approved it{left}", repo)
-    elif phase is Phase.APPROVED:
-        yield Raised(key, READY_TO_MERGE, f"{url} is approved by a person and waits to be merged{left}", repo)
+        # Green with no CI check at its head, as a PR with only gates is, it passed no CI to claim.
+        passes = f"{'passes CI' if ci else 'has no CI checks'}; {gates};" if gates else "passes its checks and"
+        yield Raised(key, NEEDS_REVIEWER, f"{url} {passes} no person has approved it{left}", repo)
+    else:
+        gated = f"; {gates}" if gates else ""
+        yield Raised(key, READY_TO_MERGE, f"{url} is approved by a person and waits to be merged{gated}{left}", repo)
+
+
+def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> tuple[str, bool]:
+    """Say which of the gates of the PR at `url`, the checks at `head` `repo` calls `human` or `merge`, are open.
+
+    A gate is not CI (§30): pending, it holds no unit at `ci_running`; failed, it makes none `ci_red`, and no worker is
+    sent to fix it, so the operator is the one told. One passed, or ended neither way, is left out.
+
+    Returns:
+        A clause each for the sign-offs pending, the merge gates pending, and the gates failed, or "" for none open,
+        and whether any CI check reported at `head`.
+    """
+    roles = ctx.workspace.check_roles(repo)
+    query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head).order_by("name")
+    human: list[str] = []
+    merge: list[str] = []
+    failed: list[str] = []
+    ci = False
+    for c in query.all(ctx.conn):
+        role = roles.role(c.name)
+        ci = ci or role is CheckRole.CI
+        if role is not CheckRole.HUMAN and role is not CheckRole.MERGE:
+            continue
+        if c.status is not CheckStatus.COMPLETED:
+            (human if role is CheckRole.HUMAN else merge).append(f"`{c.name}`")
+        elif c.conclusion in observe.FAILED:
+            failed.append(f"`{c.name}` ({role}, {c.conclusion})")
+    clauses = [
+        *([f"human sign-off pending: {', '.join(human)}"] if human else []),
+        *([f"merge gate pending: {', '.join(merge)}"] if merge else []),
+        *([f"gate failed: {', '.join(failed)}, not CI, so no worker is sent to fix it"] if failed else []),
+    ]
+    return "; ".join(clauses), ci
 
 
 def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) -> str | None:
