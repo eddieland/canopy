@@ -71,6 +71,7 @@ build. Then:
    ([GETTING_STARTED.md](GETTING_STARTED.md#teach-the-loop-your-org)), such as: "Checks named `jenkins/*` run on
    Jenkins, not GitHub Actions: `gh run view` cannot read them. Find the build's link with `gh pr checks`, and read its
    log with `jenkins-log <link>`."
+
 2. **The planner, if you want it to read logs too:** allow the command by pattern in your private config, and add the
    same line to its instructions. canopy refuses `curl` there, not your script, so what the script can do is yours to
    answer for (TRUST_MODEL T1).
@@ -91,6 +92,7 @@ canopy's agents run in your OpenCode, so every one of them is then offered it
 
 - **Deny it whole to the agents above that should not read logs**: `"<server>_*": "deny"` for `canopy-overseer`,
   `canopy-reviewer`, `canopy-chore`, and `canopy-planner` unless you want it reading logs, as above.
+
 - **Give the workers its read tools by name, after a deny of the whole server.** canopy's workers deny write tools by
   patterns made for GitHub and the trackers (D084), such as `*run_workflow*`, `*rerun*`, and `*cancel*`; a CI server's
   `triggerBuild` or `stopBuild` matches none of them. A deny of the server first, then an allow of each read tool,
@@ -108,7 +110,9 @@ canopy's agents run in your OpenCode, so every one of them is then offered it
 
   The tool names here are an example: take your server's from `canopy agents`, and give `canopy-worker-private` the
   same rules.
+
 - **Give it a token that can only read**, whatever its tools are: a rule is defense in depth, the token is the limit.
+
 - **Under OpenCode 2, set the server's entry to `codemode: false`**, since canopy's agents deny code mode (D077).
 
 Then tell the workers which checks it reads, in `paths.worker_instructions`, as for a command.

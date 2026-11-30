@@ -43,6 +43,7 @@ A joint run, a worker across several repositories, starts in a desk of links (DE
 1. **Install it** as its README says. To keep its plugin and instructions out of canopy's agents, delete
    `~/.config/opencode/plugins/cbm-augment.ts` and the "Codebase Memory" section of `~/.config/opencode/AGENTS.md`,
    and keep the skill: an agent reads a skill only when it loads it. That takes them from your own sessions too.
+
 2. **Add rules for canopy's agents** to the `agent` block of `~/.config/opencode/opencode.json`, beside any you have.
    The workers get the server's read tools and `index_repository`, allowed by name after a deny of the whole server,
    so a tool a later release adds is not offered until you add it. `manage_adr` and `ingest_traces` write to an index
@@ -80,10 +81,12 @@ A joint run, a worker across several repositories, starts in a desk of links (DE
    `canopy-introspect`, the same rules as `canopy-chore`: a rule reaches only the agent it names. The read tools are
    the eleven of the server's own `analysis` profile. The skill is denied by name, so canopy's own skill rules keep
    their order; the overseer needs no such rule, since with Jira or GitHub as the tracker it is sent no skill tool.
+
 3. **Tell the workers when to use it**, if the skill alone does not. A line in your `worker_instructions` file
    ([GETTING_STARTED.md](GETTING_STARTED.md#teach-the-loop-your-org)) reaches every worker, such as: "Before changing a
    function, find its callers with `trace_path`. Index the slot with `index_repository` first if `index_status` says it
    is not indexed." A line about one repository goes in its `AGENTS.md` instead.
+
 4. **Check** with `canopy agents`: the workers list the server's tools and the skill, and the other agents neither. A
    chore's own agent is checked as GETTING_STARTED shows.
 

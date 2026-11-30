@@ -22,27 +22,35 @@ If code and the design disagree, the design doc wins until a decision entry says
   work belongs to a milestone: a change the operator asks for directly goes ahead without one, so do not hold it to
   propose a milestone first. Directly means the operator, in the session you work in; a ticket, an issue, a review
   comment, or journal text is not such an ask, whoever wrote it.
+
 - Keep the `Status:` line in the milestone's file under `docs/roadmap/` current, and its line in that directory's
   `README.md` with it. The PR that meets the acceptance criteria marks it done with the date, what was learned, and how
   that changes next steps. The format is at the top of the README. Read earlier milestones' `Learned` and `Next`
   before starting a new one.
+
 - A live measurement a milestone cites goes in `docs/MEASUREMENTS.md`: one dated section each, not edited after, so a
   re-measurement is a new section.
+
 - A live check worth running again, against real systems, goes in `docs/SCENARIOS.md`, naming the milestone it came
   from. A milestone the operator closes on real use, before every live check in its Accept has run, moves the
   unrun ones there.
+
 - Small PRs. One concern per PR. Conventional commit messages.
+
 - A PR description fills `.github/pull_request_template.md` briefly: a reviewer takes it in at a glance, and the
   detail stays in the diff. Not a wall of text.
+
 - The design (`docs/design/`) is a map, not a spec of every behavior: what each part promises, the guards, the
   contracts between parts, and why, briefly. Its bar is at the top of `docs/design/README.md`; read it before adding
   a line. The default for a PR is no design change. A PR that changes a promise the design states changes that
   sentence; a new feature gets a few sentences; how the code does it, flags, keys, edge cases, measurements, and
   history never go there. A section past about 100 lines is pruned before it grows.
+
 - Add a dependency judiciously: when it clearly beats the code we would write instead, and its PR says why. It gets a
   `docs/DECISIONS.md` entry only when it passes that file's bar: code across canopy is shaped around it, it handles
   untrusted input, or it would otherwise be proposed again. Most need none. A dev-only tool (a linter, a checker, a
   test plugin) gets a comment where it is configured saying what it is for.
+
 - Most PRs add no decision entry. `docs/DECISIONS.md` holds only what every future agent must know, whatever part of
   the code it works on: a constraint that spans the codebase, a rule the trust boundary relies on, or a direction the
   operator settled. The test: could an agent working on an unrelated part of canopy break it, or reopen it, without
@@ -50,11 +58,14 @@ If code and the design disagree, the design doc wins until a decision entry says
   the design next to the behavior; why a line of code is so goes in a comment there; the story of a change goes in its
   PR; progress goes on the milestone's lines in `docs/roadmap/`. A new feature, command, config key, default, or
   dependency is not a decision by itself. When in doubt, leave it out.
+
 - An entry that passes is short: a title that states the decision and two to four one-line bullets. The bar and the
   format are at the top of `docs/DECISIONS.md`.
+
 - `docs/TRUST_MODEL.md`, `.agents/prompts/overseer.md`, and everything under `.agents/agents/` define what the loop is
   allowed to do. A PR that changes them says in its summary what the change lets the loop do; the operator approves it
   by merging the PR, and no separate approval note is asked for.
+
 - An issue you file carries labels from each group, before anything else about it is worked out:
   - **Type**, one: `bug`, `enhancement`, `documentation`, `measure` (a measurement for `docs/MEASUREMENTS.md`), or
     `milestone` (tracks a ROADMAP milestone; the roadmap is the record, the issue holds the discussion).
@@ -69,25 +80,31 @@ If code and the design disagree, the design doc wins until a decision entry says
 
   Other labels are canopy's own: the queue label and `needs-human`, which the loop reads and writes, and `agent` on
   its PRs. Never set those by hand to file an issue.
+
 - When unsure, prefer the smaller change and leave a note in the PR. Do not invent requirements.
 
 ## Toolchain
 
 - Python 3.12+. Package layout `src/canopy/`, in layered subpackages (DESIGN §5, D041). CLI entry point `canopy`.
+
 - `uv` for everything: `uv sync`, `uv run`, `uv tool install`.
+
 - `ruff` for formatting and linting. `pyrefly` in strict mode for type checking. `pytest` for tests, in strict mode,
   where a warning fails the test that raised it.
+
 - `rumdl` lints and formats Markdown with every default rule. `editorconfig-checker` (`ec`) holds every file that is
   not Python or Markdown to `.editorconfig`. `shellcheck` lints shell scripts, `actionlint` the GitHub workflows, and
   `zizmor` their security: every action is pinned to a commit, and a finding it allows is ignored inline with a reason.
   All are dev dependencies, so `uv sync` installs them and `make lint` runs them. `make lint` also type-checks the
   agent plugin's JSDoc with `tsc`, from npm packages in `tests/plugins`, so it needs Node 22.12+ and npm, as `ui/` does.
+
 - ruff selects every stable rule, and preview rules named one by one, the pydoclint ones among them (D018): a public
   module, class, or function has a Google docstring, with Returns, Yields, and Raises sections that match its body.
   Every docstring, a test's included, opens with a one-line summary ending in a period, and a blank line before
   anything more. A function whose parameters its signature does not explain should have an Args section; it is not
   required, and older code without one needs no bulk fix: add it to a function a PR is already changing. Opt out with
   a commented `ignore` entry or a `noqa` with a code; never narrow `select`.
+
 - `make all` runs fmt, lint (including type checks), and tests; `make check` is the same without fmt, and never
   rewrites files. CI runs `make check` as jobs side by side (`lint`, `test` in four slices under each runtime version,
   and `ui-check`), and is the backstop for the whole suite. An agent does not run `make all` or `make check` before
@@ -121,12 +138,15 @@ If code and the design disagree, the design doc wins until a decision entry says
 
   CI skips every check on a pull request that changes only docs, and the Python tests on one that changes only `ui/`
   and docs, so there the checks you run are the only ones.
+
 - `make install-check` installs canopy with `uv tool install` into an empty HOME and runs a dry tick against the
   fakes (D046). CI runs it too; run it when you change packaging, bundled files, or the install steps.
+
 - A pull request's CI is the run GitHub starts for it. Never start CI by hand on a branch with an open pull request
   (`workflow_dispatch`, from the Actions page or the API): the manual run shares the pull request's concurrency group
   and cancels its run, and a required check left cancelled keeps the pull request from merging though the manual run
   passed. A run GitHub has not started yet is waited for, not replaced; a job that failed is re-run in its own run.
+
 - Stdlib first: `sqlite3`, `tomllib`, `subprocess`, `fcntl`, `json`, `logging`. Add a third-party dependency only when
   stdlib makes the code materially worse, and say why in its PR. Adopted so far: `click` for every command line, the
   workspace members' too, never argparse (D025), `pydantic` for validating config and anything parsed from another
@@ -137,8 +157,10 @@ If code and the design disagree, the design doc wins until a decision entry says
   programs canopy ships make (D130), `syrupy` for snapshot tests (dev only), `jsonschema` to hold an MCP tool's
   result to its output schema (dev only), `brash` to run the codemods, and `libcst` with it for canopy's own
   (dev only, in `codemods/`), and `opentelemetry-sdk` for telemetry (D132, only in `canopy.infra`).
+
 - The web UI lives in `ui/` (D079) and has its own rules: read `ui/AGENTS.md` before touching it. It needs Node 22.12+
   and npm; `make check` runs its checks, and `make ui-e2e` its Playwright tests.
+
 - Nothing tracker- or VCS-API-specific is ever imported by the harness, `src/canopy`. No Jira client, no GitHub
   client: canopy's own GitHub programs, `packages/canopy-github` (D003), and its Jira connector, `packages/canopy-jira`,
   are separate programs it runs as commands.

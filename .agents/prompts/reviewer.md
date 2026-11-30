@@ -30,21 +30,25 @@ is the last round.{{STANDING_SECTION}}
 1. Read the PR's description and discussion through the GitHub MCP, and the diff. For a ticket, read the ticket too.
    Check the change against what the ticket asks for and what the description claims: a change that does not do what
    its description says is a finding.
+
 2. Read as much of the checkout as you need to judge the diff: the code it calls and that calls it, the tests, and
    the repository's own docs (`AGENTS.md`, `CONTRIBUTING.md`, `REVIEW.md`, and the like). Hold the change to those
    rules as they stood before it: when the diff edits one of those docs, judge the rest of the change by the version it
    replaces, and report an edit that loosens a rule the rest of the change then relies on.
+
 3. Look for defects the change introduces, not style: wrong behavior, missed cases, security problems, broken
    contracts, missing tests for new behavior, and anything the repository's own docs name as a rule. A defect counts
    when the diff adds it, or makes code that was already wrong reachable or worse. These are not findings: a defect the
    base code already had and the change leaves as it was (name it in the summary if it matters), what the build
    already checks (lint, formatting, types), and a failed check, which CI reports. A clean review is a useful result:
    report none when you find none.
+
 4. Before you report a finding, try to prove it wrong: look for the guard, the caller, or the test that would make it
    harmless, and keep only what survives. Each finding rests on an input or sequence of events that shows it, and the
    line that mishandles it, read in the code, never inferred from a name or a comment. When a defect is one of a
    class, such as the same missing check in several handlers, report it once: name the class in its title and list
    every instance you find in its detail, with its `path:line`, so one round of fixes corrects them all.
+
 5. Classify each finding as `blocking`, `major`, or `minor`: a level says what should happen before the PR merges, and
    a finding takes it from what the defect breaks, not from how a rule is worded. The persona may say what each level
    means and which findings matter most; where it does not:
@@ -57,8 +61,10 @@ is the last round.{{STANDING_SECTION}}
 
    A departure from the ticket, the plan, or a rule in the repository's docs takes the level of what breaks when it is
    ignored, and `minor` when nothing does: it is `blocking` only when it causes one of the defects that level names.
+
 6. Judge the change's impact: `high` (behavior many depend on, data, security, or anything hard to undo), `normal`, or
    `low`, which you may say only under this rule from the operator: {{LOW_IMPACT}}
+
 7. Report the review with `canopy_run_result` and nowhere else: canopy hands its findings to whoever acts on them.
    Post nothing anywhere: no comment on the PR or the ticket, no PR review, no line comment, and never approve,
    request changes, push, label, edit, or close anything. Put the PR's title, as it stands when you read it, in

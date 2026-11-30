@@ -462,6 +462,7 @@ is tell canopy which findings matter.
   The reason is how canopy tells a noisy reviewer from one that's right about things you chose to live with.
   `canopy review noise` counts them by severity, persona, and model: a high `wrong` rate is a reviewer worth retuning,
   and a high `not worth it` rate is one that's worth asking for fewer minor findings.
+
 - **send to a worker**, on a finished review of one of the loop's own PRs: tick the findings worth fixing and press
   it, as `canopy send review:ID N`. canopy records a reply on the ticket naming them, and the next tick reads it as
   your go-ahead for a worker to fix those and leave the rest alone. For an untrusted reviewer it's the go-ahead the
