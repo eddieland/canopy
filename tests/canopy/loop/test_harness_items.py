@@ -350,6 +350,42 @@ def test_ready_to_merge_counts_the_feedback_left_with_no_worker(
     }
 
 
+def test_needs_reviewer_and_ready_to_merge_name_the_gates_still_open(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """CI passed: each sign-off and merge gate pending, and each gate failed, is named apart from it."""
+    roles = {"owners": "human", "deploy/approval": "human", "merge-queue": "merge", "all-green": "rollup"}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": roles}}})
+    green(canopy_env, observed)
+    check(observed, "owners", "in_progress", None, run_id=12)
+    check(observed, "merge-queue", "queued", None, run_id=13)
+    check(observed, "deploy/approval", "completed", "failure", run_id=14)
+    check(observed, "all-green", "completed", "failure", run_id=15)
+    observed.commit()
+    ctx = context(canopy_env)
+    found = {i.reason: i.detail for i in harness_items.raised(ctx, phases.derive(ctx, NOW), NOW)}
+    assert found == {
+        "needs_reviewer": (
+            f"{PR} passes CI; human sign-off pending: `owners`; merge gate pending: `merge-queue`; gate failed: "
+            "`deploy/approval` (human, failure), not CI, so no worker is sent to fix it; no person has approved it"
+        ),
+    }
+    # Approved and signed off, it waits on the merge queue, whose status fails on a PR not yet in it.
+    review(observed, 1, "carol", "approved", FRESH)
+    check(observed, "owners", "completed", "success", run_id=16)
+    check(observed, "deploy/approval", "completed", "success", run_id=17)
+    check(observed, "merge-queue", "completed", "failure", run_id=18)
+    observed.commit()
+    found = {i.reason: i.detail for i in harness_items.raised(ctx, phases.derive(ctx, NOW), NOW)}
+    assert found == {
+        "ready_to_merge": (
+            f"{PR} is approved by a person and waits to be merged; gate failed: `merge-queue` (merge, failure), not "
+            "CI, so no worker is sent to fix it"
+        ),
+    }
+
+
 def test_a_unit_whose_pr_no_source_reads_names_its_url(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
     names_no_pr(canopy_env, observed)
     observed.commit()
@@ -646,6 +682,10 @@ def test_a_merge_queues_check_holds_no_pr_from_its_reviewer(scenario: Scenario, 
     scenario.configures("workspace", repos={"repo": {"checks": {"merge-queue": "merge"}}})
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "needs_reviewer")]
+    # Its state is shown to the operator apart from CI.
+    assert detail(scenario, "needs_reviewer") == (
+        f"{PR} passes CI; merge gate pending: `merge-queue`; no person has approved it"
+    )
     # Failing, as a queue's status does on a PR not yet in it, it is no more CI: the PR still passes its checks.
     github_checks(github_state, {"name": "merge-queue", "status": "completed", "conclusion": "failure", "run_id": 12})
     ticked = scenario.tick(*waits(KEY))
@@ -654,6 +694,11 @@ def test_a_merge_queues_check_holds_no_pr_from_its_reviewer(scenario: Scenario, 
         "queried",
     ]
     assert scenario.attention() == [(KEY, "needs_reviewer")]
+    assert detail(scenario, "needs_reviewer") == (
+        f"{PR} passes CI; gate failed: `merge-queue` (merge, failure), not CI, so no worker is sent to fix it; no "
+        "person has approved it"
+    )
+    assert ticked.runs == []
 
 
 def test_an_ownership_check_that_waits_on_a_person_is_never_ci_red(scenario: Scenario, github_state: Path) -> None:
@@ -664,6 +709,10 @@ def test_an_ownership_check_that_waits_on_a_person_is_never_ci_red(scenario: Sce
     github_checks(github_state, {"name": "owners", "status": "in_progress", "run_id": 12})
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "needs_reviewer")]
+    # CI passed, and the sign-off is pending: the item says so, and the PR is not held at `ci_running`.
+    assert detail(scenario, "needs_reviewer") == (
+        f"{PR} passes CI; human sign-off pending: `owners`; no person has approved it"
+    )
     # It fails until the right people approve: not `ci_red`, so nothing resumes a worker for ci.
     github_checks(github_state, {"name": "owners", "status": "completed", "conclusion": "failure", "run_id": 12})
     ticked = scenario.tick(*waits(KEY))
@@ -689,10 +738,15 @@ def queued_on_a_pr(scenario: Scenario, github_state: Path, *checks: dict[str, ob
     scenario.tick(*waits(KEY))
 
 
+def detail(scenario: Scenario, reason: str) -> str:
+    """The detail of the one item for `reason` on the list."""
+    [found] = [i.detail for i in attention.current(scenario.conn) if i.reason == reason]
+    return found
+
+
 def stuck(scenario: Scenario) -> str:
     """The detail of the one `check_stuck` item on the list."""
-    [detail] = [i.detail for i in attention.current(scenario.conn) if i.reason == attention.CHECK_STUCK]
-    return detail
+    return detail(scenario, attention.CHECK_STUCK)
 
 
 def test_a_check_pending_long_after_the_others_finished_names_the_key_to_set(
