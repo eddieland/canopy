@@ -34,22 +34,23 @@ export function splitLinks(text: string): Piece[] {
 }
 
 function trim(url: string): string {
+    // Each bracket's count in what is left, kept as the end moves, so a run of closing brackets costs no rescan.
+    const counts = new Map<string, number>()
+    for (const char of url) {
+        counts.set(char, (counts.get(char) ?? 0) + 1)
+    }
+    const left = (char: string) => counts.get(char) ?? 0
     let end = url.length
     for (;;) {
         const last = url.charAt(end - 1)
         const opening = CLOSING[last]
-        if (TRAILING.has(last)) {
-            end -= 1
-        } else if (opening !== undefined && count(url.slice(0, end), opening) < count(url.slice(0, end), last)) {
+        if (TRAILING.has(last) || (opening !== undefined && left(opening) < left(last))) {
+            counts.set(last, left(last) - 1)
             end -= 1
         } else {
             return url.slice(0, end)
         }
     }
-}
-
-function count(text: string, char: string): number {
-    return text.split(char).length - 1
 }
 
 /** Whether a link out goes to github.com, so it can wear GitHub's mark instead of the generic one. */
