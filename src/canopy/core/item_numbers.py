@@ -1,8 +1,9 @@
 """Journal numbers (DESIGN §35): what a cursor names, one order for every kind of item it passes.
 
-Each comment, review, review comment, comment on a PR's conversation, and completed check run takes the next number
-when a source first observes it, and keeps it across later reads of its subject, which replace the observation's row
-but never its number; a canopy review run takes one when it ends. An item is newer than a cursor when its number is
+Each comment, review, review comment, comment on a PR's conversation, completed check run, and ended run of a commit
+status (by its row in `observed_status_runs`, a status having no run id) takes the next number when a source first
+observes it, and keeps it across later reads of its subject, which replace the observation's row but never its number;
+a canopy review run takes one when it ends. An item is newer than a cursor when its number is
 larger: it was first observed after the item the cursor names. Neither the source's ids, which no tracker orders, nor
 its times, which a late submission backdates, give that order.
 

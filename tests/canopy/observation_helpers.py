@@ -199,6 +199,26 @@ def check(
         )
 
 
+def status_run(conn: sqlite3.Connection, name: str, conclusion: str, *, head: str = HEAD) -> int:
+    """Record a commit status of PR at `head` that ended as a read does: a new run of its context, numbered as it ends.
+
+    Returns:
+        The run's journal number, what a `ci` cursor names.
+    """
+    cur = conn.execute(
+        "INSERT INTO observed_status_runs (pr_url, name, head_sha, conclusion, observed_at) VALUES (?, ?, ?, ?, ?)",
+        (PR, name, head, conclusion, FRESH),
+    )
+    number = item_numbers.take(conn, NumberedItem.STATUS_RUN, PR, int(cur.lastrowid or 0), at=FRESH)
+    conn.execute("UPDATE observed_status_runs SET number = ? WHERE id = ?", (number, cur.lastrowid))
+    conn.execute(
+        "INSERT OR REPLACE INTO observed_checks (pr_url, name, head_sha, status, conclusion, run_id, url, observed_at, "
+        "number) VALUES (?, ?, ?, 'completed', ?, NULL, NULL, ?, ?)",
+        (PR, name, head, conclusion, FRESH, number),
+    )
+    return number
+
+
 def review(
     conn: sqlite3.Connection,
     ident: int,

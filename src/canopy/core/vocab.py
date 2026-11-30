@@ -576,6 +576,7 @@ class NumberedItem(StrEnum):
     REVIEW_COMMENT = "review_comment"
     PR_COMMENT = "pr_comment"
     CHECK_RUN = "check_run"
+    STATUS_RUN = "status_run"
     REVIEW_RUN = "review_run"
 
 

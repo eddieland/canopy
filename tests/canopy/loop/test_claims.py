@@ -45,6 +45,7 @@ from tests.canopy.observation_helpers import (
     observe_ticket,
     review,
     sent_draft,
+    status_run,
 )
 from tests.canopy.scenario_helpers import dispatches, pushes
 
@@ -383,6 +384,31 @@ def test_a_resume_for_ci_alone_needs_a_failure_no_worker_had(
     assert found[0] == action
     if action == "refused:handled":
         assert found[1].startswith(f"every failed check at the head of {PR} (build) failed at that head at or behind")
+
+
+@pytest.mark.parametrize(
+    ("head", "action"),
+    [
+        pytest.param(HEAD, "refused:handled", id="red-to-red-at-the-same-head"),
+        pytest.param("def5678", "dispatch:resume", id="red-at-a-new-head"),
+    ],
+)
+def test_a_commit_statuss_failure_is_handled_by_its_runs_number(
+    observed: sqlite3.Connection,
+    head: str,
+    action: str,
+) -> None:
+    """A status has no run id, but its runs are numbered: one a worker had is behind the cursor, as a check run is."""
+    had = status_run(observed, "jenkins", "failure")
+    observed.execute("UPDATE ticket_units SET ci_cursor = ?", (had,))
+    assert dispatched(observed, kind="resume", label=LABEL, reasons=["ci"], cursors={"ci": str(had)})[0] == (
+        "refused:handled"
+    )
+    observed.execute("UPDATE observed_prs SET head_sha = ?", (head,))
+    again = status_run(observed, "jenkins", "failure", head=head)
+    assert again > had
+    found = dispatched(observed, kind="resume", label=LABEL, reasons=["ci"], cursors={"ci": str(again)})
+    assert found[0] == action
 
 
 @pytest.mark.parametrize("role", ["human", "merge", "ignore", "rollup"])

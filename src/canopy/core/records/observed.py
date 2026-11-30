@@ -201,7 +201,7 @@ class ObservedCheck(Row):
     run_id: int | None
     url: str | None
     observed_at: str
-    #: Its completed run's journal number (DESIGN §35); None while it runs, and for a commit status, which has no run.
+    #: Its completed run's journal number (DESIGN §35), a check run's or a commit status's run's; None while it runs.
     number: int | None
 
 
@@ -241,6 +241,9 @@ class ObservedStatusRun(Row):
     conclusion: CheckConclusion | None
     #: When a source first observed it in the state this row holds: started, or ended once it has a conclusion.
     observed_at: str
+    #: Its journal number, taken when a source first observed it ended (DESIGN §35); None while it runs, and for one
+    #: that ended before status runs were numbered.
+    number: int | None
 
 
 @dataclass(frozen=True)

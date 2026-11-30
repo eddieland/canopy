@@ -873,8 +873,9 @@ class _World:
     def _ci(self, repo: str, pr: records.ObservedPr, unit: records.TicketUnit) -> tuple[list[Phase], bool]:
         """Derive the CI rows from the PR's checks at its head, those its repository gives no other role (§30).
 
-        A failure is new when its check run was first observed after the unit's `ci` cursor, a journal number (§35); a
-        commit status, which has no run, only while the cursor is empty.
+        A failure is new when its run, a check run or a commit status's, was first observed ended after the unit's `ci`
+        cursor, a journal number (§35); one with no number, a status run that ended before runs were numbered, only
+        while the cursor is empty.
 
         Returns:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.

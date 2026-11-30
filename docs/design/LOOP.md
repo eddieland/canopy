@@ -243,10 +243,11 @@ refused for one it leaves out or names wrongly; one on a resolved thread is the 
 a push would dismiss the PR's approval is refused unless the repository's map says a push does: most keep an approval.
 So "seen and left" stays in the journal beside the cursor, for the operator to read and overrule, not only in a
 rationale.
-A cursor but `message` is a journal number: each comment, review, review comment, PR comment, and completed check run
-takes the next one when a source first observes it, and keeps it across reads, and a canopy review run takes one when
-it ends. So "newer" is one order for every kind, and a re-run at the same head is new. Rejected: the source's ids,
-which no tracker orders, and times, which a late submission backdates.
+A cursor but `message` is a journal number: each comment, review, review comment, PR comment, completed check run, and
+run of a commit status, as canopy tells its runs apart, takes the next one when a source first observes it, ended for a
+run, and keeps it across reads, and a canopy review run takes one when it ends. So "newer" is one order for every kind,
+and a re-run at the same head is new. Rejected: the source's ids, which no tracker orders, and times, which a late
+submission backdates.
 
 The configured query runs every tick it is due, before any ticket is read: the block holds only tickets the loop has
 seen, so the query is the only way a newly labeled ticket becomes a candidate. The `tracker` source reads it, and when
