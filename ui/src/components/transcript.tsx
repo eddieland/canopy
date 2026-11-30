@@ -11,7 +11,7 @@ import {
     Wrench,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import type {
@@ -24,6 +24,7 @@ import type {
     TranscriptTool,
 } from '@/api/types'
 import { CanopyBody, CanopyLine, DiffBlock } from '@/components/canopy-call'
+import { Code } from '@/components/code'
 import { ContextChart } from '@/components/context-chart'
 import { Copyable } from '@/components/copy-button'
 import { Cost } from '@/components/cost'
@@ -36,7 +37,7 @@ import { MarkedText } from '@/components/marked-text'
 import { MoreLines } from '@/components/more-lines'
 import { OrderToggle } from '@/components/order-toggle'
 import { Empty, Panel, PanelHeader, PanelScroll, PanelSkeleton } from '@/components/panel'
-import { RichText } from '@/components/rich-text'
+import { Mark as RunMark, RichText } from '@/components/rich-text'
 import { RowGrid, RowLine } from '@/components/rows'
 import { RunProgress } from '@/components/run-progress'
 import { Chip, RunDot } from '@/components/status'
@@ -53,6 +54,8 @@ import { tokenize } from '@/lib/json-lines'
 import { LETTERS } from '@/lib/lettered-options'
 import { ordered, useListOrder } from '@/lib/list-order'
 import { removedAfter } from '@/lib/retention'
+import { inline } from '@/lib/rich-text'
+import type { Inline } from '@/lib/rich-text'
 import { rowLineFrom } from '@/lib/rows'
 import { marked, markedTokens } from '@/lib/search'
 import { localTime } from '@/lib/time'
@@ -586,9 +589,10 @@ function Said({ text, words }: { text: string; words: readonly string[] }) {
 }
 
 /**
- * The agent's reasoning, muted and italic under its `thinking` label. Past `THINKING_LINES` it shows its first lines
- * and a toggle for the rest (`foldText`), whole from the start when the row is opened (All open, or shown from the
- * chart) or the search holds a line the fold would hide. The toggle, once clicked, wins over both.
+ * The agent's reasoning, muted and italic under its `thinking` label, its inline Markdown set as rich text sets it
+ * (`ThoughtText`). Past `THINKING_LINES` it shows its first lines and a toggle for the rest (`foldText`), whole from
+ * the start when the row is opened (All open, or shown from the chart) or the search holds a line the fold would hide.
+ * The toggle, once clicked, wins over both.
  */
 function Thinking({ text, open, words }: { text: string; open: boolean; words: readonly string[] }) {
     const [toggled, setToggled] = useState<boolean | null>(null)
@@ -601,11 +605,47 @@ function Thinking({ text, open, words }: { text: string; open: boolean; words: r
         <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-muted-foreground italic">
             <p className="max-w-[96ch] text-sm wrap-break-word whitespace-pre-wrap">
                 <span className="mr-2 panel-label not-italic">thinking</span>
-                <MarkedText text={whole ? said : shown} words={words} />
+                <ThoughtText text={whole ? said : shown} words={words} />
             </p>
             {fold.hidden > 0 && <MoreLines hidden={fold.hidden} open={whole} onToggle={() => setToggled(!whole)} />}
         </div>
     )
+}
+
+// Thinking's text, its line breaks kept and each line's `code`, **strong**, *emphasis*, and ~~struck~~ runs set as rich
+// text sets them (`inline`), emphasis upright in the italic. The rest of Markdown stays as written, as a thought is
+// rarely a document. A search marks its matches inside each piece.
+function ThoughtText({ text, words }: { text: string; words: readonly string[] }) {
+    // A text's lines and a line's pieces never reorder, so their index is their key.
+    return text.split('\n').map((line, i) => (
+        <Fragment key={i}>
+            {i > 0 && '\n'}
+            {inline(line).map((piece, j) => (
+                <ThoughtPiece key={j} piece={piece} words={words} />
+            ))}
+        </Fragment>
+    ))
+}
+
+function ThoughtPiece({ piece, words }: { piece: Inline; words: readonly string[] }) {
+    const said = <MarkedText text={piece.text} words={words} />
+    switch (piece.kind) {
+        case 'text': {
+            return said
+        }
+        case 'code': {
+            const code = <Code className="not-italic">{said}</Code>
+            return piece.within === undefined ? code : <RunMark run={piece.within}>{code}</RunMark>
+        }
+        case 'em': {
+            // Thinking is italic already, so emphasis inside it stands upright, as it does in print.
+            return <em className="not-italic">{said}</em>
+        }
+        case 'strong':
+        case 'del': {
+            return <RunMark run={piece.kind}>{said}</RunMark>
+        }
+    }
 }
 
 // How many matches of `words` `text` holds.

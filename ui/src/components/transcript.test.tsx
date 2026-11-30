@@ -697,6 +697,32 @@ describe('TranscriptPanel', () => {
         expect(rows().getByText(/one/u).closest('p')?.textContent).toBe('thinkingone\ntwo\nthree')
     })
 
+    it('sets thinking’s inline Markdown as rich text, its line breaks and the search’s marks kept', () => {
+        const entries: TranscriptEntry[] = [
+            {
+                kind: 'text',
+                call: 1,
+                at: AT,
+                text: '**Planning the fix**\nRun `make lint`, *then* ~~push~~ open the PR.\n2*3*4 stays',
+                reasoning: true,
+                cut: false,
+            },
+        ]
+        render(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        expect(rows().getByText('Planning the fix').tagName).toBe('STRONG')
+        expect(rows().getByText('make lint').tagName).toBe('CODE')
+        expect(rows().getByText('then').tagName).toBe('EM')
+        expect(rows().getByText('push').tagName).toBe('DEL')
+        expect(
+            rows()
+                .getByText(/Planning/u)
+                .closest('p')?.textContent,
+        ).toBe('thinkingPlanning the fix\nRun make lint, then push open the PR.\n2*3*4 stays')
+
+        search('lint')
+        expect(rows().getByRole('mark').textContent).toBe('lint')
+    })
+
     it('shows long thinking whole with All open, or when the search holds a line it folds away', () => {
         const thought = Array.from({ length: 8 }, (_, i) => `thought ${i + 1}`).join('\n')
         const entries: TranscriptEntry[] = [
