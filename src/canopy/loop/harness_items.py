@@ -274,31 +274,35 @@ def _of_unit(
     if phase is not Phase.GREEN_UNREVIEWED and phase is not Phase.APPROVED:
         return
     left = f"; {passed_reviews.summary(passed)}: canopy show {key}" if passed else ""
-    gates = _open_gates(ctx, repo, url, head) if head is not None else ""
+    gates, ci = _open_gates(ctx, repo, url, head) if head is not None else ("", False)
     if phase is Phase.GREEN_UNREVIEWED:
-        passes = f"passes CI; {gates};" if gates else "passes its checks and"
+        # Green with no CI check at its head, as a PR with only gates is, it passed no CI to claim.
+        passes = f"{'passes CI' if ci else 'has no CI checks'}; {gates};" if gates else "passes its checks and"
         yield Raised(key, NEEDS_REVIEWER, f"{url} {passes} no person has approved it{left}", repo)
     else:
         gated = f"; {gates}" if gates else ""
         yield Raised(key, READY_TO_MERGE, f"{url} is approved by a person and waits to be merged{gated}{left}", repo)
 
 
-def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> str:
+def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> tuple[str, bool]:
     """Say which of the gates of the PR at `url`, the checks at `head` `repo` calls `human` or `merge`, are open.
 
     A gate is not CI (§30): pending, it holds no unit at `ci_running`; failed, it makes none `ci_red`, and no worker is
     sent to fix it, so the operator is the one told. One passed, or ended neither way, is left out.
 
     Returns:
-        A clause each for the sign-offs pending, the merge gates pending, and the gates failed, or "" for none open.
+        A clause each for the sign-offs pending, the merge gates pending, and the gates failed, or "" for none open,
+        and whether any CI check reported at `head`.
     """
     roles = ctx.workspace.check_roles(repo)
     query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head).order_by("name")
     human: list[str] = []
     merge: list[str] = []
     failed: list[str] = []
+    ci = False
     for c in query.all(ctx.conn):
         role = roles.get(c.name, CheckRole.CI)
+        ci = ci or role is CheckRole.CI
         if role is not CheckRole.HUMAN and role is not CheckRole.MERGE:
             continue
         if c.status is not CheckStatus.COMPLETED:
@@ -310,7 +314,7 @@ def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> str:
         *([f"merge gate pending: {', '.join(merge)}"] if merge else []),
         *([f"gate failed: {', '.join(failed)}, not CI, so no worker is sent to fix it"] if failed else []),
     ]
-    return "; ".join(clauses)
+    return "; ".join(clauses), ci
 
 
 def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) -> str | None:

@@ -386,6 +386,21 @@ def test_needs_reviewer_and_ready_to_merge_name_the_gates_still_open(
     }
 
 
+def test_needs_reviewer_claims_no_ci_where_only_gates_report(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """A PR whose only check at its head is a gate passes no CI: the item says it has none, not that it passed."""
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"owners": "human"}}}})
+    check(observed, "owners", "in_progress", None, run_id=12)
+    observed.commit()
+    ctx = context(canopy_env)
+    found = {i.reason: i.detail for i in harness_items.raised(ctx, phases.derive(ctx, NOW), NOW)}
+    assert found == {
+        "needs_reviewer": f"{PR} has no CI checks; human sign-off pending: `owners`; no person has approved it",
+    }
+
+
 def test_a_unit_whose_pr_no_source_reads_names_its_url(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
     names_no_pr(canopy_env, observed)
     observed.commit()
