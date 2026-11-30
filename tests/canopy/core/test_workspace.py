@@ -209,11 +209,18 @@ def test_a_pattern_reads_only_its_wildcards_so_a_name_may_hold_any_other_charact
     assert rules.role("test u \\x") is workspace.CheckRole.CI
 
 
-#: What a check's name and a pattern are drawn from: the wildcards, and few enough letters that they match often.
+def test_a_star_in_a_pattern_is_a_wildcard_where_the_name_holds_a_star() -> None:
+    """A pattern's `*` matches any run of characters even where the name has a `*` of its own at that place."""
+    rules = workspace.CheckRules(roles={"a*b": workspace.CheckRole.HUMAN})
+    assert rules.role("a*xb") is workspace.CheckRole.HUMAN
+
+
+#: What a check's name and a pattern are drawn from: the wildcards, which a name may hold too, and few enough letters
+#: that they match often.
 CHECK_ALPHABET: Final = "ab/*?"
 
 
-@given(st.text(CHECK_ALPHABET, max_size=8), st.text(CHECK_ALPHABET.strip("*?"), max_size=10))
+@given(st.text(CHECK_ALPHABET, max_size=8), st.text(CHECK_ALPHABET, max_size=10))
 def test_a_pattern_matches_the_names_a_glob_of_its_wildcards_does(pattern: str, name: str) -> None:
     rules = workspace.CheckRules(roles={pattern: workspace.CheckRole.HUMAN})
     assert (rules.role(name) is workspace.CheckRole.HUMAN) == fnmatch.fnmatchcase(name, pattern)

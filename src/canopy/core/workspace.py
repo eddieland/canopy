@@ -127,10 +127,11 @@ def _glob_matches(pattern: str, name: str) -> bool:
     p = n = 0
     star, mark = -1, 0
     while n < len(name):
-        if p < len(pattern) and pattern[p] in {"?", name[n]}:
-            p, n = p + 1, n + 1
-        elif p < len(pattern) and pattern[p] == "*":
+        # A star in the pattern is a wildcard even where the name holds a `*` too, so it is tried first.
+        if p < len(pattern) and pattern[p] == "*":
             star, mark, p = p, n, p + 1
+        elif p < len(pattern) and pattern[p] in {"?", name[n]}:
+            p, n = p + 1, n + 1
         elif star >= 0:
             mark += 1
             p, n = star + 1, mark
