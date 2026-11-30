@@ -229,8 +229,8 @@ def read_notes(ctx: Context, request: MemoryList) -> str:
 def read_config(ctx: Context, request: ConfigShow) -> str:  # noqa: ARG001  (a listing takes no field)
     """List the config's settings, as `canopy config show --json` prints them.
 
-    A key that holds text, a command, a path, or a table of those is left out (`core.settings`): it may name a host or
-    carry a token.
+    A key that holds text, a command, a path, or a table of those is left out (`core.settings`), but for
+    `settings.TEXT_LISTS`: it may name a host or carry a token.
 
     Returns:
         The config's files by layer, and its settings, as JSON.

@@ -356,7 +356,8 @@ REPORT_TOOLS: Final = (
     _report(
         reports.CONFIG_SHOW,
         "Each number, switch, and choice in canopy's config, as JSON (settings): its value, default, the file that set "
-        "it, and the choices or bounds it takes. Keys that hold text, commands, or paths are left out.",
+        "it, and the choices or bounds it takes. Keys that hold text, commands, or paths are left out, but for "
+        "trust.trusted_reviewers.",
         reports.ConfigShow,
         reports.read_config,
     ),
