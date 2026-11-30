@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Mapping, Sequence
 
+    from canopy.core import records
+
 #: What the findings are grouped by.
 type Dimension = Literal["severity", "persona", "model"]
 #: Whose PRs' reviews are counted: the loop's own, other people's, or both.
@@ -141,7 +143,7 @@ def tally(conn: sqlite3.Connection, since: str, whose: Whose = "all") -> Noise:
     runs = [
         r
         for r in review_runs.review_runs_since(conn, since)
-        if r.status is ReviewRunStatus.DONE and whose in {"all", "own" if r.purpose == review_drafts.OWN else "others"}
+        if r.status is ReviewRunStatus.DONE and whose in {"all", _whose(conn, r)}
     ]
     models = run_models.of_runs(conn, "review_runs", [r.id for r in runs])
     groups: dict[Dimension, dict[str, Tally]] = {d: {} for d in DIMENSIONS}
@@ -202,3 +204,9 @@ def lines(noise: Noise) -> list[str]:
             rate = f"{t.rate(DismissalReason.WRONG):>10.0%}"
             found.append(f"{t.key:<{width}}  {t.findings:>8}  {'  '.join(counts)}  {t.rebuttals:>9}  {rate}")
     return found
+
+
+def _whose(conn: sqlite3.Connection, run: records.ReviewRun) -> Whose:
+    # The loop's own PR as drafting reads it: a review that names a ticket, or of a PR a ticket's unit holds now, is the
+    # loop's whatever it was started for, and its findings go to a worker as an `own` review's do.
+    return "others" if review_drafts.draftable(conn, run) else "own"

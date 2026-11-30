@@ -1550,6 +1550,22 @@ def test_review_noise_counts_the_loops_own_prs_or_other_peoples_apart(
     )
 
 
+def test_review_noise_counts_a_review_of_a_pr_a_ticket_holds_as_the_loops_own(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """A review started for no ticket counts as the loop's own once a ticket's unit holds its PR, as drafts read it."""
+    held = "https://github.com/acme/api/pull/9"
+    scenario.review(reviews(head(git_pool), held), reviewer=reviewer_reports(FINDINGS))
+    db.set_unit(scenario.conn, "PROJ-1", str(reviewing.root), "repo", pr_url=held)
+
+    def counted(flag: str) -> int:
+        return json.loads(scenario.operator("review", "noise", "--json", flag).out)["reviews"]
+
+    assert (counted("--own"), counted("--others")) == (1, 0)
+
+
 def test_a_rebuttal_the_operator_dismisses_waits_on_nobody(
     reviewing: CanopyEnv,
     scenario: Scenario,
