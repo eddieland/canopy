@@ -1170,13 +1170,14 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
     records.update(records.ReviewDismissal).set(reason=None).where("finding = ?", 3).run(scenario.conn)
 
     found = json.loads(scenario.operator("review", "noise", "--json").out)
-    assert found["reviews"] == 1
+    assert (found["whose"], found["reviews"]) == ("all", 1)
     assert found["severity"] == [
         {
             "key": "blocking",
             "findings": 2,
             "dismissed": {"wrong": 1, "unrecorded": 1},
             "answered": {},
+            "neither": 0,
             "rebuttals": 0,
             "rates": {
                 "wrong": 0.5,
@@ -1185,6 +1186,7 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
                 "out_of_scope": 0.0,
                 "fixed": 0.0,
                 "declined": 0.0,
+                "neither": 0.0,
             },
         },
         {
@@ -1192,6 +1194,7 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
             "findings": 2,
             "dismissed": {"not_worth_it": 1, "out_of_scope": 1},
             "answered": {},
+            "neither": 0,
             "rebuttals": 0,
             "rates": {
                 "wrong": 0.0,
@@ -1200,6 +1203,7 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
                 "out_of_scope": 0.5,
                 "fixed": 0.0,
                 "declined": 0.0,
+                "neither": 0.0,
             },
         },
     ]
@@ -1210,16 +1214,16 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
     text = scenario.operator("review", "noise").out.splitlines()
     assert text[2:5] == [
         (
-            "severity  findings  wrong  intentional  not_worth_it  out_of_scope  unrecorded  fixed  declined  rebuttals"
-            "  wrong rate"
+            "severity  findings  wrong  intentional  not_worth_it  out_of_scope  unrecorded  fixed  declined  neither"
+            "  rebuttals  wrong rate"
         ),
         (
-            "blocking         2      1            0             0             0           1      0         0          0"
-            "         50%"
+            "blocking         2      1            0             0             0           1      0         0        0"
+            "          0         50%"
         ),
         (
-            "minor            2      0            0             1             1           0      0         0          0"
-            "          0%"
+            "minor            2      0            0             1             1           0      0         0        0"
+            "          0          0%"
         ),
     ]
 
@@ -1500,17 +1504,66 @@ def test_review_noise_counts_what_workers_answered_of_the_findings_not_dismissed
         ("minor", 2, {}, {"declined": 1}, 1),
     ]
     assert found["severity"][0]["rates"]["fixed"] == 0.5
+    # The rebuttal itself is the one finding neither dismissed nor answered.
+    assert [(g["key"], g["neither"], g["rates"]["neither"]) for g in found["severity"]] == [
+        ("blocking", 0, 0.0),
+        ("minor", 1, 0.5),
+    ]
     text = scenario.operator("review", "noise").out.splitlines()
     assert text[3:5] == [
         (
-            "blocking         2      1            0             0             0           0      1         0          0"
-            "         50%"
+            "blocking         2      1            0             0             0           0      1         0        0"
+            "          0         50%"
         ),
         (
-            "minor            2      0            0             0             0           0      0         1          1"
-            "          0%"
+            "minor            2      0            0             0             0           0      0         1        1"
+            "          1          0%"
         ),
     ]
+
+
+def test_review_noise_counts_the_loops_own_prs_or_other_peoples_apart(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`--own` counts the reviews of the loop's own PRs alone, `--others` those of other people's (DESIGN §21).
+
+    Only a finding on the loop's own PR goes to a worker, so the two read apart; both flags, or neither, count both.
+    """
+    sha = head(git_pool)
+    scenario.review(reviews(sha, ticket="PROJ-1"), reviewer=reviewer_reports(TWO_FINDINGS))
+    elsewhere = scenario.review(reviews(sha, "https://github.com/acme/api/pull/8"), reviewer=reviewer_reports(FINDINGS))
+    scenario.operator("dismiss", f"review:{elsewhere.id}", "1", "--reason", "wrong")
+
+    def counted(*flags: str) -> tuple[str, int, list[tuple[str, int, int]]]:
+        found = json.loads(scenario.operator("review", "noise", "--json", *flags).out)
+        return found["whose"], found["reviews"], [(g["key"], g["findings"], g["neither"]) for g in found["severity"]]
+
+    assert counted() == ("all", 2, [("blocking", 2, 1), ("minor", 1, 1)])
+    assert counted("--own", "--others") == counted()
+    assert counted("--own") == ("own", 1, [("blocking", 1, 1), ("minor", 1, 1)])
+    assert counted("--others") == ("others", 1, [("blocking", 1, 0)])
+    assert scenario.operator("review", "noise", "--own").out.startswith("1 done reviews of the loop's own PRs since ")
+    assert scenario.operator("review", "noise", "--others").out.startswith(
+        "1 done reviews of other people's PRs since ",
+    )
+
+
+def test_review_noise_counts_a_review_of_a_pr_a_ticket_holds_as_the_loops_own(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """A review started for no ticket counts as the loop's own once a ticket's unit holds its PR, as drafts read it."""
+    held = "https://github.com/acme/api/pull/9"
+    scenario.review(reviews(head(git_pool), held), reviewer=reviewer_reports(FINDINGS))
+    db.set_unit(scenario.conn, "PROJ-1", str(reviewing.root), "repo", pr_url=held)
+
+    def counted(flag: str) -> int:
+        return json.loads(scenario.operator("review", "noise", "--json", flag).out)["reviews"]
+
+    assert (counted("--own"), counted("--others")) == (1, 0)
 
 
 def test_a_rebuttal_the_operator_dismisses_waits_on_nobody(

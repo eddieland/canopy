@@ -117,3 +117,23 @@ def test_the_text_says_which_file_set_each_key(canopy_env: CanopyEnv, capsys: py
     assert f"  private file: {canopy_env.private_file}\n" in out
     assert re.search(r"\n  capacity\.max_workers +4  \(private file; default 2; at least 0\)\n", out)
     assert re.search(r"\n  policy\.plan +\"off\"  \(default; one of off, approve\)\n", out)
+
+
+def test_the_trusted_reviewers_are_shown_so_one_can_see_whether_canopys_own_reviewer_is_trusted(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`trust.trusted_reviewers` is text, but it is shown, `canopy:review` among it, before any review setting."""
+    assert main(["config", "show", "--json"]) == 0
+    [unset] = [s for s in json.loads(capsys.readouterr().out)["settings"] if s["key"] == "trust.trusted_reviewers"]
+    assert (unset["value"], unset["default"], unset["set_in"], unset["choices"]) == ([], [], None, [])
+    canopy_env.configure(canopy_env.private_file, {"trust": {"trusted_reviewers": [config.CANOPY_REVIEWER, "octocat"]}})
+    assert main(["config", "show", "--json"]) == 0
+    [found] = [s for s in json.loads(capsys.readouterr().out)["settings"] if s["key"] == "trust.trusted_reviewers"]
+    assert (found["value"], found["set_in"]) == (["canopy:review", "octocat"], "private")
+    assert main(["config", "show"]) == 0
+    out = capsys.readouterr().out
+    assert re.search(
+        r'\n  trust\.trusted_reviewers +\["canopy:review", "octocat"\]  \(private file; default \[\]\)\n',
+        out,
+    )

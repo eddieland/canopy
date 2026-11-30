@@ -393,9 +393,12 @@ def set_tick_query(conn: sqlite3.Connection, tick_id: int, *, due: bool) -> None
     records.update(records.Tick).set(query_due=int(due)).where("id = ?", tick_id).run(conn)
 
 
-def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool) -> None:
-    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39)."""
-    records.update(records.Tick).set(overseer_ran=int(ran)).where("id = ?", tick_id).run(conn)
+def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool, left: int | None = None) -> None:
+    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39).
+
+    `left` is how many kinds of work its state block left the overseer; None where the caller did not count them.
+    """
+    records.update(records.Tick).set(overseer_ran=int(ran), left=left).where("id = ?", tick_id).run(conn)
 
 
 def last_query_at(conn: sqlite3.Connection) -> str | None:

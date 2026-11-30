@@ -583,7 +583,7 @@ def _steps(
     # The disk check still holds the harness's dispatches, which fill a disk as the overseer's do (DESIGN §39).
     overseer = bool(rendered.left)
     halted = _halt(ctx, tick_id, log, overseer=overseer)
-    db.set_tick_overseer(ctx.conn, tick_id, ran=overseer and halted is None)
+    db.set_tick_overseer(ctx.conn, tick_id, ran=overseer and halted is None, left=len(rendered.left))
     if halted is not None:
         return finish(*halted)
     with _step(Step.OVERSEER) as traced:

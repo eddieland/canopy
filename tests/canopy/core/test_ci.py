@@ -1,7 +1,6 @@
 """What CI did on the PRs canopy observed (DESIGN §11): the CI page's report, over a journal of check runs by hand."""
 
 import sqlite3
-from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -10,7 +9,7 @@ import pytest
 
 from canopy.core import ci, db, records, spend
 from canopy.core.vocab import CheckConclusion, ResumeReason, RunKind, RunStatus
-from canopy.core.workspace import CheckRole
+from canopy.core.workspace import CheckRole, CheckRules
 from tests.canopy.helpers import check_ran, earlier, in_zone, kicked, worker_ran
 from tests.conftest import Journals
 
@@ -32,9 +31,9 @@ S, F, E, T, X, C, K, N = (
 )
 
 
-def no_roles(repo: str | None) -> Mapping[str, CheckRole]:
+def no_roles(repo: str | None) -> CheckRules:
     """A map that gives no check a role, so every check is CI."""
-    return {}
+    return CheckRules()
 
 
 def journal_of_checks(conn: sqlite3.Connection) -> None:
@@ -118,8 +117,8 @@ def test_a_check_its_repository_says_is_not_ci_counts_no_run(
     journal_of_checks(conn)
     db.touch_ticket(conn, "PROJ-2", "/ws")
     records.insert(records.TicketUnit, ticket_key="PROJ-2", repo="web", pr_url=PR_2).run(conn)
-    roles = {"web": {"deploy": role, "unit": CheckRole.IGNORE}}
-    found = ci.report(conn, NOW, 7, lambda repo: roles.get(repo or "", {}))
+    roles = {"web": CheckRules(roles={"dep*": role, "unit": CheckRole.IGNORE})}
+    found = ci.report(conn, NOW, 7, lambda repo: roles.get(repo or "", CheckRules()))
     assert [(c.name, c.red) for c in found.checks] == [
         ("e2e", 2),
         ("docs", 1),

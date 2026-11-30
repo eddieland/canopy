@@ -387,15 +387,18 @@ def test_a_resume_for_ci_alone_needs_a_failure_no_worker_had(
 
 
 @pytest.mark.parametrize(
-    ("head", "action"),
+    ("head", "recovered", "action"),
     [
-        pytest.param(HEAD, "refused:handled", id="red-to-red-at-the-same-head"),
-        pytest.param("def5678", "dispatch:resume", id="red-at-a-new-head"),
+        pytest.param(HEAD, False, "refused:handled", id="red-to-red-at-the-same-head"),
+        # A pass between the two failures does not make the later one new to a CI-alone resume (DESIGN §35).
+        pytest.param(HEAD, True, "refused:handled", id="red-green-red-at-the-same-head"),
+        pytest.param("def5678", False, "dispatch:resume", id="red-at-a-new-head"),
     ],
 )
 def test_a_commit_statuss_failure_is_handled_by_its_runs_number(
     observed: sqlite3.Connection,
     head: str,
+    recovered: bool,  # noqa: FBT001
     action: str,
 ) -> None:
     """A status has no run id, but its runs are numbered: one a worker had is behind the cursor, as a check run is."""
@@ -405,6 +408,8 @@ def test_a_commit_statuss_failure_is_handled_by_its_runs_number(
         "refused:handled"
     )
     observed.execute("UPDATE observed_prs SET head_sha = ?", (head,))
+    if recovered:
+        status_run(observed, "jenkins", "success", head=head)
     again = status_run(observed, "jenkins", "failure", head=head)
     assert again > had
     # The unit's cursor stays at `had`, which the guard reads: at the same head, only `had`'s run tells it was had.

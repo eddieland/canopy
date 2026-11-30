@@ -27,4 +27,12 @@ describe('SeasonDecoration', () => {
             cleanup()
         }
     })
+
+    it("strings winter's garland where there is room above, a snowflake or a mitten at each of seven places", () => {
+        render(<SeasonDecoration id="winter" aloft />)
+        expect(screen.getByTestId('season-garland').children).toHaveLength(7)
+        cleanup()
+        render(<SeasonDecoration id="winter" aloft={false} />)
+        expect(screen.queryByTestId('season-garland')).toBeNull()
+    })
 })

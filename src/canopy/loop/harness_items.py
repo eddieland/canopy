@@ -4,7 +4,8 @@ Eight reasons the overseer once recorded every tick their cause held are the har
 tick, after the derivation (§30) and before the overseer runs, the harness raises each one whose cause holds, read from
 the derivation's rows and the journal, and records it marked as its own, so no item hangs on a tick recording it again:
 
-- `needs_reviewer` and `ready_to_merge`, for a unit whose first row of §7 is `green_unreviewed` or `approved`;
+- `needs_reviewer` and `ready_to_merge`, for a unit whose first row of §7 is `green_unreviewed` or `approved`, naming
+  the PR's gates, its `human` and `merge` checks, still pending or failed (§30);
   `untrusted_review` while that row holds on a unit, unless feedback plans are on, which plan untrusted feedback too
   (§32);
 - `review_limit`, for a unit `review_pending` whose PR has had its review runs (§21); `review_failed`, for a PR whose
@@ -18,8 +19,9 @@ that refuses nothing, while a ticket's title or description as observed is not w
 approved, until the plan is approved again, superseded, or skipped (§25); `epic_drift`, while a member's plan whose
 planner said it departs from its epic's approved plan waits on the operator, until they approve it, approve the epic's
 plan again, or reply to either (`epics.drift`, §43); `check_stuck`, for a unit
-`ci_running` on one check alone, still pending `STUCK_AFTER` past every other check at its head finishing, which may not
-be CI, until it completes, the head moves, or its repository's map gives it a role (§30); and `unobserved_pr`, for a
+`ci_running` on one check alone, or on the checks its repository requires that have not reported, still pending
+`STUCK_AFTER` past every other check at its head finishing, which may not be CI or may be misnamed, until it completes,
+the head moves, or its repository's map gives it a role (§30); and `unobserved_pr`, for a
 unit whose PR URL names no PR, which no source reads, so the harness waits on its ticket (§39), until the unit names a
 PR or the operator forgets the ticket's work.
 
@@ -53,7 +55,7 @@ from canopy.runs import drafts, feedback_plans, policy
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
     from collections.abc import Set as AbstractSet
     from datetime import datetime
 
@@ -248,7 +250,8 @@ def _of_unit(
     """The items a unit's rows raise, from its PR at `url`, observed at `head`, at `now` (DESIGN §7, §21, §30).
 
     `needs_reviewer` and `ready_to_merge` count the feedback on it `passed` with no worker that is still left, so the
-    operator looks before a merge.
+    operator looks before a merge, and name the PR's gates still open, so a sign-off pending or a merge queue's status
+    failed is not read as CI.
 
     Yields:
         Each.
@@ -269,55 +272,132 @@ def _of_unit(
         yield Raised(key, REVIEW_LIMIT, limited, repo, pr=url)
         # At its limit, the unit is the next row's (DESIGN §21).
         phase = unit.phases[1] if len(unit.phases) > 1 else None
+    if phase is not Phase.GREEN_UNREVIEWED and phase is not Phase.APPROVED:
+        return
     left = f"; {passed_reviews.summary(passed)}: canopy show {key}" if passed else ""
+    gates, ci = _open_gates(ctx, repo, url, head) if head is not None else ("", False)
     if phase is Phase.GREEN_UNREVIEWED:
-        yield Raised(key, NEEDS_REVIEWER, f"{url} passes its checks and no person has approved it{left}", repo)
-    elif phase is Phase.APPROVED:
-        yield Raised(key, READY_TO_MERGE, f"{url} is approved by a person and waits to be merged{left}", repo)
+        # Green with no CI check at its head, as a PR with only gates is, it passed no CI to claim.
+        passes = f"{'passes CI' if ci else 'has no CI checks'}; {gates};" if gates else "passes its checks and"
+        yield Raised(key, NEEDS_REVIEWER, f"{url} {passes} no person has approved it{left}", repo)
+    else:
+        gated = f"; {gates}" if gates else ""
+        yield Raised(key, READY_TO_MERGE, f"{url} is approved by a person and waits to be merged{gated}{left}", repo)
+
+
+def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> tuple[str, bool]:
+    """Say which of the gates of the PR at `url`, the checks at `head` `repo` calls `human` or `merge`, are open.
+
+    A gate is not CI (§30): pending, it holds no unit at `ci_running`; failed, it makes none `ci_red`, and no worker is
+    sent to fix it, so the operator is the one told. One passed, or ended neither way, is left out.
+
+    Returns:
+        A clause each for the sign-offs pending, the merge gates pending, and the gates failed, or "" for none open,
+        and whether any CI check reported at `head`.
+    """
+    roles = ctx.workspace.check_roles(repo)
+    query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head).order_by("name")
+    human: list[str] = []
+    merge: list[str] = []
+    failed: list[str] = []
+    ci = False
+    for c in query.all(ctx.conn):
+        role = roles.role(c.name)
+        ci = ci or role is CheckRole.CI
+        if role is not CheckRole.HUMAN and role is not CheckRole.MERGE:
+            continue
+        if c.status is not CheckStatus.COMPLETED:
+            (human if role is CheckRole.HUMAN else merge).append(f"`{c.name}`")
+        elif c.conclusion in observe.FAILED:
+            failed.append(f"`{c.name}` ({role}, {c.conclusion})")
+    clauses = [
+        *([f"human sign-off pending: {', '.join(human)}"] if human else []),
+        *([f"merge gate pending: {', '.join(merge)}"] if merge else []),
+        *([f"gate failed: {', '.join(failed)}, not CI, so no worker is sent to fix it"] if failed else []),
+    ]
+    return "; ".join(clauses), ci
 
 
 def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) -> str | None:
-    """Name the one CI check of the PR at `url` in `repo` pending at `head` `STUCK_AFTER` past its others finishing.
+    """Name the CI check of the PR at `url` in `repo` pending at `head` `STUCK_AFTER` past its others finishing.
 
     Every other CI check there has completed and none failed; the time runs from when a source first saw the last of
-    their runs completed. A commit status has no run whose time the journal keeps, so it counts as finished but sets
-    no time. Two pending, no run to time, or one failed, which a worker's `resume` answers, raise nothing: none of
-    those tells a check that never completes from a slow build (§30).
+    their runs completed, a commit status's as a check run's. Two pending, no run to time, or one failed, which a
+    worker's `resume` answers, raise nothing: none of those tells a check that never completes from a slow build (§30).
+    The checks the repository requires that have not reported at `head` are named together, as ones whose names in
+    the map may be wrong, while no check that did report is pending.
 
     Returns:
-        The item's detail, naming the check and the map's key that gives it a role, or None.
+        The item's detail, naming the checks and the map's keys that give them a role, or None.
     """
     roles = ctx.workspace.check_roles(repo)
     query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head)
     checks = query.all(ctx.conn)
-    ci = [c for c in checks if roles.get(c.name, CheckRole.CI) is CheckRole.CI]
-    pending = [c.name for c in ci if c.status is not CheckStatus.COMPLETED]
+    ci = [c for c in checks if roles.role(c.name) is CheckRole.CI]
+    missing = sorted(roles.required - {c.name for c in ci})
+    running = [c.name for c in ci if c.status is not CheckStatus.COMPLETED]
     finished = [c for c in ci if c.status is CheckStatus.COMPLETED]
-    if len(pending) != 1 or any(c.conclusion in observe.FAILED for c in finished):
+    pending = missing or running
+    if not pending or (missing and running) or len(running) > 1:
         return None
-    last = _finished_at(ctx.conn, url, [c.run_id for c in finished if c.run_id is not None])
+    if any(c.conclusion in observe.FAILED for c in finished):
+        return None
+    last = _finished_at(ctx.conn, url, head, finished)
     if last is None or now - last < STUCK_AFTER:
         return None
+    waited = f"over {STUCK_AFTER // timedelta(minutes=1)} minutes after its other checks finished"
+    if len(missing) > 1:
+        names = ", ".join(f"`{name}`" for name in missing)
+        keys = ", ".join(f"`{json.dumps(name)}`" for name in missing)
+        return (
+            f"{names} have not reported on {url} at {head[:12]}, {waited}, and `[repos.{repo}.checks]` requires them, "
+            f"holding it at ci_running; where one of {keys} is not the check's name there, or it no longer runs, "
+            f"correct it or drop its `required`"
+        )
     [name] = pending
     # The name as a TOML key, quoted and escaped, so the line the item suggests is one the map accepts as written.
     key = json.dumps(name)
+    if missing:
+        return (
+            f"`{name}` has not reported on {url} at {head[:12]}, {waited}, and `[repos.{repo}.checks]` requires it, "
+            f"holding it at ci_running; if `{key}` is not the check's name there, or it no longer runs, correct it or "
+            f"drop its `required`"
+        )
     return (
-        f"`{name}` is still pending on {url} at {head[:12]}, over {STUCK_AFTER // timedelta(minutes=1)} minutes after "
-        f"its other checks finished, holding it at ci_running; if it is not CI, give it a role in "
+        f"`{name}` is still pending on {url} at {head[:12]}, {waited}, holding it at ci_running; if it is not CI, give "
+        f"it a role in "
         f'`[repos.{repo}.checks]`: `{key} = "merge"` for a merge queue, `"human"` for a sign-off, `"rollup"` for a job '
         f'that only waits on the others, or `"ignore"`'
     )
 
 
-def _finished_at(conn: sqlite3.Connection, url: str, run_ids: Iterable[int]) -> datetime | None:
-    """When a source first saw the last of the PR at `url`'s check runs `run_ids` completed.
+def _finished_at(
+    conn: sqlite3.Connection,
+    url: str,
+    head: str,
+    finished: Collection[records.ObservedCheck],
+) -> datetime | None:
+    """When a source first saw the last of the PR at `url`'s `finished` checks at `head` completed.
+
+    A check run is found by its id, and a commit status, which has none, by its latest ended run at `head`.
 
     Returns:
         The time, or None for no run the journal kept.
     """
-    query = sql.select("MAX(observed_at)").from_("observed_check_runs").where("pr_url = ?", url)
-    found = records.fetch_value(conn, str, query.where_in("run_id", list(run_ids)))
-    return None if found is None else db.parse_time(found)
+    run_ids = [c.run_id for c in finished if c.run_id is not None]
+    statuses = [c.name for c in finished if c.run_id is None]
+    runs = sql.select("MAX(observed_at)").from_("observed_check_runs").where("pr_url = ?", url)
+    status_runs = (
+        sql.select("MAX(observed_at)")
+        .from_("observed_status_runs")
+        .where("pr_url = ? AND head_sha = ? AND conclusion IS NOT NULL", url, head)
+    )
+    found = [
+        records.fetch_value(conn, str, runs.where_in("run_id", run_ids)),
+        records.fetch_value(conn, str, status_runs.where_in("name", statuses)),
+    ]
+    times = [db.parse_time(at) for at in found if at is not None]
+    return max(times, default=None)
 
 
 def _review_limit(ctx: Context, key: str, url: str, head: str | None) -> str | None:

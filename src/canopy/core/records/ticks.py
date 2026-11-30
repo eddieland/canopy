@@ -76,6 +76,10 @@ class Tick(Row):
     activity_tool: str | None
     activity: str | None
     activity_at: str | None
+    #: How many kinds of work its state block left the overseer after the harness's decisions (DESIGN §39), each one
+    #: of tickets to decide, chores, and reviews; None for a tick that ended before its block was rendered, and on a
+    #: tick from before canopy kept it.
+    left: int | None
 
 
 @dataclass(frozen=True)

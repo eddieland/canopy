@@ -170,7 +170,8 @@ The **Transcript** is the run's session, from its log, oldest first, strung on o
 is something the agent said, a dot a tool call, cyan when it worked and red when it didn't, and a diamond the end of a
 model call, whose darker band closes the turn above it:
 
-- its text, with its reasoning set in italics and marked `thinking`. Long thinking shows its first four lines and
+- its text, with its reasoning set in italics and marked `thinking`, its **bold**, *emphasis*, ~~struck~~, and
+  `code` drawn as such rather than left as asterisks. Long thinking shows its first four lines and
   **show N more lines** for the rest, since a model that thinks out loud rarely thinks briefly. **All open**, or a
   search that finds a line in the folded part, shows it whole;
 - each tool call, with an icon for the kind of thing it did (ran a command, read, wrote, searched), what it did, and

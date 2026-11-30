@@ -15,7 +15,8 @@ import type { SeasonId } from '@/lib/seasons'
  * - Halloween: a jack-o'-lantern whose candle flickers, a tombstone, and a black cat, under a cobweb with its spider,
  *   and a bat flapping by.
  * - Thanksgiving: a steaming pumpkin pie, a turkey, and two gourds, with leaves coming down.
- * - Winter: a gift with a bow, a tree whose lights twinkle, and a snowman, in falling snow.
+ * - Winter: a gift with a bow, a tree whose lights twinkle, and a snowman with a mug of cocoa, in falling snow, under
+ *   a garland of paper snowflakes and mittens.
  *
  * What hangs or flies is set only when `aloft`: in a slot too short for Sprig's bubble, Sprig stands over the blocks
  * above, and the air over the floor would cover them. Decoration only, hidden from a screen reader.

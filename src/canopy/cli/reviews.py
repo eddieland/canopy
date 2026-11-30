@@ -96,18 +96,24 @@ def cmd_review_export(click_ctx: click.Context, run_id: int) -> int:
     metavar="N",
     help="How many days of reviews to count.",
 )
+@click.option("--own", is_flag=True, help="Count the reviews of the loop's own PRs alone.")
+@click.option("--others", is_flag=True, help="Count the reviews of other people's PRs alone.")
 @click.option("--json", "as_json", is_flag=True, help="Print the tallies as one JSON object instead.")
 @click.pass_context
-def cmd_review_noise(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
+def cmd_review_noise(click_ctx: click.Context, *, days: int, own: bool, others: bool, as_json: bool) -> int:
     """Count the last days' review findings by severity, persona, and model, and what became of each.
 
     A finding dismissed `wrong` is the reviewer's noise; `intentional`, `not_worth_it`, and `out_of_scope` held and were
     left, the last for another PR. One not dismissed counts by a worker's latest answer to it, `fixed` or `declined`;
-    your dismissal wins over an answer. A rebuttal is a finding held as one of a worker's decline. The `wrong` rate is
-    the share of a group's findings dismissed so.
+    your dismissal wins over an answer, and `neither` counts those neither dismissed nor answered. A rebuttal is a
+    finding held as one of a worker's decline. The `wrong` rate is the share of a group's findings dismissed so.
+
+    The reviews of the loop's own PRs and of other people's count together, unless `--own` or `--others` keeps one:
+    only a finding on the loop's own PR goes to a worker, so only there can one be `fixed`.
     """
     ctx = open_context(click_ctx)
-    found = noise.tally(ctx.conn, db.format_time(datetime.now(UTC) - timedelta(days=days)))
+    whose: noise.Whose = "own" if own and not others else "others" if others and not own else "all"
+    found = noise.tally(ctx.conn, db.format_time(datetime.now(UTC) - timedelta(days=days)), whose)
     click.echo(json.dumps(found.as_json(), indent=2) if as_json else "\n".join(noise.lines(found)))
     return 0
 

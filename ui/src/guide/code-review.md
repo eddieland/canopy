@@ -139,7 +139,12 @@ It's easy to catch more bugs if you don't mind flagging a lot of non-bugs, so wa
 `canopy review noise` counts the last 90 days' findings by severity, persona, and model, and why you dismissed each.
 The ones you didn't dismiss count by what the worker last said of them, `fixed` or `declined`, beside how many came
 back as rebuttals. Your dismissal outranks the worker's answer: a finding the worker called fixed and you called wrong
-counts as wrong.
+counts as wrong. The ones nobody said anything about count as `neither`; when that column is the biggest, the rates
+beside it are guesses with decimal places.
+
+Reviews of the loop's own PRs and of other people's count together. `--own` or `--others` keeps one: only the loop's
+own PRs send findings to a worker, so a finding on someone else's PR is never `fixed`, and mixing the two flatters
+nobody.
 
 - A high `wrong` rate is a reviewer worth retuning: another model, another persona, or a sharper `REVIEW.md`.
 - A high `not worth it` rate is a reviewer that's right about things you've chosen to live with. Ask for fewer minor
