@@ -558,7 +558,7 @@ def _failed_at_head(
         c
         for c in reader.checks.get(pr["url"], [])
         if c.head_sha == pr["head"]
-        and roles.get(c.name, CheckRole.CI) is CheckRole.CI
+        and roles.role(c.name) is CheckRole.CI
         and c.status is CheckStatus.COMPLETED
         and c.conclusion in observe.FAILED
     ]

@@ -46,7 +46,7 @@ from canopy.runs import drafts
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Set as AbstractSet
+    from collections.abc import Container
     from datetime import datetime
 
     from canopy.core.config import Trust
@@ -262,7 +262,7 @@ def raised(
     conn: sqlite3.Connection,
     key: str,
     prs: Sequence[str],
-    not_ci: Mapping[str, AbstractSet[str]],
+    not_ci: Mapping[str, Container[str]],
 ) -> list[Raised]:
     """Return each failed check, conflict, and merged blocker on `prs` a feedback plan of `key` may cover, as read.
 
@@ -371,7 +371,7 @@ def take(
     conn: sqlite3.Connection,
     prs: Iterable[str],
     given: Sequence[Offered],
-    not_ci: Mapping[str, AbstractSet[str]],
+    not_ci: Mapping[str, Container[str]],
 ) -> Snapshot:
     """Return what the journal's latest reads hold of `prs`, with the review items `given` to a planner: its snapshot.
 
@@ -891,7 +891,7 @@ def _moved(
     conn: sqlite3.Connection,
     plan_id: int,
     then: records.FeedbackPlanPr,
-    not_ci: AbstractSet[str],
+    not_ci: Container[str],
 ) -> list[Change]:
     """What changed at a plan's PR's head: the head itself, or the checks, conflict, and blocker while it did not move.
 

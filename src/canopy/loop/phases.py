@@ -874,18 +874,18 @@ class _World:
         """Derive the CI rows from the PR's checks at its head, those its repository gives no other role (§30).
 
         A failure is new when its check run was first observed after the unit's `ci` cursor, a journal number (§35); a
-        commit status, which has no run, only while the cursor is empty.
+        commit status, which has no run, only while the cursor is empty. A check the repository requires that has not
+        reported at the head is pending.
 
         Returns:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.
         """
         roles = self.ctx.workspace.check_roles(repo)
         ci = [
-            c
-            for c in self.checks.get(pr.url, [])
-            if c.head_sha == pr.head_sha and roles.get(c.name, CheckRole.CI) is CheckRole.CI
+            c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha and roles.role(c.name) is CheckRole.CI
         ]
-        pending = any(c.status is not CheckStatus.COMPLETED for c in ci)
+        missing = roles.required - {c.name for c in ci}
+        pending = bool(missing) or any(c.status is not CheckStatus.COMPLETED for c in ci)
         failed = [c for c in ci if c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED]
         phases = [Phase.CI_RUNNING] if pending else []
         cursor = unit.ci_cursor

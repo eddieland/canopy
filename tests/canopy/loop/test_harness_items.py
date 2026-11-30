@@ -761,6 +761,29 @@ def test_a_slow_check_beside_one_pending_or_failed_raises_nothing(
     assert attention.CHECK_STUCK not in {reason for _, reason in scenario.attention()}
 
 
+def test_a_required_check_that_never_reports_holds_the_pr_and_names_the_key_to_fix(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """A CI check the map requires, its name mistyped or its workflow gone, never lets the PR pass its checks."""
+    scenario.configures("workspace", repos={"repo": {"checks": {"ci/main": {"required": True}}}})
+    queued_on_a_pr(scenario, github_state)
+    # Only the build reported: the PR does not pass its checks, so no one is asked to review it.
+    assert scenario.attention() == []
+    scenario.time_passes(minutes=61)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario) == (
+        f"`ci/main` has not reported on {PR} at abc1234, over 60 minutes after its other checks finished, and "
+        '`[repos.repo.checks]` requires it, holding it at ci_running; if `"ci/main"` is not the check\'s name there, '
+        "or it no longer runs, correct it or drop its `required`"
+    )
+    # Once it reports and passes, the PR waits on its reviewer.
+    github_checks(github_state, {"name": "ci/main", "status": "completed", "conclusion": "success", "run_id": 12})
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "needs_reviewer")]
+
+
 @pytest.mark.parametrize("reason", sorted(harness_items.REASONS))
 def test_the_overseer_is_refused_an_item_the_harness_raises(
     canopy_env: CanopyEnv,

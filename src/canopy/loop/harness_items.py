@@ -282,7 +282,8 @@ def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) ->
     Every other CI check there has completed and none failed; the time runs from when a source first saw the last of
     their runs completed. A commit status has no run whose time the journal keeps, so it counts as finished but sets
     no time. Two pending, no run to time, or one failed, which a worker's `resume` answers, raise nothing: none of
-    those tells a check that never completes from a slow build (§30).
+    those tells a check that never completes from a slow build (§30). A check the repository requires that has not
+    reported at `head` is pending, and named as one whose name in the map may be wrong.
 
     Returns:
         The item's detail, naming the check and the map's key that gives it a role, or None.
@@ -290,8 +291,9 @@ def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) ->
     roles = ctx.workspace.check_roles(repo)
     query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head)
     checks = query.all(ctx.conn)
-    ci = [c for c in checks if roles.get(c.name, CheckRole.CI) is CheckRole.CI]
-    pending = [c.name for c in ci if c.status is not CheckStatus.COMPLETED]
+    ci = [c for c in checks if roles.role(c.name) is CheckRole.CI]
+    missing = sorted(roles.required - {c.name for c in ci})
+    pending = [c.name for c in ci if c.status is not CheckStatus.COMPLETED] + missing
     finished = [c for c in ci if c.status is CheckStatus.COMPLETED]
     if len(pending) != 1 or any(c.conclusion in observe.FAILED for c in finished):
         return None
@@ -301,9 +303,16 @@ def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) ->
     [name] = pending
     # The name as a TOML key, quoted and escaped, so the line the item suggests is one the map accepts as written.
     key = json.dumps(name)
+    waited = f"over {STUCK_AFTER // timedelta(minutes=1)} minutes after its other checks finished"
+    if missing:
+        return (
+            f"`{name}` has not reported on {url} at {head[:12]}, {waited}, and `[repos.{repo}.checks]` requires it, "
+            f"holding it at ci_running; if `{key}` is not the check's name there, or it no longer runs, correct it or "
+            f"drop its `required`"
+        )
     return (
-        f"`{name}` is still pending on {url} at {head[:12]}, over {STUCK_AFTER // timedelta(minutes=1)} minutes after "
-        f"its other checks finished, holding it at ci_running; if it is not CI, give it a role in "
+        f"`{name}` is still pending on {url} at {head[:12]}, {waited}, holding it at ci_running; if it is not CI, give "
+        f"it a role in "
         f'`[repos.{repo}.checks]`: `{key} = "merge"` for a merge queue, `"human"` for a sign-off, `"rollup"` for a job '
         f'that only waits on the others, or `"ignore"`'
     )

@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Final, Literal, NotRequired, TypedDict, assert
 from canopy.core import conversation, db, item_numbers, observe, records, sql
 from canopy.core.items import ACTION_PREFIX
 from canopy.core.vocab import CheckStatus, Phase, ReviewItem, ReviewState, SourceKind, TicketState
-from canopy.core.workspace import CheckRole
+from canopy.core.workspace import CheckRole, CheckRules
 from canopy.loop import attention, harness_items, harness_reviews, phases
 from canopy.reviews import review_requests
 
@@ -554,7 +554,7 @@ class Reader:
             "observed": "fresh",
             "observed_at": pr.observed_at,
             "pr": _pr(url, pr),
-            "checks": _checks([c for c in self.checks.get(url, []) if c.head_sha == pr.head_sha], {}),
+            "checks": _checks([c for c in self.checks.get(url, []) if c.head_sha == pr.head_sha], CheckRules()),
         }
 
     # A ticket
@@ -836,21 +836,23 @@ def _result(stored: str | None) -> list[str]:
     return [str(x) for x in json.loads(stored)] if stored is not None else []
 
 
-def _checks(checks: Iterable[records.ObservedCheck], roles: Mapping[str, CheckRole]) -> ChecksState:
+def _checks(checks: Collection[records.ObservedCheck], roles: CheckRules) -> ChecksState:
     """Summarize the checks at a PR's head as the phase table reads them (DESIGN §7): passed, pending, or failed.
 
     Args:
         checks: The checks at the head.
-        roles: The role its repository gives each check it names; every other one is CI (DESIGN §30).
+        roles: The role its repository gives each check, and the checks it requires (DESIGN §30).
 
     Returns:
-        How many passed, the names of those pending, each failure whole, and the stale and human checks when any.
+        How many passed, the names of those pending, a required one not reported among them, each failure whole, and
+        the stale and human checks when any.
     """
     found: ChecksState = {"passed": 0, "pending": [], "failed": []}
     stale: list[str] = []
     people: list[HumanCheck] = []
+    found["pending"].extend(sorted(roles.required - {c.name for c in checks}))
     for c in checks:
-        role = roles.get(c.name, CheckRole.CI)
+        role = roles.role(c.name)
         match role:
             case CheckRole.CI:
                 pass
