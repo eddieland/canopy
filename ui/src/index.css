@@ -1736,6 +1736,24 @@ slowing as they fade, about five seconds each. Unseen at rest, its first frame, 
     }
 }
 
+/* What hangs on a thread swings from where it hangs, a few degrees each way. */
+@keyframes buddy-swing {
+    0%,
+    100% {
+        transform: rotate(-5deg);
+    }
+    50% {
+        transform: rotate(5deg);
+    }
+}
+
+@utility animate-buddy-swing {
+    transform-origin: 0 0;
+    @media (prefers-reduced-motion: no-preference) {
+        animation: buddy-swing 4.6s ease-in-out infinite;
+    }
+}
+
 @utility animate-buddy-twinkle {
     transform-box: fill-box;
     transform-origin: center;

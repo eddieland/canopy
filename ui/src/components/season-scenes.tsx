@@ -1,4 +1,4 @@
-import { Butterfly, Firework, Piece, Rainbow, Spider } from '@/components/season-pieces'
+import { Butterfly, Firework, PaperFlake, Piece, Rainbow, Spider } from '@/components/season-pieces'
 import { along, FLAKE, wire } from '@/components/season-shapes'
 import type { Swag } from '@/components/season-shapes'
 import type { SeasonId } from '@/lib/seasons'
@@ -89,31 +89,33 @@ const SNOW = [
     { x: 106, y: 36, size: 1.8, pace: '[animation-delay:-1s] [animation-duration:5.8s]' },
 ]
 
-/** The garland's string across the top of winter's air, in two swags. */
-const GARLAND: readonly Swag[] = [
-    [
-        [2, 3],
-        [29, 13],
-        [56, 5],
-    ],
-    [
-        [56, 5],
-        [83, 13],
-        [110, 3],
-    ],
+/** The garland's string across the top of winter's air, one long swag from corner to corner. */
+const GARLAND: Swag = [
+    [1, 2],
+    [56, 24],
+    [111, 2],
 ]
 
-/** A mitten hanging by its cuff from 0 0, thumb to the right. */
+/** A mitten hanging by its cuff from 0 0, thumb to the right: the hand, its thumb, and the side the light misses. */
 const MITTEN = {
     hand: 'M-1.5 1.2 L-1.5 4.2 A1.5 1.5 0 0 0 1.5 4.2 L1.5 1.2 Z',
     thumb: 'M1.2 2 C2.6 1.4 3 2.6 2.4 3.4 C2 3.9 1.4 3.8 1.2 3.6 Z',
+    shade: 'M0.5 1.2 L0.5 5.3 A1.5 1.5 0 0 0 1.5 4.2 L1.5 1.2 Z',
 }
 
 /** The mittens' colors, in the order they hang. */
 const MITTEN_COLORS = ['fill-flair-red', 'fill-buddy-hat-blue', 'fill-buddy-hat-band']
 
-/** What hangs off the garland, a paper snowflake and a mitten by turns: where each hangs. */
-const GARLAND_HUNG = GARLAND.flatMap((swag) => [0.18, 0.5, 0.82].map((t) => along(swag, t)))
+/** What hangs off the garland, a paper snowflake and a mitten by turns: where each hangs, and when it swings. */
+const GARLAND_HUNG = [
+    { t: 0.1, pace: '' },
+    { t: 0.233, pace: '[animation-delay:-2.3s]' },
+    { t: 0.367, pace: '[animation-delay:-0.9s]' },
+    { t: 0.5, pace: '[animation-delay:-3.2s]' },
+    { t: 0.633, pace: '[animation-delay:-1.5s]' },
+    { t: 0.767, pace: '[animation-delay:-2.8s]' },
+    { t: 0.9, pace: '[animation-delay:-0.4s]' },
+].map(({ t, pace }) => ({ at: along(GARLAND, t), pace }))
 
 /** The lights strung round the tree: where each hangs, its color, and when it twinkles. */
 const TREE_LIGHTS = [
@@ -834,17 +836,17 @@ export const SCENES: Record<SeasonId, Scene> = {
                         className="stroke-buddy-hat-blue"
                     />
                     <path d="M16.6 19.4 L22.2 19.4 L21.8 24.2 Q19.4 25.2 17 24.2 Z" className="fill-buddy-hat-blue" />
+                    <path d="M16.75 21.2 L22.05 21.2 L21.95 22.4 L16.85 22.4 Z" className="fill-buddy-hat-cloth" />
                     <path
                         d="M20.6 19.4 L22.2 19.4 L21.8 24.2 Q21 24.6 20.2 24.7 Z"
                         className="fill-buddy-pupil opacity-20"
                     />
                     <path
-                        d={FLAKE}
-                        transform="translate(18.8 22.2) scale(1.2)"
+                        d="M17 20 L17.2 23.6"
                         fill="none"
-                        strokeWidth="0.3"
+                        strokeWidth="0.4"
                         strokeLinecap="round"
-                        className="stroke-buddy-hat-cloth"
+                        className="stroke-buddy-eye opacity-40"
                     />
                     <ellipse cx="19.4" cy="19.4" rx="2.8" ry="0.8" className="fill-buddy-hat-blue" />
                     <ellipse cx="19.4" cy="19.4" rx="2.3" ry="0.55" className="fill-buddy-ghost-vex-shade" />
@@ -857,35 +859,39 @@ export const SCENES: Record<SeasonId, Scene> = {
         ),
         air: (
             <svg viewBox="0 0 112 80" className="absolute top-0 left-0 h-20 w-28">
-                {/* A garland strung across the top: paper snowflakes and mittens by turns, each on its thread. */}
+                {/* A garland strung across the top: paper snowflakes and mittens by turns, each swinging on its
+                    thread, the mittens' thumbs turned in toward the middle. */}
                 <path
-                    d={wire(GARLAND)}
+                    d={wire([GARLAND])}
                     fill="none"
                     strokeWidth="0.5"
                     strokeLinecap="round"
                     className="stroke-buddy-ghost-facet"
                 />
-                {GARLAND_HUNG.map(([x, y], i) =>
+                {GARLAND_HUNG.map(({ at: [x, y], pace }, i) =>
                     i % 2 === 0 ? (
-                        <g key={`${x} ${y}`} fill="none" strokeLinecap="round" className="stroke-buddy-ghost-eye">
-                            <path d={`M${x} ${y} L${x} ${y + 2}`} strokeWidth="0.4" className="opacity-60" />
-                            <path d={FLAKE} transform={`translate(${x} ${y + 5.4}) scale(3.4)`} strokeWidth="0.22" />
-                        </g>
+                        <PaperFlake key={x} x={x} y={y} drop={2} size={3.6} pace={pace} />
                     ) : (
-                        <g key={`${x} ${y}`} transform={`translate(${x} ${y}) scale(1.5)`}>
-                            <g className={MITTEN_COLORS[((i - 1) / 2) % MITTEN_COLORS.length]}>
-                                <path d={MITTEN.thumb} />
-                                <path d={MITTEN.hand} />
+                        <g key={x} transform={`translate(${x} ${y})`}>
+                            <g className={cn('animate-buddy-swing', pace)}>
+                                <path d="M0 0 L0 2" strokeWidth="0.35" className="stroke-buddy-ghost-facet" />
+                                <g transform={`translate(0 2) scale(${x < 56 ? 1.6 : -1.6} 1.6)`}>
+                                    <g className={MITTEN_COLORS[((i - 1) / 2) % MITTEN_COLORS.length]}>
+                                        <path d={MITTEN.thumb} />
+                                        <path d={MITTEN.hand} />
+                                    </g>
+                                    <path d={MITTEN.shade} className="fill-buddy-pupil opacity-20" />
+                                    <rect
+                                        x="-1.8"
+                                        y="0"
+                                        width="3.6"
+                                        height="1.4"
+                                        rx="0.4"
+                                        strokeWidth="0.2"
+                                        className="fill-buddy-hat-cloth stroke-buddy-ghost-facet"
+                                    />
+                                </g>
                             </g>
-                            <rect
-                                x="-1.8"
-                                y="0"
-                                width="3.6"
-                                height="1.4"
-                                rx="0.4"
-                                strokeWidth="0.25"
-                                className="fill-buddy-hat-cloth stroke-buddy-ghost-facet"
-                            />
                         </g>
                     ),
                 )}

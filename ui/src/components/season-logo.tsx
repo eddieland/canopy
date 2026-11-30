@@ -1,5 +1,5 @@
-import { Cobweb, Spider } from '@/components/season-pieces'
-import { along, FLAKE, wire } from '@/components/season-shapes'
+import { Cobweb, PaperFlake, Spider } from '@/components/season-pieces'
+import { along, wire } from '@/components/season-shapes'
 import type { Swag } from '@/components/season-shapes'
 import type { SeasonId } from '@/lib/seasons'
 import { cn } from '@/lib/utils'
@@ -53,6 +53,9 @@ const BULB_PACES = [
     '[animation-delay:-1s]',
 ]
 
+/** When each paper snowflake swings, so no two swing together. */
+const SWING_PACES = ['', '[animation-delay:-1.7s]', '[animation-delay:-3.1s]']
+
 /** Where each bulb hangs: a quarter, half, and three quarters along each swag. */
 const BULBS = SWAGS.flatMap((swag) => [0.22, 0.5, 0.78].map((t) => along(swag, t)))
 
@@ -83,14 +86,9 @@ const OVER_LOGO: Record<SeasonId, React.JSX.Element | null> = {
                 strokeLinecap="round"
                 className="stroke-buddy-leaf-shade"
             />
-            {/* A paper snowflake on a thread off each pin, turning a little slower than the bulbs twinkle. */}
+            {/* A paper snowflake on a thread off each pin, swinging a little, each in its own time. */}
             {PINS.map(([x, y], i) => (
-                <g key={`${x} ${y}`} fill="none" strokeLinecap="round" className="stroke-buddy-ghost-eye">
-                    <path d={`M${x} ${y} L${x} ${y + 2.4}`} strokeWidth="0.4" className="opacity-60" />
-                    <g className={cn('animate-buddy-twinkle [animation-duration:3.4s]', BULB_PACES[(i * 2 + 1) % 6])}>
-                        <path d={FLAKE} transform={`translate(${x} ${y + 5.2}) scale(2.8)`} strokeWidth="0.25" />
-                    </g>
-                </g>
+                <PaperFlake key={`${x} ${y}`} x={x} y={y} drop={2} size={2.6} pace={SWING_PACES[i % 3] ?? ''} />
             ))}
             {BULBS.map(([x, y], i) => (
                 <g
