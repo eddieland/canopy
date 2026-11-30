@@ -87,9 +87,11 @@ const OVER_LOGO: Record<SeasonId, React.JSX.Element | null> = {
                 className="stroke-buddy-leaf-shade"
             />
             {/* A paper snowflake on a thread off each pin, swinging a little, each in its own time. */}
-            {PINS.map(([x, y], i) => (
-                <PaperFlake key={`${x} ${y}`} x={x} y={y} drop={2} size={2.6} pace={SWING_PACES[i % 3] ?? ''} />
-            ))}
+            <g data-testid="logo-flakes">
+                {PINS.map(([x, y], i) => (
+                    <PaperFlake key={`${x} ${y}`} x={x} y={y} drop={2} size={2.6} pace={SWING_PACES[i % 3] ?? ''} />
+                ))}
+            </g>
             {BULBS.map(([x, y], i) => (
                 <g
                     key={`${x} ${y}`}

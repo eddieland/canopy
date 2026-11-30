@@ -868,33 +868,35 @@ export const SCENES: Record<SeasonId, Scene> = {
                     strokeLinecap="round"
                     className="stroke-buddy-ghost-facet"
                 />
-                {GARLAND_HUNG.map(({ at: [x, y], pace }, i) =>
-                    i % 2 === 0 ? (
-                        <PaperFlake key={x} x={x} y={y} drop={2} size={3.6} pace={pace} />
-                    ) : (
-                        <g key={x} transform={`translate(${x} ${y})`}>
-                            <g className={cn('animate-buddy-swing', pace)}>
-                                <path d="M0 0 L0 2" strokeWidth="0.35" className="stroke-buddy-ghost-facet" />
-                                <g transform={`translate(0 2) scale(${x < 56 ? 1.6 : -1.6} 1.6)`}>
-                                    <g className={MITTEN_COLORS[((i - 1) / 2) % MITTEN_COLORS.length]}>
-                                        <path d={MITTEN.thumb} />
-                                        <path d={MITTEN.hand} />
+                <g data-testid="season-garland">
+                    {GARLAND_HUNG.map(({ at: [x, y], pace }, i) =>
+                        i % 2 === 0 ? (
+                            <PaperFlake key={x} x={x} y={y} drop={2} size={3.6} pace={pace} />
+                        ) : (
+                            <g key={x} transform={`translate(${x} ${y})`}>
+                                <g className={cn('animate-buddy-swing', pace)}>
+                                    <path d="M0 0 L0 2" strokeWidth="0.35" className="stroke-buddy-ghost-facet" />
+                                    <g transform={`translate(0 2) scale(${x < 56 ? 1.6 : -1.6} 1.6)`}>
+                                        <g className={MITTEN_COLORS[((i - 1) / 2) % MITTEN_COLORS.length]}>
+                                            <path d={MITTEN.thumb} />
+                                            <path d={MITTEN.hand} />
+                                        </g>
+                                        <path d={MITTEN.shade} className="fill-buddy-pupil opacity-20" />
+                                        <rect
+                                            x="-1.8"
+                                            y="0"
+                                            width="3.6"
+                                            height="1.4"
+                                            rx="0.4"
+                                            strokeWidth="0.2"
+                                            className="fill-buddy-hat-cloth stroke-buddy-ghost-facet"
+                                        />
                                     </g>
-                                    <path d={MITTEN.shade} className="fill-buddy-pupil opacity-20" />
-                                    <rect
-                                        x="-1.8"
-                                        y="0"
-                                        width="3.6"
-                                        height="1.4"
-                                        rx="0.4"
-                                        strokeWidth="0.2"
-                                        className="fill-buddy-hat-cloth stroke-buddy-ghost-facet"
-                                    />
                                 </g>
                             </g>
-                        </g>
-                    ),
-                )}
+                        ),
+                    )}
+                </g>
                 {/* Snow coming down, flakes and dots, each at a pace and a start of its own. */}
                 {SNOW.map(({ x, y, size, pace }) => (
                     <g key={`${x} ${y}`} className={cn('animate-buddy-fall', pace)}>
