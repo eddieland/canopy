@@ -7,6 +7,7 @@ import html
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import tomllib
@@ -69,6 +70,9 @@ STEP_SUMMARY: Final = "GITHUB_STEP_SUMMARY"
 SUMMARY_REPORT_CHARS: Final = 6000
 #: How many failed tests the run's page shows the report of: GitHub drops a whole summary that is too long.
 SUMMARY_REPORTS: Final = 40
+#: How many failed tests the run's page names: a run that fails more than this fails for one cause, and the names of
+#: thousands would cost the page its summary.
+SUMMARY_IDS: Final = 200
 #: How many failed tests are named in an annotation each: GitHub shows ten errors of a step.
 ANNOTATIONS: Final = 10
 
@@ -137,26 +141,36 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     ]
     if not path or not failed:
         return
+    runtime = int(terminalreporter.config.getoption("--runtime"))
     with Path(path).open("a", encoding="utf-8") as summary:
-        summary.write(failures_markdown(failed))
-    for report in failed[:ANNOTATIONS]:
+        summary.write(failures_markdown(failed, options=() if runtime == Version.TWO else (f"--runtime={runtime}",)))
+    # A test that failed in its call and again in its teardown takes one annotation, not two.
+    by_test = {report.nodeid: report for report in reversed(failed)}
+    for report in list(reversed(by_test.values()))[:ANNOTATIONS]:
         terminalreporter.write_line(failure_annotation(report))
 
 
-def failures_markdown(failed: Sequence[pytest.TestReport]) -> str:
+def failures_markdown(failed: Sequence[pytest.TestReport], *, options: Sequence[str] = ()) -> str:
     """The failed tests as Markdown for a run's page: their ids, the command to run them again, and their reports.
+
+    Args:
+        failed: The reports of the tests that failed, a test's call and its teardown each one of its own.
+        options: What the command to run them again passes pytest besides the tests, such as the run's `--runtime`.
 
     Returns:
         The Markdown, ending in a blank line so the next step's summary starts a block of its own.
     """
     ids = list(dict.fromkeys(report.nodeid for report in failed))
+    named = ids[:SUMMARY_IDS]
+    # An id is escaped as HTML, not put in a Markdown code span, which a backtick in a parameter's id would end.
     lines = [
         f"### {len(ids)} failed",
         "",
-        *(f"- `{node}`" for node in ids),
+        *(f"- <code>{html.escape(node)}</code>" for node in named),
+        *([f"- and {len(ids) - len(named)} more, in the job's log"] if len(ids) > len(named) else []),
         "",
         "```sh",
-        "uv run pytest " + " ".join(f"'{node}'" for node in ids),
+        shlex.join(["uv", "run", "pytest", *options, *named]),
         "```",
         "",
     ]
@@ -187,8 +201,14 @@ def failure_annotation(report: pytest.TestReport) -> str:
     message = str(crash.message) if crash is not None else lines[-1] if lines else report.outcome
     # GitHub reads these characters back from their escapes, and would otherwise end the command or a property early.
     escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    title = report.nodeid.replace("%", "%25").replace(",", "%2C").replace("::", " ")
-    return f"::error file={file},line={(line or 0) + 1},title={title}::{escaped}"
+    title = _property(report.nodeid.replace("::", " "))
+    return f"::error file={_property(file)},line={(line or 0) + 1},title={title}::{escaped}"
+
+
+def _property(value: str) -> str:
+    """`value` as a workflow command's property, where a comma would start the next one and a colon end them all."""
+    escaped = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return escaped.replace(":", "%3A").replace(",", "%2C")
 
 
 @pytest.fixture(autouse=True)
