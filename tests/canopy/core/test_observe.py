@@ -262,6 +262,26 @@ def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_endin
     assert (named.kind, named.subject, named.id) == (NumberedItem.STATUS_RUN, PR, str(kept[0].id))
 
 
+def test_a_status_run_after_the_newest_one_is_removed_takes_a_number_of_its_own(
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """A run's row id names its number, so the upkeep removing the newest row leaves its id to no later run."""
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    status = {"kind": "check", "pr": PR, "head_sha": "abc1234", "name": "jenkins", "status": "completed"}
+    prints(connector_state, pr, {**status, "conclusion": "failure"})
+    run(ctx)
+    [removed] = records.select(records.ObservedStatusRun).all(ctx.conn)
+    records.delete(records.ObservedStatusRun).where("id = ?", removed.id).run(ctx.conn)
+    prints(connector_state, pr, {**status, "head_sha": "def5678", "conclusion": "failure"})
+    run(ctx)
+    [later] = records.select(records.ObservedStatusRun).all(ctx.conn)
+    assert later.id != removed.id
+    assert later.number is not None
+    assert removed.number is not None
+    assert later.number > removed.number
+
+
 def test_a_prs_title_is_kept_to_one_line_cut_and_marked_and_none_when_not_printed(
     ctx: Context,
     connector_state: Path,

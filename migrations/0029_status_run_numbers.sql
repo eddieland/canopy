@@ -23,6 +23,29 @@ INSERT INTO sqlite_sequence (name, seq) SELECT 'item_numbers_new', seq FROM sqli
 DROP TABLE item_numbers;
 ALTER TABLE item_numbers_new RENAME TO item_numbers;
 
--- The run's journal number, taken when a source first observed it ended; NULL while it runs, and for a run that ended
--- before this column.
-ALTER TABLE observed_status_runs ADD COLUMN number INTEGER;
+-- A run's row id is its item's id, which `item_numbers` keeps after the journal's upkeep removes the row: so the row id
+-- is never given twice (AUTOINCREMENT), or a later run that took a removed one's id would take its number too. SQLite
+-- cannot make a column AUTOINCREMENT in place, so the table is rebuilt with every row and index it had; no table
+-- references it. Ids removed before this migration were never numbered, so the new table goes on from the highest kept.
+CREATE TABLE observed_status_runs_new (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    pr_url       TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    head_sha     TEXT NOT NULL,
+    conclusion   TEXT CHECK (
+        conclusion IN (
+            'success', 'failure', 'error', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required',
+            'startup_failure', 'stale'
+        )
+    ),
+    observed_at  TEXT NOT NULL,
+    -- The run's journal number, taken when a source first observed it ended; NULL while it runs, and for a run that
+    -- ended before this column.
+    number       INTEGER
+);
+INSERT INTO observed_status_runs_new (id, pr_url, name, head_sha, conclusion, observed_at)
+SELECT id, pr_url, name, head_sha, conclusion, observed_at FROM observed_status_runs;
+DROP TABLE observed_status_runs;
+ALTER TABLE observed_status_runs_new RENAME TO observed_status_runs;
+CREATE INDEX observed_status_runs_context ON observed_status_runs(pr_url, name, head_sha);
+CREATE INDEX observed_status_runs_observed ON observed_status_runs(observed_at);

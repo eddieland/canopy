@@ -215,7 +215,7 @@ def _ended(
     if reason == MULTI_REPO:
         return answered
     if reason == NOTICE_RERUN:
-        # A check run the journal no longer holds names no check: it stays, until its ticket is done or stopped.
+        # A run the journal no longer holds names no check: it stays, until its ticket is done or stopped.
         return item is not None and _rerun(conn, item)
     return False
 
@@ -259,17 +259,16 @@ def _rerun(conn: sqlite3.Connection, item: records.ItemNumber) -> bool:
         for table in (
             records.view(_CheckRun).from_("observed_check_runs").where("pr_url = ?", item.subject),
             records.view(_CheckRun).from_("observed_checks").where("pr_url = ?", item.subject),
+            # A status has no run id; its runs are kept apart, each by its row.
+            records.view(_CheckRun, "name, NULL AS run_id, number")
+            .from_("observed_status_runs")
+            .where("pr_url = ? AND number IS NOT NULL", item.subject),
         )
         for run in table.all(conn)
     ]
     if item.kind is NumberedItem.STATUS_RUN:
-        # A status's run is named by its row, which has no run id.
-        statuses = records.select(records.ObservedStatusRun).where(
-            "pr_url = ? AND number = ?",
-            item.subject,
-            item.number,
-        )
-        names = {run.name for run in statuses.all(conn)}
+        # A status's run is named by its row, which has no run id: its number tells it.
+        names = {run.name for run in runs if run.run_id is None and run.number == item.number}
     else:
         names = {run.name for run in runs if str(run.run_id) == item.id}
     return any(run.name in names and run.number is not None and run.number > item.number for run in runs)
@@ -277,7 +276,7 @@ def _rerun(conn: sqlite3.Connection, item: records.ItemNumber) -> bool:
 
 @dataclass(frozen=True)
 class _CheckRun(records.View):
-    """A check run observed on a PR, from either table that holds one: its check's name, its id, and its number."""
+    """A run of a check observed on a PR, from any table that holds one: its check's name, its id, and its number."""
 
     name: str
     run_id: int | None

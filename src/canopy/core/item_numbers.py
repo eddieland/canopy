@@ -1,11 +1,11 @@
 """Journal numbers (DESIGN §35): what a cursor names, one order for every kind of item it passes.
 
-Each comment, review, review comment, comment on a PR's conversation, completed check run, and ended run of a commit
-status (by its row in `observed_status_runs`, a status having no run id) takes the next number when a source first
-observes it, and keeps it across later reads of its subject, which replace the observation's row but never its number;
-a canopy review run takes one when it ends. An item is newer than a cursor when its number is
-larger: it was first observed after the item the cursor names. Neither the source's ids, which no tracker orders, nor
-its times, which a late submission backdates, give that order.
+Each comment, review, review comment, and comment on a PR's conversation takes the next number when a source first
+observes it, and a check run or a commit status's run (by its row in `observed_status_runs`, a status having no run
+id) when a source first observes it ended, which may be after it saw it running. Each keeps its number across later
+reads of its subject, which replace the observation's row but never its number; a canopy review run takes one when it
+ends. An item is newer than a cursor when its number is larger: it was numbered after the item the cursor names.
+Neither the source's ids, which no tracker orders, nor its times, which a late submission backdates, give that order.
 
 A review item's number also records the live tick, closed `ok`, whose overseer was first shown its text and decided
 its ticket, so the state block shows a body once (DESIGN §30): as it closes, a tick marks what it showed of each ticket
@@ -123,7 +123,11 @@ def describe(item: records.ItemNumber) -> str:
     """Say what a cursor's number names in the source's terms, for a live read that has no numbers (DESIGN §35).
 
     Returns:
-        Its kind, the source's id for it, and when it was numbered: first observed, or a review run's end.
+        Its kind, the source's id for it, and when it was numbered: first observed, first observed ended for a commit
+        status's run, which a source may see running first, or a review run's end.
     """
-    when = "ended" if item.kind is NumberedItem.REVIEW_RUN else "first observed"
+    when = {NumberedItem.REVIEW_RUN: "ended", NumberedItem.STATUS_RUN: "first observed ended"}.get(
+        item.kind,
+        "first observed",
+    )
     return f"{item.kind.value.replace('_', ' ')} {item.id}, {when} {item.numbered_at}"

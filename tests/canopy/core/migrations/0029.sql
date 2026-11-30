@@ -1,6 +1,6 @@
--- sha256 of 0029_status_run_numbers.sql: e4ee187cfbfdc5883be2e32c8f2ce5a7a789bc7bdd48c11a2719c28d79952005
+-- sha256 of 0029_status_run_numbers.sql: 43fca2f9a7b5cf98cda070da9eb9b81cb8b975f18c81c93f1929ee1a27f8a118
 
--- Rebuilds one table and creates none; a status run, numbered, shows the new kind is taken.
+-- Rebuilds two tables and creates none; a status run, numbered, shows the new kind is taken.
 INSERT INTO item_numbers (kind, subject, id, numbered_at)
 VALUES ('status_run', 'https://github.com/acme/api/pull/7', '1', '2026-11-30T10:01:00Z');
 INSERT INTO observed_status_runs (pr_url, name, head_sha, conclusion, observed_at, number)

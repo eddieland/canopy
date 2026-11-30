@@ -156,6 +156,20 @@ def test_a_notice_rerun_may_name_a_commit_statuss_run(conn: sqlite3.Connection) 
 
 
 @pytest.mark.usefixtures("unit")
+def test_a_notice_rerun_ends_on_a_newer_status_run_the_latest_read_shows_running_again(
+    conn: sqlite3.Connection,
+) -> None:
+    """A newer run of the status ends the record though the PR's latest read shows a run after it still going."""
+    held_run = status_run(conn, "jenkins", "failure")
+    records_item(conn, "notice_rerun", repo=REPO, item=held_run)
+    status_run(conn, "jenkins", "success")
+    conn.execute(
+        "UPDATE observed_checks SET status = 'in_progress', conclusion = NULL, number = NULL WHERE name = 'jenkins'",
+    )
+    assert open_items(conn) == []
+
+
+@pytest.mark.usefixtures("unit")
 @pytest.mark.parametrize("how", ["done", "stopped"])
 def test_each_kept_item_goes_once_its_ticket_is_done_or_stopped(conn: sqlite3.Connection, how: str) -> None:
     check(conn, "build", "completed", "failure", run_id=11)

@@ -407,6 +407,7 @@ def test_a_commit_statuss_failure_is_handled_by_its_runs_number(
     observed.execute("UPDATE observed_prs SET head_sha = ?", (head,))
     again = status_run(observed, "jenkins", "failure", head=head)
     assert again > had
+    # The unit's cursor stays at `had`, which the guard reads: at the same head, only `had`'s run tells it was had.
     found = dispatched(observed, kind="resume", label=LABEL, reasons=["ci"], cursors={"ci": str(again)})
     assert found[0] == action
 
