@@ -143,46 +143,31 @@ symlink, that no one else can write (§18, D053). A sandboxed run can neither re
 Secrets (the listener secret, Slack credentials) and the sandbox templates are files in the user config directory, not
 keys, shared by every workspace's runs.
 
-**From the web UI.** The Loop settings page under Settings (§22) edits a few keys of the workspace's private file
-in place, and no others (D128, TRUST_MODEL T8). They are named one by one in `canopy/serve/config_edit.py`, never by
-section, so a key added to a section later is not editable until it is named there. A limit may be raised or
-lowered, but the page cannot loosen it past its bound; the file can set any value, and the page may still tighten a
-value the file set past the bound. A trust key moves only toward stricter: a config write outlives the listener
-secret, and a replier added through a stolen session would go on steering workers after a new secret ended it.
+**From the web UI.** The Loop settings page under Settings (§22) edits a few keys of the workspace's private file in
+place, and no others (D128, TRUST_MODEL T8). They are named one by one in `canopy/serve/config_edit.py`, never by
+section, so a key added to a section later is not editable until it is named there. A named key may be set to anything
+the loader takes: the page's own ceilings, and then its rule that a trust key only tightens, got in the operator's way
+more than they held back a stolen session, whose changes the log names. A retention alone keeps a floor, since what a
+shorter one removes is gone; the file can set any value, and the page may still lengthen one the file set under it.
 
 | Key | From the page |
 |---|---|
-| `capacity.max_workers`, `capacity.slots_per_repo`, each `capacity.repo_slots` entry | at most 32; an unmanaged pool's first count is bounded too |
-| `capacity.max_chores`, `capacity.max_reviews`, `capacity.max_tasks` | at most 16 |
-| `capacity.max_reviews_per_day` | at most 500 |
-| `loop.min_free_disk_mib` | at least 512 |
-| `policy.max_implement_attempts`, `policy.max_resume_attempts`, `policy.max_plan_attempts`, `policy.max_revisions_per_draft` | at most 10 |
-| `policy.max_feedback_plan_attempts`, `policy.max_follow_ups` | at most 20 |
-| `policy.max_reviews_per_pr` | at most 25 |
-| `policy.max_epic_tickets` | at most 50 |
-| `policy.ci_cooldown_minutes`, `policy.feedback_ci_wait_minutes` | at least 5 |
-| `policy.feedback_quiet_minutes`, `loop.interval_minutes`, `loop.idle_max_minutes` | at least 2 |
-| `loop.min_gap_minutes`, `connect.every_minutes` | at least 1 |
-| `tracker.query_every_minutes`, `review.settle_minutes` | anything the loader takes |
-| `connect.max_age_minutes` | at most 240 |
-| `runtime.worker_timeout_minutes`, `runtime.review_timeout_minutes`, `runtime.overseer_timeout_minutes`, `runtime.setup_timeout_minutes` | at most 240, 120, 60, 120 |
+| the counts in `capacity`, `loop.min_free_disk_mib`, and `policy`'s attempt, follow-up, epic, and attachment limits | anything the loader takes |
+| the paces and waits in `loop`, `policy`, `tracker`, `connect`, and `review`, and `runtime`'s timeouts | anything the loader takes |
+| `pools`' upkeep: `git_maintenance`, its thresholds and spacing, and an idle slot's age and timeout | anything the loader takes |
+| `review.agent_prs`, `paths.plan_archive_every_minutes`, and the archive's prompts, conversations, and comments | anything the loader takes |
+| `spend.monthly_budget_usd`, `spend.budget_alerts` | anything the loader takes; the 100% alert is sent whatever the alerts hold |
+| `policy.stacking`, `policy.plan`, `policy.feedback_plan`, `policy.planner_may_approve` | any value, looser or stricter |
+| `trust.authorized_repliers`, `trust.trusted_reviewers`, `artifacts.authorized_authors`, `artifacts.publish_roles` | entries added or removed |
+| `trust.review_replies`, `trust.rebase`, `trust.max_flaky_kicks`, `trust.commit_trailer` | any value, looser or stricter |
+| `memory.ticket_notes`, `memory.proposals`, `sessions.search` | any value |
 | `retention.run_files_days`, `retention.tick_files_days`, `retention.journal_days`, `retention.memory_days` | at least 7, 1, 30, 7, or 0 (forever) |
-| `spend.monthly_budget_usd` | at most 10000; raising it keeps a sink from hearing the month reached it |
-| `spend.budget_alerts` | any list the loader takes; the 100% alert is sent whatever it holds |
-| `policy.stacking` | to `"never"` only |
-| `policy.plan`, `policy.feedback_plan` | to `"approve"` only |
-| `policy.planner_may_approve` | toward `"off"` only: `lenient`, `normal`, `strict`, `off` |
-| `trust.authorized_repliers`, `trust.trusted_reviewers` | entries removed, never added |
-| `trust.review_replies` | to `"approve"` only |
-| `trust.rebase` | to `false` only |
-| `trust.max_flaky_kicks` | lowered only |
-| `trust.commit_trailer` | to `true` only |
+| `retention.log_max_mib`, `retention.log_keep` | at least 50, 3, or 0 (forever) |
 
-The bounds sit well above what one machine runs today, so the page serves the operator's real changes; what they stop
-is a stolen session turning spend up without limit. A raise within them outlives a new secret, and that residual is
-spend, which the page and the log show. `capacity.repo_slots` is edited as its entries: the page lists the
-repositories with a count of their own and takes a name to give another one, so a workspace of many repositories
-shows the few that differ from `capacity.slots_per_repo`. A save:
+With no ceiling of the page's own, a stolen session can turn spend up as far as the file could. That raise outlives a
+new secret, and the residual is spend, which the page and the log show. `capacity.repo_slots` is edited as its entries:
+the page lists the repositories with a count of their own and takes a name to give another one, so a workspace of many
+repositories shows the few that differ from `capacity.slots_per_repo`. A save:
 
 - writes the private file only, never the workspace file (T7), a shared `policy.*` key included, nor the user file,
   which serves every workspace. A key whose value comes from the user file is written to the private file whole, where
@@ -380,7 +365,9 @@ while a tier is on (§28). It refuses any other field, and a result that does no
 send it again. The server writes nothing: the harness reads the last call the server took from the events the run
 prints, as it reads an update, holds it to the same input, and then checks it as untrusted (D026). So config refuses a
 template of these agents that does not ask for the runtime's events, and nothing an agent prints is its result. The
-definitions allow the tool by exact name (§27). A run that reports none is `unknown`.
+definitions allow the tool by exact name (§27). A worker's, planner's, or task's run that exits cleanly with none, with
+no error in its session and time left, is asked for it once more in that session, in canopy's own words that name the
+tool and nothing else. A run that reports none is `unknown`.
 
 A chore that runs the operator's own command or agent prints its result instead, one JSON line, the last of its text
 that starts with `{`: a line that is not JSON only for a few closing brackets, outside any string, is read with them
@@ -472,7 +459,9 @@ promises:
   from the runtime's own record once the run ends: the process that ran it reads it as it closes the run, and the wait
   after a live tick reads the rest, one at a time, never-read runs the newest first, past ones among them. A read
   records each model that wrote a run's replies, a variant other than its default named with it, and what they cost;
-  for a run more than one model served, also which wrote each reply, keyed as the log's events key each call.
+  for a run more than one model served, also which wrote each reply, keyed as the log's events key each call. It
+  records how many times the runtime compacted the session, and each model's window as the list a run's model is
+  checked against last gave it, so a run's peak reads against the window it ran in, not a later listing's.
   `canopy spend` breaks each kind's cost down by model, and the web UI names each run's models on its page, and a
   split run's on its transcript, at each call where the model changed. One read of that breakdown narrows to a
   ticket, beside the workspace's, so a model tried on one ticket's workers reads against what it costs elsewhere. A
@@ -498,7 +487,7 @@ promises:
   own, the model the runtime says it was set to, where it says. So where a router was used is told from what it
   routed to: the list of sessions names both, and narrows to a model asked for or served, a run on a router reads
   as sent on, not as served by the wrong model, and spend by model sets a model's runs that asked for another apart,
-  under what they asked for.
+  under what they asked for. A router is a model whose id ends in `/auto`, or one `runtime.routers` names.
 - **Hiding narrows only what is shown.** `runtime.hide_models` leaves models and variants matching its globs out of the
   lists canopy shows, `canopy models` and the web UI's menus, never out of the check above: config or a ticket may
   still name a hidden one, and its runs run.
@@ -546,7 +535,9 @@ it never holds what one was sent, the journal's text rendered, which the journal
 keeping it is bounded in time, never in a tick, a dry run, or a pause: what changed since the last read, then, until the
 first build is done, older sessions newest first; once a day it drops the sessions the runtime no longer keeps. Each
 message and session is indexed up to a bound, and a hit past one says so. A session is found when its title and one
-message hold every word between them, each matched as a word, so no query is an error; a word in a title weighs more.
+message hold every word between them, each matched as a word, so no query is an error; a word in a title weighs more,
+and words close together more than the same words apart. A name is found however it is written: `ValidationManager` by
+`validation manager`, and by `validation_manager`, which asks for the two next to each other.
 Under OpenCode 1, or a SQLite too old to delete from an index of no text, `text` searches titles and says why.
 
 ### The operator's skill

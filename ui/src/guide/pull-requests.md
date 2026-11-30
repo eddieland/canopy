@@ -15,6 +15,11 @@ an agent's text mentions it: the name still opens the PR's page, and the icon ta
 column is only as wide as the longest name in the list, and in a narrow window the phase goes first, then the age, so
 the title keeps the room. The **Reviews** link over the list opens [the reviews page](#the-reviews-page), with your
 filter kept, and says how many results you haven't opened yet: the same count the nav shows beside Pull requests.
+The **Drafts** link beside it opens [the drafts page](#the-drafts-page), and says how many replies wait on you.
+
+A PR holding replies a run wrote and you haven't sent wears an amber chip after its title, `4 drafts`. Click it and
+you land on the PR's page at its list of them. A ticket's row on [Tickets](/tickets) wears the same chip, counting its
+own drafts and its PRs' together.
 
 On a PR the loop doesn't own, a chip after the verdict says where your own review of it stands: `draft` while it waits
 on you, `staged` once it's a pending review on GitHub for you to submit, `unconfirmed` while canopy doesn't know whether
@@ -140,6 +145,13 @@ button. canopy's next read of the PR settles them: sent once you submit, dropped
 again if you deleted the review. Until then nothing else is sent on that PR, because GitHub gives each person one
 pending review per PR and canopy isn't about to delete yours.
 
+That rule cuts the other way too. If you already have a pending review open on the PR, half-written on GitHub, staging
+doesn't fight it: the drafts go into that review, next to your own comments, and canopy's body lands below yours after
+a blank line. Nothing you wrote there is changed, and canopy never submits or deletes a review it didn't open. If
+GitHub refuses part of it, what got in stays, the card says how much, and staging again adds only what's missing, so
+your review doesn't sprout duplicates. Sending, which submits, is refused while you have one: it would submit your
+half-written thoughts along with canopy's.
+
 canopy is careful about what it posts. A send carries the hash of the text you saw, so if the draft changed in another
 tab, it's refused `stale` rather than sending words you never read. If a coworker commented on the thread since the
 run, the send is refused `thread_changed` and the page shows the new comment: read it, then send again if your reply
@@ -148,6 +160,25 @@ card warns you that your edits didn't come along. A draft is never posted twice;
 whether it worked reads `unconfirmed` until canopy's next read of the PR settles it.
 
 The [attention list](attention) holds a `drafts waiting` item while any draft for the PR waits on you.
+
+## The drafts page
+
+**Drafts**, under [Pull requests](/pull-requests), lists every reply that waits on you in one place, so you don't
+have to remember which PR had them. It holds what the attention list counts: drafts still `waiting`, ones
+canopy hasn't checked against the PR's threads yet (`unchecked`), and ones in a review you `staged` on GitHub. Sent,
+dropped, refused, and replaced drafts aren't here, and neither are the drafts of a PR that has since merged or closed.
+
+Each PR gets a group, the one whose oldest draft has waited longest first: the PR, its ticket, how many drafts, and how
+long the oldest has sat there. Under it is a row per draft with its status, its run and number, its first line, and
+what it is (`changed, on a thread`, `the review's body`). The first line opens that draft's card on the PR's page, and
+**Read and send** opens the page at its list of them. Sending stays there on purpose: a PR's drafts go out together,
+as one review, and you should see the threads they answer before they do.
+
+A ticket's own drafts, the comments a run would have posted on the issue, are a group with no PR. Those are whole
+cards, with **Send**, **Edit**, and **Drop** right there, since each goes out alone.
+
+The nav shows the count beside Drafts while any wait. When it shows nothing, you're caught up, which is worth a moment
+of quiet satisfaction before the next review lands.
 
 ## The feedback plan
 
@@ -242,6 +273,11 @@ canopy treats its own reviewer as it treats anyone else's. With `canopy:review` 
 on a loop PR send a worker back to address them, and the PR's phase is `review findings`. Without it, the findings wait
 as `untrusted review` on your attention list until you say which to act on. Untrusted is the default, and a sound
 one: the reviewer is wrong often enough that you'll want to read a few before it spends runs on its own say-so.
+
+There's a middle setting for a reviewer that's right about the big things and chatty about the small ones.
+`review.min_severity` is the least severity that counts as feedback on a loop PR: set it to `major` or `blocking`,
+and canopy holds anything lesser for you. A held finding wakes no worker and puts nothing on your attention list. It
+stays on the review, marked **held for you**, and you can still send it to a worker when one turns out to matter.
 
 ## Asking for a review
 
@@ -365,9 +401,12 @@ page, and a review that ended keeps its last. The status is the line under the t
 to where it sits, and the diff, a panel per file, with each finding pinned under the line it names. A finding on a line
 the diff doesn't show sits under its file's header, and one about a file the diff doesn't touch waits in a panel of its
 own after the files. A long diff shows the lines around each finding at first, with folds that open the rest. A renamed
-file is headed `old → new`, and a binary one is marked `binary`. A diff too long to keep whole says so at its end. A
-review that holds a draft of yours leads with the draft instead, and folds all this but the diff under it ([Publishing
-your review](#publishing-your-review)).
+file is headed `old → new`, and a binary one is marked `binary`. Each file's header counts the lines it adds and
+removes, and stays at the top of the page while you scroll through the file, so you always know whose line 412 you are
+reading. Where a line was edited rather than replaced, the words that changed are marked more strongly than the rest of
+it, each edit on its own and a rewritten phrase as one, which saves you playing spot the difference with two
+110-character lines. A diff too long to keep whole says so at its end. A review that holds a draft of yours leads with
+the draft instead, and folds all this but the diff under it ([Publishing your review](#publishing-your-review)).
 
 An old review may have no diff kept, either from before canopy kept them or because your `[retention]` removed it with
 the review's log, which the page says as `removed after 30 days`. Its findings list is then the cards themselves, each
@@ -375,7 +414,18 @@ with its location, its detail, and **dismiss**, so each finding is on the page o
 to read a blocking one.
 
 **Hide diff**, on a file's header, folds that file away to one line saying how much it hid; **Show diff** brings it
-back. To read only some kinds of file, open **All file types** above the first file and untick the rest: a lockfile's
+back. Tick **viewed** when you have read a file: it folds, and it starts folded the next time you open the page, in
+this browser. The mark is on the change, not the path, so a file that changes after you viewed it comes back unmarked
+and open. The files button above the first file counts them (`5 files, 2 viewed`) and lists them with their findings
+and line counts; type to narrow the list, and pick one to go to it. The same list opens from the small list icon in
+any file's header, which stays on screen, so you never scroll back to the top to change files.
+
+**unified** and **split**, at the right above the first file, choose how every diff is laid out, and your browser
+remembers which. Unified is one column, a removed line above the line that replaced it. Split puts the old file on the
+left and the new on the right, with each edited line across from what it was, which is the easier read when a change
+rewrites lines rather than adding them. A new file has no old side, so it stays one column either way.
+
+To read only some kinds of file, open **All file types** above the first file and untick the rest: a lockfile's
 thousand lines are rarely where the bug is. **Show every type** ticks them all again. Following a finding from the list
 opens its file again, and ticks its type, so nothing you folded hides a finding from you.
 
@@ -475,7 +525,9 @@ revision did when you next read it; it doesn't follow the run as it goes, so rel
 Two buttons sit at the foot, as they do under a PR's thread drafts. **Publish version N** posts the version on the page,
 word for word, on the commit the review read, and submits it. **Start the review on GitHub**, beside it, posts the same
 as a pending review instead: only you can see it until you submit it, or delete it, on GitHub, and canopy's next read
-of the PR records which. The line beside them says exactly what goes out, the body and how many comments, on whose PR
+of the PR records which. If you have a pending review of your own on the PR already, it goes into that one, keeping
+your comments and body, and the toast says so; one on another commit than the review read is left alone, and the
+publish says why. The line beside them says exactly what goes out, the body and how many comments, on whose PR
 and which commit, so there's no guessing what your name is about to be attached to. Either way it is one comment review
 that approves nothing and requests no change, and it's `canopy review publish RUN HASH`, with `--submit` for the
 first. A toast says what went and where; the panel keeps a line linking to it on GitHub, and a published one drops a

@@ -379,6 +379,8 @@ export type WorktreeState = Schemas['WorktreeState']
 export type ChoreSummary = Schemas['ChoreSummary']
 /** One chore: what `canopy show chore:NAME` prints. */
 export type ChoreDetail = Schemas['ChoreDetail']
+/** How an installed example chore and the one canopy ships now have moved apart (DESIGN §19). */
+export type ChoreDrift = Schemas['ChoreDrift']
 /** What one chore's runs cost in the last day and the last 30 days (DESIGN §13). */
 export type ChoreSpend = Schemas['ChoreSpend']
 /** What one chore's runs that started in a window cost: how many, how many reported a cost, and the total. */
@@ -533,6 +535,8 @@ export type DiffHunk = Schemas['DiffHunk']
 export type DiffLine = Schemas['DiffLine']
 /** A PR's review threads on the diff a run kept, and every draft for it (DESIGN §29). */
 export type PullRequestThreads = Schemas['PullRequestThreads']
+/** The drafts for one PR, or one ticket itself, that wait on the operator. */
+export type UnsentDrafts = Schemas['UnsentDrafts']
 /** Why a PR's page has no diff to put its threads on: the latest run that left its work on origin kept none. */
 export type MissingDiff = Schemas['MissingDiff']
 /** One review thread as canopy's reader last read it, where it sits on the diff, and the drafts answering it. */
@@ -627,7 +631,7 @@ export type MemoryEdited = Schemas['MemoryEdited']
 export type MemoryHistory = Schemas['MemoryHistory']
 /** The keys the settings page edits in the operator's user config, each with its value, source, and bound (M41). */
 export type ConfigSettings = Schemas['ConfigSettings']
-/** One key the settings page edits: a limit within its bound, or a trust setting that may only get stricter. */
+/** One key the settings page edits, to anything the config file would take: a retention no shorter than its bound. */
 export type ConfigKey = Schemas['ConfigKey']
 /** A config key's value: a count or minutes, a switch, a choice, a list's entries, or counts by repository. */
 export type ConfigValue = Schemas['ConfigValue']

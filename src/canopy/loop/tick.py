@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import time
 from collections import Counter
@@ -23,6 +24,7 @@ import canopy_mcp
 
 from canopy.chores import reconcile as chore_reconcile
 from canopy.core import (
+    agent_env,
     agent_models,
     chore_view,
     commit_hooks,
@@ -197,6 +199,7 @@ def on_model(ctx: Context, model: str) -> Context:
             agent_models.parse(model),
             version=runtime.version,
             chosen="by --model",
+            conn=ctx.conn,
         )
     except agent_models.ModelError as e:
         raise ModelRefused(f"{e.guard}: {e.reason}") from e
@@ -299,12 +302,12 @@ def _render(
     # Only those the query still finds open: one a human closed will not come back from it (DESIGN §7).
     found = duties.last_queried(ctx.conn)
     since = db.format_time(now - timedelta(days=RECENTLY_DONE_DAYS))
-    recently_done = [t for t in db.recently_done(ctx.conn, since) if str(t["key"]) in found]
+    recently_done = [t for t in db.recently_done(ctx.conn, since) if str(t.key) in found]
     # A chore with no `when` is the harness's: the block names it only as a dispatch to come (DESIGN §37).
     chores = [
         c for c in chore_view.state_section(chore_view.states(ctx.conn, ctx.config, ctx.workspace), now) if c["when"]
     ]
-    shown = [*(int(r["id"]) for r in running), *(r.id for r in last_runs.values())]
+    shown = [*(int(r.id) for r in running), *(r.id for r in last_runs.values())]
     reviews = review_view.state_section(ctx.conn, ctx.config, now, taken=harness_reviews.taken(ctx.conn, tick_id))
     units = db.all_units(ctx.conn)
     # What each cursor names, so a live read of a stale subject can tell what it passed (DESIGN §35).
@@ -1137,7 +1140,7 @@ def _check_model(ctx: Context, log: logs.TickAdapter) -> tuple[TickStatus, str] 
     if model is None:
         return None
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version)
+        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, conn=ctx.conn)
     except agent_models.ModelError as e:
         refused = e
     else:
@@ -1226,7 +1229,8 @@ def _run_overseer(
             fields={},
             version=ctx.config.runtime.version,
         )
-        env = {TICK_ID_ENV: str(tick_id), **served}
+        # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
+        env = {**agent_env.ENV, TICK_ID_ENV: str(tick_id), **served}
         try:
             with run_offers.probing(
                 ctx.conn,
@@ -1245,6 +1249,7 @@ def _run_overseer(
                     env=env,
                     stdin=command.stdin,
                     timeout=timeout_minutes * 60,
+                    unset=agent_env.unset(os.environ),
                     on_line=watch,
                 )
         except procs.ProcError as e:

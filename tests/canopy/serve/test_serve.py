@@ -619,7 +619,7 @@ def test_the_stream_reads_every_list_from_one_snapshot(backend: Backend) -> None
     recent = db.recent_tickets
     replied: list[bool] = []
 
-    def then_a_reply(conn: sqlite3.Connection, limit: int, *, key: str | None = None) -> list[sqlite3.Row]:
+    def then_a_reply(conn: sqlite3.Connection, limit: int, *, key: str | None = None) -> list[db.ActiveTicket]:
         rows = recent(conn, limit, key=key)
         if not replied:
             replied.append(True)
@@ -1274,6 +1274,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/checklists",
         "/api/runs/{run_id}/drafts/{number}/edit",
         "/api/runs/{run_id}/drafts/{number}/drop",
+        "/api/drafts",
         "/api/drafts/send",
         "/api/drafts/stage",
         "/api/loop/pause",

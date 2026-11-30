@@ -49,7 +49,7 @@ use the Tailwind utility a token generates (`bg-surface`, `text-muted-foreground
 | `status-failed` | A run that failed, crashed, or left no result. Also shadcn's `destructive` and refusals. |
 | `section-attention`, `-runs`, `-worktrees`, ... | Each nav section's color (rules below). Identity, never state. |
 | `nav-label-attention`, `-runs`, ... | The nav's active label: its section's color, shaded by `nav-label-shade`. |
-| `diff-add`, `diff-del` | A diff's added and removed lines: a 12% tint behind a line, and its `+` or `-`. |
+| `diff-add`, `diff-del` | A diff's added and removed lines: a 12% tint behind a line, 25% more behind the words that changed in it, and its `+` or `-`. |
 | `spend-overseer`, `-idle`, `-workers`, `-plans`, `-chores`, `-reviews`, `-tasks`, `-dry-run` | Spend series fills. |
 | `spend-outside` | The spend series of the sessions outside canopy: no run of canopy's. |
 | `context-carried`, `context-added` | The context chart's fills: what a model call carried, and what it added. |
@@ -277,11 +277,13 @@ Rules:
   is in force, on the `status-blocked` tint, since every run waits on what the operator said, with ghost Edit, Renew,
   and Clear, since the header has no room for a sentence; a chore over its finding limit (`ChoreLimitBanner`, under its
   page's title), on the same tint, since only the operator can settle it, saying by how much and the two ways out, with
-  no button, since both ways out are the operator's words; and changes asked of a plan that no planner has started on
-  (`ChangesAsked`), on the `status-running` tint, since the loop acts on them next, never a muted line a request can
-  hide in; and on the system resources page, what is under pressure, on the worst pressure's tint, each concern in its
-  own pressure's color with what it costs and the way out under it, since the operator arrives from the header's
-  readout to ask exactly that.
+  no button, since both ways out are the operator's words; an installed example chore canopy now ships otherwise
+  (`ChoreDriftBanner`, under the limit's), on `surface-raised` with no status tint, since its copy runs on as
+  installed and nothing waits on it, naming both versions and `canopy chore diff NAME`; and changes asked of a plan
+  that no planner has started on (`ChangesAsked`), on the `status-running` tint, since the loop acts on them next,
+  never a muted line a request can hide in; and on the system resources page, what is under pressure, on the worst
+  pressure's tint, each concern in its own pressure's color with what it costs and the way out under it, since the
+  operator arrives from the header's readout to ask exactly that.
 - **Agent memory** (docs/design §28) shows only while a tier is on, and always says each tier's mode in words, never by
   color alone, so recorded memory is never taken for memory in use: the header's readout, `memory: recording` or
   `memory: in use`, opening the memory page, which is in no section; and a tier's band heading its panel, a chip naming
@@ -566,7 +568,9 @@ whole either side.
   its default buttons. One holding what its form would not send is `aria-invalid`, which draws its border in
   `status-failed`, and says why on its own line under it, as soon as it is typed, never only on submit. A field to
   search or filter with is a `SearchField`: a magnifier, the field, what it says at its end (a count), and a ghost clear
-  button while it holds text, in the place of what sits there empty. No page builds a field by hand.
+  button while it holds text, in the place of what sits there empty. A filter by an amount of money is an
+  `AmountField`, at a search field's height: a `$`, the amount, and the same clear button; it keeps only digits and
+  one decimal point of what is typed or pasted, so it has no invalid state to draw. No page builds a field by hand.
 - **`MarkdownField`** (`src/components/markdown-field.tsx`): a field the operator writes to an agent in, in the Markdown
   `RichText` draws and nothing more, from a `Toolbar` under the text and ⌘B and ⌘E, the rest typed, so what is written
   reads in the thread as it did in the field. It is one box, the text then the toolbar under a hairline, so Tab reaches
@@ -691,10 +695,22 @@ reader, so no table repeats them.
   a stop inside a control would be a control in a control. What the operator acts on is in the text, never only in a
   tip. What a report's column or figure counts is a tip too, on its name (`Hinted`), with a muted dotted underline
   saying there is one. A `title` that explains rather than informs, a button's hint, stays a `title`.
-- **A link's page at a glance is a hover card** (`HoverCard`): more than a tip holds, a few rows of what the page it
-  opens shows, as each header readout shows its page. It opens on hover after half a second, and on the keyboard's
-  focus, and stays while the pointer moves onto it; a tap follows the link. Like a tip it is on `surface` with no
-  motion. Nothing in it is found only there: it is a preview of the page, never a place to act.
+- **A link's page at a glance is a hover card** (`Glance`): more than a tip holds, a few rows of what the page it opens
+  shows, as each header readout shows its page. It opens on hover after half a second, and on the keyboard's focus, and
+  stays while the pointer is on the link or on the card, so it can be read at leisure. It holds nothing to point at, so
+  the pointer passes through it and a link it covers still takes its click. A reference's card opens beside its link,
+  not under it, so the rows below stay in sight and a pointer going down a list leaves it. A tap follows the link. Like
+  a tip it is on `surface` with no motion. Nothing in it is found only there: it is a preview of the page, never a place
+  to act, so it holds no link and no control. **A reference named in a page has one**
+  (`src/components/ref-glances.tsx`): a run, a ticket, a tick, a task, a review, an epic, a chore, a run of a task or a
+  chore, and a PR, through its link (`RunLink`, `TicketLink`, and the rest). A row that is one link whole has its
+  subject's card too, as the rail's working rows do. The card leads with the reference whole, so one cut to fit its cell
+  is read there, after the dot of its state, with where it stands in a word in that state's color at the right; then its
+  name, a line of chips saying what kind of thing it is (a run's kind and persona, a review's impact and draft), a line
+  or three of what it said, a running run's steps as the meter the rail draws, and under a hairline its rows. It reads
+  what its page reads, and only once it opens, so a list of links reads nothing and the page behind a card is read by
+  the time the link is followed. Before the read lands it shows its reference over placeholders, and a failed read says
+  why. A link inside a card opens no card of its own.
 - **A list in time can be flipped**, oldest first or newest first, from its panel's header (`OrderToggle`): a ghost
   button before the count, an up-down arrow and the order it is in, in words (`newest first`). A list sorted by each
   row's latest activity rather than by when it began says so (`recently updated`, after GitHub's sorts): its first row
@@ -1043,8 +1059,9 @@ reader, so no table repeats them.
   whole is 80,000 elements, in a `PanelScroll` of most of the window's height, so the panels after it stay in reach;
   after them a fold, a row with a ghost `xs` button in a diff's fold's words (below), draws the next 1,000, and only
   adds. A search still reads every entry, drawn or not. The search redraws the rows in a transition behind the field
-  (`inPage`), so a key typed never waits on them. A row shown from the chart or `ended on` is drawn first, with every
-  row before it.
+  (`inPage`), so a key typed never waits on them; until they catch up, the count, a polite live region, says
+  `searching…`, and the last search's rows stay, dimmed to 60%, as the search page's hits do. A row shown from the
+  chart or `ended on` is drawn first, with every row before it.
 - **A transcript's context** (`ContextChart`, `contextShape` in `src/lib/transcript.ts`) sits between the counts and
   the rows once a model call has its tokens. Its line, in the counts' band: a `context` label, the peak, the largest
   single addition as a button in the accent with its tokens and the call it grew, and at its end `Show chart`, a
@@ -1331,19 +1348,16 @@ reader, so no table repeats them.
   there, the row lights once. A filter field over the form, kept in `?q=` as a list's is, narrows the rows to those
   whose label, key, or band's blurb holds it, and says how many; a row with an unsaved change stays whatever it says, so
   a change is never hidden, and the index dims a band left empty. Escape there empties it, since the usual visit is one
-  row and out. A key at its strictest shows its value as text beside a lock, and how it loosens, never a control with
-  every other choice disabled, which reads as broken; a band of keys that only get stricter says so once, with a lock,
-  in its header, and a switch is named for what it does, never `on`. Dropping an entry only the file adds back, an
-  authorized replier or a list's last, asks first, inline. A list keyed by repository lists only the repositories with a
-  value of their own and a repository picker to give another one, so a workspace of many repositories does not get a
-  field per repository. A changed row wears an accent hairline at its start and its old value in its meta line. A row
-  whose value is not its default says the default, and offers a reset where the page may take it there (within its
-  bound, or toward stricter); a reset is an ordinary change, listed and saved as any other. One save bar, sticky at the
-  page's foot, appears once something changed, so the page at rest shows no actions it cannot take and a change far down
-  the page is never left unseen; its height is held at the page's end, so its coming moves nothing. It lists each change
-  as `key: old → new`, folding the rest past a few, and warns when a change is one only the file undoes, before Discard
-  and Save. A save reads the file again, and the bar stays while its `Notice` keeps what the save did over the fresh
-  form.
+  row and out. A switch is named for what it does, never `on`. A list of names is a checkbox for each entry and a field
+  that adds one, Enter there adding the name and never saving the form. A list keyed by repository lists only the
+  repositories with a value of their own and a repository picker to give another one, so a workspace of many
+  repositories does not get a field per repository. A changed row wears an accent hairline at its start and its old
+  value in its meta line. A row whose value is not its default says the default, and offers a reset where the page may
+  take it there (within its bound); a reset is an ordinary change, listed and saved as any other. One save bar, sticky
+  at the page's foot, appears once something changed, so the page at rest shows no actions it cannot take and a change
+  far down the page is never left unseen; its height is held at the page's end, so its coming moves nothing. It lists
+  each change as `key: old → new`, folding the rest past a few, before Discard and Save. A save reads the file again,
+  and the bar stays while its `Notice` keeps what the save did over the fresh form.
 - **A page of the operator's files** (`InstructionsForm`, `/settings/instructions`, linked from Settings as a config
   page is): a panel per file, all shown at once, each saved from its own foot, since each save is a write of its own,
   never one save bar for the page. The index beside them is a config page's: each entry its panel's anchor, marking a
@@ -1396,17 +1410,21 @@ reader, so no table repeats them.
   is something to type. What the grant did goes under the rows (`Notice`), untinted once nothing is stuck; the row
   leaves once the limit is above its runs. A limit with room left shows nothing.
 - **A review request** (`ReviewRequestForm`, `ReviewRequestStatus`) is how the operator has canopy review a PR the loop
-  does not own (DESIGN §21). The reviews page leads with a `Review a PR` panel above the list, whose form is one column
-  capped at `max-w-3xl`: the PR's URL in a monospace field, and under it a line it always holds, so nothing below moves
-  as it changes: the PR's reference once canopy would take the URL, that it is not a PR's URL, before it is sent, or,
-  empty, that a link into the PR will do. Then the notes, always open since the operator often has some, under a
-  sentence-case field label, never a `panel-label`. Then who reviews it, one row with nothing folded: `Persona` and its
-  menu, `Model` and its menu (A choice of model), and at the row's end `Review`, the form's primary, with its keycap
-  and the CLI's command on hover. The form ends on one quiet line saying its review is a draft that posts nothing until
-  published, which a refusal replaces. On success the form opens the PR's page. It takes no repository: the overseer
-  finds the PR's. A PR with an open request wears a `requested` chip after its review in the list. On a PR's page the
-  request is a line in the foot of its Pull request panel, with an outline `Stop` while it is open, or how it ended;
-  while none is open on a PR the loop does not own, the line's end holds the menus and an outline `Review this PR`.
+  does not own (DESIGN §21). The reviews page leads with a `Review a PR` panel above the list. Its form is the same two
+  rows at every width, with no breakpoint, so the page and the review dialog differ only in how wide they are. The first
+  row is its fields: the PR's URL in a monospace field, then the notes, always open since the operator often has some,
+  one line high and as tall as what is written in them, named by their placeholder as the tasks form's fields are; the
+  notes go under the URL only where the two do not fit side by side, in a very narrow window. The second row starts,
+  under the URL, with a line it always holds, so nothing moves as it changes: the PR's reference once canopy would take
+  the URL, that it is not a PR's URL, before it is sent, or, empty, that a link into the PR will do. At the row's other
+  end, the fields' right edge, is who reviews it, with nothing folded: `Persona` and its menu, `Model` and its menu (A
+  choice of model), then `Review`, the form's primary, with its keycap and the CLI's command on hover; in a box too
+  narrow for both, as the dialog's is, they go under the line. The form ends on one quiet line saying its review is a
+  draft that posts nothing until published, which a refusal replaces. On success the form opens the PR's page. It takes
+  no repository: the overseer finds the PR's. A PR with an open request wears a `requested` chip after its review in the
+  list. On a PR's page the request is a line in the foot of its Pull request panel, with an outline `Stop` while it is
+  open, or how it ended; while none is open on a PR the loop does not own, the line's end holds the menus and an outline
+  `Review this PR`.
 - **A review** (`/pull-requests/reviews/$id`) is canopy's shadow PR review, kept in the journal (D114); on a PR the loop
   does not own it is also a draft the operator may publish, word for word, as their own (A review's draft). The page
   holds the review's fields, its findings as a list linking to each one's card, and the diff, a panel per file. Its
@@ -1415,7 +1433,17 @@ reader, so no table repeats them.
   came for, then the `harness` line when the harness decided the status, then the verdict, in its worst finding's color
   with its impact chip (its one home), the PR, with the PR's other reviews on a muted line under it, the ticket, the
   commit, when it ended, and what it spent. A diff is a monospace table: the old and new line numbers, the `+` or `-`
-  in `diff-add` or `diff-del`, and the line, its row on that token's tint; a hunk's header on `surface-raised`; long
+  in `diff-add` or `diff-del`, and the line, its row on that token's tint. The numbers are a gutter, as narrow as the
+  file's longest number, a hairline between it and the code; a side no line is on has no column, so a new file's code
+  starts a column sooner. A hunk's header, on `surface-raised`, is git's own line, `@@ -4,6 +4,8 @@` with what follows
+  it, its ranges from the lines' numbers, so the row says where the hunk is even when git names no function. Where
+  added lines follow removed ones, each removed line is paired with the next added one like it
+  (`src/lib/diff-words.ts`), and the words the two do not share, in order, wear a second layer of the tint, 25%, each
+  edit its own mark, a phrase rewritten one mark, in `foreground`: no
+  `syntax-*` color reads at 4.5:1 on both layers, and the plain ink is part of the mark. Lines too unlike to be one
+  line edited keep their row's tint alone. A file's header leads with its name, its directory muted and cut first
+  when the path is too long, then the lines it adds and removes in `diff-add` and `diff-del`, as a run's file list
+  counts them; it is a sticky `PanelHeader`, so a long file keeps its name in view. Long
   lines scroll sideways inside the panel, while a finding's card and a fold keep to the panel's width at its left edge,
   so one long line never carries a card's text out of reach. The code is colored by the file's language
   (`src/lib/languages.ts`) in the `syntax-*` tokens, each read at 4.5:1 on an added or removed line's tint too; Shiki
@@ -1428,13 +1456,28 @@ reader, so no table repeats them.
   button, `Show 60 hidden lines`, which draws the next step; a fold only adds, as rich text's `show N more lines` does,
   so it is a plain button, not a `Disclosure`. The panels take any card anchored at a line (`DiffPanels`), so a PR's
   threads sit on a run's diff as findings do on a review's. A file's panel folds away whole on `Hide diff`, a
-  `Disclosure` at its header's end, to its header and a muted line counting what it hides. Above the first file, an
-  outline `xs` button names the file types shown and opens a menu of them, each a checkbox item, so several flip in one
-  go; a link from the findings list to a card ticks its file's type and opens its panel, so a link never lands on
-  nothing. A finding's card (`FindingCard`) sits right under the line it names, or under its file's header when the
-  diff does not show the line, or in a Not in the diff panel after the files. A card holds its number, its severity as
+  `Disclosure` at its header's end, to its header and a muted line counting what it hides. Before it, a `viewed`
+  checkbox marks the file read and folds it; the mark is on the file's change (`src/lib/viewed-files.ts`), kept in
+  this browser, so a file viewed starts folded on the next visit and a file whose diff has changed since is unmarked.
+  A diff of more than one file lists them (`FileList`, `src/components/diff-files.tsx`): a picker, narrowed by what a
+  path holds, of each file with a check once viewed, its cards counted, and its lines, which brings the one picked to
+  the top of the page. It opens from an outline `xs` button above the first file, `5 files, 2 viewed`, and from a
+  ghost icon button in every file's header, which is sticky, so another file is one click from anywhere. At the row's
+  end a segmented control, `unified` or `split`, as tall as the buttons beside it, lays every diff out
+  (`src/lib/diff-layout.ts`), kept in this browser. Split sets the old side beside the new, each removed line across
+  from the added line the changed words pair it with, so an edit is read left to right, and wraps its lines where
+  unified scrolls them. A file with lines on one side only, a new file, stays one column. Above the
+  first file, an outline `xs` button names the file types shown and opens a menu of them, each a checkbox item, so
+  several flip in one go; a link from the findings list to a card ticks its file's type and opens its panel, viewed or
+  not, so a link never lands on nothing. A finding's card (`FindingCard`) sits right under the line it names, or under
+  its file's header when the diff does not show the line, or in a Not in the diff panel after the files. Under its
+  line a card is a band of the row on `surface-raised`, edge to edge between the row's hairlines, with no frame of its
+  own and no location: the file's header and the line above it say where it is, and a box inside the row inside the
+  panel is one frame too many. Anywhere else it is a box, and says its location. A draft's card keeps its frame under
+  a line too, since its edge says whether it waits. A card holds its number, its severity as
   a chip (`blocking` in `status-failed`, `major` in `status-blocked`, as the attention list's reasons; `minor` plain),
-  its title, its location, and its detail as rich text, with `dismiss` at the end of its head line; a dismissed one has
+  its title, and its detail as rich text in `foreground`, held to a width a line is read at, since what a finding
+  says is what the card is for; `dismiss` is at the end of its head line; a dismissed one has
   a `dismissed` chip, its title muted, `undo` in place of `dismiss`, as on a chore's finding. On a review of one of the
   loop's own PRs, each finding in the list the operator has not dismissed has a checkbox before its number, and under
   the list `send to a worker` sends the ticked ones together, as `canopy send` does. The list of reviews is a
@@ -1468,9 +1511,10 @@ reader, so no table repeats them.
 - **A PR** (`/pull-requests`, `/pull-requests/pr?url=`) has a section of its own. A PR's row: where it stands, which is
   the run working it now while one does, then its latest review and its verdict, in its worst finding's color (`not
   reviewed` muted), its draft's chip, and `requested` while the operator's request is open; the PR; its unit's phase as
-  a chip; then its ticket and title in the free column, and its age. The ticket shares the free column with its title:
-  a column of its own would not fit a 1280px window. Its page: the PR's name as the title, then its own title as its
-  worker reported it, else its ticket's, with its phase as a chip; its description is where it stands, as its row leads
+  a chip; then its ticket and title in the free column, with its unsent drafts' chip, and its age. The ticket shares
+  the free column with its title: a column of its own would not fit a 1280px window. Its page: the PR's name as the
+  title, then its own title as its worker reported it, else its ticket's, with its phase as a chip; its description is
+  where it stands, as its row leads
   with it, and for a PR canopy only reviews, `canopy only reviews it`, said there alone. A link out follows, saying
   where it goes rather than repeating the title. Then panels: its fields, with a grant of another review in its foot
   when it is at its review limit; its review threads when canopy has read them or holds a draft for it, led by its
@@ -1504,7 +1548,8 @@ reader, so no table repeats them.
   its own (`proposal-*`), so `change`, the one that edits code, stands out, `decline` and `ask` sit apart from it and
   from each other, and `leave`, which does nothing, stays plain. Then the diff (`DiffPanels`), each thread's card
   (`ThreadCard`, `surface-raised`) under its line, under its file's header when outdated or off the diff, and a `Not in
-  the diff` panel for the rest. A thread's card: where it is in muted monospace, `outdated` and `resolved` chips, each
+  the diff` panel for the rest. A thread's card: where it is in muted monospace, unless it is under its line, as a
+  finding's is, `outdated` and `resolved` chips, each
   comment's author, a `bot` chip, `sent by you` on one the operator sent, its age, a `LinkOut` to it, and its body as
   `MemoryText`, plain, never Markdown or a link; a draft's text the same. A thread the feedback plan covers carries its
   proposal above its drafts (`PlanProposal`, an inset rule on the thread's card, not a card of its own); a `change` its
@@ -1524,7 +1569,17 @@ reader, so no table repeats them.
   (`Notice`), in `canopy draft`'s words, and a toast says what a send did as well, since a send speaks for the operator
   outside canopy and the line under the card leaves with its attention item at the next tick. A ticket's own drafts
   (`TicketDrafts`) are a `Drafts for the ticket` panel under the ticket page's grid, shown only when it has any, each
-  card naming the issue it goes to in monospace, as text and never a link, since a worker named it.
+  card naming the issue it goes to in monospace, as text and never a link, since a worker named it. Outside those
+  pages the drafts that wait on the operator (unchecked, waiting, or staged, as the attention list counts them) are a
+  count: `UnsentDraftsChip`, a `status-blocked` chip with the reply icon and `4 drafts`, after the title in a PR's row
+  and a ticket's, a link to where they are sent, and in a list too narrow for its columns its icon and number alone.
+  The drafts page (`/pull-requests/drafts`, under Pull requests in the nav, with the count in `status-blocked` beside
+  its item, and linked over the PRs list as `Drafts, 4 unsent`) lists them all in one panel, a group per PR or ticket,
+  the longest waiting first: a head line of the PR, its ticket and title, the count as a chip, the oldest draft's age,
+  and an outline `Read and send` to the PR's page; then a `thread-draft` row per draft, as the PR's own list has, ending
+  in what the draft is. A ticket's own drafts are their cards there, with their verbs, since each is sent alone; a PR's
+  are never sent from the list, since they go as one review beside the threads they answer. A link to a draft's card
+  or to a PR's list of drafts from another page is scrolled to once the threads are read.
 - **Search** sits atop the nav on every page (`SearchBox`, a `SearchField`): a magnifier, the field, and `/` in a
   keycap, its shortcut from anywhere but a text field; while the field holds text, a ghost clear button takes the
   keycap's place. An empty field empties the search page if it is open, and leaves any other page as it is. Enter on a
@@ -1559,7 +1614,14 @@ reader, so no table repeats them.
   the sessions the filters list (`Find by title`, or at `text` `Find by title or what was said`), each keystroke asking
   the server: the rows are then a search's hits, words marked, snippet under the title, a subagent's in a row of its
   own, and at `text` the count reads `best`; with none, the `Empty` says what no session holds, or that the index may
-  yet. A search page's panel of sessions links to it with the same words (`find in Sessions`, in the accent, before
+  yet. At the same row's end, over the costs it narrows, a `CostFilter` kept in `?cost=` (`gte:5`) holds the list to a
+  cost, and reads as a sentence: the group word `cost`, a `ToggleGroup` of the four comparisons in words (`less than`,
+  `at most`, `more than`, `at least`, the last on until another is picked; never their signs, since `<` and `≤` read
+  alike at that size), and an `AmountField`. It filters nothing until an amount is typed; the rows are then each
+  session within the bound, a subagent's in a row of its own, each cost in the foreground, since it is what the list
+  was narrowed by, and an empty list says the bound. The find field stops at a readable width rather than filling the
+  row. A search
+  page's panel of sessions links to it with the same words (`find in Sessions`, in the accent, before
   the count). A line under the list, in muted text, says how far the loop's read has come, and holds the one link to the
   longest list and back; at `sessions.search = "text"` a second line in the same foot, under no rule of its own, says
   the same of the index: while its first build goes on, that it is still indexing, how many sessions so far, and how

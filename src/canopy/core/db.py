@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, LiteralString, assert_never
+from typing import TYPE_CHECKING, Final, Literal, LiteralString, assert_never, overload
 
 from canopy.core import event_names, item_numbers, records, run_metrics, sql
 from canopy.core.vocab import (
@@ -27,6 +27,7 @@ from canopy.core.vocab import (
     PoolKind,
     ResumeReason,
     RunKind,
+    RunStatus,
     SeenKind,
     StartStatus,
     TickStatus,
@@ -35,7 +36,7 @@ from canopy.infra import procs, tracing
 from canopy.runtime.report import ToolUse, Usage
 
 if TYPE_CHECKING:
-    from canopy.core.vocab import AnyRunStatus, RunStatus
+    from canopy.core.vocab import AnyRunStatus
 
 DB_FILE_NAME: Final = "canopy.db"
 #: How long a connection waits for another to release the write lock before its write fails as `database is locked`.
@@ -172,7 +173,8 @@ def connect(path: Path) -> sqlite3.Connection:
     """Open the journal at `path` in WAL mode with foreign keys on, creating its directory.
 
     Returns:
-        An autocommit connection whose rows are `sqlite3.Row`. The caller closes it.
+        An autocommit connection. The caller closes it. A statement run on it bare gives `sqlite3.Row`s, which
+        canopy's own code never reads: its reads go through `records`, and only tests query a journal by hand.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, autocommit=True, timeout=BUSY_SECONDS)
@@ -234,9 +236,9 @@ def migrate(conn: sqlite3.Connection, migrations_dir: Path) -> list[int]:
     applied_now: list[int] = []
     # IMMEDIATE takes the write lock before reading what is applied, so two processes cannot both apply a migration.
     with transaction(conn):
-        has_table = sql.execute(conn, _table_named("schema_migrations")).fetchone()
+        has_table = records.exists(conn, _table_named("schema_migrations"))
         applied = (
-            {int(r[0]) for r in sql.execute(conn, sql.select("version").from_("schema_migrations"))}
+            set(records.fetch_values(conn, int, sql.select("version").from_("schema_migrations")))
             if has_table
             else set()
         )
@@ -274,14 +276,20 @@ def live_runs(conn: sqlite3.Connection) -> list[str]:
     live: list[str] = []
     # Every table of detached runs: each process writes its own row when it ends.
     for table in RUN_TABLES:
-        if not sql.execute(conn, _table_named(table)).fetchone():
+        if not records.exists(conn, _table_named(table)):
             continue
-        rows = sql.execute(
-            conn,
-            sql.select("id, pid, log_path").from_(table).where("status = 'running'").order_by("id"),
-        )
-        live += [f"{RUN_NOUNS[table]} {r['id']}" for r in rows if procs.running(Path(r["log_path"]), r["pid"])]
+        rows = records.view(_Started).from_(table).where("status = 'running'").order_by("id").all(conn)
+        live += [f"{RUN_NOUNS[table]} {r.id}" for r in rows if procs.running(Path(r.log_path), r.pid)]
     return live
+
+
+@dataclass(frozen=True)
+class _Started(records.View):
+    """A run of any run table, as `live_runs` asks whether its process still runs."""
+
+    id: int
+    pid: int | None
+    log_path: str
 
 
 def _table_named(table: str) -> sql.Select:
@@ -404,8 +412,7 @@ def last_query_at(conn: sqlite3.Connection) -> str | None:
         .from_("ticks")
         .where("status = 'ok' AND dry_run = 0 AND coalesce(query_due, 1) = 1")
     )
-    row = sql.execute(conn, query).fetchone()
-    return None if row is None or row[0] is None else str(row[0])
+    return records.fetch_value(conn, str, query)
 
 
 def previous_tick(conn: sqlite3.Connection, tick_id: int) -> records.Tick | None:
@@ -420,10 +427,7 @@ def runs_moved_after(conn: sqlite3.Connection, since: str) -> bool:
         True if at least one did.
     """
     return any(
-        sql.execute(
-            conn,
-            sql.select("1").from_(table).where("started_at > ? OR ended_at > ?", since, since).limit(1),
-        ).fetchone()
+        records.exists(conn, sql.select("1").from_(table).where("started_at > ? OR ended_at > ?", since, since))
         for table in RUN_TABLES
     )
 
@@ -434,10 +438,7 @@ def runs_ended_after(conn: sqlite3.Connection, since: str) -> bool:
     Returns:
         True if at least one did.
     """
-    return any(
-        sql.execute(conn, sql.select("1").from_(table).where("ended_at > ?", since).limit(1)).fetchone()
-        for table in RUN_TABLES
-    )
+    return any(records.exists(conn, sql.select("1").from_(table).where("ended_at > ?", since)) for table in RUN_TABLES)
 
 
 def starts_moved_after(conn: sqlite3.Connection, since: str) -> bool:
@@ -446,8 +447,7 @@ def starts_moved_after(conn: sqlite3.Connection, since: str) -> bool:
     Returns:
         True if a start record's latest start or stop is newer.
     """
-    query = sql.select("1").from_("starts").where("started_at > ? OR stopped_at > ?", since, since).limit(1)
-    return sql.execute(conn, query).fetchone() is not None
+    return records.select(records.Start).where("started_at > ? OR stopped_at > ?", since, since).exists(conn)
 
 
 def granted_after(conn: sqlite3.Connection, since: str) -> bool:
@@ -457,10 +457,7 @@ def granted_after(conn: sqlite3.Connection, since: str) -> bool:
         True if at least one grant is newer.
     """
     tables: tuple[Literal["attempt_grants", "review_grants"], ...] = ("attempt_grants", "review_grants")
-    return any(
-        sql.execute(conn, sql.select("1").from_(table).where("granted_at > ?", since).limit(1)).fetchone()
-        for table in tables
-    )
+    return any(records.exists(conn, sql.select("1").from_(table).where("granted_at > ?", since)) for table in tables)
 
 
 def phases(conn: sqlite3.Connection) -> dict[tuple[str, str | None], str | None]:
@@ -470,11 +467,29 @@ def phases(conn: sqlite3.Connection) -> dict[tuple[str, str | None], str | None]
         The phase by ticket key and repository: None for the ticket's own, the unit's repository for a unit's.
     """
     found: dict[tuple[str, str | None], str | None] = {}
-    for key, phase in sql.execute(conn, sql.select("key, phase").from_("tickets")):
-        found[str(key), None] = None if phase is None else str(phase)
-    for key, repo, phase in sql.execute(conn, sql.select("ticket_key, repo, phase").from_("ticket_units")):
-        found[str(key), str(repo)] = None if phase is None else str(phase)
+    for ticket in records.view(_TicketPhase).from_("tickets").all(conn):
+        found[ticket.key, None] = ticket.phase
+    for unit in records.view(_UnitPhase).from_("ticket_units").all(conn):
+        # A unit of no repository is named as it was when the row was read bare.
+        found[unit.ticket_key, str(unit.repo)] = unit.phase
     return found
+
+
+@dataclass(frozen=True)
+class _TicketPhase(records.View):
+    """A ticket's recorded phase, as the word the journal holds."""
+
+    key: str
+    phase: str | None
+
+
+@dataclass(frozen=True)
+class _UnitPhase(records.View):
+    """A unit's recorded phase, as the word the journal holds."""
+
+    ticket_key: str
+    repo: str | None
+    phase: str | None
 
 
 def acknowledged_message_id(conn: sqlite3.Connection) -> int | None:
@@ -484,8 +499,7 @@ def acknowledged_message_id(conn: sqlite3.Connection) -> int | None:
         That message's id, or None.
     """
     query = sql.select("message_id").from_("ticks").where("status = 'ok'").order_by("id DESC").limit(1)
-    row = sql.execute(conn, query).fetchone()
-    return None if row is None or row[0] is None else int(row[0])
+    return records.fetch_value(conn, int, query)
 
 
 def abandon_unfinished_ticks(conn: sqlite3.Connection) -> list[int]:
@@ -495,7 +509,7 @@ def abandon_unfinished_ticks(conn: sqlite3.Connection) -> list[int]:
         The ids of the ticks marked `abandoned`.
     """
     running = sql.select("id").from_("ticks").where("status = ?", TickStatus.RUNNING)
-    ids = [int(r[0]) for r in sql.execute(conn, running)]
+    ids = records.fetch_values(conn, int, running)
     abandon = (
         records.update(records.Tick)
         .set(ended_at=sql.ROW, status=TickStatus.ABANDONED, summary="the tick process exited without finishing")
@@ -516,8 +530,8 @@ def tick_neighbours(conn: sqlite3.Connection, tick_id: int) -> tuple[int | None,
     Returns:
         The previous tick's id and the next one's, found by query rather than by counting, so a gap is stepped over.
     """
-    before = sql.execute(conn, sql.select("max(id)").from_("ticks").where("id < ?", tick_id)).fetchone()[0]
-    after = sql.execute(conn, sql.select("min(id)").from_("ticks").where("id > ?", tick_id)).fetchone()[0]
+    before = records.fetch_value(conn, int, sql.select("max(id)").from_("ticks").where("id < ?", tick_id))
+    after = records.fetch_value(conn, int, sql.select("min(id)").from_("ticks").where("id > ?", tick_id))
     return before, after
 
 
@@ -625,14 +639,23 @@ def set_pr_title(conn: sqlite3.Connection, pr_url: str, title: str) -> None:
 
 def pr_titles(conn: sqlite3.Connection, pr_urls: Collection[str]) -> dict[str, str]:
     """Return the own title recorded for each of `pr_urls` that has one, by URL."""
-    query = sql.select("pr_url, title").from_("pr_titles").where_in("pr_url", pr_urls)
-    return {str(r[0]): str(r[1]) for r in sql.execute(conn, query)}
+    titled = records.view(_Titled, "pr_url AS name, title").from_("pr_titles").where_in("pr_url", pr_urls)
+    return {t.name: t.title for t in titled.all(conn)}
 
 
 def ticket_titles(conn: sqlite3.Connection, keys: Collection[str]) -> dict[str, str]:
     """Return the title of each of tickets `keys` the overseer has named, by key."""
-    query = sql.select("key, title").from_("tickets").where_in("key", keys).where("title IS NOT NULL")
-    return {str(r[0]): str(r[1]) for r in sql.execute(conn, query)}
+    titled = records.view(_Titled, "key AS name, title").from_("tickets").where_in("key", keys)
+    return {t.name: t.title for t in titled.where("title IS NOT NULL").all(conn)}
+
+
+@dataclass(frozen=True)
+class _Titled(records.View):
+    """A PR or a ticket and the title recorded for it."""
+
+    #: The PR's URL, or the ticket's key.
+    name: str
+    title: str
 
 
 def units(conn: sqlite3.Connection, key: str) -> list[records.TicketUnit]:
@@ -659,30 +682,63 @@ def open_tickets(conn: sqlite3.Connection) -> list[records.Ticket]:
     return records.select(records.Ticket).where("done = 0").order_by("key").all(conn)
 
 
-def recently_done(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
-    """Return the tickets marked done whose newest `done` decision is at or after `since`, by key (DESIGN §7).
+@dataclass(frozen=True)
+class DoneTicket(records.View):
+    """A ticket marked done, and when."""
 
-    Each row has `key` and `done_at`, that decision's time. Not one: a ticket marked done with no `done` decision since
-    the operator last forgot it, or whose newest one says `closed`, since the tracker reports a closed ticket closed,
-    and leaving it out lets the query find it again once it is reopened.
+    key: str
+    #: The time of its newest `done` decision, or of its row's last change when it has none since it was forgotten.
+    done_at: str
+
+
+def recently_done(conn: sqlite3.Connection, since: str) -> list[DoneTicket]:
+    """Return the tickets marked done at or after `since`, by key (DESIGN §7).
+
+    A ticket's time is its newest `done` decision's since the operator last forgot it, or, with none, its row's last
+    change: the overseer can mark a ticket done with `ticket set` and decide nothing, and the query, still finding it,
+    would otherwise owe a decision on a ticket the block does not list. Not one whose newest `done` decision says
+    `closed`, since the tracker reports a closed ticket closed, and leaving it out lets the query find it again once it
+    is reopened.
+
+    Returns:
+        Each such ticket's key and that time.
     """
     # Each done ticket's newest decision by `decisions_ticket`, not a scan of every decision ever recorded.
     newest_done = sql.select("max(id)").from_("decisions").where("ticket_key = t.key AND action = 'done'")
     query = (
-        sql.select("t.key, d.created_at AS done_at")
+        records.view(DoneTicket, "t.key, coalesce(d.created_at, t.changed_at) AS done_at")
         .from_("tickets t")
-        .join("decisions d ON d.id = ({})", newest_done)
-        .where("t.done = 1 AND d.created_at >= ? AND d.rationale != ?", since, CLOSED_RATIONALE)
-        .where("t.forgotten_at IS NULL OR d.created_at > t.forgotten_at")
+        .left_join(
+            "decisions d ON d.id = ({}) AND (t.forgotten_at IS NULL OR d.created_at > t.forgotten_at)",
+            newest_done,
+        )
+        .where("t.done = 1 AND coalesce(d.created_at, t.changed_at) >= ?", since)
+        .where("d.id IS NULL OR d.rationale != ?", CLOSED_RATIONALE)
         .order_by("t.key")
     )
-    return sql.execute(conn, query).fetchall()
+    return query.all(conn)
 
 
 # The run lifecycle (DESIGN §6, §8): what every table of detached runs shares
 
+
+@dataclass(frozen=True)
+class ShownRun(records.Run):
+    """A run with what showing it needs from beside it (DESIGN §8, §13, §22): a `records.Run`, and read as one."""
+
+    #: Its ticket's title, None for a ticket the journal has no row for or no title of.
+    ticket_title: str | None
+    #: A `resume`'s reasons, comma-separated, None for a run with none: read them with `reasons_in`.
+    reasons: str | None
+    #: Whether the operator stopped its ticket.
+    ticket_stopped: bool
+
+
+#: A run of any run table as `running_runs` reads it: a ticket's run with what showing it needs, any other as it is.
+type AnyRun = ShownRun | records.ChoreRun | records.ReviewRun | records.TaskRun | records.EpicRun
+
 #: A run with its ticket's title as `ticket_title`, a `resume`'s reasons as `reasons`, comma-separated (read them with
-#: `reasons_in`), and whether the operator stopped its ticket as `ticket_stopped`, for display (DESIGN §8, §13, §22).
+#: `reasons_in`), and whether the operator stopped its ticket as `ticket_stopped`, for display: a `ShownRun`'s columns.
 #: Every query a page or `canopy status` shows runs from starts here.
 _RUNS: Final = (
     sql.select(
@@ -704,9 +760,32 @@ _RUN_SELECT: Final[Mapping[RunTable, sql.Select]] = {
 }
 
 
-def running_runs(conn: sqlite3.Connection, table: RunTable) -> list[sqlite3.Row]:
-    """Return `table`'s runs with status `running`, oldest first."""
-    return sql.execute(conn, _RUN_SELECT[table].where("r.status = 'running'").order_by("r.started_at")).fetchall()
+#: The record each run table's rows are read as, by `_RUN_SELECT`'s query of it.
+_RUN_TYPES: Final[Mapping[RunTable, type[AnyRun]]] = {
+    "runs": ShownRun,
+    "chore_runs": records.ChoreRun,
+    "review_runs": records.ReviewRun,
+    "task_runs": records.TaskRun,
+    "epic_runs": records.EpicRun,
+}
+
+
+@overload
+def running_runs(conn: sqlite3.Connection, table: Literal["runs"]) -> list[ShownRun]: ...
+@overload
+def running_runs(conn: sqlite3.Connection, table: Literal["chore_runs"]) -> list[records.ChoreRun]: ...
+@overload
+def running_runs(conn: sqlite3.Connection, table: Literal["review_runs"]) -> list[records.ReviewRun]: ...
+@overload
+def running_runs(conn: sqlite3.Connection, table: Literal["task_runs"]) -> list[records.TaskRun]: ...
+@overload
+def running_runs(conn: sqlite3.Connection, table: Literal["epic_runs"]) -> list[records.EpicRun]: ...
+@overload
+def running_runs(conn: sqlite3.Connection, table: RunTable) -> list[AnyRun]: ...
+def running_runs(conn: sqlite3.Connection, table: RunTable) -> Sequence[AnyRun]:
+    """Return `table`'s runs with status `running`, oldest first, each as its table's row type."""
+    query = _RUN_SELECT[table].where("r.status = 'running'").order_by("r.started_at")
+    return records.fetch_all(conn, _RUN_TYPES[table], query)
 
 
 def busy_workers(conn: sqlite3.Connection) -> int:
@@ -831,9 +910,17 @@ def finish_run(
 
 def _number_review_run(conn: sqlite3.Connection, run_id: int) -> None:
     """Give a review run that just ended its journal number, what a `review` cursor names of it (DESIGN §35)."""
-    run = sql.execute(conn, sql.select("pr_url, ended_at").from_("review_runs").where("id = ?", run_id)).fetchone()
-    number = item_numbers.take(conn, NumberedItem.REVIEW_RUN, str(run[0]), run_id, at=str(run[1]))
+    [run] = records.view(_EndedReview).from_("review_runs").where("id = ?", run_id).all(conn)
+    number = item_numbers.take(conn, NumberedItem.REVIEW_RUN, run.pr_url, run_id, at=str(run.ended_at))
     records.update(records.ReviewRun).set(number=number).where("id = ?", run_id).run(conn)
+
+
+@dataclass(frozen=True)
+class _EndedReview(records.View):
+    """A review run's PR and when it ended, as its journal number is taken."""
+
+    pr_url: str
+    ended_at: str | None
 
 
 def _close_run(
@@ -961,10 +1048,9 @@ def run_reasons(conn: sqlite3.Connection, run_ids: Sequence[int]) -> dict[int, t
     return {run_id: tuple(r for r in ResumeReason if r in named) for run_id, named in found.items()}
 
 
-def reasons_in(row: sqlite3.Row) -> tuple[ResumeReason, ...]:
+def reasons_in(row: records.Row) -> tuple[ResumeReason, ...]:
     """Return a run row's reasons, in the vocabulary's order: none for a row not read with them, or a run without."""
-    # `keys()`, since `in` a Row tests its values.
-    named: list[str] = str(row["reasons"] or "").split(",") if "reasons" in row.keys() else []  # noqa: SIM118
+    named = (row.reasons or "").split(",") if isinstance(row, ShownRun) else []
     return tuple(r for r in ResumeReason if r in named)
 
 
@@ -984,10 +1070,9 @@ def all_run_slots(conn: sqlite3.Connection, run_ids: Sequence[int]) -> dict[int,
     return found
 
 
-def get_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
+def get_run(conn: sqlite3.Connection, run_id: int) -> ShownRun | None:
     """Return the run with `run_id`, or None."""
-    row: sqlite3.Row | None = sql.execute(conn, _RUNS.where("r.id = ?", run_id)).fetchone()
-    return row
+    return records.fetch_one(conn, ShownRun, _RUNS.where("r.id = ?", run_id))
 
 
 def set_slot_link(conn: sqlite3.Connection, run_id: int, repo: str, link: bytes | None) -> None:
@@ -1017,13 +1102,13 @@ def finish_ticket_run(
     with transaction(conn):
         if not _close_run(conn, "runs", run_id, status, result_json):
             return False
-        key = sql.execute(conn, sql.select("ticket_key").from_("runs").where("id = ?", run_id)).fetchone()[0]
+        [key] = records.fetch_values(conn, str, sql.select("ticket_key").from_("runs").where("id = ?", run_id))
         last: int | None = None
         for kind, body in messages:
             last = insert_message(
                 conn,
                 SUBJECT_TICKET,
-                str(key),
+                key,
                 source="worker",
                 kind=kind,
                 channel="run",
@@ -1125,7 +1210,7 @@ def set_progress(
             running.set(activity_tool=tool, activity=what, activity_at=now()).run(conn)
 
 
-def usage_of(row: sqlite3.Row | records.Row) -> Usage | None:
+def usage_of(row: records.Row) -> Usage | None:
     """What a run, chore run, review run, or tick row says its agent cost, or None when the runtime reported nothing.
 
     Returns:
@@ -1219,10 +1304,18 @@ def spent_since(conn: sqlite3.Connection, since: str) -> float | None:
         The total cost in US dollars, or None when no such run reported one.
     """
     tables: tuple[RunTable | Literal["ticks"], ...] = (*RUN_TABLES, "ticks")
-    costs = [sql.select("SUM(cost_usd)").from_(table).where("started_at >= ?", since) for table in tables]
-    row = sql.execute(conn, sql.select("({}), ({}), ({}), ({}), ({}), ({})", *costs)).fetchone()
-    parts = [float(v) for v in row if v is not None]
+    costs = [sql.select("SUM(cost_usd) AS cost").from_(table).where("started_at >= ?", since) for table in tables]
+    # One statement, so one snapshot of the journal: a run that starts meanwhile is in every table's sum or in none.
+    spent = records.fetch_all(conn, _Spent, sql.union(*costs, every=True))
+    parts = [s.cost for s in spent if s.cost is not None]
     return sum(parts) if parts else None
+
+
+@dataclass(frozen=True)
+class _Spent(records.View):
+    """What one table's runs cost together, None when none of them reported a cost."""
+
+    cost: float | None
 
 
 def spent_ever(conn: sqlite3.Connection) -> float | None:
@@ -1235,32 +1328,50 @@ def spent_ever(conn: sqlite3.Connection) -> float | None:
     return spent_since(conn, "")
 
 
-def recent_runs(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
+def recent_runs(conn: sqlite3.Connection, limit: int) -> list[ShownRun]:
     """Return the `limit` runs that ended most recently, the one that ended last first."""
     query = _RUNS.where("r.status != 'running'").order_by("r.ended_at DESC, r.id DESC").limit(limit)
-    return sql.execute(conn, query).fetchall()
+    return records.fetch_all(conn, ShownRun, query)
 
 
-def ended_run_results(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+@dataclass(frozen=True)
+class EndedResult(records.View):
+    """When a run ended, and the result it stored."""
+
+    ended_at: str
+    #: The run's result as stored, None for a run that reported none.
+    result_json: str | None
+
+
+def ended_run_results(conn: sqlite3.Connection) -> list[EndedResult]:
     """Return every ended run's end and stored result, for counting what ended and the PRs results name."""
-    return sql.execute(conn, sql.select("ended_at, result_json").from_("runs").where("ended_at IS NOT NULL")).fetchall()
+    return records.view(EndedResult).from_("runs").where("ended_at IS NOT NULL").all(conn)
 
 
-def ended_runs_of(conn: sqlite3.Connection, key: str, limit: int, *, skip_kind: str | None = None) -> list[sqlite3.Row]:
-    """Return a ticket's latest `limit` ended runs since any forget, oldest first: id, kind, status, and end.
+@dataclass(frozen=True)
+class EndedRun(records.View):
+    """A run that ended, as a ticket's history lists it."""
+
+    id: int
+    kind: RunKind
+    status: RunStatus
+    ended_at: str | None
+
+
+def ended_runs_of(conn: sqlite3.Connection, key: str, limit: int, *, skip_kind: str | None = None) -> list[EndedRun]:
+    """Return a ticket's latest `limit` ended runs since any forget, oldest first.
 
     Runs of `skip_kind`, if given, are left out, and do not count toward `limit`.
     """
     query = (
-        sql.select("r.id, r.kind, r.status, r.ended_at")
+        records.view(EndedRun, "r.id, r.kind, r.status, r.ended_at")
         .from_("runs r")
         .left_join("tickets t ON t.key = r.ticket_key")
         .where("r.ticket_key = ? AND r.status != 'running' AND r.id > coalesce(t.forgotten_run_id, 0)", key)
     )
     if skip_kind is not None:
         query = query.where("r.kind != ?", skip_kind)
-    rows = sql.execute(conn, query.order_by("r.id DESC").limit(limit)).fetchall()
-    return rows[::-1]
+    return query.order_by("r.id DESC").limit(limit).all(conn)[::-1]
 
 
 def latest_runs(conn: sqlite3.Connection) -> dict[str, records.Run]:
@@ -1352,8 +1463,7 @@ def persona_text(conn: sqlite3.Connection, digest: str) -> str | None:
 
 def has_runs(conn: sqlite3.Connection, key: str) -> bool:
     """Return whether any run was ever dispatched for `key`."""
-    query = sql.select("1").from_("runs").where("ticket_key = ?", key).limit(1)
-    return sql.execute(conn, query).fetchone() is not None
+    return records.select(records.Run).where("ticket_key = ?", key).exists(conn)
 
 
 def decisions_for_tick(conn: sqlite3.Connection, tick_id: int) -> list[records.Decision]:
@@ -1404,8 +1514,7 @@ def last_decision_of(conn: sqlite3.Connection, key: str) -> str | None:
         .order_by("d.id DESC")
         .limit(1)
     )
-    row = sql.execute(conn, query).fetchone()
-    return None if row is None else str(row[0])
+    return records.fetch_value(conn, str, query)
 
 
 def recent_ticks(conn: sqlite3.Connection, limit: int, *, idle: bool = False) -> list[tuple[records.Tick, int]]:
@@ -1430,19 +1539,26 @@ def with_decision_counts(conn: sqlite3.Connection, ticks: Iterable[records.Tick]
     """
     found = list(ticks)
     query = (
-        sql.select("tick_id, count(*)")
+        records.view(_Decided, "tick_id, count(*) AS decisions")
         .from_("decisions")
         .where("tick_id IN (SELECT value FROM json_each(?))", json.dumps([t.id for t in found]))
         .group_by("tick_id")
     )
-    counts = dict(sql.execute(conn, query).fetchall())
-    return [(t, int(counts.get(t.id, 0))) for t in found]
+    counts = {d.tick_id: d.decisions for d in query.all(conn)}
+    return [(t, counts.get(t.id, 0)) for t in found]
+
+
+@dataclass(frozen=True)
+class _Decided(records.View):
+    """How many decisions a tick recorded."""
+
+    tick_id: int
+    decisions: int
 
 
 def decision_count(conn: sqlite3.Connection, tick_id: int) -> int:
     """Return how many decisions a tick recorded."""
-    row = sql.execute(conn, sql.select("count(*)").from_("decisions").where("tick_id = ?", tick_id)).fetchone()
-    return int(row[0])
+    return records.select(records.Decision).where("tick_id = ?", tick_id).count(conn)
 
 
 # Conversations (DESIGN §22)
@@ -1480,9 +1596,9 @@ def insert_message(
             .from_("messages")
             .where("subject_kind = ? AND subject_id = ? AND submission = ?", subject_kind, subject_id, submission)
         )
-        found = sql.execute(conn, query).fetchone()
+        found = records.fetch_value(conn, int, query)
         if found is not None:
-            return int(found[0])
+            return found
     if comment is not None:
         recorded = comment_message(conn, subject_kind, subject_id, comment.id)
         if recorded is not None:
@@ -1557,7 +1673,7 @@ def latest_message_id(conn: sqlite3.Connection, *, source: str | None = None, su
         query = query.where("source = ?", source)
     if subject_kind is not None:
         query = query.where("subject_kind = ?", subject_kind)
-    return int(sql.execute(conn, query).fetchone()[0] or 0)
+    return records.fetch_value(conn, int, query) or 0
 
 
 def get_start(conn: sqlite3.Connection, subject_kind: str, subject_id: str) -> records.Start | None:
@@ -1619,18 +1735,30 @@ def running_run_of(conn: sqlite3.Connection, key: str) -> records.Run | None:
     )
 
 
-def runs_of(conn: sqlite3.Connection, key: str, limit: int | None) -> list[sqlite3.Row]:
+def runs_of(conn: sqlite3.Connection, key: str, limit: int | None) -> list[ShownRun]:
     """Return a ticket's latest `limit` runs, newest first; with None, every one."""
     # SQLite reads a negative LIMIT as none.
     query = _RUNS.where("r.ticket_key = ?", key).order_by("r.id DESC").limit(-1 if limit is None else limit)
-    return sql.execute(conn, query).fetchall()
+    return records.fetch_all(conn, ShownRun, query)
 
 
-def ticket_cost(conn: sqlite3.Connection, key: str) -> sqlite3.Row:
+@dataclass(frozen=True)
+class TicketCost(records.View):
+    """What a ticket's runs, and the review runs naming it, cost together."""
+
+    #: How many runs the ticket has, and how many review runs name it.
+    runs: int
+    reviews: int
+    #: How many of them reported a cost.
+    priced: int
+    #: What those cost, None when none did.
+    cost_usd: float | None
+
+
+def ticket_cost(conn: sqlite3.Connection, key: str) -> TicketCost:
     """Return what a ticket's runs and the review runs naming it cost, however long ago they ran (§13).
 
-    The row has `runs` and `reviews`, how many of each; `priced`, how many of them reported a cost; and `cost_usd`,
-    what those cost, NULL when none did. Not the overseer's: a tick's cost is the whole workspace's.
+    Not the overseer's: a tick's cost is the whole workspace's.
     """
 
     def spent(table: RunTable) -> sql.Select:
@@ -1640,16 +1768,26 @@ def ticket_cost(conn: sqlite3.Connection, key: str) -> sqlite3.Row:
             .where("ticket_key = ?", key)
         )
 
-    query = sql.select(
+    query = records.view(
+        TicketCost,
         "r.n AS runs, v.n AS reviews, r.priced + v.priced AS priced, "
         "CASE WHEN r.priced + v.priced > 0 THEN coalesce(r.cost, 0) + coalesce(v.cost, 0) END AS cost_usd",
     ).from_("({}) r, ({}) v", spent("runs"), spent("review_runs"))
-    row: sqlite3.Row = sql.execute(conn, query).fetchone()
-    return row
+    # Each side is an aggregate of its whole table, so the join is always one row.
+    [cost] = query.all(conn)
+    return cost
 
 
-def recent_tickets(conn: sqlite3.Connection, limit: int, *, key: str | None = None) -> list[sqlite3.Row]:
-    """Return the `limit` tickets with the most recent activity, most recently active first, each row with `active_at`.
+@dataclass(frozen=True)
+class ActiveTicket(records.Ticket):
+    """A ticket with when it was last active: a `records.Ticket`, and read as one."""
+
+    #: The newest of its messages, its runs' starts and ends, its start or stop, and its own last change.
+    active_at: str
+
+
+def recent_tickets(conn: sqlite3.Connection, limit: int, *, key: str | None = None) -> list[ActiveTicket]:
+    """Return the `limit` tickets with the most recent activity, most recently active first.
 
     Activity is a message, a run starting or ending, a start or stop, or a change to the ticket (`changed_at`), not a
     tick that only sees it. Every one of those times is the journal's own format, so the newest is the greatest
@@ -1665,7 +1803,7 @@ def recent_tickets(conn: sqlite3.Connection, limit: int, *, key: str | None = No
         return _weighed_tickets(conn, json.dumps(keys), limit)
 
 
-def _weighed_tickets(conn: sqlite3.Connection, keys: str, limit: int) -> list[sqlite3.Row]:
+def _weighed_tickets(conn: sqlite3.Connection, keys: str, limit: int) -> list[ActiveTicket]:
     query = (
         sql.select(
             "t.*, max("
@@ -1683,7 +1821,7 @@ def _weighed_tickets(conn: sqlite3.Connection, keys: str, limit: int) -> list[sq
         .order_by("active_at DESC, t.key")
         .limit(limit)
     )
-    return sql.execute(conn, query).fetchall()
+    return records.fetch_all(conn, ActiveTicket, query)
 
 
 #: Each source of a ticket's activity as `recent_tickets` weighs it: a ticket key and a time, newest first, read in
@@ -1692,15 +1830,21 @@ def _weighed_tickets(conn: sqlite3.Connection, keys: str, limit: int) -> list[sq
 #: ticket the journal has no row for, which the join leaves out, so one never takes a real ticket's place; CROSS JOIN
 #: keeps SQLite reading the start records in order from their index, rather than sorting every one.
 _TICKET_ACTIVITY: Final = (
-    sql.select("key, changed_at").from_("tickets").order_by("changed_at DESC"),
-    sql.select("m.subject_id, m.at")
+    sql.select("key, changed_at AS at").from_("tickets").order_by("changed_at DESC"),
+    sql.select("m.subject_id AS key, m.at")
     .from_("messages m")
     .join("tickets t ON t.key = m.subject_id")
     .where("m.subject_kind = 'ticket'")
     .order_by("m.at DESC"),
-    sql.select("ticket_key, ended_at").from_("runs").where("ended_at IS NOT NULL").order_by("ended_at DESC"),
-    sql.select("ticket_key, started_at").from_("runs").where("status = 'running'").order_by("started_at DESC"),
-    sql.select("s.subject_id, coalesce(s.stopped_at, s.started_at) AS at")
+    sql.select("ticket_key AS key, ended_at AS at")
+    .from_("runs")
+    .where("ended_at IS NOT NULL")
+    .order_by("ended_at DESC"),
+    sql.select("ticket_key AS key, started_at AS at")
+    .from_("runs")
+    .where("status = 'running'")
+    .order_by("started_at DESC"),
+    sql.select("s.subject_id AS key, coalesce(s.stopped_at, s.started_at) AS at")
     .from_("starts s CROSS JOIN tickets t ON t.key = s.subject_id")
     .where("s.subject_kind = 'ticket'")
     .order_by("at DESC"),
@@ -1710,8 +1854,8 @@ _TICKET_ACTIVITY: Final = (
 def candidates(conn: sqlite3.Connection, sources: Iterable[sql.Select], limit: int) -> list[str]:
     """The keys that may be among the `limit` with the most recent activity: each source's newest `limit`.
 
-    Each source is a query of a key and a time, newest first, read in order from an index. A key's activity is its
-    newest time in any source. Every key newer than it in that source is newer overall too, so a key among the
+    Each source is a query of a `key` and a time, `at`, newest first, read in order from an index. A key's activity is
+    its newest time in any source. Every key newer than it in that source is newer overall too, so a key among the
     `limit` newest overall is among the `limit` newest of that source. Keys tied with the last of a source's are read
     as well, so a tie never decides which one is left out.
 
@@ -1742,18 +1886,26 @@ def read_snapshot(conn: sqlite3.Connection) -> Generator[None]:
         sql.execute(conn, sql.frag("COMMIT"))
 
 
+@dataclass(frozen=True)
+class _Activity(records.View):
+    """A row of a source `candidates` reads: something that happened to what `key` names, and when."""
+
+    key: str
+    at: str
+
+
 def _newest(conn: sqlite3.Connection, source: sql.Select, limit: int) -> list[str]:
     seen: dict[str, None] = {}
     cutoff: str | None = None
     # Closed when the walk stops early, so the statement does not hold its read open in autocommit.
-    with closing(sql.execute(conn, source)) as rows:
-        for key, at in rows:
-            if cutoff is not None and at < cutoff:
+    with closing(records.fetch_each(conn, _Activity, source)) as rows:
+        for row in rows:
+            if cutoff is not None and row.at < cutoff:
                 break
-            if key not in seen:
-                seen[str(key)] = None
+            if row.key not in seen:
+                seen[row.key] = None
                 if len(seen) == limit:
-                    cutoff = at
+                    cutoff = row.at
     return list(seen)
 
 
@@ -1762,8 +1914,7 @@ def latest_message_of(conn: sqlite3.Connection, subject_kind: str, subject_id: s
     query = (
         sql.select("max(id)").from_("messages").where("subject_kind = ? AND subject_id = ?", subject_kind, subject_id)
     )
-    row = sql.execute(conn, query).fetchone()
-    return None if row[0] is None else int(row[0])
+    return records.fetch_value(conn, int, query)
 
 
 def set_seen(conn: sqlite3.Connection, kind: SeenKind, subjects: Iterable[str], *, channel: str) -> list[str]:
@@ -1786,7 +1937,7 @@ def set_seen(conn: sqlite3.Connection, kind: SeenKind, subjects: Iterable[str], 
 def seen_among(conn: sqlite3.Connection, kind: SeenKind, subjects: Iterable[str]) -> frozenset[str]:
     """Return which of `subjects` of `kind` the operator has seen: a read by key, however many they have seen."""
     query = sql.select("subject").from_("seen").where("kind = ?", kind).where_in("subject", list(subjects))
-    return frozenset(str(r[0]) for r in sql.execute(conn, query))
+    return frozenset(records.fetch_values(conn, str, query))
 
 
 def forget_ticket(conn: sqlite3.Connection, key: str, *, channel: str, branch: str | None, prs: Iterable[str]) -> None:
@@ -1856,7 +2007,7 @@ def holds_nothing_of(conn: sqlite3.Connection, key: str) -> bool:
         sql.select("1").from_("tickets").where("key = ? AND (branch IS NOT NULL OR plan_setting IS NOT NULL)", key),
         every=True,
     )
-    return sql.execute(conn, sql.select("NOT EXISTS ({})", held)).fetchone()[0] == 1
+    return not records.exists(conn, held)
 
 
 def remove_ticket(conn: sqlite3.Connection, key: str) -> None:
@@ -1896,11 +2047,10 @@ def worked_since_forget(conn: sqlite3.Connection, ticket: records.Ticket) -> boo
     )
     any_units = sql.select("1").from_("ticket_units").where("ticket_key = ?", ticket.key)
     work = sql.select("EXISTS ({}) OR EXISTS ({}) OR EXISTS ({})", later_runs, later_messages, any_units)
-    row = sql.execute(conn, work).fetchone()
-    return bool(row[0])
+    return records.fetch_value(conn, bool, work) is True
 
 
 def forgotten_message_id(conn: sqlite3.Connection, key: str) -> int:
     """Return the newest message of `key` the operator forgot with its work, or 0: the loop reads only later ones."""
-    row = sql.execute(conn, sql.select("forgotten_message_id").from_("tickets").where("key = ?", key)).fetchone()
-    return int(row[0] or 0) if row is not None else 0
+    forgotten = sql.select("forgotten_message_id").from_("tickets").where("key = ?", key)
+    return records.fetch_value(conn, int, forgotten) or 0

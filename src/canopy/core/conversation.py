@@ -712,18 +712,25 @@ def check_subject(conn: sqlite3.Connection, ref: Ref) -> None:
                 f"canopy has no record of {ref}: start it, or label it and let a tick see it, before replying",
             )
     elif ref.kind == TASK:
-        row = sql.execute(conn, sql.select("stopped_at").from_("tasks").where("id = ?", int(ref.id))).fetchone()
-        if row is None:
+        task = records.view(_Stopped).from_("tasks").where("id = ?", int(ref.id)).one(conn)
+        if task is None:
             raise Refused("unknown", f"canopy has no {ref}")
-        if row[0] is not None:
+        if task.stopped_at is not None:
             raise Refused("stopped", f"{ref} is stopped, and nothing starts it again; submit a new task instead")
     elif ref.kind == EPIC:
-        row = sql.execute(conn, sql.select("stopped_at").from_("epics").where("id = ?", int(ref.id))).fetchone()
-        if row is None:
+        epic = records.view(_Stopped).from_("epics").where("id = ?", int(ref.id)).one(conn)
+        if epic is None:
             raise Refused("unknown", f"canopy has no {ref}")
-        if row[0] is not None:
+        if epic.stopped_at is not None:
             # A reply asks for its next plan, which no tick starts once it is stopped.
             raise Refused("stopped", f"{ref} is stopped, and nothing plans it again; submit a new epic instead")
+
+
+@dataclass(frozen=True)
+class _Stopped(records.View):
+    """When the operator stopped a task or an epic, None while it is not stopped: no row is one canopy has not."""
+
+    stopped_at: str | None
 
 
 def _waiting_question(conn: sqlite3.Connection, ref: Ref) -> int | None:
@@ -1133,13 +1140,13 @@ def task_question(conn: sqlite3.Connection, task_id: int) -> records.Message | N
     )
     if row is None:
         return None
-    replied = (
-        sql.select("1")
-        .from_("messages")
-        .where("subject_kind = ? AND subject_id = ? AND source = 'operator' AND id > ?", TASK, str(task_id), row.id)
-        .limit(1)
+    replied = records.select(records.Message).where(
+        "subject_kind = ? AND subject_id = ? AND source = 'operator' AND id > ?",
+        TASK,
+        str(task_id),
+        row.id,
     )
-    return None if sql.execute(conn, replied).fetchone() is not None else row
+    return None if replied.exists(conn) else row
 
 
 @dataclass(frozen=True)
@@ -1161,9 +1168,7 @@ def awaiting(conn: sqlite3.Connection) -> list[Awaiting]:
         .where("s.subject_kind = ? AND s.status = 'started' AND coalesce(t.done, 0) = 0", TICKET)
         .order_by("s.subject_id")
     )
-    rows = sql.execute(conn, started).fetchall()
-    for row in rows:
-        key = str(row[0])
+    for key in records.fetch_values(conn, str, started):
         question = latest_question(conn, key)
         if question is not None:
             found.append(Awaiting(key, question.id, question.body))
@@ -1178,8 +1183,7 @@ def stopped(conn: sqlite3.Connection) -> list[str]:
         .where("subject_kind = ? AND status = 'stopped'", TICKET)
         .order_by("subject_id")
     )
-    rows = sql.execute(conn, stops).fetchall()
-    return [str(row[0]) for row in rows]
+    return records.fetch_values(conn, str, stops)
 
 
 def operator_messages_after(conn: sqlite3.Connection, key: str, after: int) -> list[records.Message]:
@@ -1319,13 +1323,11 @@ def has_operator_messages(conn: sqlite3.Connection, key: str) -> bool:
         the operator told one run, the next still hears.
     """
     query = (
-        sql.select("1")
-        .from_("messages")
+        records.select(records.Message)
         .where("subject_kind = ? AND subject_id = ? AND source = 'operator'", TICKET, key)
         .where("id > ?", db.forgotten_message_id(conn, key))
-        .limit(1)
     )
-    return sql.execute(conn, query).fetchone() is not None
+    return query.exists(conn)
 
 
 def prompt_operator_messages(
@@ -1397,9 +1399,9 @@ def prompt_previous_runs(conn: sqlite3.Connection, key: str) -> str | None:
     """
     blocks: list[str] = []
     for run in db.ended_runs_of(conn, key, PREVIOUS_RUNS, skip_kind=RunKind.NEEDS_PLAN):
-        ended = f" at {run['ended_at']}" if run["ended_at"] else ""
-        lines = [f"Run {run['id']}, `{run['kind']}`, ended `{run['status']}`{ended}."]
-        for m in db.run_messages(conn, int(run["id"])):
+        ended = f" at {run.ended_at}" if run.ended_at else ""
+        lines = [f"Run {run.id}, `{run.kind}`, ended `{run.status}`{ended}."]
+        for m in db.run_messages(conn, run.id):
             lines += [f"Its {m.kind}:", quoted(m.body)]
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) or None
@@ -1512,7 +1514,7 @@ def run_messages(status: RunStatus, result_json: str | None) -> list[tuple[str, 
 def close_run(
     conn: sqlite3.Connection,
     config: Config,
-    run: sqlite3.Row,
+    run: records.Run,
     status: RunStatus,
     result_json: str | None,
     *,
@@ -1527,7 +1529,7 @@ def close_run(
     """
     return db.finish_ticket_run(
         conn,
-        int(run["id"]),
+        run.id,
         status,
         result_json,
         messages=run_messages(status, result_json),

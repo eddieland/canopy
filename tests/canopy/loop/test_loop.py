@@ -12,7 +12,7 @@ import re
 import signal
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
@@ -63,6 +63,7 @@ class RaisingRunner:
         on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
         if self.raises:
             self.raises -= 1
@@ -78,6 +79,7 @@ class RaisingRunner:
             on_err_line=on_err_line,
             stdout_to_file=stdout_to_file,
             max_stdout=max_stdout,
+            unset=unset,
         )
 
     def spawn(self, args: Sequence[str], *, cwd: Path, log_path: Path) -> int:
@@ -563,7 +565,7 @@ def test_sigterm_stops_the_loop_without_waiting_for_runs(
             )
         assert len(time.slept) == 1
         assert "waiting for runs" not in out.getvalue()
-        assert present(db.get_run(ctx.conn, run_id))["status"] == "running"
+        assert present(db.get_run(ctx.conn, run_id)).status is RunStatus.RUNNING
 
 
 def test_a_second_ctrl_c_stops_waiting_and_leaves_the_runs_running(
@@ -591,7 +593,7 @@ def test_a_second_ctrl_c_stops_waiting_and_leaves_the_runs_running(
         assert statuses == {"ok": 1}
         assert len(time.slept) == 2  # the wait after the tick, then one step of the wait for runs
         assert "left runs running  1 run: PROJ-9 implement" in out.getvalue()
-        assert present(db.get_run(ctx.conn, run_id))["status"] == "running"
+        assert present(db.get_run(ctx.conn, run_id)).status is RunStatus.RUNNING
 
 
 def test_a_tick_that_raises_closes_error_and_the_loop_goes_on(

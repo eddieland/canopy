@@ -92,6 +92,9 @@ class Meta(Model):
     attachment_limits: AttachmentLimits
     """The limits `policy` holds each subject's attachments to, which a form that attaches files as it submits checks
     them against before it sends anything."""
+    routers: list[str] = []
+    """`runtime.routers`: the models, each as `provider/model`, the operator names as routers beside any whose id ends
+    in `/auto`. A run that asked for one and was served by another was sent on, as a router does, not missed."""
 
 
 class Session(Model):
@@ -1079,7 +1082,10 @@ type ConfigValue = Annotated[
 
 
 class ConfigKey(Model):
-    """One config key the settings page edits (DESIGN §12, §22): its value as the files say now, and how far."""
+    """One config key the settings page edits (DESIGN §12, §22): its value as the files say now, and its floor.
+
+    A key may be set to anything the config loader takes, a retention no shorter than `bound`.
+    """
 
     name: str
     """The key, as `section.key`."""
@@ -1089,23 +1095,16 @@ class ConfigKey(Model):
     """Which file the value comes from: the workspace's private file, the user file (a save writes it to the private
     file, where it shadows the user file's for this workspace), the workspace file (a shared `policy.*` key), or
     none."""
-    kind: Literal["limit", "stricter", "free"]
-    """`limit`: raised or lowered, within `bound`. `stricter`: only made stricter (a list only loses entries, a count
-    only goes down, a choice only moves later in `choices`). `free`: set whole to anything the config loader takes
-    (`spend.budget_alerts`, beside the 100% alert always sent)."""
     bound: int | None
-    """A limit's loosest value from the page: a count's ceiling, or a pace's floor. The file can set any."""
-    looser: Literal["higher", "lower"] | None
-    """Which way loosens a limit: a count's higher, a pace's lower. None for a `stricter` key."""
+    """A retention's floor from the page, in the key's own unit (days; MiB and files for the log's rotation): the
+    least it may be made. The file can set any. None for every other key."""
     forever_at_zero: bool
     """Whether 0 keeps that kind forever, as a `retention.*` key's does: the page may always set 0, and from 0 any
-    count of days is looser."""
+    other value is shorter."""
     choices: list[str]
-    """A `stricter` choice's values, loosest first: the page may move it only later in the list. Empty for any other
-    key."""
+    """A choice's values, in the order the page offers them. Empty for any other key."""
     default: ConfigValue
-    """Its value when no file sets it, the config model's default: what the page may reset it to, within its bound or
-    toward stricter."""
+    """Its value when no file sets it, the config model's default: what the page may reset it to, within its bound."""
 
 
 class ConfigSettings(Model):
@@ -1134,7 +1133,7 @@ class ConfigPatch(Model):
     hash: str
     """The `hash` the page read with `GET /config`."""
     changes: Annotated[dict[str, ConfigValue], Field(min_length=1)]
-    """The new values by key. A list's are the entries to keep; `capacity.repo_slots`'s the repositories whose count
+    """The new values by key. A list's is its new value whole; `capacity.repo_slots`'s the repositories whose count
     changes."""
 
 

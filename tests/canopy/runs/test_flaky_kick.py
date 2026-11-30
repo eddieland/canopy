@@ -10,7 +10,9 @@ from unittest import mock
 
 from canopy.core import contract
 from canopy.core.vocab import ResumeReason, RunKind
+from canopy.infra.procs import SubprocessRunner
 from canopy.notify import message
+from canopy.runs import checkpoint
 from tests.canopy.helpers import KEY, READ_PR, WORKER_DONE, Called, main_moves, messages, raises, waits, worker_does
 from tests.canopy.scenario_helpers import Ran, Scenario, dispatches, pushes
 from tests.conftest import GitPool, git
@@ -51,7 +53,7 @@ def committed_at(when: str) -> Iterator[None]:
 
 
 def harness_note(ran: Ran) -> str:
-    return str(contract.stored_object(ran.row["result_json"]).get("harness", ""))
+    return str(contract.stored_object(ran.row.result_json).get("harness", ""))
 
 
 def takes_runs(scenario: Scenario) -> None:
@@ -73,7 +75,7 @@ def test_without_kicks_a_flaky_check_is_left_to_the_operator(scenario: Scenario,
     left = leaves_flaky(scenario)
     assert left.status == "done"
     assert git_pool.remote_head(BRANCH) == before
-    assert "kicked" not in contract.stored_object(left.row["result_json"])
+    assert "kicked" not in contract.stored_object(left.row.result_json)
 
 
 def test_a_flaky_check_is_kicked_onto_the_base_until_the_head_has_had_its_kicks(
@@ -104,7 +106,7 @@ def test_a_flaky_check_is_kicked_onto_the_base_until_the_head_has_had_its_kicks(
         main_moves(git_pool, name)
         kicked = red_again()
         assert kicked.status == "done", harness_note(kicked)
-        assert contract.stored_object(kicked.row["result_json"])["kicked"] == ["repo"]
+        assert contract.stored_object(kicked.row.result_json)["kicked"] == ["repo"]
         head = git_pool.remote_head(BRANCH)
         assert head not in heads
         heads.append(head)
@@ -159,7 +161,7 @@ def test_a_branch_that_does_not_rebase_is_left_as_it_was(scenario: Scenario, git
     assert note.startswith(f"repo: not kicked: {BRANCH} does not rebase onto main: error: could not apply"), note
     assert "\n" not in note
     assert git_pool.remote_head(BRANCH) == before
-    assert "kicked" not in contract.stored_object(left.row["result_json"])
+    assert "kicked" not in contract.stored_object(left.row.result_json)
 
 
 def test_a_rebase_that_would_drop_a_merges_own_change_is_no_kick(scenario: Scenario, git_pool: GitPool) -> None:
@@ -193,7 +195,7 @@ def test_a_kick_whose_push_fails_is_not_counted(scenario: Scenario, git_pool: Gi
     refused = leaves_flaky(scenario)
     assert harness_note(refused).startswith("repo: not kicked: the push failed: "), harness_note(refused)
     assert scenario.conn.execute("SELECT count(*) FROM flaky_kicks").fetchone()[0] == 0
-    assert "kicked" not in contract.stored_object(refused.row["result_json"])
+    assert "kicked" not in contract.stored_object(refused.row.result_json)
 
 
 def test_only_a_resume_for_ci_is_kicked(scenario: Scenario, git_pool: GitPool) -> None:
@@ -266,7 +268,7 @@ def test_the_cause_a_worker_names_reaches_the_overseer_as_a_word_and_its_line_on
     left, seen = last_run({"flaky_cause": "service", "flaky_detail": "registry.npmjs.org returned 503"})
     assert seen["flaky_cause"] == "service"
     # Its line on why is kept with the run, and told to the sinks, never to the overseer.
-    assert contract.stored_object(left.row["result_json"])["flaky_detail"] == "registry.npmjs.org returned 503"
+    assert contract.stored_object(left.row.result_json)["flaky_detail"] == "registry.npmjs.org returned 503"
     assert "registry" not in json.dumps(seen)
     [fields] = told(scenario)
     assert fields["cause"] == "service"
@@ -288,7 +290,7 @@ def test_the_cause_a_worker_names_reaches_the_overseer_as_a_word_and_its_line_on
     other, seen = last_run({"flaky_cause": "the network"})
     assert "flaky_cause" not in seen
     assert "network" not in json.dumps(seen)
-    assert contract.stored_object(other.row["result_json"])["flaky_cause_other"] == "the network"
+    assert contract.stored_object(other.row.result_json)["flaky_cause_other"] == "the network"
     assert told(scenario)[-1]["cause"] is None
     assert told(scenario)[-1]["other_cause"] == "the network"
     assert message.event_line("ci.flaky", told(scenario)[-1]).startswith(
@@ -364,3 +366,27 @@ def test_a_batching_sink_hears_of_a_forced_push_at_once(
     scenario.tick(raises("PROJ-9", "flaky_rerun"), *waits(KEY))
     [_, sent] = [json.loads(m) for m in messages(out)]
     assert [e["kind"] for e in sent["events"]] == ["ci.kicked"]
+
+
+def test_a_kicks_rebase_signs_nothing_and_moves_no_other_branch(worktree_pool: tuple[Path, list[Path]]) -> None:
+    primary, [slot, _] = worktree_pool
+    # The operator's own config: every commit signed, by a program that fails here as a pinentry nobody answers would
+    # hang, and a rebase moving the branches that point into what it rewrites, which in a pool are other slots'.
+    for key, value in (("commit.gpgsign", "true"), ("gpg.program", "false"), ("rebase.updateRefs", "true")):
+        git("config", key, value, cwd=primary)
+    git("checkout", "--quiet", "--detach", "origin/main", cwd=slot)
+    with committed_at("@1700000000 +0000"):
+        for name in ("a", "b"):
+            (slot / f"{name}.txt").write_text(f"{name}\n")
+            git("add", f"{name}.txt", cwd=slot)
+            git("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", f"PROJ-1: {name}", cwd=slot)
+            if name == "a":
+                git("branch", "another-slots", cwd=slot)
+    head = git("rev-parse", "HEAD", cwd=slot)
+    theirs = git("rev-parse", "another-slots", cwd=slot)
+
+    made = checkpoint.rebase_for_kick(checkpoint.Git(SubprocessRunner(), slot), BRANCH, "main", head)
+
+    assert made not in {head, theirs}
+    assert git("log", "--format=%G?", "origin/main..HEAD", cwd=slot).split() == ["N", "N"]
+    assert git("rev-parse", "another-slots", cwd=slot) == theirs

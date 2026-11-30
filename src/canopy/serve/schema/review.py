@@ -144,8 +144,8 @@ class ReviewFinding(Model):
     dismissed_reason: DismissalReasonName | None = None
     """Why they dismissed it; None when it is not dismissed, or was before canopy asked why."""
     held: bool = False
-    """Whether canopy holds it for the operator, a rebuttal of a worker's decline or a late finding: no worker gets it
-    until they send it (DESIGN §21)."""
+    """Whether canopy holds it for the operator, a rebuttal of a worker's decline, a late finding, or one less severe
+    than `review.min_severity`: no worker gets it until they send it (DESIGN §21)."""
     answer: FindingAnswerName | None = None
     """What the latest worker handed it answered: `fixed` or `declined`; None when none answered it."""
     answer_reason: str | None = None
@@ -344,6 +344,8 @@ class ReviewDraftPublished(Model):
     """The version it posted, or tried to."""
     failed: str | None = None
     """Why nothing was posted, in the harness's words; None when it posted, staged, or may have."""
+    joined: bool = False
+    """Whether it was staged into the operator's own pending review on the PR, keeping what that held."""
 
 
 class ReviewDetail(Model):

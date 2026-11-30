@@ -40,7 +40,10 @@ prompt file, and these keys turn behavior on:
 comes with if any, in the state directory, which its table in the private file names. They stay as installed when
 canopy is upgraded, but for the agent's model. The command owns them, so installing again replaces them whole with the
 shipped ones, and leaves
-every other line of the file as it was or writes nothing.
+every other line of the file as it was or writes nothing. Beside them it keeps what canopy shipped then, so the
+examples' list, `canopy status`, and the chore's page can say when canopy ships a newer one, and `canopy chore diff` can
+show what canopy changed since and what the operator changed: the two sides a merge by hand needs. `--merge` carries
+canopy's change into the copies, keeping the operator's edits and the table, and writes nothing on a conflict.
 
 canopy ships `canopy-chore` (§13): no edits, no subagents, no bash, one tool of canopy's, which reads its own chore's
 history, and no MCP write tools where the runtime can deny them by name. A chore using the operator's own read-only
@@ -322,8 +325,10 @@ A `resume` handed findings answers each in its result's `review_answers`, `fixed
 only for a `done` review of its own ticket. A declined finding comes back only as a rebuttal naming it in `rebuts`,
 which the harness holds for the operator under `review_rebuttal`: it reaches no worker until the operator sends it. A
 later review's finding that is not `blocking`, on lines no change since the PR's first reviewed commit touched, is late,
-held the same way under `review_late`. So an author and a reviewer that disagree, or a reviewer finding more of code
-already read each round, reach a person instead of the per-PR limit.
+held the same way under `review_late`. A finding less severe than `review.min_severity`, `minor` by default, which
+holds none, is held too, and raises no item: the operator reads it with the PR, and sends it if it matters. So an
+author and a reviewer that disagree, or a reviewer finding more of code already read each round, reach a person
+instead of the per-PR limit.
 
 ### Review requests
 

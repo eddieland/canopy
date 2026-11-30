@@ -697,6 +697,15 @@ Controls now:
   checkout whose code a worker may have written, as the slot's build tool reads it; it is private (T7), and with the
   sandbox below it runs in one under the `setup` role. The loop's git maintenance in an idle clone runs only
   `canopy gc --git`'s steps, which prune nothing a slot reads (§18).
+- Every agent canopy starts, the overseer, a worker, a task's, a plan run's, a chore's, and a reviewer, an eval's
+  included, and the operator's `setup_cmd` and `idle_cmd`, runs without a prompt or the operator's editor and terminal,
+  whatever the shell the loop was started from held. Over the environment it inherits, git and `gh` never prompt on a
+  terminal, call an askpass or Git Credential Manager's window, start an editor, or page, and nothing has a terminal to
+  colour or draw on (`TERM=dumb`, `NO_COLOR`); another credential helper the operator configured runs as it would. Every
+  `VSCODE_*` and `TERM_PROGRAM*` variable, `COLORTERM`, `GPG_TTY`, `DISPLAY`, `WAYLAND_DISPLAY`, and `SSH_ASKPASS` are
+  removed, so no run acts in the operator's editor window or shows a prompt on their terminal or screen. The harness's
+  own git reaches no askpass either, moves no branch a rebase did not name (`rebase.updateRefs` off), and the commits it
+  makes or rewrites, the plan archive's and a flaky kick's, are unsigned, so none waits on a pinentry.
 - A review checks out code the loop did not write. The harness runs nothing from it, and the reviewer's working
   directory is a directory of canopy's outside the checkout, holding one link to it, so the runtime loads no
   configuration from the checkout. The shipped `canopy-reviewer` cannot run commands or edit, and reads only through
@@ -772,7 +781,9 @@ steered one can write any row there, as an unsandboxed one can (T5). Every proce
 for a login the operator has, or a bad one, so that the operator's OpenCode works as that account or fails until they
 log in again; it runs no code on the host. A filter
 driver the operator's own git config defines still runs on whatever a branch's `.gitattributes` selects, on a slot's
-return as on any checkout. A template the operator edits can allow anything; canopy checks only that it denies some
+return as on any checkout. So does a `textconv` the operator's global config defines for a diff driver, in a worker's
+own `git diff` or `log -p`, whose output reaches the model and the run log: canopy cannot turn off a driver it cannot
+name. A template the operator edits can allow anything; canopy checks only that it denies some
 reads and lists an allowlist.
 
 ### T5. Attribution and audit
@@ -825,7 +836,8 @@ but must be distinguishable:
   or a go-ahead. A reaction a draft stages, one of the eight GitHub offers, is part of what the hash names, and is added
   only by a send or a stage, before its review; nothing canopy reads gives a reaction meaning. The operator may stage
   the same checked text instead, as a pending review canopy opens and never submits, which only they see until they
-  submit it on GitHub; its replies' ids count as theirs from the start.
+  submit it on GitHub; its replies' ids count as theirs from the start. Where they have a pending review on the PR
+  already, the stage adds to it, keeping what it holds, and canopy never submits or deletes it.
 - Every comment and reply a worker posts starts with `trust.comment_prefix` (`CANOPY:` by default) and ends with
   `trust.comment_suffix`, whichever are set (DESIGN §8, D069). The overseer and workers never read a comment carrying
   them as an authorized reply or review feedback. The marks only take authority away, so forging
@@ -1279,31 +1291,38 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   allows one more run a request, with `canopy grant`'s guards. A try is the operator's, as the CLI's is: it waits for
   no `every_minutes`, hours, or `capacity.max_chores` (DESIGN §19), and only a run of the same chore already running
   refuses it.
-- Its config writes (DESIGN §12, §22, D128) are an allowlist in code, by key name, never a section's wildcard, so a key
-  added later is not writable until it is named. Limits may be raised or lowered, but not past a bound in code (a
-  count's ceiling, such as `capacity.max_workers` at 32, or a pace's floor): the counts in `capacity`, the attempt,
-  follow-up, and epic limits, the attachment limits under their own ceilings, and the CI cooldown, feedback quiet time,
-  and feedback's wait on pending checks in `policy`, the paces and free-disk floor in `loop`, the tracker query's
-  spacing, the connectors' poll and stale age, a review's settle time, the worker's, reviewer's, overseer's, and
-  setup's timeouts in `runtime`, and `spend.monthly_budget_usd`, which spends nothing but would silence the sink that
-  hears the month reached it. The day counts in `retention` may be lengthened, set to 0 (forever), or shortened to a
-  floor, never past it: a shorter one removes the transcripts that show what a run did, and a removal outlives a new
-  secret. `spend.budget_alerts` is set whole, to any list the loader takes: none silences the 100% alert. Trust
-  settings move only toward stricter: `policy.stacking` to `"never"`, `policy.plan` and `policy.feedback_plan` to
-  `"approve"`, `policy.planner_may_approve` toward `"off"`, an entry removed from `trust.authorized_repliers` or
-  `trust.trusted_reviewers` (never added), `trust.review_replies` to `"approve"`, `trust.rebase` to false,
-  `trust.max_flaky_kicks` lowered, and `trust.commit_trailer` to true. Nothing that runs a command, chooses a prompt,
-  is read as words, or moves the listener: no other `runtime.*`, `review.*`, `tracker.*`, `connect.*`, or
-  `retention.*`, no `notify.*`, `chores`, `paths.*`, `memory.*`, or `serve.*`, and no comment mark or trailer name.
-  A config write outlives the secret, which is why trust only tightens: a replier added through a stolen session would
-  go on steering workers after a new secret ended it. It writes the workspace's private file alone (M49), never the
-  workspace file (T7) nor the user file, which serves every workspace: a key from the user file is written to the
-  private file, where it shadows the user file's for this workspace alone. It keeps the file as it was as
-  `config.toml.bak`; refuses a private file that is a symlink or not the operator's (D053's check), one tomlkit would
-  not write back byte for byte, and one that changed since the page read it; validates the result as any `canopy`
-  command would load it; and refuses inside a tick or run (`inside_run`). Each change is logged with its old and new
-  values. A running run keeps the prompt and permissions it started with, so a stricter setting reaches only runs
-  started after it.
+- Its config writes (DESIGN §12, §22, D128) are an allowlist in code, by key name, never a section's wildcard, so a
+  key added later is not writable until it is named. A named key may be set to anything the config loader takes, with
+  no bound or direction of the page's own. The limits: the counts in `capacity`, the attempt, follow-up, and epic
+  limits, the attachment limits under their own ceilings, and the CI cooldown, feedback quiet time, and feedback's
+  wait on pending checks in `policy`, the paces and free-disk floor in `loop`, the tracker query's spacing, the
+  connectors' poll and stale age, a review's settle time, the worker's, reviewer's, overseer's, and setup's timeouts
+  in `runtime`, a pool's upkeep in `pools` (git maintenance on or off, its thresholds and spacing, and how long a slot
+  sits idle before its idle command runs and how long that may take, never the command or the backend), whether the
+  loop's own PRs are reviewed (`review.agent_prs`, whose spend `capacity.max_reviews_per_day` caps), how often the
+  plan archive is pushed, `spend.monthly_budget_usd`, which spends nothing but, raised, silences the sink that hears
+  the month reached it, and `spend.budget_alerts`, none of whose values silences the 100% alert. And the trust
+  settings, loosened as well as tightened: `policy.stacking`, `policy.plan`, `policy.feedback_plan`,
+  `policy.planner_may_approve`, the entries of `trust.authorized_repliers` and `trust.trusted_reviewers`, added as
+  well as removed, `trust.review_replies`, `trust.rebase`, `trust.max_flaky_kicks`, `trust.commit_trailer`, the
+  `memory` tiers, `sessions.search`, the entries of `artifacts.authorized_authors` and `artifacts.publish_roles`, and
+  whether the plan archive takes prompts, conversations, and comments. The retentions alone keep a floor: the day
+  counts in `retention` may be lengthened, set to 0 (forever), or shortened to a floor, never past it, since a shorter
+  one removes the transcripts that show what a run did, and a removal cannot be undone. The log's rotation
+  (`retention.log_max_mib`, `retention.log_keep`) is held the same way, to its defaults as floors, since the log names
+  each change the page made. Nothing that runs a command, chooses a prompt, is read as words, or moves the listener:
+  no other `runtime.*`, `review.*`, `tracker.*`, `connect.*`, `pools.*`, `paths.*`, `artifacts.*`, or `sessions.*`, no
+  `notify.*`, `chores`, `telemetry.*`, or `serve.*`, and no comment mark or trailer name. A config write outlives the
+  secret. The page once let a trust setting only tighten for that reason; the operator settled (2026-11-24) that the
+  rule cost more than it guarded, so a replier or reviewer added through a stolen session goes on steering workers
+  after a new secret ends it, until the operator reads the private file or the log (the residual below). It writes the
+  workspace's private file alone (M49), never the workspace file (T7) nor the user file, which serves every workspace:
+  a key from the user file is written to the private file, where it shadows the user file's for this workspace alone.
+  It keeps the file as it was as `config.toml.bak`; refuses a private file that is a symlink or not the operator's
+  (D053's check), one tomlkit would not write back byte for byte, and one that changed since the page read it;
+  validates the result as any `canopy` command would load it; and refuses inside a tick or run (`inside_run`). Each
+  change is logged with its old and new values. A running run keeps the prompt and permissions it started with, so a
+  changed setting reaches only runs started after it.
 
 The mock server is not such a listener: it serves a journal seeded from fixtures, on loopback for development, or
 under public host names as the web UI's demo on a host such as Vercel (D122). It holds nothing of the operator's, so it
@@ -1332,11 +1351,15 @@ for the rest. A local user on a
 shared machine can reach loopback, and is stopped only by the secret. A browser sends a host's cookies to every port
 on it, so a local service on another port that the operator's browser visits receives the session cookie; it can then
 read the UI, and write with it only by also reading the token, which takes a same-origin page. A signed-in session
-cannot be ended alone before its 30 days: a new secret ends them all. Whoever holds a session can raise the limits up
-to their ceilings for that workspace, and that outlives a new secret until the operator reads the private file or the
-log: the residual is spend, bounded by the ceilings, never authority. It can also shorten a retention to its floor, so a
-tick removes history older than that, the floor's worth always kept. Plain HTTP on a private address can be read on
-the network (D076), transcripts included: a secret a worker's tool printed into its log is then on the network too.
+cannot be ended alone before its 30 days: a new secret ends them all. Whoever holds a session can set that
+workspace's limits and trust settings as the file could, and that outlives a new secret until the operator reads the
+private file or the log, which names each change with its old and new values: the residual is spend, which no ceiling
+of the page's bounds, and authority over workers, since it can add an authorized replier or a trusted reviewer, turn
+plan approval off, or let workers post their replies and rebase. The operator accepted both (D128). It can also
+shorten a
+retention to its floor, so a tick removes history older than that, the floor's worth always kept. Plain HTTP on a
+private address can be read on the network (D076), transcripts included: a secret a worker's tool printed into its log
+is then on the network too.
 So are the titles of the operator's own sessions, at `titles`, and whoever holds a session reads what the operator's
 sessions in other directories were about, by title; `off`, the default, serves none. Tick now, asked again and again,
 runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at the loop's terminal would.
@@ -1346,7 +1369,8 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - Approve, merge, or close a PR, or submit a PR review that approves or requests changes. The one review canopy
   submits is a comment review of text the operator sent through canopy word for word (DESIGN §29), or of a review's
   draft they published word for word on a PR the loop does not own (§34); the one it leaves pending holds text the
-  operator staged, word for word, for them to submit.
+  operator staged, word for word, for them to submit, beside what their own pending review held, which canopy neither
+  submits nor deletes.
 - Push to or edit a PR the loop is only reviewing. A comment review the operator published edits nothing.
 - Transition a ticket to Done.
 - Push to any branch outside `trust.branch_prefix`, except the head branch of an open, non-fork PR the operator

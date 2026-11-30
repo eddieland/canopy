@@ -14,8 +14,23 @@ A column holding one of `vocab`'s closed vocabularies is a field of that `StrEnu
 value the vocabulary does not hold is refused where the row is read, not where something later branches on it.
 
 A query that reads some of a table's columns, computes some, or joins in another's reads them as a `View`: a frozen
-dataclass defined beside it, a field per column it returns, read through `fetch_all` or `fetch_one` and converted and
-checked as a row type's are.
+dataclass defined beside it, a field per column it returns, converted and checked as a row type's are. `view` starts
+its query, selecting the view's fields by name, or the columns written out where one is computed or renamed:
+
+    units = records.view(Unit).from_("ticket_units").where("ticket_key = ?", key).all(conn)
+    phases = records.view(InPhase, "phase, count(*) AS tickets").from_("tickets").group_by("phase").all(conn)
+
+A query built elsewhere reads a view through `fetch_all` or `fetch_one`, as it does a row type, and `fetch_each` reads
+either a row at a time, for a read that stops before the last.
+
+A query read for less than a record ends in a typed read too, so no caller indexes a bare row:
+
+    waiting = records.select(records.Run).where("status = ?", RunStatus.RUNNING).exists(conn)
+    newest = records.fetch_value(conn, int, sql.select("max(id)").from_("ticks"))
+    done = records.fetch_values(conn, str, sql.select("key").from_("tickets").where("done = 1"))
+
+`exists` and `count` say whether a query returns a row and how many; `fetch_value` and `fetch_values` read a query of
+one column as the type named, converted and checked as a field of that type is.
 
 A write starts from the row type too, and is held to it where the statement is built, before anything runs:
 
@@ -36,7 +51,7 @@ import functools
 import sqlite3
 import types
 import typing
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import Field, asdict, dataclass, fields
 from enum import StrEnum
 from typing import Any, ClassVar, Final, LiteralString, Self, override
@@ -84,6 +99,19 @@ def select[R: Row](row_type: type[R], alias: LiteralString | None = None) -> Que
         columns=_selected(row_type, alias or row_type.TABLE),
         source=table if alias is None else sql.frag("{} {}", table, sql.name(alias)),
     )
+
+
+def view[V: View](view_type: type[V], columns: LiteralString | None = None, *args: sql.Arg) -> Query[V]:
+    """Start a query read as `view_type`: a SELECT of `columns`, or of its fields by name, to give a FROM and end.
+
+    `columns` is an expression list that may hold slots for `args`, as `sql.select`'s is, naming each of the view's
+    fields once, by a column's own name or an `AS`. Whether it does is checked where the query runs, before any row.
+
+    Returns:
+        The query, to add clauses to and end with `all` or `one`.
+    """
+    selected = _named(view_type) if columns is None else sql.frag(columns, *args)
+    return Query(row_type=view_type, columns=selected)
 
 
 def insert[R: Row](row_type: type[R], **values: sql.Arg) -> Insert[R]:
@@ -158,26 +186,91 @@ def fetch_one[R: Record](conn: sqlite3.Connection, record_type: type[R], query: 
     return None if first is None else _made(record_type, reading.names, reading.values(first))
 
 
-def columns(row: sqlite3.Row | Record) -> sqlite3.Row | dict[str, Any]:
-    """A row of a table with a row type or one still read as `sqlite3.Row`, either way read by column name.
+def fetch_each[R: Record](conn: sqlite3.Connection, record_type: type[R], query: sql.Composable) -> Generator[R]:
+    """Run `query`, a statement built with `sql`, and build its rows as `record_type` one at a time, as each is asked.
 
-    For a helper that reads the same columns, such as a run's cost, from rows of several tables, while some of those
-    tables have no row type yet.
+    For a read that stops before the query's last row: the rest are never read. Closing the generator, as
+    `contextlib.closing` does, ends the statement, so one left early does not hold its read open in autocommit.
+
+    Yields:
+        Each row, in the order the query returns them.
+    """
+    cur = _cursor(conn, query)
+    try:
+        reading = _reading(record_type, _names(cur))
+        for row in cur:
+            yield _made(record_type, reading.names, reading.values(row))
+    finally:
+        cur.close()
+
+
+def fetch_value[T](conn: sqlite3.Connection, value_type: type[T], query: sql.Composable) -> T | None:
+    """Run `query`, a statement of one column, and read its first row's value as `value_type`.
+
+    `value_type` is a type a record's field may have: int, float, str, bytes, bool for a flag, or a vocabulary.
 
     Returns:
-        A typed row's fields by name, or the `sqlite3.Row` itself.
+        The value, or None when the query returned no row or its value is NULL.
     """
-    return asdict(row) if isinstance(row, Record) else row
+    cur = _cursor(conn, query)
+    field = _value_field(value_type, _names(cur))
+    first = cur.fetchone()
+    return None if first is None or first[0] is None else typing.cast("T", field.read(first[0]))
+
+
+def fetch_values[T](conn: sqlite3.Connection, value_type: type[T], query: sql.Composable) -> list[T]:
+    """Run `query`, a statement of one column, and read each row's value as `value_type`, as `fetch_value` does.
+
+    Returns:
+        The values, in the order the query returned them.
+
+    Raises:
+        RowError: A value is NULL: a column that may be is read as a `View`, or its NULLs left out by the query.
+    """
+    cur = _cursor(conn, query)
+    field = _value_field(value_type, _names(cur))
+    return [typing.cast("T", field.read(value)) for (value,) in cur.fetchall()]
+
+
+def exists(conn: sqlite3.Connection, query: sql.Composable) -> bool:
+    """Whether `query`, a statement built with `sql`, returns any row. Only its first is read.
+
+    Returns:
+        True when it returns one.
+    """
+    return _cursor(conn, query).fetchone() is not None
+
+
+def count(conn: sqlite3.Connection, query: sql.Composable) -> int:
+    """How many rows `query`, a SELECT built with `sql`, returns, counted by SQLite: none is read.
+
+    Returns:
+        The number of rows.
+    """
+    [(rows,)] = _cursor(conn, sql.select("count(*)").from_("({})", query)).fetchall()
+    return int(rows)
+
+
+def columns(row: Record) -> dict[str, Any]:
+    """A record's fields by column name.
+
+    For a helper that reads the same columns, such as a run's cost, from rows of several tables, whose row types
+    share no base that names them.
+
+    Returns:
+        The record's fields by name.
+    """
+    return asdict(row)
 
 
 @dataclass(frozen=True, kw_only=True)
-class Query[R: Row](sql.Select):
-    """A SELECT of one table's whole rows, read as its row type: `select` starts one, and `all` or `one` runs it.
+class Query[R: Record](sql.Select):
+    """A SELECT read as a record type: `select` starts one of a table's whole rows, `view` one read as a view.
 
-    It is a `sql.Select`, built clause by clause as any is, and goes in a `{}` as itself.
+    It is a `sql.Select`, built clause by clause as any is, and goes in a `{}` as itself; `all` or `one` runs it.
     """
 
-    #: The row type it reads, which names its table and columns.
+    #: The record type it reads: a row type, which names its table and columns, or a view.
     row_type: type[R]
 
     def all(self, conn: sqlite3.Connection) -> list[R]:
@@ -195,6 +288,37 @@ class Query[R: Row](sql.Select):
             The first row it matched, or None when it matched none.
         """
         return fetch_one(conn, self.row_type, self)
+
+    def exists(self, conn: sqlite3.Connection) -> bool:
+        """Run it on `conn` to learn whether it matches any row, reading none of its columns.
+
+        Returns:
+            True when it matches one.
+        """
+        return exists(conn, self._rows_only())
+
+    def count(self, conn: sqlite3.Connection) -> int:
+        """Run it on `conn` to count the rows it matches, within its LIMIT if it has one, reading none.
+
+        Returns:
+            The number of rows.
+        """
+        return count(conn, self._rows_only())
+
+    def _rows_only(self) -> sql.Select:
+        """This query, selecting `1` for each row it matches where that leaves its rows the same.
+
+        A DISTINCT, a GROUP BY, or a HAVING may depend on the columns selected, so such a query keeps them, as a
+        view's does: a column it computes, such as a `count(*)`, may make its rows what they are. The ORDER BY goes
+        with the columns: it may name one by position, and no order changes how many rows there are.
+
+        Returns:
+            The query to run for its rows alone.
+        """
+        plain = issubclass(self.row_type, Row)
+        if not plain or self.distinct or self.groups is not None or self.having_conditions:
+            return self
+        return self._but(columns=_ONE, order=None)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -295,6 +419,8 @@ class Delete[R: Row](_Write[R], sql.Delete):
 
 #: What makes a value of a type its field accepts the field's own, refusing one it cannot be.
 type _Convert = Callable[[object], object]
+#: What a query selects when only its rows matter, not their columns.
+_ONE: Final = sql.frag("1")
 #: A column's value as `insert_rows` binds it, from each row `Insert.many` runs for.
 _PER_ROW: Final = sql.frag("?", sql.ROW)
 
@@ -411,6 +537,19 @@ def _selected(row_type: type[Row], qualifier: LiteralString) -> sql.Fragment:
     return functools.reduce(lambda listed, column: sql.frag("{}, {}", listed, column), named)
 
 
+# Cached: a view's fields never change, and a query of them is started on every read.
+@functools.cache
+def _named(view_type: type[View]) -> sql.Fragment:
+    """Each of `view_type`'s fields, by its bare name, in field order.
+
+    Returns:
+        The column list, for a SELECT.
+    """
+    # A field's name is spelled in canopy's code; `sql.name` still checks it is an identifier.
+    named = [sql.name(typing.cast("LiteralString", f.name)) for f in fields(view_type)]
+    return functools.reduce(lambda listed, column: sql.frag("{}, {}", listed, column), named)
+
+
 def _cursor(conn: sqlite3.Connection, query: sql.Composable) -> sqlite3.Cursor:
     """Run `query`, for its rows to be read as plain tuples.
 
@@ -421,6 +560,37 @@ def _cursor(conn: sqlite3.Connection, query: sql.Composable) -> sqlite3.Cursor:
     # A record reads its values by position: a `sqlite3.Row` per row would be made only to be taken apart again.
     cur.row_factory = None
     return cur
+
+
+def _value_field(value_type: type, names: Sequence[str]) -> _Field:
+    """How a query of one column, named by `names`, reads its value as `value_type`.
+
+    Returns:
+        The field.
+
+    Raises:
+        RowError: The query returns more or fewer columns than one.
+    """
+    if len(names) != 1:
+        raise RowError(f"a query read for one {value_type.__name__} returns {len(names)} columns: {', '.join(names)}")
+    return _as_value(value_type)
+
+
+# Cached: few types are read so, and each read of one value would build its field again.
+@functools.cache
+def _as_value(value_type: type) -> _Field:
+    """How a lone value is read as `value_type`, as a field so typed reads its column's.
+
+    Returns:
+        The field.
+
+    Raises:
+        RowError: `value_type` is a `| None` type, which would let a NULL through `fetch_values`.
+    """
+    field = _field(f"a value read as {getattr(value_type, '__name__', value_type)}", value_type)
+    if field.optional:
+        raise RowError(f"a value is read as a type, not as {value_type}: no row and a NULL are already None")
+    return field
 
 
 def _names(cur: sqlite3.Cursor) -> tuple[str, ...]:

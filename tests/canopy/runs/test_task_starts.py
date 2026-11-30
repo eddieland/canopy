@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -38,8 +39,11 @@ from canopy.loop import attention
 from canopy.notify import message
 from canopy.runs import ending, reconcile, task_run, task_starts, task_tickets, tasks, tidy
 from tests.canopy.helpers import (
+    AS_AN_AGENT,
     DEAD_PID,
+    EDITORS_TERMINAL,
     KEY,
+    PRINTS_ENV,
     InlineRunner,
     agent_runs,
     calls,
@@ -58,6 +62,7 @@ from tests.canopy.helpers import (
     present,
     private_worker_does,
     running_run,
+    saw,
     told,
     tools_of,
     trailers_on,
@@ -289,6 +294,19 @@ def test_the_worker_is_the_private_one_and_its_prompt_carries_the_text(inline: C
     assert "Push only to your branch" in prompt
     assert worker["env"]["CANOPY_RUN_ID"] == f"task-{started.run_id}"
     assert "`Co-authored-by: canopy worker <noreply@canopy.invalid>`" in prompt
+
+
+def test_a_tasks_worker_runs_with_no_prompt_and_none_of_the_operators_editor_or_terminal(
+    inline: Context,
+    agent_log: Path,
+) -> None:
+    submit()
+    [started] = start(inline)
+    with mock.patch.dict(os.environ, EDITORS_TERMINAL), private_worker_does(PRINTS_ENV, result=DONE):
+        run_task(inline, started.run_id)
+    [worker] = agent_runs(agent_log)
+    [printed] = worker["commands"]
+    assert saw(printed["stdout"]) == AS_AN_AGENT
 
 
 def test_two_tasks_in_one_project_share_their_workers_body_and_are_sent_only_their_own(
@@ -1298,9 +1316,23 @@ def test_a_task_with_no_project_is_not_asked_for_the_tickets_it_filed_and_record
     assert run.status is RunStatus.UNKNOWN
     assert json.loads(present(run.result_json)) == {"harness": "the worker reported no result"}
     assert task_tickets.of_task(inline.conn, 1) == []
-    [worker] = agent_runs(agent_log)
+    # Its start, and the one that asks it again for the result it did not report.
+    worker, _ = agent_runs(agent_log)
     assert "File no tickets in the tracker: the operator submitted this task with no tracker project" in (told(worker))
     assert worker["env"]["CANOPY_RESULT"] == "task"
+
+
+def test_a_task_that_ends_without_a_result_is_asked_once_more_in_its_session(inline: Context, agent_log: Path) -> None:
+    """As a worker's run is (DESIGN §13): what it reports when asked again is the task's result."""
+    submit()
+    [started] = start(inline)
+    with private_worker_does(result={"status": "finished"}, resent=json.dumps(DONE), session="ses_task"):
+        run = run_task(inline, started.run_id)
+    assert run.status is RunStatus.DONE
+    assert json.loads(present(run.result_json))["summary"] == "found it"
+    first, again = agent_runs(agent_log)
+    assert again["argv"][:-2] == first["argv"][:-1]
+    assert again["argv"][-1] == "--session=ses_task"
 
 
 def test_no_row_a_task_that_files_tickets_writes_names_a_ticket(inline: Context) -> None:

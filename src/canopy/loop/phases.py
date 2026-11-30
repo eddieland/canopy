@@ -621,7 +621,7 @@ class _World:
         branches: dict[str, list[records.ObservedBranch]] = {}
         for b in records.select(records.ObservedBranch).all(conn):
             branches.setdefault(b.repository, []).append(b)
-        running = {str(r["ticket_key"]) for r in db.running_runs(conn, "runs")}
+        running = {str(r.ticket_key) for r in db.running_runs(conn, "runs")}
         return cls(
             ctx=ctx,
             now=now,
@@ -990,7 +990,7 @@ class _World:
 
 
 def _done(conn: sqlite3.Connection) -> set[str]:
-    return {str(r[0]) for r in sql.execute(conn, sql.select("key").from_("tickets").where("done = 1"))}
+    return set(records.fetch_values(conn, str, sql.select("key").from_("tickets").where("done = 1")))
 
 
 def _approved(reviews: Collection[records.ObservedReview]) -> bool:

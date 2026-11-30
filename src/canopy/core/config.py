@@ -959,6 +959,11 @@ class Runtime(Section):
     #: `*@xhigh` a variant of every model. It hides, never forbids: `models` or a ticket may still name one (DESIGN
     #: §13). Private, as `models` is.
     hide_models: Annotated[tuple[NonBlank, ...], Scope.PRIVATE] = ()
+    #: Models, each as `provider/model`, that are routers: a name a provider serves by picking one of its models for
+    #: each request, so another model serving its run is its job, and the web UI says the run was sent on, not that
+    #: the model missed. A model whose id ends in `/auto` is one already and need not be named. Private, as `models`
+    #: is.
+    routers: Annotated[tuple[ModelId, ...], Scope.PRIVATE] = ()
     #: The repositories, by name, whose runs canopy starts in the sandbox wrapper itself: each worker run's commands,
     #: `setup_cmd`, and a review's, with the role each takes (DESIGN §24). Names need not be in this workspace's map,
     #: as the user file serves every workspace. Private: it decides what a run may reach (TRUST_MODEL T4, T7).
@@ -1094,6 +1099,10 @@ class Review(Section):
     # How long a PR's head commit must have been seen before it is reviewed; a new push starts over. 0 reviews at once.
     # At most a week: a longer wait is a reason to turn the review off, and the clock's arithmetic stays in range.
     settle_minutes: Annotated[StrictInt, Field(ge=0, le=MAX_SETTLE_MINUTES), Scope.PRIVATE] = 0
+    #: The least severity at which a finding on one of the loop's own PRs is feedback: it sends a worker back where
+    #: `canopy:review` is trusted, and waits as `untrusted_review` where it is not. canopy holds a lesser finding for
+    #: the operator, with no worker and no item, until they send it. `minor` holds none.
+    min_severity: Annotated[Literal["blocking", "major", "minor"], Scope.PRIVATE] = "minor"
 
 
 class Memory(Section):

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
-from canopy.core import memory_search, spend, sql
+from canopy.core import memory_search, records, spend, sql
 from canopy.runtime import session_text
 from canopy.runtime.report import TEXT_PARTS
 
@@ -277,7 +277,8 @@ def _named(conn: sqlite3.Connection) -> dict[str, Owner]:
     ]
     selects.append(("epics", sql.select("session_id").from_("epic_runs")))
     for kind, select in selects:
-        found.update((str(row[0]), kind) for row in sql.execute(conn, select.where("session_id IS NOT NULL")))
+        sessions = records.fetch_values(conn, str, select.where("session_id IS NOT NULL"))
+        found.update((session, kind) for session in sessions)
     return found
 
 
@@ -399,9 +400,9 @@ def _finished(trial: _Trial, words: Sequence[str], session_of: Sequence[str], cl
     if words:
         start = clock()
         match = " AND ".join(f'"{w}"' for w in words)
-        hits = sql.execute(trial.conn, sql.select("rowid").from_("idx").where("idx MATCH ?", match)).fetchall()
+        hits = records.fetch_values(trial.conn, int, sql.select("rowid").from_("idx").where("idx MATCH ?", match))
         took = clock() - start
-        found = Found(seconds=_seconds(took), sessions=len({session_of[int(r[0]) - 1] for r in hits}))
+        found = Found(seconds=_seconds(took), sessions=len({session_of[row - 1] for row in hits}))
     return TrialIndex(
         positions=trial.positions,
         size_bytes=trial.path.stat().st_size,

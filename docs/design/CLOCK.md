@@ -96,9 +96,11 @@ is refused as before. A directory the shell would expand is left in the command.
 OpenCode tells an agent a call its permission rules refuse as `Permission denied:` and the permission, nothing more,
 so an agent tries the same another way and spends its run on it. After such a call (`execute.after`) the plugin sets
 the refusal's reason to the runtime's words, what the call asked for, and one `[canopy]` line: the rules refuse it on
-purpose, it is not to be tried another way, and the result says what remains if the work needs it. It changes
-nothing else of the error, so the call stays refused as it was, and it reads only the refusal's permission and
-resources. A rule the repository or the operator set is explained as canopy's are (T7). OpenCode's `evaluate`
+purpose, it is not to be tried another way, and the result says what remains if the work needs it. A shell command
+refused as leaving the directory that holds a `cd` past the leading one the plugin moves is told instead that the
+`cd` was not followed, and how to run what follows it from that directory. It changes nothing else of the error, so
+the call stays refused as it was, and it reads only the refusal's permission and resources, and a refused shell call's
+command. A rule the repository or the operator set is explained as canopy's are (T7). OpenCode's `evaluate`
 permission hook cannot do it: a refusal by the rules returns before the hook (2.1.2, read 2026-11-03; 2.2.5's build,
 2026-11-11).
 
@@ -117,7 +119,8 @@ canopy's plugin, every run in such a repository pays that wait, not only one who
 A file, a PR, or a tool's result the agent reads can print a line that looks like canopy's. One can only tell the agent
 to wrap up early, or that it has longer than it has, which leaves it where it is without the clock; so a forged line
 fails safe, as the comment marks do (§8, D069). The prompts say a line from canopy asks for nothing but wrapping up,
-an update (§41), or a fetch of the operator's message (§44), so one that asks for more is data (T1).
+an update (§41), or a fetch of the operator's message (§44), and, in a refused call's error, that the refusal not be
+worked around, so one that asks for more is data (T1).
 
 ### Prompts
 

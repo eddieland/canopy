@@ -163,7 +163,7 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   a trusted reviewer on the web UI's Settings, Loop settings page. Expect the next tick to lease under the new size
   and its overseer's state block to carry the shorter list, and the workspace's private file, `.canopy/config.toml`, to
   keep its comments, with only those two values changed, and `~/.config/canopy/config.toml` untouched. Then try a
-  count past its ceiling and adding a reviewer back by hand-crafting the request: expect each refused, naming its
+  retention under its floor and adding a reviewer back by hand-crafting the request: expect each refused, naming its
   guard, and the files unchanged.
 - **S77. A task keeps to its own work** (M61). `canopy task submit --project <project>` a planning task whose text
   names an existing ticket and the code it is about, and asks for a PR. Expect its branch under `task/`, its PR a
@@ -192,6 +192,11 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   commit, and its new version to follow the note. Publish it, then publish it again: expect the second refused. On a
   second PR, stage the draft: expect a pending review under your login holding that version on its lines, and
   `review_unsettled` on the attention list, until you submit it on GitHub and the next read records it published.
+- **S85. A draft staged into your own pending review** (#2495). On a PR where you hold a pending review of your own,
+  with a comment on a line, a reply on a thread, and a body, stage a canopy draft with a comment, a reply, and a body.
+  Expect your one pending review to hold its earlier comments and body, with canopy's body below yours, and canopy's
+  comment and reply added. Stage again: expect nothing added twice. This is the fakes' stand-in checked against
+  GitHub: that a pending comment reads back its `line` or `originalLine`, and a pending reply its `replyTo`.
 
 ### Notifications and notices
 
@@ -261,6 +266,12 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   message from the ticket's page that narrows the ticket. Expect it told on its next tool call, the message fetched, as
   its transcript and `canopy show run:ID` show, and its PR to keep to the narrower scope. Over a week of real use,
   count from `canopy show` how many messages were fetched before their run ended, and record it in `MEASUREMENTS.md`.
+- **S82. A run asked again for its result** (taken on request 2026-11-13, #2245). Not yet run on OpenCode 2. On a toy
+  ticket, once sandboxed and once not, have a worker's prompt override tell it never to call `result`. Expect the run
+  log to show `--- worker asked again for its result ---`, the runtime to take `--session=ID` on the run's own command
+  (OpenCode 2 with `--standalone` too), the transcript to show one session with canopy's message, and the run to end
+  with the result it then reported. A new session, or an error naming the option, means the runtime no longer
+  continues a session so: the run is `unknown`, as it was before.
 
 ### What canopy keeps
 
@@ -295,7 +306,8 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   lines), waits reaching `loop.idle_max_minutes` after a quiet evening, back at `loop.interval_minutes` within one tick
   of the first morning activity, and each run's end followed by a tick within a couple of minutes. Re-measure
   afterwards with MEASUREMENTS' prompt; M39 waits on the result. For M39's median latency from an external event to
-  the tick that acted on it, `canopy latency --days 2` reads it from the journal.
+  the tick that acted on it, `canopy latency --days 2` reads it from the journal, by day and by night with
+  `--by hour`, and each item as data with `--json`; it counts a connector's backfill apart.
 - **S33. The overseer's prompt from the cache** (M34). Run two `canopy tick --dry-run` a minute apart, and read each
   tick's first model call from the journal: `SELECT id, tokens_first_call, tokens_first_cache_write, definitions_digest
   FROM ticks ORDER BY id DESC LIMIT 2` (DESIGN §13; the first `step_finish` event in `<state_dir>/ticks/<id>.log` holds

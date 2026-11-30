@@ -95,9 +95,11 @@ If code and the design disagree, the design doc wins until a decision entry says
   Every formatter and linter is cheap, so it runs them all; the tests it runs are the ones its change reaches.
   - Always `make fmt` and `make lint`: every formatter, then every linter and the type checker, over the whole
     repository, in seconds. A change under `ui/` also runs `npm --prefix ui run lint` and `typecheck`.
-  - `make fmt` also applies the codemods (`packages/canopy-codemods`, LibCST), and `make lint` fails with the diff
-    where one would still change a file. A convention that can be applied mechanically becomes a codemod there, by
-    its README's steps, rather than a rule for review. `final-constants` annotates every `UPPER_CASE` module
+  - `make fmt` also applies the codemods, with `brash` (github.com/eddieland/brash, LibCST), and `make lint` fails
+    with the diff where one would still change a file. A convention that can be applied mechanically becomes a
+    codemod, rather than a rule for review: in brash, by its README's steps, when any project could use it, and in
+    `codemods/` here, registered under `[tool.brash.codemods]` in `pyproject.toml` and tested in `tests/codemods/`,
+    when it reads canopy's own source. `final-constants` annotates every `UPPER_CASE` module
     constant `Final`, `type-aliases` spells a type alias as a `type` statement where nothing reads it at run time,
     `doc-comments` writes the comment above a constant, a dataclass or `NamedTuple` field, or an enum member `#:`,
     `general-params` widens a `list`, `dict`, `set`, or `frozenset` parameter its function only reads, and
@@ -131,8 +133,8 @@ If code and the design disagree, the design doc wins until a decision entry says
   (D074, only in `canopy.serve`), `tomlkit` for its edits to the private config (D129, only in `canopy.serve`), and
   `httpx2` for its test client (D079) and, only in the workspace member `canopy-http`, for every HTTP request the
   programs canopy ships make (D130), `syrupy` for snapshot tests (dev only), `jsonschema` to hold an MCP tool's
-  result to its output schema (dev only), `libcst` for the codemods (dev only, in the workspace member
-  `canopy-codemods`), and `opentelemetry-sdk` for telemetry (D132, only in `canopy.infra`).
+  result to its output schema (dev only), `brash` to run the codemods, and `libcst` with it for canopy's own
+  (dev only, in `codemods/`), and `opentelemetry-sdk` for telemetry (D132, only in `canopy.infra`).
 - The web UI lives in `ui/` (D079) and has its own rules: read `ui/AGENTS.md` before touching it. It needs Node 22.12+
   and npm; `make check` runs its checks, and `make ui-e2e` its Playwright tests.
 - Nothing tracker- or VCS-API-specific is ever imported by the harness, `src/canopy`. No Jira client, no GitHub
@@ -230,14 +232,22 @@ If code and the design disagree, the design doc wins until a decision entry says
   or `+` into SQL.
 - A query that returns a table's whole rows reads them as that table's row type in `core/records/`, not as
   `sqlite3.Row`: `records.select(records.Run).where(...).all(conn)`, which names the table and its columns from the row
-  type, or `records.fetch_all`/`fetch_one` for a statement built elsewhere. New code reads a query of some columns, or
-  of a join, as a `records.View` defined beside it, not as `sqlite3.Row`; older code converts when a PR is already
-  changing it. Every table has a row type, and a new table gets its row type in the PR that adds it, in its
-  domain's module of `core/records/`.
+  type, or `records.fetch_all`/`fetch_one` for a statement built elsewhere, and `fetch_each` for a read that stops
+  before the last row. A query of some columns, or of a join, is read as a `records.View` defined beside it, its query
+  started by `records.view`, which selects the view's fields by name or the columns written out; a table's rows with
+  a column or two beside them are a subclass of its row type, as `db.ShownRun` is of `records.Run`. Nothing outside
+  `core/orm.py` fetches a cursor's rows or names `sqlite3.Row`; `tests/canopy/test_layers.py` fails otherwise.
+  Every table has a row type, and a new table gets its row type in the PR that adds it, in its domain's module of
+  `core/records/`.
   `tests/canopy/core/test_records.py` holds each row type to its table, so a migration that adds a column to a typed
   table adds the field too. A status, kind, or phase column is a field of its `core/vocab.py` enum, so the row carries
-  the member and refuses a value the vocabulary does not hold. A helper that reads the same columns from several tables,
-  some still untyped, reads them through `records.columns`.
+  the member and refuses a value the vocabulary does not hold. A helper that reads the same columns from several tables
+  takes a union of their row types, such as `db.AnyRun`, or reads them through `records.columns`.
+- A query read for less than a record ends in a typed read as well, never an index into a bare row:
+  `records.select(records.Run).where(...).exists(conn)` or `.count(conn)`, `records.exists` and `records.count` for a
+  statement built with `sql`, and `records.fetch_value(conn, int, query)` or `fetch_values` for a query of one column,
+  read as the type named and checked as a field of that type is. `fetch_values` refuses a NULL, so a column that may
+  hold one is read as a `View`.
 - A write starts from its table's row type too: `records.insert`, `insert_rows`, `insert_from`, `update`, or `delete`,
   ended by its `run(conn)`, `returned(conn)` for the rows it wrote read back as the row type, or `Insert.many` for many
   rows. Each column it names must be a field, and each value one the field reads back, a vocabulary's member included,

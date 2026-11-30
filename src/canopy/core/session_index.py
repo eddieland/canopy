@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import db, runtime_sessions, session_sizes, sql
+from canopy.core import db, records, runtime_sessions, session_sizes, sql, word_parts
 from canopy.runtime import indexed_text
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 #: The index's file, in the workspace's state directory.
 FILE_NAME: Final = "sessions.db"
 #: The index's shape: its tables and how it splits text into words. A new one drops the index, and builds it again.
-SHAPE: Final = 1
+SHAPE: Final = 2
 #: The cut of a session's text the index holds, as the operator chose it from stage 0's measurement (ROADMAP M72).
 CUT: Final[Cut] = "read"
 #: How many characters of one message are indexed, how many of one session, and how many of its messages: far more than
@@ -70,7 +70,8 @@ OLD_SQLITE: Final = (
     "index of sessions' text needs: sessions are found by their titles"
 )
 #: The index's tables: the step's state, a row for each session indexed, a row for each of its messages, and the words,
-#: splitting text into words as memory's index does (DESIGN §28), so a word matches as memory's search matches it.
+#: splitting text into words as memory's index does (DESIGN §28), so a word matches as memory's search matches it. It
+#: is given each text with the parts of its names written out (`word_parts.spread`), so a name matches by them too.
 _SCHEMA: Final[tuple[sql.Fragment, ...]] = (
     sql.frag(
         "CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK (id = 1), setting TEXT NOT NULL, front_ms INTEGER,"
@@ -257,7 +258,7 @@ def progress(state_dir: Path, exclude: Sequence[str]) -> Progress | None:
     try:
         with read_only(state_dir) as idx:
             state = _state(idx)
-            count = int(sql.execute(idx, sql.select("count(*)").from_("sessions")).fetchone()[0])
+            count = records.fetch_value(idx, int, sql.select("count(*)").from_("sessions")) or 0
     except sqlite3.Error:
         return None
     return Progress(
@@ -401,25 +402,36 @@ def _connect(state_dir: Path) -> sqlite3.Connection:
 
 
 def _state(idx: sqlite3.Connection) -> _State:
-    row = sql.execute(
-        idx,
-        sql.select(
-            "setting, front_ms, front_id, back_ms, back_id, built, read_at, swept_at, passed_over, error",
-        ).from_("meta"),
-    ).fetchone()
-    if row is None:
+    meta = records.view(_Meta).from_("meta").one(idx)
+    if meta is None:
         raise sqlite3.DatabaseError("the index has no state")
-    setting, front_ms, front_id, back_ms, back_id, built, read_at, swept_at, passed_over, error = row
     return _State(
-        setting=str(setting),
-        front=(int(front_ms), str(front_id)) if front_ms is not None and front_id is not None else None,
-        back=(int(back_ms), str(back_id)) if back_ms is not None and back_id is not None else None,
-        built=bool(built),
-        read_at=read_at,
-        swept_at=swept_at,
-        passed_over=int(passed_over),
-        error=error,
+        setting=meta.setting,
+        front=(meta.front_ms, meta.front_id) if meta.front_ms is not None and meta.front_id is not None else None,
+        back=(meta.back_ms, meta.back_id) if meta.back_ms is not None and meta.back_id is not None else None,
+        built=bool(meta.built),
+        read_at=meta.read_at,
+        swept_at=meta.swept_at,
+        passed_over=meta.passed_over,
+        error=meta.error,
     )
+
+
+@dataclass(frozen=True)
+class _Meta(records.View):
+    """The index's one row of state, as `meta` holds it."""
+
+    setting: str
+    front_ms: int | None
+    front_id: str | None
+    back_ms: int | None
+    back_id: str | None
+    #: Whether the first build is done: 0 or not, as the index wrote it.
+    built: int
+    read_at: str | None
+    swept_at: str | None
+    passed_over: int
+    error: str | None
 
 
 def _write_state(idx: sqlite3.Connection, state: _State) -> None:
@@ -447,6 +459,14 @@ def _sweep_due(state: _State, now: datetime) -> bool:
     return state.swept_at is None or db.parse_time(state.swept_at) <= now - SWEEP_EVERY
 
 
+@dataclass(frozen=True)
+class _Indexed(records.View):
+    """A session the index holds, and the runtime's record it was read from."""
+
+    session_id: str
+    record: str
+
+
 # Drop each session the runtime's records no longer keep: of a record read, those it does not hold; of one that is
 # gone, every one. What a record that could not be read holds stays. Returns how many were dropped, or None when the
 # runtime's record could not be read, so nothing was.
@@ -455,9 +475,9 @@ def _sweep(idx: sqlite3.Connection, version: Version) -> int | None:
     if kept.outcome == "failed":
         return None
     gone = [
-        str(session_id)
-        for session_id, record in sql.execute(idx, sql.select("session_id, record").from_("sessions"))
-        if str(record) not in kept.unread and session_id not in kept.records.get(str(record), frozenset())
+        s.session_id
+        for s in records.view(_Indexed).from_("sessions").all(idx)
+        if s.record not in kept.unread and s.session_id not in kept.records.get(s.record, frozenset())
     ]
     _drop(idx, gone)
     return len(gone)
@@ -477,7 +497,7 @@ def _excluded(idx: sqlite3.Connection, heads: Iterable[SessionHead], exclude: Co
         )
         .where("{}", runtime_sessions.excluded(exclude))
     )
-    return {str(row[0]) for row in sql.execute(idx, query)}
+    return set(records.fetch_values(idx, str, query))
 
 
 # Index session `head` again whole, in place of its rows: its title, and each of its messages that holds text of the
@@ -524,7 +544,13 @@ def _replace(idx: sqlite3.Connection, head: SessionHead, *, ours: bool, version:
         ).lastrowid
         sql.execute(
             idx,
-            sql.frag("INSERT INTO words (rowid, title, sent, body) VALUES (?, ?, ?, ?)", row, title, sent, body),
+            sql.frag(
+                "INSERT INTO words (rowid, title, sent, body) VALUES (?, ?, ?, ?)",
+                row,
+                word_parts.spread(title),
+                word_parts.spread(sent),
+                word_parts.spread(body),
+            ),
         )
 
 
