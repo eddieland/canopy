@@ -461,8 +461,9 @@ def test_a_pattern_gives_a_family_of_checks_a_role_and_an_exact_name_overrides_i
     observed.commit()
     canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"merge-queue/*": "merge"}}}})
     assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
-    # Named exactly, it is CI again, whatever the pattern says.
-    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"merge-queue/main": "ci"}}}})
+    # Named exactly beside the pattern, it is CI again, whatever the pattern says.
+    both = {"merge-queue/*": "merge", "merge-queue/main": "ci"}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": both}}})
     assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
 
 

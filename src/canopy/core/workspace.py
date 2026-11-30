@@ -218,22 +218,22 @@ class _WorkspaceTable(_Table):
 
 class _CheckTable(_Table):
     role: CheckRole = CheckRole.CI
-    # Whether a PR's head has to report it before the PR passes its checks: a CI check named exactly.
+    #: Whether a PR's head has to report it before the PR passes its checks: a CI check named exactly.
     required: StrictBool = False
 
 
 class _RepoTable(_Table):
     url: Annotated[StrictStr, AfterValidator(_url)]
     summary: Annotated[StrictStr, AfterValidator(_summary)] = ""
-    # A branch's page on the repository's host, with {branch} where its name goes: the web UI links branches there
-    # (DESIGN §18). Unset means the one `url` gives on GitHub, if any; empty means no link.
+    #: A branch's page on the repository's host, with {branch} where its name goes: the web UI links branches there
+    #: (DESIGN §18). Unset means the one `url` gives on GitHub, if any; empty means no link.
     branch_url: Annotated[StrictStr, link_template(BRANCH_NAME)] | None = None
-    # The role of each check named, by its exact name or a pattern, and whether a PR's head has to report it; every
-    # other check is CI (DESIGN §30).
+    #: The role of each check named, by its exact name or a pattern, and whether a PR's head has to report it; every
+    #: other check is CI (DESIGN §30).
     checks: dict[Annotated[StrictStr, AfterValidator(_check_name)], CheckRole | _CheckTable] = {}
-    # Paths whose change makes a review high impact, beside CI's workflows, which no entry removes (DESIGN §21).
+    #: Paths whose change makes a review high impact, beside CI's workflows, which no entry removes (DESIGN §21).
     high_impact_paths: tuple[Annotated[StrictStr, AfterValidator(impact_path)], ...] = ()
-    # Whether its host dismisses a PR's approvals when a commit is pushed to it (DESIGN §7). Most keep them.
+    #: Whether its host dismisses a PR's approvals when a commit is pushed to it (DESIGN §7). Most keep them.
     push_dismisses_approval: StrictBool = False
 
     @field_validator("checks")
