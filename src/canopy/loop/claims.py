@@ -484,7 +484,7 @@ def _check_comment(reader: observations.Reader, record: records.Ticket, cursor: 
 
 
 def _check_ci(reader: observations.Reader, pr: observations.PrObservation, cursor: str | None) -> None:
-    """Refuse a `ci` cursor that is the number of no check run observed at the PR's head, as the block shows its checks.
+    """Refuse a `ci` cursor that is the number of no check's run observed at the PR's head, as the block shows them.
 
     Raises:
         Refusal: `unobserved`.
@@ -509,11 +509,11 @@ def _check_handled(
     """Refuse a `resume` for CI alone when every failure at the PR's head is one a worker already had (DESIGN §35).
 
     A failure was had when its run is at or behind the unit's `ci` cursor, a journal number, or when a failure of the
-    same context at the same head is, as `observed_check_runs` keeps them: a re-run that went red again. Every failure
-    is new while the cursor is empty, as the derivation reads them. One with no run, a commit status, is new here too,
-    though the derivation shows it only while the cursor is empty: with no run to compare, the guard lets it through
-    rather than refuse what it cannot tell had. A check its repository gives a role other than CI is not CI, and a
-    head with no failure is not refused here.
+    same context at the same head is, as `observed_check_runs` and `observed_status_runs` keep them: a re-run that went
+    red again. Every failure is new while the cursor is empty, as the derivation reads them. One with no number, a
+    status run that ended before runs were numbered, is new here too, though the derivation shows it only while the
+    cursor is empty: with no run to compare, the guard lets it through rather than refuse what it cannot tell had. A
+    check its repository gives a role other than CI is not CI, and a head with no failure is not refused here.
 
     Raises:
         Refusal: `handled`.
@@ -522,13 +522,15 @@ def _check_handled(
     if cursor is None:
         return
     failed = _failed_at_head(ctx, reader, pr, unit.repo)
-    query = records.select(records.ObservedCheckRun).where(
-        "pr_url = ? AND head_sha = ? AND number <= ?",
-        pr["url"],
-        pr["head"],
-        cursor,
-    )
-    runs = query.all(ctx.conn)
+    url, head = pr["url"], pr["head"]
+    runs = [
+        *records.select(records.ObservedCheckRun)
+        .where("pr_url = ? AND head_sha = ? AND number <= ?", url, head, cursor)
+        .all(ctx.conn),
+        *records.select(records.ObservedStatusRun)
+        .where("pr_url = ? AND head_sha = ? AND number <= ?", url, head, cursor)
+        .all(ctx.conn),
+    ]
     behind = {r.name for r in runs if r.conclusion in observe.FAILED}
     if not failed or any(c.number is None or (c.number > cursor and c.name not in behind) for c in failed):
         return

@@ -785,9 +785,7 @@ def _insert(
         case _Review():
             _insert_review(conn, line, now, ignored=_ignores(config, line))
         case _Check():
-            number = _keep_check_run(conn, line, now)
-            if line.run_id is None:
-                _keep_status_run(conn, line, now)
+            number = _keep_check_run(conn, line, now) if line.run_id is not None else _keep_status_run(conn, line, now)
             records.insert(
                 records.ObservedCheck,
                 pr_url=line.pr,
@@ -973,11 +971,12 @@ def _keep_check_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | N
     """Keep a completed check run in `observed_check_runs`, once per run id, as it was first observed (DESIGN §35).
 
     A later read replaces the PR's `observed_checks` with the newest run of each context, so this is what tells a
-    re-run at the same head from the run it repeats. A commit status has no run to keep. The run takes its journal
-    number when first observed completed, what a `ci` cursor passes: a run still going is no failure to hand a worker.
+    re-run at the same head from the run it repeats. A commit status's run is kept apart (`_keep_status_run`). The run
+    takes its journal number when first observed completed, what a `ci` cursor passes: a run still going is no failure
+    to hand a worker.
 
     Returns:
-        The run's number; None for a run still going, or a commit status.
+        The run's number; None for a run still going.
     """
     if line.status is not CheckStatus.COMPLETED or line.run_id is None or line.conclusion is None:
         return None
@@ -995,12 +994,17 @@ def _keep_check_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | N
     return number
 
 
-def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> None:
+def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | None:
     """Keep the run of a commit status that `line` shows, in `observed_status_runs` (DESIGN §35).
 
     A status has no run id, so its runs are told apart by what canopy saw of its context at its head: seen running
     after it ended, it started a new run; seen ended with no run open, or with another conclusion than its last run's,
-    it ended a new one. A rerun that went the same way with no read between seeing it running is not seen at all.
+    it ended a new one. A rerun that went the same way with no read between seeing it running is not seen at all. A run
+    takes its journal number, of kind `status_run` by its row's id, when first observed ended, as a check run does: so
+    a `ci` cursor passes it, and it is no newer at the next read.
+
+    Returns:
+        The number of the run `line` shows; None while it runs, and for one that ended before runs were numbered.
     """
     last = (
         records.select(records.ObservedStatusRun)
@@ -1011,28 +1015,34 @@ def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> None:
     )
     if line.status is not CheckStatus.COMPLETED:
         if last is None or last.conclusion is not None:
-            _insert_status_run(conn, line, None, now)
-        return
-    if line.conclusion is None or (last is not None and last.conclusion is line.conclusion):
-        return
-    if last is not None and last.conclusion is None:
-        records.update(records.ObservedStatusRun).set(conclusion=line.conclusion, observed_at=now).where(
-            "id = ?",
-            last.id,
-        ).run(conn)
-        return
-    _insert_status_run(conn, line, line.conclusion, now)
-
-
-def _insert_status_run(conn: sqlite3.Connection, line: _Check, conclusion: CheckConclusion | None, now: str) -> None:
-    records.insert(
-        records.ObservedStatusRun,
-        pr_url=line.pr,
-        name=line.name,
-        head_sha=line.head_sha,
-        conclusion=conclusion,
-        observed_at=now,
+            records.insert(
+                records.ObservedStatusRun,
+                pr_url=line.pr,
+                name=line.name,
+                head_sha=line.head_sha,
+                conclusion=None,
+                observed_at=now,
+            ).run(conn)
+        return None
+    if line.conclusion is None:
+        return None
+    if last is not None and last.conclusion is line.conclusion:
+        return last.number
+    if last is None or last.conclusion is not None:
+        [last] = records.insert(
+            records.ObservedStatusRun,
+            pr_url=line.pr,
+            name=line.name,
+            head_sha=line.head_sha,
+            conclusion=line.conclusion,
+            observed_at=now,
+        ).returned(conn)
+    number = item_numbers.take(conn, NumberedItem.STATUS_RUN, line.pr, last.id, at=now)
+    records.update(records.ObservedStatusRun).set(conclusion=line.conclusion, observed_at=now, number=number).where(
+        "id = ?",
+        last.id,
     ).run(conn)
+    return number
 
 
 #: How many subjects a run's `missed` names before it counts the rest.

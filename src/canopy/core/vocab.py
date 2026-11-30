@@ -576,6 +576,8 @@ class NumberedItem(StrEnum):
     REVIEW_COMMENT = "review_comment"
     PR_COMMENT = "pr_comment"
     CHECK_RUN = "check_run"
+    #: A commit status's run, by its row in `observed_status_runs`: numbered when first observed ended, not started.
+    STATUS_RUN = "status_run"
     REVIEW_RUN = "review_run"
 
 

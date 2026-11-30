@@ -3,8 +3,9 @@
 An external event is an item a source observed on a ticket, carrying the source's own time: a tracker comment on the
 ticket, not one of the workers' own (D069), and a review, review comment, or PR comment of one of its units' PRs. A
 check run of such a PR, observed completed, and a commit status's run, observed ended, are counted too, but the contract
-gives neither a time of its own, so only canopy's part of its wait is known. An item a source first observed is known
-to canopy from its journal number (§35), a status run, which takes none, from when a source first observed it ended; a
+gives neither a time of its own, so only canopy's part of its wait is known. An item is known to canopy from when it
+took its journal number (§35), and a commit status's run from when its row says a source first observed it ended,
+which is the same moment for one numbered and the only one for one that ended before status runs were numbered; a
 review or a review comment with no time, and an item on a PR no ticket's unit names, are not counted.
 
 An item a connector backfilled is counted apart, in no other count: one first observed by canopy's first read of its
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
 
 
 class Kind(StrEnum):
-    """What an item counted is: a journal number's kind (`NumberedItem`), or a commit status's run, which takes none."""
+    """What an item counted is: a journal number's kind (`NumberedItem`), a commit status's run among them."""
 
     COMMENT = "comment"
     REVIEW = "review"
