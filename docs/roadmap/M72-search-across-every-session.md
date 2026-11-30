@@ -54,6 +54,7 @@ Three, each in its own PRs. Stage 1 waits on no measurement, and may be built be
   quarter of a second, M31's bar, and an index no larger than a quarter of the runtime's own database. Stage 2 takes
   the widest cut that passes both. A cut whose plain scan is within the bar needs no index: stage 2 then searches the
   record in place, as M31 found for the journal.
+
 - **Stage 1, every session listed, and found by its title.**
   - `sessions.search`, private (T7): `off` by default, so nothing more is read or served than today, `titles`, or,
     once stage 2 is built, `text`. And `sessions.exclude`, private: globs of directories whose sessions canopy neither
@@ -73,6 +74,7 @@ Three, each in its own PRs. Stage 1 waits on no measurement, and may be built be
     newest whose title holds every word.
   - `canopy sessions [WORDS]` lists and finds the same from the shell, with `--json`, and says how far the read has
     come. It refuses inside a tick or a run, and no tool serves it to an agent (T1, T6).
+
 - **Stage 2, what was said, indexed.** At `text`, over the cut stage 0 chose.
   - *The index.* `.canopy/sessions.db`, beside the journal and private as the state directory is (D053), queried
     through `core/sql.py` as the journal is (D125). It is a cache, never the journal: every row comes from the
@@ -103,6 +105,7 @@ Three, each in its own PRs. Stage 1 waits on no measurement, and may be built be
   - *Behind the runtime's surface.* What a session's record holds, how its text is read, and how one is reopened are
     the implementation's (D009): OpenCode 2's. Under the deprecated OpenCode 1, `text` is `titles`, and the page
     says so.
+
 - **Rejected:** the runtime's own search (a title's `LIKE`, and canopy would have to run the operator's runtime to
   ask it); an index of the logs canopy keeps (canopy's runs alone, and only for `retention.run_files_days`, where the
   runtime's record holds every session in one shape); the index in the journal (the journal holds the loop's facts,
@@ -113,6 +116,7 @@ Three, each in its own PRs. Stage 1 waits on no measurement, and may be built be
   agents skip lookup tools, §28); a service of its own to keep the index (D042: the loop's wait reads, as it reads
   spend); and writing to the runtime's record, a title, a tag, or an archive mark, to thin its own list (not
   canopy's to write, §26; the `Status:` line leaves it to the operator).
+
 - **TRUST_MODEL**, in the PR that builds stage 1, extended by stage 2's: T1 (a title and a snippet are whatever an
   agent wrote or a tool read, ticket and PR text among it: data, bounded, hidden characters dropped, rendered as text
   (D113), and put in no prompt; a query is words; no agent canopy runs can search); T3 (each step of the read is
@@ -130,6 +134,7 @@ Three, each in its own PRs. Stage 1 waits on no measurement, and may be built be
   `DECISIONS.md` entry: a feature, two keys, and a cache. The design gains a few sentences in §13 for what the read
   keeps and the index, in §22's Search, with its rejection of FTS5 revised, in §26's table, and in §12 for the keys,
   with `examples/config.toml`; the guide a page for Sessions and a paragraph under Search; `ui/DESIGN.md` the page.
+
 - **Tests with the fakes:** over runtime databases written by hand, as the spend's tests write them. Stage 0's
   command: sessions counted by whose they are and by kind, characters by part, a session canopy cannot read passed
   over and counted, a sandbox role's record read, each trial index measured and its file removed, `--json` held by a

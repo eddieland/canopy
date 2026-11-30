@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from brash import registry, run
+from brash import config, registry, run
 
 from codemods.vocab_members import PACKAGE, VocabMembers, rewrites
 from tests.codemods.helpers import cases
@@ -28,7 +28,7 @@ def rewrite(source: str, filename: str | None = None) -> str:
 
 
 def test_brash_runs_it_after_its_own_from_anywhere_in_the_repository() -> None:
-    found = registry.registered(REPO / "src" / "canopy")
+    found = registry.registered(config.load(REPO / "src" / "canopy"))
 
     assert list(found)[-1] == NAME
     assert found[NAME] is VocabMembers

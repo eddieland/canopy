@@ -87,6 +87,9 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+# Last, after syrupy has recorded every test collected: one it never saw deselected would not count as a test at all,
+# and the snapshots of the tests another slice runs would fail this one as unused.
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Keep the tests of the slice `--shard` names, and deselect the rest.
 
