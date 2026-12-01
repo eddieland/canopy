@@ -498,4 +498,6 @@ def _metrics_json(found: plan_metrics.Metrics) -> dict[str, int]:
         "code_blocks": found.code_blocks,
         "tables": found.tables,
         "diagrams": found.diagrams,
+        "steps": found.steps,
+        "decisions": found.decisions,
     }
