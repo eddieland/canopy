@@ -154,10 +154,13 @@ rail's. Then:
   each model summed over every kind of run; the **kind** filter in its header narrows it to the overseer's, the
   workers', or any other kind the window has runs of. A run that switched models counts under both, with its share
   of the cost under each, so the runs column won't add up to the kind's. **per run** is what a model spent over its
-  runs, which is how you compare a model that ran twice with one that ran twenty times. A model's runs that asked
-  for something else get a row of their own, marked with what they asked for: `via github-copilot/auto` for a router,
-  one you [named](runs#the-runs-page) included, which is how you learn what your router has been buying on your
-  behalf, and `asked X` for a model that simply
+  runs, which is how you compare a model that ran twice with one that ran twenty times. **failed** is how many of its
+  runs that ended failed, as [Health](#the-health-page) counts them; hover it for `2 of 14 runs failed, 14%`. Read it
+  with the sample size, and with the tickets in mind: a model you tried on the three gnarliest tickets of the month
+  will look worse than it is, and one that only ever did dependency bumps will look like a genius. A model's runs that
+  asked for something else get a row of their own, marked with what they asked for: `via github-copilot/auto` for a
+  router, one you [named](runs#the-runs-page) included, which is how you learn what your router has been buying on
+  your behalf, and `asked X` for a model that simply
   didn't serve. The runs no session named a
   model for sit last, at what they reported costing, in two rows. **unread** is the ones whose sessions canopy hasn't
   read yet: still running, waiting for a tick to read them, or a read that failed and will be tried again. The header

@@ -326,14 +326,16 @@ test("what the runs spent on each model, every kind's summed, or one kind's from
     await expect(page).toHaveURL(/\/reports\/spend\?model_kind=workers$/u)
     await expect(models).toHaveCount(4)
     await expect(models.nth(1).getByRole('rowheader')).toHaveText('anthropic/claude-opus-4-1')
-    // Spent, then per run: one run, so the same.
-    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '23', '$1.65', '$1.65'])
-    // Run 40's failed read among them, and run 42, which no tick has read yet.
+    // Spent, then per run: one run, so the same. Then how many of its runs that ended failed.
+    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '23', '$1.65', '$1.65', '0'])
+    // Run 40's failed read among them, and run 42, which no tick has read yet; one of the three that ended failed.
     await expect(models.nth(2).getByRole('rowheader')).toHaveText('unread')
-    await expect(models.nth(2).getByRole('cell')).toHaveText(['5', '–', '$2.53', '$0.51'])
+    await expect(models.nth(2).getByRole('cell')).toHaveText(['5', '–', '$2.53', '$0.51', '1'])
+    await models.nth(2).getByRole('cell').last().getByText('1', { exact: true }).hover()
+    await expect(page.getByRole('tooltip')).toContainText('1 of 3 runs failed, 33%')
     // ABC-099's two feedback plan runs, which reported no session, and no cost.
     await expect(models.last().getByRole('rowheader')).toHaveText('none: no session named one')
-    await expect(models.last().getByRole('cell')).toHaveText(['2', '–', '–', '–'])
+    await expect(models.last().getByRole('cell')).toHaveText(['2', '–', '–', '–', '0'])
     // What the unread row holds is said in the header, since it sits near the end and shrinks as ticks read it.
     await expect(page.getByTestId('spend-model-unread')).toHaveText(/^\d+% unread$/u)
 })
@@ -383,7 +385,7 @@ test("a ticket's worker models, beside the workspace's, open By model for the ti
     // Its two models, then its resume no tick has read yet and its feedback plan, which reported no session.
     await expect(models).toHaveCount(4)
     await expect(models.nth(1).getByRole('rowheader')).toHaveText('anthropic/claude-sonnet-4-5')
-    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '41', '$0.66', '$0.66', '$1.54'])
+    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '41', '$0.66', '$0.66', '0', '$1.54'])
     await expect(models.nth(2).getByRole('rowheader')).toHaveText('unread')
     await expect(models.last().getByRole('rowheader')).toHaveText('none: no session named one')
     // Every kind of its runs, the reviewer's among them, then every ticket's again, at the kind chosen.
@@ -392,7 +394,7 @@ test("a ticket's worker models, beside the workspace's, open By model for the ti
     await expect(models.getByRole('rowheader', { name: 'openai/gpt-5' })).toBeVisible()
     await page.getByTestId('spend-model-ticket').getByRole('link', { name: 'every ticket' }).click()
     await expect(page).toHaveURL(/\/reports\/spend\?days=30$/u)
-    await expect(page.getByTestId('spend-model-table').locator('thead th')).toHaveCount(5)
+    await expect(page.getByTestId('spend-model-table').locator('thead th')).toHaveCount(6)
 })
 
 test("the overseer's models are not linked, as the runs page lists no tick by model", async ({ page }) => {
