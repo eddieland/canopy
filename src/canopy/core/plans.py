@@ -32,7 +32,7 @@ from typing import IO, TYPE_CHECKING, Final, Literal, Protocol, TypedDict, asser
 
 from canopy.core import conversation, db, epic_changes, records, sql
 from canopy.core.conversation import KEY_RE, MAX_KEY, Refused
-from canopy.core.vocab import PlanEffort, PlanSetting, PlanStatus, RunKind, RunStatus
+from canopy.core.vocab import PlanEffort, PlanSetting, PlanSplit, PlanStatus, RunKind, RunStatus
 from canopy.infra import lock
 
 if TYPE_CHECKING:
@@ -576,6 +576,8 @@ def record(
     event: Callable[[int, str | None], db.Event | None] | None = None,
     no_review: str | None = None,
     effort: PlanEffort | None = None,
+    split: PlanSplit | None = None,
+    split_reason: str | None = None,
     epic_plan_id: int | None = None,
     epic_drift: Sequence[str] = (),
 ) -> records.Plan:
@@ -586,9 +588,10 @@ def record(
     (DESIGN §25). Unless the operator has had a word on the ticket's plan: it replaces a current plan, which they were
     asked to approve or approved, or the ticket's own setting asks for a plan. Then it waits on them, as any plan does.
     `event` builds the plan's event from its id and that reason when it held, recorded in the same transaction (§20).
-    `effort` is its planner's estimate of how much work the plan is, kept to show beside it. `epic_plan_id` is the
-    approved epic plan its planner read, when its ticket is a member of an epic, and `epic_drift` the ids of it its
-    planner said this plan departs from, each one that plan holds (DESIGN §43).
+    `effort` is its planner's estimate of how much work the plan is, kept to show beside it, and `split` whether it
+    recommends splitting the work, with `split_reason`, kept only with it. `epic_plan_id` is the approved epic plan
+    its planner read, when its ticket is a member of an epic, and `epic_drift` the ids of it its planner said this plan
+    departs from, each one that plan holds (DESIGN §43).
 
     Returns:
         The plan's row.
@@ -612,6 +615,8 @@ def record(
             approved_channel=PLANNER if approved else None,
             approved_reason=reason,
             effort=effort,
+            split=split,
+            split_reason=split_reason if split is not None else None,
             approved_title_sha256=seen.title_sha256 if seen is not None else None,
             approved_body_sha256=seen.body_sha256 if seen is not None else None,
             epic_plan_id=epic_plan_id,

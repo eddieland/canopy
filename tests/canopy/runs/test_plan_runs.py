@@ -12,7 +12,7 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from canopy.core import conversation, db, plan_metrics, plans, records
-from canopy.core.vocab import PlanEffort, PlanStatus, RunKind, RunStatus
+from canopy.core.vocab import PlanEffort, PlanSplit, PlanStatus, RunKind, RunStatus
 from canopy.notify import message
 from canopy.runs import policy, worker
 from tests.canopy.helpers import (
@@ -411,12 +411,111 @@ def test_an_effort_a_planner_misspells_is_refused_and_the_reader_drops_it_alone(
     assert (read.status, read.effort) == ("done", None)
 
 
-#: A planner's result saying its plan needs no review, with its reason (DESIGN §25).
+@pytest.mark.parametrize(
+    ("said", "reason", "recorded"),
+    [
+        ("recommended", "The export and\nthe import each review alone.", PlanSplit.RECOMMENDED),
+        ("none", "One endpoint and its test.", PlanSplit.NONE),
+        (None, "A reason with no split.", None),
+    ],
+)
+def test_a_plans_split_is_recorded_with_its_reason_as_its_planner_said(
+    scenario: Scenario,
+    git_pool: GitPool,
+    *,
+    said: str | None,
+    reason: str,
+    recorded: PlanSplit | None,
+) -> None:
+    result: dict[str, object] = {"status": "done", "summary": "planned it", "split_reason": reason}
+    if said is not None:
+        result["split"] = said
+    run = scenario.run(PLAN, worker=planner_does(plan=TEXT, result=result))
+    assert run.status == RunStatus.DONE
+    # Every planner is told to say it, whatever the operator lets it approve.
+    assert asked_of(scenario) == ["plan:split"]
+    assert "- `## Split`: whether the work should land as more than one PR" in run.prompt
+    [plan] = plans.history(scenario.conn, KEY)
+    # Its reason on one line, and kept only with the split it gives a reason for.
+    kept = " ".join(reason.split()) if recorded is not None else None
+    assert (plan.status, plan.split, plan.split_reason) == (PlanStatus.PROPOSED, recorded, kept)
+    shown = scenario.operator("show", KEY).out
+    assert (f"split: {said}, as its planner judged: {kept}" in shown) is (recorded is not None)
+    assert ("split:" in shown) is (recorded is not None)
+
+
+@pytest.mark.parametrize("said", ["maybe", True, ["recommended"]])
+def test_a_split_a_planner_misspells_is_refused_and_the_reader_drops_it_alone(
+    scenario: Scenario,
+    git_pool: GitPool,
+    said: object,
+) -> None:
+    """As an effort is: the tool refuses it, and a result read all the same keeps everything else, a plan's `done`."""
+    result = {"status": "done", "summary": "planned it", "effort": "small", "split": said, "split_reason": "Why."}
+    run = scenario.run(PLAN, worker=planner_does(plan=TEXT, result=result))
+    assert run.status == RunStatus.UNKNOWN
+    assert plans.history(scenario.conn, KEY) == []
+    read = worker.PlanResult.model_validate(result)
+    assert (read.status, read.effort, read.split) == ("done", PlanEffort.SMALL, None)
+    # Kept without it, a plan records no reason either, and its planner's word could not approve it (below).
+    written = plans.write(scenario.env.state_dir, KEY, run.id, TEXT)
+    plan = plans.record(scenario.conn, KEY, run.id, written, split=read.split, split_reason=read.split_reason)
+    assert (plan.status, plan.split, plan.split_reason) == (PlanStatus.PROPOSED, None, None)
+
+
+def test_a_split_recommended_with_no_reason_is_refused_and_the_reader_keeps_it(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """The operator decides on a split by its reason, so the tool asks for one; a result read all the same waits."""
+    result = {"status": "done", "summary": "planned it", "split": "recommended", "split_reason": " "}
+    run = scenario.run(PLAN, worker=planner_does(plan=TEXT, result=result))
+    assert run.status == RunStatus.UNKNOWN
+    assert plans.history(scenario.conn, KEY) == []
+    read = worker.PlanResult.model_validate(result)
+    assert (read.status, read.split) == ("done", PlanSplit.RECOMMENDED)
+
+
+def large_plan(steps: int) -> str:
+    """A plan of `steps` steps, each a `### Step N` heading under `## Steps`, as the planner's prompt has it written.
+
+    Returns:
+        Its text.
+    """
+    parts = "".join(f"\n### Step {n}: Part {n}\n\nDo part {n}.\n" for n in range(1, steps + 1))
+    return f"{TEXT}\n## Steps\n{parts}"
+
+
+@pytest.mark.parametrize(("steps", "large"), [(2, False), (3, True), (5, True)])
+def test_a_plan_past_the_bar_is_marked_large_where_the_operator_reviews_it_and_one_under_it_is_not(
+    scenario: Scenario,
+    git_pool: GitPool,
+    *,
+    steps: int,
+    large: bool,
+) -> None:
+    """Counted by the harness, whatever its planner said of its effort or its split, and refusing nothing (§25)."""
+    scenario.configures("workspace", policy={"plan": "approve"})
+    result = {"status": "done", "summary": "planned it", "effort": "small", "split": "none"}
+    run = scenario.run(PLAN, worker=planner_does(plan=large_plan(steps), result=result))
+    assert run.status == RunStatus.DONE
+    shown = scenario.operator("show", KEY).out
+    assert (f"large: {steps} steps" in shown) is large
+    # A warning: the operator approves it as any plan, and its implement goes ahead.
+    scenario.operator("plan", KEY, "--approve")
+    implement = scenario.run(dispatches(slug="work"), worker=pushes())
+    assert implement.status == RunStatus.DONE
+    # Its worker does the whole plan: a split is advice to the operator.
+    assert "do the whole plan, and\nfile none of its pieces as follow-ups" in implement.prompt
+
+
+#: A planner's result saying its plan needs no review, with its reason, and that its work is one piece (DESIGN §25).
 NO_REVIEW: Final = {
     "status": "done",
     "summary": "planned it",
     "review": "not_needed",
     "review_reason": "A one-line\ncopy fix the ticket spells out.",
+    "split": "none",
 }
 
 
@@ -533,7 +632,7 @@ def test_a_planner_that_may_not_approve_is_not_asked_whether_its_plan_needs_revi
     assert json.loads(present(run.row.result_json)) == {"harness": "the planner reported no result"}
     assert "## Whether the operator reviews this plan" not in run.prompt
     # Its start, and the one that asks it again for the result it did not report, sending the same.
-    assert asked_of(scenario) == ["plan", "plan"]
+    assert asked_of(scenario) == ["plan:split", "plan:split"]
     assert plans.history(scenario.conn, KEY) == []
     # And the reader, which takes the fields whatever the run was asked, approves nothing by itself.
     assert worker.PlanResult.model_validate(NO_REVIEW).no_review() == "A one-line copy fix the ticket spells out."
@@ -570,6 +669,39 @@ def test_at_each_level_the_planner_hears_its_bar_and_its_word_approves_the_plan(
     assert (plan.status, plan.approved_channel) == (PlanStatus.APPROVED, plans.PLANNER)
 
 
+@pytest.mark.parametrize(
+    ("result", "text"),
+    [
+        pytest.param(
+            {**NO_REVIEW, "split": "recommended", "split_reason": "Two reviews."},
+            TEXT,
+            id="a split recommended",
+        ),
+        pytest.param({k: v for k, v in NO_REVIEW.items() if k != "split"}, TEXT, id="no split said"),
+        pytest.param(NO_REVIEW, large_plan(3), id="large"),
+        pytest.param(NO_REVIEW, f"{TEXT}\n## Split\n\n### Piece 1: The button\n\nStep 1.\n", id="pieces listed"),
+    ],
+)
+def test_a_split_recommended_or_a_large_plan_waits_on_the_operator_whatever_its_planner_says(
+    scenario: Scenario,
+    git_pool: GitPool,
+    *,
+    result: dict[str, object],
+    text: str,
+) -> None:
+    """A planner's word fails closed: only a plan it says is one piece, of fewer steps than make it large, counts."""
+    scenario.configures("private", policy={"planner_may_approve": "lenient"})
+    run = scenario.run(PLAN, worker=planner_does(plan=text, result=result))
+    assert run.status == RunStatus.DONE
+    # Told so beside the bar it may approve by.
+    assert "A plan of three steps or more, or one whose `## Split` is not `None.`, waits on the operator" in run.prompt
+    [plan] = plans.history(scenario.conn, KEY)
+    assert (plan.status, plan.approved_channel, plan.approved_reason) == (PlanStatus.PROPOSED, None, None)
+    # It waits on the operator's approval, as any plan does.
+    approved = scenario.operator("plan", KEY, "--approve")
+    assert f"Plan {plan.id} of {KEY} is approved as" in approved.out
+
+
 def test_a_plan_the_operator_had_a_word_on_waits_on_them_whatever_its_planner_says(
     scenario: Scenario,
     git_pool: GitPool,
@@ -592,7 +724,7 @@ def test_a_plan_the_operator_had_a_word_on_waits_on_them_whatever_its_planner_sa
     third = scenario.run(PLAN, worker=planner_does(plan=TEXT))
     assert "## Whether the operator reviews this plan" not in third.prompt
     # Nor is `review` a field of their result, so the tool would refuse it.
-    assert asked_of(scenario) == ["plan:review", "plan", "plan"]
+    assert asked_of(scenario) == ["plan:review,split", "plan:split", "plan:split"]
     assert present(plans.current(scenario.conn, KEY)).run_id == third.id
     assert present(plans.current(scenario.conn, KEY)).status is PlanStatus.PROPOSED
 

@@ -231,6 +231,18 @@ class PlanEffort(StrEnum):
     LARGE = "large"
 
 
+class PlanSplit(StrEnum):
+    """Whether a plan's planner recommends splitting its work into pieces, each its own PR (DESIGN §25).
+
+    `plans.split`; NULL when the planner said neither. Only `none` lets its planner's approval count.
+    """
+
+    #: The work is one piece: the plan's `## Split` says `None.`
+    NONE = "none"
+    #: The plan's `## Split` lists the pieces the work divides into.
+    RECOMMENDED = "recommended"
+
+
 class FlakyCause(StrEnum):
     """Where a failed check a `resume` worker left as flaky failed, as it judged from evidence (DESIGN §23).
 

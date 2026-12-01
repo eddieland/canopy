@@ -18,6 +18,7 @@ from canopy.core.vocab import (
     MoveKind,
     PlanEffort,
     PlanItem,
+    PlanSplit,
     PlanStatus,
     Proposal,
     ReviewItem,
@@ -58,6 +59,10 @@ class Plan(Row):
     epic_changed_ids: str | None
     #: The ids of that epic plan, comma-separated, its planner said this plan departs from; None for none (§43).
     epic_drift: str | None
+    #: Whether its planner recommends splitting the work, as its plan's `## Split` says; None when it said neither.
+    split: PlanSplit | None
+    #: Its planner's one line on why, kept only with `split`.
+    split_reason: str | None
 
 
 @dataclass(frozen=True)

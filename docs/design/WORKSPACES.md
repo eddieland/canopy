@@ -172,7 +172,8 @@ its slot's git, checking only each key's text (D003). It then tells the operator
 event (§20) names each, a point event and not an attention item, since a follow-up left unlabeled is a fine answer. A
 refused entry never changes the run's status; it raises `follow_up_unrecorded`. An authorized reply asking for a split
 is guidance to the ticket's next run, whose worker files the pieces as follow-ups, ordered with the tracker's blocker
-relation. Splitting is no longer a run kind; `split` survives only as the kind of old runs. Rejected: working a
+relation. A planner may recommend a split before any code (§25); no run files its pieces until the operator approves
+the split. Splitting is no longer a run kind; `split` survives only as the kind of old runs. Rejected: working a
 follow-up under its parent's label, since a worker would then authorize work for itself; a standing attention item per
 follow-up, which canopy could clear only on a run, a start, or done, so a declined one stayed until its parent was.
 

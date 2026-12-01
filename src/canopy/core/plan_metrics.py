@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 #: The model's version, kept with each plan's cached measurements (`plan_lengths`): raise it when a change to the model
 #: below, or to where a plan's text is found, would measure a plan differently, and every plan is measured again.
 VERSION: Final = 3
+#: A plan of this many `### Step` headings or more is large (DESIGN §25): marked so where the operator reviews it, and
+#: never approved on its planner's word alone. Three steps held 25 of the 31 plans whose PR passed 400 hand-written
+#: lines, and marked about one plan in three (MEASUREMENTS 2026-12-01). The planner's prompts name it in words.
+LARGE_STEPS: Final = 3
 #: The characters of body text the plan editor fits on a line, at its widest.
 LINE_CHARS: Final = 100
 #: The characters of a table's row the editor fits on a line: its smaller type takes more.
@@ -65,6 +69,14 @@ class Metrics:
     #: Its `### Decision` headings: the choices its planner left to the operator.
     decisions: int
 
+    def large(self) -> bool:
+        """Whether the plan is large, by the steps its planner divided the work into.
+
+        Returns:
+            True for `LARGE_STEPS` steps or more.
+        """
+        return self.steps >= LARGE_STEPS
+
 
 def measure(text: str) -> Metrics:
     """Measure the plan `text`.
@@ -92,6 +104,15 @@ def measure(text: str) -> Metrics:
     )
 
 
+def pieces(text: str) -> int:
+    """Count the `### Piece` headings of the plan `text`: the PRs its `## Split` divides the work into.
+
+    Returns:
+        How many there are, whatever its planner's result said of a split.
+    """
+    return sum(1 for b in _parse(text) if b.level == 3 and _PIECE.match(b.texts[0]))  # noqa: PLR2004
+
+
 # The characters a block's text fits on a line: a top heading's larger type fits fewer, and an item or a quote is
 # indented, an item three characters more for each list it is nested in.
 def _width(block: _Block) -> int:
@@ -117,6 +138,8 @@ _LINK: Final = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _MARKS: Final = re.compile(r"\*\*|__|\*|_|`|~~")
 #: A step's or a decision's heading as the planner writes it, `### Step 2: <what it does>`, by its shown text.
 _STEP: Final = re.compile(r"Step\b")
+#: A piece's heading under `## Split`, `### Piece 2: <what it delivers>`, by its shown text.
+_PIECE: Final = re.compile(r"Piece\b")
 _DECISION: Final = re.compile(r"Decision\b")
 
 
