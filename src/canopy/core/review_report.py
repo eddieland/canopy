@@ -4,15 +4,18 @@ Reads only. Over the same window as `canopy spend` and `canopy health` (whole lo
 PRs a run named that canopy observed and that saw something in the window, a run that named them, feedback, becoming
 ready, a review asked for, or a merge; the feedback people other than each PR's author left in it, not bots'
 (`pr_feedback`, as the monthly report counts it), by reviewer; how long each first review that arrived in it took from
-when its PR began waiting, on GitHub's clock; the feedback plans made in it, how each was approved, and the resumes that
+when its PR began waiting, on GitHub's clock; the feedback rounds in it, how each was approved, and the resumes that
 followed; how long each round took to answer, from the feedback that started it to the push after its resume; the
 approvals each PR and reviewer gave; and canopy's own reviewer's runs, the findings the operator dismissed, and its
 drafts.
 
-A round starts at the earliest feedback, not an approval, that its plan's PRs had before it was written and after the
-last plan before it that went ahead (was approved). It is answered when a source first observed a check run on one of
-its PRs, after its resume started, on a head other than the one its plan read: the push. A PR whose checks no source
-observed has no push on record, so its round is not timed.
+A round is a feedback plan made in the window (DESIGN §32), or, where none covers it, a `resume` that started in the
+window for review feedback or a reply: under `policy.feedback_plan = "off"` canopy answers feedback with no plan, and
+the resume alone is the round. A round starts at the earliest feedback, not an approval, that its PRs had before its
+plan was written, or its resume started, and after the last round before it that went ahead (a plan approved, or a
+resume without one). It is answered when a source first observed a check run on one of its PRs, after its resume
+started, on a head other than the one its plan read, or the PR's last before the resume: the push. A PR whose checks no
+source observed has no push on record, so its round is not timed.
 
 A PR read before canopy kept GitHub's times, or still a draft, has no start, so its first review is counted apart and
 never mixed into a median. The journal keeps no history of a ticket's phase, so time spent red in CI or conflicted is
@@ -33,6 +36,7 @@ from canopy.core.vocab import (
     PlanEffort,
     PlanStatus,
     PrState,
+    ResumeReason,
     ReviewDraftStatus,
     ReviewRunStatus,
     ReviewState,
@@ -48,6 +52,8 @@ if TYPE_CHECKING:
 
 #: Where the waits chart cuts a first review's wait: under an hour, under four, under a day, and the rest.
 WAIT_BOUNDS: Final = (timedelta(hours=1), timedelta(hours=4), timedelta(days=1))
+#: The reasons that make a `resume` no feedback plan covers a round of its own: it answers what someone said on a PR.
+FEEDBACK_REASONS: Final = (ResumeReason.REVIEW, ResumeReason.REPLY)
 
 
 @dataclass(frozen=True)
@@ -69,15 +75,15 @@ class ReviewedPr:
     reviews: int
     changes_requested: int
     comments: int
-    #: The feedback plans made in the window that read it.
+    #: The window's rounds that read it.
     rounds: int
-    #: What those plans' runs and the resumes that went ahead on them cost; None when none reported a cost.
+    #: What those rounds' plans' runs and resumes cost; None when none reported a cost.
     cost_usd: float | None
     #: Its reviews made in the window that approved it.
     approved: int
     #: When its first approval came, in the window or before it; None with none.
     approved_at: str | None
-    #: The plans that read it and were approved before its first approval, any time; None without an approval.
+    #: The rounds that read it and went ahead before its first approval, any time; None without an approval.
     rounds_to_approval: int | None
 
     @property
@@ -128,13 +134,13 @@ class Day:
 
 @dataclass(frozen=True)
 class Turnaround:
-    """How long a feedback round took to answer, in its four parts, end to end from the feedback to the push."""
+    """How long a feedback round took to answer, in its parts, end to end from the feedback to the push."""
 
-    #: From the feedback that started it to its plan.
-    to_plan: timedelta
-    #: From its plan to the plan's approval.
-    to_approval: timedelta
-    #: From the approval to its resume's start.
+    #: From the feedback that started it to its plan; None for a round without a plan.
+    to_plan: timedelta | None
+    #: From its plan to the plan's approval; None for a round without a plan.
+    to_approval: timedelta | None
+    #: From the approval, or the feedback for a round without a plan, to its resume's start.
     to_resume: timedelta
     #: From its resume's start to the push that answered it.
     to_push: timedelta
@@ -142,19 +148,26 @@ class Turnaround:
     @property
     def whole(self) -> timedelta:
         """From the feedback that started it to the push that answered it."""
-        return self.to_plan + self.to_approval + self.to_resume + self.to_push
+        planned = [part for part in (self.to_plan, self.to_approval) if part is not None]
+        return sum(planned, self.to_resume + self.to_push)
 
 
 @dataclass(frozen=True)
 class Round:
-    """A feedback plan made in the window (DESIGN §32), the newest first, with the resumes that went ahead on it."""
+    """A feedback round in the window, the newest first: a plan and its resumes, or a resume no plan covers.
 
-    plan_id: int
+    The plan is a feedback plan (DESIGN §32), with the resumes that went ahead on it.
+    """
+
+    #: The plan; None for a resume without one.
+    plan_id: int | None
     ticket: str
-    #: The feedback plan run that wrote it.
+    #: The feedback plan run that wrote it, or the resume without a plan.
     run_id: int
+    #: When its plan was written, or its resume without one started.
     created_at: str
-    status: PlanStatus
+    #: Where its plan stands; None without one.
+    status: PlanStatus | None
     #: Through which channel it was approved, `web`, `cli`, or `planner` (`plans.PLANNER`); None while not approved.
     approved_channel: str | None
     #: How much work its planner judged it; None when it gave no estimate.
@@ -180,6 +193,8 @@ class Round:
     @property
     def turnaround(self) -> Turnaround | None:
         """How long it took to answer, in parts; None until it is answered, or without the feedback that started it."""
+        if self.plan_id is None:
+            return self._unplanned_turnaround()
         stamps = (self.review_at, self.created_at, self.approved_at, self.resume_started_at, self.answered_at)
         times = [db.parse_time(s) for s in stamps if s is not None]
         if len(times) < len(stamps):
@@ -191,6 +206,14 @@ class Round:
             to_resume=resumed - approved,
             to_push=answered - resumed,
         )
+
+    def _unplanned_turnaround(self) -> Turnaround | None:
+        stamps = (self.review_at, self.resume_started_at, self.answered_at)
+        times = [db.parse_time(s) for s in stamps if s is not None]
+        if len(times) < len(stamps):
+            return None
+        review, resumed, answered = times
+        return Turnaround(to_plan=None, to_approval=None, to_resume=resumed - review, to_push=answered - resumed)
 
 
 @dataclass(frozen=True)
@@ -280,13 +303,16 @@ class Reviews:
 
     @property
     def median_turnaround(self) -> Turnaround | None:
-        """The median of each part over the answered rounds; None with none. Its parts need not sum to the median."""
+        """The median of each part over the answered rounds that have it; None with none.
+
+        Its parts need not sum to the median, and a plan's parts are None when no answered round had a plan.
+        """
         found = self.turnarounds
         if not found:
             return None
         return Turnaround(
-            to_plan=_middle(t.to_plan for t in found),
-            to_approval=_middle(t.to_approval for t in found),
+            to_plan=_median([t.to_plan for t in found if t.to_plan is not None]),
+            to_approval=_median([t.to_approval for t in found if t.to_approval is not None]),
             to_resume=_middle(t.to_resume for t in found),
             to_push=_middle(t.to_push for t in found),
         )
@@ -337,6 +363,7 @@ def windows(conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
         observed = {p.url: p for p in named.all(conn)}
         said = pr_feedback.feedback(conn, observed)
         pr_plans = _pr_plans(conn, observed)
+        unplanned = _unplanned(conn, namings.until, every, observed, namings.units)
         return [
             _window(
                 conn,
@@ -346,6 +373,7 @@ def windows(conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
                 every_pr=observed,
                 every_said=said,
                 pr_plans=pr_plans,
+                unplanned=unplanned,
             )
             for since, until in bounds
         ]
@@ -360,6 +388,7 @@ def _window(
     every_pr: Mapping[str, records.ObservedPr],
     every_said: Mapping[str, Sequence[pr_feedback.Feedback]],
     pr_plans: Iterable[_PrPlan],
+    unplanned: Collection[_Unplanned],
 ) -> Reviews:
     """One window's report, from the PRs, feedback, and plans read for every window, cut to the PRs it tracked.
 
@@ -379,12 +408,6 @@ def _window(
     )
     plan_prs = records.select(records.FeedbackPlanPr).where_in("plan_id", [p.id for p in plans]).all(conn)
     plan_runs = _plan_runs(conn, plans)
-    checked = (
-        records.select(records.ObservedCheckRun)
-        .where_in("pr_url", sorted({row.pr_url for row in plan_prs}))
-        .order_by("observed_at, run_id")
-        .all(conn)
-    )
     review_runs = _review_runs(conn, since, until)
     dismissals = _dismissals(conn, since, until)
     drafts = _drafts(conn, since, until)
@@ -392,17 +415,29 @@ def _window(
     read_by: dict[int, list[records.FeedbackPlanPr]] = {}
     for row in plan_prs:
         read_by.setdefault(row.plan_id, []).append(row)
-    gone_ahead: dict[str, list[_PrPlan]] = {}
+    gone_ahead: dict[str, list[_Ahead]] = {}
     for row in pr_plans:
         if row.approved_at is not None and row.pr_url in observed:
-            gone_ahead.setdefault(row.pr_url, []).append(row)
+            gone_ahead.setdefault(row.pr_url, []).append(_Ahead(at=row.created_at, went=row.approved_at))
+    for resume in unplanned:
+        for url in resume.prs:
+            if url in observed:
+                gone_ahead.setdefault(url, []).append(_Ahead(at=resume.run.started_at, went=resume.run.started_at))
+    for found in gone_ahead.values():
+        found.sort(key=lambda a: db.parse_time(a.at))
+    answering = [u for u in unplanned if _within(u.run.started_at, since, until)]
     checks: dict[str, list[records.ObservedCheckRun]] = {}
-    for run in checked:
+    for run in (
+        records.select(records.ObservedCheckRun)
+        .where_in("pr_url", sorted({row.pr_url for row in plan_prs} | {url for u in answering for url in u.prs}))
+        .order_by("observed_at, run_id")
+        .all(conn)
+    ):
         checks.setdefault(run.pr_url, []).append(run)
-    rounds = [
-        _round(p, read_by.get(p.id, []), plan_runs, _Reads(said=said, gone_ahead=gone_ahead, checks=checks))
-        for p in plans
-    ]
+    reads = _Reads(said=said, gone_ahead=gone_ahead, checks=checks)
+    rounds = [_round(p, read_by.get(p.id, []), plan_runs, reads) for p in plans]
+    rounds += [_unplanned_round(u, reads) for u in answering]
+    rounds.sort(key=lambda r: (db.parse_time(r.created_at), r.run_id), reverse=True)
     prs = [
         _pr(
             tracked[url],
@@ -468,7 +503,7 @@ def _pr(
     in_window: Sequence[pr_feedback.Feedback],
     rounds: Sequence[Round],
     *,
-    gone_ahead: Iterable[_PrPlan],
+    gone_ahead: Iterable[_Ahead],
 ) -> ReviewedPr:
     start = pr_feedback.waiting_since(pr)
     first = None if start is None else pr_feedback.first_review(said, start)
@@ -492,7 +527,7 @@ def _pr(
         approved_at=approved_at,
         rounds_to_approval=None
         if approved_at is None
-        else sum(1 for p in gone_ahead if p.approved_at and db.parse_time(p.approved_at) < db.parse_time(approved_at)),
+        else sum(1 for a in gone_ahead if db.parse_time(a.went) < db.parse_time(approved_at)),
     )
 
 
@@ -604,13 +639,91 @@ def _pr_plans(conn: sqlite3.Connection, urls: Collection[str]) -> list[_PrPlan]:
 
 
 @dataclass(frozen=True)
+class _Resume(records.View):
+    """A `resume` for feedback that no feedback plan covers, as a round without a plan reads it."""
+
+    id: int
+    ticket_key: str
+    cost_usd: float | None
+    started_at: str
+    ended_at: str | None
+
+
+@dataclass(frozen=True)
+class _Unplanned:
+    """A `resume` for feedback that no feedback plan covers, and the PRs it answered for."""
+
+    run: _Resume
+    #: Its ticket's PRs among those observed that a run named before it started and that had not merged by then, in
+    #: the repositories it leased a slot in.
+    prs: Sequence[str]
+
+
+# Every `resume` that started before `until` for review feedback or a reply, that names no feedback plan and spent
+# none, with the PRs it answered for, the earliest first; one with none of `observed` is left out, as a plan's round
+# is seen only through its PRs.
+def _unplanned(
+    conn: sqlite3.Connection,
+    until: str,
+    tracked: Mapping[str, tracked_prs.TrackedPr],
+    observed: Mapping[str, records.ObservedPr],
+    units: Mapping[str, records.TicketUnit],
+) -> list[_Unplanned]:
+    query = (
+        sql.select("id, ticket_key, cost_usd, started_at, ended_at")
+        .from_("runs")
+        .where("kind = ? AND started_at < ? AND feedback_plan_id IS NULL", RunKind.RESUME, until)
+        .where("id NOT IN (SELECT spent_run_id FROM feedback_plans WHERE spent_run_id IS NOT NULL)")
+        .where(
+            "id IN (SELECT run_id FROM run_reasons WHERE reason IN (SELECT value FROM json_each(?)))",
+            json.dumps(list(FEEDBACK_REASONS)),
+        )
+        .order_by("started_at, id")
+    )
+    runs = records.fetch_all(conn, _Resume, query)
+    leased: dict[int, set[str]] = {}
+    for slot in records.select(records.RunSlot).where_in("run_id", [r.id for r in runs]).all(conn):
+        if slot.repo is not None:
+            leased.setdefault(slot.run_id, set()).add(slot.repo)
+    by_ticket: dict[str, list[tracked_prs.TrackedPr]] = {}
+    for url, pr in tracked.items():
+        if url in observed:
+            by_ticket.setdefault(pr.ticket, []).append(pr)
+    found: list[_Unplanned] = []
+    for run in runs:
+        began = db.parse_time(run.started_at)
+        repos = leased.get(run.id)
+        prs = sorted(
+            pr.url
+            for pr in by_ticket.get(run.ticket_key, ())
+            if db.parse_time(pr.first_named) <= began
+            and ((merged := observed[pr.url].merged_at) is None or db.parse_time(merged) > began)
+            # A PR whose repository canopy does not know, it keeps; one in a repository the run held no slot in, not.
+            and (repos is None or (unit := units.get(pr.url)) is None or unit.repo is None or unit.repo in repos)
+        )
+        if prs:
+            found.append(_Unplanned(run=run, prs=prs))
+    return found
+
+
+@dataclass(frozen=True)
+class _Ahead:
+    """A round that read a PR and went ahead: a plan approved, or a resume without one."""
+
+    #: When it read the PR's feedback: its plan was written, or its resume started.
+    at: str
+    #: When it went ahead: its plan was approved, or its resume started.
+    went: str
+
+
+@dataclass(frozen=True)
 class _Reads:
     """What a round's turnaround reads beside its plan, each by PR URL."""
 
     #: The feedback on each PR, any time.
     said: Mapping[str, Sequence[pr_feedback.Feedback]]
-    #: The plans that read each PR and went ahead, the oldest first.
-    gone_ahead: Mapping[str, Sequence[_PrPlan]]
+    #: The rounds that read each PR and went ahead, the first to read it first.
+    gone_ahead: Mapping[str, Sequence[_Ahead]]
     #: The check runs observed on each PR, the first observed first.
     checks: Mapping[str, Sequence[records.ObservedCheckRun]]
 
@@ -638,20 +751,44 @@ def _round(
         plan_cost_usd=None if wrote is None else wrote.cost_usd,
         resumes=len(resumes),
         resume_cost_usd=_sum(r.cost_usd for r in resumes),
-        review_at=_earliest(_started_by(plan, p.pr_url, reads) for p in prs),
+        review_at=_earliest(_started_by(plan.created_at, p.pr_url, reads) for p in prs),
         approved_at=plan.approved_at,
         resume_started_at=None if resume is None else resume.started_at,
         resume_ended_at=None if resume is None else resume.ended_at,
-        answered_at=None if resume is None else _earliest(_pushed(p, resume, reads) for p in prs),
+        answered_at=None
+        if resume is None
+        else _earliest(_pushed(p.pr_url, p.head_sha, resume.started_at, reads) for p in prs),
     )
 
 
-# The earliest feedback on `url` that `plan` could have answered: made before it, after the last plan before it that
-# read the PR and went ahead, and not an approval.
-def _started_by(plan: records.FeedbackPlan, url: str, reads: _Reads) -> str | None:
-    written = db.parse_time(plan.created_at)
-    before = [p for p in reads.gone_ahead.get(url, ()) if db.parse_time(p.created_at) < written]
-    after = db.parse_time(before[-1].created_at) if before else None
+def _unplanned_round(resume: _Unplanned, reads: _Reads) -> Round:
+    run = resume.run
+    return Round(
+        plan_id=None,
+        ticket=run.ticket_key,
+        run_id=run.id,
+        created_at=run.started_at,
+        status=None,
+        approved_channel=None,
+        effort=None,
+        prs=resume.prs,
+        plan_cost_usd=None,
+        resumes=1,
+        resume_cost_usd=run.cost_usd,
+        review_at=_earliest(_started_by(run.started_at, url, reads) for url in resume.prs),
+        approved_at=None,
+        resume_started_at=run.started_at,
+        resume_ended_at=run.ended_at,
+        answered_at=_earliest(_pushed(url, None, run.started_at, reads) for url in resume.prs),
+    )
+
+
+# The earliest feedback on `url` that a round that read it at `read` could have answered: made before then, after the
+# last round before it that read the PR and went ahead, and not an approval.
+def _started_by(read: str, url: str, reads: _Reads) -> str | None:
+    written = db.parse_time(read)
+    before = [a for a in reads.gone_ahead.get(url, ()) if db.parse_time(a.at) < written]
+    after = db.parse_time(before[-1].at) if before else None
     return _earliest(
         f.created_at
         for f in reads.said.get(url, ())
@@ -662,15 +799,17 @@ def _started_by(plan: records.FeedbackPlan, url: str, reads: _Reads) -> str | No
     )
 
 
-# When a source first observed a check run on `read`'s PR after `resume` started, on a head other than the one the plan
-# read, else the PR's last head observed before it started; None with none.
-def _pushed(read: records.FeedbackPlanPr, resume: _PlanRun, reads: _Reads) -> str | None:
-    runs = reads.checks.get(read.pr_url, ())
-    began = db.parse_time(resume.started_at)
-    head = read.head_sha
+# When a source first observed a check run on `url` after the resume that started at `started` began, on a head other
+# than `head`, the one a plan read, else the PR's last head observed before it started; None with neither, since a
+# head nobody saw before cannot be told from a new one.
+def _pushed(url: str, head: str | None, started: str, reads: _Reads) -> str | None:
+    runs = reads.checks.get(url, ())
+    began = db.parse_time(started)
     if head is None:
         before = [r for r in runs if db.parse_time(r.observed_at) <= began]
-        head = before[-1].head_sha if before else None
+        if not before:
+            return None
+        head = before[-1].head_sha
     return next(
         (r.observed_at for r in runs if db.parse_time(r.observed_at) > began and r.head_sha != head),
         None,
@@ -682,10 +821,12 @@ def _earliest(stamps: Iterable[str | None]) -> str | None:
     return min((s for s in stamps if s is not None), key=db.parse_time, default=None)
 
 
+# The rounds with a plan, by its planner's estimate; a resume without a plan has no estimate to hold it to.
 def _efforts(rounds: Iterable[Round]) -> list[Effort]:
     by_effort: dict[PlanEffort | None, list[Round]] = {}
     for r in rounds:
-        by_effort.setdefault(r.effort, []).append(r)
+        if r.plan_id is not None:
+            by_effort.setdefault(r.effort, []).append(r)
     order: list[PlanEffort | None] = [*PlanEffort, None]
     return [
         Effort(
