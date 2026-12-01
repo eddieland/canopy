@@ -4,8 +4,9 @@ Reads only. Every cost is what the agent runtime reported (§13), summed by the 
 local hour for a window in hours: the overseer of each tick, worker runs (old split runs among them), plan runs (§25,
 old triage runs before a plan among them), chore runs, review runs, and task runs (§36). A dry run's overseer is kept
 apart from the live ones', and idle ticks' (§6, Idle pacing) are a series of their own within the live overseer's.
-Beside what the window
-cost, what it got done: the tickets marked done in it, and what each ticket and PR's own runs cost.
+The worker runs are told apart by what each did, an `implement` from a `resume`, each with what a run of it cost and
+its share of the window's spend. Beside what the window cost, what it got done: the tickets marked done in it, and
+what each ticket and PR's own runs cost.
 And what each kind of run's first model call was sent, by the definitions snapshot it loaded: its fixed overhead, and
 how often it started cold; and by week, each chore's and each model's apart, with how much of it was read from the cache
 and where the runtime's version or the snapshot changed. And what each kind's tool calls put into its context, by tool:
@@ -204,6 +205,27 @@ class Unpriced:
 
 
 @dataclass(frozen=True)
+class WorkerKindSpend:
+    """What one kind of worker run (`runs.kind`, §8) cost of the window's `workers`: a part of that kind's spend.
+
+    A retired `fix-ci` counts as the `resume` that took its place (M56).
+    """
+
+    kind: RunKind
+    #: How many started in the window, running ones included.
+    runs: int
+    #: How many of them reported a cost.
+    priced: int
+    #: What they cost, in US dollars; None when none reported a cost.
+    cost_usd: float | None
+    #: What a run of them cost, `cost_usd` over `priced`; None when none reported a cost.
+    per_run_usd: float | None
+    #: Their share of what the whole window cost, as `Costs.total` counts it, from 0 to 1; None when nothing in it
+    #: reported a cost, or it all cost nothing, as no share of zero exists.
+    share: float | None
+
+
+@dataclass(frozen=True)
 class TicketSpend:
     """What one ticket's runs that started in the window cost, and whether it was marked done in the window.
 
@@ -386,6 +408,10 @@ class Breakdown:
     #: its chores' and models' by name, the runs no single model served last, and each series' weeks oldest first. The
     #: overseer's include dry runs, as its `first_calls` do.
     first_call_weeks: Sequence[FirstCallWeek] = ()
+    #: The `workers` kind's runs by what each did, a row per kind of worker run with a run in the window, in the order
+    #: `RunKind` lists them: so an `implement`, which starts a ticket's work, reads apart from a `resume`, which
+    #: carries it on, though both are `workers` everywhere else.
+    worker_kinds: Sequence[WorkerKindSpend] = ()
 
 
 @dataclass(frozen=True)
@@ -744,6 +770,7 @@ def _breakdown(
         for bucket in outside.all(conn):
             by_day.setdefault(str(bucket.day), {})["outside"] = bucket.cost_usd
         unpriced = _unpriced(conn, since, until, rows)
+        worker_runs = _worker_runs(conn, since, until)
         done = done_in(conn, since, until)
         tickets = _tickets(conn, since, until, done)
         pull_requests = _pull_requests(conn, since, until)
@@ -783,6 +810,7 @@ def _breakdown(
         models=by_model,
         sessions=sessions,
         first_call_weeks=_first_call_weeks(calls),
+        worker_kinds=_worker_kinds(worker_runs, totals.total),
     )
 
 
@@ -974,6 +1002,58 @@ class _Counted(records.View):
 
     runs: int
     unpriced: int
+
+
+def _worker_runs(conn: sqlite3.Connection, since: str, until: str) -> list[_WorkerRuns]:
+    table, which = _TABLES["workers"]
+    grouped = (
+        records.view(_WorkerRuns, "kind, count(*) AS runs, count(cost_usd) AS priced, SUM(cost_usd) AS cost_usd")
+        .from_(table)
+        .where("{}", which)
+        .where("started_at >= ? AND started_at < ?", since, until)
+        .group_by("kind")
+    )
+    return grouped.all(conn)
+
+
+@dataclass(frozen=True)
+class _WorkerRuns(records.View):
+    """The worker runs of one `runs.kind` that started in a window: how many, how many reported a cost, and what."""
+
+    #: The kind of worker run, as `runs.kind` holds it.
+    kind: RunKind
+    #: How many started in the window, running ones included.
+    runs: int
+    #: How many of them reported a cost.
+    priced: int
+    #: What they cost, in US dollars; None when none reported a cost.
+    cost_usd: float | None
+
+
+# The worker runs by kind, a retired `fix-ci`'s among the `resume`s that took its place (M56), in `RunKind` order, each
+# with what a run of it cost and its share of the window's `total`.
+def _worker_kinds(found: Iterable[_WorkerRuns], total: float | None) -> list[WorkerKindSpend]:
+    by_kind: dict[RunKind, list[_WorkerRuns]] = {}
+    for row in found:
+        by_kind.setdefault(RunKind.RESUME if row.kind is RunKind.FIX_CI else row.kind, []).append(row)
+    kinds: list[WorkerKindSpend] = []
+    for kind in RunKind:
+        if kind not in by_kind:
+            continue
+        rows = by_kind[kind]
+        priced = sum(r.priced for r in rows)
+        cost = _sum([r.cost_usd for r in rows])
+        kinds.append(
+            WorkerKindSpend(
+                kind=kind,
+                runs=sum(r.runs for r in rows),
+                priced=priced,
+                cost_usd=cost,
+                per_run_usd=cost / priced if cost is not None and priced else None,
+                share=cost / total if cost is not None and total else None,
+            ),
+        )
+    return kinds
 
 
 def done_in(conn: sqlite3.Connection, since: str, until: str) -> dict[str, tuple[Done, str]]:
