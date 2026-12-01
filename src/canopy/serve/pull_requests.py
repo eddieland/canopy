@@ -156,14 +156,17 @@ def _gates(ctx: Context, repo: str | None, url: str) -> list[Gate]:
     Returns:
         Each, by name, with where it stands and what it says of itself; none while no source has read the PR's head.
     """
-    pr = records.select(records.ObservedPr).where("url = ?", url).one(ctx.conn)
-    if pr is None or pr.head_sha is None:
-        return []
+    # The head and its checks from one snapshot, so a connector's new head between the two reads hides no gate.
+    with db.read_snapshot(ctx.conn):
+        pr = records.select(records.ObservedPr).where("url = ?", url).one(ctx.conn)
+        if pr is None or pr.head_sha is None:
+            return []
+        query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, pr.head_sha)
+        found = query.order_by("name").all(ctx.conn)
     if repo is None:
         named = review_requests.repo_of(ctx.workspace, url)
         repo = named.name if named is not None else None
     roles = ctx.workspace.check_roles(repo)
-    query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, pr.head_sha)
     return [
         Gate(
             name=c.name,
@@ -173,7 +176,7 @@ def _gates(ctx: Context, repo: str | None, url: str) -> list[Gate]:
             description=_one_line(c.description),
             url=c.url,
         )
-        for c in query.order_by("name").all(ctx.conn)
+        for c in found
         if (role := GATE_ROLES.get(roles.role(c.name))) is not None
     ]
 
