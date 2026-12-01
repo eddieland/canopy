@@ -433,6 +433,7 @@ def _work(ctx: Context, run: records.TaskRun, link: bytes | None, out: TextIO, l
         start=start,
         pushed=pushed,
         marks=marks,
+        generated_paths=ctx.workspace.generated_paths(run.repo),
         log_path=run.log_path,
         log=log,
     )

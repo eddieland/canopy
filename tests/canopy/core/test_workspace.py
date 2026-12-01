@@ -146,6 +146,23 @@ def test_a_repositorys_high_impact_paths_are_read_from_its_table(ws: Ws) -> None
     assert found == {"api": (".agents/", "docs/TRUST_MODEL.md"), "web": ()}
 
 
+def test_a_repositorys_generated_paths_are_read_from_its_table_and_checked_as_high_impact_paths_are(ws: Ws) -> None:
+    """Each entry is a path or pattern from the root; one that is not is refused, naming the key."""
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text(("web", "https://x.test/web.git"))
+        + '\n[repos.api]\nurl = "https://x.test/a.git"\ngenerated_paths = ["openapi/", "src/**/*.pb.ts"]\n',
+    )
+    loaded = workspace.load(ws.root)
+    assert {r.name: r.generated_paths for r in loaded.repos} == {"api": ("openapi/", "src/**/*.pb.ts"), "web": ()}
+    assert (loaded.generated_paths("api"), loaded.generated_paths("gone")) == (("openapi/", "src/**/*.pb.ts"), ())
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text() + '\n[repos.api]\nurl = "https://x.test/a.git"\ngenerated_paths = ["../x"]\n',
+    )
+    error = r"canopy-workspace\.toml: repos\.api\.generated_paths\.0: .*a path from the repository's root"
+    with pytest.raises(config.ConfigError, match=error):
+        workspace.load(ws.root)
+
+
 def test_a_high_impact_path_may_be_a_pattern(ws: Ws) -> None:
     (ws.root / config.WORKSPACE_FILE_NAME).write_text(
         map_text()
