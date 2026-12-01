@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import type { AnyRouter } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { keys } from '@/api/queries'
 import type { ReviewsReport } from '@/api/types'
@@ -11,6 +11,7 @@ import { Route } from './reports.reviews'
 
 afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
 })
 
 const PR = 'https://github.com/acme/web/pull/7'
@@ -42,6 +43,11 @@ const REPORT: ReviewsReport = {
     per_day: [
         { day: '2026-10-07', start: '2026-10-07T00:00:00Z', first_reviews: [0, 1, 0, 0], median_wait_hours: 3 },
         { day: '2026-10-08', start: '2026-10-08T00:00:00Z', first_reviews: [0, 0, 0, 0], median_wait_hours: null },
+    ],
+    activity: [
+        { day: '2026-10-07', author: 'carol', approved: 0, changes_requested: 0, commented: 1, comments: 2 },
+        { day: '2026-10-07', author: 'dana', approved: 0, changes_requested: 1, commented: 0, comments: 0 },
+        { day: '2026-10-08', author: 'dana', approved: 1, changes_requested: 0, commented: 0, comments: 0 },
     ],
     reviewers: [
         {
@@ -240,6 +246,70 @@ describe('the Reviews page', () => {
         expect([...row.children].map((cell) => cell.textContent)).toEqual(['Oct 7', '0', '1', '0', '0', '1', '3.0h'])
     })
 
+    it('draws a lane per reviewer, the busiest first, a bar on each day they left feedback', async () => {
+        await renderPage(REPORT)
+        const panel = await screen.findByTestId('reviews-activity')
+        expect(within(panel).getByRole('heading', { level: 2 }).textContent).toBe('Who did what by day')
+        const lanes = within(panel).getAllByTestId('reviews-activity-lane')
+        // carol's three and dana's two, each lane's name over its days with its total.
+        expect(within(lanes[0] ?? panel).getByText('carol')).toBeTruthy()
+        expect(within(lanes[0] ?? panel).getByText('3 total')).toBeTruthy()
+        expect(within(lanes[1] ?? panel).getByText('dana')).toBeTruthy()
+        expect(within(lanes[1] ?? panel).getByText('2 total')).toBeTruthy()
+        // The chart is the eye's: nothing in it is a stop for the keyboard.
+        expect(within(panel).getByTestId('reviews-activity-chart').querySelector('[tabindex]')).toBeNull()
+        const [carol, dana] = lanes.map((lane) => within(lane))
+        expect(carol?.getByTestId('reviews-activity-cell-2026-10-07').title).toBe(
+            'carol, Oct 7: 1 commenting review, 2 comments',
+        )
+        expect(carol?.getByTestId('reviews-activity-cell-2026-10-08').title).toBe('carol, Oct 8: nothing')
+        expect(dana?.getByTestId('reviews-activity-cell-2026-10-08').title).toBe('dana, Oct 8: 1 approval')
+        // The busiest day says its sum over its bar, so the scale reads without a hover.
+        expect(
+            within(carol?.getByTestId('reviews-activity-cell-2026-10-07') ?? panel).getByTestId(
+                'reviews-activity-readout',
+            ).textContent,
+        ).toBe('3')
+        expect(within(panel).getAllByTestId('reviews-activity-readout')).toHaveLength(1)
+        // Folded, the table is still there for a screen reader, by its name.
+        expect(within(panel).getByRole('table', { name: 'Who did what by day' })).toBeTruthy()
+        // The table of the same numbers, the newest day first.
+        const rows = within(panel).getAllByTestId('reviews-activity-row')
+        expect(rows.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+            ['Oct 8', 'dana', '1', '0', '0', '0', '1'],
+            ['Oct 7', 'dana', '0', '1', '0', '0', '1'],
+            ['Oct 7', 'carol', '0', '0', '1', '2', '3'],
+        ])
+    })
+
+    it("saves the activity chart's numbers as CSV and its picture as an SVG, named for the window", async () => {
+        const saved: { name: string; blob: Blob }[] = []
+        const made = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+            saved.push({ name: '', blob: blob as Blob })
+            return 'blob:made'
+        })
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+            const last = saved.at(-1)
+            if (last !== undefined) {
+                last.name = this.download
+            }
+        })
+        await renderPage(REPORT)
+        fireEvent.pointerDown(await screen.findByRole('button', { name: 'Export' }), { button: 0, ctrlKey: false })
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Save numbers as CSV' }))
+        fireEvent.pointerDown(screen.getByRole('button', { name: 'Export' }), { button: 0, ctrlKey: false })
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Save as SVG' }))
+        expect(made).toHaveBeenCalledTimes(2)
+        expect(saved.map((file) => file.name)).toEqual([
+            'canopy-review-activity-2026-10-07-to-2026-10-08.csv',
+            'canopy-review-activity-2026-10-07-to-2026-10-08.svg',
+        ])
+        expect(await saved[0]?.blob.text()).toContain('2026-10-07,carol,0,0,1,2,3\r\n')
+        const picture = (await saved[1]?.blob.text()) ?? ''
+        expect(picture.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')).toBe(true)
+        expect(picture).toContain('>carol</text>')
+    })
+
     it('lists who reviews, a trusted reviewer marked, reviews and wait each with a bar against the most', async () => {
         await renderPage(REPORT)
         const rows = within(await screen.findByTestId('reviews-reviewer-table')).getAllByTestId('reviews-reviewer')
@@ -337,6 +407,7 @@ describe('the Reviews page', () => {
             turnarounds: 0,
             median_turnaround_hours: null,
             median_turnaround: null,
+            activity: [],
             reviewers: [],
             pull_requests: [],
             rounds: [],
@@ -348,6 +419,9 @@ describe('the Reviews page', () => {
         expect(await screen.findByText('no reviews on no PRs · no first review timed over 7 days')).toBeTruthy()
         expect(screen.getByText("no first review on GitHub's clock came in these 7 days")).toBeTruthy()
         expect(screen.getByText("nobody left feedback on canopy's PRs in these 7 days")).toBeTruthy()
+        expect(screen.getByText("nobody reviewed or commented on canopy's PRs in these 7 days")).toBeTruthy()
+        // With nothing to draw there is nothing to export.
+        expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
         expect(screen.getByText('no feedback plan was written in these 7 days')).toBeTruthy()
         expect(screen.getByText('no feedback round in these 7 days')).toBeTruthy()
         expect(screen.getByText('canopy reviewed nothing in these 7 days')).toBeTruthy()

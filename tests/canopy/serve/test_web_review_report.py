@@ -60,10 +60,25 @@ def test_the_reviews_report_reads_the_mocks_week_and_month(backend: Backend) -> 
     assert (week["first_reviews"], week["median_first_review_hours"], week["untimed"]) == (1, 0.45, 0)
     assert week["per_day"][-1]["first_reviews"] == [1, 0, 0, 0]
     assert [r["author"] for r in week["reviewers"]] == ["alice", "carol", "bob"]
+    # What each left, on the day they left it: what the reviewers' counts sum, by day.
+    assert [
+        (a["day"], a["author"], a["approved"], a["changes_requested"], a["commented"], a["comments"])
+        for a in week["activity"]
+    ] == [("2026-10-08", "alice", 0, 1, 0, 2), ("2026-10-08", "bob", 0, 0, 0, 1), ("2026-10-08", "carol", 0, 0, 1, 0)]
     assert week["canopy_trusted"] is True
 
     month = c.get("/api/reports/reviews", params={"days": 30}).json()
     assert (month["first_reviews"], month["untimed"]) == (5, 2)
+    # Each on the day it was left: dana asked for changes on the 17th and approved on the 18th.
+    assert [(a["day"], a["author"], a["approved"], a["changes_requested"], a["comments"]) for a in month["activity"]][
+        :5
+    ] == [
+        ("2026-09-09", "erin", 1, 0, 0),
+        ("2026-09-17", "alice", 0, 0, 1),
+        ("2026-09-17", "dana", 0, 1, 1),
+        ("2026-09-18", "dana", 1, 0, 0),
+        ("2026-09-24", "alice", 1, 0, 0),
+    ]
     assert [(e["effort"], e["plans"], e["resumes"]) for e in month["efforts"]] == [
         ("small", 3, 2),
         ("medium", 1, 0),
@@ -152,6 +167,16 @@ def test_the_reviews_report_reads_feedback_rounds_and_canopys_reviewer_from_the_
         ("erin", False, 1, 0, 1, None),
         ("carol", False, 1, 0, 0, None),
     ]
+    # Each reviewer's feedback by the day it was made, the author's, the bot's, and the unsubmitted review left out.
+    # Summed over the days, since which local day a time fell on follows the clock the test runs by.
+    kinds = ("approved", "changes_requested", "commented", "comments")
+    assert {
+        author: tuple(sum(a[kind] for a in found["activity"] if a["author"] == author) for kind in kinds)
+        for author in {a["author"] for a in found["activity"]}
+    } == {"carol": (1, 0, 0, 0), "dana": (1, 1, 0, 0), "erin": (0, 0, 1, 1)}
+    assert all(sum(a[kind] for kind in kinds) > 0 for a in found["activity"])
+    assert [a["day"] for a in found["activity"]] == sorted(a["day"] for a in found["activity"])
+    assert {a["day"] for a in found["activity"]} <= {d["day"] for d in found["per_day"]}
     timed, untimed = found["pull_requests"]
     assert (timed["url"], timed["first_review_hours"], timed["hours_to_merge"]) == (TIMED, 3.0, 36.0)
     assert (timed["reviews"], timed["changes_requested"], timed["comments"]) == (3, 1, 1)

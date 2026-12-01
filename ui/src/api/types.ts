@@ -321,6 +321,8 @@ export type ReviewsReport = Schemas['ReviewsReport']
 export type ReviewsPullRequest = Schemas['ReviewsPullRequest']
 /** Someone who left feedback in a window, trusted or not, with how soon they reviewed. */
 export type ReviewsReviewer = Schemas['ReviewsReviewer']
+/** What one reviewer left on a window's PRs on one local day: their reviews by what each said, and comments. */
+export type ReviewsActivity = Schemas['ReviewsActivity']
 /** One local day's first reviews, by how long each waited. */
 export type ReviewsDay = Schemas['ReviewsDay']
 /** A feedback plan made in a window, how it was approved, and the resumes after it. */
