@@ -138,7 +138,25 @@ def test_a_squashed_branch_is_counted_from_where_it_left_its_base(ws: Ws, ctx: C
     assert (row.ticket_key, row.repo, row.pr_url, row.state, row.base_ref) == (KEY, "api", URL, PrState.MERGED, "main")
     assert (row.merge_base_sha, row.head_sha) == (fork, head)
     assert (row.files_changed, row.lines_added, row.lines_removed, row.missing) == (2, 5, 0, None)
+    assert (row.hand_added, row.hand_removed) == (5, 0)
     assert unit_changes.fill(ctx) == 0
+
+
+def test_the_lines_of_a_lockfile_and_a_generated_file_are_not_counted_as_written_by_hand(ws: Ws, ctx: Context) -> None:
+    clone = ws.clone("api")
+    git("checkout", "--quiet", "-b", BRANCH, cwd=clone)
+    commit(clone, "a.txt", 3)
+    commit(clone, "uv.lock", 10)
+    (clone / ".gitattributes").write_text("client.ts linguist-generated\n")
+    git("add", ".gitattributes", cwd=clone)
+    head = commit(clone, "client.ts", 6)
+    git("push", "--quiet", "origin", BRANCH, cwd=clone)
+    pr_ended(ctx.conn, head, PrState.CLOSED)
+
+    unit_changes.fill(ctx)
+
+    [row] = recorded(ctx.conn)
+    assert (row.files_changed, row.lines_added, row.hand_added, row.hand_removed) == (4, 20, 4, 0)
 
 
 def test_a_branch_merged_with_a_merge_commit_is_counted_from_where_it_left_the_mainline(ws: Ws, ctx: Context) -> None:

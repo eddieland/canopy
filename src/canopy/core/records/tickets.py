@@ -120,6 +120,10 @@ class UnitChange(Row):
     lines_added: int | None
     #: The lines it removed.
     lines_removed: int | None
+    #: The lines added in the files written by hand (`file_kinds`); None when the files were not classed.
+    hand_added: int | None
+    #: The lines removed in the files written by hand.
+    hand_removed: int | None
     #: Why the branch was not counted; None when it was.
     missing: str | None
     #: When the harness counted it.

@@ -400,14 +400,14 @@ def _count(
     if len(found.stdout) >= review_diff.KEPT_CHARS:
         return "git's count ran past what canopy reads"
     files = review_diff.counts(found.stdout)
-    kinds = _kinds(git, head, [f.path for f in files], generated_paths)
+    kinds = file_kinds_of(git, head, [f.path for f in files], generated_paths)
     if isinstance(kinds, str):
         log.warning("who wrote the run's files not read", extra={**fields, "error": kinds})
         return run_changes.counted(files)
     return run_changes.counted(files, kinds)
 
 
-def _kinds(
+def file_kinds_of(
     git: checkpoint.Git,
     head: str,
     paths: Sequence[str],

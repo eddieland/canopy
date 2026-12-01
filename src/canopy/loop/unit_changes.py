@@ -2,7 +2,8 @@
 
 A run's own change (`run_changes`) runs from its start to its end, so summing a ticket's runs counts a rebase or a
 revert twice. This counts the branch whole: from where the PR's last head left its base to that head, as `git diff
---numstat` counts it in the repository's primary clone, a row per unit's PR in `unit_changes`. A live tick records a
+--numstat` counts it in the repository's primary clone, with the lines written by hand apart (`file_kinds`, read as a
+run's change reads them), a row per unit's PR in `unit_changes`. A live tick records a
 few a tick (`fill`), each the first tick after the PR is seen merged or closed, while its commits are still in the
 clone: a squash, a deleted branch, or a pruned clone loses them later. A PR seen closed and then merged, or ended
 again at another head, is counted again; nothing else is.
@@ -30,7 +31,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, records, review_diff, run_changes, sql
 from canopy.core.vocab import PrState
-from canopy.runs import checkpoint
+from canopy.runs import changes, checkpoint
 
 if TYPE_CHECKING:
     import sqlite3
@@ -99,6 +100,8 @@ def fill(ctx: Context, *, limit: int = FILL_LIMIT, now: datetime | None = None) 
                 files_changed=None if found.counted is None else found.counted.files_changed,
                 lines_added=None if found.counted is None else found.counted.lines_added,
                 lines_removed=None if found.counted is None else found.counted.lines_removed,
+                hand_added=None if found.counted is None else found.counted.hand_added,
+                hand_removed=None if found.counted is None else found.counted.hand_removed,
                 missing=found.missing,
                 recorded_at=db.now(),
             ).or_replace().run(ctx.conn)
@@ -168,7 +171,9 @@ def _count(ctx: Context, repo: Repo, unit: _Due, now: datetime) -> Counted | Non
         return Counted(fork, None, _cut(f"git diff --numstat exited {found.returncode}: {found.stderr.strip()}"))
     if len(found.stdout) >= review_diff.KEPT_CHARS:
         return Counted(fork, None, "git's count ran past what canopy reads")
-    return Counted(fork, run_changes.counted(review_diff.counts(found.stdout)), None)
+    files = review_diff.counts(found.stdout)
+    kinds = changes.file_kinds_of(git, head, [f.path for f in files], ctx.workspace.generated_paths(repo.name))
+    return Counted(fork, run_changes.counted(files, None if isinstance(kinds, str) else kinds), None)
 
 
 def _start(
