@@ -322,3 +322,21 @@ def test_a_prs_page_shows_its_gates_apart_from_ci_with_their_state_and_descripti
             "url": f"{runs}/13",
         },
     ]
+
+
+def test_a_pr_only_a_decision_names_finds_its_gates_by_its_repositorys_clone_url(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """No unit or review names its repository, so the one whose clone URL names the PR's gives the roles."""
+    repo = {"url": "https://github.com/acme/repo.git", "checks": {"owners": "human"}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": repo}})
+    tick_id = db.start_tick(conn, dry_run=False)
+    db.record_decision(conn, tick_id, None, "wait", "checks still running", pr=PR)
+    db.finish_tick(conn, tick_id, TickStatus.OK, "test")
+    observe_pr(conn)
+    check(conn, "owners", "in_progress", None, run_id=13)
+    conn.commit()
+    c, _ = signed_in_client(context(canopy_env))
+    page = c.get("/api/pull-request", params={"url": PR}).json()
+    assert [(g["name"], g["role"], g["state"]) for g in page["gates"]] == [("owners", "human", "pending")]

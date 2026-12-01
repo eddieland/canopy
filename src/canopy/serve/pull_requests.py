@@ -148,7 +148,10 @@ def _pull_request(conn: sqlite3.Connection, row: pr_list.KnownPr, reviews: Seque
 
 
 def _gates(ctx: Context, repo: str | None, url: str) -> list[Gate]:
-    """The checks at the head of the PR at `url` that `repo`'s map calls `human` or `merge` (DESIGN §30).
+    """The checks at the head of the PR at `url` that its repository's map calls `human` or `merge` (DESIGN §30).
+
+    Its repository is `repo`, a unit's or a review's, or else the one whose clone URL names the PR's, for a PR only a
+    decision or a request names.
 
     Returns:
         Each, by name, with where it stands and what it says of itself; none while no source has read the PR's head.
@@ -156,6 +159,9 @@ def _gates(ctx: Context, repo: str | None, url: str) -> list[Gate]:
     pr = records.select(records.ObservedPr).where("url = ?", url).one(ctx.conn)
     if pr is None or pr.head_sha is None:
         return []
+    if repo is None:
+        named = review_requests.repo_of(ctx.workspace, url)
+        repo = named.name if named is not None else None
     roles = ctx.workspace.check_roles(repo)
     query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, pr.head_sha)
     return [
