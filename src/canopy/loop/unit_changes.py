@@ -4,16 +4,16 @@ A run's own change (`run_changes`) runs from its start to its end, so summing a 
 revert twice. This counts the branch whole: from where the PR's last head left its base to that head, as `git diff
 --numstat` counts it in the repository's primary clone, a row per unit's PR in `unit_changes`. A live tick records a
 few a tick (`fill`), each the first tick after the PR is seen merged or closed, while its commits are still in the
-clone: a squash, a deleted branch, or a pruned clone loses them later. A PR seen closed and then merged is counted
-again; nothing else is.
+clone: a squash, a deleted branch, or a pruned clone loses them later. A PR seen closed and then merged, or ended
+again at another head, is counted again; nothing else is.
 
 The merge base is with the PR's base branch as the clone last fetched it, so a merged PR waits, up to `FETCH_WAIT`,
 for a fetch of its base since the merge: a base fetched before may lack what the branch was rebased onto, and count it
 as the branch's. A PR merged with a merge commit is already in that branch, so its merge base is where it left the
 branch at the merge that took it; one the base holds with no such merge, as a fast-forward leaves it, falls back on
 where the newest of the ticket's runs there left the base. A unit is skipped, for a later tick, while its repository
-has no primary clone or the map no longer names it. Anything else that keeps the branch from being counted, such as a
-head the clone never fetched, is recorded as why, so it is not tried again.
+has no primary clone or the map no longer names it, and while git cannot start or times out. Anything else that keeps
+the branch from being counted, such as a head the clone never fetched, is recorded as why, so it is not tried again.
 
 Every read is of commits the clone already holds, by the harness's git with hooks, drivers, and textconv off (D107):
 nothing here fetches, pushes, or moves a ref. The counts and paths are the branch's, untrusted; only the totals are
@@ -38,8 +38,6 @@ if TYPE_CHECKING:
 
 #: How many units one live tick counts at most, so a journal of many ended PRs fills over a few ticks, not in one.
 FILL_LIMIT: Final = 10
-#: How many of the base's mainline merges, newest first, are searched for the one that took a merged head.
-MAX_MERGES: Final = 1000
 #: The states of a PR whose branch is counted: it will not move again.
 ENDED: Final = (PrState.MERGED, PrState.CLOSED)
 #: How far before a PR's merge its base's newest commit may be and still be taken as fetched since: GitHub dates the
@@ -55,21 +53,31 @@ _MAX_REASON: Final = 300
 class Counted:
     """A unit's branch as counted: the range, and its totals or why there are none."""
 
+    #: Where the branch left its base; None when canopy found no merge base.
     merge_base: str | None
     #: The totals; None when `missing` says why there are none.
     counted: run_changes.Counted | None
+    #: Why the branch was not counted; None when it was.
     missing: str | None
 
 
 def fill(ctx: Context, *, limit: int = FILL_LIMIT, now: datetime | None = None) -> int:
     """Count up to `limit` units whose PR ended with no row for how it ended, the newest observed first, and keep them.
 
+    A git that could not start or timed out ends this tick's count, every unit counted so far kept: a later tick tries
+    that unit again, and one tick waits on at most one git that hangs.
+
     Returns:
         How many it recorded, those that could not be counted included.
+
+    Raises:
+        SetupError: git could not start, or timed out.
     """
     at = now or datetime.now(UTC)
     recorded = 0
     for unit in _due(ctx.conn):
+        if recorded >= limit:
+            break
         repo = ctx.workspace.repo(unit.repo)
         if repo is None or not repo.cloned:
             continue
@@ -93,8 +101,6 @@ def fill(ctx: Context, *, limit: int = FILL_LIMIT, now: datetime | None = None) 
                 recorded_at=db.now(),
             ).or_replace().run(ctx.conn)
         recorded += 1
-        if recorded >= limit:
-            break
     return recorded
 
 
@@ -113,7 +119,7 @@ class _Due(records.View):
 
 
 def _due(conn: sqlite3.Connection) -> list[_Due]:
-    """The units whose PR ended and has no row for how it ended, the PR observed most recently first.
+    """The units whose PR ended and has no row for how it ended at its head, the PR observed most recently first.
 
     Returns:
         Each such unit, with its PR's state, head, base, and when it merged.
@@ -122,7 +128,8 @@ def _due(conn: sqlite3.Connection) -> list[_Due]:
         sql.select("1")
         .from_("unit_changes c")
         .where(
-            "c.ticket_key = u.ticket_key AND c.repo = u.repo AND c.pr_url = u.pr_url AND c.state = o.state",
+            "c.ticket_key = u.ticket_key AND c.repo = u.repo AND c.pr_url = u.pr_url AND c.state = o.state "
+            "AND c.head_sha IS o.head_sha",
         )
     )
     return (
@@ -143,18 +150,18 @@ def _count(ctx: Context, repo: Repo, unit: _Due, now: datetime) -> Counted | Non
     Returns:
         The merge base and the totals, or why the branch was not counted; None to wait for a later tick, while the
         clone's base was last fetched before the PR merged.
+
+    Raises:
+        SetupError: git could not start, or timed out: a later tick tries again.
     """
     head, base = unit.head_sha, unit.base_ref
     if head is None or base is None:
         return Counted(None, None, "canopy's reader saw no head or no base branch for the PR")
     git = checkpoint.Git(ctx.runner, repo.path, repo.name)
-    try:
-        fork = _start(ctx.conn, git, unit, head, base, now=now)
-        if not isinstance(fork, str):
-            return fork
-        found = git.result(*review_diff.numstat_args(fork, head), max_stdout=review_diff.KEPT_CHARS)
-    except checkpoint.SetupError as e:
-        return Counted(None, None, _cut(str(e)))
+    fork = _start(ctx.conn, git, unit, head, base, now=now)
+    if not isinstance(fork, str):
+        return fork
+    found = git.result(*review_diff.numstat_args(fork, head), max_stdout=review_diff.KEPT_CHARS)
     if not found.ok:
         return Counted(fork, None, _cut(f"git diff --numstat exited {found.returncode}: {found.stderr.strip()}"))
     if len(found.stdout) >= review_diff.KEPT_CHARS:
@@ -232,7 +239,8 @@ def _fork(git: checkpoint.Git, base: str, head: str) -> str | None:
         return fork
     # `base` already holds `head`, as a merge commit leaves it: the merge base is with the mainline just before the
     # merge that took it, its first parent.
-    merges = git.result("rev-list", "--first-parent", "--merges", "--parents", f"--max-count={MAX_MERGES}", tracking)
+    # Only the mainline's merges since `head`, so the search is as long as the base's history since the merge.
+    merges = git.result("rev-list", "--first-parent", "--merges", "--parents", "--ancestry-path", f"{head}..{tracking}")
     if not merges.ok:
         return None
     for line in merges.stdout.splitlines():

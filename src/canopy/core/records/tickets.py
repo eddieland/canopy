@@ -102,7 +102,9 @@ class UnitChange(Row):
     TABLE: ClassVar[LiteralString] = "unit_changes"
 
     ticket_key: str
+    #: The repository, by the map's name for it.
     repo: str
+    #: The unit's PR whose branch this counts.
     pr_url: str
     #: How the PR ended, as canopy's reader saw it: merged or closed.
     state: PrState
@@ -120,6 +122,7 @@ class UnitChange(Row):
     lines_removed: int | None
     #: Why the branch was not counted; None when it was.
     missing: str | None
+    #: When the harness counted it.
     recorded_at: str
 
 

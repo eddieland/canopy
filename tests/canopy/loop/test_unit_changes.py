@@ -1,5 +1,6 @@
 """A ticket's branch is counted from where it left its base to the PR's last head, once the PR ends (DESIGN §45)."""
 
+import json
 import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -14,8 +15,10 @@ from canopy.core.context import Context
 from canopy.core.vocab import PrState
 from canopy.infra import procs
 from canopy.loop import unit_changes
+from canopy.runs import checkpoint
 from tests.canopy.conftest import Ws
-from tests.canopy.helpers import ended_tick
+from tests.canopy.helpers import ended_tick, waits
+from tests.canopy.scenario_helpers import Scenario
 from tests.conftest import CanopyEnv, git
 
 KEY: Final = "PROJ-1"
@@ -208,6 +211,7 @@ def test_a_tick_counts_at_most_its_limit(ws: Ws, ctx: Context) -> None:
     for n in range(1, 4):
         pr_ended(ctx.conn, head, key=f"PROJ-{n}", url=f"https://github.com/acme/api/pull/{n}")
 
+    assert unit_changes.fill(ctx, limit=0) == 0
     assert unit_changes.fill(ctx, limit=2) == 2
     assert unit_changes.fill(ctx, limit=2) == 1
     assert len(recorded(ctx.conn)) == 3
@@ -265,3 +269,47 @@ def test_a_fast_forwarded_branch_is_counted_from_where_its_last_run_left_the_bas
 
     [row] = recorded(ctx.conn)
     assert (row.merge_base_sha, row.files_changed, row.lines_added, row.missing) == (fork, 2, 5, None)
+
+
+def test_a_pr_reopened_and_closed_again_at_a_new_head_is_counted_again(ws: Ws, ctx: Context) -> None:
+    _, head = branch_pushed(ws)
+    pr_ended(ctx.conn, "0" * 40, PrState.CLOSED)
+    unit_changes.fill(ctx)
+
+    pr_ended(ctx.conn, head, PrState.CLOSED)
+
+    assert unit_changes.fill(ctx) == 1
+    [row] = recorded(ctx.conn)
+    assert (row.head_sha, row.files_changed, row.missing) == (head, 2, None)
+
+
+def test_a_git_that_times_out_is_tried_again_on_a_later_tick(ws: Ws, ctx: Context) -> None:
+    _, head = branch_pushed(ws)
+    pr_ended(ctx.conn, head)
+
+    with (
+        mock.patch.object(checkpoint.Git, "result", autospec=True, side_effect=checkpoint.SetupError("timed out")),
+        pytest.raises(checkpoint.SetupError, match="timed out"),
+    ):
+        unit_changes.fill(ctx)
+    assert recorded(ctx.conn) == []
+
+    assert unit_changes.fill(ctx) == 1
+    assert recorded(ctx.conn)[0].files_changed == 2
+
+
+def test_a_live_tick_counts_the_branch_of_a_pr_that_ended_and_a_dry_one_does_not(
+    ws: Ws,
+    ws_scenario: Scenario,
+    github_state: Path,
+) -> None:
+    _, head = branch_pushed(ws)
+    github_state.write_text(json.dumps({"prs": {URL: {"pr": {"head_sha": head, "state": "merged"}}}}))
+    pr_ended(ws_scenario.conn, head)
+
+    ws_scenario.tick(*waits(KEY), dry_run=True)
+    assert recorded(ws_scenario.conn) == []
+
+    ws_scenario.tick(*waits(KEY))
+    [row] = recorded(ws_scenario.conn)
+    assert (row.pr_url, row.head_sha, row.files_changed, row.lines_added) == (URL, head, 2, 5)
