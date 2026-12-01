@@ -765,6 +765,11 @@ def test_a_disagreement_says_whether_it_is_about_the_phase_the_decision_or_both(
     [compared] = phases.compare(conn, tick_id)
     assert compared.mismatch == mismatch, compared.why
     assert compared.verdict == ("agrees" if mismatch is None else "disagrees")
+    # A disagreement gives what was decided and what the row that held allows as lists, whatever its words name.
+    if mismatch is None:
+        assert (compared.decided, compared.allowed) == ((), ())
+    else:
+        assert (compared.decided, compared.allowed) == ((action,), tuple(sorted(phases.ALLOWS[phases.Phase.CI_RED])))
 
 
 def changes_requested(
