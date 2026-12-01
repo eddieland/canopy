@@ -463,6 +463,19 @@ def test_a_split_a_planner_misspells_is_refused_and_the_reader_drops_it_alone(
     assert (plan.status, plan.split, plan.split_reason) == (PlanStatus.PROPOSED, None, None)
 
 
+def test_a_split_recommended_with_no_reason_is_refused_and_the_reader_keeps_it(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """The operator decides on a split by its reason, so the tool asks for one; a result read all the same waits."""
+    result = {"status": "done", "summary": "planned it", "split": "recommended", "split_reason": " "}
+    run = scenario.run(PLAN, worker=planner_does(plan=TEXT, result=result))
+    assert run.status == RunStatus.UNKNOWN
+    assert plans.history(scenario.conn, KEY) == []
+    read = worker.PlanResult.model_validate(result)
+    assert (read.status, read.split) == ("done", PlanSplit.RECOMMENDED)
+
+
 def large_plan(steps: int) -> str:
     """A plan of `steps` steps, each a `### Step N` heading under `## Steps`, as the planner's prompt has it written.
 
@@ -659,9 +672,14 @@ def test_at_each_level_the_planner_hears_its_bar_and_its_word_approves_the_plan(
 @pytest.mark.parametrize(
     ("result", "text"),
     [
-        pytest.param({**NO_REVIEW, "split": "recommended"}, TEXT, id="a split recommended"),
+        pytest.param(
+            {**NO_REVIEW, "split": "recommended", "split_reason": "Two reviews."},
+            TEXT,
+            id="a split recommended",
+        ),
         pytest.param({k: v for k, v in NO_REVIEW.items() if k != "split"}, TEXT, id="no split said"),
         pytest.param(NO_REVIEW, large_plan(3), id="large"),
+        pytest.param(NO_REVIEW, f"{TEXT}\n## Split\n\n### Piece 1: The button\n\nStep 1.\n", id="pieces listed"),
     ],
 )
 def test_a_split_recommended_or_a_large_plan_waits_on_the_operator_whatever_its_planner_says(

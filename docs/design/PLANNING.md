@@ -66,7 +66,7 @@ Result contract, the arguments of its `result` call (§13), validated (D026):
 `effort`, how much work the plan is for its worker as the planner judged, and its `split`, whether the plan's
 `## Split` divides the work into pieces each its own PR, with a line why, are kept with it for the operator to read;
 one the reader does not know drops alone, never the plan. The harness counts the plan's steps whatever the planner
-said: one of three or more is **large**, marked so where the operator reviews it, `plan_review` and the plan's page,
+said: one of three or more is **large**, marked so where the operator reviews it,
 a warning that refuses nothing, as `ticket_changed` is (MEASUREMENTS 2026-12-01). Until the operator can approve a
 split, it is advice: the `implement` does the whole plan and files none of its pieces.
 `blocked`'s question is recorded as a worker message (§22), on a public ticket too, since the planner cannot comment.

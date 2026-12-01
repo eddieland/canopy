@@ -496,8 +496,18 @@ class PlanSplitGroup(BaseModel):
     )
     split_reason: StrictStr | None = Field(
         default=None,
-        description="With `split`, one line saying why, which the operator reads beside the plan.",
+        description="With `split`, one line saying why, which the operator reads beside the plan; required with "
+        "`recommended`.",
     )
+
+    @model_validator(mode="after")
+    def _says_why(self) -> Self:
+        # The operator decides on a split by its reason, so one recommended without it is refused, for the planner to
+        # call again. The reader keeps a result that lacks it all the same: the split waits on the operator either way.
+        if self.split is PlanSplit.RECOMMENDED and not (self.split_reason or "").strip():
+            msg = "a `recommended` split needs its `split_reason`"
+            raise ValueError(msg)
+        return self
 
 
 class PlanDriftGroup(BaseModel):
@@ -1204,8 +1214,9 @@ def _record_plan(
 ) -> Outcome:
     """Write a `done` plan's `text` to the plan's own file and record it `proposed` (DESIGN §25).
 
-    Its planner's word that it needs no review approves it only when its result says `split` is `none` and the plan
-    has fewer `### Step` headings than make it large (`plan_metrics.LARGE_STEPS`): otherwise it waits on the operator.
+    Its planner's word that it needs no review approves it only when its result says `split` is `none`, the plan lists
+    no `### Piece`, and it has fewer `### Step` headings than make it large (`plan_metrics.LARGE_STEPS`): otherwise it
+    waits on the operator.
 
     Returns:
         `done` once it is recorded, or `crashed` when its file could not be written, its name taken included, and
@@ -1222,6 +1233,8 @@ def _record_plan(
     # large; a plan that departs from its epic's plan waits on the operator, who settles the departure (§25, §43).
     may_approve = ctx.config.policy.planner_approves() and not parsed.drift
     may_approve = may_approve and parsed.split is PlanSplit.NONE and not measured.large()
+    # A plan that lists pieces is a split, whatever its result said of one.
+    may_approve = may_approve and not plan_metrics.pieces(text)
     # Should this fail, the file stays with no row: it is never read, and its name is this run's alone (DESIGN §25).
     plan = plans.record(
         ctx.conn,

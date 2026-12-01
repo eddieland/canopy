@@ -104,6 +104,15 @@ def measure(text: str) -> Metrics:
     )
 
 
+def pieces(text: str) -> int:
+    """Count the `### Piece` headings of the plan `text`: the PRs its `## Split` divides the work into.
+
+    Returns:
+        How many there are, whatever its planner's result said of a split.
+    """
+    return sum(1 for b in _parse(text) if b.level == 3 and _PIECE.match(b.texts[0]))  # noqa: PLR2004
+
+
 # The characters a block's text fits on a line: a top heading's larger type fits fewer, and an item or a quote is
 # indented, an item three characters more for each list it is nested in.
 def _width(block: _Block) -> int:
@@ -129,6 +138,8 @@ _LINK: Final = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _MARKS: Final = re.compile(r"\*\*|__|\*|_|`|~~")
 #: A step's or a decision's heading as the planner writes it, `### Step 2: <what it does>`, by its shown text.
 _STEP: Final = re.compile(r"Step\b")
+#: A piece's heading under `## Split`, `### Piece 2: <what it delivers>`, by its shown text.
+_PIECE: Final = re.compile(r"Piece\b")
 _DECISION: Final = re.compile(r"Decision\b")
 
 
