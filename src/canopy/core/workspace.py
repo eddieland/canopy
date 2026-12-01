@@ -12,6 +12,7 @@ web UI's branch links. A branch URL is only ever a link.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 import tomllib
 from collections.abc import Container, Mapping, Sequence
@@ -201,6 +202,32 @@ def impact_path(value: str) -> str:
     return value
 
 
+def covers(entry: str, path: str) -> bool:
+    """Return whether `entry`, a path or pattern `impact_path` takes, covers `path`, from the root as git names it.
+
+    An entry covers the paths it matches and everything under them, compared by whole components: `.agents/` and
+    `.agents` both cover `.agents/x.md`, and neither `.agentsrc`. Within a component `*` matches any run of characters
+    and `?` one; a component `**` matches any number of components, none included, so `**/OWNERS` covers `OWNERS` and
+    `services/billing/OWNERS`, and `services/*/migrations/` covers `services/billing/migrations/0001.py`.
+
+    Returns:
+        True when it does.
+    """
+    components = path.split("/")
+    # Walks the parts once, keeping every count of components they can have matched so far, so a pattern with many
+    # wildcards costs parts times components, never the backtracking of one regular expression over the whole path.
+    # Any count left at the end is a prefix the pattern matches, and an entry covers everything under what it matches.
+    reached = {0}
+    for part in entry.removesuffix("/").split("/"):
+        if part == "**":
+            reached = set(range(min(reached), len(components) + 1))
+        else:
+            reached = {n + 1 for n in reached if n < len(components) and fnmatch.fnmatchcase(components[n], part)}
+        if not reached:
+            return False
+    return True
+
+
 def _url(value: str) -> str:
     error = url_error(value)
     if error is not None:
@@ -233,6 +260,8 @@ class _RepoTable(_Table):
     checks: dict[Annotated[StrictStr, AfterValidator(_check_name)], CheckRole | _CheckTable] = {}
     #: Paths whose change makes a review high impact, beside CI's workflows, which no entry removes (DESIGN §21).
     high_impact_paths: tuple[Annotated[StrictStr, AfterValidator(impact_path)], ...] = ()
+    #: Paths a tool writes, whose lines a run's change counts apart from those written by hand (DESIGN §45).
+    generated_paths: tuple[Annotated[StrictStr, AfterValidator(impact_path)], ...] = ()
     #: Whether its host dismisses a PR's approvals when a commit is pushed to it (DESIGN §7). Most keep them.
     push_dismisses_approval: StrictBool = False
 
@@ -288,6 +317,10 @@ class Repo:
     #: a review of this repository `high` impact. They add to `.github/workflows/`, which covers every repository
     #: (DESIGN §21).
     high_impact_paths: Sequence[str] = ()
+    #: The paths or patterns from the root, each covering what it matches and everything under it (`covers`), that a
+    #: tool writes: a run's change counts their lines apart from those written by hand, as it does a file the
+    #: repository's `.gitattributes` or canopy's own list names (DESIGN §45).
+    generated_paths: Sequence[str] = ()
     #: Whether its host dismisses a PR's approvals when a commit is pushed to it, so feedback on an approved PR may be
     #: left for the operator as `would_reset_approval`. Elsewhere an approval stands, and a fix after it is a push like
     #: any other (DESIGN §7).
@@ -343,6 +376,15 @@ class Workspace:
         """
         repo = self.repo(name)
         return repo.checks if repo is not None else CheckRules()
+
+    def generated_paths(self, name: str | None) -> Sequence[str]:
+        """Return the paths repository `name`'s map says a tool writes: none for a repository the map does not have.
+
+        Returns:
+            Its `generated_paths`.
+        """
+        repo = self.repo(name)
+        return repo.generated_paths if repo is not None else ()
 
     def treehouse_pool(self, name: str | None) -> treehouse.Pool:
         """Return where treehouse runs for repository `name`'s pool.
@@ -456,6 +498,7 @@ def load(root: Path) -> Workspace:
             branch_url=github_branch_url(table.url) if table.branch_url is None else table.branch_url,
             checks=table.rules(),
             high_impact_paths=table.high_impact_paths,
+            generated_paths=table.generated_paths,
             push_dismisses_approval=table.push_dismisses_approval,
         )
         for name, table in sorted(parsed.repos.items())

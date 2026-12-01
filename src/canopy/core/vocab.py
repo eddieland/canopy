@@ -783,3 +783,17 @@ class RequestAction(StrEnum):
     WAIT = "wait"
     #: End the request, for the reason it names: the PR merged, closed, in no repository here, or already reviewed.
     END = "end"
+
+
+class FileKind(StrEnum):
+    """Who wrote a file a run changed, as canopy classed it, `run_change_files.kind` (DESIGN §45)."""
+
+    #: Written by hand: what nothing below names.
+    HAND = "hand"
+    #: Written by a tool, or vendored from elsewhere, as the repository's `.gitattributes`, canopy's own list, or the
+    #: map's `generated_paths` say.
+    GENERATED = "generated"
+    #: A package manager's lockfile.
+    LOCKFILE = "lockfile"
+    #: A test's recorded snapshot.
+    SNAPSHOT = "snapshot"
