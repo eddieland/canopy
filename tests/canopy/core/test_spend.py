@@ -663,10 +663,12 @@ def test_canopy_spend_prints_the_worker_runs_by_what_each_did(
     assert main(["spend", "--days", "1"]) == 0
     words = [line.split() for line in capsys.readouterr().out.splitlines()]
     at = words.index(["worker", "run", "runs", "spent", "per", "run", "share"])
+    # The note after the two rows ends the table, so a third row would fail here.
     assert words[at + 1 : at + 3] == [
         ["implement", "1", "$2.00", "$2.00", "50.0%"],
         ["resume", "2", "$1.00", "$0.50", "25.0%"],
     ]
+    assert words[at + 3][:2] == ["Per", "run"]
 
     assert main(["spend", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)

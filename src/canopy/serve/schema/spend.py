@@ -303,12 +303,21 @@ class SpendUnpriced(Model):
     """How many of them reported no cost."""
 
 
+type SpendWorkerRunKind = Annotated[
+    Literal["implement", "resume", "split", "feedback-plan"],
+    Field(
+        description="What a worker run did, as `runs.kind` names it: an implement, a resume (a retired fix-ci among "
+        "them), a split, or a feedback plan.",
+    ),
+]
+
+
 class SpendWorkerKind(Model):
     """What one kind of worker run cost of the window's `workers`, so an implement reads apart from a resume."""
 
-    kind: str
-    """What its runs did, as `runs.kind` names it (DESIGN §8): implement, resume, feedback-plan, or split; a fix-ci
-    from before a resume fixed CI counts as a resume."""
+    kind: SpendWorkerRunKind
+    """What its runs did, as `runs.kind` names it (DESIGN §8); a fix-ci from before a resume fixed CI counts as a
+    resume."""
     runs: int
     """How many started in the window, running ones included."""
     priced: int
@@ -318,7 +327,8 @@ class SpendWorkerKind(Model):
     per_run_usd: float | None = None
     """What a run of them cost, over those that reported a cost; None when none did."""
     share: float | None = None
-    """Their share of the window's whole spend, `totals.total`, from 0 to 1; None when nothing reported a cost."""
+    """Their share of the window's whole spend, `totals.total`, from 0 to 1; None when nothing reported a cost, or it
+    all cost nothing."""
 
 
 class SpendMonth(Model):

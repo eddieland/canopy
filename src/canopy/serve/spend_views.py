@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 from itertools import starmap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 from canopy.core import db, runtime_sessions
 from canopy.core import spend as spending
+from canopy.core.vocab import RunKind
 from canopy.serve.schema.spend import (
     Spend,
     SpendBreakdown,
@@ -32,6 +33,7 @@ from canopy.serve.schema.spend import (
     SpendWindow,
     SpendWoken,
     SpendWorkerKind,
+    SpendWorkerRunKind,
 )
 from canopy.serve.tick_views import tick_of
 from canopy.serve.views import SPEND_DAY_HOURS, SPEND_MONTH_HOURS, spend_model
@@ -190,7 +192,7 @@ def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> 
         ],
         worker_kinds=[
             SpendWorkerKind(
-                kind=w.kind.value,
+                kind=_worker_run_kind(w.kind),
                 runs=w.runs,
                 priced=w.priced,
                 cost_usd=w.cost_usd,
@@ -250,3 +252,22 @@ def _spend_costs(costs: spending.Costs) -> SpendCosts:
         outside=costs.outside,
         total=costs.total,
     )
+
+
+# A worker run's kind as the API names it: `spend` folds a retired `fix-ci` into `resume` and counts no plan run
+# among the workers, so neither of those reaches here.
+def _worker_run_kind(kind: RunKind) -> SpendWorkerRunKind:
+    match kind:
+        case RunKind.IMPLEMENT:
+            return "implement"
+        case RunKind.RESUME | RunKind.FIX_CI:
+            return "resume"
+        case RunKind.SPLIT:
+            return "split"
+        case RunKind.FEEDBACK_PLAN:
+            return "feedback-plan"
+        case RunKind.PLAN | RunKind.NEEDS_PLAN:
+            msg = f"a {kind} run is not a worker's"
+            raise ValueError(msg)
+        case _:
+            assert_never(kind)

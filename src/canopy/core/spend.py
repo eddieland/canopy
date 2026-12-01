@@ -221,7 +221,7 @@ class WorkerKindSpend:
     #: What a run of them cost, `cost_usd` over `priced`; None when none reported a cost.
     per_run_usd: float | None
     #: Their share of what the whole window cost, as `Costs.total` counts it, from 0 to 1; None when nothing in it
-    #: reported a cost.
+    #: reported a cost, or it all cost nothing, as no share of zero exists.
     share: float | None
 
 
@@ -1020,9 +1020,13 @@ def _worker_runs(conn: sqlite3.Connection, since: str, until: str) -> list[_Work
 class _WorkerRuns(records.View):
     """The worker runs of one `runs.kind` that started in a window: how many, how many reported a cost, and what."""
 
+    #: The kind of worker run, as `runs.kind` holds it.
     kind: RunKind
+    #: How many started in the window, running ones included.
     runs: int
+    #: How many of them reported a cost.
     priced: int
+    #: What they cost, in US dollars; None when none reported a cost.
     cost_usd: float | None
 
 
