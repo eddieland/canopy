@@ -214,7 +214,9 @@ transcript never passes for a short session. **Find lines** searches the transcr
 Escape clears it. On a long session the rows take a moment to catch up with what you typed: until they do, the count
 says `searching…` and the last search's rows stay, dimmed, so an old count never answers a new question. **By call**
 groups the events by model call instead, each call one row that opens to the same input and output; a session of one
-call has nothing to group, so it has no By call.
+call has nothing to group, so it has no By call. **Thinking** keeps only the agent's thinking, in order, for when you
+want the reasoning without the tool calls between it; Find lines then searches the thoughts alone. It and By call
+take turns, and a session that never thought, or did nothing else, doesn't offer it.
 **All open** opens every call at once, for when you'd rather scroll than click.
 
 A long session draws its first 1,000 rows in a box that scrolls on its own, so the panels below the transcript don't

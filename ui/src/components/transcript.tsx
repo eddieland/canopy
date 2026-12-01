@@ -1,4 +1,5 @@
 import {
+    Brain,
     ChevronRight,
     ChevronsUpDown,
     FilePen,
@@ -122,7 +123,8 @@ const NO_WORKTREES: readonly RunWorktree[] = []
  * of each model call's context and what grew it, whose entries show their rows; `page` is the kind of page it sits
  * on, each of which keeps the chart open or closed (src/lib/context-chart-open.ts). With two model calls or more, By
  * call, the same entries are grouped by the model call they came from, each opening to what it was sent and what it
- * did. A run more than one model served names the model on its first call's line, and on each later call's whose
+ * did. With thinking among other events, Thinking keeps only the agent's thinking, in order, searched as the rest are.
+ * A run more than one model served names the model on its first call's line, and on each later call's whose
  * model is not the call before's (`namedModels`), so the switch shows where it happened. In order, a search keeps the
  * rows with a line that holds it, its matches marked, and opens a tool call whose input or output holds it. A long
  * transcript draws a page of its rows, or of its calls By call, and a fold after them draws more (`TRANSCRIPT_BUDGET`),
@@ -147,7 +149,7 @@ export function TranscriptPanel({
     worktrees?: readonly RunWorktree[]
 }) {
     const own = useTranscriptView()
-    const { grouped, setGrouped, typed, found, setTyped, target, show } = view ?? own
+    const { grouped, setGrouped, thinking, setThinking, typed, found, setTyped, target, show } = view ?? own
     const entries = transcript?.entries ?? []
     const counts = tally(entries)
     const calls = byCall(entries)
@@ -157,6 +159,10 @@ export function TranscriptPanel({
     // One model call grouped is the events in order again.
     const groups = counts.calls > 1
     const callView = grouped && groups
+    // Thinking is offered only where it leaves something out, and is the events in order, so By call wins over it.
+    const thoughts = entries.some((e) => isThought(e))
+    const thinkingOffered = thoughts && entries.some((e) => !isThought(e))
+    const thinkingView = thinking && !callView
     // The search is the events' in order: By call keeps its own, whole.
     const query = callView ? null : findQueryOf(found)
     const words = query === null ? [] : [query]
@@ -179,13 +185,15 @@ export function TranscriptPanel({
         order,
         entries.map((entry, i) => ({ entry, i, hits: query === null ? null : hitsIn(entry, query) })),
     )
-    const shown = numbered.filter((n) => n.hits === null || n.hits.row + n.hits.body > 0)
+    const shown = numbered.filter(
+        (n) => (!thinkingView || isThought(n.entry)) && (n.hits === null || n.hits.row + n.hits.body > 0),
+    )
     // By call's rows: the entries before the first call, then the calls.
     const callRows = calls.before.length + calls.calls.length
     // The rows drawn (TRANSCRIPT_BUDGET): a page of them, and each step a fold was asked for, until the transcript,
     // its view, or its search changes; and on through a row just shown, so it is drawn before it is scrolled to. The
     // draw-through is the showing's alone: a later search, view, or session starts again at a page.
-    const budget = JSON.stringify([transcript?.session_id ?? null, callView, query])
+    const budget = JSON.stringify([transcript?.session_id ?? null, callView, thinkingView, query])
     const round = target?.round ?? 0
     const [asked, setAsked] = useState({ budget, round: 0, rows: 0, through: 0 })
     const fresh = asked.budget !== budget || asked.round !== round
@@ -246,7 +254,18 @@ export function TranscriptPanel({
                                     By call
                                 </Toggle>
                             )}
-                            {(tools || callView) && (
+                            {thinkingOffered && (
+                                <Toggle
+                                    size="xs"
+                                    pressed={thinkingView}
+                                    onPressedChange={setThinking}
+                                    title={thinkingView ? 'Show every event' : 'Show only the agent’s thinking'}
+                                >
+                                    <Brain />
+                                    Thinking
+                                </Toggle>
+                            )}
+                            {(tools || callView || thinkingView) && (
                                 <Toggle
                                     size="xs"
                                     pressed={allOpen}
@@ -355,7 +374,11 @@ export function TranscriptPanel({
                                     )}
                                 </ol>
                             ) : shown.length === 0 ? (
-                                <Empty>no line holds “{query}”</Empty>
+                                <Empty>
+                                    {query === null
+                                        ? 'no thinking in this session'
+                                        : `no ${thinkingView ? 'thought' : 'line'} holds “${query}”`}
+                                </Empty>
                             ) : (
                                 <ol data-testid="transcript-entries">
                                     {shown.slice(0, drawn).map(({ entry, i, hits }) => {
@@ -391,6 +414,11 @@ export function TranscriptPanel({
             </Panel>
         </RunWorktreesContext>
     )
+}
+
+/** Whether an entry is the agent's thinking, which Thinking keeps. */
+function isThought(entry: TranscriptEntry): boolean {
+    return entry.kind === 'text' && entry.reasoning
 }
 
 /** The rows the page does not draw yet (`TRANSCRIPT_BUDGET`), and a button to draw the next of them. */
