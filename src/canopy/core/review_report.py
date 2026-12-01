@@ -127,6 +127,22 @@ class Day:
 
 
 @dataclass(frozen=True)
+class Activity:
+    """What one reviewer left on the window's PRs on one local day: their reviews by what each said, and comments."""
+
+    #: The day, `YYYY-MM-DD`, as `spend.local_day` names it.
+    day: str
+    author: str
+    #: Their reviews that day that approved, and that asked for changes.
+    approved: int
+    changes_requested: int
+    #: Their reviews that day that did neither, and only commented.
+    commented: int
+    #: Their comments that day, on a line of the diff or on the PR's conversation.
+    comments: int
+
+
+@dataclass(frozen=True)
 class Turnaround:
     """How long a feedback round took to answer, in its four parts, end to end from the feedback to the push."""
 
@@ -246,6 +262,9 @@ class Reviews:
     #: The most reviews first, then the most comments, then by login.
     reviewers: Sequence[Reviewer]
     per_day: Sequence[Day]
+    #: Each reviewer's feedback on each day they left any, the oldest day first, then by login: what `reviewers` counts
+    #: over the window, by day.
+    activity: Sequence[Activity]
     #: The wait of each first review that arrived in the window on a PR with a start, the quickest first.
     waits: Sequence[timedelta]
     #: The window's PRs reviewed in it that have no start, so no wait: read before canopy kept GitHub's times, or a
@@ -430,6 +449,7 @@ def _window(
         prs=prs,
         reviewers=_reviewers({p.url: p for p in prs}, in_window),
         per_day=_per_day(arrived, starts),
+        activity=_activity((f for p in prs for f in in_window.get(p.url, [])), starts),
         waits=sorted(wait for _, wait in arrived),
         untimed=sum(1 for p in prs if p.waiting_since is None and p.reviews),
         waiting=sum(
@@ -541,6 +561,29 @@ def _per_day(arrived: Iterable[tuple[str, timedelta]], starts: Mapping[str, str]
             median_wait=_median(waits[day]),
         )
         for day, at in starts.items()
+    ]
+
+
+# Each reviewer's feedback by the local day it was made on, of the days in `starts`: the oldest day first, then by
+# login.
+def _activity(said: Iterable[pr_feedback.Feedback], starts: Collection[str]) -> list[Activity]:
+    by_day: dict[tuple[str, str], list[pr_feedback.Feedback]] = {}
+    for f in said:
+        if f.author is None or f.created_at is None:
+            continue
+        day = spend.local_day(f.created_at)
+        if day in starts:
+            by_day.setdefault((day, f.author), []).append(f)
+    return [
+        Activity(
+            day=day,
+            author=author,
+            approved=sum(1 for f in theirs if f.state is ReviewState.APPROVED),
+            changes_requested=sum(1 for f in theirs if f.state is ReviewState.CHANGES_REQUESTED),
+            commented=sum(1 for f in theirs if f.judged and f.state is ReviewState.COMMENTED),
+            comments=sum(1 for f in theirs if not f.judged),
+        )
+        for (day, author), theirs in sorted(by_day.items())
     ]
 
 

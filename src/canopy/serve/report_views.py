@@ -81,6 +81,7 @@ from canopy.serve.schema.reports import (
     ReportTokens,
 )
 from canopy.serve.schema.review_report import (
+    ReviewsActivity,
     ReviewsDay,
     ReviewsDismissals,
     ReviewsDrafts,
@@ -330,6 +331,17 @@ def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
                 median_wait_hours=_hours(d.median_wait),
             )
             for d in found.per_day
+        ],
+        activity=[
+            ReviewsActivity(
+                day=a.day,
+                author=a.author,
+                approved=a.approved,
+                changes_requested=a.changes_requested,
+                commented=a.commented,
+                comments=a.comments,
+            )
+            for a in found.activity
         ],
         reviewers=[
             ReviewsReviewer(

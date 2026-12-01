@@ -88,6 +88,23 @@ class ReviewsDay(Model):
     """Their median wait, in hours; None with none."""
 
 
+class ReviewsActivity(Model):
+    """What one reviewer left on the window's PRs on one local day."""
+
+    day: str
+    """The day, `YYYY-MM-DD`, one of `per_day`'s."""
+    author: str
+    """Their login on the host."""
+    approved: int
+    """Their reviews that day that approved."""
+    changes_requested: int
+    """Their reviews that day that asked for changes."""
+    commented: int
+    """Their reviews that day that did neither, and only commented."""
+    comments: int
+    """Their comments that day, on a line of the diff or on the PR's conversation."""
+
+
 class ReviewsTurnaround(Model):
     """How long canopy took to answer feedback, in four parts, from the feedback to the push that answered it."""
 
@@ -239,6 +256,9 @@ class ReviewsReport(Model):
     is its own, so they need not sum to `median_turnaround_hours`."""
     per_day: list[ReviewsDay]
     """Every day of the window, oldest first."""
+    activity: list[ReviewsActivity]
+    """Each reviewer's feedback on each day they left any, the oldest day first, then by login: what `reviewers`
+    counts over the window, by day. A day and reviewer with none are not in it."""
     reviewers: list[ReviewsReviewer]
     """The most reviews first."""
     pull_requests: list[ReviewsPullRequest]

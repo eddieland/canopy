@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 
 import { reviewsReportQuery } from '@/api/queries'
 import type {
+    ReviewsActivity,
     ReviewsDay,
     ReviewsEffort,
     ReviewsPullRequest,
@@ -11,7 +12,9 @@ import type {
     ReviewsRound,
     ReviewsRunCount,
 } from '@/api/types'
+import { ActivityChart } from '@/components/activity-chart'
 import { Age } from '@/components/age'
+import { ChartExport } from '@/components/chart-export'
 import { ChartTable } from '@/components/chart-table'
 import { Cost } from '@/components/cost'
 import { DayChart, DayChartLegend } from '@/components/day-chart'
@@ -36,6 +39,15 @@ import { windowBefore, windowName } from '@/lib/report-window'
 import type { ReportWindow } from '@/lib/report-window'
 import { hoursText } from '@/lib/reports'
 import {
+    ACTIVITY_SERIES,
+    activityCaption,
+    activityChart,
+    activityFileName,
+    activityRows,
+    activitySum,
+    activitySvg,
+} from '@/lib/review-activity'
+import {
     apartText,
     approvedText,
     canopyReviewerFigures,
@@ -59,6 +71,7 @@ import {
     WAIT_SERIES,
 } from '@/lib/review-report'
 import { dayName } from '@/lib/spend'
+import { tokenHex } from '@/lib/token-color'
 import { cn } from '@/lib/utils'
 
 interface ReviewsSearch {
@@ -68,8 +81,9 @@ interface ReviewsSearch {
 // What the page shows on every visit, on its title's hover: its description is the window's state.
 const HELP = [
     "Where review feedback on canopy's PRs came from: how soon each first review came after a PR was ready or asked",
-    'for one, who reviews and whether you trust them, the feedback rounds with how long canopy took to answer each and',
-    "what its resumes cost beside the planner's estimate, canopy's own reviewer, and each PR to its approval.",
+    'for one, what each reviewer left on each day, who reviews and whether you trust them, the feedback rounds with',
+    "how long canopy took to answer each and what its resumes cost beside the planner's estimate, canopy's own",
+    'reviewer, and each PR to its approval.',
     LIMITS_TEXT,
 ].join(' ')
 
@@ -153,6 +167,16 @@ function ReviewsPage() {
             </Panel>
             {!failed && (
                 <>
+                    <Panel data-testid="reviews-activity">
+                        <PanelHeader label="Who did what by day">
+                            {data !== undefined && data.activity.length > 0 && <ActivityExport found={data} />}
+                        </PanelHeader>
+                        {data === undefined ? (
+                            <PanelSkeleton rows={4} className="min-h-32" />
+                        ) : (
+                            <Activity found={data} span={span} />
+                        )}
+                    </Panel>
                     <Panel data-testid="reviews-reviewers">
                         <PanelHeader label="Who reviews" />
                         {data === undefined ? (
@@ -323,6 +347,104 @@ function dayColumns(clock: Clock): ReportColumn<ReviewsDay>[] {
             muted: true,
         },
     ]
+}
+
+/**
+ * What each reviewer left on each day: a lane per reviewer, a bar a day stacked by kind, the legend with what the
+ * tallest bar counts, since the lanes share one scale, and a table of the same numbers, a reviewer's day a row. A
+ * window with no feedback says so in place of the chart.
+ */
+function Activity({ found, span }: { found: ReviewsReport; span: string }) {
+    const clock = useClock()
+    if (found.activity.length === 0) {
+        return <Empty size="panel">nobody reviewed or commented on canopy&apos;s PRs in these {span}</Empty>
+    }
+    const chart = activityChart(found.activity, found.per_day, clock)
+    return (
+        <div className="flex flex-col gap-4 p-3">
+            <ActivityChart chart={chart} testId="reviews-activity" />
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <DayChartLegend series={ACTIVITY_SERIES} testId="reviews-activity" />
+                <span className="text-xs text-muted-foreground" data-testid="reviews-activity-scale">
+                    the tallest bar is {chart.peak} in a day
+                </span>
+            </div>
+            <ChartTable
+                what={counted(found.activity.length, 'row')}
+                label="Who did what by day"
+                className="max-h-60 overflow-x-auto"
+            >
+                <ReportTable
+                    rows={found.activity.toReversed()}
+                    columns={activityColumns(found.per_day, clock)}
+                    rowKey={(row) => `${row.day}:${row.author}`}
+                    label="Who did what by day"
+                    scroll={false}
+                    testId="reviews-activity-table"
+                    rowTestId="reviews-activity-row"
+                />
+            </ChartTable>
+        </div>
+    )
+}
+
+/** The activity table's columns: the day, the reviewer, each kind of feedback they left on it, and their sum. */
+function activityColumns(days: readonly ReviewsDay[], clock: Clock): ReportColumn<ReviewsActivity>[] {
+    return [
+        {
+            key: 'day',
+            kind: 'name',
+            label: 'day',
+            cell: (row) => {
+                const day = days.find((d) => d.day === row.day)
+                return <span className="readout">{day === undefined ? row.day : dayName(day, clock)}</span>
+            },
+        },
+        {
+            key: 'reviewer',
+            kind: 'word',
+            label: 'reviewer',
+            cell: (row) => <Clipped text={row.author} mono className="block font-mono" />,
+        },
+        ...ACTIVITY_SERIES.map((series): ReportColumn<ReviewsActivity> => ({
+            key: series.key,
+            kind: 'figure',
+            label: series.label,
+            cell: (row) => row[series.key],
+            muted: true,
+        })),
+        { key: 'total', kind: 'figure', label: 'total', cell: activitySum },
+    ]
+}
+
+/**
+ * The activity chart's way out of the page: its picture, drawn in the theme shown, and its rows for a spreadsheet,
+ * each file named for the window's days.
+ */
+function ActivityExport({ found }: { found: ReviewsReport }) {
+    const clock = useClock()
+    return (
+        <ChartExport
+            what="the activity chart"
+            name={activityFileName(found)}
+            surface={() => tokenHex('--surface')}
+            picture={() =>
+                activitySvg(activityChart(found.activity, found.per_day, clock), {
+                    title: "Who did what on canopy's PRs, by day",
+                    caption: activityCaption(found, clock),
+                    colors: {
+                        surface: tokenHex('--surface'),
+                        text: tokenHex('--foreground'),
+                        muted: tokenHex('--muted-foreground'),
+                        line: tokenHex('--border'),
+                        fills: ACTIVITY_SERIES.map((series) => tokenHex(series.token)),
+                    },
+                })
+            }
+            rows={() => activityRows(found.activity)}
+            testId="reviews-activity"
+        />
+    )
 }
 
 /**

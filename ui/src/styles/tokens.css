@@ -118,7 +118,9 @@
 
     /* The checklist page's answers (src/lib/checklist.ts): an item's answers as a bar, and by week. Here green and red
      * are meant: a pass reads as passing and a held item as the failure it was left. Fixed is a cool blue apart from
-     * both, unanswered an amber, n/a the dry run's neutral, set again in each palette. Fills, never text. */
+     * both, unanswered an amber, n/a the dry run's neutral, set again in each palette. Fills, never text. The Reviews
+     * page's activity chart takes them too (src/lib/review-activity.ts): an approval, a review that asked for changes,
+     * one that only commented, and a comment. */
     --answer-pass: oklch(0.55 0.13 150);
     --answer-fixed: oklch(0.52 0.11 235);
     --answer-held: oklch(0.53 0.19 28);
