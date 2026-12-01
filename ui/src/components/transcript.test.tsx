@@ -699,6 +699,14 @@ describe('TranscriptPanel', () => {
         expect(rows().getByText('Trying again.')).toBeDefined()
     })
 
+    it('shows every event of a session with no thinking, though the page kept Thinking on', () => {
+        render(
+            <TranscriptPanel transcript={transcript()} running={false} page="run" view={{ ...VIEW, thinking: true }} />,
+        )
+        expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
+        expect(rows().getByText('I will read the failing test first.')).toBeDefined()
+    })
+
     it('offers Thinking only when the session thought and did something else too', () => {
         const { rerender } = render(<TranscriptPanel transcript={transcript()} running={false} page="run" />)
         expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()

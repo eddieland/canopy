@@ -159,10 +159,11 @@ export function TranscriptPanel({
     // One model call grouped is the events in order again.
     const groups = counts.calls > 1
     const callView = grouped && groups
-    // Thinking is offered only where it leaves something out, and is the events in order, so By call wins over it.
-    const thoughts = entries.some((e) => isThought(e))
-    const thinkingOffered = thoughts && entries.some((e) => !isThought(e))
-    const thinkingView = thinking && !callView
+    // Thinking is offered only where it leaves something out, and is the events in order, so By call wins over it. A
+    // page keeps its view from one session to the next, so Thinking holds only while it is offered: a session with no
+    // thinking never opens empty, its toggle gone.
+    const thinkingOffered = entries.some((e) => isThought(e)) && entries.some((e) => !isThought(e))
+    const thinkingView = thinking && thinkingOffered && !callView
     // The search is the events' in order: By call keeps its own, whole.
     const query = callView ? null : findQueryOf(found)
     const words = query === null ? [] : [query]
