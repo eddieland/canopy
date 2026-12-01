@@ -146,6 +146,25 @@ def test_each_file_is_marked_by_who_wrote_it_and_the_lines_by_hand_are_totalled_
     }
 
 
+def test_the_attributes_of_many_files_are_read_in_batches(scenario: Scenario, git_pool: GitPool) -> None:
+    """Each batch's output is bounded by its own paths, so a change of many short paths is classed whole."""
+    del git_pool
+    names = ["a", "b", "c", "yarn.lock", "e"]
+    write = " && ".join(f"echo x > {name}" for name in names)
+    commit = [["sh", "-c", write], ["git", "add", "-A"], ["git", "commit", "--quiet", "-m", "PROJ-1: files"]]
+    read = checkpoint.Git.result
+    with (
+        mock.patch.object(changes, "_ATTR_BATCH", 2),
+        mock.patch.object(checkpoint.Git, "result", autospec=True, side_effect=read) as git_ran,
+    ):
+        ran = scenario.run(worker=worker_does(*commit, push()))
+    assert len([c for c in git_ran.call_args_list if "check-attr" in c.args]) == 3
+    kinds = [f.kind for f in run_changes.files_of(scenario.conn, ran.id, "repo")]
+    assert kinds == [FileKind.HAND, FileKind.HAND, FileKind.HAND, FileKind.HAND, FileKind.LOCKFILE]
+    [row] = changed(scenario, ran)
+    assert (row.hand_added, row.lines_added) == (4, 5)
+
+
 def test_files_canopy_cannot_tell_who_wrote_are_counted_without_kinds(scenario: Scenario, git_pool: GitPool) -> None:
     """When git does not name every file's attributes, the count stands, with no kinds and no lines by hand."""
     del git_pool

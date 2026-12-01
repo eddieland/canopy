@@ -52,8 +52,11 @@ _MAX_LOG_CHARS: Final = 512 * 1024
 _NAMED_RE: Final = re.compile(r"<U\+[0-9A-F]{4,6}>|.", re.DOTALL)
 #: The trailer key of a co-author, as git matches it, ignoring case.
 _CO_AUTHOR: Final = "co-authored-by"
-#: How much of `git check-attr`'s output the kinds are read from: each path a count reads named once per attribute.
-_MAX_ATTR_CHARS: Final = review_diff.KEPT_CHARS * (len(file_kinds.ATTRIBUTES) + 1)
+#: How many paths one `git check-attr` is asked about, so a change of many files is read in batches of bounded output.
+_ATTR_BATCH: Final = 5000
+#: How much of `git check-attr`'s output each path may take besides its own name, once per attribute: the attribute's
+#: name, its value, and their NULs. A value past it cuts the output short, and the files go unclassed.
+_ATTR_ENTRY_CHARS: Final = 100
 
 
 def keep(
@@ -412,30 +415,33 @@ def _kinds(
 ) -> list[FileKind] | str:
     """Return who wrote each of `paths`, by `head`'s `.gitattributes`, canopy's own list, and `generated_paths`.
 
-    The attributes are read from `head`'s tree with no attributes file of the operator's: the repository's own say.
+    The attributes are read from `head`'s tree with no attributes file of the operator's, in batches of `_ATTR_BATCH`
+    paths, each read no further than its paths' entries can fill. git still reads the slot's `info/attributes`, which
+    nothing writes but its owner, and the kinds gate nothing.
 
     Returns:
         A kind per path, in order, or why git could not say.
     """
-    if not paths:
-        return []
-    try:
-        found = git.result(
-            "-c",
-            "core.attributesFile=/dev/null",
-            "check-attr",
-            f"--source={head}",
-            "-z",
-            "--stdin",
-            *file_kinds.ATTRIBUTES,
-            stdin="".join(f"{path}\0" for path in paths),
-            max_stdout=_MAX_ATTR_CHARS,
-        )
-    except checkpoint.SetupError as e:
-        return _cut(str(e))
-    if not found.ok:
-        return _cut(f"git check-attr exited {found.returncode}: {found.stderr.strip()}")
-    said = file_kinds.attributes(found.stdout)
+    said: dict[str, file_kinds.Said] = {}
+    for at in range(0, len(paths), _ATTR_BATCH):
+        batch = paths[at : at + _ATTR_BATCH]
+        try:
+            found = git.result(
+                "-c",
+                "core.attributesFile=/dev/null",
+                "check-attr",
+                f"--source={head}",
+                "-z",
+                "--stdin",
+                *file_kinds.ATTRIBUTES,
+                stdin="".join(f"{path}\0" for path in batch),
+                max_stdout=sum(len(path) + _ATTR_ENTRY_CHARS for path in batch) * len(file_kinds.ATTRIBUTES),
+            )
+        except checkpoint.SetupError as e:
+            return _cut(str(e))
+        if not found.ok:
+            return _cut(f"git check-attr exited {found.returncode}: {found.stderr.strip()}")
+        said |= file_kinds.attributes(found.stdout)
     if not said.keys() >= set(paths):
         return "git check-attr did not name every file's attributes"
     generated_paths = tuple(generated_paths)

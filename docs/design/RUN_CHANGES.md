@@ -22,10 +22,10 @@ per repository. The commits are the harness's own reads of origin and of the slo
 never removed (§26): a later run, a kick, or the operator tells by them which commits were whose.
 
 The lines a run changed are counted per file, and each file is marked as written by hand or by a tool: a lockfile, a
-snapshot, or other generated code, by the repository's `.gitattributes` at the commit counted to, then canopy's own
-short list, then the paths the map names for the repository. The lines written by hand are totalled apart, since a
-size counted on raw lines is mostly lockfile and snapshot churn on the largest branches, which no plan predicts. The
-attributes are the branch's text, so a mark measures a run for the operator and gates nothing.
+snapshot, or other generated code, by the repository's `.gitattributes` at the commit counted to, canopy's own short
+list, and the paths the map names for the repository. The lines written by hand are totalled apart, since a size counted
+on raw lines is mostly lockfile and snapshot churn on the largest branches, which no plan predicts. The attributes are
+the branch's text, so a mark measures a run for the operator and gates nothing.
 
 ### The kept diffs
 
