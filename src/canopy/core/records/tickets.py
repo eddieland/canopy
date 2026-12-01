@@ -15,6 +15,7 @@ from canopy.core.orm import Row
 from canopy.core.vocab import (
     Phase,
     PlanSetting,
+    PrState,
 )
 
 
@@ -89,6 +90,37 @@ class TicketUnit(Row):
     #: The `review` and `ci` cursors, journal numbers (DESIGN §35).
     review_cursor: int | None
     ci_cursor: int | None
+
+
+@dataclass(frozen=True)
+class UnitChange(Row):
+    """What a unit's branch changed as its PR ended (DESIGN §45): from where its last head left its base, to that head.
+
+    Read by the harness in the primary clone once the PR is seen merged or closed, a row per unit's PR. Never removed.
+    """
+
+    TABLE: ClassVar[LiteralString] = "unit_changes"
+
+    ticket_key: str
+    repo: str
+    pr_url: str
+    #: How the PR ended, as canopy's reader saw it: merged or closed.
+    state: PrState
+    #: The branch the PR targeted, which the merge base is with.
+    base_ref: str | None
+    #: Where the head left its base: at the merge that took it, for a PR merged with a merge commit.
+    merge_base_sha: str | None
+    #: The PR's head as canopy's reader last saw it.
+    head_sha: str | None
+    #: How many files the branch touched; None when `missing` says why it was not counted.
+    files_changed: int | None
+    #: The lines it added, a binary file's counting none.
+    lines_added: int | None
+    #: The lines it removed.
+    lines_removed: int | None
+    #: Why the branch was not counted; None when it was.
+    missing: str | None
+    recorded_at: str
 
 
 @dataclass(frozen=True)
