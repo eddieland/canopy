@@ -24,9 +24,11 @@ Two, each in its own PRs, in order.
   planner has read the ticket and the code (D126).
   The harness says what it can count, whatever the planner said: a plan at or past a size bar is marked large where
   the operator reviews it, `plan_review`'s detail and the plan's page. It warns and refuses nothing, as
-  `ticket_changed` does. A plan that recommends a split is never approved on its planner's word.
+  `ticket_changed` does. A planner's approval fails closed here too (§25): it counts only when the result says no
+  split, so a plan that recommends one, or whose `split` dropped, waits on the operator.
 - **Stage 2, the operator's answer.** Beside approving the plan whole, as today, the operator may approve its split,
-  through their own channels alone, refused inside any run (T1). The `implement` then does the first piece and files
+  an approval of the plan like any other, of the newest plan by its hash, through their own channels alone, refused
+  inside any run (T1). The `implement` then does the first piece and files
   the rest as follow-ups (§18): unlabeled, ordered with the tracker's blocker relation, within `policy.max_follow_ups`,
   each authorizing nothing until labeled or started (D123). The parent lists its split's pieces and which have not
   started, and the operator starts those left, in order, in one action: a piece is work the ticket needs, where any
@@ -54,6 +56,11 @@ For the operator, before stage 1:
 - **Whether a plan marked large may be approved on its planner's word.** Conservatively, no.
 - **The parent, once its work is in pieces:** done with its first piece's PR, or open until the last piece merges
   (M46's `Next` left this open).
+- **A split's pieces filed twice.** A run that dies after filing some pieces reports none, and its retry is held from
+  filing them again only by its prompt, which says to file nothing that is already a ticket. Whether a piece's id
+  in the ticket's body, checked by the harness, is worth it.
+- **A private ticket's pieces.** A private worker's follow-ups carry nothing from the plan (§18), so its pieces
+  cannot say what the plan decided for them.
 - **An epic instead** (§43), when the pieces share a contract: each follow-up's planner otherwise starts from its
   ticket's text alone. After M67, and the operator's act, since an epic's goal is their instruction and a ticket's
   text is data (T1).
