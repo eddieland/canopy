@@ -7,8 +7,8 @@ are the operator's to settle first.
 
 Today a split is asked for by a reply (§18), and every one measured came after the PR was open. The planner already
 judges `effort`, which nothing reads. MEASUREMENTS 2026-12-01 is what this starts from: review cost more than doubles
-past 400 lines changed; a plan of 8 KB or more held 28 of the 31 tickets past 400 hand-written lines, flagging 46 of
-119; `effort: large` was past 400 seven times in seven and caught 7 of the 31; and a split's four pieces, filed as
+past 400 lines changed; a plan of three steps or more held 25 of the 31 tickets past 400 hand-written lines, flagging
+40 of 119; `effort: large` was past 400 seven times in seven and caught 7 of the 31; and a split's four pieces, filed as
 follow-ups, sat unstarted for three weeks.
 
 ## Stages
@@ -22,7 +22,7 @@ Two, each in its own PRs, in order.
   files and lockfiles apart. Its result says `split`, recommended or not, with a one-line reason, validated (D026) and
   kept with the plan as `effort` is; one it does not understand drops alone, never the plan. No run is added: the
   planner has read the ticket and the code (D126).
-  The harness says what it can count, whatever the planner said: a plan at or past a size bar is marked large where
+  The harness says what it can count, whatever the planner said: a plan of three steps or more is marked large where
   the operator reviews it, `plan_review`'s detail and the plan's page. It warns and refuses nothing, as
   `ticket_changed` does. A planner's approval fails closed here too (§25): it counts only when the result says no
   split, so a plan that recommends one, or whose `split` dropped, waits on the operator.
@@ -39,7 +39,8 @@ Two, each in its own PRs, in order.
   whose PR had merged); a bar on raw lines (three of the five PRs past 1500 lines were lockfile, snapshot, or generated
   churn no plan foresaw); a bar per repository (every large ticket measured was in one repository, so it would have
   changed nothing; until another operator's mix asks for it); a triage run before the plan (D126); a refusal by size
-  (the bar is a guess at a diff, not a fact about one).
+  (the bar is a guess at a diff, not a fact about one); a bar in the plan's bytes (it caught 28 of the 31 to the steps'
+  25, but measures how much the planner wrote, moves with the persona, and ranked barely better, 0.89 to 0.86).
 - **Tests with the fakes:** a plan recorded with its split and its reason, and one with a misspelled `split` kept
   without it; a plan past the bar marked large and one under it not; a split recommended waiting on the operator under
   `policy.planner_may_approve`; the split approved, its `implement` told the first piece and filing the rest in order;
@@ -50,9 +51,10 @@ Two, each in its own PRs, in order.
 
 For the operator, before stage 1:
 
-- **The bar.** 8 KB is from one persona and one planner model, the only ones in the window; a persona that writes
-  longer plans moves it. Three steps or more travels better and catches fewer (25 of 31, flagging 40). Either marks
-  about four plans in ten, so it is a note beside the plan, never an alarm.
+- **The bar.** Three steps or more, the operator leaving it to the sketch (2026-12-01): it is the plan's structure,
+  which the prompt already sizes alike. It marks about one plan in three, so it is a note beside the plan, never an
+  alarm. Every plan measured had one persona and one planner model, so whether the count holds for another is
+  unmeasured; whether it is a key in config waits on that.
 - **Whether a plan marked large may be approved on its planner's word.** Conservatively, no.
 - **The parent, once its work is in pieces:** done with its first piece's PR, or open until the last piece merges
   (M46's `Next` left this open).
