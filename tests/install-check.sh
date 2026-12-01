@@ -4,8 +4,8 @@
 # virtual environment or the caller's home is visible. Needs uv, git, python3, and network access to the package index.
 #
 # Usage: tests/install-check.sh [SOURCE]
-#   SOURCE is anything `uv tool install` accepts: this checkout by default, or git+https://github.com/eddieland/canopy
-#   to check what README tells people to run.
+#   SOURCE is anything `uv tool install` accepts: this checkout by default, eddieland-canopy to check what README tells
+#   people to run, or a wheel built for a release, with UV_FIND_LINKS naming the directory of the wheels it requires.
 set -eu
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,6 +20,8 @@ export UV_TOOL_DIR="$work/tools" UV_TOOL_BIN_DIR="$work/bin" UV_CACHE_DIR="$work
 export USER=installcheck
 unset VIRTUAL_ENV CANOPY_TICK_ID
 mkdir -p "$HOME"
+# The environment uv tool installs canopy in, named for its distribution (D046).
+tool_python="$UV_TOOL_DIR/eddieland-canopy/bin/python"
 
 fail() {
     echo "install-check: $*" >&2
@@ -69,7 +71,7 @@ canopy skill --install >/dev/null || fail "canopy skill --install failed"
 [ "$(cat "$HOME/.agents/skills/canopy/SKILL.md")" = "$skill" ] || fail "canopy skill --install did not save the skill"
 
 # The journal's memory index needs SQLite built with FTS5 (DESIGN §28): every journal's migrations create it.
-"$UV_TOOL_DIR/canopy/bin/python" -c '
+"$tool_python" -c '
 import sqlite3
 sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE t USING fts5(x)")
 ' || fail "the installed Python's SQLite has no FTS5, which the journal's memory index needs"
@@ -181,7 +183,7 @@ ls "$state"/runtime/*/agents/canopy-worker.md >/dev/null || fail "no agent defin
 ls "$state"/runtime/*/plugins/canopy.js >/dev/null || fail "no canopy plugin in the snapshot in $state/runtime"
 # A link to the operator's own config has no mode of its own (DESIGN §13).
 [ -z "$(find "$state"/runtime/*/ ! -type l -perm -u+w)" ] || fail "the snapshot in $state/runtime is writable"
-"$UV_TOOL_DIR/canopy/bin/python" -c '
+"$tool_python" -c '
 import sys
 from pathlib import Path
 from canopy.infra import resources

@@ -13,7 +13,6 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping, 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, LiteralString, assert_never, overload
 
@@ -32,7 +31,7 @@ from canopy.core.vocab import (
     StartStatus,
     TickStatus,
 )
-from canopy.infra import procs, tracing
+from canopy.infra import distribution, procs, tracing
 from canopy.runtime.report import ToolUse, Usage
 
 if TYPE_CHECKING:
@@ -50,7 +49,7 @@ CLOSED_RATIONALE: Final = "closed"
 #: The version of canopy this process runs, recorded on each tick it starts (DESIGN §6). Read once, at import: an
 #: upgrade while `canopy loop` runs replaces the installed package's metadata, not the code this process loaded, so a
 #: read per tick would name the new release on ticks the old code ran.
-CANOPY_VERSION: Final = version("canopy")
+CANOPY_VERSION: Final = distribution.version()
 
 #: The cursors the `ticket-set` tool names, and the column each one updates. The comment cursor is the ticket's; the
 #: review and ci cursors are a unit's, since each unit has its own PR (DESIGN §18). The message cursor is a ticket's,

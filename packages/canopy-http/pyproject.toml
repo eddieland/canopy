@@ -1,5 +1,7 @@
 [project]
-name = "canopy-http"
+# Its name on PyPI, where every package canopy ships takes the same prefix (D046). Its programs and modules keep
+# theirs.
+name = "eddieland-canopy-http"
 # From the latest v* tag, as canopy's is (D085), so every package canopy ships carries its version.
 dynamic = ["version"]
 description = "canopy's HTTP client for the programs it ships: one origin, no redirects, and retries only where safe."
@@ -13,8 +15,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
-    # Makes PyPI refuse an upload (D046).
-    "Private :: Do Not Upload",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
