@@ -56,6 +56,7 @@ use the Tailwind utility a token generates (`bg-surface`, `text-muted-foreground
 | `check-1` to `check-4`, `check-other` | The CI page's checks by rank, and the rest; the Connectors page's sources. |
 | `wait-1` to `wait-4` | How long something took, the quickest first: Reviews' first reviews, Health's run lengths. |
 | `answer-pass`, `-fixed`, `-held`, `-na`, `-unanswered` | The checklist page's answers: an item's bar, and by week. |
+| `feedback-approved`, `-changes`, `-reviewed` | A kind of review feedback: the Reviews page's activity chart. |
 | `proposal-change`, `-decline`, `-ask` | A feedback plan's proposal chip: what it does with an item, never a state. |
 | `syntax-key`, `-string`, `-number`, `-literal` | Agent output's JSON keys, strings, numbers, literals; code. |
 | `code-chip`, `code-size` | Inline code's chip, a tint of its own ink, and code's size against its line (Rich text). |
@@ -104,8 +105,10 @@ Rules:
   verdict. The wait fills are a ramp of cool hues by how long a first review waited, the quickest lightest, never a
   status color, so a slow review never reads as a failure; the Health page's run lengths take the same ramp by their
   share of the timeout, a run at the limit in `status-failed`, since it was stopped. The answer fills are the one set
-  where green and red mean what they say: a pass reads as passing and a held item as the failure a run left it; the
-  Reviews page's activity chart takes them the same way, an approval green and a review that asked for changes red. The
+  where green and red mean what they say: a pass reads as passing and a held item as the failure a run left it. The
+  feedback fills color a kind of review feedback, an approval, a review that asked for changes, and one that only
+  commented, in hues far apart and off the status greens and reds, since a review that asks for changes is a review
+  working, not a failure; a plain comment takes `check-other`, the neutral. The
   context fills draw a transcript's context chart: a neutral with the canvas's hue in it for what a call carried, a
   cyan for what it added, each at 3:1 on `surface-raised` too, the picked call's.
 - **Adding a token**: define it in both `:root` and `.dark`, expose it in `@theme inline`, and add a row above. Check it
@@ -858,11 +861,15 @@ reader, so no table repeats them.
   its month, and the table links each month for the keyboard; with no span picked the page fits the journal.
 - **The activity chart** (`ActivityChart`, the Reviews page's Who did what by day) is a lane per reviewer over the
   window's days, where a `DayChart` would have to color by person, a series with no end: who is the lane, when the
-  day, and what the answer fills. A day's bar stacks what the reviewer left on it, as a day chart's segments stack,
-  on its lane's baseline, a hairline. Every lane shares one scale, the busiest day of any filling a lane's height, and
-  since no bar has room for its value over it, the line beside the legend says what the tallest holds and each lane
-  ends in its total, a `readout`. The busiest eight reviewers have a lane each and the rest share one, named for how
-  many they are. The axis is under the last lane alone. Its table is a reviewer's day a row.
+  day, and what the feedback fills. A lane is its reviewer's name with their window's total at the line's end, over a
+  row of days laid out as a `DayChart`'s are, as wide and as centered, so a day sits under the same day of the first
+  reviews chart above it. A day's bar stacks what the reviewer left on it, a segment 4px at least, on its lane's
+  baseline, a hairline. Every lane shares one scale, and the tallest bar says its sum over it, a `readout`, as a day
+  chart's peak does. A day far over the rest (`activityTop`) does not set the scale: its bar is drawn to the top with
+  a notch across it, the surface showing through, and its sum over it, so one busy day leaves the others their
+  heights. The busiest eight reviewers have a lane each and the rest share one, named for how many they are; a single
+  one past eight keeps their lane. The axis is under the last lane alone. The chart holds nothing the keyboard stops
+  on. Its table is a reviewer's day a row.
 - **A chart leaves the page** by `ChartExport`, a ghost `Export` button in its panel's header: its picture as a PNG
   or an SVG, or copied as an image, and its numbers as CSV. The picture is drawn for the file, not taken from the
   page: an SVG of shapes and escaped text alone, with its own title, caption, and legend, in the tokens of the theme

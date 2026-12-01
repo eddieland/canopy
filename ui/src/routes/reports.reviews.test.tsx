@@ -230,18 +230,25 @@ describe('the Reviews page', () => {
         const panel = await screen.findByTestId('reviews-activity')
         expect(within(panel).getByRole('heading', { level: 2 }).textContent).toBe('Who did what by day')
         const lanes = within(panel).getAllByTestId('reviews-activity-lane')
-        // carol's three and dana's two, each lane ending in its total.
-        expect(lanes.map((lane) => [lane.firstElementChild?.textContent, lane.lastElementChild?.textContent])).toEqual([
-            ['carol', '3'],
-            ['dana', '2'],
-        ])
+        // carol's three and dana's two, each lane's name over its days with its total.
+        expect(lanes.map((lane) => lane.firstElementChild?.textContent)).toEqual(['carol3 total', 'dana2 total'])
+        // The chart is the eye's: nothing in it is a stop for the keyboard.
+        expect(within(panel).getByTestId('reviews-activity-chart').querySelector('[tabindex]')).toBeNull()
         const [carol, dana] = lanes.map((lane) => within(lane))
         expect(carol?.getByTestId('reviews-activity-cell-2026-10-07').title).toBe(
             'carol, Oct 7: 1 commenting review, 2 comments',
         )
         expect(carol?.getByTestId('reviews-activity-cell-2026-10-08').title).toBe('carol, Oct 8: nothing')
         expect(dana?.getByTestId('reviews-activity-cell-2026-10-08').title).toBe('dana, Oct 8: 1 approval')
-        expect(within(panel).getByTestId('reviews-activity-scale').textContent).toBe('the tallest bar is 3 in a day')
+        // The busiest day says its sum over its bar, so the scale reads without a hover.
+        expect(
+            within(carol?.getByTestId('reviews-activity-cell-2026-10-07') ?? panel).getByTestId(
+                'reviews-activity-readout',
+            ).textContent,
+        ).toBe('3')
+        expect(within(panel).getAllByTestId('reviews-activity-readout')).toHaveLength(1)
+        // Folded, the table is still there for a screen reader, by its name.
+        expect(within(panel).getByRole('table', { name: 'Who did what by day' })).toBeTruthy()
         // The table of the same numbers, the newest day first.
         const rows = within(panel).getAllByTestId('reviews-activity-row')
         expect(rows.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([

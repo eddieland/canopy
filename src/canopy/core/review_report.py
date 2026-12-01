@@ -565,7 +565,8 @@ def _per_day(arrived: Iterable[tuple[str, timedelta]], starts: Mapping[str, str]
 
 
 # Each reviewer's feedback by the local day it was made on, of the days in `starts`: the oldest day first, then by
-# login.
+# login. `said` is a window's feedback, each with a time inside it, so what the checks below skip is nothing the
+# reviewers' counts hold: the two sum alike.
 def _activity(said: Iterable[pr_feedback.Feedback], starts: Collection[str]) -> list[Activity]:
     by_day: dict[tuple[str, str], list[pr_feedback.Feedback]] = {}
     for f in said:

@@ -116,11 +116,17 @@
     --wait-3: oklch(0.5 0.12 230);
     --wait-4: oklch(0.44 0.14 260);
 
+    /* The Reviews page's activity chart (src/lib/review-activity.ts): a kind of feedback each, a review that approved,
+     * one that asked for changes, and one that only commented; a plain comment takes `check-other`, the neutral. Hues
+     * far apart and off the status greens and reds, so a review that asks for changes reads as a review, not as a
+     * failure, and each is told from the next without full color vision. Fills, never text. */
+    --feedback-approved: oklch(0.5 0.14 250);
+    --feedback-changes: oklch(0.62 0.15 50);
+    --feedback-reviewed: oklch(0.48 0.17 315);
+
     /* The checklist page's answers (src/lib/checklist.ts): an item's answers as a bar, and by week. Here green and red
      * are meant: a pass reads as passing and a held item as the failure it was left. Fixed is a cool blue apart from
-     * both, unanswered an amber, n/a the dry run's neutral, set again in each palette. Fills, never text. The Reviews
-     * page's activity chart takes them too (src/lib/review-activity.ts): an approval, a review that asked for changes,
-     * one that only commented, and a comment. */
+     * both, unanswered an amber, n/a the dry run's neutral, set again in each palette. Fills, never text. */
     --answer-pass: oklch(0.55 0.13 150);
     --answer-fixed: oklch(0.52 0.11 235);
     --answer-held: oklch(0.53 0.19 28);
@@ -411,6 +417,10 @@
     --wait-2: oklch(0.79 0.11 200);
     --wait-3: oklch(0.72 0.12 230);
     --wait-4: oklch(0.65 0.14 260);
+
+    --feedback-approved: oklch(0.7 0.13 250);
+    --feedback-changes: oklch(0.74 0.14 55);
+    --feedback-reviewed: oklch(0.66 0.17 315);
 
     --answer-pass: oklch(0.74 0.15 150);
     --answer-fixed: oklch(0.72 0.11 235);
@@ -1599,6 +1609,9 @@
     --color-wait-2: var(--wait-2);
     --color-wait-3: var(--wait-3);
     --color-wait-4: var(--wait-4);
+    --color-feedback-approved: var(--feedback-approved);
+    --color-feedback-changes: var(--feedback-changes);
+    --color-feedback-reviewed: var(--feedback-reviewed);
     --color-answer-pass: var(--answer-pass);
     --color-answer-fixed: var(--answer-fixed);
     --color-answer-held: var(--answer-held);

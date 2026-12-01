@@ -10,6 +10,7 @@ import {
     activityFileName,
     activityRows,
     activitySvg,
+    activityTop,
     MAX_LANES,
 } from './review-activity'
 
@@ -53,7 +54,16 @@ describe('activityChart', () => {
             ['2026-10-08', [1, 0, 0, 0], 1],
         ])
         expect(chart.lanes[0]?.cells[0]?.hint).toBe('dana, Oct 6: 1 request for changes, 3 comments')
-        expect(chart.peak).toBe(4)
+        expect(chart.top).toBe(4)
+        // Each bar against the busiest day, which alone says its sum.
+        expect(chart.lanes.flatMap((lane) => lane.cells.map((cell) => [cell.share, cell.readout]))).toEqual([
+            [1, '4'],
+            [0, ''],
+            [0.25, ''],
+            [0, ''],
+            [0, ''],
+            [0.25, ''],
+        ])
         expect(chart.axis.map((day) => day.label)).toEqual(['Oct 6', 'Oct 7', 'Oct 8'])
     })
 
@@ -64,12 +74,58 @@ describe('activityChart', () => {
         const chart = activityChart(many, DAYS, CLOCK)
         expect(chart.lanes).toHaveLength(MAX_LANES + 1)
         expect(chart.lanes.at(-1)).toMatchObject({ key: 'others', name: '2 others', total: 3 })
+        // One past the lanes keeps their name: `1 other` would hide it to save nothing.
+        const one = activityChart(many.slice(0, MAX_LANES + 1), DAYS, CLOCK)
+        expect(one.lanes.map((lane) => lane.key)).not.toContain('others')
+        expect(one.lanes).toHaveLength(MAX_LANES + 1)
         const month = Array.from({ length: 30 }, (_, i) => ({
             ...DAYS[0],
             day: `2026-09-${String(i + 1).padStart(2, '0')}`,
         })) as ReviewsDay[]
         expect(activityChart([], month, CLOCK).axis.filter((day) => day.label !== '')).toHaveLength(6)
-        expect(activityChart([], month, CLOCK)).toMatchObject({ lanes: [], peak: 0 })
+        expect(activityChart([], month, CLOCK)).toMatchObject({ lanes: [], top: 0 })
+    })
+})
+
+describe('a day far over the rest', () => {
+    const BUSY = [
+        left('2026-10-06', 'dana', { comments: 41 }),
+        left('2026-10-07', 'dana', { approved: 1 }),
+        left('2026-10-08', 'dana', { comments: 2 }),
+        left('2026-10-08', 'carol', { changes_requested: 1 }),
+    ]
+
+    it('is drawn to the top, broken, with its sum, so the other days keep their heights', () => {
+        expect(activityTop([41, 1, 2, 1, 0])).toBe(2)
+        const chart = activityChart(BUSY, DAYS, CLOCK)
+        expect(chart.top).toBe(2)
+        expect(chart.lanes[0]?.cells.map((cell) => [cell.total, cell.share, cell.over, cell.readout])).toEqual([
+            [41, 1, true, '41'],
+            [1, 0.5, false, ''],
+            [2, 1, false, '2'],
+        ])
+    })
+
+    it('keeps the scale whole where the busiest day is not far over, or a lane has room for it', () => {
+        // Six against ones: a unit still has room to show.
+        expect(activityTop([6, 1, 1, 1])).toBe(6)
+        // Twelve against tens: busy, but not apart from the rest.
+        expect(activityTop([12, 10, 9, 10])).toBe(12)
+        expect(activityTop([])).toBe(0)
+        expect(activityTop([41])).toBe(41)
+    })
+
+    it("has its bar broken in the saved picture too, and no taller than its lane's room", () => {
+        const svg = activitySvg(activityChart(BUSY, DAYS, CLOCK), { title: 'Who', caption: '', colors: COLORS })
+        const drawn = new DOMParser().parseFromString(svg, 'image/svg+xml')
+        // The break is the one slanted line; a lane's baseline is level.
+        const slanted = [...drawn.querySelectorAll('line')].filter(
+            (mark) => mark.getAttribute('y1') !== mark.getAttribute('y2'),
+        )
+        expect(slanted).toHaveLength(1)
+        expect([...drawn.querySelectorAll('text')].map((t) => t.textContent)).toEqual(
+            expect.arrayContaining(['41', '2', '44 total', '1 total']),
+        )
     })
 })
 
@@ -98,9 +154,14 @@ describe('a saved picture', () => {
         const drawn = new DOMParser().parseFromString(svg, 'image/svg+xml')
         expect(drawn.querySelector('parsererror')).toBeNull()
         const texts = [...drawn.querySelectorAll('text')].map((t) => t.textContent)
-        expect(texts).toEqual(expect.arrayContaining(['Who', 'when', 'dana', '5', 'carol', '1', 'Oct 6', 'Oct 8']))
-        // The surface, a swatch a series, and a bar for each of the four counts left.
-        expect(drawn.querySelectorAll('rect')).toHaveLength(1 + ACTIVITY_SERIES.length + 4)
+        expect(texts).toEqual(
+            expect.arrayContaining(['Who', 'when', 'dana', '5 total', 'carol', '1 total', 'Oct 6', 'Oct 8', '4']),
+        )
+        // The surface and a swatch a series; then a shape for each of the four counts left, a bar's top one rounded.
+        expect(drawn.querySelectorAll('rect')).toHaveLength(1 + ACTIVITY_SERIES.length + 1)
+        expect(drawn.querySelectorAll('path')).toHaveLength(3)
+        // No bar is taller than the room its lane has, slivers and all: each starts under its lane's name.
+        expect(svg).not.toContain('NaN')
     })
 
     it("escapes a reviewer's name, GitHub's text, and cuts a long one", () => {
@@ -109,6 +170,11 @@ describe('a saved picture', () => {
         expect(svg).not.toContain('<script>')
         const drawn = new DOMParser().parseFromString(svg, 'image/svg+xml')
         expect(drawn.querySelector('script')).toBeNull()
-        expect([...drawn.querySelectorAll('text')].some((t) => t.textContent === '<script>alert("x")</s…')).toBe(true)
+        expect([...drawn.querySelectorAll('text')].some((t) => t.textContent === '<script>alert("x")</script>&')).toBe(
+            true,
+        )
+        const long = [left('2026-10-08', 'r'.repeat(80), { comments: 1 })]
+        const cut = activitySvg(activityChart(long, DAYS, CLOCK), { title: 'Who', caption: '', colors: COLORS })
+        expect(cut).toContain(`>${'r'.repeat(59)}…</text>`)
     })
 })

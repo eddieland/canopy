@@ -109,6 +109,10 @@ const SERIES = [
     'wait-2',
     'wait-3',
     'wait-4',
+    // The Reviews page's feedback by kind, the same kind of fill.
+    'feedback-approved',
+    'feedback-changes',
+    'feedback-reviewed',
     // The checklist page's answers, the same kind of fill.
     'answer-pass',
     'answer-fixed',

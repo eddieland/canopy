@@ -350,9 +350,8 @@ function dayColumns(clock: Clock): ReportColumn<ReviewsDay>[] {
 }
 
 /**
- * What each reviewer left on each day: a lane per reviewer, a bar a day stacked by kind, the legend with what the
- * tallest bar counts, since the lanes share one scale, and a table of the same numbers, a reviewer's day a row. A
- * window with no feedback says so in place of the chart.
+ * What each reviewer left on each day: a lane per reviewer, a bar a day stacked by kind, the legend, and a table of
+ * the same numbers, a reviewer's day a row. A window with no feedback says so in place of the chart.
  */
 function Activity({ found, span }: { found: ReviewsReport; span: string }) {
     const clock = useClock()
@@ -363,12 +362,7 @@ function Activity({ found, span }: { found: ReviewsReport; span: string }) {
     return (
         <div className="flex flex-col gap-4 p-3">
             <ActivityChart chart={chart} testId="reviews-activity" />
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <DayChartLegend series={ACTIVITY_SERIES} testId="reviews-activity" />
-                <span className="text-xs text-muted-foreground" data-testid="reviews-activity-scale">
-                    the tallest bar is {chart.peak} in a day
-                </span>
-            </div>
+            <DayChartLegend series={ACTIVITY_SERIES} testId="reviews-activity" />
             <ChartTable
                 what={counted(found.activity.length, 'row')}
                 label="Who did what by day"
