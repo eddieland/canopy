@@ -121,7 +121,7 @@ def _row(plan_id: int, measured: plan_metrics.Metrics | str) -> records.Insert[r
 
 
 # A row's measurements; its problem when it has one. The table's check keeps every measurement set when it has none,
-# but steps and decisions, which a row of a version before them lacks: such a row is not read.
+# but on a row of a version before steps and decisions, which is not read.
 def _metrics(row: records.PlanMetric) -> plan_metrics.Metrics | str:
     if row.problem is not None:
         return row.problem

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 from unittest import mock
+
+import pytest
 
 from canopy.core import plan_lengths, plan_metrics, plans, records
 from canopy.core.plan_metrics import Metrics
@@ -12,7 +15,6 @@ from canopy.core.vocab import RunKind
 from tests.canopy.helpers import earlier, worker_ran
 
 if TYPE_CHECKING:
-    import sqlite3
     from pathlib import Path
 
     from tests.conftest import CanopyEnv
@@ -99,6 +101,21 @@ def test_a_row_of_an_older_model_is_measured_again(conn: sqlite3.Connection, can
         assert plan_lengths.fill(conn, state) == 1
         [row] = rows(conn)
         assert (row.version, row.problem) == (plan_metrics.VERSION, "missing")
+
+
+def test_a_measured_row_keeps_its_steps_and_decisions_but_one_of_an_older_model_need_not(
+    conn: sqlite3.Connection,
+    canopy_env: CanopyEnv,
+) -> None:
+    """The journal refuses a current row measured without its steps; a row from before they were counted lacks them."""
+    plan = recorded(conn, canopy_env.state_dir, "PROJ-1", TEXT)
+    without_steps = {"plan_id": plan.id, "measured_at": "x", "problem": None, "words": 5, "lines": 3}
+    without_steps |= {"code_blocks": 0, "tables": 0, "diagrams": 0, "decisions": 0}
+
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        records.insert(records.PlanMetric, version=plan_metrics.VERSION, **without_steps).run(conn)
+    records.insert(records.PlanMetric, version=2, **without_steps).run(conn)
+    assert [r.steps for r in rows(conn)] == [None]
 
 
 def recorded(conn: sqlite3.Connection, state: Path, key: str, text: str) -> records.Plan:
