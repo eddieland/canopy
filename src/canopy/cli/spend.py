@@ -237,7 +237,7 @@ def _models(found: Breakdown) -> list[str]:
         )
         for m in found.models
     )
-    lines.append("A run on two models counts under each. Failed is of the runs that ended, as `canopy health` counts.")
+    lines.append("A run on two models counts under each. Failed is failed/ended, as `canopy health` counts.")
     if any(m.asked is not None for m in found.models):
         lines.append("A model's runs that asked for another, as a router's did, are a line of their own.")
     return lines

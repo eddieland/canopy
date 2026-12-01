@@ -462,7 +462,8 @@ promises:
   for a run more than one model served, also which wrote each reply, keyed as the log's events key each call. It
   records how many times the runtime compacted the session, and each model's window as the list a run's model is
   checked against last gave it, so a run's peak reads against the window it ran in, not a later listing's.
-  `canopy spend` breaks each kind's cost down by model, and the web UI names each run's models on its page, and a
+  `canopy spend` breaks each kind's cost down by model, with how many of each model's runs failed, as `canopy health`
+  counts them, and the web UI names each run's models on its page, and a
   split run's on its transcript, at each call where the model changed. One read of that breakdown narrows to a
   ticket, beside the workspace's, so a model tried on one ticket's workers reads against what it costs elsewhere. A
   sandboxed run's session is in its role's own data (§24), where the host's runtime is never pointed, so canopy reads

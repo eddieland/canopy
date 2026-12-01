@@ -1160,7 +1160,7 @@ def test_canopy_spend_prints_the_spend_by_model(canopy_env: CanopyEnv, capsys: p
         ["anthropic/claude-sonnet", "workers", "1", "6", "$2.00", "0/1"],
     ]
     assert out[start + 5] == (
-        "A run on two models counts under each. Failed is of the runs that ended, as `canopy health` counts."
+        "A run on two models counts under each. Failed is failed/ended, as `canopy health` counts."
     )
 
 
