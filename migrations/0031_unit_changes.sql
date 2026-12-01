@@ -2,9 +2,9 @@
 -- --numstat` in the repository's primary clone, from where the PR's last head left its base to that head, once the PR
 -- is seen merged or closed. A run's own change (`run_changes`) runs from its start to its end, and summing a ticket's
 -- runs counts a rebase or a revert twice; this is the branch whole, kept while its commits are still in the clone,
--- since a squash, a deleted branch, or a pruned clone loses them. A row per unit's PR, replaced only when a PR seen
--- closed is later seen merged. The counts are NULL, and `missing` says why, when canopy could not count it, as for a
--- head the clone never fetched. Never removed (§26).
+-- since a squash, a deleted branch, or a pruned clone loses them. A row per unit's PR, replaced only when the PR is
+-- later seen ended in another state or at another head. The counts are NULL, and `missing` says why, when canopy could
+-- not count it, as for a head the clone never fetched. Never removed (§26).
 CREATE TABLE unit_changes (
     ticket_key      TEXT NOT NULL REFERENCES tickets(key),
     repo            TEXT NOT NULL,

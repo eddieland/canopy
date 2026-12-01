@@ -7,13 +7,15 @@ few a tick (`fill`), each the first tick after the PR is seen merged or closed, 
 clone: a squash, a deleted branch, or a pruned clone loses them later. A PR seen closed and then merged, or ended
 again at another head, is counted again; nothing else is.
 
-The merge base is with the PR's base branch as the clone last fetched it, so a merged PR waits, up to `FETCH_WAIT`,
-for a fetch of its base since the merge: a base fetched before may lack what the branch was rebased onto, and count it
-as the branch's. A PR merged with a merge commit is already in that branch, so its merge base is where it left the
-branch at the merge that took it; one the base holds with no such merge, as a fast-forward leaves it, falls back on
-where the newest of the ticket's runs there left the base. A unit is skipped, for a later tick, while its repository
-has no primary clone or the map no longer names it, and while git cannot start or times out. Anything else that keeps
-the branch from being counted, such as a head the clone never fetched, is recorded as why, so it is not tried again.
+The merge base is with the PR's base branch as the clone last fetched it, so a merged PR waits, up to `FETCH_WAIT`, for
+a fetch of its base since the merge: a base fetched before may lack what the branch was rebased onto, and count it as
+the branch's. That is read from the dates of the base's commits, as the host's merge dates the commit it makes: a
+fast-forward made outside the host leaves none newer, and waits out `FETCH_WAIT`. A PR merged with a merge commit is
+already in that branch, so its merge base is where it left the branch at the merge that took it; one the base holds with
+no such merge, as a fast-forward leaves it, falls back on where the newest of the ticket's runs there left the base. A
+unit is skipped, for a later tick, while its repository has no primary clone or the map no longer names it, and while
+git cannot start or times out. Anything else that keeps the branch from being counted, such as a head the clone never
+fetched, is recorded as why, so it is not tried again.
 
 Every read is of commits the clone already holds, by the harness's git with hooks, drivers, and textconv off (D107):
 nothing here fetches, pushes, or moves a ref. The counts and paths are the branch's, untrusted; only the totals are
