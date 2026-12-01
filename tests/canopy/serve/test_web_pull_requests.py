@@ -3,7 +3,10 @@
 Nothing here writes to a PR; a review request is the journal's.
 """
 
+from __future__ import annotations
+
 import json
+from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
@@ -12,12 +15,19 @@ from canopy.core import conversation, db
 from canopy.core.vocab import Phase, ReplyMode, TickStatus
 from canopy.infra import procs
 from canopy.serve import pull_requests
-from canopy.serve.backend import Backend
 from canopy.serve.mock import drafts as mock_drafts
 from canopy.serve.mock import feedback_plans as mock_feedback_plans
 from canopy.serve.mock import history as mock_history
 from canopy.serve.mock import reviews as mock_reviews
-from tests.canopy.web_helpers import SECRET, client, signed_in
+from tests.canopy.helpers import KEY, context
+from tests.canopy.observation_helpers import PR, check, held, observe_pr
+from tests.canopy.web_helpers import SECRET, client, signed_in, signed_in_client
+
+if TYPE_CHECKING:
+    import sqlite3
+
+    from canopy.serve.backend import Backend
+    from tests.conftest import CanopyEnv
 
 
 def test_the_list_has_each_pr_once_with_its_ticket_branch_and_latest_review(backend: Backend) -> None:
@@ -260,3 +270,73 @@ def test_drafts_staged_from_the_mock_stay_staged_on_the_next_read(backend: Backe
     assert "staged" in again.text
     [draft] = c.get("/api/pull-request/threads", params=url).json()["threads"][2]["drafts"]
     assert draft["status"] == "staged"
+
+
+def test_a_prs_page_shows_its_gates_apart_from_ci_with_their_state_and_description(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """A sign-off and a merge queue's status are the PR's gates: their state and words, never CI's (DESIGN §30)."""
+    roles = {"owners": "human", "deploy/*": "human", "merge-queue": "merge", "lint-legacy": "ignore"}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": roles}}})
+    held(canopy_env, conn, KEY)
+    db.set_unit(conn, KEY, str(canopy_env.root), "repo", pr_url=PR)
+    conn.commit()
+    c, _ = signed_in_client(context(canopy_env))
+    # No source has read it: it has no head, so no gates.
+    assert c.get("/api/pull-request", params={"url": PR}).json()["gates"] == []
+    observe_pr(conn)
+    check(conn, "build", "completed", "success")
+    check(conn, "lint-legacy", "completed", "failure", run_id=12)
+    check(conn, "owners", "in_progress", None, run_id=13, description="Waiting on\x07 1 approval from the owners")
+    check(conn, "merge-queue", "completed", "failure", run_id=14, description="Not in the merge queue")
+    check(conn, "deploy/staging", "completed", "success", run_id=15)
+    # A gate at an older head is not the PR's now.
+    check(conn, "deploy/prod", "queued", None, run_id=16, head="0ld0ld0")
+    conn.commit()
+    page = c.get("/api/pull-request", params={"url": PR}).json()
+    runs = "https://github.com/acme/repo/actions/runs"
+    assert page["gates"] == [
+        {
+            "name": "deploy/staging",
+            "role": "human",
+            "state": "passed",
+            "conclusion": "success",
+            "description": None,
+            "url": f"{runs}/15",
+        },
+        {
+            "name": "merge-queue",
+            "role": "merge",
+            "state": "failed",
+            "conclusion": "failure",
+            "description": "Not in the merge queue",
+            "url": f"{runs}/14",
+        },
+        {
+            "name": "owners",
+            "role": "human",
+            "state": "pending",
+            "conclusion": None,
+            "description": "Waiting on 1 approval from the owners",
+            "url": f"{runs}/13",
+        },
+    ]
+
+
+def test_a_pr_only_a_decision_names_finds_its_gates_by_its_repositorys_clone_url(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """No unit or review names its repository, so the one whose clone URL names the PR's gives the roles."""
+    repo = {"url": "https://github.com/acme/repo.git", "checks": {"owners": "human"}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": repo}})
+    tick_id = db.start_tick(conn, dry_run=False)
+    db.record_decision(conn, tick_id, None, "wait", "checks still running", pr=PR)
+    db.finish_tick(conn, tick_id, TickStatus.OK, "test")
+    observe_pr(conn)
+    check(conn, "owners", "in_progress", None, run_id=13)
+    conn.commit()
+    c, _ = signed_in_client(context(canopy_env))
+    page = c.get("/api/pull-request", params={"url": PR}).json()
+    assert [(g["name"], g["role"], g["state"]) for g in page["gates"]] == [("owners", "human", "pending")]

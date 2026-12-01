@@ -548,6 +548,8 @@ class _Check(_Line):
     conclusion: CheckConclusion | None = None
     run_id: Annotated[int, Field(ge=0)] | None = None
     url: _Url | None = None
+    #: What its writer says of it, cut to one line as a title is: shown to the operator, never read by the loop.
+    description: _Title | None = None
 
     @property
     def of(self) -> str:
@@ -797,6 +799,7 @@ def _insert(
                 url=line.url,
                 observed_at=now,
                 number=number,
+                description=line.description or None,
             ).or_replace().run(conn)
         case _Branch():
             records.insert(

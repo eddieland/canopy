@@ -98,7 +98,13 @@ class Pull:
     events: list[tuple[str, str]] = field(default_factory=list)
 
 
-def run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS", id_: int = 1) -> dict[str, Any]:
+def run(
+    name: str,
+    status: str = "COMPLETED",
+    conclusion: str | None = "SUCCESS",
+    id_: int = 1,
+    title: str | None = None,
+) -> dict[str, Any]:
     """A check run as the rollup lists it."""
     url = f"https://github.com/acme/api/actions/runs/{id_}/job/{id_}"
     return {
@@ -109,12 +115,24 @@ def run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS"
         "databaseId": id_,
         "detailsUrl": url,
         "url": f"https://github.com/acme/api/runs/{id_}",
+        "title": title,
     }
 
 
-def status(context: str, state: str, url: str | None = "https://ci.example.com/build/1") -> dict[str, Any]:
+def status(
+    context: str,
+    state: str,
+    url: str | None = "https://ci.example.com/build/1",
+    description: str | None = None,
+) -> dict[str, Any]:
     """A commit status as the rollup lists it."""
-    return {"__typename": "StatusContext", "context": context, "state": state, "targetUrl": url}
+    return {
+        "__typename": "StatusContext",
+        "context": context,
+        "state": state,
+        "targetUrl": url,
+        "description": description,
+    }
 
 
 @dataclass
@@ -815,10 +833,15 @@ def test_a_pr_with_more_labels_than_its_line_carries_is_not_read_whole(github: t
 def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fake, str]) -> None:
     fake, url = github
     fake.pulls["acme", "api", 7].contexts = [
-        run("build", id_=11),
+        run("build", id_=11, title="All 412 tests passed"),
         run("lint", status="IN_PROGRESS", conclusion=None, id_=12),
-        status("deploy/approval", "PENDING"),
-        status("ci/legacy", "ERROR", url="http://ci.example.com/1"),
+        status("deploy/approval", "PENDING", description="Waiting on 1 approval from the owners"),
+        status(
+            "ci/legacy",
+            "ERROR",
+            url="http://ci.example.com/1",
+            description="x" * (read_module.MAX_DESCRIPTION + 5),
+        ),
         status("ci/new", "EXPECTED", url=None),
     ]
     _, lines, _ = read(url, {"prs": [PR]})
@@ -830,6 +853,8 @@ def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fak
             "conclusion": "success",
             "run_id": 11,
             "url": "https://github.com/acme/api/actions/runs/11/job/11",
+            # What a context says of itself: a check run's title, a commit status's description.
+            "description": "All 412 tests passed",
         },
         {
             "name": "lint",
@@ -837,6 +862,7 @@ def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fak
             "conclusion": None,
             "run_id": 12,
             "url": "https://github.com/acme/api/actions/runs/12/job/12",
+            "description": None,
         },
         {
             "name": "deploy/approval",
@@ -844,10 +870,18 @@ def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fak
             "conclusion": None,
             "run_id": None,
             "url": "https://ci.example.com/build/1",
+            "description": "Waiting on 1 approval from the owners",
         },
-        # A link canopy would refuse is left out, so the PR is still read whole.
-        {"name": "ci/legacy", "status": "completed", "conclusion": "error", "run_id": None, "url": None},
-        {"name": "ci/new", "status": "pending", "conclusion": None, "run_id": None, "url": None},
+        # A link canopy would refuse is left out, so the PR is still read whole, and a long description is cut.
+        {
+            "name": "ci/legacy",
+            "status": "completed",
+            "conclusion": "error",
+            "run_id": None,
+            "url": None,
+            "description": "x" * read_module.MAX_DESCRIPTION,
+        },
+        {"name": "ci/new", "status": "pending", "conclusion": None, "run_id": None, "url": None, "description": None},
     ]
     assert {(c["pr"], c["head_sha"]) for c in checks} == {(PR, HEAD)}
 

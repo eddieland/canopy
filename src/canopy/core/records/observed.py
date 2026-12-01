@@ -203,6 +203,9 @@ class ObservedCheck(Row):
     observed_at: str
     #: Its completed run's journal number (DESIGN §35), a check run's or a commit status's run's; None while it runs.
     number: int | None
+    #: What it says of itself, a commit status's description or a check run's title, cut to one line: untrusted text,
+    #: shown beside a gate's state and never read by the loop; None where it set none.
+    description: str | None
 
 
 @dataclass(frozen=True)

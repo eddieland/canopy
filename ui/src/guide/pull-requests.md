@@ -54,6 +54,14 @@ page shows **At its limit**, with **Allow one more**, and under it the same as a
 The limit is `policy.max_reviews_per_pr`, three by default; a grant works as a ticket's does ([Allowing one more
 run](tickets#allowing-one-more-run)).
 
+A PR whose repository gives some of its checks the `human` or `merge` role, under `[repos.<repo>.checks]`, has a
+**Gates** panel under its first one: each such check at the PR's head, its state (`pending`, `passed`, `failed`, or
+`ended` for one that did neither), whether it waits on a person (`human`) or on the merge itself (`merge`), its name,
+linking out to it, and under it what the check says of itself, such as "Waiting on 1 approval". That last line is the
+check's writer's text, shown as text and never read by the loop. Gates aren't CI: a pending one doesn't hold the PR at
+`ci_running`, and a failed one sends no worker, so a PR can pass CI and still wait here on a sign-off or the merge
+queue. No rerun has ever approved a PR. The header counts the ones still open; a PR with no gates has no panel.
+
 ## Replying to your coworkers' reviews
 
 When a coworker reviews one of the loop's PRs, the worker that answers them doesn't post its replies. It drafts them,

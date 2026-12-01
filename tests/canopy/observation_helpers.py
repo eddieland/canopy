@@ -169,16 +169,18 @@ def check(
     *,
     run_id: int = 11,
     head: str = HEAD,
+    description: str | None = None,
 ) -> None:
     """Record a check of PR at `head` as a read does: the newest run of its context, and the run kept once it ends.
 
-    A completed run takes its journal number, what a `ci` cursor names; see `number_of`.
+    A completed run takes its journal number, what a `ci` cursor names; see `number_of`. `description` is what the
+    check says of itself.
     """
     done = status == "completed" and conclusion is not None
     number = item_numbers.take(conn, NumberedItem.CHECK_RUN, PR, run_id, at=FRESH) if done else None
     conn.execute(
         "INSERT OR REPLACE INTO observed_checks (pr_url, name, head_sha, status, conclusion, run_id, url, observed_at, "
-        "number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "number, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             PR,
             name,
@@ -189,6 +191,7 @@ def check(
             f"https://github.com/acme/repo/actions/runs/{run_id}",
             FRESH,
             number,
+            description,
         ),
     )
     if done:

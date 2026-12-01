@@ -3,23 +3,28 @@
 A PR is the subject here: the loop's own, by their tickets' units, every one canopy reviewed, and every one the operator
 asked canopy to review. Its page gathers what the journal holds about it from elsewhere: the operator's review request,
 the runs that pushed to it, each with its range in the PR's repository (§45), canopy's reviews of it, which open the
-reviews pages (reviews.py), and the decisions naming it. Reads only; a rationale and a run's summary are untrusted
-text.
+reviews pages (reviews.py), the decisions naming it, and the gates at its head, the checks its repository calls `human`
+or `merge` (§30), which CI's state leaves out. Reads only; a rationale, a run's summary, and a gate's description are
+untrusted text.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Final, cast
 
-from canopy.core import contract, conversation, db, review_drafts, review_runs
-from canopy.core.vocab import RunStatus
+from canopy.core import contract, conversation, db, observe, records, review_drafts, review_runs
+from canopy.core.vocab import CheckStatus, RunStatus
+from canopy.core.workspace import CheckRole
 from canopy.reviews import review_requests
 from canopy.serve import change_views, pr_list, threads
 from canopy.serve.reviews import summaries
 from canopy.serve.schema import CostTotal
 from canopy.serve.schema.review import (
+    Gate,
+    GateRoleName,
+    GateStateName,
     PullRequest,
     PullRequestDetail,
     PullRequestDraft,
@@ -31,7 +36,6 @@ from canopy.serve.views import decision, limit, run, runs_served
 if TYPE_CHECKING:
     import sqlite3
 
-    from canopy.core import records
     from canopy.core.context import Context
     from canopy.serve.backend import Backend
 
@@ -39,6 +43,8 @@ if TYPE_CHECKING:
 PULL_REQUESTS: Final = 100
 PR_RUNS: Final = 20
 PR_DECISIONS: Final = 20
+#: The roles of the checks a PR's page shows as its gates (DESIGN §30), each as the API names it.
+GATE_ROLES: Final[Mapping[CheckRole, GateRoleName]] = {CheckRole.HUMAN: "human", CheckRole.MERGE: "merge"}
 
 
 def pull_requests(ctx: Context) -> list[PullRequest]:
@@ -94,6 +100,7 @@ def pull_request(backend: Backend, ctx: Context, url: str) -> PullRequestDetail 
         decisions=[decision(d) for d in decisions],
         cost=_cost(runs, reviews),
         threads=threads.known(ctx.conn, url),
+        gates=_gates(ctx, found.repo, url),
     )
 
 
@@ -138,6 +145,51 @@ def _pull_request(conn: sqlite3.Connection, row: pr_list.KnownPr, reviews: Seque
         review_request=review_request(conn, request) if request is not None else None,
         draft=_draft(conn, reviews),
     )
+
+
+def _gates(ctx: Context, repo: str | None, url: str) -> list[Gate]:
+    """The checks at the head of the PR at `url` that its repository's map calls `human` or `merge` (DESIGN §30).
+
+    Its repository is `repo`, a unit's or a review's, or else the one whose clone URL names the PR's, for a PR only a
+    decision or a request names.
+
+    Returns:
+        Each, by name, with where it stands and what it says of itself; none while no source has read the PR's head.
+    """
+    # The head and its checks from one snapshot, so a connector's new head between the two reads hides no gate.
+    with db.read_snapshot(ctx.conn):
+        pr = records.select(records.ObservedPr).where("url = ?", url).one(ctx.conn)
+        if pr is None or pr.head_sha is None:
+            return []
+        query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, pr.head_sha)
+        found = query.order_by("name").all(ctx.conn)
+    if repo is None:
+        named = review_requests.repo_of(ctx.workspace, url)
+        repo = named.name if named is not None else None
+    roles = ctx.workspace.check_roles(repo)
+    return [
+        Gate(
+            name=c.name,
+            role=role,
+            state=_gate_state(c),
+            conclusion=c.conclusion.value if c.conclusion is not None else None,
+            description=_one_line(c.description),
+            url=c.url,
+        )
+        for c in found
+        if (role := GATE_ROLES.get(roles.role(c.name))) is not None
+    ]
+
+
+def _gate_state(check: records.ObservedCheck) -> GateStateName:
+    # As CI's checks are read (`observations._count_ci`): what passes or fails one would pass or fail a gate.
+    if check.status is not CheckStatus.COMPLETED:
+        return "pending"
+    if check.conclusion in observe.PASSED:
+        return "passed"
+    if check.conclusion in observe.FAILED:
+        return "failed"
+    return "ended"
 
 
 def _draft(conn: sqlite3.Connection, reviews: Sequence[records.ReviewRun]) -> PullRequestDraft | None:

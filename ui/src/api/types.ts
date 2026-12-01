@@ -506,6 +506,8 @@ export type ReviewSummary = Schemas['ReviewSummary']
 export type PullRequest = Schemas['PullRequest']
 /** One PR: its review runs, newest first, and the decisions that name it. */
 export type PullRequestDetail = Schemas['PullRequestDetail']
+/** A check at a PR's head its repository calls a gate, `human` or `merge` (DESIGN §30): shown apart from CI. */
+export type Gate = Schemas['Gate']
 /** One review run in full: its summary, findings anchored on its diff, the diff, and the PR's other runs. */
 export type ReviewDetail = Schemas['ReviewDetail']
 /** One finding, with the file and new-side line it falls on in the diff, when the diff shows them. */

@@ -219,6 +219,27 @@ def test_a_held_checks_re_run_is_observed_at_the_same_head_and_the_run_it_repeat
     ], "a commit status has no run to keep"
 
 
+def test_a_checks_description_is_kept_on_one_line_cut_and_none_when_blank(ctx: Context, connector_state: Path) -> None:
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    check = {"kind": "check", "pr": PR, "head_sha": "abc1234", "status": "pending"}
+    prints(
+        connector_state,
+        pr,
+        {**check, "name": "owners", "description": "Waiting on\n1 approval  from the owners"},
+        {**check, "name": "merge-queue", "description": "q" * (observe.MAX_TITLE + 10)},
+        {**check, "name": "blank", "description": "  \n "},
+        {**check, "name": "build"},
+    )
+    assert run(ctx).status is ConnectorRunStatus.OK
+    checks = records.select(records.ObservedCheck).order_by("name").all(ctx.conn)
+    assert [(c.name, c.description) for c in checks] == [
+        ("blank", None),
+        ("build", None),
+        ("merge-queue", "q" * (observe.MAX_TITLE - 3) + "..."),
+        ("owners", "Waiting on 1 approval from the owners"),
+    ]
+
+
 def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_ending_another_way(
     ctx: Context,
     connector_state: Path,
