@@ -18,6 +18,10 @@ const PLAN: PlanSummary = {
     approved_channel: null,
     approved_reason: null,
     effort: null,
+    split: null,
+    split_reason: null,
+    steps: 2,
+    large: false,
     epic_plan: null,
 }
 
@@ -184,6 +188,21 @@ describe('PlanCard', () => {
 
         await renderCard()
         expect((await screen.findByTestId('plan-card')).textContent).not.toContain('effort')
+    })
+
+    it('says canopy counts a plan large, and a split its planner recommends, and neither under the bar', async () => {
+        const plan = { ...PLAN, steps: 4, large: true, split: 'recommended' as const, split_reason: 'Two PRs.' }
+        const newest = PLANS.newest === null ? null : { ...PLANS.newest, plan }
+        await renderCard({ newest })
+        const card = (await screen.findByTestId('plan-card')).textContent
+        expect(card).toContain('sizelarge, 4 steps')
+        expect(card).toContain('splitrecommended')
+        cleanup()
+
+        await renderCard()
+        const plain = (await screen.findByTestId('plan-card')).textContent
+        expect(plain).not.toContain('large')
+        expect(plain).not.toContain('split')
     })
 
     it('says changes are asked of a proposed plan, which waits on the planner now, not on you', async () => {

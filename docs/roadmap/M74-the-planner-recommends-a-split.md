@@ -72,4 +72,7 @@ split approved, the pieces filed, started in order, and each PR under 400 hand-w
 2026-12-01 figures measured again, the share of tickets past 400 hand-written lines beside 31 of 119, and how many
 split requests came after a PR was open.
 
-Status: not started.
+Status: in progress. Stage 1 is built: the plan's `## Split` and the result's `split`, with its reason, kept with the
+plan; a plan of three steps or more marked large in `plan_review`, `canopy show`, and the plan's page; and a planner's
+approval counted only for a plan that says no split and is not large. Chosen conservatively, for the operator to
+change: a plan marked large is never approved on its planner's word. Stage 2 is next.

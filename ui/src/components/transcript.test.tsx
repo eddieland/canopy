@@ -120,6 +120,8 @@ function step(n: number, model: string | null = null): TranscriptEntry {
 const VIEW: TranscriptView = {
     grouped: false,
     setGrouped: () => {},
+    thinking: false,
+    setThinking: () => {},
     typed: '',
     found: '',
     setTyped: () => {},
@@ -666,6 +668,54 @@ describe('TranscriptPanel', () => {
         expect(chart().queryByRole('radiogroup')).toBeNull()
         rerender(<TranscriptPanel transcript={transcript()} running={false} page="run" />)
         expect(chart().getByRole('radiogroup')).toBeDefined()
+    })
+
+    it('keeps only the thinking with Thinking, searched as the rest are, and every event again once off', () => {
+        const entries: TranscriptEntry[] = [
+            { kind: 'text', call: 1, at: AT, text: 'the test reads a stale fixture', reasoning: true, cut: false },
+            ...ENTRIES,
+            { kind: 'text', call: 3, at: AT, text: 'retry with the fixture rebuilt', reasoning: true, cut: false },
+        ]
+        render(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        const toggle = screen.getByRole('button', { name: 'Thinking' })
+        fireEvent.click(toggle)
+        expect(toggle.getAttribute('aria-pressed')).toBe('true')
+        expect(rows().getByText('the test reads a stale fixture')).toBeDefined()
+        expect(rows().getByText('retry with the fixture rebuilt')).toBeDefined()
+        expect(rows().queryByText('I will read the failing test first.')).toBeNull()
+        expect(rows().queryByText('Trying again.')).toBeNull()
+
+        search('stale')
+        expect(rows().queryByText('retry with the fixture rebuilt')).toBeNull()
+        expect(readout()).toBe('1 line, 1 row')
+        search('Trying')
+        expect(screen.getByText('no thought holds “Trying”')).toBeDefined()
+        search('')
+
+        // By call shows every call, and turns Thinking off.
+        fireEvent.click(screen.getByRole('button', { name: 'By call' }))
+        expect(screen.getByRole('button', { name: 'Thinking' }).getAttribute('aria-pressed')).toBe('false')
+        fireEvent.click(screen.getByRole('button', { name: 'By call' }))
+        expect(rows().getByText('Trying again.')).toBeDefined()
+    })
+
+    it('shows every event of a session with no thinking, though the page kept Thinking on', () => {
+        render(
+            <TranscriptPanel transcript={transcript()} running={false} page="run" view={{ ...VIEW, thinking: true }} />,
+        )
+        expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
+        expect(rows().getByText('I will read the failing test first.')).toBeDefined()
+    })
+
+    it('offers Thinking only when the session thought and did something else too', () => {
+        const { rerender } = render(<TranscriptPanel transcript={transcript()} running={false} page="run" />)
+        expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
+        const entries: TranscriptEntry[] = [
+            { kind: 'text', call: 1, at: AT, text: 'one thought', reasoning: true, cut: false },
+            { kind: 'text', call: 1, at: AT, text: 'and another', reasoning: true, cut: false },
+        ]
+        rerender(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
     })
 
     it('folds long thinking to its first lines, and shows the rest on a click', () => {

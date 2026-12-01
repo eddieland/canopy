@@ -1064,7 +1064,9 @@ reader, so no table repeats them.
   output is tinted in place as a review's diff is, every character as written. A tool this does not know keeps its
   input's values on its line. Each keeps its input and output under, as written. A
   runtime error is tinted `status-failed`. The header has the session id, then a hairline rule and the modes: the
-  order, By call, and All open, a `Toggle` that opens every call. Above the rows, how many tool calls, failed and
+  order, By call, Thinking, and All open, a `Toggle` that opens every call. Thinking keeps only the agent's thinking, in
+  order, and the search searches it alone; it and By call turn each other off, and it is offered, and holds, only
+  where the session has thinking and other events too. Above the rows, how many tool calls, failed and
   refused ones, and model calls, and at that line's end a search field (`Find lines`), which keeps only the rows with
   a line that holds it, every character taken literally, says how many that is, and marks its matches on the accent's
   tint as the search page's are; a tool call whose input or output holds it opens to it, and a search nothing matches
@@ -1093,9 +1095,9 @@ reader, so no table repeats them.
   grew, sits raised, and a line under the chart says what grew it: the step on the call before, then what that call
   printed, largest first, each its share of the step by its characters, at most five and then how many more; the first
   call's line splits it into the prompt and the runtime's own. Each entry named is a button that shows its row, open or
-  closed: it turns By call and the search off, scrolls the row to the window's middle, focuses it, and sets it on the
-  accent's tint. A session with fewer than two calls the runtime counted tokens for has the line alone, with no chart:
-  one bar says nothing the line does not.
+  closed: it turns By call, Thinking, and the search off, scrolls the row to the window's middle, focuses it, and
+  sets it on the accent's tint. A session with fewer than two calls the runtime counted tokens for has the line alone,
+  with no chart: one bar says nothing the line does not.
 - **A tick's output** (`TickOutputPanel`, `src/components/raw-output.tsx`) is the overseer's file as written, under the
   tick's transcript, and **a run's output** (`RunOutputPanel`) its log the same way: one muted line naming the file
   until `Show output`, a `Disclosure` in the header, opens it. A tick that kept no file has no Output panel: its
