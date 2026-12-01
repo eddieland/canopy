@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 from canopy.cli.main import main
-from canopy.core import commit_hooks, db, review_diff, run_changes
-from canopy.core.vocab import ResumeReason, RunKind, RunStatus
+from canopy.core import commit_hooks, db, file_kinds, review_diff, run_changes
+from canopy.core.vocab import FileKind, ResumeReason, RunKind, RunStatus
 from canopy.infra import logs
 from canopy.loop import gc_pass, readback
 from canopy.runs import changes, checkpoint, task_starts, tasks
@@ -32,6 +32,7 @@ from tests.canopy.scenario_helpers import dispatches
 from tests.conftest import executable, git
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     from canopy.core import records
@@ -107,10 +108,71 @@ def test_an_implement_records_the_bases_commit_origins_head_and_the_merge_base_a
     assert (row.files_changed, row.lines_added, row.lines_removed) == (1, 1, 0)
     [counted] = run_changes.files_of(scenario.conn, ran.id, "repo")
     assert (counted.path, counted.old_path, counted.added, counted.removed) == ("a.txt", None, 1, 0)
+    assert (counted.kind, row.hand_added, row.hand_removed) == (FileKind.HAND, 1, 0)
     shown = scenario.operator("show", f"run:{ran.id}").out
     assert f"\nChanged:\n  repo  {base[:12]}..{head[:12]}, from its base, merge base {base[:12]}\n" in shown
     assert f"\n    its change {review_diff.run_path_for(ran.row.log_path, 'repo')}\n" in shown
     assert f"\n    against its base {review_diff.run_path_for(ran.row.log_path, 'repo')}\n" in shown
+
+
+def test_each_file_is_marked_by_who_wrote_it_and_the_lines_by_hand_are_totalled_apart(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """The branch's `.gitattributes`, canopy's own list, and the map's `generated_paths` each name what a tool wrote."""
+    del git_pool
+    scenario.configures("workspace", repos={"repo": {"generated_paths": ["openapi/"]}})
+    files = {
+        ".gitattributes": "gen/** linguist-generated",
+        "gen/client.py": "a\nb",
+        "package-lock.json": "{}",
+        "tests/__snapshots__/test_page.ambr": "s",
+        "openapi/spec.yaml": "o",
+        "app.py": "x\ny\nz",
+    }
+    write = " && ".join(f"mkdir -p $(dirname {name}) && printf '{text}\\n' > {name}" for name, text in files.items())
+    commit = [["sh", "-c", write], ["git", "add", "-A"], ["git", "commit", "--quiet", "-m", "PROJ-1: files"]]
+    ran = scenario.run(worker=worker_does(*commit, push()))
+    [row] = changed(scenario, ran)
+    assert (row.files_changed, row.lines_added, row.hand_added, row.hand_removed) == (6, 9, 4, 0)
+    kinds = {f.path: f.kind for f in run_changes.files_of(scenario.conn, ran.id, "repo")}
+    assert kinds == {
+        ".gitattributes": FileKind.HAND,
+        "app.py": FileKind.HAND,
+        "gen/client.py": FileKind.GENERATED,
+        "openapi/spec.yaml": FileKind.GENERATED,
+        "package-lock.json": FileKind.LOCKFILE,
+        "tests/__snapshots__/test_page.ambr": FileKind.SNAPSHOT,
+    }
+
+
+def test_the_attributes_of_many_files_are_read_in_batches(scenario: Scenario, git_pool: GitPool) -> None:
+    """Each batch's output is bounded by its own paths, so a change of many short paths is classed whole."""
+    del git_pool
+    names = ["a", "b", "c", "yarn.lock", "e"]
+    write = " && ".join(f"echo x > {name}" for name in names)
+    commit = [["sh", "-c", write], ["git", "add", "-A"], ["git", "commit", "--quiet", "-m", "PROJ-1: files"]]
+    read = checkpoint.Git.result
+    with (
+        mock.patch.object(changes, "_ATTR_BATCH", 2),
+        mock.patch.object(checkpoint.Git, "result", autospec=True, side_effect=read) as git_ran,
+    ):
+        ran = scenario.run(worker=worker_does(*commit, push()))
+    assert len([c for c in git_ran.call_args_list if "check-attr" in c.args]) == 3
+    kinds = [f.kind for f in run_changes.files_of(scenario.conn, ran.id, "repo")]
+    assert kinds == [FileKind.HAND, FileKind.HAND, FileKind.HAND, FileKind.HAND, FileKind.LOCKFILE]
+    [row] = changed(scenario, ran)
+    assert (row.hand_added, row.lines_added) == (4, 5)
+
+
+def test_files_canopy_cannot_tell_who_wrote_are_counted_without_kinds(scenario: Scenario, git_pool: GitPool) -> None:
+    """When git does not name every file's attributes, the count stands, with no kinds and no lines by hand."""
+    del git_pool
+    with mock.patch.object(file_kinds, "attributes", autospec=True, return_value={}):
+        ran = scenario.run(worker=worker_does(*writes("a.txt", "the change"), push()))
+    [row] = changed(scenario, ran)
+    assert (row.files_changed, row.lines_added, row.hand_added, row.hand_removed) == (1, 1, None, None)
+    assert [f.kind for f in run_changes.files_of(scenario.conn, ran.id, "repo")] == [None]
 
 
 def test_a_resume_starts_from_origins_previous_head_and_its_own_diff_holds_the_fix_alone(
@@ -441,6 +503,7 @@ def test_the_end_is_the_head_the_push_check_read_though_someone_pushes_after_it(
         start: checkpoint.Start,
         pushed: checkpoint.Pushed,
         marks: commit_hooks.Marks,
+        generated_paths: Iterable[str],
         log_path: str | Path,
         log: logs.TickAdapter,
     ) -> run_changes.Change:
@@ -456,6 +519,7 @@ def test_the_end_is_the_head_the_push_check_read_though_someone_pushes_after_it(
             start=start,
             pushed=pushed,
             marks=marks,
+            generated_paths=generated_paths,
             log_path=log_path,
             log=log,
         )

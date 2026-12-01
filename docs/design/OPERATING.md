@@ -67,10 +67,12 @@ The Connectors page reads the sources' runs (§30) over the same local days, a t
 source's runs ended, how long they took against its timeout, the lines canopy refused, and each source now, as
 `canopy status` names it. It counts runs the attention list never shows, since only a tick's raises `connector_failed`.
 The Reviews page counts feedback as the monthly report does, by reviewer, trusted or not, with each first review's wait
-on GitHub's clock alone: a PR with no such time is counted apart, never given a proxy. Beside it, the feedback plans
-(§32) with how each was approved and the planner's estimate beside the resumes that followed, and canopy's own
-reviewer's runs, dismissals, and drafts. The Plans page sorts each ticket plan by how it went (the planner's approval,
-the operator's as written or after a change, sent back) and by the level of `policy.planner_may_approve` its run was
+on GitHub's clock alone: a PR with no such time is counted apart, never given a proxy. Beside it, the feedback rounds:
+each feedback plan (§32) with how it was approved and the planner's estimate beside the resumes that followed, and,
+where no plan covers it, each `resume` for a review or a reply, so `policy.feedback_plan = "off"` still has rounds; and
+canopy's own reviewer's runs, dismissals, and drafts.
+The Plans page sorts each ticket plan by how it went (the planner's approval, the operator's as written or after a
+change, sent back) and by the level of `policy.planner_may_approve` its run was
 offered (§25), which the run keeps, with the time to approve against the plan's length and the `resume` runs its ticket
 needed after, so the key is loosened on what each level let through. A length is measured from the plan's file as its
 planner wrote it, never the operator's edit: its words, and the lines it fills in the plan editor, an estimate fitted

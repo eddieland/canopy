@@ -271,7 +271,7 @@ function reviewsTiles(found: ReviewsReport | undefined): ReadoutTile[] {
         {
             key: 'rounds',
             label: 'feedback rounds',
-            hint: 'The feedback plans written',
+            hint: 'The feedback plans written, and the resumes that answered feedback without one',
             value: figures?.rounds,
             delta: readoutDelta(figures?.rounds, before?.rounds, wholeChange),
         },
@@ -520,31 +520,33 @@ function reviewerColumns(reviewers: readonly ReviewsReviewer[]): ReportColumn<Re
 }
 
 /**
- * The window's feedback plans, the newest first: each with its ticket, how it was approved, and its run, and canopy's
- * turnaround on it, from the review that started it to the push that answered it.
+ * The window's feedback rounds, the newest first: each feedback plan, and each resume that answered feedback without
+ * one, with its ticket, how it went ahead, and its run, and canopy's turnaround on it, from the review that started it
+ * to the push that answered it.
  */
 function Rounds({ rounds, span }: { rounds: ReviewsRound[]; span: string }) {
     if (rounds.length === 0) {
-        return <Empty size="panel">no feedback plan was written in these {span}</Empty>
+        return <Empty size="panel">no feedback round in these {span}</Empty>
     }
     return (
         <ReportTable
             rows={rounds}
             columns={ROUND_COLUMNS}
-            rowKey={(r) => String(r.plan_id)}
-            label="Feedback plans"
+            rowKey={(r) => String(r.run_id)}
+            label="Feedback rounds"
             testId="reviews-round-table"
-            rowTestId={(r) => `reviews-round-${r.plan_id}`}
+            rowTestId={(r) => `reviews-round-${r.plan_id ?? `run-${r.run_id}`}`}
         />
     )
 }
 
 /**
- * A feedback plan's columns: its run, its ticket, how it went ahead, its estimate, the resumes after it, what it cost,
- * and its turnaround, with its parts or why it has none in the time's tip, and when it was written.
+ * A feedback round's columns: its run, the plan's or the resume's without one, its ticket, how it went ahead, its
+ * estimate, the resumes, what it cost, and its turnaround, with its parts or why it has none in the time's tip, and
+ * when it began.
  */
 const ROUND_COLUMNS: ReportColumn<ReviewsRound>[] = [
-    { key: 'plan', kind: 'name', label: 'plan', cell: (r) => <RunLink id={r.run_id} /> },
+    { key: 'plan', kind: 'name', label: 'run', cell: (r) => <RunLink id={r.run_id} /> },
     { key: 'ticket', kind: 'word', label: 'ticket', cell: (r) => <TicketLink ticketKey={r.ticket_key} /> },
     {
         key: 'approved',
@@ -574,10 +576,10 @@ const ROUND_COLUMNS: ReportColumn<ReviewsRound>[] = [
             </span>
         ),
     },
-    { key: 'written', kind: 'age', label: 'written', cell: (r) => <Age at={r.created_at} variant="ago" /> },
+    { key: 'written', kind: 'age', label: 'began', cell: (r) => <Age at={r.created_at} variant="ago" /> },
 ]
 
-/** What a feedback plan and the resumes after it cost; null when neither reported a cost. */
+/** What a feedback round's plan and resumes cost; null when none reported a cost. */
 function roundCost(round: ReviewsRound) {
     const spent = [round.plan_cost_usd, round.resume_cost_usd].filter((c) => c !== null)
     return <Cost usd={spent.length === 0 ? null : spent.reduce((sum, c) => sum + c, 0)} />

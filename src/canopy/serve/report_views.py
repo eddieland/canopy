@@ -940,8 +940,8 @@ def _turnaround(found: review_report.Turnaround | None) -> ReviewsTurnaround | N
     if found is None:
         return None
     return ReviewsTurnaround(
-        to_plan_hours=found.to_plan.total_seconds() / 3600,
-        to_approval_hours=found.to_approval.total_seconds() / 3600,
+        to_plan_hours=_hours(found.to_plan),
+        to_approval_hours=_hours(found.to_approval),
         to_resume_hours=found.to_resume.total_seconds() / 3600,
         to_push_hours=found.to_push.total_seconds() / 3600,
     )

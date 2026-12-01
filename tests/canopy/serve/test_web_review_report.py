@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
+from unittest import mock
 
 import pytest
 
@@ -16,6 +17,8 @@ from canopy.core.vocab import (
     DismissalReason,
     PlanEffort,
     PlanStatus,
+    PoolKind,
+    ResumeReason,
     ReviewDraftStatus,
     ReviewRunStatus,
     ReviewState,
@@ -34,6 +37,7 @@ if TYPE_CHECKING:
 TIMED: Final = "https://github.com/acme/web/pull/7"
 UNTIMED: Final = "https://github.com/acme/web/pull/8"
 OLD: Final = "https://github.com/acme/web/pull/9"
+API: Final = "https://github.com/acme/api/pull/3"
 
 
 def test_the_reviews_report_reads_the_mocks_week_and_month(backend: Backend) -> None:
@@ -280,6 +284,90 @@ def test_a_round_without_a_push_or_feedback_is_not_timed(canopy_env: CanopyEnv) 
     assert (found["turnarounds"], found["median_turnaround_hours"], found["median_turnaround"]) == (0, None, None)
     [pr] = found["pull_requests"]
     assert (pr["approved"], pr["approved_at"], pr["rounds_to_approval"]) == (0, None, None)
+
+
+def test_a_resume_for_feedback_without_a_plan_is_a_round(canopy_env: CanopyEnv) -> None:
+    """With feedback plans off, a resume for a review is the round: timed from the review to its push, without a plan.
+
+    A resume for red checks alone is no round, and one that follows a plan is counted with the plan, not again.
+    """
+    ctx = context(canopy_env)
+    db.migrate(ctx.conn, resources.migrations_dir())
+    conn, now = ctx.conn, datetime.now(UTC)
+    worker_ran(conn, RunKind.IMPLEMENT, earlier(now, 4), prs={"web": TIMED})
+    observed_pr(conn, TIMED, ready_at=earlier(now, 4))
+    check_ran(conn, TIMED, "aaa", "test", CheckConclusion.SUCCESS, earlier(now, 3, 20))
+    feedback_left(conn, TIMED, "dana", earlier(now, 3, 12), ReviewState.CHANGES_REQUESTED)
+    resume = worker_ran(
+        conn,
+        RunKind.RESUME,
+        earlier(now, 3, 10),
+        prs={"web": TIMED},
+        reasons=[ResumeReason.REVIEW],
+        cost=1.5,
+    )
+    check_ran(conn, TIMED, "bbb", "test", CheckConclusion.FAILURE, earlier(now, 3, 8))
+    worker_ran(conn, RunKind.RESUME, earlier(now, 3, 6), prs={"web": TIMED}, reasons=[ResumeReason.CI])
+    feedback_left(conn, TIMED, "dana", earlier(now, 2), ReviewState.APPROVED)
+    plan_id = plan(conn, earlier(now, 1, 10), cost=None, effort=None, channel="web", current=True)
+    followed = worker_ran(conn, RunKind.RESUME, earlier(now, 1, 8), reasons=[ResumeReason.REVIEW])
+    records.update(records.Run).set(feedback_plan_id=plan_id).where("id = ?", followed).run(conn)
+
+    c, _ = signed_in_client(ctx)
+    found = c.get("/api/reports/reviews").json()
+    assert [(r["plan_id"], r["run_id"]) for r in found["rounds"]] == [(plan_id, mock.ANY), (None, resume)]
+    unplanned = found["rounds"][1]
+    assert (unplanned["status"], unplanned["approved_channel"], unplanned["pull_requests"]) == (None, None, [TIMED])
+    assert (unplanned["resumes"], unplanned["resume_cost_usd"], unplanned["review_at"]) == (
+        1,
+        1.5,
+        _iso(earlier(now, 3, 12)),
+    )
+    assert unplanned["answered_at"] == _iso(earlier(now, 3, 8))
+    assert unplanned["turnaround_hours"] == pytest.approx(4.0)
+    parts = {"to_plan_hours": None, "to_approval_hours": None, "to_resume_hours": 2.0, "to_push_hours": 2.0}
+    assert unplanned["turnaround"] == pytest.approx(parts)
+    assert (found["turnarounds"], found["median_turnaround"]) == (1, pytest.approx(parts))
+    # The plan's own round is in Estimates; the resume without one is not.
+    assert [(e["effort"], e["plans"]) for e in found["efforts"]] == [(None, 1)]
+    [pr] = found["pull_requests"]
+    assert (pr["rounds"], pr["cost_usd"], pr["rounds_to_approval"]) == (2, 1.5, 1)
+    assert found["previous"]["rounds"] == 0
+
+
+def test_a_resume_without_a_plan_reads_only_the_prs_it_could_have_answered(canopy_env: CanopyEnv) -> None:
+    """Its ticket's PRs named before it, in a repository it leased; untimed without a head seen before it.
+
+    A resume on a ticket with no PR observed is no round.
+    """
+    ctx = context(canopy_env)
+    db.migrate(ctx.conn, resources.migrations_dir())
+    conn, now = ctx.conn, datetime.now(UTC)
+    worker_ran(conn, RunKind.IMPLEMENT, earlier(now, 4), prs={"web": TIMED, "api": API})
+    for url, repo in ((TIMED, "web"), (API, "api")):
+        observed_pr(conn, url, ready_at=earlier(now, 4))
+        records.insert(records.TicketUnit, ticket_key="PROJ-1", repo=repo, pr_url=url).run(conn)
+    feedback_left(conn, TIMED, "dana", earlier(now, 3, 12), ReviewState.CHANGES_REQUESTED)
+    resume = worker_ran(conn, RunKind.RESUME, earlier(now, 3, 10), reasons=[ResumeReason.REVIEW])
+    records.insert(
+        records.RunSlot,
+        run_id=resume,
+        repo="web",
+        slot_path="/pool/web/1",
+        lease_id="l1",
+        lease_holder="canopy",
+        pool=PoolKind.CANOPY,
+    ).run(conn)
+    # The first check run a source saw on the PR: no head before the resume to tell a push from.
+    check_ran(conn, TIMED, "bbb", "test", CheckConclusion.SUCCESS, earlier(now, 3, 8))
+    worker_ran(conn, RunKind.IMPLEMENT, earlier(now, 2), prs={"web": UNTIMED})
+    observed_pr(conn, UNTIMED, ready_at=earlier(now, 2))
+    worker_ran(conn, RunKind.RESUME, earlier(now, 1), key="PROJ-9", reasons=[ResumeReason.REVIEW])
+
+    c, _ = signed_in_client(ctx)
+    [only] = c.get("/api/reports/reviews").json()["rounds"]
+    assert (only["run_id"], only["pull_requests"], only["review_at"]) == (resume, [TIMED], _iso(earlier(now, 3, 12)))
+    assert (only["answered_at"], only["turnaround_hours"]) == (None, None)
 
 
 def test_the_reviews_report_carries_the_window_before_its_own(canopy_env: CanopyEnv) -> None:

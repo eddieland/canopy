@@ -45,6 +45,8 @@ def change(
         None,
         commit_count,
         rebased,
+        None,
+        None,
     )
 
 

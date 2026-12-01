@@ -425,8 +425,10 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   keep needing three resumes, the planner is an optimist, and now you have the receipts.
 - **Feedback rounds**: each feedback plan written in the window, with its ticket, who approved it (you on the web, you
   from the CLI, or the planner when it judged the plan needs no review), its effort, the resumes that went ahead on it
-  with what the round spent, and its **turnaround**. Hover a turnaround for its parts, or a dash for the step its clock
-  still waits on.
+  with what the round spent, and its **turnaround**. With `policy.feedback_plan` off, canopy answers feedback with no
+  plan, so each resume that started for a review or a reply is a round of its own, marked **no plan**; a resume for red
+  checks or a conflict alone is not a round. Hover a turnaround for its parts, or a dash for the step its clock still
+  waits on.
 - **canopy's reviewer**: its review **runs**, what they **cost**, the **findings dismissed**, and the **drafts
   published** as figures across the top; hover the last for where every draft stands. Under them, its runs by purpose
   (`own` for a ticket's PR, `request` for one you asked for) and how they ended, with what they cost, and the findings
@@ -434,12 +436,14 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   `trust.trusted_reviewers`, which decides whether workers act on its findings without you.
 - **By pull request**: each PR with its ticket, time to first review with a bar against the slowest PR's, reviews,
   changes requested, **approved**, comments, feedback rounds, the **rounds to approval**, what those rounds cost, and
-  the time from ready to merge. Rounds to approval counts the feedback plans approved before its first approval: `0`
-  means a reviewer approved it before canopy had to answer anything, and a dash that nobody has approved it yet.
+  the time from ready to merge. Rounds to approval counts the rounds that went ahead before its first approval, a plan
+  approved or a resume without one: `0` means a reviewer approved it before canopy had to answer anything, and a dash
+  that nobody has approved it yet.
 
 The rest of the page times your reviewers; **turnaround** times canopy. It runs from the review that started a round
 to the push that answered it, in four parts: review to plan, plan to your approval (or the planner's), approval to
-the resume starting, and the resume to its push. A push is seen as the first check run on a new head, so a PR whose
+the resume starting, and the resume to its push. A round with no plan has two: review to the resume starting, and the
+resume to its push. A push is seen as the first check run on a new head, so a PR whose
 checks no source watches never stops the clock, and its round goes untimed rather than guessed at. The tile is the
 median of the rounds answered in the window, and its tip has each part's own median, which is where you learn
 whether a round takes four hours because the planner is slow or because the plan sat waiting on you over lunch. Each

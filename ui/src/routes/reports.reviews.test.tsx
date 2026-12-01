@@ -30,7 +30,7 @@ const REPORT: ReviewsReport = {
         pull_requests: 1,
         first_reviews: 1,
         median_first_review_hours: 1.5,
-        rounds: 2,
+        rounds: 3,
     },
     reviews: 4,
     first_reviews: 1,
@@ -93,6 +93,27 @@ const REPORT: ReviewsReport = {
         },
     ],
     rounds: [
+        {
+            // A resume that answered a review without a plan, under `policy.feedback_plan = "off"`.
+            plan_id: null,
+            ticket_key: 'PROJ-1',
+            run_id: 22,
+            created_at: '2026-10-08T12:00:00Z',
+            status: null,
+            approved_channel: null,
+            effort: null,
+            pull_requests: [PR],
+            plan_cost_usd: null,
+            resumes: 1,
+            resume_cost_usd: 1,
+            review_at: '2026-10-08T11:00:00Z',
+            approved_at: null,
+            resume_started_at: '2026-10-08T12:00:00Z',
+            resume_ended_at: '2026-10-08T12:30:00Z',
+            answered_at: '2026-10-08T13:00:00Z',
+            turnaround_hours: 2,
+            turnaround: { to_plan_hours: null, to_approval_hours: null, to_resume_hours: 1, to_push_hours: 1 },
+        },
         {
             plan_id: 2,
             ticket_key: 'PROJ-1',
@@ -174,7 +195,7 @@ function bars(row: HTMLElement | undefined): string[] {
 }
 
 /** A feedback plan's turnaround cell, in its row of the Feedback rounds table. */
-function turnaround(id: number): HTMLElement {
+function turnaround(id: number | string): HTMLElement {
     return within(screen.getByTestId(`reviews-round-${id}`)).getByTestId('reviews-round-turnaround')
 }
 
@@ -185,7 +206,7 @@ describe('the Reviews page', () => {
         const tileKeys = ['reviews', 'prs', 'first-reviews', 'median-wait', 'rounds']
         expect(
             [...tileKeys, 'turnaround'].map((key) => within(tiles).getByTestId(`reviews-${key}`).textContent),
-        ).toEqual(['4', '1', '1', '3.0h', '2', '5.5h'])
+        ).toEqual(['4', '1', '1', '3.0h', '3', '5.5h'])
         expect(tileKeys.map((key) => within(tiles).getByTestId(`reviews-${key}-delta`).textContent)).toEqual([
             '−2 on the 7 days before',
             'same as the 7 days before',
@@ -319,12 +340,19 @@ describe('the Reviews page', () => {
         expect(planned.textContent).toContain('the planner')
         expect(within(planned).getByRole('link', { name: 'run:20' })).toBeTruthy()
         expect(screen.getByTestId('reviews-round-2').textContent).toContain('you, on the web')
+        const unplanned = screen.getByTestId('reviews-round-run-22')
+        expect(unplanned.textContent).toContain('no plan')
+        expect(within(unplanned).getByRole('link', { name: 'run:22' })).toBeTruthy()
     })
 
     it("times canopy's turnaround on each round, and says why one has none", async () => {
         await renderPage(REPORT)
         expect(within(await screen.findByTestId('reviews-round-table')).getByText('turnaround')).toBeTruthy()
-        expect([turnaround(1).textContent, turnaround(2).textContent]).toEqual(['5.5h', '–'])
+        expect([turnaround(1).textContent, turnaround(2).textContent, turnaround('run-22').textContent]).toEqual([
+            '5.5h',
+            '–',
+            '2.0h',
+        ])
         fireEvent.focus(within(turnaround(2)).getByText('–'))
         expect((await screen.findAllByText('No resume went ahead on it yet')).length).toBeGreaterThan(0)
     })
@@ -394,8 +422,8 @@ describe('the Reviews page', () => {
         expect(screen.getByText("nobody reviewed or commented on canopy's PRs in these 7 days")).toBeTruthy()
         // With nothing to draw there is nothing to export.
         expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
-        // Estimates and Feedback rounds each say so.
-        expect(screen.getAllByText('no feedback plan was written in these 7 days')).toHaveLength(2)
+        expect(screen.getByText('no feedback plan was written in these 7 days')).toBeTruthy()
+        expect(screen.getByText('no feedback round in these 7 days')).toBeTruthy()
         expect(screen.getByText('canopy reviewed nothing in these 7 days')).toBeTruthy()
         expect(screen.queryByTestId('reviews-dismissal-table')).toBeNull()
         expect(screen.getByTestId('reviews-turnaround').textContent).toBe('–')
