@@ -1,8 +1,11 @@
 """A ticket's branch is counted from where it left its base to the PR's last head, once the PR ends (DESIGN §45)."""
 
+import os
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
+from unittest import mock
 
 import pytest
 
@@ -12,6 +15,7 @@ from canopy.core.vocab import PrState
 from canopy.infra import procs
 from canopy.loop import unit_changes
 from tests.canopy.conftest import Ws
+from tests.canopy.helpers import ended_tick
 from tests.conftest import CanopyEnv, git
 
 KEY: Final = "PROJ-1"
@@ -64,8 +68,9 @@ def pr_ended(
     key: str = KEY,
     repo: str = "api",
     url: str = URL,
+    merged_at: datetime | None = None,
 ) -> None:
-    """`key`'s unit in `repo` has the PR `url`, which the reader last saw `state` at `head`."""
+    """`key`'s unit in `repo` has the PR `url`, which the reader last saw `state` at `head`, merged at `merged_at`."""
     db.touch_ticket(conn, key, "acme")
     records.insert(records.TicketUnit, ticket_key=key, repo=repo, branch=BRANCH, pr_url=url).or_replace().run(conn)
     records.insert(
@@ -78,7 +83,37 @@ def pr_ended(
         state=state,
         draft=False,
         observed_at=db.now(),
+        merged_at=None if merged_at is None else db.format_time(merged_at),
     ).or_replace().run(conn)
+
+
+def elsewhere(ws: Ws, tmp_path: Path) -> Path:
+    """Another clone of api's origin, where someone else pushes.
+
+    Returns:
+        The clone.
+    """
+    other = tmp_path / "elsewhere"
+    git("clone", "--quiet", str(ws.origins["api"]), str(other), cwd=tmp_path)
+    return other
+
+
+def run_left_base(conn: sqlite3.Connection, fork: str) -> None:
+    """A run of `KEY` in api that recorded `fork` as where its branch left the base."""
+    cursor = conn.execute(
+        "INSERT INTO runs (tick_id, ticket_key, kind, branch, started_at, ended_at, status, log_path) "
+        "VALUES (?, ?, 'implement', ?, ?, ?, 'done', '/nowhere/run.log')",
+        (ended_tick(conn, db.now()), KEY, BRANCH, db.now(), db.now()),
+    )
+    records.insert(
+        records.RunChange,
+        run_id=cursor.lastrowid,
+        repo="api",
+        merge_base_sha=fork,
+        start_on_base=False,
+        change_kept=False,
+        branch_kept=False,
+    ).run(conn)
 
 
 def recorded(conn: sqlite3.Connection) -> list[records.UnitChange]:
@@ -176,3 +211,57 @@ def test_a_tick_counts_at_most_its_limit(ws: Ws, ctx: Context) -> None:
     assert unit_changes.fill(ctx, limit=2) == 2
     assert unit_changes.fill(ctx, limit=2) == 1
     assert len(recorded(ctx.conn)) == 3
+
+
+def test_a_merged_pr_waits_for_a_fetch_of_its_base_since_the_merge(ws: Ws, ctx: Context, tmp_path: Path) -> None:
+    branch_pushed(ws)
+    other = elsewhere(ws, tmp_path)
+    merged = datetime.now(UTC) + timedelta(hours=1)
+    # Someone else moves main on, rebases the branch onto it, and squashes it in, as the PR merges.
+    with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": merged.isoformat()}):
+        newer = commit(other, "newer.txt", 4)
+        git("push", "--quiet", "origin", "main", cwd=other)
+        git("checkout", "--quiet", BRANCH, cwd=other)
+        git("rebase", "--quiet", "main", cwd=other)
+        head = git("rev-parse", "HEAD", cwd=other)
+        git("push", "--quiet", "--force", "origin", BRANCH, cwd=other)
+        git("checkout", "--quiet", "main", cwd=other)
+        git("merge", "--quiet", "--squash", BRANCH, cwd=other)
+        git("commit", "--quiet", "-m", "squashed", cwd=other)
+        git("push", "--quiet", "origin", "main", cwd=other)
+    clone = ws.clone("api")
+    git("fetch", "--quiet", "origin", BRANCH, cwd=clone)
+    pr_ended(ctx.conn, head, merged_at=merged)
+
+    assert unit_changes.fill(ctx) == 0
+    git("fetch", "--quiet", "origin", cwd=clone)
+    assert unit_changes.fill(ctx) == 1
+
+    [row] = recorded(ctx.conn)
+    assert (row.merge_base_sha, row.files_changed, row.lines_added, row.missing) == (newer, 2, 5, None)
+
+
+def test_a_base_never_fetched_since_the_merge_is_recorded_as_why_after_a_week(ws: Ws, ctx: Context) -> None:
+    _, head = branch_pushed(ws)
+    merged = datetime.now(UTC) + timedelta(hours=1)
+    pr_ended(ctx.conn, head, merged_at=merged)
+
+    assert unit_changes.fill(ctx, now=merged + timedelta(days=6)) == 0
+    assert unit_changes.fill(ctx, now=merged + timedelta(days=8)) == 1
+
+    [row] = recorded(ctx.conn)
+    assert (row.files_changed, row.missing) == (None, "main was not fetched in the primary clone since the PR merged")
+
+
+def test_a_fast_forwarded_branch_is_counted_from_where_its_last_run_left_the_base(ws: Ws, ctx: Context) -> None:
+    fork, head = branch_pushed(ws)
+    clone = ws.clone("api")
+    git("push", "--quiet", "--force", "origin", f"{BRANCH}:main", cwd=clone)
+    git("fetch", "--quiet", "origin", cwd=clone)
+    pr_ended(ctx.conn, head)
+    run_left_base(ctx.conn, fork)
+
+    unit_changes.fill(ctx)
+
+    [row] = recorded(ctx.conn)
+    assert (row.merge_base_sha, row.files_changed, row.lines_added, row.missing) == (fork, 2, 5, None)

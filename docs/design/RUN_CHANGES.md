@@ -64,9 +64,10 @@ A subject is the operator's alone: an agent reading the run is told how many com
 A run's range runs from its start to its end, so a ticket's runs summed count a rebase or a revert twice. Once a unit's
 PR is seen merged or closed, a live tick counts its branch whole, once: files and lines from where the PR's last head
 left its base, at the merge that took it for a merge commit, to that head, by the harness's git in the primary clone,
-a row per unit's PR beside `ticket_units`. It is counted then because a squash, a deleted branch, or a pruned clone
-loses the commits later; a head the clone lacks is recorded as why, never fetched. A report or a size bar reads a
-ticket's size from it without git.
+a row per unit's PR beside `ticket_units`. A merged PR waits for a fetch of its base since the merge, as a base read
+before it may lack what the branch was rebased onto. It is counted then because a squash, a deleted branch, or a
+pruned clone loses the commits later; a head the clone lacks is recorded as why, never fetched. A report or a size
+bar reads a ticket's size from it without git.
 
 ### What holds it (TRUST_MODEL T1, T4, T5)
 
