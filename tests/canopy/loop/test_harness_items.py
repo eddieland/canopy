@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from canopy.core import db, plans, records
-from canopy.core.vocab import Decider, PassReason, RunStatus, TickStatus
+from canopy.core.vocab import Decider, PassReason, PlanSplit, RunStatus, TickStatus
 from canopy.loop import attention, harness_items, phases
 from tests.canopy.helpers import (
     EPIC_PLAN,
@@ -480,6 +480,38 @@ def test_a_running_worker_wants_no_run_so_raises_no_attempt_limit(
     observed.commit()
     running_run(context(canopy_env), KEY, private=False)
     assert "attempt_limit" not in reasons(canopy_env)
+
+
+@pytest.mark.parametrize(
+    ("steps", "split", "said"),
+    [
+        (2, None, ""),
+        (2, PlanSplit.NONE, ""),
+        (3, None, " (large, 3 steps)"),
+        (3, PlanSplit.NONE, " (large, 3 steps)"),
+        (4, PlanSplit.RECOMMENDED, " (large, 4 steps; its planner recommends a split)"),
+        (1, PlanSplit.RECOMMENDED, " (its planner recommends a split)"),
+    ],
+)
+def test_plan_review_marks_a_plan_past_the_bar_large_and_names_the_split_its_planner_recommends(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    *,
+    steps: int,
+    split: PlanSplit | None,
+    said: str,
+) -> None:
+    """The steps are the harness's count, whatever the planner said: a warning, which refuses nothing (DESIGN §25)."""
+    ctx = context(canopy_env)
+    run_id = running_run(ctx, KEY, private=False)
+    db.finish_run(ctx.conn, "runs", run_id, RunStatus.DONE, None)
+    text = PLAN + "".join(f"\n### Step {n}: Part {n}\n\nDo part {n}.\n" for n in range(1, steps + 1))
+    plan = plans.record(ctx.conn, KEY, run_id, plans.write(ctx.state_dir, KEY, run_id, text), split=split)
+    ctx.conn.commit()
+    [found] = [i for i in harness_items.raised(ctx, None, NOW) if i.reason == harness_items.PLAN_REVIEW]
+    assert found.detail == (
+        f"plan {plan.id}{said} waits: canopy show {KEY}, then canopy plan {KEY} --approve or canopy reply {KEY}"
+    )
 
 
 def test_epic_drift_names_the_member_the_epic_and_the_ids(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:

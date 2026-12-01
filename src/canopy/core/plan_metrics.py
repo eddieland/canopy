@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 #: The model's version, kept with each plan's cached measurements (`plan_lengths`): raise it when a change to the model
 #: below, or to where a plan's text is found, would measure a plan differently, and every plan is measured again.
 VERSION: Final = 3
+#: A plan of this many `### Step` headings or more is large (DESIGN §25): marked so where the operator reviews it, and
+#: never approved on its planner's word alone. Three steps held 25 of the 31 plans whose PR passed 400 hand-written
+#: lines, and marked about one plan in three (MEASUREMENTS 2026-12-01). The planner's prompts name it in words.
+LARGE_STEPS: Final = 3
 #: The characters of body text the plan editor fits on a line, at its widest.
 LINE_CHARS: Final = 100
 #: The characters of a table's row the editor fits on a line: its smaller type takes more.
@@ -64,6 +68,14 @@ class Metrics:
     steps: int
     #: Its `### Decision` headings: the choices its planner left to the operator.
     decisions: int
+
+    def large(self) -> bool:
+        """Whether the plan is large, by the steps its planner divided the work into.
+
+        Returns:
+            True for `LARGE_STEPS` steps or more.
+        """
+        return self.steps >= LARGE_STEPS
 
 
 def measure(text: str) -> Metrics:

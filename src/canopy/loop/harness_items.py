@@ -11,8 +11,8 @@ the derivation's rows and the journal, and records it marked as its own, so no i
 - `review_limit`, for a unit `review_pending` whose PR has had its review runs (§21); `review_failed`, for a PR whose
   latest review run failed, until a newer one starts or the PR is seen merged or closed;
 - `attempt_limit`, for a unit, or a ticket's plan, whose next run, as the rows say, is past its limit (§8);
-- `plan_review`, while a plan waits on the operator, and `plan_changed`, while an approved plan's file is no longer the
-  text they approved (§25, §32).
+- `plan_review`, while a plan waits on the operator, saying when it is large or its planner recommends a split, and
+  `plan_changed`, while an approved plan's file is no longer the text they approved (§25, §32).
 
 Beside them it raises four the overseer never recorded (`attention.ONLY_FROM_CAUSES`): `ticket_changed`, a warning
 that refuses nothing, while a ticket's title or description as observed is not what it was when its current plan was
@@ -45,8 +45,8 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit, urlunsplit
 
-from canopy.core import conversation, db, epics, observe, passed_reviews, plans, records, review_runs, sql
-from canopy.core.vocab import CheckStatus, Phase, PlanStatus, PrState, ResumeReason, ReviewRunStatus, RunKind
+from canopy.core import conversation, db, epics, observe, passed_reviews, plan_lengths, plans, records, review_runs, sql
+from canopy.core.vocab import CheckStatus, Phase, PlanSplit, PlanStatus, PrState, ResumeReason, ReviewRunStatus, RunKind
 from canopy.core.workspace import CheckRole
 from canopy.loop import attention
 from canopy.reviews import grants
@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
     from collections.abc import Set as AbstractSet
     from datetime import datetime
+    from pathlib import Path
 
     from canopy.core.context import Context
     from canopy.loop.phases import Derived
@@ -601,7 +602,10 @@ def _plans(ctx: Context, ticket: records.Ticket) -> Iterator[Raised]:
     key, conn, state_dir = ticket.key, ctx.conn, ctx.state_dir
     plan = plans.current(conn, key)
     if plan is not None and plans.waits(conn, ticket) and plans.question(conn, key) is None:
-        detail = f"plan {plan.id} waits: canopy show {key}, then canopy plan {key} --approve or canopy reply {key}"
+        size = _plan_size(conn, state_dir, plan)
+        detail = (
+            f"plan {plan.id}{size} waits: canopy show {key}, then canopy plan {key} --approve or canopy reply {key}"
+        )
         yield Raised(key, PLAN_REVIEW, detail)
     elif plan is not None and plan.status is PlanStatus.APPROVED and plans.approved_text(state_dir, plan) is None:
         path = plans.path_for(state_dir, key, plan.run_id)
@@ -635,6 +639,20 @@ def _plans(ctx: Context, ticket: records.Ticket) -> Iterator[Raised]:
         path = plans.path_for(state_dir, key, found.run_id)
         detail = f"feedback plan {found.id} of {key}, {path}, is no longer the text you approved: approve it again"
         yield Raised(key, PLAN_CHANGED, detail)
+
+
+def _plan_size(conn: sqlite3.Connection, state_dir: Path, plan: records.Plan) -> str:
+    """What a waiting plan's `plan_review` says of its size (DESIGN §25): a warning, which refuses nothing.
+
+    Returns:
+        ` (large, N steps)` for a plan the harness counts large, with its planner's recommended split named too, or the
+        empty string for neither.
+    """
+    measured = plan_lengths.read(conn, state_dir, [plan]).get(plan.id)
+    said = [f"large, {measured.steps} steps"] if measured is not None and measured.large() else []
+    if plan.split is PlanSplit.RECOMMENDED:
+        said.append("its planner recommends a split")
+    return f" ({'; '.join(said)})" if said else ""
 
 
 def _feedback_waits(conn: sqlite3.Connection, ticket: records.Ticket) -> bool:
