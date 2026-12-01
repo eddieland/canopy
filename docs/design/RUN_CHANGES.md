@@ -65,6 +65,16 @@ by run, with the flaky kicks between them (§23) and the harness's own pushes ma
 on the branch without leaving canopy. The note §8 step 5 writes about a commit that lacks a mark stays, for the report.
 A subject is the operator's alone: an agent reading the run is told how many commits there were.
 
+### The branch as it ended
+
+A run's range runs from its start to its end, so a ticket's runs summed count a rebase or a revert twice. Once a unit's
+PR is seen merged or closed, a live tick counts its branch whole, once: files and lines, those written by hand apart as
+a run's are, from where the PR's last head left its base, at the merge that took it for a merge commit, to that head, by
+the harness's git in the primary clone, a row per unit's PR beside `ticket_units`. A merged PR waits for a fetch of its
+base since the merge, as a base read before it may lack what the branch was rebased onto. It is counted then because a
+squash, a deleted branch, or a pruned clone loses the commits later; a head the clone lacks is recorded as why, never
+fetched. A report or a size bar reads a ticket's size from it without git.
+
 ### What holds it (TRUST_MODEL T1, T4, T5)
 
 - The harness reads a slot as it already does after a worker under `approve`: commits alone, by its own git with
