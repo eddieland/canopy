@@ -1001,6 +1001,28 @@ def test_each_kind_s_spend_is_split_by_the_models_its_sessions_name(tmp_path: Pa
     assert {(m.workspace_runs, m.workspace_cost_usd) for m in found} == {(None, None)}  # the workspace's own
 
 
+def test_a_models_runs_say_how_many_ended_and_how_many_of_those_failed(tmp_path: Path, journals: Journals) -> None:
+    """Failed is as `canopy health` counts it: a worker that asked a question did not fail; a running one is open."""
+    conn = journals.open(tmp_path / "canopy.db")
+    ticket(conn, "PROJ-1")
+    first = tick(conn, earlier(NOW, 0, 3), 0.5)
+    served(conn, "ticks", first, ("anthropic/claude-haiku", 1, 0.5))
+    failed = tick(conn, earlier(NOW, 0, 2), 0.5, status="overseer_failed")
+    served(conn, "ticks", failed, ("anthropic/claude-haiku", 1, 0.5))
+    for n, status in enumerate(["done", "blocked", "crashed", "unpushed", "running"], start=1):
+        run(conn, first, "PROJ-1", earlier(NOW, 0, 2), 1.0, None)
+        conn.execute("UPDATE runs SET status = ? WHERE id = ?", (status, n))
+        served(conn, "runs", n, ("openai/gpt-x", 1, 1.0))
+    run(conn, first, "PROJ-1", earlier(NOW, 0, 2), 1.0, None)  # no session: no model named
+    conn.execute("UPDATE runs SET status = 'timeout' WHERE id = 6")
+    found = spend.breakdown(conn, NOW, 1, state_dir=STATE_DIR).models
+    assert [(m.kind, m.model, m.runs, m.ended, m.failed) for m in found] == [
+        ("overseer", "anthropic/claude-haiku", 2, 2, 1),
+        ("workers", "openai/gpt-x", 5, 4, 2),
+        ("workers", None, 1, 1, 1),
+    ]
+
+
 def test_the_runs_no_session_named_a_model_for_are_unread_apart_from_none(tmp_path: Path, journals: Journals) -> None:
     """Unread is a session canopy has yet to read: running, never read, or a failed read; the rest were read to none."""
     conn = journals.open(tmp_path / "canopy.db")
@@ -1130,14 +1152,16 @@ def test_canopy_spend_prints_the_spend_by_model(canopy_env: CanopyEnv, capsys: p
     assert main(["spend", "--days", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
     start = out.index(next(line for line in out if line.startswith("model ")))
-    assert [line.split() for line in out[start : start + 6]] == [
-        ["model", "kind", "runs", "replies", "spent"],
-        ["anthropic/claude-haiku", "overseer", "1", "4", "$0.50"],
-        ["(unread)", "overseer", "1", "-", "$0.25"],
-        ["openai/gpt-x", "workers", "2", "15", "$3.00"],
-        ["anthropic/claude-sonnet", "workers", "1", "6", "$2.00"],
-        ["A", "run", "on", "two", "models", "counts", "under", "each."],
+    assert [line.split() for line in out[start : start + 5]] == [
+        ["model", "kind", "runs", "replies", "spent", "failed"],
+        ["anthropic/claude-haiku", "overseer", "1", "4", "$0.50", "0/1"],
+        ["(unread)", "overseer", "1", "-", "$0.25", "0/1"],
+        ["openai/gpt-x", "workers", "2", "15", "$3.00", "0/2"],
+        ["anthropic/claude-sonnet", "workers", "1", "6", "$2.00", "0/1"],
     ]
+    assert out[start + 5] == (
+        "A run on two models counts under each. Failed is of the runs that ended, as `canopy health` counts."
+    )
 
 
 def test_canopy_spend_says_when_no_run_s_models_were_read(
