@@ -170,6 +170,7 @@ from canopy.core.records.tickets import (
     SplitChild,
     Ticket,
     TicketUnit,
+    UnitChange,
 )
 from canopy.core.records.ticks import (
     Decision,
@@ -297,6 +298,7 @@ __all__ = [
     "TicketGrant",
     "TicketOverride",
     "TicketUnit",
+    "UnitChange",
     "Update",
     "UpkeepRun",
     "View",

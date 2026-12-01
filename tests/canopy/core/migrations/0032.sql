@@ -1,5 +1,15 @@
--- sha256 of 0032_plan_steps_and_decisions.sql: b4316867aa16c80be86777b64b4c6ae7f5ddb155812a8461b704e6234677f647
+-- sha256 of 0032_unit_changes.sql: 2aa02db0aefff8854864e6a0cb5f5365988de9fac87827bf9aff7f9142942e81
 
--- Creates no table, so seeds no row; a plan measured with its steps and decisions shows the columns are taken.
-UPDATE plan_metrics SET version = 3, steps = 4, decisions = 1
-WHERE plan_id = (SELECT min(plan_id) FROM plan_metrics WHERE problem IS NULL);
+INSERT INTO unit_changes (
+    ticket_key, repo, pr_url, state, base_ref, merge_base_sha, head_sha, files_changed, lines_added, lines_removed,
+    hand_added, hand_removed, recorded_at
+)
+VALUES (
+    (SELECT min(key) FROM tickets), 'repo', 'https://github.com/acme/api/pull/7', 'merged', 'main', 'abc1234',
+    'def5678', 3, 40, 12, 30, 2, '2026-12-01T10:00:00Z'
+);
+INSERT INTO unit_changes (ticket_key, repo, pr_url, state, head_sha, missing, recorded_at)
+VALUES (
+    (SELECT min(key) FROM tickets), 'repo', 'https://github.com/acme/api/pull/8', 'closed', 'abc9999',
+    'its head is not in the primary clone', '2026-12-01T10:00:00Z'
+);

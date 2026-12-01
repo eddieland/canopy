@@ -28,7 +28,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Final, Literal, LiteralString
 
 from canopy.core import contract, db, records, run_models, runtime_sessions, sql
-from canopy.core.vocab import RunKind, SessionsRead
+from canopy.core.vocab import ChoreRunStatus, ReviewRunStatus, RunKind, RunStatus, SessionsRead, TickStatus
 
 if TYPE_CHECKING:
     import sqlite3
@@ -82,6 +82,21 @@ _TABLES: Final[Mapping[Kind, tuple[_Table, sql.Fragment]]] = {
 }
 #: Every kind of agent run by its table and the condition on the table's rows, the overseer's ticks included.
 KIND_TABLES: Final[Mapping[Kind, tuple[_Table, sql.Fragment]]] = {"overseer": ("ticks", _EVERY), **_TABLES}
+#: The statuses each kind of run ends in when it did not do what it was started for, as `canopy health` and By model
+#: count failures. A worker that asked a question (`blocked`) or that the operator stopped did, as did a tick that
+#: closed `ok`. A plan run (§25), an old triage before a plan among them, is a run of the `runs` table, and fails as a
+#: worker does; so does a task's run (§36).
+_WORKER_FAILED: Final = frozenset(
+    {RunStatus.FAILED, RunStatus.UNKNOWN, RunStatus.UNPUSHED, RunStatus.CRASHED, RunStatus.TIMEOUT},
+)
+FAILED: Final[Mapping[Kind, AbstractSet[str]]] = {
+    "overseer": frozenset(TickStatus) - {TickStatus.RUNNING, TickStatus.OK},
+    "workers": _WORKER_FAILED,
+    "plans": _WORKER_FAILED,
+    "chores": frozenset(ChoreRunStatus) - {ChoreRunStatus.RUNNING, ChoreRunStatus.OK},
+    "reviews": frozenset(ReviewRunStatus) - {ReviewRunStatus.RUNNING, ReviewRunStatus.DONE},
+    "tasks": _WORKER_FAILED,
+}
 #: The run tables whose rows name a ticket: a worker's or a plan's run, and a review's of the ticket's PR.
 _TICKET_TABLES: Final[AbstractSet[_Table]] = frozenset({"runs", "review_runs"})
 #: The budget whole, as a percentage of it: the alert always sent.
@@ -312,6 +327,10 @@ class ModelSpend:
     runs: int
     replies: int
     cost_usd: float | None
+    #: Of `runs`, how many have ended.
+    ended: int
+    #: Of those, how many ended in a status the kind fails in (`FAILED`), as `canopy health` counts them.
+    failed: int
     #: The model canopy asked the runtime for, as each run recorded it, when it is another than the one that served: a
     #: router, such as `github-copilot/auto`, which sent the runs on to `model`, or a model that did not serve. Such
     #: runs are a row of their own, apart from the runs asked for `model` itself. None when the runs asked for `model`,
@@ -1349,11 +1368,29 @@ def models(
 # those of its runs no session named a model for, under None, the unread ones first.
 def _models_of(conn: sqlite3.Connection, kind: Kind, since: str, until: str, ticket: str | None) -> list[ModelSpend]:
     found = [
-        ModelSpend(kind=kind, model=m.model, runs=m.runs, replies=m.replies, cost_usd=m.cost_usd, asked=m.asked)
+        ModelSpend(
+            kind=kind,
+            model=m.model,
+            runs=m.runs,
+            replies=m.replies,
+            cost_usd=m.cost_usd,
+            ended=m.ended,
+            failed=m.failed,
+            asked=m.asked,
+        )
         for m in _named_models(kind, since, until, ticket).all(conn)
     ]
     found.extend(
-        ModelSpend(kind=kind, model=None, runs=u.runs, replies=0, cost_usd=u.cost_usd, unread=bool(u.unread))
+        ModelSpend(
+            kind=kind,
+            model=None,
+            runs=u.runs,
+            replies=0,
+            cost_usd=u.cost_usd,
+            ended=u.ended,
+            failed=u.failed,
+            unread=bool(u.unread),
+        )
         for u in _unnamed_models(kind, since, until, ticket).all(conn)
     )
     return found
@@ -1368,6 +1405,8 @@ class _NamedModel(records.View):
     runs: int
     replies: int
     cost_usd: float
+    ended: int
+    failed: int
 
 
 @dataclass(frozen=True)
@@ -1377,6 +1416,8 @@ class _UnnamedModel(records.View):
     unread: bool | None
     runs: int
     cost_usd: float | None
+    ended: int
+    failed: int
 
 
 # A ticket's row with the workspace's for the same kind and model beside it. The ticket's runs are among the
@@ -1395,8 +1436,9 @@ def _named_models(kind: Kind, since: str, until: str, ticket: str | None = None)
     return (
         records.view(
             _NamedModel,
-            "m.model, {} AS asked, count(*) AS runs, SUM(m.replies) AS replies, SUM(m.cost_usd) AS cost_usd",
+            "m.model, {} AS asked, count(*) AS runs, SUM(m.replies) AS replies, SUM(m.cost_usd) AS cost_usd, {}",
             sql.frag(_ASKED_ANOTHER),
+            _outcomes(kind),
         )
         .from_("{} r CROSS JOIN run_models m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
@@ -1414,8 +1456,9 @@ def _unnamed_models(kind: Kind, since: str, until: str, ticket: str | None = Non
     return (
         records.view(
             _UnnamedModel,
-            "{} AS unread, count(*) AS runs, SUM(r.cost_usd) AS cost_usd",
+            "{} AS unread, count(*) AS runs, SUM(r.cost_usd) AS cost_usd, {}",
             run_models.unread(table),
+            _outcomes(kind),
         )
         .from_("{} r", sql.name(table))
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
@@ -1424,6 +1467,14 @@ def _unnamed_models(kind: Kind, since: str, until: str, ticket: str | None = Non
         .where("NOT EXISTS (SELECT 1 FROM run_models m WHERE m.run_table = ? AND m.run_id = r.id)", table)
         .group_by("unread")
         .order_by("unread DESC")
+    )
+
+
+# How many of a kind's runs, `r`, ended, and how many of those failed, as `ended` and `failed`.
+def _outcomes(kind: Kind) -> sql.Fragment:
+    return sql.frag(
+        "SUM(r.status != 'running') AS ended, SUM({}) AS failed",
+        sql.in_("r.status", sorted(FAILED[kind])),
     )
 
 

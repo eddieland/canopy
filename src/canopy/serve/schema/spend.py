@@ -213,6 +213,10 @@ class SpendModel(Model):
     cost_usd: float | None = None
     """What the sessions priced those replies at, in US dollars; for the runs no session named a model for, what the
     runs reported, None when none did."""
+    ended: int
+    """Of `runs`, how many have ended."""
+    failed: int
+    """Of those, how many ended in a status their kind fails in, as the Health page counts them."""
     workspace_runs: int | None = None
     """For a row narrowed to a ticket, the workspace's runs of its kind on its model in the window, the ticket's among
     them, to compare with; None for a row of the whole workspace."""

@@ -69,6 +69,7 @@ from canopy.loop import (
     requested_reviews,
     spawns,
     state,
+    unit_changes,
     upkeep,
 )
 from canopy.memory import attention as memory_attention
@@ -554,7 +555,7 @@ def _steps(
         # First, so a tick whose reconcile fails, as one on a full disk may, still frees what retention lets go.
         with _step(Step.GC):
             gc_pass.run(ctx, tick_id, log)
-            _measure_plans(ctx, log)
+            _measure(ctx, log)
     with _step(Step.RECONCILE):
         try:
             # Reviews first: a review whose `_review` is gone returns its slot, and then frees worker capacity.
@@ -655,6 +656,13 @@ def _step(step: Step) -> Iterator[tracing.Span]:
         run_metrics.timed("canopy.tick.step.duration", time.monotonic() - began, step=step)
 
 
+# What the journal measures a few a tick, each from what it already holds: the plans, and the branches of the PRs that
+# ended.
+def _measure(ctx: Context, log: logs.TickAdapter) -> None:
+    _measure_plans(ctx, log)
+    _count_ended_branches(ctx, log)
+
+
 # The plans the journal has no current measurements of, a few a tick (`plan_lengths`). A failure is logged, and the
 # tick goes on: the Plans report measures what is missing itself.
 def _measure_plans(ctx: Context, log: logs.TickAdapter) -> None:
@@ -665,6 +673,18 @@ def _measure_plans(ctx: Context, log: logs.TickAdapter) -> None:
         return
     if measured:
         log.info("plans measured", extra={"plans": measured})
+
+
+# What the branch of each PR that ended changed, a few a tick (`unit_changes`), from what the last tick observed. A
+# failure is logged, and the tick goes on.
+def _count_ended_branches(ctx: Context, log: logs.TickAdapter) -> None:
+    try:
+        counted = unit_changes.fill(ctx)
+    except Exception as e:
+        log.exception("ended branches not counted", extra={"error": str(e)})
+        return
+    if counted:
+        log.info("ended branches counted", extra={"units": counted})
 
 
 def _start_tasks(

@@ -998,6 +998,8 @@ def spend_model(found: spending.ModelSpend) -> SpendModel:
         runs=found.runs,
         replies=found.replies,
         cost_usd=found.cost_usd,
+        ended=found.ended,
+        failed=found.failed,
         workspace_runs=found.workspace_runs,
         workspace_cost_usd=found.workspace_cost_usd,
         asked=found.asked,

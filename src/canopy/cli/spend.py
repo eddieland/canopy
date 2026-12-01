@@ -225,7 +225,7 @@ def _models(found: Breakdown) -> list[str]:
     def line(model: str, kind: str, *counts: str) -> str:
         return f"{model:<{width}} {kind:<{_DAY_WIDTH}}" + "".join(f"{c:>{_COST_WIDTH}}" for c in counts)
 
-    lines = [line("model", "kind", "runs", "replies", "spent")]
+    lines = [line("model", "kind", "runs", "replies", "spent", "failed")]
     lines.extend(
         line(
             _model_name(m),
@@ -233,10 +233,11 @@ def _models(found: Breakdown) -> list[str]:
             str(m.runs),
             str(m.replies) if m.model is not None else "-",
             cost_text(m.cost_usd),
+            f"{m.failed}/{m.ended}",
         )
         for m in found.models
     )
-    lines.append("A run on two models counts under each.")
+    lines.append("A run on two models counts under each. Failed is failed/ended, as `canopy health` counts.")
     if any(m.asked is not None for m in found.models):
         lines.append("A model's runs that asked for another, as a router's did, are a line of their own.")
     return lines

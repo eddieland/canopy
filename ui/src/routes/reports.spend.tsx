@@ -68,6 +68,8 @@ import {
     kindsOffered,
     listedModels,
     modelKind,
+    modelFailedHint,
+    modelFailedText,
     modelKey,
     modelRows,
     monthName,
@@ -161,6 +163,9 @@ const EST_TOKENS_HINT =
 
 // What a model's runs count, and why a kind's runs can have no model named, on hover.
 const MODEL_RUNS_HINT = 'The runs it wrote a reply of: a run on two models counts under each'
+const MODEL_FAILED_HINT =
+    'Of its runs that ended, those that failed, as the Health page counts them: a run on two models counts under ' +
+    'each. Tickets differ, so a model tried on a few hard ones reads worse than it is. Hover a figure for the share'
 const PER_RUN_HINT = 'What it spent over its runs: a run on two models counts its share of the cost under each'
 const WORKSPACE_HINT =
     "What the workspace's runs of the kind spent on the model, over its runs: this ticket's among them, every other " +
@@ -1043,8 +1048,8 @@ function Models({
 
 /**
  * By model's columns: the model, a link to the runs page's runs on it of kind `of` where it lists them (`listed`), its
- * runs and replies, what it spent with a bar of the dearest's, per run, and, narrowed to a ticket, the workspace's per
- * run beside it.
+ * runs and replies, what it spent with a bar of the dearest's, per run, how many of its ended runs failed, and,
+ * narrowed to a ticket, the workspace's per run beside it.
  */
 function modelColumns(
     models: readonly ModelRow[],
@@ -1071,6 +1076,14 @@ function modelColumns(
             bar: (m) => barPercent(m.cost_usd, spent),
         },
         { key: 'per-run', kind: 'figure', label: 'per run', hint: PER_RUN_HINT, cell: (m) => <Cost usd={perRun(m)} /> },
+        {
+            key: 'failed',
+            kind: 'figure',
+            label: 'failed',
+            hint: MODEL_FAILED_HINT,
+            cell: modelFailedText,
+            tip: modelFailedHint,
+        },
     ]
     if (ticket !== undefined) {
         columns.push({

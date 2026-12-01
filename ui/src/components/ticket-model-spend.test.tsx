@@ -16,6 +16,8 @@ const OPUS: SpendModel = {
     cost_usd: 2.2,
     workspace_runs: 5,
     workspace_cost_usd: 4.4,
+    ended: 2,
+    failed: 0,
     asked: null,
     unread: false,
 }
