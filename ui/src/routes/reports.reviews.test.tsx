@@ -231,7 +231,10 @@ describe('the Reviews page', () => {
         expect(within(panel).getByRole('heading', { level: 2 }).textContent).toBe('Who did what by day')
         const lanes = within(panel).getAllByTestId('reviews-activity-lane')
         // carol's three and dana's two, each lane's name over its days with its total.
-        expect(lanes.map((lane) => lane.firstElementChild?.textContent)).toEqual(['carol3 total', 'dana2 total'])
+        expect(within(lanes[0] ?? panel).getByText('carol')).toBeTruthy()
+        expect(within(lanes[0] ?? panel).getByText('3 total')).toBeTruthy()
+        expect(within(lanes[1] ?? panel).getByText('dana')).toBeTruthy()
+        expect(within(lanes[1] ?? panel).getByText('2 total')).toBeTruthy()
         // The chart is the eye's: nothing in it is a stop for the keyboard.
         expect(within(panel).getByTestId('reviews-activity-chart').querySelector('[tabindex]')).toBeNull()
         const [carol, dana] = lanes.map((lane) => within(lane))

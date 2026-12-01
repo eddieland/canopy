@@ -65,6 +65,16 @@ def test_the_reviews_report_reads_the_mocks_week_and_month(backend: Backend) -> 
 
     month = c.get("/api/reports/reviews", params={"days": 30}).json()
     assert (month["first_reviews"], month["untimed"]) == (5, 2)
+    # Each on the day it was left: dana asked for changes on the 17th and approved on the 18th.
+    assert [(a["day"], a["author"], a["approved"], a["changes_requested"], a["comments"]) for a in month["activity"]][
+        :5
+    ] == [
+        ("2026-09-09", "erin", 1, 0, 0),
+        ("2026-09-17", "alice", 0, 0, 1),
+        ("2026-09-17", "dana", 0, 1, 1),
+        ("2026-09-18", "dana", 1, 0, 0),
+        ("2026-09-24", "alice", 1, 0, 0),
+    ]
     assert [(e["effort"], e["plans"], e["resumes"]) for e in month["efforts"]] == [
         ("small", 3, 2),
         ("medium", 1, 0),

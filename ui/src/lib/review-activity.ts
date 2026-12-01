@@ -127,7 +127,12 @@ export function activityChart(
 ): ActivityChartData {
     const by = new Map<string, ReviewsActivity[]>()
     for (const row of activity) {
-        by.set(row.author, [...(by.get(row.author) ?? []), row])
+        const theirs = by.get(row.author)
+        if (theirs === undefined) {
+            by.set(row.author, [row])
+        } else {
+            theirs.push(row)
+        }
     }
     const ranked = [...by.entries()]
         .map(([author, rows]) => ({ author, rows, total: rows.reduce((sum, row) => sum + activitySum(row), 0) }))
