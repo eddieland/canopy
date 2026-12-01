@@ -363,7 +363,7 @@ def windows(conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
         observed = {p.url: p for p in named.all(conn)}
         said = pr_feedback.feedback(conn, observed)
         pr_plans = _pr_plans(conn, observed)
-        unplanned = _unplanned(conn, namings.until, every, observed)
+        unplanned = _unplanned(conn, namings.until, every, observed, namings.units)
         return [
             _window(
                 conn,
@@ -654,17 +654,20 @@ class _Unplanned:
     """A `resume` for feedback that no feedback plan covers, and the PRs it answered for."""
 
     run: _Resume
-    #: Its ticket's PRs a run named, but those that merged before it started.
+    #: Its ticket's PRs among those observed that a run named before it started and that had not merged by then, in
+    #: the repositories it leased a slot in.
     prs: Sequence[str]
 
 
 # Every `resume` that started before `until` for review feedback or a reply, that names no feedback plan and spent
-# none, with the PRs of its ticket among `observed`, the earliest first.
+# none, with the PRs it answered for, the earliest first; one with none of `observed` is left out, as a plan's round
+# is seen only through its PRs.
 def _unplanned(
     conn: sqlite3.Connection,
     until: str,
     tracked: Mapping[str, tracked_prs.TrackedPr],
     observed: Mapping[str, records.ObservedPr],
+    units: Mapping[str, records.TicketUnit],
 ) -> list[_Unplanned]:
     query = (
         sql.select("id, ticket_key, cost_usd, started_at, ended_at")
@@ -677,21 +680,30 @@ def _unplanned(
         )
         .order_by("started_at, id")
     )
-    by_ticket: dict[str, list[str]] = {}
+    runs = records.fetch_all(conn, _Resume, query)
+    leased: dict[int, set[str]] = {}
+    for slot in records.select(records.RunSlot).where_in("run_id", [r.id for r in runs]).all(conn):
+        if slot.repo is not None:
+            leased.setdefault(slot.run_id, set()).add(slot.repo)
+    by_ticket: dict[str, list[tracked_prs.TrackedPr]] = {}
     for url, pr in tracked.items():
         if url in observed:
-            by_ticket.setdefault(pr.ticket, []).append(url)
-    return [
-        _Unplanned(
-            run=run,
-            prs=sorted(
-                url
-                for url in by_ticket.get(run.ticket_key, ())
-                if (merged := observed[url].merged_at) is None or db.parse_time(merged) > db.parse_time(run.started_at)
-            ),
+            by_ticket.setdefault(pr.ticket, []).append(pr)
+    found: list[_Unplanned] = []
+    for run in runs:
+        began = db.parse_time(run.started_at)
+        repos = leased.get(run.id)
+        prs = sorted(
+            pr.url
+            for pr in by_ticket.get(run.ticket_key, ())
+            if db.parse_time(pr.first_named) <= began
+            and ((merged := observed[pr.url].merged_at) is None or db.parse_time(merged) > began)
+            # A PR whose repository canopy does not know, it keeps; one in a repository the run held no slot in, not.
+            and (repos is None or (unit := units.get(pr.url)) is None or unit.repo is None or unit.repo in repos)
         )
-        for run in records.fetch_all(conn, _Resume, query)
-    ]
+        if prs:
+            found.append(_Unplanned(run=run, prs=prs))
+    return found
 
 
 @dataclass(frozen=True)
@@ -788,13 +800,16 @@ def _started_by(read: str, url: str, reads: _Reads) -> str | None:
 
 
 # When a source first observed a check run on `url` after the resume that started at `started` began, on a head other
-# than `head`, the one a plan read, else the PR's last head observed before it started; None with none.
+# than `head`, the one a plan read, else the PR's last head observed before it started; None with neither, since a
+# head nobody saw before cannot be told from a new one.
 def _pushed(url: str, head: str | None, started: str, reads: _Reads) -> str | None:
     runs = reads.checks.get(url, ())
     began = db.parse_time(started)
     if head is None:
         before = [r for r in runs if db.parse_time(r.observed_at) <= began]
-        head = before[-1].head_sha if before else None
+        if not before:
+            return None
+        head = before[-1].head_sha
     return next(
         (r.observed_at for r in runs if db.parse_time(r.observed_at) > began and r.head_sha != head),
         None,
