@@ -31,6 +31,7 @@ from canopy.serve.schema.spend import (
     SpendUnpriced,
     SpendWindow,
     SpendWoken,
+    SpendWorkerKind,
 )
 from canopy.serve.tick_views import tick_of
 from canopy.serve.views import SPEND_DAY_HOURS, SPEND_MONTH_HOURS, spend_model
@@ -186,6 +187,17 @@ def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> 
                 new_digests=list(w.new_digests),
             )
             for w in found.first_call_weeks
+        ],
+        worker_kinds=[
+            SpendWorkerKind(
+                kind=w.kind.value,
+                runs=w.runs,
+                priced=w.priced,
+                cost_usd=w.cost_usd,
+                per_run_usd=w.per_run_usd,
+                share=w.share,
+            )
+            for w in found.worker_kinds
         ],
         previous=SpendPrevious(
             since=earlier,

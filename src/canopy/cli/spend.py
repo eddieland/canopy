@@ -73,8 +73,9 @@ def cmd_spend(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     """Print what agent runs cost per day, by kind, and the ticks by what they bought, beside what got done.
 
     The overseer, workers, plan runs, chores, and reviews, as the agent runtime reported each; dry runs apart from the
-    live ticks, and idle ticks' share of the overseer's spend. Then the tickets marked done, the spend for each, and
-    the costliest tickets, the tools whose calls put the most into context, and each kind's spend by the models its
+    live ticks, and idle ticks' share of the overseer's spend. Then the worker runs by what each did, an implement
+    apart from a resume, with what a run cost and its share of all spend; the tickets marked done, the spend for each,
+    and the costliest tickets, the tools whose calls put the most into context, and each kind's spend by the models its
     sessions name, each kind's first model calls by week, and every session the runtime keeps, canopy's apart from the
     rest; --json adds every ticket, PR, and tool, each kind's first model calls by definitions snapshot, and their weeks
     by chore and by model.
@@ -105,6 +106,7 @@ def render(found: Breakdown, month: Month | None = None) -> list[str]:
     ]
     lines.extend(_row(day.day, day.costs) for day in found.per_day)
     lines.append(_row("all", found.totals))
+    lines.extend(["", *_worker_kinds(found)])
     lines.extend(["", *_tickets(found)])
     lines.extend(["", *_tools(found)])
     lines.extend(["", *_models(found)])
@@ -171,6 +173,26 @@ def cost_text(usd: float | None) -> str:
         The text.
     """
     return "-" if usd is None else f"${usd:.2f}"
+
+
+# The worker runs by what each did, an implement apart from a resume: how many started, what they cost, what a run of
+# them cost of those that reported one, and their share of all the window's spend.
+def _worker_kinds(found: Breakdown) -> list[str]:
+    if not found.worker_kinds:
+        return ["No worker run started."]
+    lines = [_session_line("worker run", "runs", "spent", "per run", "share")]
+    lines.extend(
+        _session_line(
+            w.kind,
+            str(w.runs),
+            cost_text(w.cost_usd),
+            cost_text(w.per_run_usd),
+            "-" if w.share is None else f"{w.share:.1%}",
+        )
+        for w in found.worker_kinds
+    )
+    lines.append("Per run counts the runs that reported a cost; share is of all spend, the total column's.")
+    return lines
 
 
 # The tickets marked done, what the window cost for each, and the costliest tickets with what their own runs cost.

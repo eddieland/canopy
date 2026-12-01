@@ -160,6 +160,18 @@ def test_the_spend_breakdown_carries_the_window_before_its_own_in_days_or_hours(
     assert db.parse_time(hours["since"]) - db.parse_time(hours["previous"]["since"]) == timedelta(hours=24)
 
 
+def test_the_spend_breakdown_splits_the_worker_runs_by_what_each_did(ctx: Context) -> None:
+    conn, now = ctx.conn, datetime.now(UTC)
+    worker_ran(conn, RunKind.IMPLEMENT, db.format_time(now), cost=1.5)
+    worker_ran(conn, RunKind.FIX_CI, db.format_time(now), cost=0.5)
+    c, _ = signed_in_client(ctx)
+    found = c.get("/api/spend/breakdown", params={"days": 1}).json()["worker_kinds"]
+    assert found == [
+        {"kind": "implement", "runs": 1, "priced": 1, "cost_usd": 1.5, "per_run_usd": 1.5, "share": 0.75},
+        {"kind": "resume", "runs": 1, "priced": 1, "cost_usd": 0.5, "per_run_usd": 0.5, "share": 0.25},
+    ]
+
+
 def test_the_spend_breakdown_carries_the_month_against_its_budget_whatever_the_window(backend: Backend) -> None:
     c = client(None, backend)
     found = c.get("/api/spend/breakdown", params={"hours": 24}).json()["month"]
