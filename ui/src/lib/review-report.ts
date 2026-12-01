@@ -170,8 +170,14 @@ export function reviewsBars(days: readonly ReviewsDay[], clock: Clock): DayBar[]
     })
 }
 
-/** How a feedback plan went ahead, `the planner` or `you, on the web`; `not approved` for one waiting or replaced. */
-export function approvedText(round: Pick<ReviewsRound, 'approved_channel'>): string {
+/**
+ * How a feedback round went ahead, `the planner` or `you, on the web`; `not approved` for a plan waiting or replaced,
+ * and `no plan` for a resume that answered feedback without one.
+ */
+export function approvedText(round: Pick<ReviewsRound, 'approved_channel' | 'plan_id'>): string {
+    if (round.plan_id === null) {
+        return 'no plan'
+    }
     const channel = round.approved_channel
     return channel === null ? 'not approved' : (APPROVED_BY[channel] ?? channel)
 }
@@ -239,10 +245,17 @@ export const ROUND_TURNAROUND_HINT = `${TURNAROUND_WHAT}; hover a time for its p
 
 /**
  * A turnaround's parts in words, in the clock's order: `review to plan 2.0h, plan to approval 1.0h, approval to resume
- * 5m, resume to push 1.2h`.
+ * 5m, resume to push 1.2h`. A round without a plan has no plan's parts, and its clock runs from the review straight to
+ * the resume: `review to resume 3.0h, resume to push 1.2h`.
  */
 export function turnaroundParts(turnaround: ReviewsTurnaround): string {
-    return TURNAROUND_PARTS.map((p) => `${p.label} ${hoursText(turnaround[p.key])}`).join(', ')
+    const unplanned = turnaround.to_plan_hours === null && turnaround.to_approval_hours === null
+    return TURNAROUND_PARTS.filter((p) => turnaround[p.key] !== null)
+        .map((p) => {
+            const label = unplanned && p.key === 'to_resume_hours' ? 'review to resume' : p.label
+            return `${label} ${hoursText(turnaround[p.key])}`
+        })
+        .join(', ')
 }
 
 /**
@@ -262,13 +275,16 @@ export function turnaroundHint(found: Pick<ReviewsReport, 'turnarounds' | 'media
  * A round's turnaround in its cell's tip: its parts, or why it has none, the first step the clock is still waiting on.
  */
 export function roundTurnaroundTitle(
-    round: Pick<ReviewsRound, 'turnaround' | 'review_at' | 'approved_at' | 'resume_started_at'>,
+    round: Pick<ReviewsRound, 'turnaround' | 'review_at' | 'approved_at' | 'resume_started_at' | 'plan_id'>,
 ): string {
     if (round.turnaround !== null) {
         return turnaroundParts(round.turnaround)
     }
     if (round.review_at === null) {
-        return 'No review before the plan to start the clock'
+        return `No review before the ${round.plan_id === null ? 'resume' : 'plan'} to start the clock`
+    }
+    if (round.plan_id === null) {
+        return 'No push seen yet: the clock stops at the first check run on a new head'
     }
     if (round.approved_at === null) {
         return 'Not approved, so nothing went ahead on it'

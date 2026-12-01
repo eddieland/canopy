@@ -4,7 +4,8 @@
 started from, the commit it left on origin, and the merge base with its base, and keeps two diffs beside the run's
 log, as a review keeps its one: the run's own change (`change_path`) and the branch against its base
 (`review_diff.run_path_for`, with the commit it was taken at beside it). It counts the run's own change's lines too,
-per file, so a page names its size without reading a diff, and logs the commits in the range, with canopy's marks on
+per file, so a page names its size without reading a diff, with who wrote each file (`file_kinds`) and the lines written
+by hand totalled apart, and logs the commits in the range, with canopy's marks on
 each and whether the harness's own push put it on origin. This records them, a row per repository, one per file
 counted, and one per commit, in the transaction that closes the run, and reads them back. The commits are the harness's
 own reads, never the agent's word; the diffs, the paths counted, and the commits' subjects are the branch's text,
@@ -14,11 +15,13 @@ others after `run_files_days` (§26).
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, LiteralString, assert_never
 
 from canopy.core import records, review_diff
+from canopy.core.vocab import FileKind
 
 if TYPE_CHECKING:
     import sqlite3
@@ -46,19 +49,32 @@ class Counted:
     lines_added: int
     #: The lines it removed.
     lines_removed: int
+    #: Who wrote each of `files`, in their order (`file_kinds`); None when canopy could not tell.
+    kinds: Sequence[FileKind] | None = None
+    #: The lines added in the files written by hand, over every file, those past the bound included; None as `kinds`.
+    hand_added: int | None = None
+    #: The lines removed in the files written by hand; None as `kinds` is.
+    hand_removed: int | None = None
 
 
-def counted(found: Sequence[review_diff.Count]) -> Counted:
+def counted(found: Sequence[review_diff.Count], kinds: Sequence[FileKind] | None = None) -> Counted:
     """Total what git counted of each file, keeping the files a review diff would.
+
+    `kinds` says who wrote each of `found`, in its order, when canopy could tell; the lines of the files written by
+    hand are totalled apart.
 
     Returns:
         The files within the bound, and the totals over every one.
     """
+    hand = None if kinds is None else [c for c, k in zip(found, kinds, strict=True) if k is FileKind.HAND]
     return Counted(
         files=tuple(found[: review_diff.MAX_FILES]),
         files_changed=len(found),
         lines_added=sum(c.added or 0 for c in found),
         lines_removed=sum(c.removed or 0 for c in found),
+        kinds=None if kinds is None else tuple(kinds[: review_diff.MAX_FILES]),
+        hand_added=None if hand is None else sum(c.added or 0 for c in hand),
+        hand_removed=None if hand is None else sum(c.removed or 0 for c in hand),
     )
 
 
@@ -186,6 +202,8 @@ def record(conn: sqlite3.Connection, run_id: int, changes: Iterable[Change], *, 
             c.counted.lines_added if c.counted is not None else None,
             c.counted.lines_removed if c.counted is not None else None,
             c.commit_count,
+            c.counted.hand_added if c.counted is not None else None,
+            c.counted.hand_removed if c.counted is not None else None,
         )
         for c in changes
     ]
@@ -207,16 +225,18 @@ def record(conn: sqlite3.Connection, run_id: int, changes: Iterable[Change], *, 
         "lines_added",
         "lines_removed",
         "commit_count",
+        "hand_added",
+        "hand_removed",
     ]
     records.insert_rows(records.RunChange, columns).many(conn, rows)
     files = [
-        (run_id, c.repo, f.path, f.old_path, f.added, f.removed)
+        (run_id, c.repo, f.path, f.old_path, f.added, f.removed, kind)
         for c in changes
         if c.counted is not None
-        for f in c.counted.files
+        for f, kind in zip(c.counted.files, c.counted.kinds or itertools.repeat(None), strict=False)
     ]
     if files:
-        file_columns: list[LiteralString] = [_column(table), "repo", "path", "old_path", "added", "removed"]
+        file_columns: list[LiteralString] = [_column(table), "repo", "path", "old_path", "added", "removed", "kind"]
         records.insert_rows(records.RunChangeFile, file_columns).many(conn, files)
     commits = [
         (

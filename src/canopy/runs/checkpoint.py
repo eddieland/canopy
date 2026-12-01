@@ -70,11 +70,12 @@ class Git:
         # Whether git here reads the run's object directory, and so must write no shared ref (DESIGN §8).
         self.reads_run = "GIT_OBJECT_DIRECTORY" in env
 
-    def result(self, *args: str, max_stdout: int | None = None) -> procs.Result:
+    def result(self, *args: str, stdin: str | None = None, max_stdout: int | None = None) -> procs.Result:
         """Run `git <args>` and return how it went, whatever its exit code.
 
         Args:
             *args: git's arguments.
+            stdin: Text written to git's stdin; None gives it none.
             max_stdout: Keep at most this many characters of what git prints, for output that may be large.
 
         Returns:
@@ -88,6 +89,7 @@ class Git:
                 hostgit.argv(*args),
                 cwd=self.slot,
                 env=self.env,
+                stdin=stdin,
                 timeout=_GIT_TIMEOUT_SECONDS,
                 max_stdout=max_stdout,
             )

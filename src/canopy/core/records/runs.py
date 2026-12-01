@@ -14,6 +14,7 @@ from canopy.core.orm import Row
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is
 # read.
 from canopy.core.vocab import (
+    FileKind,
     ItemAnswer,
     PlannerApproval,
     PoolKind,
@@ -249,6 +250,11 @@ class RunChange(Row):
     #: Whether the run rewrote its branch: `start_sha` is not an ancestor of the commit its diffs are of, as a rebase
     #: leaves it; None when canopy could not tell, or recorded before it read this.
     rebased: bool | None
+    #: The lines added in the files written by hand (`FileKind.HAND`), over every file counted; None when canopy
+    #: counted nothing or could not tell who wrote the files, and for a row recorded before it classed them.
+    hand_added: int | None
+    #: The lines removed in the files written by hand; None as `hand_added` is.
+    hand_removed: int | None
 
 
 @dataclass(frozen=True)
@@ -270,6 +276,8 @@ class RunChangeFile(Row):
     added: int | None
     #: The lines removed; None for a binary file.
     removed: int | None
+    #: Who wrote it, as canopy classed it; None when it could not, and for a row recorded before it classed files.
+    kind: FileKind | None
 
 
 @dataclass(frozen=True)
