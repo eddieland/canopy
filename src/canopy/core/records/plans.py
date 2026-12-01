@@ -80,6 +80,10 @@ class PlanMetric(Row):
     code_blocks: int | None
     tables: int | None
     diagrams: int | None
+    #: Its `### Step` headings; None too for a row measured before they were counted.
+    steps: int | None
+    #: Its `### Decision` headings; None too for a row measured before they were counted.
+    decisions: int | None
 
 
 @dataclass(frozen=True)

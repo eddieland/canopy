@@ -115,21 +115,34 @@ def _row(plan_id: int, measured: plan_metrics.Metrics | str) -> records.Insert[r
         code_blocks=measured.code_blocks,
         tables=measured.tables,
         diagrams=measured.diagrams,
+        steps=measured.steps,
+        decisions=measured.decisions,
     ).or_replace()
 
 
-# A row's measurements; its problem when it has one. The table's check keeps every measurement set when it has none.
+# A row's measurements; its problem when it has one. The table's check keeps every measurement set when it has none,
+# but steps and decisions, which a row of a version before them lacks: such a row is not read.
 def _metrics(row: records.PlanMetric) -> plan_metrics.Metrics | str:
     if row.problem is not None:
         return row.problem
-    match (row.words, row.lines, row.code_blocks, row.tables, row.diagrams):
-        case (int() as words, int() as lines, int() as code_blocks, int() as tables, int() as diagrams):
+    match (row.words, row.lines, row.code_blocks, row.tables, row.diagrams, row.steps, row.decisions):
+        case (
+            int() as words,
+            int() as lines,
+            int() as code_blocks,
+            int() as tables,
+            int() as diagrams,
+            int() as steps,
+            int() as decisions,
+        ):
             return plan_metrics.Metrics(
                 words=words,
                 lines=lines,
                 code_blocks=code_blocks,
                 tables=tables,
                 diagrams=diagrams,
+                steps=steps,
+                decisions=decisions,
             )
         case _:
             return "unreadable"

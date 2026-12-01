@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from tests.conftest import CanopyEnv
 
 TEXT: Final = "# Plan\n\nOne step, then another.\n"
-MEASURED: Final = Metrics(words=5, lines=3, code_blocks=0, tables=0, diagrams=0)
+MEASURED: Final = Metrics(words=5, lines=3, code_blocks=0, tables=0, diagrams=0, steps=0, decisions=0)
 
 
 def test_a_kept_plan_is_read_from_the_journal_not_its_file(conn: sqlite3.Connection, canopy_env: CanopyEnv) -> None:
