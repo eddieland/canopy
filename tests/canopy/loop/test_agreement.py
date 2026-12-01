@@ -146,6 +146,7 @@ def test_a_disagreement_is_listed_once_per_ticket_and_reason_with_the_overseers_
         third,
     )
     assert found.why.startswith("decided wait, allowed ")
+    assert (found.decided, found.allowed) == (("wait",), tuple(sorted(phases.ALLOWS[Phase.READY])))
     assert found.rationale == "no capacity"
 
 
@@ -273,4 +274,6 @@ def test_canopy_agreement_prints_the_last_days(canopy_env: CanopyEnv, capsys: py
     assert found["alone"] == found["rows"]
     assert found["disagreements"][0]["mismatch"] == "action"
     assert found["disagreements"][0]["rows"] == ["ready"]
+    assert found["disagreements"][0]["decided"] == ["wait"]
+    assert found["disagreements"][0]["allowed"] == sorted(phases.ALLOWS[Phase.READY])
     assert main(["agreement", "--days", "0"]) == 2

@@ -251,6 +251,11 @@ class Compared:
     why: str | None = None
     #: What a disagreement is about; None when it agrees or is stale.
     mismatch: Mismatch | None = None
+    #: On a disagreement, the overseer's decision, its actions in the order recorded; empty otherwise, or when it
+    #: decided nothing.
+    decided: Sequence[str] = ()
+    #: On a disagreement, the actions the rows that held allow, sorted; empty otherwise, or when they allow none.
+    allowed: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -518,11 +523,12 @@ def _compared(
     action_wrong = not any(a in allowed for a in chosen)
     if not phase_wrong and not action_wrong:
         return Compared(key, "agrees")
+    allows = tuple(sorted(allowed))
     wrong = list(phase_wrong)
     if action_wrong:
-        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(sorted(allowed)) or 'nothing'}")
+        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(allows) or 'nothing'}")
     mismatch: Mismatch = "both" if phase_wrong and action_wrong else "phase" if phase_wrong else "action"
-    return Compared(key, "disagrees", "; ".join(wrong), mismatch)
+    return Compared(key, "disagrees", "; ".join(wrong), mismatch, decided=tuple(chosen), allowed=allows)
 
 
 def _allowed(subjects: Sequence[records.Derivation], chosen: Sequence[str]) -> tuple[set[str], list[str]]:
