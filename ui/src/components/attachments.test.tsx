@@ -60,8 +60,13 @@ function renderSection(attachments: AttachmentsData = HELD, closed = false, subj
     )
 }
 
-function choose(file: File) {
-    fireEvent.change(screen.getByLabelText('File to attach'), { target: { files: [file] } })
+function choose(...files: File[]) {
+    fireEvent.change(screen.getByLabelText('Files to attach'), { target: { files } })
+}
+
+// What a drag of `files` over the section carries, as a browser sends it.
+function dragged(...files: File[]) {
+    return { dataTransfer: { files, types: ['Files'], dropEffect: 'none' } }
 }
 
 describe('Attachments', () => {
@@ -80,6 +85,64 @@ describe('Attachments', () => {
         expect(sent).toEqual([
             { method: 'PUT', path: '/api/tasks/7/attachments/Importer-design-v2.md', type: 'text/plain', body: DOC },
         ])
+    })
+
+    it('uploads each of several files chosen at once, in turn, and says how many it attached', async () => {
+        renderSection(mockNoAttachments)
+        choose(new File([DOC], 'design.md'), new File([DOC], 'notes.txt'))
+        expect(await screen.findByText('Attached 2 files (78 bytes) to task:7; its next run reads them.')).toBeTruthy()
+        expect(sent.map((s) => [s.method, s.path])).toEqual([
+            ['PUT', '/api/tasks/7/attachments/design.md'],
+            ['PUT', '/api/tasks/7/attachments/notes.txt'],
+        ])
+    })
+
+    it('takes files dropped on the section, and says where they would go while they are over it', async () => {
+        renderSection(mockNoAttachments)
+        const section = screen.getByRole('region', { name: 'Attachments' })
+        const files = [new File([DOC], 'design.md'), new File([DOC], 'notes.txt')]
+        fireEvent.dragEnter(section, dragged(...files))
+        expect(screen.getByText('Drop to attach to task:7.')).toBeTruthy()
+        fireEvent.dragLeave(section, dragged(...files))
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        fireEvent.dragEnter(section, dragged(...files))
+        fireEvent.drop(section, dragged(...files))
+        expect(await screen.findByText('Attached 2 files (78 bytes) to task:7; its next run reads them.')).toBeTruthy()
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        expect(sent.map((s) => s.path)).toEqual([
+            '/api/tasks/7/attachments/design.md',
+            '/api/tasks/7/attachments/notes.txt',
+        ])
+    })
+
+    it('leaves a drag that carries no files alone, and takes no drop on a stopped task', () => {
+        renderSection(mockNoAttachments)
+        const section = screen.getByRole('region', { name: 'Attachments' })
+        fireEvent.dragEnter(section, { dataTransfer: { files: [], types: ['text/plain'] } })
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        cleanup()
+        renderSection(HELD, true)
+        const closed = screen.getByRole('region', { name: 'Attachments' })
+        fireEvent.dragEnter(closed, dragged(new File([DOC], 'notes.txt')))
+        fireEvent.drop(closed, dragged(new File([DOC], 'notes.txt')))
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        expect(sent).toEqual([])
+    })
+
+    it('attaches the files it can of several, and says the first refusal and how many more', async () => {
+        renderSection({ ...HELD, max_files: 2 })
+        choose(
+            new File([DOC], 'design.md'),
+            new File([DOC], 'notes.txt'),
+            new File([DOC], 'more.txt'),
+            new File([DOC], 'most.txt'),
+        )
+        expect(await screen.findByText('Attached notes.txt (39 bytes) to task:7; its next run reads it.')).toBeTruthy()
+        expect(screen.getByRole('alert').textContent).toBe(
+            'refused (taken): task:7 already has an attachment named design.md; remove it first, or rename the file',
+        )
+        expect(screen.getByText('2 more were refused too.')).toBeTruthy()
+        expect(sent.map((s) => s.path)).toEqual(['/api/tasks/7/attachments/notes.txt'])
     })
 
     it('refuses a file that is not UTF-8 before sending it, naming the guard as the CLI does', async () => {
@@ -132,6 +195,7 @@ describe('Attachments', () => {
         cleanup()
         renderSection({ ...HELD, max_files: 1 })
         expect(screen.getByRole('button', { name: 'Attach a file' }).hasAttribute('disabled')).toBe(true)
+        expect(screen.getByText(/It holds the most it may: remove one first\.$/u)).toBeTruthy()
         cleanup()
         renderSection({ ...mockNoAttachments, max_files: 0 })
         expect(screen.queryByRole('button', { name: 'Attach a file' })).toBeNull()

@@ -77,7 +77,7 @@ test("a task's attachments are listed, and a file uploads as its own bytes under
     const section = page.getByRole('region', { name: 'Attachments' })
     await expect(section.getByRole('listitem')).toContainText('importer-design-v2.md')
     await section
-        .getByLabel('File to attach')
+        .getByLabel('Files to attach')
         .setInputFiles({ name: 'my notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Hi\n') })
     await expect(section.getByRole('status')).toHaveText(
         'Attached my-notes.md (5 bytes) to task:1; its next run reads it.',
