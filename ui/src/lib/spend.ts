@@ -363,6 +363,8 @@ export function modelRows(models: readonly SpendModel[], kind: SpendKind | undef
         } else {
             seen.runs += m.runs
             seen.replies += m.replies
+            seen.ended += m.ended
+            seen.failed += m.failed
             seen.cost_usd = addCost(seen.cost_usd, m.cost_usd)
             seen.workspace_runs = addCost(seen.workspace_runs, m.workspace_runs)
             seen.workspace_cost_usd = addCost(seen.workspace_cost_usd, m.workspace_cost_usd)
@@ -405,6 +407,19 @@ export const RUNS_KIND: Record<SpendKind, RunsOf | null> = {
 /** The models the runs page can list runs of: those that served a kind it lists by model (`RUNS_KIND`). */
 export function listedModels(models: readonly SpendModel[]): ReadonlySet<string> {
     return new Set(models.flatMap((m) => (m.model === null || RUNS_KIND[m.kind] === null ? [] : [m.model])))
+}
+
+/** How many of a By model row's ended runs failed, as the Health page counts them; a dash when none ended. */
+export function modelFailedText(row: Pick<ModelRow, 'ended' | 'failed'>): string {
+    return row.ended === 0 ? '–' : String(row.failed)
+}
+
+/** What a By model row's failed cell counts, on its hover: `2 of 14 runs failed, 14%`. Undefined when none ended. */
+export function modelFailedHint(row: Pick<ModelRow, 'ended' | 'failed'>): string | undefined {
+    if (row.ended === 0) {
+        return undefined
+    }
+    return `${row.failed} of ${counted(row.ended, 'run')} failed, ${shareText(row.failed / row.ended)}`
 }
 
 /** What a By model row's runs spent each, on average: its cost over its runs; null when they reported none. */

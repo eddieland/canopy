@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import time
 from collections import Counter
@@ -23,6 +24,7 @@ import canopy_mcp
 
 from canopy.chores import reconcile as chore_reconcile
 from canopy.core import (
+    agent_env,
     agent_models,
     chore_view,
     commit_hooks,
@@ -67,6 +69,7 @@ from canopy.loop import (
     requested_reviews,
     spawns,
     state,
+    unit_changes,
     upkeep,
 )
 from canopy.memory import attention as memory_attention
@@ -197,6 +200,7 @@ def on_model(ctx: Context, model: str) -> Context:
             agent_models.parse(model),
             version=runtime.version,
             chosen="by --model",
+            conn=ctx.conn,
         )
     except agent_models.ModelError as e:
         raise ModelRefused(f"{e.guard}: {e.reason}") from e
@@ -551,7 +555,7 @@ def _steps(
         # First, so a tick whose reconcile fails, as one on a full disk may, still frees what retention lets go.
         with _step(Step.GC):
             gc_pass.run(ctx, tick_id, log)
-            _measure_plans(ctx, log)
+            _measure(ctx, log)
     with _step(Step.RECONCILE):
         try:
             # Reviews first: a review whose `_review` is gone returns its slot, and then frees worker capacity.
@@ -580,7 +584,7 @@ def _steps(
     # The disk check still holds the harness's dispatches, which fill a disk as the overseer's do (DESIGN §39).
     overseer = bool(rendered.left)
     halted = _halt(ctx, tick_id, log, overseer=overseer)
-    db.set_tick_overseer(ctx.conn, tick_id, ran=overseer and halted is None)
+    db.set_tick_overseer(ctx.conn, tick_id, ran=overseer and halted is None, left=len(rendered.left))
     if halted is not None:
         return finish(*halted)
     with _step(Step.OVERSEER) as traced:
@@ -652,6 +656,13 @@ def _step(step: Step) -> Iterator[tracing.Span]:
         run_metrics.timed("canopy.tick.step.duration", time.monotonic() - began, step=step)
 
 
+# What the journal measures a few a tick, each from what it already holds: the plans, and the branches of the PRs that
+# ended.
+def _measure(ctx: Context, log: logs.TickAdapter) -> None:
+    _measure_plans(ctx, log)
+    _count_ended_branches(ctx, log)
+
+
 # The plans the journal has no current measurements of, a few a tick (`plan_lengths`). A failure is logged, and the
 # tick goes on: the Plans report measures what is missing itself.
 def _measure_plans(ctx: Context, log: logs.TickAdapter) -> None:
@@ -662,6 +673,18 @@ def _measure_plans(ctx: Context, log: logs.TickAdapter) -> None:
         return
     if measured:
         log.info("plans measured", extra={"plans": measured})
+
+
+# What the branch of each PR that ended changed, a few a tick (`unit_changes`), from what the last tick observed. A
+# failure is logged, and the tick goes on.
+def _count_ended_branches(ctx: Context, log: logs.TickAdapter) -> None:
+    try:
+        counted = unit_changes.fill(ctx)
+    except Exception as e:
+        log.exception("ended branches not counted", extra={"error": str(e)})
+        return
+    if counted:
+        log.info("ended branches counted", extra={"units": counted})
 
 
 def _start_tasks(
@@ -1137,7 +1160,7 @@ def _check_model(ctx: Context, log: logs.TickAdapter) -> tuple[TickStatus, str] 
     if model is None:
         return None
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version)
+        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, conn=ctx.conn)
     except agent_models.ModelError as e:
         refused = e
     else:
@@ -1226,7 +1249,8 @@ def _run_overseer(
             fields={},
             version=ctx.config.runtime.version,
         )
-        env = {TICK_ID_ENV: str(tick_id), **served}
+        # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
+        env = {**agent_env.ENV, TICK_ID_ENV: str(tick_id), **served}
         try:
             with run_offers.probing(
                 ctx.conn,
@@ -1245,6 +1269,7 @@ def _run_overseer(
                     env=env,
                     stdin=command.stdin,
                     timeout=timeout_minutes * 60,
+                    unset=agent_env.unset(os.environ),
                     on_line=watch,
                 )
         except procs.ProcError as e:

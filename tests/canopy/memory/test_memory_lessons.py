@@ -246,6 +246,24 @@ def test_the_lessons_digest_keeps_those_last_vouched_for_in_key_order(
     assert left_out in digest.text
 
 
+def test_a_run_journals_how_many_lessons_the_digests_cap_left_out_of_its_prompt(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`run_memory.lessons_left_out` is the digest's count as the run's prompt was rendered (#2227)."""
+    conn = scenario.conn
+    scenario.configures("private", memory=memory_modes(ticket_notes="use", proposals="use"))
+    count = memory.MAX_LESSONS_DIGEST // 500 + 2
+    for i in range(count):
+        promoted(conn, scenario.env, f"lesson {i} " + "z" * 500, key=f"k{i:02}")
+    run = scenario.run(WORK, worker=pushes())
+    served = len(memory.read_by(conn, run.id))
+    assert 0 < served < count
+    rendered = present(memory.run_memory(conn, run.id))
+    # The ticket has no note, so its digest left none out.
+    assert (rendered.notes_left_out, rendered.lessons_left_out) == (0, count - served)
+
+
 def test_with_notes_in_use_and_lessons_recording_a_cited_lesson_changes_nothing(
     scenario: Scenario,
     git_pool: GitPool,

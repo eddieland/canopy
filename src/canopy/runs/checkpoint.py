@@ -70,11 +70,12 @@ class Git:
         # Whether git here reads the run's object directory, and so must write no shared ref (DESIGN §8).
         self.reads_run = "GIT_OBJECT_DIRECTORY" in env
 
-    def result(self, *args: str, max_stdout: int | None = None) -> procs.Result:
+    def result(self, *args: str, stdin: str | None = None, max_stdout: int | None = None) -> procs.Result:
         """Run `git <args>` and return how it went, whatever its exit code.
 
         Args:
             *args: git's arguments.
+            stdin: Text written to git's stdin; None gives it none.
             max_stdout: Keep at most this many characters of what git prints, for output that may be large.
 
         Returns:
@@ -88,13 +89,14 @@ class Git:
                 hostgit.argv(*args),
                 cwd=self.slot,
                 env=self.env,
+                stdin=stdin,
                 timeout=_GIT_TIMEOUT_SECONDS,
                 max_stdout=max_stdout,
             )
         except procs.ProcError as e:
-            raise SetupError(f"{self.where}git {args[0]}: {e}") from e
+            raise SetupError(f"{self.where}git {_step(args)}: {e}") from e
         if result.timed_out:
-            raise SetupError(f"{self.where}git {args[0]} timed out")
+            raise SetupError(f"{self.where}git {_step(args)} timed out")
         return result
 
     def ok(self, *args: str) -> bool:
@@ -117,7 +119,7 @@ class Git:
         result = self.result(*args)
         if not result.ok:
             detail = (result.stderr.strip() or result.stdout.strip())[:500]
-            raise SetupError(f"{self.where}git {args[0]} exited {result.returncode}: {detail}")
+            raise SetupError(f"{self.where}git {_step(args)} exited {result.returncode}: {detail}")
         return result.stdout.strip()
 
 
@@ -236,7 +238,7 @@ def rebase_for_kick(git: Git, branch: str, base: str, head: str) -> str:
         raise SetupError(f"{git.where}could not check out {branch}: {_detail(checked_out)}")
     onto = f"refs/remotes/origin/{base}"
     try:
-        rebased = git.result("rebase", "--quiet", "--no-autostash", "--force-rebase", onto)
+        rebased = git.result(*hostgit.UNSIGNED, "rebase", "--quiet", "--no-autostash", "--force-rebase", onto)
     except SetupError:
         git.result("rebase", "--abort")
         raise
@@ -352,6 +354,11 @@ def _detail(result: procs.Result) -> str:
     """Return the first line a git step that failed said, cut for a note: the rest is hints."""
     said = result.stderr.strip() or result.stdout.strip()
     return said.splitlines()[0][:500] if said else f"exit {result.returncode}"
+
+
+def _step(args: Sequence[str]) -> str:
+    """Return the subcommand git's `args` run, after any options before it, such as `hostgit.UNSIGNED`, for an error."""
+    return procs.named((hostgit.PROGRAM, *args))[1] or args[0]
 
 
 def _drop_local_branch(git: Git, branch: str, target: str) -> None:

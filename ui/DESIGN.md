@@ -56,6 +56,7 @@ use the Tailwind utility a token generates (`bg-surface`, `text-muted-foreground
 | `check-1` to `check-4`, `check-other` | The CI page's checks by rank, and the rest; the Connectors page's sources. |
 | `wait-1` to `wait-4` | How long something took, the quickest first: Reviews' first reviews, Health's run lengths. |
 | `answer-pass`, `-fixed`, `-held`, `-na`, `-unanswered` | The checklist page's answers: an item's bar, and by week. |
+| `feedback-approved`, `-changes`, `-reviewed` | A kind of review feedback: the Reviews page's activity chart. |
 | `proposal-change`, `-decline`, `-ask` | A feedback plan's proposal chip: what it does with an item, never a state. |
 | `syntax-key`, `-string`, `-number`, `-literal` | Agent output's JSON keys, strings, numbers, literals; code. |
 | `code-chip`, `code-size` | Inline code's chip, a tint of its own ink, and code's size against its line (Rich text). |
@@ -105,6 +106,9 @@ Rules:
   status color, so a slow review never reads as a failure; the Health page's run lengths take the same ramp by their
   share of the timeout, a run at the limit in `status-failed`, since it was stopped. The answer fills are the one set
   where green and red mean what they say: a pass reads as passing and a held item as the failure a run left it. The
+  feedback fills color a kind of review feedback, an approval, a review that asked for changes, and one that only
+  commented, in hues far apart and off the status greens and reds, since a review that asks for changes is a review
+  working, not a failure; a plain comment takes `check-other`, the neutral. The
   context fills draw a transcript's context chart: a neutral with the canvas's hue in it for what a call carried, a
   cyan for what it added, each at 3:1 on `surface-raised` too, the picked call's.
 - **Adding a token**: define it in both `:root` and `.dark`, expose it in `@theme inline`, and add a row above. Check it
@@ -697,17 +701,20 @@ reader, so no table repeats them.
   saying there is one. A `title` that explains rather than informs, a button's hint, stays a `title`.
 - **A link's page at a glance is a hover card** (`Glance`): more than a tip holds, a few rows of what the page it opens
   shows, as each header readout shows its page. It opens on hover after half a second, and on the keyboard's focus, and
-  closes when the pointer leaves the link: it holds nothing to point at, so the pointer passes through it and a link it
-  covers still takes its click. A tap follows the link. Like a tip it is on `surface` with no motion. Nothing in it is
-  found only there: it is a preview of the page, never a place to act, so it holds no link and no control. **A reference
-  named in a page has one** (`src/components/ref-glances.tsx`): a run, a ticket, a tick, a task, a review, an epic, a
-  chore, a run of a task or a chore, and a PR, through its link (`RunLink`, `TicketLink`, and the rest). A row that is
-  one link whole, as the rail's are, says where its subject stands in itself and has none. The card leads with the
-  reference whole, so one cut to fit its cell is read there, after the dot of its state, with where it stands in a word
-  in that state's color at the right; then its name, a line or three of what it said, and its rows. It reads what its
-  page reads, and only once it opens, so a list of links reads nothing and the page behind a card is read by the time
-  the link is followed. Before the read lands it shows its reference over placeholders, and a failed read says why. A
-  link inside a card opens no card of its own.
+  stays while the pointer is on the link or on the card, so it can be read at leisure. It holds nothing to point at, so
+  the pointer passes through it and a link it covers still takes its click. A reference's card opens beside its link,
+  not under it, so the rows below stay in sight and a pointer going down a list leaves it. A tap follows the link. Like
+  a tip it is on `surface` with no motion. Nothing in it is found only there: it is a preview of the page, never a place
+  to act, so it holds no link and no control. **A reference named in a page has one**
+  (`src/components/ref-glances.tsx`): a run, a ticket, a tick, a task, a review, an epic, a chore, a run of a task or a
+  chore, and a PR, through its link (`RunLink`, `TicketLink`, and the rest). A row that is one link whole has its
+  subject's card too, as the rail's working rows do. The card leads with the reference whole, so one cut to fit its cell
+  is read there, after the dot of its state, with where it stands in a word in that state's color at the right; then its
+  name, a line of chips saying what kind of thing it is (a run's kind and persona, a review's impact and draft), a line
+  or three of what it said, a running run's steps as the meter the rail draws, and under a hairline its rows. It reads
+  what its page reads, and only once it opens, so a list of links reads nothing and the page behind a card is read by
+  the time the link is followed. Before the read lands it shows its reference over placeholders, and a failed read says
+  why. A link inside a card opens no card of its own.
 - **A list in time can be flipped**, oldest first or newest first, from its panel's header (`OrderToggle`): a ghost
   button before the count, an up-down arrow and the order it is in, in words (`newest first`). A list sorted by each
   row's latest activity rather than by when it began says so (`recently updated`, after GitHub's sorts): its first row
@@ -852,6 +859,21 @@ reader, so no table repeats them.
   legend and a table of the same numbers under it, and its window the same segmented control. A window where nothing
   happened is one `Empty` line. The month chart's picked month is marked in the accent's tint, a click on a bar picks
   its month, and the table links each month for the keyboard; with no span picked the page fits the journal.
+- **The activity chart** (`ActivityChart`, the Reviews page's Who did what by day) is a lane per reviewer over the
+  window's days, where a `DayChart` would have to color by person, a series with no end: who is the lane, when the
+  day, and what the feedback fills. A lane is its reviewer's name with their window's total at the line's end, over a
+  row of days laid out as a `DayChart`'s are, as wide and as centered, so a day sits under the same day of the first
+  reviews chart above it. A day's bar stacks what the reviewer left on it, a segment 4px at least, on its lane's
+  baseline, a hairline. Every lane shares one scale, and the tallest bar says its sum over it, a `readout`, as a day
+  chart's peak does. A day far over the rest (`activityTop`) does not set the scale: its bar is drawn to the top with
+  a notch across it, the surface showing through, and its sum over it, so one busy day leaves the others their
+  heights. The busiest eight reviewers have a lane each and the rest share one, named for how many they are; a single
+  one past eight keeps their lane. The axis is under the last lane alone. The chart holds nothing the keyboard stops
+  on. Its table is a reviewer's day a row.
+- **A chart leaves the page** by `ChartExport`, a ghost `Export` button in its panel's header: its picture as a PNG
+  or an SVG, or copied as an image, and its numbers as CSV. The picture is drawn for the file, not taken from the
+  page: an SVG of shapes and escaped text alone, with its own title, caption, and legend, in the tokens of the theme
+  shown, each as hex (`tokenHex`), since other readers do not read oklch. A panel with nothing to draw has no button.
 - **The Reviews page's panels** each hold one thing: a chart is alone in its panel, and a table that answers a
   different question from the one beside it gets its own panel.
 - **The answer bar** (the checklist page's By item) is an item's answers as one rounded bar, each answer its share of
@@ -1017,7 +1039,8 @@ reader, so no table repeats them.
   dot, a model call a diamond. A model call's line sits in a band of the canvas's color, so the rows between two bands
   read as one turn. The agent's text keeps its line breaks, held to a paragraph's measure, and text that is JSON whole,
   as a worker's result is, is colored as a call's output is; its reasoning is muted and italic
-  under a `thinking` label, folded past four lines as rich text folds. A tool call is a native `<details>` whose line
+  under a `thinking` label, its inline runs and code set as rich text's are (emphasis upright in the italic), folded
+  past four lines as rich text folds. A tool call is a native `<details>` whose line
   says what it did and how it ended (`src/lib/transcript.ts`): a `RunDot` in `done` or `failed`, a muted icon for its
   kind, read from its input's keys and never from its name (`toolKind`), the tool's name in medium weight, and in
   monospace a shell call's command after the directory it ran in, muted: on a run's page named from its repository
@@ -1043,7 +1066,9 @@ reader, so no table repeats them.
   output is tinted in place as a review's diff is, every character as written. A tool this does not know keeps its
   input's values on its line. Each keeps its input and output under, as written. A
   runtime error is tinted `status-failed`. The header has the session id, then a hairline rule and the modes: the
-  order, By call, and All open, a `Toggle` that opens every call. Above the rows, how many tool calls, failed and
+  order, By call, Thinking, and All open, a `Toggle` that opens every call. Thinking keeps only the agent's thinking, in
+  order, and the search searches it alone; it and By call turn each other off, and it is offered, and holds, only
+  where the session has thinking and other events too. Above the rows, how many tool calls, failed and
   refused ones, and model calls, and at that line's end a search field (`Find lines`), which keeps only the rows with
   a line that holds it, every character taken literally, says how many that is, and marks its matches on the accent's
   tint as the search page's are; a tool call whose input or output holds it opens to it, and a search nothing matches
@@ -1072,9 +1097,9 @@ reader, so no table repeats them.
   grew, sits raised, and a line under the chart says what grew it: the step on the call before, then what that call
   printed, largest first, each its share of the step by its characters, at most five and then how many more; the first
   call's line splits it into the prompt and the runtime's own. Each entry named is a button that shows its row, open or
-  closed: it turns By call and the search off, scrolls the row to the window's middle, focuses it, and sets it on the
-  accent's tint. A session with fewer than two calls the runtime counted tokens for has the line alone, with no chart:
-  one bar says nothing the line does not.
+  closed: it turns By call, Thinking, and the search off, scrolls the row to the window's middle, focuses it, and
+  sets it on the accent's tint. A session with fewer than two calls the runtime counted tokens for has the line alone,
+  with no chart: one bar says nothing the line does not.
 - **A tick's output** (`TickOutputPanel`, `src/components/raw-output.tsx`) is the overseer's file as written, under the
   tick's transcript, and **a run's output** (`RunOutputPanel`) its log the same way: one muted line naming the file
   until `Show output`, a `Disclosure` in the header, opens it. A tick that kept no file has no Output panel: its

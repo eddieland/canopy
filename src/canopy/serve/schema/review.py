@@ -29,6 +29,20 @@ type FindingSeverity = Annotated[
     Literal["blocking", "major", "minor"],
     Field(description="How much a review finding matters (DESIGN §21)."),
 ]
+type GateRoleName = Annotated[
+    Literal["human", "merge"],
+    Field(
+        description="What a gate waits on, as its repository's map names it (DESIGN §30): `human`, a person's "
+        "sign-off; `merge`, the merge itself, such as a merge queue's status.",
+    ),
+]
+type GateStateName = Annotated[
+    Literal["pending", "passed", "failed", "ended"],
+    Field(
+        description="Where a gate stands at the PR's head: `pending` until it completes, then `passed` or `failed` as "
+        "CI would read its conclusion, or `ended` for one that did neither, such as a stale one.",
+    ),
+]
 type DismissalReasonName = Annotated[
     Literal["wrong", "intentional", "not_worth_it", "out_of_scope"],
     Field(
@@ -344,6 +358,8 @@ class ReviewDraftPublished(Model):
     """The version it posted, or tried to."""
     failed: str | None = None
     """Why nothing was posted, in the harness's words; None when it posted, staged, or may have."""
+    joined: bool = False
+    """Whether it was staged into the operator's own pending review on the PR, keeping what that held."""
 
 
 class ReviewDetail(Model):
@@ -489,6 +505,28 @@ class PullRequest(Model):
     """The newest of its reviews' drafts; None when none has one, as no review of the loop's own PRs does."""
 
 
+class Gate(Model):
+    """A check at a PR's head its repository calls a gate, `human` or `merge` (DESIGN §30): shown apart from CI.
+
+    It never holds the PR at `ci_running` or makes it `ci_red`, and no worker is sent to fix it: a sign-off or a merge
+    queue is the operator's to see to.
+    """
+
+    name: str
+    """The check's name, as its host reported it."""
+    role: GateRoleName
+    """What it waits on."""
+    state: GateStateName
+    """Where it stands."""
+    conclusion: str | None = None
+    """How it ended, as its host said; None while it is pending."""
+    description: str | None = None
+    """What it says of itself, a commit status's description or a check run's title, on one line: untrusted text;
+    None where it set none."""
+    url: str | None = None
+    """Its page on its host, as its writer set it: an opaque https:// URL; None where it set none."""
+
+
 class PullRequestDetail(Model):
     """One PR: the runs that pushed to it, canopy's reviews of it, and the decisions that name it."""
 
@@ -508,6 +546,9 @@ class PullRequestDetail(Model):
     threads: bool = False
     """Whether canopy has read its review threads or holds a draft for it (DESIGN §29): what
     `GET /pull-request/threads` serves."""
+    gates: list[Gate] = []
+    """The checks at its head its repository calls `human` or `merge` (DESIGN §30), by name: each one's state, which
+    CI's leaves out; empty when it has none, or no source has read the PR."""
 
 
 class ReviewDismissRequest(Model):

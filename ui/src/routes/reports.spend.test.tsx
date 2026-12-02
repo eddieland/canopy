@@ -90,6 +90,8 @@ const WEEK: SpendBreakdown = {
     },
     sessions: null,
     first_call_weeks: [],
+    worker_kinds: [],
+    asked: [],
     previous: {
         since: '2026-09-25T00:00:00Z',
         until: '2026-10-02T00:00:00Z',
@@ -133,6 +135,32 @@ async function renderPage(found: SpendBreakdown, path = '/reports/spend') {
 }
 
 describe('the spend page', () => {
+    it('lists a router under By model only once a run asked for one, by the variant asked for', async () => {
+        await renderPage(WEEK)
+        expect(screen.queryByText('By router')).toBeNull()
+        cleanup()
+        const row = { kind: 'workers', runs: 1, replies: 2, ended: 1, failed: 0 } as const
+        const served = { ...row, unread: false, workspace_runs: null, workspace_cost_usd: null }
+        await renderPage({
+            ...WEEK,
+            asked: [
+                { ...row, asked: 'copilot/auto@high', cost_usd: 3 },
+                { ...row, asked: 'copilot/auto@low', cost_usd: 1 },
+            ],
+            models: [
+                { ...served, model: 'copilot/gpt-x', asked: 'copilot/auto@high', cost_usd: 3 },
+                { ...served, model: 'copilot/gpt-y', asked: 'copilot/auto@low', cost_usd: 1 },
+            ],
+        })
+        const table = within(screen.getByTestId('spend-routers')).getByRole('table')
+        expect(
+            within(table)
+                .getAllByRole('rowheader')
+                .map((head) => head.textContent),
+        ).toEqual(['copilot/auto', '@high', '@low'])
+        expect(within(table).getByRole('row', { name: /@low/u }).textContent).toContain('gpt-y 100%')
+    })
+
     it("labels the budget's bar with the day and each alert short of it, under one line of pace", async () => {
         await renderPage(WEEK)
         expect((await screen.findByTestId('spend-budget-text')).textContent).toBe('Headed over: $15.76 of $40 (39%)')

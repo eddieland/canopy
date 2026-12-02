@@ -451,6 +451,17 @@ function wraps(line: Line): number {
     return Math.max(1, Math.ceil(length / WRAP))
 }
 
+/** A line's text as it reads, its markers gone: what a search of rich text finds in it. */
+export function textOf(line: Line): string {
+    return line.map((piece) => piece.text).join('')
+}
+
+/** The first `max` of `lines`, cut as `clamp` cuts a paragraph's, and how many lines are left out. */
+export function clampLines(lines: Line[], max: number): { lines: Line[]; hidden: number } {
+    const total = wrapped(lines)
+    return total <= max + 1 ? { lines, hidden: 0 } : { lines: cutLines(lines, max), hidden: total - max }
+}
+
 /**
  * The first `max` lines of `blocks` and how many lines are left out. Text one line over is shown whole: a toggle to
  * show a single line would take the line it saves.

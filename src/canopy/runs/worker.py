@@ -40,6 +40,7 @@ from pydantic import (
 )
 
 from canopy.core import (
+    agent_env,
     agent_models,
     ask_again,
     cards,
@@ -59,6 +60,7 @@ from canopy.core import (
     observe,
     outbox,
     plan_lengths,
+    plan_metrics,
     plans,
     pools,
     records,
@@ -72,7 +74,7 @@ from canopy.core import (
     sandboxing,
 )
 from canopy.core.config import Rendered, render_command, setup_words
-from canopy.core.vocab import FlakyCause, PlanEffort, PoolKind, Proposal, RunKind, RunStatus
+from canopy.core.vocab import FlakyCause, PlanEffort, PlanSplit, PoolKind, Proposal, RunKind, RunStatus
 from canopy.core.workspace import DESKS_DIR
 from canopy.infra import logs, procs, stopping
 from canopy.runs import (
@@ -100,9 +102,16 @@ from canopy.runtime.watch import Watch
 if TYPE_CHECKING:
     from canopy.core.context import Context
 
+    # Imported by another name for `Outcome`, whose fields of these names would hide the modules in its annotations.
+    from canopy.core.memory import Fields as MemoryFields
+    from canopy.runs.drafts import Fields as DraftFields
+    from canopy.runs.follow_ups import Checked as CheckedFollowUps
+
 MAX_TEXT: Final = 2000
 #: A planner's reason for saying its plan needs no review: a sentence, as a sink's line carries it.
 MAX_REVIEW_REASON: Final = 300
+#: A planner's reason for recommending a split, or none: a sentence, as `canopy show` and the plan's page show it.
+MAX_SPLIT_REASON: Final = 300
 MAX_PR_URL: Final = 500
 #: A worker's line on why a check it left flaky failed: a sentence, as a sink's line carries it.
 MAX_FLAKY_DETAIL: Final = 300
@@ -184,6 +193,15 @@ FlakyDetail = Annotated[str | None, _line_within(MAX_FLAKY_DETAIL)]
 #: A cause a worker named that `FlakyCause` does not hold (DESIGN §23): model text, kept with the run so the word is
 #: not lost, told to the sinks, never shown to the overseer.
 OtherCause = Annotated[str | None, _line_within(MAX_OTHER_CAUSE)]
+#: Whether a planner recommends splitting its work (DESIGN §25): a value outside `PlanSplit` drops alone, never the
+#: plan with it.
+Split = Annotated[
+    PlanSplit | None,
+    # The `str` test first: `in` on an enum raises for an unhashable value, such as a list, before Python 3.13.
+    BeforeValidator(lambda value: value if isinstance(value, str) and value in PlanSplit else None),
+]
+#: A planner's one line on why its work should be split or not: model text, kept with the plan for the operator.
+SplitReason = Annotated[str | None, _line_within(MAX_SPLIT_REASON)]
 
 
 class WorkerResult(BaseModel):
@@ -259,6 +277,10 @@ class PlanResult(BaseModel):
     #: How much work the plan is for the worker that follows it, as the planner judged: recorded with the plan, for
     #: the operator to read beside it (DESIGN §25). Nothing reads it to decide.
     effort: Effort = None
+    #: Whether a ticket's planner recommends splitting the work into pieces, as its plan's `## Split` says, and why in a
+    #: line: recorded with the plan for the operator (DESIGN §25). Its approval counts only with `none`.
+    split: Split = None
+    split_reason: SplitReason = None
     #: The requirements and contracts of its epic's plan a member's plan departs from, as its planner said; kept only
     #: as that plan holds them, and only for a member (DESIGN §43).
     drift: Drift = ()
@@ -294,12 +316,12 @@ class Outcome:
     result: WorkerResult | PlanResult | None
     note: str = ""
     #: What the worker sent of agent memory, and the commit its branch was at when it ended (DESIGN §28).
-    memory: memory.Fields | None = None
+    memory: MemoryFields | None = None
     head: str | None = None
     #: The comments it drafted in place of posting them (DESIGN §29).
-    drafts: drafts.Fields | None = None
+    drafts: DraftFields | None = None
     #: The follow-up tickets the worker reported, checked: those to record, and those refused (DESIGN §18).
-    follow_ups: follow_ups.Checked | None = None
+    follow_ups: CheckedFollowUps | None = None
     #: What a resume's worker answered of the review findings it was handed, checked (DESIGN §21).
     answers: review_answers.Checked | None = None
     #: Whether the worker left a failed check flaky, and the branches the harness kicked to rerun it (DESIGN §23).
@@ -467,6 +489,32 @@ class PlanReviewGroup(BaseModel):
     )
 
 
+class PlanSplitGroup(BaseModel):
+    """Whether a plan's work should be split, a group of a planner's result's fields asked of a ticket's plan alone."""
+
+    model_config = ConfigDict(frozen=True, defer_build=True)
+
+    split: PlanSplit | None = Field(
+        default=None,
+        description="With `done`, whether your plan's `## Split` divides the work into pieces, each its own PR: "
+        "`recommended` when it lists them, `none` when it says `None.`",
+    )
+    split_reason: StrictStr | None = Field(
+        default=None,
+        description="With `split`, one line saying why, which the operator reads beside the plan; required with "
+        "`recommended`.",
+    )
+
+    @model_validator(mode="after")
+    def _says_why(self) -> Self:
+        # The operator decides on a split by its reason, so one recommended without it is refused, for the planner to
+        # call again. The reader keeps a result that lacks it all the same: the split waits on the operator either way.
+        if self.split is PlanSplit.RECOMMENDED and not (self.split_reason or "").strip():
+            msg = "a `recommended` split needs its `split_reason`"
+            raise ValueError(msg)
+        return self
+
+
 class PlanDriftGroup(BaseModel):
     """Where a member's plan departs from its epic's, a group of a planner's result's fields asked of a member alone."""
 
@@ -505,6 +553,8 @@ class FeedbackPlanReport(PlanReport):
 
 #: The group's name.
 PLAN_REVIEW_GROUP: Final = "review"
+#: The split group's name, asked of every ticket's plan (DESIGN §25).
+PLAN_SPLIT_GROUP: Final = "split"
 #: The drift group's name, asked of a member of an epic (DESIGN §43).
 PLAN_DRIFT_GROUP: Final = "drift"
 #: What a `plan` reports, and a `feedback_plan`.
@@ -512,7 +562,12 @@ PLAN: Final = run_result.Contract(
     "plan",
     f"Report how planning ended, once your plan is written to its file. {run_result.REPORTING}",
     PlanReport,
-    {PLAN_REVIEW_GROUP: PlanReviewGroup, PLAN_DRIFT_GROUP: PlanDriftGroup, "cited": memory.CitedGroup},
+    {
+        PLAN_REVIEW_GROUP: PlanReviewGroup,
+        PLAN_SPLIT_GROUP: PlanSplitGroup,
+        PLAN_DRIFT_GROUP: PlanDriftGroup,
+        "cited": memory.CitedGroup,
+    },
 )
 FEEDBACK_PLAN: Final = run_result.Contract(
     "feedback_plan",
@@ -852,8 +907,10 @@ def _run_agent(
     # directory; an unsandboxed worker ignores it (DESIGN §8). A planner, which has no shell, reads its worktrees'
     # history through canopy's read-only git tools, over those worktrees alone, each named for its repository (§27).
     # The operator's answer to a question its card asks reaches it in its answers directory, through canopy's plugin
-    # (DESIGN §41).
+    # (DESIGN §41). It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL
+    # T4).
     env = {
+        **agent_env.ENV,
         conversation.RUN_ID_ENV: str(run_id),
         tidy.OBJECTS_ENV: str(_objects(ctx, run)),
         cards.ANSWERS_ENV: str(_answers(ctx, run)),
@@ -975,6 +1032,7 @@ class _Start:
             env=self.env,
             stdin=run.stdin,
             timeout=again.seconds if again is not None else self.seconds,
+            unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(self.ctx.conn, "runs", self.run_id, pid),
             on_line=self.progress,
         )
@@ -1064,7 +1122,7 @@ def _plan(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
     desk_files |= _place_attachments(run, slots, _attachment_copies(ctx, run))
     template = ctx.config.runtime.plan_cmd
     drift = [PLAN_DRIFT_GROUP] if epic_text is not None else []
-    reports = PLAN.asked([*_plan_groups(ctx, run), *drift])
+    reports = PLAN.asked([*_plan_groups(ctx, run), PLAN_SPLIT_GROUP, *drift])
     result, text = _run_agent(ctx, run, slots, out, log, template=template, desk_files=desk_files, reports=reports)
     timeout_minutes = ctx.config.runtime.worker_timeout_minutes
     parsed = contract.last_line(PlanResult, text)
@@ -1161,6 +1219,10 @@ def _record_plan(
 ) -> Outcome:
     """Write a `done` plan's `text` to the plan's own file and record it `proposed` (DESIGN §25).
 
+    Its planner's word that it needs no review approves it only when its result says `split` is `none`, the plan lists
+    no `### Piece`, and it has fewer `### Step` headings than make it large (`plan_metrics.LARGE_STEPS`): otherwise it
+    waits on the operator.
+
     Returns:
         `done` once it is recorded, or `crashed` when its file could not be written, its name taken included, and
         nothing is recorded.
@@ -1171,6 +1233,13 @@ def _record_plan(
         written = plans.write(ctx.state_dir, key, run_id, text)
     except (plans.PlanFileError, OSError) as e:
         return Outcome(RunStatus.CRASHED, parsed, f"the plan was not written: {e}")
+    measured = plan_metrics.measure(text)
+    # Its planner's word stands for the operator's only on a plan it says is one piece, of fewer steps than make it
+    # large; a plan that departs from its epic's plan waits on the operator, who settles the departure (§25, §43).
+    may_approve = ctx.config.policy.planner_approves() and not parsed.drift
+    may_approve = may_approve and parsed.split is PlanSplit.NONE and not measured.large()
+    # A plan that lists pieces is a split, whatever its result said of one.
+    may_approve = may_approve and not plan_metrics.pieces(text)
     # Should this fail, the file stays with no row: it is never read, and its name is this run's alone (DESIGN §25).
     plan = plans.record(
         ctx.conn,
@@ -1178,9 +1247,10 @@ def _record_plan(
         run_id,
         written,
         event=outbox.plan_recorded(ctx.config, key=key, run_id=run_id),
-        # A plan that departs from its epic's plan waits on the operator, who settles the departure (DESIGN §43).
-        no_review=parsed.no_review() if ctx.config.policy.planner_approves() and not parsed.drift else None,
+        no_review=parsed.no_review() if may_approve else None,
         effort=parsed.effort,
+        split=parsed.split,
+        split_reason=parsed.split_reason,
         epic_plan_id=epic_plan_id,
         epic_drift=parsed.drift,
     )
@@ -1412,7 +1482,7 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
     if any(found.unpushed for found in checked_pushes):
         status, note = RunStatus.UNPUSHED, "; ".join(found.unpushed for found in checked_pushes if found.unpushed)
     # Before a kick, which replaces the branch's commits with copies the run did not make (DESIGN §23).
-    changed = _keep_changes(run, slots, starts, checked_pushes, marks=marks, log=log)
+    changed = _keep_changes(ctx, run, slots, starts, checked_pushes, marks=marks, log=log)
     listed = _keep_checklist_pushes(run, slots, branch, listed, log)
     committed = [
         found for s in slots for n, c in copies.items() if c is not None and (found := _committed_copy(s, branch, n))
@@ -1569,6 +1639,7 @@ def _keep_checklist_pushes(
 
 
 def _keep_changes(
+    ctx: Context,
     run: db.ShownRun,
     slots: Sequence[_Slot],
     starts: Sequence[checkpoint.Start],
@@ -1579,9 +1650,9 @@ def _keep_changes(
 ) -> tuple[run_changes.Change, ...]:
     """Read what the run changed in each slot and keep its diffs, which the PR's page shows its threads on (§29, §45).
 
-    `checked` is what the push check found of each slot, and `marks` what canopy's hooks put on the run's commits. Best
-    effort, as a review's diff is (§21, The diff): a failure is logged and named in the slot's record, and the run goes
-    on.
+    `checked` is what the push check found of each slot, and `marks` what canopy's hooks put on the run's commits; the
+    map gives each repository's paths a tool writes (`generated_paths`). Best effort, as a review's diff is (§21, The
+    diff): a failure is logged and named in the slot's record, and the run goes on.
 
     Returns:
         A change per slot, in the slots' order.
@@ -1595,6 +1666,7 @@ def _keep_changes(
             start=start,
             pushed=found,
             marks=marks,
+            generated_paths=ctx.workspace.generated_paths(slot.repo),
             log_path=run.log_path,
             log=log,
         )
@@ -1828,13 +1900,16 @@ def _run_setup(ctx: Context, run: db.ShownRun, slot: _Slot, out: TextIO, log: lo
             argv,
             cwd=slot.path,
             # The run's id, as the worker gets it: the operator's commands refuse inside canopy's runs (DESIGN §22).
+            # It runs as the worker does, without a prompt or the operator's editor and terminal (TRUST_MODEL T4).
             env={
+                **agent_env.ENV,
                 conversation.RUN_ID_ENV: str(run_id),
                 SETUP_REPO_ENV: slot.repo,
                 SETUP_BRANCH_ENV: run.branch,
                 tidy.OBJECTS_ENV: str(_objects(ctx, run)),
             },
             timeout=timeout_minutes * 60,
+            unset=agent_env.unset(os.environ),
         )
     except procs.ProcError as e:
         raise SetupError(f"{slot.git.where}setup could not start: {e}") from e

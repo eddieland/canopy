@@ -21,6 +21,10 @@ const EARLIER: PlanSummary = {
     approved_channel: null,
     approved_reason: null,
     effort: null,
+    split: null,
+    split_reason: null,
+    steps: 2,
+    large: false,
     epic_plan: null,
 }
 const PLAN: PlanSummary = { ...EARLIER, id: 2, run_id: 50, status: 'proposed', created_at: '2026-10-08T11:00:00Z' }
@@ -291,6 +295,25 @@ describe('TicketPlan', () => {
                         `It said the plan needs no review: A one-line typo fix in the README\\.${FILED}$`,
                     'u',
                 ),
+            )
+        })
+
+        it('says canopy counts a plan large, and the split its planner recommends, with its reason', async () => {
+            const large = {
+                ...PLAN,
+                steps: 4,
+                large: true,
+                split: 'recommended' as const,
+                split_reason: 'The API and the page each review alone.',
+            }
+            expect(await state({ newest: { ...NEWEST, plan: large } })).toBe(
+                'Written by run:50. It is large, at 4 steps. Its planner recommends a split: The API and the page ' +
+                    `each review alone. It waits on you: read it, comment, then approve it or ask for changes.${FILE}`,
+            )
+            cleanup()
+            const unsplit = { ...large, steps: 2, large: false, split: 'none' as const }
+            expect(await state({ newest: { ...NEWEST, plan: unsplit } })).toBe(
+                `Written by run:50. It waits on you: read it, comment, then approve it or ask for changes.${FILE}`,
             )
         })
 

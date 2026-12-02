@@ -28,6 +28,7 @@ import { ReadoutTiles } from '@/components/readout-tiles'
 import type { ReadoutTile } from '@/components/readout-tiles'
 import { ReportTable } from '@/components/report-table'
 import type { ReportColumn } from '@/components/report-table'
+import { RouterSpend } from '@/components/router-spend'
 import { TicketLink } from '@/components/ticket-link'
 import { TicketTitle } from '@/components/ticket-title'
 import { Clipped, Hinted, Tip } from '@/components/tip'
@@ -42,6 +43,7 @@ import { firstKind, KIND_SERIES, seriesOf, seriesWeeks } from '@/lib/first-calls
 import { isRouter, unnamedHint, UNREAD, UNREAD_RUNS_HINT } from '@/lib/models'
 import { readoutDelta, usdChange, wholeChange } from '@/lib/readout-delta'
 import { windowBefore, windowName } from '@/lib/report-window'
+import { routerGroups } from '@/lib/router-spend'
 import {
     alertMarks,
     alertsText,
@@ -68,6 +70,8 @@ import {
     kindsOffered,
     listedModels,
     modelKind,
+    modelFailedHint,
+    modelFailedText,
     modelKey,
     modelRows,
     monthName,
@@ -161,6 +165,9 @@ const EST_TOKENS_HINT =
 
 // What a model's runs count, and why a kind's runs can have no model named, on hover.
 const MODEL_RUNS_HINT = 'The runs it wrote a reply of: a run on two models counts under each'
+const MODEL_FAILED_HINT =
+    'Of its runs that ended, those that failed, as the Health page counts them: a run on two models counts under ' +
+    'each. Tickets differ, so a model tried on a few hard ones reads worse than it is. Hover a figure for the share'
 const PER_RUN_HINT = 'What it spent over its runs: a run on two models counts its share of the cost under each'
 const WORKSPACE_HINT =
     "What the workspace's runs of the kind spent on the model, over its runs: this ticket's among them, every other " +
@@ -212,7 +219,8 @@ const NO_OVERSEER_HINT =
  * by the hour, or `?days=`, a week or 30 days; the nav opens the week, and the rail's Spent counters their own window.
  * `?model_kind=` and `?tool_kind=` keep one kind's rows of By model and By tool, which otherwise sum every kind's.
  * `?ticket=` narrows By model to that ticket's runs, each beside the workspace's per run, and opens it on its workers'
- * (`modelKind`), which `?model_kind=all` widens again; every other panel is the workspace's still.
+ * (`modelKind`), which `?model_kind=all` widens again, and By router with it; every other panel is the workspace's
+ * still.
  * `?first_kind=` picks the kind First calls by week draws, the first with a week otherwise, and `?first_series=` one
  * of its chores or models, `chore:deps` or `model:` and the model's id, in place of all its runs.
  */
@@ -249,6 +257,9 @@ function SpendPage() {
     // By day's pitch: the hour in a window of hours, the week when picked over 30 days, else the day.
     const pitch = pitchOf(shown, search.pitch)
     const { data } = query
+    // The routers By model's runs asked for, of the kind it shows, which By router lists under it.
+    const routers = useRouters()
+    const routed = routerGroups(data?.asked ?? [], data?.models ?? [], modelsOf, routers)
     // The month against its budget, whatever the window; null with no budget set, and while nothing is read.
     const month = data?.month ?? null
     // A read that failed with nothing on screen says so once, in Totals, with Read again, rather than leave every panel
@@ -372,6 +383,19 @@ function SpendPage() {
                             />
                         )}
                     </Panel>
+                    {routed.length > 0 && (
+                        <Panel data-testid="spend-routers">
+                            <PanelHeader label="By router">
+                                <span
+                                    className="readout text-xs text-muted-foreground"
+                                    data-testid="spend-router-count"
+                                >
+                                    {routed.length}
+                                </span>
+                            </PanelHeader>
+                            <RouterSpend groups={routed} />
+                        </Panel>
+                    )}
                     <Panel data-testid="spend-tools">
                         <PanelHeader label="By tool">
                             <span className="flex flex-wrap items-center gap-x-3">
@@ -1043,8 +1067,8 @@ function Models({
 
 /**
  * By model's columns: the model, a link to the runs page's runs on it of kind `of` where it lists them (`listed`), its
- * runs and replies, what it spent with a bar of the dearest's, per run, and, narrowed to a ticket, the workspace's per
- * run beside it.
+ * runs and replies, what it spent with a bar of the dearest's, per run, how many of its ended runs failed, and,
+ * narrowed to a ticket, the workspace's per run beside it.
  */
 function modelColumns(
     models: readonly ModelRow[],
@@ -1071,6 +1095,14 @@ function modelColumns(
             bar: (m) => barPercent(m.cost_usd, spent),
         },
         { key: 'per-run', kind: 'figure', label: 'per run', hint: PER_RUN_HINT, cell: (m) => <Cost usd={perRun(m)} /> },
+        {
+            key: 'failed',
+            kind: 'figure',
+            label: 'failed',
+            hint: MODEL_FAILED_HINT,
+            cell: modelFailedText,
+            tip: modelFailedHint,
+        },
     ]
     if (ticket !== undefined) {
         columns.push({

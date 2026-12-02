@@ -1,7 +1,8 @@
 """The API's types for the Reviews report (DESIGN §11): who reviews canopy's PRs, how soon, and what answering cost.
 
-Read from the PRs and feedback a `vcs` source observed, the feedback plans and the resumes after them, and canopy's own
-review runs, dismissals, and drafts. Built on `schema.Model`, as every API type is (schema/__init__.py).
+Read from the PRs and feedback a `vcs` source observed, the feedback plans and the resumes after them, the resumes for
+feedback no plan covers, and canopy's own review runs, dismissals, and drafts. Built on `schema.Model`, as every API
+type is (schema/__init__.py).
 """
 
 from __future__ import annotations
@@ -35,9 +36,9 @@ class ReviewsPullRequest(Model):
     comments: int
     """Its comments made in the window, from people other than its author and not bots."""
     rounds: int
-    """The feedback plans made in the window that read it."""
+    """The window's feedback rounds that read it."""
     cost_usd: float | None = None
-    """What those plans' runs and the resumes that went ahead on them cost, in US dollars; None when none reported."""
+    """What those rounds' plans' runs and resumes cost, in US dollars; None when none reported."""
     ready_at: datetime | None = None
     """When it last became ready for review, as GitHub says; None where the reader kept none."""
     merged_at: datetime | None = None
@@ -49,8 +50,9 @@ class ReviewsPullRequest(Model):
     approved_at: datetime | None = None
     """When its first approval came, in the window or before it; None with none."""
     rounds_to_approval: int | None = None
-    """The feedback plans that read it and were approved before its first approval, in the window or before it; a
-    plan written before it and approved after does not count. None without an approval."""
+    """The feedback rounds that read it and went ahead before its first approval, in the window or before it: the
+    plans approved before it, and the resumes no plan covers that started before it. A plan written before it and
+    approved after does not count. None without an approval."""
 
 
 class ReviewsReviewer(Model):
@@ -88,48 +90,70 @@ class ReviewsDay(Model):
     """Their median wait, in hours; None with none."""
 
 
-class ReviewsTurnaround(Model):
-    """How long canopy took to answer feedback, in four parts, from the feedback to the push that answered it."""
+class ReviewsActivity(Model):
+    """What one reviewer left on the window's PRs on one local day."""
 
-    to_plan_hours: float
-    """From the feedback that started the round to its feedback plan, in hours."""
-    to_approval_hours: float
-    """From the plan to its approval, in hours."""
+    day: str
+    """The day, `YYYY-MM-DD`, one of `per_day`'s."""
+    author: str
+    """Their login on the host."""
+    approved: int
+    """Their reviews that day that approved."""
+    changes_requested: int
+    """Their reviews that day that asked for changes."""
+    commented: int
+    """Their reviews that day that did neither, and only commented."""
+    comments: int
+    """Their comments that day, on a line of the diff or on the PR's conversation."""
+
+
+class ReviewsTurnaround(Model):
+    """How long canopy took to answer feedback, in its parts, from the feedback to the push that answered it."""
+
+    to_plan_hours: float | None = None
+    """From the feedback that started the round to its feedback plan, in hours; None for a round without a plan."""
+    to_approval_hours: float | None = None
+    """From the plan to its approval, in hours; None for a round without a plan."""
     to_resume_hours: float
-    """From the approval to the start of the resume that went ahead on it, in hours."""
+    """From the approval, or the feedback for a round without a plan, to the start of the resume that went ahead on
+    it, in hours."""
     to_push_hours: float
     """From the resume's start to the push that answered the feedback, in hours."""
 
 
 class ReviewsRound(Model):
-    """A feedback plan made in the window (DESIGN §32), with the resumes that went ahead on it."""
+    """A feedback round in the window: a feedback plan and the resumes after it, or a resume no plan covers.
 
-    plan_id: int
-    """The plan."""
+    The plan is one made in the window (DESIGN §32); the resume without one started in it for review feedback or a
+    reply, as canopy answers feedback under `policy.feedback_plan = "off"`.
+    """
+
+    plan_id: int | None = None
+    """The plan; None for a resume without one."""
     ticket_key: str
     """Its ticket."""
     run_id: int
-    """The feedback plan run that wrote it."""
+    """The feedback plan run that wrote it, or the resume without a plan."""
     created_at: datetime
-    """When it was written."""
-    status: str
-    """Where it stands: `proposed`, `approved`, or `superseded`."""
+    """When its plan was written, or its resume without one started."""
+    status: str | None = None
+    """Where its plan stands: `proposed`, `approved`, or `superseded`; None without a plan."""
     approved_channel: str | None = None
     """How it was approved: by the operator through `web` or `cli`, or by the `planner` that judged it needs no
     review; None while not approved."""
     effort: str | None = None
     """How much work its planner judged it, `small`, `medium`, or `large`; None when it gave no estimate."""
     pull_requests: list[str]
-    """The PRs it read."""
+    """The PRs it read: its plan's, or, for a resume without one, its ticket's that had not merged."""
     plan_cost_usd: float | None = None
-    """What its own run cost, in US dollars; None when it reported none."""
+    """What its plan's run cost, in US dollars; None when it reported none, or without a plan."""
     resumes: int
-    """The `resume` runs that went ahead on it."""
+    """The `resume` runs that went ahead on it; 1 for a resume without a plan."""
     resume_cost_usd: float | None = None
     """What they cost, in US dollars; None when none reported a cost."""
     review_at: datetime | None = None
-    """When the feedback that started the round was made: the earliest, not an approval, on its PRs before the plan
-    and after the last plan before it that went ahead; None when they had none."""
+    """When the feedback that started the round was made: the earliest, not an approval, on its PRs before its plan,
+    or its resume without one, and after the last round before it that went ahead; None when they had none."""
     approved_at: datetime | None = None
     """When it was approved; None while not."""
     resume_started_at: datetime | None = None
@@ -139,9 +163,11 @@ class ReviewsRound(Model):
     """When that resume ended; None without one, or while it runs."""
     answered_at: datetime | None = None
     """When a source first observed a check run on one of its PRs, after that resume started, on a head other than
-    the one the plan read: the push that answered it. None while none, or for a PR whose checks no source observed."""
+    the one the plan read, or the PR's last before that resume: the push that answered it. None while none, or for a
+    PR whose checks no source observed."""
     turnaround_hours: float | None = None
-    """From `review_at` to `answered_at`, in hours; None without both, or without an approval or a resume."""
+    """From `review_at` to `answered_at`, in hours; None without both, or for a plan without an approval or a
+    resume."""
     turnaround: ReviewsTurnaround | None = None
     """`turnaround_hours` in its parts, which sum to it; None where it is."""
 
@@ -206,7 +232,7 @@ class ReviewsPrevious(Model):
     median_first_review_hours: float | None = None
     """Their median wait, in hours; None with none."""
     rounds: int
-    """The feedback plans made in it."""
+    """The feedback rounds in it."""
 
 
 class ReviewsReport(Model):
@@ -239,6 +265,9 @@ class ReviewsReport(Model):
     is its own, so they need not sum to `median_turnaround_hours`."""
     per_day: list[ReviewsDay]
     """Every day of the window, oldest first."""
+    activity: list[ReviewsActivity]
+    """Each reviewer's feedback on each day they left any, the oldest day first, then by login: what `reviewers`
+    counts over the window, by day. A day and reviewer with none are not in it."""
     reviewers: list[ReviewsReviewer]
     """The most reviews first."""
     pull_requests: list[ReviewsPullRequest]

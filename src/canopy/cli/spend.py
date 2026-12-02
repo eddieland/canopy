@@ -73,11 +73,12 @@ def cmd_spend(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     """Print what agent runs cost per day, by kind, and the ticks by what they bought, beside what got done.
 
     The overseer, workers, plan runs, chores, and reviews, as the agent runtime reported each; dry runs apart from the
-    live ticks, and idle ticks' share of the overseer's spend. Then the tickets marked done, the spend for each, and
-    the costliest tickets, the tools whose calls put the most into context, and each kind's spend by the models its
-    sessions name, each kind's first model calls by week, and every session the runtime keeps, canopy's apart from the
-    rest; --json adds every ticket, PR, and tool, each kind's first model calls by definitions snapshot, and their weeks
-    by chore and by model.
+    live ticks, and idle ticks' share of the overseer's spend. Then the worker runs by what each did, an implement
+    apart from a resume, with what a run cost and its share of all spend; the tickets marked done, the spend for each,
+    and the costliest tickets, the tools whose calls put the most into context, and each kind's spend by the models its
+    sessions name, a router's runs by the variant asked for, each kind's first model calls by week, and every session
+    the runtime keeps, canopy's apart from the rest; --json adds every ticket, PR, and tool, each kind's first model
+    calls by definitions snapshot, and their weeks by chore and by model.
     """
     ctx = open_context(click_ctx)
     if as_json:
@@ -105,9 +106,11 @@ def render(found: Breakdown, month: Month | None = None) -> list[str]:
     ]
     lines.extend(_row(day.day, day.costs) for day in found.per_day)
     lines.append(_row("all", found.totals))
+    lines.extend(["", *_worker_kinds(found)])
     lines.extend(["", *_tickets(found)])
     lines.extend(["", *_tools(found)])
     lines.extend(["", *_models(found)])
+    lines.extend(_asked(found))
     lines.extend(["", *_first_call_weeks(found)])
     lines.extend(["", *_sessions(found)])
     lines.extend(["", _tick_line("ticks", "count", "spent", _NO_OVERSEER)])
@@ -173,6 +176,26 @@ def cost_text(usd: float | None) -> str:
     return "-" if usd is None else f"${usd:.2f}"
 
 
+# The worker runs by what each did, an implement apart from a resume: how many started, what they cost, what a run of
+# them cost of those that reported one, and their share of all the window's spend.
+def _worker_kinds(found: Breakdown) -> list[str]:
+    if not found.worker_kinds:
+        return ["No worker run started."]
+    lines = [_session_line("worker run", "runs", "spent", "per run", "share")]
+    lines.extend(
+        _session_line(
+            w.kind,
+            str(w.runs),
+            cost_text(w.cost_usd),
+            cost_text(w.per_run_usd),
+            "-" if w.share is None else f"{w.share:.1%}",
+        )
+        for w in found.worker_kinds
+    )
+    lines.append("Per run counts the runs that reported a cost; share is of all spend, the total column's.")
+    return lines
+
+
 # The tickets marked done, what the window cost for each, and the costliest tickets with what their own runs cost.
 def _tickets(found: Breakdown) -> list[str]:
     if found.done:
@@ -225,7 +248,7 @@ def _models(found: Breakdown) -> list[str]:
     def line(model: str, kind: str, *counts: str) -> str:
         return f"{model:<{width}} {kind:<{_DAY_WIDTH}}" + "".join(f"{c:>{_COST_WIDTH}}" for c in counts)
 
-    lines = [line("model", "kind", "runs", "replies", "spent")]
+    lines = [line("model", "kind", "runs", "replies", "spent", "failed")]
     lines.extend(
         line(
             _model_name(m),
@@ -233,13 +256,46 @@ def _models(found: Breakdown) -> list[str]:
             str(m.runs),
             str(m.replies) if m.model is not None else "-",
             cost_text(m.cost_usd),
+            f"{m.failed}/{m.ended}",
         )
         for m in found.models
     )
-    lines.append("A run on two models counts under each.")
+    lines.append("A run on two models counts under each. Failed is failed/ended, as `canopy health` counts.")
     if any(m.asked is not None for m in found.models):
         lines.append("A model's runs that asked for another, as a router's did, are a line of their own.")
     return lines
+
+
+# What the runs another model served than they asked for spent, by what they asked for, a router's at each variant a
+# line: each run counted once, with what a run of them cost, and under it the models that served them, each with its
+# share of the line's spend. Nothing when every run was served by what it asked for.
+def _asked(found: Breakdown) -> list[str]:
+    if not found.asked:
+        return []
+    width = max(len(a.asked) for a in found.asked)
+
+    def line(asked: str, kind: str, *counts: str) -> str:
+        return f"{asked:<{width}} {kind:<{_DAY_WIDTH}}" + "".join(f"{c:>{_COST_WIDTH}}" for c in counts)
+
+    lines = ["", line("asked", "kind", "runs", "spent", "per run", "failed")]
+    for a in found.asked:
+        lines.append(
+            line(a.asked, a.kind, str(a.runs), cost_text(a.cost_usd), cost_text(a.cost_usd / a.runs), _failed(a)),
+        )
+        served = [m for m in found.models if m.kind == a.kind and m.asked == a.asked and m.model is not None]
+        sent = ", ".join(f"{m.model} {cost_text(m.cost_usd)}{_share(m.cost_usd, a.cost_usd)}" for m in served)
+        lines.append(f"  sent on to {sent}")
+    lines.append("Asked counts a run once, and what the other models that served it cost: a router by variant.")
+    return lines
+
+
+def _failed(row: spend.AskedSpend) -> str:
+    return f"{row.failed}/{row.ended}"
+
+
+# A part's share of a whole, ` (62%)`; nothing where the whole cost nothing, as no share of zero exists.
+def _share(part: float | None, whole: float) -> str:
+    return f" ({(part or 0.0) / whole:.0%})" if whole else ""
 
 
 def _model_name(row: spend.ModelSpend) -> str:

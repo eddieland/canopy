@@ -525,14 +525,17 @@ def _planned_repositories(
     *,
     prs: Mapping[str, str],
     desk: Path | None,
+    base: str | None,
 ) -> str:
     """Return a run's `{{REPOSITORIES}}`: a plan's at their bases, a feedback plan's at their PRs' heads, or a worker's.
+
+    `base` is the branch the run is stacked on, if any, which a plan's section says.
 
     Returns:
         The section.
     """
     if kind == policy.PLAN:
-        return plan_guards.plan_repositories_note(ctx, slots, desk)
+        return plan_guards.plan_repositories_note(ctx, slots, desk, base)
     if kind == policy.FEEDBACK_PLAN:
         return plan_guards.feedback_repositories_note(ctx, branch, slots, prs, desk)
     return repositories_note(ctx, branch, slots, prs, desk)
@@ -569,8 +572,11 @@ def _plan(
     _check_reasons(kind, reasons, cursors, base=base)
     names = _check_repos(ctx, key, repos)
     if kind == policy.PLAN:
-        _refuse(plan_guards.plan_refusal(ctx, key, slug=slug, base=base))
-        return Plan(branch="", base=None, label=configured, repos=names, private=private or starts, starts=starts)
+        _refuse(plan_guards.plan_refusal(ctx, key, slug=slug))
+        # A ticket to be stacked is planned at the branch its implement will start from (DESIGN §10).
+        if base is not None:
+            _check_plan_base(ctx.config.trust.branch_prefix, key, base)
+        return Plan(branch="", base=base, label=configured, repos=names, private=private or starts, starts=starts)
     if kind == policy.FEEDBACK_PLAN:
         # It reads each unit's PR at its head, the ticket's branch (DESIGN §32): one that is not due is refused before
         # the branch is read, and one with a unit that has no branch or no PR after.
@@ -784,6 +790,18 @@ def _check_base(prefix: str, branch: str, base: str) -> None:
         raise Refusal("bad_base", f"{branch} cannot be stacked on itself")
 
 
+def _check_plan_base(prefix: str, key: str, base: str) -> None:
+    """Refuse a plan's base that is not another ticket's agent branch (DESIGN §10): a plan has no branch to compare.
+
+    Raises:
+        Refusal: `bad_base`, when `base` has not the shape `_check_base` asks, or is a branch named for `key` itself.
+    """
+    _check_base(prefix, "", base)
+    named = f"{prefix}{key}"
+    if base == named or base.startswith(f"{named}-"):
+        raise Refusal("bad_base", f"{key}'s plan cannot be stacked on {base}, a branch of its own")
+
+
 def _check_persona(ctx: Context, key: str, kind: str) -> personas.Persona | None:
     """Return the persona a `kind` run for `key` gets, its own, the ticket's, or `[personas]`'s, read now (DESIGN §31).
 
@@ -836,7 +854,14 @@ def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> str | N
     else:
         chosen = "in runtime.models"
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, chosen=chosen)
+        agent_models.check(
+            ctx.runner,
+            ctx.workspace.root,
+            model,
+            version=ctx.config.runtime.version,
+            chosen=chosen,
+            conn=ctx.conn,
+        )
     except agent_models.ModelError as e:
         raise Refusal(e.guard, e.reason, attention=e.guard) from e
     return model.name
@@ -1115,7 +1140,7 @@ def _spawn(
         "BRANCH": branch,
         "BASE": first.base_branch if len(bases) == 1 else "each repository's base branch, listed under Repositories",
         "STACKING": stacking_note(branch, plan.base),
-        "REPOSITORIES": _planned_repositories(ctx, kind, branch, slots, prs=prs, desk=desk),
+        "REPOSITORIES": _planned_repositories(ctx, kind, branch, slots, prs=prs, desk=desk, base=plan.base),
         "TRACKER_PROVIDER": cfg.tracker.provider,
         "NEEDS_HUMAN_LABEL": cfg.tracker.needs_human_label,
         "TIMEOUT_MINUTES": str(cfg.runtime.worker_timeout_minutes),

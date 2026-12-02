@@ -87,8 +87,24 @@ def test_each_plan_goes_one_way_and_its_ticket_counts_the_resumes_after_its_appr
     # The revised plan was edited, and replaced one sent back; the comment was on the plan it replaced.
     assert [(g.edited, g.commented, g.replanned) for g in found.groups] == [(0, 0, 0), (0, 0, 0), (1, 0, 1)]
     # Each plan is measured from its original; one with no file is not measured, and is left out of the lengths.
-    assert rows[as_written].metrics == Metrics(words=121, lines=71, code_blocks=0, tables=0, diagrams=0)
-    assert rows[edited].metrics == Metrics(words=4_005, lines=232, code_blocks=1, tables=1, diagrams=1)
+    assert rows[as_written].metrics == Metrics(
+        words=121,
+        lines=71,
+        code_blocks=0,
+        tables=0,
+        diagrams=0,
+        steps=0,
+        decisions=0,
+    )
+    assert rows[edited].metrics == Metrics(
+        words=4_005,
+        lines=232,
+        code_blocks=1,
+        tables=1,
+        diagrams=1,
+        steps=0,
+        decisions=0,
+    )
     assert (rows[by_planner].metrics is not None, rows[sent_back].metrics) == (True, None)
     assert [(g.median_lines, g.median_words) for g in found.groups] == [(71, 121), (3, 3), (232, 4_005)]
     # The planner's approvals take no time, so the lengths are the operator's alone.
@@ -191,7 +207,15 @@ def test_canopy_plans_reads_the_last_thirty_days(
         "resumes": 2,
         "reasons": {"ci": 2, "review": 1},
     }
-    assert by_planner["metrics"] == {"words": 3, "lines": 3, "code_blocks": 0, "tables": 0, "diagrams": 0}
+    assert by_planner["metrics"] == {
+        "words": 3,
+        "lines": 3,
+        "code_blocks": 0,
+        "tables": 0,
+        "diagrams": 0,
+        "steps": 0,
+        "decisions": 0,
+    }
     assert main(["plans", "--days", "0"]) == 2
 
 

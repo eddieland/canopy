@@ -13,7 +13,7 @@ or reopen it, without knowing. In practice that is one of:
 - a rule the trust boundary relies on, such as one `TRUST_MODEL.md` cites;
 - a toolchain choice, or a dependency that code across canopy is shaped around, that handles untrusted input, or
   that would otherwise be proposed again;
-- a direction the operator settled that would otherwise be proposed again (build rather than adopt, never PyPI).
+- a direction the operator settled that would otherwise be proposed again (build rather than adopt).
 
 Everything else goes where the next person to change that code will look:
 
@@ -249,12 +249,15 @@ such as a shipped migration, may still cite one, and git history has its text.
 - OpenCode deep-merges definitions keeping first-loaded key order, so a repository could put an `allow` before
   canopy's rules. JSONC and substitutions are not parsed (a T7 residual).
 
-## D046. MIT, installed from git, never from PyPI under this name
+## D046. MIT, on PyPI as `eddieland-canopy`
 
-- `canopy` on PyPI is unrelated; `Private :: Do Not Upload` blocks an upload. `make install-check` checks the install.
+- `canopy` on PyPI is unrelated, so each package canopy ships is published as `eddieland-` and its own name; commands
+  and modules keep theirs. Code names the distribution through `canopy.infra.distribution`, never `"canopy"`.
+- A `v*` tag publishes all of them (D085), each pinned to the others at its own version, by trusted publishing. The
+  review bench is not shipped: `Private :: Do Not Upload` keeps it off. `make install-check` checks the install.
 - MIT since 2026-10-13, when the repository went public; proprietary before. Unsupported: outside issues and PRs may
   go unanswered.
-- Revisit the name before a release meant for others to run.
+- Rejected: one wheel holding the workspace members (against D041).
 
 ## D050. Build canopy rather than adopt Symphony, agent-orchestrator, or Hermes Kanban
 

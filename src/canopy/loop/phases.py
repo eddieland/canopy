@@ -70,10 +70,11 @@ _ATTEMPT_LIMIT: Final = f"{_ATTENTION}attempt_limit"
 _NEEDS_AUTHOR: Final = f"{_ATTENTION}needs_author"
 #: What the overseer may decide for a subject at each phase: §7's next action, and the attention items it records for
 #: it. A dispatch at its attempt limit is an attention item instead (§8); a resume may wait on a feedback plan (§32).
+#: A `blocked` ticket may be planned, as a `ready` one may: its plan does not wait on the blocker (§10, §25).
 ALLOWS: Final[Mapping[Phase, AbstractSet[str]]] = {
     Phase.READY: frozenset({f"{_DISPATCH}implement", f"{_DISPATCH}plan", _ATTEMPT_LIMIT}),
     Phase.PLAN_PROPOSED: frozenset({f"{_ATTENTION}plan_review", f"{_DISPATCH}plan", _ATTEMPT_LIMIT}),
-    Phase.BLOCKED: frozenset({f"{_DISPATCH}implement", "wait", _ATTEMPT_LIMIT}),
+    Phase.BLOCKED: frozenset({f"{_DISPATCH}implement", f"{_DISPATCH}plan", "wait", _ATTEMPT_LIMIT}),
     Phase.RUNNING: frozenset({"wait"}),
     Phase.PUSHED_NO_PR: frozenset({_RESUME, _ATTEMPT_LIMIT}),
     Phase.CONFLICTED: frozenset({_RESUME, _ATTEMPT_LIMIT}),
@@ -251,6 +252,11 @@ class Compared:
     why: str | None = None
     #: What a disagreement is about; None when it agrees or is stale.
     mismatch: Mismatch | None = None
+    #: On a disagreement, the overseer's decision, its actions in the order recorded; empty otherwise, or when it
+    #: decided nothing.
+    decided: Sequence[str] = ()
+    #: On a disagreement, the actions the rows that held allow, sorted; empty otherwise, or when they allow none.
+    allowed: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -362,15 +368,6 @@ def labels_of(seen: records.ObservedTicket) -> list[Label]:
     """
     found = json.loads(seen.labels)
     return [x for x in found if isinstance(x, dict) and isinstance(x.get("name"), str)]
-
-
-def blockers_of(seen: records.ObservedTicket) -> list[str]:
-    """The keys an observed ticket names as blocking it.
-
-    Returns:
-        The keys, in the tracker's order.
-    """
-    return [str(b) for b in json.loads(seen.blockers)]
 
 
 def branch_of(branches: Iterable[records.ObservedBranch], prefix: str, key: str, branch: str | None) -> str | None:
@@ -518,11 +515,12 @@ def _compared(
     action_wrong = not any(a in allowed for a in chosen)
     if not phase_wrong and not action_wrong:
         return Compared(key, "agrees")
+    allows = tuple(sorted(allowed))
     wrong = list(phase_wrong)
     if action_wrong:
-        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(sorted(allowed)) or 'nothing'}")
+        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(allows) or 'nothing'}")
     mismatch: Mismatch = "both" if phase_wrong and action_wrong else "phase" if phase_wrong else "action"
-    return Compared(key, "disagrees", "; ".join(wrong), mismatch)
+    return Compared(key, "disagrees", "; ".join(wrong), mismatch, decided=tuple(chosen), allowed=allows)
 
 
 def _allowed(subjects: Sequence[records.Derivation], chosen: Sequence[str]) -> tuple[set[str], list[str]]:
@@ -662,7 +660,7 @@ class _World:
             seen = self.observed[key]
             closed = seen.state is TicketState.CLOSED
             candidate = self._queued(seen)
-            blockers_open = any(self.observed[b].state is TicketState.OPEN for b in blockers_of(seen))
+            blockers_open = any(self.observed[b].state is TicketState.OPEN for b in observe.blockers_of(seen))
         if closed:
             return Derived(key, None, candidate=False, closed=True)
         phases: list[Phase] = []
@@ -696,7 +694,7 @@ class _World:
         stale = self._age(key, seen)
         if stale is not None or seen is None:
             return stale
-        for blocker in blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             stale = self._age(f"blocker {blocker}", self.observed.get(blocker))
             if stale is not None:
                 return stale
@@ -730,7 +728,7 @@ class _World:
         Returns:
             What, or None when each such PR is fresh.
         """
-        for blocker in blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             if self.observed[blocker].state is not TicketState.OPEN or blocker in self.done:
                 continue
             for unit in self.units_of.get(blocker, []):
@@ -873,19 +871,19 @@ class _World:
     def _ci(self, repo: str, pr: records.ObservedPr, unit: records.TicketUnit) -> tuple[list[Phase], bool]:
         """Derive the CI rows from the PR's checks at its head, those its repository gives no other role (§30).
 
-        A failure is new when its check run was first observed after the unit's `ci` cursor, a journal number (§35); a
-        commit status, which has no run, only while the cursor is empty.
+        A failure is new when its run, a check run or a commit status's, was first observed ended after the unit's `ci`
+        cursor, a journal number (§35); one with no number, a status run that ended before runs were numbered, only
+        while the cursor is empty. A check the repository requires that has not reported at the head is pending.
 
         Returns:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.
         """
         roles = self.ctx.workspace.check_roles(repo)
         ci = [
-            c
-            for c in self.checks.get(pr.url, [])
-            if c.head_sha == pr.head_sha and roles.get(c.name, CheckRole.CI) is CheckRole.CI
+            c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha and roles.role(c.name) is CheckRole.CI
         ]
-        pending = any(c.status is not CheckStatus.COMPLETED for c in ci)
+        missing = roles.required - {c.name for c in ci}
+        pending = bool(missing) or any(c.status is not CheckStatus.COMPLETED for c in ci)
         failed = [c for c in ci if c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED]
         phases = [Phase.CI_RUNNING] if pending else []
         cursor = unit.ci_cursor

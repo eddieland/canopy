@@ -7,8 +7,9 @@ name: Release
 # environment, so a commit message that talked it into reading /proc could leak it into the public notes: reads
 # outside the checkout are never approved, /proc and /sys are denied outright, and notes that hold anything shaped
 # like a token are dropped before they are uploaded. If Claude fails, the release still goes out with GitHub's own
-# generated notes.
-# Run it by hand with a tag to write, or rewrite, the notes of a release already made.
+# generated notes. Beside the notes, it builds the packages canopy ships from the tag and publishes them to PyPI
+# (D046), whatever becomes of the notes.
+# Run it by hand with a tag to write, or rewrite, the notes of a release already made; that publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -238,3 +239,103 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG ($CODENAME)" \
               "${source[@]}" "${prerelease[@]}"
           fi
+
+  # The packages canopy ships, built from the tag for PyPI (D046): canopy and each workspace member it requires, never
+  # the review bench. Only a tag push builds them; a manual run rewrites a release's notes and publishes nothing.
+  build:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # Every tag, so the version is read from the tag (D085), never the fallback a checkout without it builds.
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      # No cache: a release job restores nothing a run on another ref could have written.
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      # canopy's wheel bundles the web UI, which its build hook builds with npm (D079).
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      # Named one by one, so a member added to the workspace is not published until it is added here.
+      - name: Build the sdists and wheels
+        run: |
+          for package in eddieland-canopy eddieland-canopy-artifacts eddieland-canopy-github eddieland-canopy-http \
+            eddieland-canopy-jira eddieland-canopy-mcp eddieland-canopy-notify-slack eddieland-canopy-sandbox; do
+            uv build --package "$package" --out-dir dist
+          done
+          ls -l dist
+
+      # Each package requires the others at exactly its own version, so all of them must carry the tag's: a tag
+      # spelled other than as its version, or one the checkout did not see, fails here rather than on PyPI.
+      - name: Check that every file carries the tag's version
+        run: |
+          version=${TAG#v}
+          for file in dist/*.whl dist/*.tar.gz; do
+            name=${file#dist/}
+            case "$name" in
+              *-"$version"-py3-none-any.whl | *-"$version".tar.gz) ;;
+              *) echo "::error::$name does not carry version $version"; exit 1 ;;
+            esac
+          done
+          [ "$(find dist -name '*.whl' | wc -l)" = 8 ] && [ "$(find dist -name '*.tar.gz' | wc -l)" = 8 ]
+
+      # Installed as README tells people to, from these wheels rather than PyPI, and run against the fakes.
+      - name: Install the wheels and run a dry tick
+        run: UV_FIND_LINKS=dist tests/install-check.sh dist/eddieland_canopy-*.whl
+
+      - name: Keep the packages for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # PyPI's trusted publishing: PyPI trusts this workflow, in the `pypi` environment, for each of the eight projects, so
+  # no token is stored. The job holds nothing but the packages and its OIDC token.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/eddieland-canopy/
+    permissions:
+      id-token: write
+    steps:
+      - name: Collect the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      # Each package after every package it requires, so an upload that stops partway never leaves one on PyPI that
+      # cannot install: http, mcp, and sandbox require none of canopy's; artifacts requires mcp, and github, jira, and
+      # notify-slack require http; canopy requires the rest. --check-url skips a file PyPI already has, so a rerun
+      # after a failed upload finishes the release.
+      - name: Publish to PyPI
+        run: |
+          publish() { uv publish --trusted-publishing always --check-url https://pypi.org/simple/ "$@"; }
+          publish dist/eddieland_canopy_http-* dist/eddieland_canopy_mcp-* dist/eddieland_canopy_sandbox-*
+          publish dist/eddieland_canopy_artifacts-* dist/eddieland_canopy_github-* dist/eddieland_canopy_jira-* \
+            dist/eddieland_canopy_notify_slack-*
+          publish dist/eddieland_canopy-*

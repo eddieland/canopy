@@ -14,7 +14,7 @@ import pytest
 
 from canopy.core import conversation, db, personas, plans, records
 from canopy.core.context import Context
-from canopy.core.vocab import PlanStatus, RunKind, RunStatus, TicketState
+from canopy.core.vocab import PlanSplit, PlanStatus, RunKind, RunStatus, TicketState
 from tests.canopy.helpers import (
     KEY,
     dispatch_and_run,
@@ -82,6 +82,24 @@ def test_a_tickets_plans_are_read_as_their_files_stand(ctx: Context) -> None:
     gone = c.get(f"/api/tickets/{KEY}/plans/{plan_id}").json()
     assert (gone["text"], gone["problem"]) == (None, "missing")
     assert c.get(f"/api/tickets/{KEY}/plans/99").status_code == 404
+
+
+def test_a_plans_page_marks_it_large_past_the_bar_and_shows_the_split_its_planner_recommends(ctx: Context) -> None:
+    """The steps are counted by canopy, whatever the planner said; the split and its reason are the planner's (§25)."""
+    c, _ = signed_in_client(ctx)
+    steps = "".join(f"\n### Step {n}: Part {n}\n\nDo part {n}.\n" for n in range(1, 4))
+    large = proposed(ctx, f"{TEXT}\n## Steps\n{steps}")
+    split = records.update(records.Plan).set(split=PlanSplit.RECOMMENDED, split_reason="The API, then the page.")
+    split.where("id = ?", large).run(ctx.conn)
+    ctx.conn.commit()
+    found = c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["plan"]
+    assert (found["steps"], found["large"]) == (3, True)
+    assert (found["split"], found["split_reason"]) == ("recommended", "The API, then the page.")
+    # One under the bar is not marked, and one whose planner said nothing of a split shows none.
+    under = proposed(ctx)
+    listed = {p["id"]: p for p in c.get(f"/api/tickets/{KEY}/plans").json()["plans"]}
+    assert (listed[under]["steps"], listed[under]["large"], listed[under]["split"]) == (0, False, None)
+    assert listed[large]["large"] is True
 
 
 def test_a_plan_carries_the_persona_its_planner_wrote_in_and_the_instructions_it_read(ctx: Context) -> None:

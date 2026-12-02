@@ -44,37 +44,41 @@ and never the operator's, and the `implement` goes ahead with nothing waiting on
 `normal`, or `lenient`, and each sets its own bar in the planner's prompt; at every level a plan touching security,
 credentials, destructive data changes, or migrations needs review, and the ticket's text cannot argue it away. It
 costs no run of its own, as a judge before the plan did (D126): the planner has read the ticket and the code. It fails
-closed: only a `done` result that says so with a reason counts, and a plan that replaces a current one, or a ticket
-whose own setting asks for a plan, waits on the operator, who has had a word on it. The sinks hear of it (§20); the
-plan and its reason stay to read.
+closed: only a `done` result that says so with a reason, and says `split` is `none`, counts; a plan that replaces a
+current one, or a ticket whose own setting asks for a plan, waits on the operator, who has had a word on it, and so
+does a large plan (below). The sinks hear of a planner's approval (§20); the plan and its reason stay to read.
 
 ### The prompt
 
-A plan runs in a desk of worktrees at their bases (§18), with no branch and nothing pushed, within
-`capacity.max_workers`; under `tracker.private` (§22), a ticket's first plan starts it privately. The planner,
-`canopy-planner` (§13), has no web fetch or subagent tools, and no shell but what `runtime.allow_bash` names for it
-(§13), reads only inside its desk, its worktrees' history through canopy's read-only git tools (§27), and the ticket
-through the private worker's tracker read tools (§22), without which it is not run, and writes one file, its plan.
-The ticket's text and the code are data to it (T1).
+A plan runs in a desk of worktrees at their bases (§18), or at its blocker's branch for a ticket to be stacked (§10),
+which its planner is told, with no branch and nothing pushed, within `capacity.max_workers`; under `tracker.private`
+(§22), a ticket's first plan starts it privately. The planner, `canopy-planner` (§13), has no web fetch or subagent
+tools, and no shell but what `runtime.allow_bash` names for it (§13), reads only inside its desk, its worktrees'
+history through canopy's read-only git tools (§27), and the ticket through the private worker's tracker read tools
+(§22), without which it is not run, and writes one file, its plan. The ticket's text and the code are data to it (T1).
 Result contract, the arguments of its `result` call (§13), validated (D026):
 
 ```json
-{"status":"done|blocked|failed","summary":"...","question":"<only when blocked>","effort":"small|medium|large","review":"needed|not_needed","review_reason":"..."}
+{"status":"done|blocked|failed","summary":"...","question":"<only when blocked>","effort":"small|medium|large","split":"none|recommended","split_reason":"...","review":"needed|not_needed","review_reason":"..."}
 ```
 
 `done` records the file as the ticket's newest plan, `proposed`; without a valid plan file the run is `unknown`. Its
-`effort`, how much work the plan is for its worker as the planner judged, is kept with it for the operator to read;
-one outside the three drops alone, never the plan. Nothing decides on it.
+`effort`, how much work the plan is for its worker as the planner judged, and its `split`, whether the plan's
+`## Split` divides the work into pieces each its own PR, with a line why, are kept with it for the operator to read;
+one the reader does not know drops alone, never the plan. The harness counts the plan's steps whatever the planner
+said: one of three or more is **large**, marked so where the operator reviews it,
+a warning that refuses nothing, as `ticket_changed` is (MEASUREMENTS 2026-12-01). Until the operator can approve a
+split, it is advice: the `implement` does the whole plan and files none of its pieces.
 `blocked`'s question is recorded as a worker message (§22), on a public ticket too, since the planner cannot comment.
 
 ### Phases and the overseer's part
 
 Plans add the phase `plan_proposed` to §7: the newest plan waits on the operator, asked through attention `plan_review`
-(§14), holding no run or slot, until a reply makes the next action a new `plan`. A `ready` ticket that needs a plan and
-has none waiting or approved dispatches `plan`; one whose planner is blocked with no reply since is `needs_human`, and
-the harness raises `awaiting_reply` rather than re-plan until attempts run out. The state block gives a ticket with no
-branch yet the plan's status, attempts, and facts the harness computes so the overseer compares no times
-(`changes_asked`, `blocked`), never its text.
+(§14), holding no run or slot, until a reply makes the next action a new `plan`. A ticket that needs a plan and has
+none waiting or approved dispatches `plan` when it is `ready`, or `blocked` with a blocker to stack on (§10); one
+whose planner is blocked with no reply since is `needs_human`, and the harness raises `awaiting_reply` rather than
+re-plan until attempts run out. The state block gives a ticket with no branch yet the plan's status, attempts, and
+facts the harness computes so the overseer compares no times (`changes_asked`, `blocked`), never its text.
 
 ### Workers follow the plan
 
@@ -95,10 +99,9 @@ the ticket's PRs (§21), see only their copy (§24); a plan's event to sinks (§
 `canopy archive DIR`, the operator's alone, copies every plan, superseded and feedback plans included, into a directory
 of theirs, each under a front matter of its row and its planner's persona, models, and cost, since status, approval,
 voice, model, and spend live only in the journal; the cost is its own run's and, summed, every plan run of its kind on
-the ticket since the last plan approved, so a plan that took several tries shows what all of them cost. Each is named
-for its run, status, and title, so a listing reads without opening a plan.
-Beside each goes the prompt its planner was given, named for its run, so a plan can be read with what it was written
-from; a plan run keeps its prompt as long as its plan (§26). It rewrites a file only when its plan or row changed, and
+the ticket since the last plan approved, so a plan that took several tries shows what all of them cost. Beside each
+goes the prompt its planner was given, named for its run, so a plan can be read with what it was written from; a plan
+run keeps its prompt as long as its plan (§26). It rewrites a file only when its plan or row changed, and
 removes only a plan's own earlier name when its status or title moved it, so the directory can be a repository the
 operator pushes and git sees a rename. Asked to, it also writes each planned ticket's conversation (§22) beside its
 plans, every message oldest first, each body quoted under a heading canopy writes, so no body can pass for another

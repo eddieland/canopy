@@ -5,21 +5,29 @@ the run before its worker starts. `paths.worktree_include` reaches every `treeho
 """
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+import os
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, override
+from unittest import mock
 
 import pytest
 
 from canopy.core import config
 from canopy.infra import procs
 from tests.canopy.helpers import (
+    AS_AN_AGENT,
     BRANCH,
+    EDITORS_TERMINAL,
+    PRINTS_ENV,
     InlineRunner,
     agent_runs,
     pool,
+    present,
+    saw,
     slot_of,
     worker_does,
+    writes_env,
 )
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import CanopyEnv, GitPool, git, user_toml
@@ -58,8 +66,10 @@ class SetupTimesOut(InlineRunner):
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
         if args[0] == "sh":
             return procs.Result(tuple(args), -9, "installing\n", "", timed_out=True)
@@ -71,8 +81,10 @@ class SetupTimesOut(InlineRunner):
             timeout=timeout,
             on_start=on_start,
             on_line=on_line,
+            on_err_line=on_err_line,
             stdout_to_file=stdout_to_file,
             max_stdout=max_stdout,
+            unset=unset,
         )
 
 
@@ -100,6 +112,24 @@ def test_setup_runs_in_the_slot_on_the_runs_branch_before_the_worker(scenario: S
     assert w["cwd"] == slot_of(scenario.conn, run.id).slot_path
 
 
+def test_setup_and_the_worker_run_with_no_prompt_and_none_of_the_operators_editor_or_terminal(
+    scenario: Scenario,
+    git_pool: GitPool,
+    tmp_path: Path,
+) -> None:
+    """A loop started from an editor's terminal hands neither its askpass, socket, terminal, nor editor on (T4)."""
+    seen = tmp_path / "setup-env.json"
+    scenario.configures(runtime={"setup_cmd": writes_env(seen)})
+    with mock.patch.dict(os.environ, EDITORS_TERMINAL):
+        run = scenario.run(dispatches(slug="work"), worker=worker_does(PRINTS_ENV))
+
+    assert run.status == "done"
+    assert saw(seen.read_text()) == AS_AN_AGENT
+    [w] = agent_runs(scenario.agent_log)
+    [printed] = w["commands"]
+    assert saw(printed["stdout"]) == AS_AN_AGENT
+
+
 def test_a_failing_setup_crashes_the_run_before_its_worker_and_returns_the_slot(
     scenario: Scenario,
     git_pool: GitPool,
@@ -109,7 +139,7 @@ def test_a_failing_setup_crashes_the_run_before_its_worker_and_returns_the_slot(
     run = scenario.run(dispatches(slug="work"))
 
     assert run.status == "crashed"
-    assert json.loads(run.row.result_json) == {"harness": "repo: setup exited 3; see the run log"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "repo: setup exited 3; see the run log"}
     assert "cannot fetch" in run.printed.out
     assert agent_runs(scenario.agent_log) == []  # the worker never ran
     assert all(s["status"] == "available" for s in pool(treehouse_state))
@@ -120,7 +150,9 @@ def test_a_setup_that_times_out_crashes_the_run(scenario: Scenario, git_pool: Gi
     run = scenario.run(dispatches(slug="work"), runner=SetupTimesOut())
 
     assert run.status == "crashed"
-    assert json.loads(run.row.result_json) == {"harness": "repo: setup timed out after 5 minutes; see the run log"}
+    assert json.loads(present(run.row.result_json)) == {
+        "harness": "repo: setup timed out after 5 minutes; see the run log",
+    }
     assert agent_runs(scenario.agent_log) == []
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
@@ -130,7 +162,7 @@ def test_a_setup_that_cannot_start_crashes_the_run(scenario: Scenario, git_pool:
     run = scenario.run(dispatches(slug="work"))
 
     assert run.status == "crashed"
-    assert json.loads(run.row.result_json)["harness"].startswith("repo: setup could not start: ")
+    assert json.loads(present(run.row.result_json))["harness"].startswith("repo: setup could not start: ")
     assert agent_runs(scenario.agent_log) == []
 
 

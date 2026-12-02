@@ -8,9 +8,9 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import db, observe, records, sql
+from canopy.core import db, item_numbers, observe, records, sql
 from canopy.core.config import Source
-from canopy.core.vocab import ConnectorRunStatus
+from canopy.core.vocab import ConnectorRunStatus, NumberedItem
 from canopy.infra import logs, resources
 from tests.canopy.helpers import context
 
@@ -219,14 +219,39 @@ def test_a_held_checks_re_run_is_observed_at_the_same_head_and_the_run_it_repeat
     ], "a commit status has no run to keep"
 
 
+def test_a_checks_description_is_kept_on_one_line_cut_and_none_when_blank(ctx: Context, connector_state: Path) -> None:
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    check = {"kind": "check", "pr": PR, "head_sha": "abc1234", "status": "pending"}
+    prints(
+        connector_state,
+        pr,
+        {**check, "name": "owners", "description": "Waiting on\n1 approval  from the owners"},
+        {**check, "name": "merge-queue", "description": "q" * (observe.MAX_TITLE + 10)},
+        {**check, "name": "blank", "description": "  \n "},
+        {**check, "name": "build"},
+    )
+    assert run(ctx).status is ConnectorRunStatus.OK
+    checks = records.select(records.ObservedCheck).order_by("name").all(ctx.conn)
+    assert [(c.name, c.description) for c in checks] == [
+        ("blank", None),
+        ("build", None),
+        ("merge-queue", "q" * (observe.MAX_TITLE - 3) + "..."),
+        ("owners", "Waiting on 1 approval from the owners"),
+    ]
+
+
 def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_ending_another_way(
     ctx: Context,
     connector_state: Path,
 ) -> None:
-    """A status has no run id: a run is a start seen and the end after it, or an end with another conclusion."""
+    """A status has no run id: a run is a start seen and the end after it, or an end with another conclusion.
+
+    Each run takes a journal number when first seen ended, which the check holds while its status shows that run.
+    """
     pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
     status = {"kind": "check", "pr": PR, "head_sha": "abc1234", "name": "jenkins", "status": "completed"}
     pending = {**status, "status": "pending"}
+    numbers: list[int | None] = []
     for read in (
         pending,
         {**status, "conclusion": "failure"},
@@ -239,6 +264,8 @@ def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_endin
     ):
         prints(connector_state, pr, read)
         run(ctx)
+        [check] = records.select(records.ObservedCheck).all(ctx.conn)
+        numbers.append(check.number)
     kept = records.select(records.ObservedStatusRun).order_by("id").all(ctx.conn)
     assert [(r.head_sha, r.conclusion) for r in kept] == [
         ("abc1234", "failure"),
@@ -246,6 +273,34 @@ def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_endin
         ("abc1234", "success"),
         ("def5678", None),
     ], "a failure read twice is one run; one seen pending between is two; a new head's pending is open"
+    first, again, green = (r.number for r in kept[:3])
+    assert first is not None
+    assert again is not None
+    assert green is not None
+    assert first < again < green
+    assert numbers == [None, first, first, None, None, again, green, None], "a run keeps its number across reads"
+    named = item_numbers.named(ctx.conn, [first])[first]
+    assert (named.kind, named.subject, named.id) == (NumberedItem.STATUS_RUN, PR, str(kept[0].id))
+
+
+def test_a_status_run_after_the_newest_one_is_removed_takes_a_number_of_its_own(
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """A run's row id names its number, so the upkeep removing the newest row leaves its id to no later run."""
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    status = {"kind": "check", "pr": PR, "head_sha": "abc1234", "name": "jenkins", "status": "completed"}
+    prints(connector_state, pr, {**status, "conclusion": "failure"})
+    run(ctx)
+    [removed] = records.select(records.ObservedStatusRun).all(ctx.conn)
+    records.delete(records.ObservedStatusRun).where("id = ?", removed.id).run(ctx.conn)
+    prints(connector_state, pr, {**status, "head_sha": "def5678", "conclusion": "failure"})
+    run(ctx)
+    [later] = records.select(records.ObservedStatusRun).all(ctx.conn)
+    assert later.id != removed.id
+    assert later.number is not None
+    assert removed.number is not None
+    assert later.number > removed.number
 
 
 def test_a_prs_title_is_kept_to_one_line_cut_and_marked_and_none_when_not_printed(

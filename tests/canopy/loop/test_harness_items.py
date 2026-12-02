@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from canopy.core import db, plans, records
-from canopy.core.vocab import Decider, PassReason, RunStatus, TickStatus
+from canopy.core.vocab import Decider, PassReason, PlanSplit, RunStatus, TickStatus
 from canopy.loop import attention, harness_items, phases
 from tests.canopy.helpers import (
     EPIC_PLAN,
@@ -350,6 +350,57 @@ def test_ready_to_merge_counts_the_feedback_left_with_no_worker(
     }
 
 
+def test_needs_reviewer_and_ready_to_merge_name_the_gates_still_open(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """CI passed: each sign-off and merge gate pending, and each gate failed, is named apart from it."""
+    roles = {"owners": "human", "deploy/approval": "human", "merge-queue": "merge", "all-green": "rollup"}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": roles}}})
+    green(canopy_env, observed)
+    check(observed, "owners", "in_progress", None, run_id=12)
+    check(observed, "merge-queue", "queued", None, run_id=13)
+    check(observed, "deploy/approval", "completed", "failure", run_id=14)
+    check(observed, "all-green", "completed", "failure", run_id=15)
+    observed.commit()
+    ctx = context(canopy_env)
+    found = {i.reason: i.detail for i in harness_items.raised(ctx, phases.derive(ctx, NOW), NOW)}
+    assert found == {
+        "needs_reviewer": (
+            f"{PR} passes CI; human sign-off pending: `owners`; merge gate pending: `merge-queue`; gate failed: "
+            "`deploy/approval` (human, failure), not CI, so no worker is sent to fix it; no person has approved it"
+        ),
+    }
+    # Approved and signed off, it waits on the merge queue, whose status fails on a PR not yet in it.
+    review(observed, 1, "carol", "approved", FRESH)
+    check(observed, "owners", "completed", "success", run_id=16)
+    check(observed, "deploy/approval", "completed", "success", run_id=17)
+    check(observed, "merge-queue", "completed", "failure", run_id=18)
+    observed.commit()
+    found = {i.reason: i.detail for i in harness_items.raised(ctx, phases.derive(ctx, NOW), NOW)}
+    assert found == {
+        "ready_to_merge": (
+            f"{PR} is approved by a person and waits to be merged; gate failed: `merge-queue` (merge, failure), not "
+            "CI, so no worker is sent to fix it"
+        ),
+    }
+
+
+def test_needs_reviewer_claims_no_ci_where_only_gates_report(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """A PR whose only check at its head is a gate passes no CI: the item says it has none, not that it passed."""
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"owners": "human"}}}})
+    check(observed, "owners", "in_progress", None, run_id=12)
+    observed.commit()
+    ctx = context(canopy_env)
+    found = {i.reason: i.detail for i in harness_items.raised(ctx, phases.derive(ctx, NOW), NOW)}
+    assert found == {
+        "needs_reviewer": f"{PR} has no CI checks; human sign-off pending: `owners`; no person has approved it",
+    }
+
+
 def test_a_unit_whose_pr_no_source_reads_names_its_url(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
     names_no_pr(canopy_env, observed)
     observed.commit()
@@ -429,6 +480,38 @@ def test_a_running_worker_wants_no_run_so_raises_no_attempt_limit(
     observed.commit()
     running_run(context(canopy_env), KEY, private=False)
     assert "attempt_limit" not in reasons(canopy_env)
+
+
+@pytest.mark.parametrize(
+    ("steps", "split", "said"),
+    [
+        (2, None, ""),
+        (2, PlanSplit.NONE, ""),
+        (3, None, " (large, 3 steps)"),
+        (3, PlanSplit.NONE, " (large, 3 steps)"),
+        (4, PlanSplit.RECOMMENDED, " (large, 4 steps; its planner recommends a split)"),
+        (1, PlanSplit.RECOMMENDED, " (its planner recommends a split)"),
+    ],
+)
+def test_plan_review_marks_a_plan_past_the_bar_large_and_names_the_split_its_planner_recommends(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    *,
+    steps: int,
+    split: PlanSplit | None,
+    said: str,
+) -> None:
+    """The steps are the harness's count, whatever the planner said: a warning, which refuses nothing (DESIGN §25)."""
+    ctx = context(canopy_env)
+    run_id = running_run(ctx, KEY, private=False)
+    db.finish_run(ctx.conn, "runs", run_id, RunStatus.DONE, None)
+    text = PLAN + "".join(f"\n### Step {n}: Part {n}\n\nDo part {n}.\n" for n in range(1, steps + 1))
+    plan = plans.record(ctx.conn, KEY, run_id, plans.write(ctx.state_dir, KEY, run_id, text), split=split)
+    ctx.conn.commit()
+    [found] = [i for i in harness_items.raised(ctx, None, NOW) if i.reason == harness_items.PLAN_REVIEW]
+    assert found.detail == (
+        f"plan {plan.id}{said} waits: canopy show {KEY}, then canopy plan {KEY} --approve or canopy reply {KEY}"
+    )
 
 
 def test_epic_drift_names_the_member_the_epic_and_the_ids(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
@@ -646,6 +729,10 @@ def test_a_merge_queues_check_holds_no_pr_from_its_reviewer(scenario: Scenario, 
     scenario.configures("workspace", repos={"repo": {"checks": {"merge-queue": "merge"}}})
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "needs_reviewer")]
+    # Its state is shown to the operator apart from CI.
+    assert detail(scenario, "needs_reviewer") == (
+        f"{PR} passes CI; merge gate pending: `merge-queue`; no person has approved it"
+    )
     # Failing, as a queue's status does on a PR not yet in it, it is no more CI: the PR still passes its checks.
     github_checks(github_state, {"name": "merge-queue", "status": "completed", "conclusion": "failure", "run_id": 12})
     ticked = scenario.tick(*waits(KEY))
@@ -654,6 +741,11 @@ def test_a_merge_queues_check_holds_no_pr_from_its_reviewer(scenario: Scenario, 
         "queried",
     ]
     assert scenario.attention() == [(KEY, "needs_reviewer")]
+    assert detail(scenario, "needs_reviewer") == (
+        f"{PR} passes CI; gate failed: `merge-queue` (merge, failure), not CI, so no worker is sent to fix it; no "
+        "person has approved it"
+    )
+    assert ticked.runs == []
 
 
 def test_an_ownership_check_that_waits_on_a_person_is_never_ci_red(scenario: Scenario, github_state: Path) -> None:
@@ -664,6 +756,10 @@ def test_an_ownership_check_that_waits_on_a_person_is_never_ci_red(scenario: Sce
     github_checks(github_state, {"name": "owners", "status": "in_progress", "run_id": 12})
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "needs_reviewer")]
+    # CI passed, and the sign-off is pending: the item says so, and the PR is not held at `ci_running`.
+    assert detail(scenario, "needs_reviewer") == (
+        f"{PR} passes CI; human sign-off pending: `owners`; no person has approved it"
+    )
     # It fails until the right people approve: not `ci_red`, so nothing resumes a worker for ci.
     github_checks(github_state, {"name": "owners", "status": "completed", "conclusion": "failure", "run_id": 12})
     ticked = scenario.tick(*waits(KEY))
@@ -689,10 +785,15 @@ def queued_on_a_pr(scenario: Scenario, github_state: Path, *checks: dict[str, ob
     scenario.tick(*waits(KEY))
 
 
+def detail(scenario: Scenario, reason: str) -> str:
+    """The detail of the one item for `reason` on the list."""
+    [found] = [i.detail for i in attention.current(scenario.conn) if i.reason == reason]
+    return found
+
+
 def stuck(scenario: Scenario) -> str:
     """The detail of the one `check_stuck` item on the list."""
-    [detail] = [i.detail for i in attention.current(scenario.conn) if i.reason == attention.CHECK_STUCK]
-    return detail
+    return detail(scenario, attention.CHECK_STUCK)
 
 
 def test_a_check_pending_long_after_the_others_finished_names_the_key_to_set(
@@ -759,6 +860,69 @@ def test_a_slow_check_beside_one_pending_or_failed_raises_nothing(
     scenario.time_passes(minutes=61)
     scenario.tick(*waits(KEY))
     assert attention.CHECK_STUCK not in {reason for _, reason in scenario.attention()}
+
+
+def test_a_required_check_that_never_reports_holds_the_pr_and_names_the_key_to_fix(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """A CI check the map requires, its name mistyped or its workflow gone, never lets the PR pass its checks."""
+    scenario.configures("workspace", repos={"repo": {"checks": {"ci/main": {"required": True}}}})
+    queued_on_a_pr(scenario, github_state)
+    # Only the build reported: the PR does not pass its checks, so no one is asked to review it.
+    assert scenario.attention() == []
+    scenario.time_passes(minutes=61)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario) == (
+        f"`ci/main` has not reported on {PR} at abc1234, over 60 minutes after its other checks finished, and "
+        '`[repos.repo.checks]` requires it, holding it at ci_running; if `"ci/main"` is not the check\'s name there, '
+        "or it no longer runs, correct it or drop its `required`"
+    )
+    # Once it reports and passes, the PR waits on its reviewer.
+    github_checks(github_state, {"name": "ci/main", "status": "completed", "conclusion": "success", "run_id": 12})
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "needs_reviewer")]
+
+
+def test_required_checks_that_never_report_are_named_together(scenario: Scenario, github_state: Path) -> None:
+    """Two required checks not reported are not two slow builds: one item names both, and each key to check."""
+    required = {"ci/main": {"required": True}, "ci/e2e": {"required": True}}
+    scenario.configures("workspace", repos={"repo": {"checks": required}})
+    queued_on_a_pr(scenario, github_state)
+    scenario.time_passes(minutes=61)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario) == (
+        f"`ci/e2e`, `ci/main` have not reported on {PR} at abc1234, over 60 minutes after its other checks finished, "
+        'and `[repos.repo.checks]` requires them, holding it at ci_running; where one of `"ci/e2e"`, `"ci/main"` '
+        "is not the check's name there, or it no longer runs, correct it or drop its `required`"
+    )
+    # One of them reporting, still running, leaves a build that may be slow: nothing is raised.
+    github_checks(github_state, {"name": "ci/main", "status": "in_progress", "run_id": 12})
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == []
+
+
+def test_a_required_check_beside_commit_statuses_alone_is_timed_from_their_runs(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """A commit status has no run id, so its ended run at the head times the wait, as a check run's would."""
+    scenario.configures("workspace", repos={"repo": {"checks": {"ci/main": {"required": True}}}})
+    scenario.operator("start", KEY)
+    db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=PR)
+    scenario.conn.commit()
+    status = {"name": "ci/legacy", "status": "completed", "conclusion": "success"}
+    github_state.write_text(json.dumps({"prs": {PR: {"checks": [status]}}}))
+    scenario.tick(*waits(KEY))
+    scenario.time_passes(minutes=59)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == []
+    scenario.time_passes(minutes=2)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario).startswith(f"`ci/main` has not reported on {PR} at abc1234, over 60 minutes after")
 
 
 @pytest.mark.parametrize("reason", sorted(harness_items.REASONS))

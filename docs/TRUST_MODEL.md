@@ -698,6 +698,15 @@ Controls now:
   checkout whose code a worker may have written, as the slot's build tool reads it; it is private (T7), and with the
   sandbox below it runs in one under the `setup` role. The loop's git maintenance in an idle clone runs only
   `canopy gc --git`'s steps, which prune nothing a slot reads (§18).
+- Every agent canopy starts, the overseer, a worker, a task's, a plan run's, a chore's, and a reviewer, an eval's
+  included, and the operator's `setup_cmd` and `idle_cmd`, runs without a prompt or the operator's editor and terminal,
+  whatever the shell the loop was started from held. Over the environment it inherits, git and `gh` never prompt on a
+  terminal, call an askpass or Git Credential Manager's window, start an editor, or page, and nothing has a terminal to
+  colour or draw on (`TERM=dumb`, `NO_COLOR`); another credential helper the operator configured runs as it would. Every
+  `VSCODE_*` and `TERM_PROGRAM*` variable, `COLORTERM`, `GPG_TTY`, `DISPLAY`, `WAYLAND_DISPLAY`, and `SSH_ASKPASS` are
+  removed, so no run acts in the operator's editor window or shows a prompt on their terminal or screen. The harness's
+  own git reaches no askpass either, moves no branch a rebase did not name (`rebase.updateRefs` off), and the commits it
+  makes or rewrites, the plan archive's and a flaky kick's, are unsigned, so none waits on a pinentry.
 - A review checks out code the loop did not write. The harness runs nothing from it, and the reviewer's working
   directory is a directory of canopy's outside the checkout, holding one link to it, so the runtime loads no
   configuration from the checkout. The shipped `canopy-reviewer` cannot run commands or edit, and reads only through
@@ -773,7 +782,9 @@ steered one can write any row there, as an unsandboxed one can (T5). Every proce
 for a login the operator has, or a bad one, so that the operator's OpenCode works as that account or fails until they
 log in again; it runs no code on the host. A filter
 driver the operator's own git config defines still runs on whatever a branch's `.gitattributes` selects, on a slot's
-return as on any checkout. A template the operator edits can allow anything; canopy checks only that it denies some
+return as on any checkout. So does a `textconv` the operator's global config defines for a diff driver, in a worker's
+own `git diff` or `log -p`, whose output reaches the model and the run log: canopy cannot turn off a driver it cannot
+name. A template the operator edits can allow anything; canopy checks only that it denies some
 reads and lists an allowlist.
 
 ### T5. Attribution and audit
@@ -826,7 +837,8 @@ but must be distinguishable:
   or a go-ahead. A reaction a draft stages, one of the eight GitHub offers, is part of what the hash names, and is added
   only by a send or a stage, before its review; nothing canopy reads gives a reaction meaning. The operator may stage
   the same checked text instead, as a pending review canopy opens and never submits, which only they see until they
-  submit it on GitHub; its replies' ids count as theirs from the start.
+  submit it on GitHub; its replies' ids count as theirs from the start. Where they have a pending review on the PR
+  already, the stage adds to it, keeping what it holds, and canopy never submits or deletes it.
 - Every comment and reply a worker posts starts with `trust.comment_prefix` (`CANOPY:` by default) and ends with
   `trust.comment_suffix`, whichever are set (DESIGN §8, D069). The overseer and workers never read a comment carrying
   them as an authorized reply or review feedback. The marks only take authority away, so forging
@@ -1358,7 +1370,8 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - Approve, merge, or close a PR, or submit a PR review that approves or requests changes. The one review canopy
   submits is a comment review of text the operator sent through canopy word for word (DESIGN §29), or of a review's
   draft they published word for word on a PR the loop does not own (§34); the one it leaves pending holds text the
-  operator staged, word for word, for them to submit.
+  operator staged, word for word, for them to submit, beside what their own pending review held, which canopy neither
+  submits nor deletes.
 - Push to or edit a PR the loop is only reviewing. A comment review the operator published edits nothing.
 - Transition a ticket to Done.
 - Push to any branch outside `trust.branch_prefix`, except the head branch of an open, non-fork PR the operator

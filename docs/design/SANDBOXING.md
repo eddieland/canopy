@@ -118,3 +118,5 @@ system temp directory; receive any prompt byte for byte; die at a timeout, leavi
 
 - Bazel's caches: a sandboxed run may not write them, so it builds cold until it has caches of its own.
 - Credential scoping: a GitHub token limited to the pool's repositories closes most of the network residual.
+- Refused hosts: the operator learns one only from the tool's error in the run's log. Naming them in the log waits on
+  the sandbox reporting its refusals apart from the command's own output.

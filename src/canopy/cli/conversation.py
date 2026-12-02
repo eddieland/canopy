@@ -39,6 +39,7 @@ from canopy.core import (
     passed_reviews,
     pause,
     personas,
+    plan_lengths,
     plan_threads,
     plans,
     prompts,
@@ -1048,6 +1049,12 @@ def _show_plan(ctx: Context, plan: records.Plan) -> None:
     click.echo(f"\n  plan:{plan.id}  {plan.status}, written {attention.age(plan.created_at)} ago by run:{plan.run_id}")
     if plan.effort is not None:
         click.echo(f"  effort: {plan.effort}, as its planner judged")
+    if plan.split is not None:
+        reason = f": {conversation.printable(plan.split_reason)}" if plan.split_reason else ""
+        click.echo(f"  split: {plan.split}, as its planner judged{reason}")
+    measured = plan_lengths.read(ctx.conn, ctx.state_dir, [plan]).get(plan.id)
+    if measured is not None and measured.large():
+        click.echo(f"  large: {measured.steps} steps")
     if plan.approved_at is not None and plan.approved_channel == plans.PLANNER:
         reason = conversation.printable(plan.approved_reason or "")
         click.echo(f"  approved {attention.age(plan.approved_at)} ago by the planner: {reason}")

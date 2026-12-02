@@ -25,19 +25,29 @@ summary = "Public REST API. Owns the order schema and the generated OpenAPI spec
 # add to .github/workflows/, which is high impact in every repository and cannot be removed. canopy's own lists its
 # agents:
 # high_impact_paths = [".agents/", "docs/TRUST_MODEL.md"]
+# Optional: paths a tool writes, matched as high_impact_paths are. canopy counts a run's lines in them apart from the
+# lines written by hand, as it does for a file the repository's .gitattributes marks linguist-generated,
+# linguist-vendored, or -diff, and for common lockfiles, snapshots, protobuf output, and *.generated.* files.
+# generated_paths = ["openapi/", "src/client/**/*.ts"]
 # Optional: true when this repository's host dismisses a PR's approvals on a new push. canopy then leaves a reviewer's
 # comment on an approved PR for you instead of sending a worker, since the fix would cost the approval. Unset or false,
 # an approval stands whatever is pushed after it, and such a comment gets a worker like any other.
 # push_dismisses_approval = true
 
-# Optional: the checks that are not CI, each by its exact name. canopy does not wait on one, count it red, or need it to
-# pass. Every check not named here is CI. "human" waits on a person, such as a deploy approval or an ownership check,
-# and is shown with the PR's checks; "merge" gates the merge itself, such as a merge queue's status, never green on an
-# open PR; "ignore" is advisory or retired. "merge" and "ignore" are not shown.
+# Optional: the checks that are not CI, each by its exact name or by a pattern, where * matches any run of characters
+# and ? any one. canopy does not wait on one, count it red, or need it to pass. Every check not named here is CI. An
+# exact name wins over a pattern, and of two patterns the one with more characters other than * and ? wins. Careful:
+# a pattern that also catches a CI job hides it red. "human" waits on a person, such as a deploy approval or an
+# ownership check, and is shown with the PR's checks; "merge" gates the merge itself, such as a merge queue's status,
+# never green on an open PR; "ignore" is advisory or retired. "merge" and "ignore" are not shown.
+# A CI check named exactly can also be required: until it reports at the PR's head, the PR is held at ci_running, not
+# passed, as it would be with no CI reported at all.
 # [repos.api.checks]
 # "deploy/approval" = "human"
+# "review/*" = "human"
 # "merge-queue" = "merge"
 # "lint-legacy" = "ignore"
+# "ci/main" = { role = "ci", required = true }
 
 [repos.web]
 url = "https://github.com/acme/web.git"

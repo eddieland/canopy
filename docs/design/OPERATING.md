@@ -67,10 +67,12 @@ The Connectors page reads the sources' runs (§30) over the same local days, a t
 source's runs ended, how long they took against its timeout, the lines canopy refused, and each source now, as
 `canopy status` names it. It counts runs the attention list never shows, since only a tick's raises `connector_failed`.
 The Reviews page counts feedback as the monthly report does, by reviewer, trusted or not, with each first review's wait
-on GitHub's clock alone: a PR with no such time is counted apart, never given a proxy. Beside it, the feedback plans
-(§32) with how each was approved and the planner's estimate beside the resumes that followed, and canopy's own
-reviewer's runs, dismissals, and drafts. The Plans page sorts each ticket plan by how it went (the planner's approval,
-the operator's as written or after a change, sent back) and by the level of `policy.planner_may_approve` its run was
+on GitHub's clock alone: a PR with no such time is counted apart, never given a proxy. Beside it, the feedback rounds:
+each feedback plan (§32) with how it was approved and the planner's estimate beside the resumes that followed, and,
+where no plan covers it, each `resume` for a review or a reply, so `policy.feedback_plan = "off"` still has rounds; and
+canopy's own reviewer's runs, dismissals, and drafts.
+The Plans page sorts each ticket plan by how it went (the planner's approval, the operator's as written or after a
+change, sent back) and by the level of `policy.planner_may_approve` its run was
 offered (§25), which the run keeps, with the time to approve against the plan's length and the `resume` runs its ticket
 needed after, so the key is loosened on what each level let through. A length is measured from the plan's file as its
 planner wrote it, never the operator's edit: its words, and the lines it fills in the plan editor, an estimate fitted
@@ -102,12 +104,12 @@ or not, and, when any is, whether `srt` is the pinned one and the templates load
 the sandbox is opt-in.
 
 Two more read-only commands serve those chores. `canopy config show` lists each number, switch, and choice in the
-merged config with its default, bounds, and the file that set it; text, commands, and paths are left out, since they
-may carry a host or a token and an agent reports what it reads. `canopy config commands` shows those commands,
-rendered as a run would start them, to the operator alone: it is refused inside a tick or a run. `canopy agents` asks
-the runtime what each of canopy's agents is offered, MCP servers, skills, and its own tools, once it has merged the
-operator's own runtime config into canopy's definitions, so a recommendation to deny one rests on the merge the
-runtime makes, not on canopy's files alone.
+merged config with its default, bounds, and the file that set it, and the list of trusted reviewers; other text,
+commands, and paths are left out, since they may carry a host or a token and an agent reports what it reads.
+`canopy config commands` shows those commands, rendered as a run would start them, to the operator alone: it is
+refused inside a tick or a run. `canopy agents` asks the runtime what each of canopy's agents is offered, MCP servers,
+skills, and its own tools, once it has merged the operator's own runtime config into canopy's definitions, so a
+recommendation to deny one rests on the merge the runtime makes, not on canopy's files alone.
 The Skills page under Settings (§22) asks the runtime for its skills alone, with each one's file, description, and
 text, and not which agent is offered each, which would start the runtime again for every agent.
 
@@ -459,8 +461,11 @@ promises:
   from the runtime's own record once the run ends: the process that ran it reads it as it closes the run, and the wait
   after a live tick reads the rest, one at a time, never-read runs the newest first, past ones among them. A read
   records each model that wrote a run's replies, a variant other than its default named with it, and what they cost;
-  for a run more than one model served, also which wrote each reply, keyed as the log's events key each call.
-  `canopy spend` breaks each kind's cost down by model, and the web UI names each run's models on its page, and a
+  for a run more than one model served, also which wrote each reply, keyed as the log's events key each call. It
+  records how many times the runtime compacted the session, and each model's window as the list a run's model is
+  checked against last gave it, so a run's peak reads against the window it ran in, not a later listing's.
+  `canopy spend` breaks each kind's cost down by model, with how many of each model's runs failed, as `canopy health`
+  counts them, and the web UI names each run's models on its page, and a
   split run's on its transcript, at each call where the model changed. One read of that breakdown narrows to a
   ticket, beside the workspace's, so a model tried on one ticket's workers reads against what it costs elsewhere. A
   sandboxed run's session is in its role's own data (§24), where the host's runtime is never pointed, so canopy reads
@@ -485,7 +490,8 @@ promises:
   own, the model the runtime says it was set to, where it says. So where a router was used is told from what it
   routed to: the list of sessions names both, and narrows to a model asked for or served, a run on a router reads
   as sent on, not as served by the wrong model, and spend by model sets a model's runs that asked for another apart,
-  under what they asked for. A router is a model whose id ends in `/auto`, or one `runtime.routers` names.
+  under what they asked for, and sums them by what they asked for too, each run once, so a router at one variant reads
+  against another. A router is a model whose id ends in `/auto`, or one `runtime.routers` names.
 - **Hiding narrows only what is shown.** `runtime.hide_models` leaves models and variants matching its globs out of the
   lists canopy shows, `canopy models` and the web UI's menus, never out of the check above: config or a ticket may
   still name a hidden one, and its runs run.

@@ -9,6 +9,7 @@ It is installed beside canopy: `uv tool install` puts it on `PATH`.
 ## Setup
 
 1. Make an API token for your Atlassian account (Account settings, Security, API tokens).
+
 2. Put your email and the token in a file of your own that nobody else can read, one line `EMAIL:API_TOKEN`:
 
    ```sh
@@ -20,6 +21,7 @@ It is installed beside canopy: `uv tool install` puts it on `PATH`.
    The default is `$XDG_CONFIG_HOME/canopy/jira-credentials`; `--credentials-file` names another. A file that is not
    a regular file of yours, or that group or others can read, is refused. The credentials are never read from argv,
    the environment, or canopy's config.
+
 3. Name the source in `~/.config/canopy/config.toml`, with the one site the credentials are sent to:
 
    ```toml

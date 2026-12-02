@@ -54,6 +54,14 @@ page shows **At its limit**, with **Allow one more**, and under it the same as a
 The limit is `policy.max_reviews_per_pr`, three by default; a grant works as a ticket's does ([Allowing one more
 run](tickets#allowing-one-more-run)).
 
+A PR whose repository gives some of its checks the `human` or `merge` role, under `[repos.<repo>.checks]`, has a
+**Gates** panel under its first one: each such check at the PR's head, its state (`pending`, `passed`, `failed`, or
+`ended` for one that did neither), whether it waits on a person (`human`) or on the merge itself (`merge`), its name,
+linking out to it, and under it what the check says of itself, such as "Waiting on 1 approval". That last line is the
+check's writer's text, shown as text and never read by the loop. Gates aren't CI: a pending one doesn't hold the PR at
+`ci_running`, and a failed one sends no worker, so a PR can pass CI and still wait here on a sign-off or the merge
+queue. No rerun has ever approved a PR. The header counts the ones still open; a PR with no gates has no panel.
+
 ## Replying to your coworkers' reviews
 
 When a coworker reviews one of the loop's PRs, the worker that answers them doesn't post its replies. It drafts them,
@@ -144,6 +152,13 @@ staged cards say where they are, and the panel links to the PR's files, where Gi
 button. canopy's next read of the PR settles them: sent once you submit, dropped if you took a reply out first, waiting
 again if you deleted the review. Until then nothing else is sent on that PR, because GitHub gives each person one
 pending review per PR and canopy isn't about to delete yours.
+
+That rule cuts the other way too. If you already have a pending review open on the PR, half-written on GitHub, staging
+doesn't fight it: the drafts go into that review, next to your own comments, and canopy's body lands below yours after
+a blank line. Nothing you wrote there is changed, and canopy never submits or deletes a review it didn't open. If
+GitHub refuses part of it, what got in stays, the card says how much, and staging again adds only what's missing, so
+your review doesn't sprout duplicates. Sending, which submits, is refused while you have one: it would submit your
+half-written thoughts along with canopy's.
 
 canopy is careful about what it posts. A send carries the hash of the text you saw, so if the draft changed in another
 tab, it's refused `stale` rather than sending words you never read. If a coworker commented on the thread since the
@@ -455,6 +470,7 @@ is tell canopy which findings matter.
   The reason is how canopy tells a noisy reviewer from one that's right about things you chose to live with.
   `canopy review noise` counts them by severity, persona, and model: a high `wrong` rate is a reviewer worth retuning,
   and a high `not worth it` rate is one that's worth asking for fewer minor findings.
+
 - **send to a worker**, on a finished review of one of the loop's own PRs: tick the findings worth fixing and press
   it, as `canopy send review:ID N`. canopy records a reply on the ticket naming them, and the next tick reads it as
   your go-ahead for a worker to fix those and leave the rest alone. For an untrusted reviewer it's the go-ahead the
@@ -518,7 +534,9 @@ revision did when you next read it; it doesn't follow the run as it goes, so rel
 Two buttons sit at the foot, as they do under a PR's thread drafts. **Publish version N** posts the version on the page,
 word for word, on the commit the review read, and submits it. **Start the review on GitHub**, beside it, posts the same
 as a pending review instead: only you can see it until you submit it, or delete it, on GitHub, and canopy's next read
-of the PR records which. The line beside them says exactly what goes out, the body and how many comments, on whose PR
+of the PR records which. If you have a pending review of your own on the PR already, it goes into that one, keeping
+your comments and body, and the toast says so; one on another commit than the review read is left alone, and the
+publish says why. The line beside them says exactly what goes out, the body and how many comments, on whose PR
 and which commit, so there's no guessing what your name is about to be attached to. Either way it is one comment review
 that approves nothing and requests no change, and it's `canopy review publish RUN HASH`, with `--submit` for the
 first. A toast says what went and where; the panel keeps a line linking to it on GitHub, and a published one drops a

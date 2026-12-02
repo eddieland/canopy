@@ -60,6 +60,10 @@ The items come in four groups, in this order, and within a group the one open lo
    one check still pending an hour after every other check on it finished (`check stuck`). It's usually a merge
    queue's status or a sign-off, neither of which turns green on an open PR, however long you wait; the item names the
    line to add under `[repos.<repo>.checks]` if it isn't CI. If it is, the item leaves when the build finally does.
+   Once you've given it a role, `needs reviewer` and `ready to merge` name it while it's open: "passes CI; human
+   sign-off pending" or "merge gate pending", and a gate that failed, which no worker is sent to fix. Green CI and a
+   red sign-off are different problems, and only one of them is a bug. The PR's page lists every gate with what it
+   says of itself ([Pull requests](pull-requests#the-pull-requests-page)).
 4. **Findings**: what your chores found. If you'd rather read them on each chore's page, **Hide chore findings** in
    [Settings](settings#attention) leaves them off the list, its count, and the nav's badge, and a line above the
    list says how many it left out.

@@ -6,7 +6,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,8 +22,11 @@ from canopy.infra import lock, logs, procs
 from canopy.loop import attention, duties, mcp, tick
 from canopy.runtime.implementation import Version
 from tests.canopy.helpers import (
+    AS_AN_AGENT,
+    EDITORS_TERMINAL,
     KEY,
     LABEL,
+    PRINTS_ENV,
     agent_runs,
     calls,
     canopy,
@@ -38,6 +41,7 @@ from tests.canopy.helpers import (
     present,
     reads_items,
     review_comment,
+    saw,
     ticket_sets,
     titled_overseer,
     tools_of,
@@ -157,6 +161,14 @@ def _acted_through_its_tools(run: Mapping[str, object]) -> None:
     assert made[-1]["text"].startswith("decisions.0.key: invalid ticket key 'PROJ-4;rm'")
 
 
+def test_the_overseer_runs_with_no_prompt_and_none_of_the_operators_editor_or_terminal(scenario: Scenario) -> None:
+    with mock.patch.dict(os.environ, EDITORS_TERMINAL):
+        scenario.tick(*waits(KEY), PRINTS_ENV, dry_run=True)
+    [overseer] = agent_runs(scenario.agent_log)
+    [printed] = overseer["commands"]
+    assert saw(printed["stdout"]) == AS_AN_AGENT
+
+
 def test_a_tick_records_its_overseers_latest_tool_call_from_the_events_it_prints(scenario: Scenario) -> None:
     """Its decision, the call it made last, is on the tick, read as it printed it (DESIGN §8)."""
     with_events(scenario.env, "canopy-overseer")
@@ -242,14 +254,17 @@ def test_the_state_block_names_the_tickets_marked_done_lately(scenario: Scenario
         db.set_ticket(conn, "PROJ-6", repo, done=True)
         db.record_decision(conn, tick_id, "PROJ-6", "done", db.CLOSED_RATIONALE)
         db.finish_tick(conn, tick_id, TickStatus.OK, "")
-    # Forgotten, then marked done again with no decision of its own: the earlier one does not count.
+    # Forgotten, then marked done again with no decision of its own: the earlier one does not count, and the row's
+    # change is when, as for PROJ-4.
     with db.transaction(conn):
         db.forget_ticket(conn, "PROJ-7", channel="cli", branch=None, prs=[])
     db.set_ticket(conn, "PROJ-7", repo, done=True)
-    # Time passes for these two tickets alone, which `time_passes` cannot say.
+    # Time passes for these tickets alone, which `time_passes` cannot say.
     long_ago = db.format_time(datetime.now(UTC) - timedelta(days=tick.RECENTLY_DONE_DAYS + 1))
     with db.transaction(conn):
         conn.execute("UPDATE decisions SET created_at = ? WHERE ticket_key = 'PROJ-2'", (long_ago,))
+        # Too old to list it, so only the row's change since the forget can.
+        conn.execute("UPDATE decisions SET created_at = ? WHERE ticket_key = 'PROJ-7'", (long_ago,))
         # Its newest `done` decision is the one that counts.
         conn.execute("UPDATE decisions SET created_at = ? WHERE ticket_key = 'PROJ-3'", (long_ago,))
     with in_tick(conn) as tick_id:
@@ -257,9 +272,9 @@ def test_the_state_block_names_the_tickets_marked_done_lately(scenario: Scenario
         db.finish_tick(conn, tick_id, TickStatus.OK, "")
     scenario.tick(*waits("PROJ-5", rationale="checks pending"), dry_run=True)
     state = scenario.state()
-    # Not PROJ-2, done too long ago; not PROJ-4, with no `done` decision; not PROJ-5, which is not marked done; not
-    # PROJ-6, closed; not PROJ-7, whose decision came before it was forgotten; not PROJ-8, which the query left out.
-    assert state["recently_done"] == ["PROJ-1", "PROJ-3"]
+    # PROJ-4 and PROJ-7 too, marked done with no `done` decision since. Not PROJ-2, done too long ago; not PROJ-5,
+    # which is not marked done; not PROJ-6, closed; not PROJ-8, which the query left out.
+    assert state["recently_done"] == ["PROJ-1", "PROJ-3", "PROJ-4", "PROJ-7"]
     assert [t["key"] for t in state["tickets"]] == ["PROJ-5"]
 
 
@@ -311,7 +326,7 @@ def test_overseer_failure_closes_the_tick(scenario: Scenario, case: tuple[int, s
     failed = scenario.tick(*waits(KEY), result=last_line, exit_code=exit_code, dry_run=True, code=1)
     assert only_tick(scenario.conn).id == failed.tick.id
     assert failed.tick.status == "overseer_failed"
-    assert summary in failed.tick.summary
+    assert summary in present(failed.tick.summary)
 
 
 @pytest.mark.parametrize(
@@ -480,7 +495,7 @@ def test_overseer_refuses_to_start_when_the_workspace_defines_its_agent(scenario
     assert only_tick(scenario.conn).id == failed.tick.id
     assert failed.tick.status == "overseer_failed"
     assert f"defines one of canopy's agents or one of its MCP servers, `canopy` or `canopy_*` ({config})" in (
-        failed.tick.summary
+        present(failed.tick.summary)
     )
     assert not scenario.agent_log.exists()
 
@@ -498,8 +513,10 @@ class TimingOutAgent:
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
         if "agent" in args[:3]:
             assert timeout == 15 * 60
@@ -512,8 +529,10 @@ class TimingOutAgent:
             timeout=timeout,
             on_start=on_start,
             on_line=on_line,
+            on_err_line=on_err_line,
             stdout_to_file=stdout_to_file,
             max_stdout=max_stdout,
+            unset=unset,
         )
 
     def spawn(self, args: Sequence[str], *, cwd: Path, log_path: Path) -> int:
@@ -533,7 +552,7 @@ def test_missing_overseer_command(scenario: Scenario) -> None:
     failed = scenario.tick(*waits(KEY), dry_run=True, code=1)
     assert only_tick(scenario.conn).id == failed.tick.id
     assert failed.tick.status == "overseer_failed"
-    assert "command not found" in failed.tick.summary
+    assert "command not found" in present(failed.tick.summary)
 
 
 @contextmanager
@@ -565,7 +584,7 @@ def test_a_block_too_long_for_one_argument_fails_the_tick_naming_why(scenario: S
     with block_padded_past_one_argument():
         failed = scenario.tick(*waits(KEY), dry_run=True, code=1)
     assert failed.tick.status == "overseer_failed"
-    assert "arguments and environment too long to start env: its longest argument is " in failed.tick.summary
+    assert "arguments and environment too long to start env: its longest argument is " in present(failed.tick.summary)
     assert not scenario.agent_log.exists()
 
 

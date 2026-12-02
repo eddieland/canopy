@@ -121,7 +121,8 @@ export function ReportTable<T>({
     rowTestId?: string | ((row: T) => string)
 }) {
     const table = (
-        <Table className="max-w-full" data-testid={testId}>
+        // Bare, no region of its own names it, and a folded chart's table has none around it: it carries its name.
+        <Table className="max-w-full" aria-label={scroll ? undefined : label} data-testid={testId}>
             <TableHeader className={scroll ? PADDED_HEAD : BARE_HEAD}>
                 {columns.some((column) => column.over !== undefined) && (
                     <TableRow>

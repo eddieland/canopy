@@ -29,12 +29,16 @@ edit the copy it starts as. Use these headings, named and ordered as below. cano
 from your file in exactly the shape below, and records no plan it cannot read so: keep each to its shape.
 
 - `# Epic: <a short title>`.
+
 - `## Goal`: in two or three sentences, what the operator asks for, and what it lets someone do that they cannot now.
+
 - `## Requirements`: each requirement a list item opening with its id in bold, `- **R1.** <the requirement>`, numbered
   from 1, each observable and naming the operator's words it traces to. Nothing else is a list item here.
+
 - `## Contracts`: each interface two tickets share, `- **C1.** <what it is>. Provided by B<n>; used by B<n>, B<n>.`,
   numbered from 1: an API, a schema, a message, a file format, a flag, given precisely enough that both sides build to
   it. `None.` when the tickets share none.
+
 - `## Breakdown`: each proposed ticket a `### B1. <its title>` heading, numbered from 1, in the order they should be
   built, followed by these six lines, each once, then a paragraph on what the ticket does and what it leaves to others:
 
@@ -56,9 +60,11 @@ from your file in exactly the shape below, and records no plan it cannot read so
   the order, which canopy draws for the operator: a node for each entry, its id and a few words of its title, and an
   arrow to it from each entry its `After` names, labeled with any contract it uses from that one. It draws what the
   fields say, and never adds to them.
+
 - `## Decisions`: each choice the goal left open, a `### Decision N: <the question>` heading numbered from 1, then its
   options as `-` items, lettered from A and each with its why: `- **A (chosen):** <option>: <why>` for the one the plan
   follows, exactly one, and `- **B:** <option>: <why you rejected it>` for each other.
+
 - `## Out of scope`: what no ticket of this epic changes, and work it leaves for later.
 
 {{TRIVIAL}}

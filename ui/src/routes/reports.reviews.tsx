@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 
 import { reviewsReportQuery } from '@/api/queries'
 import type {
+    ReviewsActivity,
     ReviewsDay,
     ReviewsEffort,
     ReviewsPullRequest,
@@ -11,7 +12,9 @@ import type {
     ReviewsRound,
     ReviewsRunCount,
 } from '@/api/types'
+import { ActivityChart } from '@/components/activity-chart'
 import { Age } from '@/components/age'
+import { ChartExport } from '@/components/chart-export'
 import { ChartTable } from '@/components/chart-table'
 import { Cost } from '@/components/cost'
 import { DayChart, DayChartLegend } from '@/components/day-chart'
@@ -36,6 +39,15 @@ import { windowBefore, windowName } from '@/lib/report-window'
 import type { ReportWindow } from '@/lib/report-window'
 import { hoursText } from '@/lib/reports'
 import {
+    ACTIVITY_SERIES,
+    activityCaption,
+    activityChart,
+    activityFileName,
+    activityRows,
+    activitySum,
+    activitySvg,
+} from '@/lib/review-activity'
+import {
     apartText,
     approvedText,
     canopyReviewerFigures,
@@ -59,6 +71,7 @@ import {
     WAIT_SERIES,
 } from '@/lib/review-report'
 import { dayName } from '@/lib/spend'
+import { tokenHex } from '@/lib/token-color'
 import { cn } from '@/lib/utils'
 
 interface ReviewsSearch {
@@ -68,8 +81,9 @@ interface ReviewsSearch {
 // What the page shows on every visit, on its title's hover: its description is the window's state.
 const HELP = [
     "Where review feedback on canopy's PRs came from: how soon each first review came after a PR was ready or asked",
-    'for one, who reviews and whether you trust them, the feedback rounds with how long canopy took to answer each and',
-    "what its resumes cost beside the planner's estimate, canopy's own reviewer, and each PR to its approval.",
+    'for one, what each reviewer left on each day, who reviews and whether you trust them, the feedback rounds with',
+    "how long canopy took to answer each and what its resumes cost beside the planner's estimate, canopy's own",
+    'reviewer, and each PR to its approval.',
     LIMITS_TEXT,
 ].join(' ')
 
@@ -153,6 +167,16 @@ function ReviewsPage() {
             </Panel>
             {!failed && (
                 <>
+                    <Panel data-testid="reviews-activity">
+                        <PanelHeader label="Who did what by day">
+                            {data !== undefined && data.activity.length > 0 && <ActivityExport found={data} />}
+                        </PanelHeader>
+                        {data === undefined ? (
+                            <PanelSkeleton rows={4} className="min-h-32" />
+                        ) : (
+                            <Activity found={data} span={span} />
+                        )}
+                    </Panel>
                     <Panel data-testid="reviews-reviewers">
                         <PanelHeader label="Who reviews" />
                         {data === undefined ? (
@@ -247,7 +271,7 @@ function reviewsTiles(found: ReviewsReport | undefined): ReadoutTile[] {
         {
             key: 'rounds',
             label: 'feedback rounds',
-            hint: 'The feedback plans written',
+            hint: 'The feedback plans written, and the resumes that answered feedback without one',
             value: figures?.rounds,
             delta: readoutDelta(figures?.rounds, before?.rounds, wholeChange),
         },
@@ -323,6 +347,98 @@ function dayColumns(clock: Clock): ReportColumn<ReviewsDay>[] {
             muted: true,
         },
     ]
+}
+
+/**
+ * What each reviewer left on each day: a lane per reviewer, a bar a day stacked by kind, the legend, and a table of
+ * the same numbers, a reviewer's day a row. A window with no feedback says so in place of the chart.
+ */
+function Activity({ found, span }: { found: ReviewsReport; span: string }) {
+    const clock = useClock()
+    if (found.activity.length === 0) {
+        return <Empty size="panel">nobody reviewed or commented on canopy&apos;s PRs in these {span}</Empty>
+    }
+    const chart = activityChart(found.activity, found.per_day, clock)
+    return (
+        <div className="flex flex-col gap-4 p-3">
+            <ActivityChart chart={chart} testId="reviews-activity" />
+            <DayChartLegend series={ACTIVITY_SERIES} testId="reviews-activity" />
+            <ChartTable
+                what={counted(found.activity.length, 'row')}
+                label="Who did what by day"
+                className="max-h-60 overflow-x-auto"
+            >
+                <ReportTable
+                    rows={found.activity.toReversed()}
+                    columns={activityColumns(found.per_day, clock)}
+                    rowKey={(row) => `${row.day}:${row.author}`}
+                    label="Who did what by day"
+                    scroll={false}
+                    testId="reviews-activity-table"
+                    rowTestId="reviews-activity-row"
+                />
+            </ChartTable>
+        </div>
+    )
+}
+
+/** The activity table's columns: the day, the reviewer, each kind of feedback they left on it, and their sum. */
+function activityColumns(days: readonly ReviewsDay[], clock: Clock): ReportColumn<ReviewsActivity>[] {
+    return [
+        {
+            key: 'day',
+            kind: 'name',
+            label: 'day',
+            cell: (row) => {
+                const day = days.find((d) => d.day === row.day)
+                return <span className="readout">{day === undefined ? row.day : dayName(day, clock)}</span>
+            },
+        },
+        {
+            key: 'reviewer',
+            kind: 'word',
+            label: 'reviewer',
+            cell: (row) => <Clipped text={row.author} mono className="block font-mono" />,
+        },
+        ...ACTIVITY_SERIES.map((series): ReportColumn<ReviewsActivity> => ({
+            key: series.key,
+            kind: 'figure',
+            label: series.label,
+            cell: (row) => row[series.key],
+            muted: true,
+        })),
+        { key: 'total', kind: 'figure', label: 'total', cell: activitySum },
+    ]
+}
+
+/**
+ * The activity chart's way out of the page: its picture, drawn in the theme shown, and its rows for a spreadsheet,
+ * each file named for the window's days.
+ */
+function ActivityExport({ found }: { found: ReviewsReport }) {
+    const clock = useClock()
+    return (
+        <ChartExport
+            what="the activity chart"
+            name={activityFileName(found)}
+            surface={() => tokenHex('--surface')}
+            picture={() =>
+                activitySvg(activityChart(found.activity, found.per_day, clock), {
+                    title: "Who did what on canopy's PRs, by day",
+                    caption: activityCaption(found, clock),
+                    colors: {
+                        surface: tokenHex('--surface'),
+                        text: tokenHex('--foreground'),
+                        muted: tokenHex('--muted-foreground'),
+                        line: tokenHex('--border'),
+                        fills: ACTIVITY_SERIES.map((series) => tokenHex(series.token)),
+                    },
+                })
+            }
+            rows={() => activityRows(found.activity)}
+            testId="reviews-activity"
+        />
+    )
 }
 
 /**
@@ -404,31 +520,33 @@ function reviewerColumns(reviewers: readonly ReviewsReviewer[]): ReportColumn<Re
 }
 
 /**
- * The window's feedback plans, the newest first: each with its ticket, how it was approved, and its run, and canopy's
- * turnaround on it, from the review that started it to the push that answered it.
+ * The window's feedback rounds, the newest first: each feedback plan, and each resume that answered feedback without
+ * one, with its ticket, how it went ahead, and its run, and canopy's turnaround on it, from the review that started it
+ * to the push that answered it.
  */
 function Rounds({ rounds, span }: { rounds: ReviewsRound[]; span: string }) {
     if (rounds.length === 0) {
-        return <Empty size="panel">no feedback plan was written in these {span}</Empty>
+        return <Empty size="panel">no feedback round in these {span}</Empty>
     }
     return (
         <ReportTable
             rows={rounds}
             columns={ROUND_COLUMNS}
-            rowKey={(r) => String(r.plan_id)}
-            label="Feedback plans"
+            rowKey={(r) => String(r.run_id)}
+            label="Feedback rounds"
             testId="reviews-round-table"
-            rowTestId={(r) => `reviews-round-${r.plan_id}`}
+            rowTestId={(r) => `reviews-round-${r.plan_id ?? `run-${r.run_id}`}`}
         />
     )
 }
 
 /**
- * A feedback plan's columns: its run, its ticket, how it went ahead, its estimate, the resumes after it, what it cost,
- * and its turnaround, with its parts or why it has none in the time's tip, and when it was written.
+ * A feedback round's columns: its run, the plan's or the resume's without one, its ticket, how it went ahead, its
+ * estimate, the resumes, what it cost, and its turnaround, with its parts or why it has none in the time's tip, and
+ * when it began.
  */
 const ROUND_COLUMNS: ReportColumn<ReviewsRound>[] = [
-    { key: 'plan', kind: 'name', label: 'plan', cell: (r) => <RunLink id={r.run_id} /> },
+    { key: 'plan', kind: 'name', label: 'run', cell: (r) => <RunLink id={r.run_id} /> },
     { key: 'ticket', kind: 'word', label: 'ticket', cell: (r) => <TicketLink ticketKey={r.ticket_key} /> },
     {
         key: 'approved',
@@ -458,10 +576,10 @@ const ROUND_COLUMNS: ReportColumn<ReviewsRound>[] = [
             </span>
         ),
     },
-    { key: 'written', kind: 'age', label: 'written', cell: (r) => <Age at={r.created_at} variant="ago" /> },
+    { key: 'written', kind: 'age', label: 'began', cell: (r) => <Age at={r.created_at} variant="ago" /> },
 ]
 
-/** What a feedback plan and the resumes after it cost; null when neither reported a cost. */
+/** What a feedback round's plan and resumes cost; null when none reported a cost. */
 function roundCost(round: ReviewsRound) {
     const spent = [round.plan_cost_usd, round.resume_cost_usd].filter((c) => c !== null)
     return <Cost usd={spent.length === 0 ? null : spent.reduce((sum, c) => sum + c, 0)} />

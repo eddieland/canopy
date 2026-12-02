@@ -4,13 +4,15 @@ Reads only. Every cost is what the agent runtime reported (§13), summed by the 
 local hour for a window in hours: the overseer of each tick, worker runs (old split runs among them), plan runs (§25,
 old triage runs before a plan among them), chore runs, review runs, and task runs (§36). A dry run's overseer is kept
 apart from the live ones', and idle ticks' (§6, Idle pacing) are a series of their own within the live overseer's.
-Beside what the window
-cost, what it got done: the tickets marked done in it, and what each ticket and PR's own runs cost.
+The worker runs are told apart by what each did, an `implement` from a `resume`, each with what a run of it cost and
+its share of the window's spend. Beside what the window cost, what it got done: the tickets marked done in it, and
+what each ticket and PR's own runs cost.
 And what each kind of run's first model call was sent, by the definitions snapshot it loaded: its fixed overhead, and
 how often it started cold; and by week, each chore's and each model's apart, with how much of it was read from the cache
 and where the runtime's version or the snapshot changed. And what each kind's tool calls put into its context, by tool:
 the reads that each later model call reads again. And what each kind spent on each model, as the runs' own sessions
-say (§13), the workspace's or one ticket's beside it. And the local calendar month so far against the operator's
+say (§13), the workspace's or one ticket's beside it, and what the runs another model served than they asked for, a
+router's, spent by what they asked for. And the local calendar month so far against the operator's
 monthly budget, which nothing enforces. And what every session the runtime keeps cost, canopy's apart from the rest,
 as the runtime's record says (`runtime_sessions`). A figure of all spend, the month's against its budget and
 `spent_since`'s, is canopy's runs and the sessions outside canopy together: canopy's own sessions are its runs, so they
@@ -28,7 +30,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Final, Literal, LiteralString
 
 from canopy.core import contract, db, records, run_models, runtime_sessions, sql
-from canopy.core.vocab import RunKind, SessionsRead
+from canopy.core.vocab import ChoreRunStatus, ReviewRunStatus, RunKind, RunStatus, SessionsRead, TickStatus
 
 if TYPE_CHECKING:
     import sqlite3
@@ -82,6 +84,21 @@ _TABLES: Final[Mapping[Kind, tuple[_Table, sql.Fragment]]] = {
 }
 #: Every kind of agent run by its table and the condition on the table's rows, the overseer's ticks included.
 KIND_TABLES: Final[Mapping[Kind, tuple[_Table, sql.Fragment]]] = {"overseer": ("ticks", _EVERY), **_TABLES}
+#: The statuses each kind of run ends in when it did not do what it was started for, as `canopy health` and By model
+#: count failures. A worker that asked a question (`blocked`) or that the operator stopped did, as did a tick that
+#: closed `ok`. A plan run (§25), an old triage before a plan among them, is a run of the `runs` table, and fails as a
+#: worker does; so does a task's run (§36).
+_WORKER_FAILED: Final = frozenset(
+    {RunStatus.FAILED, RunStatus.UNKNOWN, RunStatus.UNPUSHED, RunStatus.CRASHED, RunStatus.TIMEOUT},
+)
+FAILED: Final[Mapping[Kind, AbstractSet[str]]] = {
+    "overseer": frozenset(TickStatus) - {TickStatus.RUNNING, TickStatus.OK},
+    "workers": _WORKER_FAILED,
+    "plans": _WORKER_FAILED,
+    "chores": frozenset(ChoreRunStatus) - {ChoreRunStatus.RUNNING, ChoreRunStatus.OK},
+    "reviews": frozenset(ReviewRunStatus) - {ReviewRunStatus.RUNNING, ReviewRunStatus.DONE},
+    "tasks": _WORKER_FAILED,
+}
 #: The run tables whose rows name a ticket: a worker's or a plan's run, and a review's of the ticket's PR.
 _TICKET_TABLES: Final[AbstractSet[_Table]] = frozenset({"runs", "review_runs"})
 #: The budget whole, as a percentage of it: the alert always sent.
@@ -186,6 +203,27 @@ class Unpriced:
     kind: Kind
     runs: int
     unpriced: int
+
+
+@dataclass(frozen=True)
+class WorkerKindSpend:
+    """What one kind of worker run (`runs.kind`, §8) cost of the window's `workers`: a part of that kind's spend.
+
+    A retired `fix-ci` counts as the `resume` that took its place (M56).
+    """
+
+    kind: RunKind
+    #: How many started in the window, running ones included.
+    runs: int
+    #: How many of them reported a cost.
+    priced: int
+    #: What they cost, in US dollars; None when none reported a cost.
+    cost_usd: float | None
+    #: What a run of them cost, `cost_usd` over `priced`; None when none reported a cost.
+    per_run_usd: float | None
+    #: Their share of what the whole window cost, as `Costs.total` counts it, from 0 to 1; None when nothing in it
+    #: reported a cost, or it all cost nothing, as no share of zero exists.
+    share: float | None
 
 
 @dataclass(frozen=True)
@@ -312,6 +350,10 @@ class ModelSpend:
     runs: int
     replies: int
     cost_usd: float | None
+    #: Of `runs`, how many have ended.
+    ended: int
+    #: Of those, how many ended in a status the kind fails in (`FAILED`), as `canopy health` counts them.
+    failed: int
     #: The model canopy asked the runtime for, as each run recorded it, when it is another than the one that served: a
     #: router, such as `github-copilot/auto`, which sent the runs on to `model`, or a model that did not serve. Such
     #: runs are a row of their own, apart from the runs asked for `model` itself. None when the runs asked for `model`,
@@ -326,6 +368,30 @@ class ModelSpend:
     workspace_runs: int | None = None
     #: What those runs spent on the model, as `cost_usd` counts it; None as `workspace_runs` is.
     workspace_cost_usd: float | None = None
+
+
+@dataclass(frozen=True)
+class AskedSpend:
+    """What one kind's runs that asked for one model and were served by another spent, by what they asked for (§13).
+
+    A router's runs, such as those of `github-copilot/auto`, or those of a model that did not serve: the runs
+    `ModelSpend` lists under each model that served them, `asked` set. Here each is counted once, whatever it was sent
+    on to, so a router asked for at one variant reads against the same router at another.
+    """
+
+    kind: Kind
+    #: The model the runs asked for, as each recorded it: `provider/model`, or `provider/model@variant`.
+    asked: str
+    #: How many runs asked for it and were served by another, each counted once.
+    runs: int
+    #: The replies the models that served them wrote.
+    replies: int
+    #: What their sessions priced those replies at.
+    cost_usd: float
+    #: Of `runs`, how many have ended.
+    ended: int
+    #: Of those, how many ended in a status the kind fails in (`FAILED`), as `canopy health` counts them.
+    failed: int
 
 
 @dataclass(frozen=True)
@@ -367,6 +433,13 @@ class Breakdown:
     #: its chores' and models' by name, the runs no single model served last, and each series' weeks oldest first. The
     #: overseer's include dry runs, as its `first_calls` do.
     first_call_weeks: Sequence[FirstCallWeek] = ()
+    #: The `workers` kind's runs by what each did, a row per kind of worker run with a run in the window, in the order
+    #: `RunKind` lists them: so an `implement`, which starts a ticket's work, reads apart from a `resume`, which
+    #: carries it on, though both are `workers` everywhere else.
+    worker_kinds: Sequence[WorkerKindSpend] = ()
+    #: What each kind's runs another model served than they asked for spent, by what they asked for: the kinds in
+    #: `KINDS` order, each kind's the most costly first. Narrowed to a ticket as `models` is.
+    asked: Sequence[AskedSpend] = ()
 
 
 @dataclass(frozen=True)
@@ -578,7 +651,8 @@ def breakdown(
     """What the last `days` local days cost, today's so far included, by day, by kind, and by what the ticks bought.
 
     `state_dir` is the workspace's: a session of the runtime's that ran in it is canopy's (`runtime_sessions.spend`).
-    `ticket` narrows `models` alone to that ticket's runs, as `models` does; every other figure is the workspace's.
+    `ticket` narrows `models` and `asked` to that ticket's runs, as `models` does; every other figure is the
+    workspace's.
 
     Returns:
         The breakdown; a window with nothing in it lists each day with no costs.
@@ -725,12 +799,14 @@ def _breakdown(
         for bucket in outside.all(conn):
             by_day.setdefault(str(bucket.day), {})["outside"] = bucket.cost_usd
         unpriced = _unpriced(conn, since, until, rows)
+        worker_runs = _worker_runs(conn, since, until)
         done = done_in(conn, since, until)
         tickets = _tickets(conn, since, until, done)
         pull_requests = _pull_requests(conn, since, until)
         calls = _first_call_rows(conn, since, until)
         tools = _tools(conn, since, until)
         by_model = models(conn, since, until, ticket=ticket)
+        by_asked = asked(conn, since, until, ticket=ticket)
         sessions = runtime_sessions.spend(conn, since, until, state_dir=state_dir)
     for row in rows:
         day = by_day.setdefault(row.day, {})
@@ -764,6 +840,8 @@ def _breakdown(
         models=by_model,
         sessions=sessions,
         first_call_weeks=_first_call_weeks(calls),
+        worker_kinds=_worker_kinds(worker_runs, totals.total),
+        asked=by_asked,
     )
 
 
@@ -955,6 +1033,58 @@ class _Counted(records.View):
 
     runs: int
     unpriced: int
+
+
+def _worker_runs(conn: sqlite3.Connection, since: str, until: str) -> list[_WorkerRuns]:
+    table, which = _TABLES["workers"]
+    grouped = (
+        records.view(_WorkerRuns, "kind, count(*) AS runs, count(cost_usd) AS priced, SUM(cost_usd) AS cost_usd")
+        .from_(table)
+        .where("{}", which)
+        .where("started_at >= ? AND started_at < ?", since, until)
+        .group_by("kind")
+    )
+    return grouped.all(conn)
+
+
+@dataclass(frozen=True)
+class _WorkerRuns(records.View):
+    """The worker runs of one `runs.kind` that started in a window: how many, how many reported a cost, and what."""
+
+    #: The kind of worker run, as `runs.kind` holds it.
+    kind: RunKind
+    #: How many started in the window, running ones included.
+    runs: int
+    #: How many of them reported a cost.
+    priced: int
+    #: What they cost, in US dollars; None when none reported a cost.
+    cost_usd: float | None
+
+
+# The worker runs by kind, a retired `fix-ci`'s among the `resume`s that took its place (M56), in `RunKind` order, each
+# with what a run of it cost and its share of the window's `total`.
+def _worker_kinds(found: Iterable[_WorkerRuns], total: float | None) -> list[WorkerKindSpend]:
+    by_kind: dict[RunKind, list[_WorkerRuns]] = {}
+    for row in found:
+        by_kind.setdefault(RunKind.RESUME if row.kind is RunKind.FIX_CI else row.kind, []).append(row)
+    kinds: list[WorkerKindSpend] = []
+    for kind in RunKind:
+        if kind not in by_kind:
+            continue
+        rows = by_kind[kind]
+        priced = sum(r.priced for r in rows)
+        cost = _sum([r.cost_usd for r in rows])
+        kinds.append(
+            WorkerKindSpend(
+                kind=kind,
+                runs=sum(r.runs for r in rows),
+                priced=priced,
+                cost_usd=cost,
+                per_run_usd=cost / priced if cost is not None and priced else None,
+                share=cost / total if cost is not None and total else None,
+            ),
+        )
+    return kinds
 
 
 def done_in(conn: sqlite3.Connection, since: str, until: str) -> dict[str, tuple[Done, str]]:
@@ -1345,15 +1475,105 @@ def models(
     return found
 
 
+def asked(
+    conn: sqlite3.Connection,
+    since: str,
+    until: str,
+    *,
+    ticket: str | None = None,
+    kind: Kind | None = None,
+) -> list[AskedSpend]:
+    """What the runs that started in `[since, until)` and another model served than they asked for spent (§13).
+
+    By kind and by what they asked for, a variant apart from another: the runs `models` lists under each model that
+    served them, here counted once each. `kind` keeps one kind's rows, and `ticket` that ticket's runs, as `models`
+    takes them.
+
+    Returns:
+        A row per kind and model asked for, the kinds in `KINDS` order and each kind's the most costly first.
+    """
+    found: list[AskedSpend] = []
+    with db.read_snapshot(conn):
+        for each in KINDS if kind is None else (kind,):
+            if ticket is not None and KIND_TABLES[each][0] not in _TICKET_TABLES:
+                continue
+            found.extend(
+                AskedSpend(
+                    kind=each,
+                    asked=a.asked,
+                    runs=a.runs,
+                    replies=a.replies,
+                    cost_usd=a.cost_usd,
+                    ended=a.ended,
+                    failed=a.failed,
+                )
+                for a in _asked_of(each, since, until, ticket).all(conn)
+            )
+    return found
+
+
+@dataclass(frozen=True)
+class _Asked(records.View):
+    """What a kind's runs that asked for one model and were served by another spent, each run counted once."""
+
+    asked: str
+    runs: int
+    replies: int
+    cost_usd: float
+    ended: int
+    failed: int
+
+
+# One kind's runs in a window that another model served than they asked for, by what they asked for, read as
+# `_named_models` reads them. A run sent on to two models is two rows of `run_models`, so its runs are counted by id.
+def _asked_of(kind: Kind, since: str, until: str, ticket: str | None) -> records.Query[_Asked]:
+    table, which = KIND_TABLES[kind]
+    return (
+        records.view(
+            _Asked,
+            "{} AS asked, count(DISTINCT r.id) AS runs, SUM(m.replies) AS replies, SUM(m.cost_usd) AS cost_usd, "
+            "count(DISTINCT CASE WHEN r.status != 'running' THEN r.id END) AS ended, "
+            "count(DISTINCT CASE WHEN {} THEN r.id END) AS failed",
+            sql.frag(_ASKED_ANOTHER),
+            sql.in_("r.status", sorted(FAILED[kind])),
+        )
+        .from_("{} r CROSS JOIN run_models m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
+        .where("r.started_at >= ? AND r.started_at < ?", since, until)
+        .where("{}", which)
+        .where("{}", _of_ticket(ticket))
+        .where("{} IS NOT NULL", sql.frag(_ASKED_ANOTHER))
+        .group_by("asked")
+        .order_by("SUM(m.cost_usd) DESC, asked")
+    )
+
+
 # One kind's spend by model in the window, from its runs that started in it, `ticket`'s alone when one is given; then
 # those of its runs no session named a model for, under None, the unread ones first.
 def _models_of(conn: sqlite3.Connection, kind: Kind, since: str, until: str, ticket: str | None) -> list[ModelSpend]:
     found = [
-        ModelSpend(kind=kind, model=m.model, runs=m.runs, replies=m.replies, cost_usd=m.cost_usd, asked=m.asked)
+        ModelSpend(
+            kind=kind,
+            model=m.model,
+            runs=m.runs,
+            replies=m.replies,
+            cost_usd=m.cost_usd,
+            ended=m.ended,
+            failed=m.failed,
+            asked=m.asked,
+        )
         for m in _named_models(kind, since, until, ticket).all(conn)
     ]
     found.extend(
-        ModelSpend(kind=kind, model=None, runs=u.runs, replies=0, cost_usd=u.cost_usd, unread=bool(u.unread))
+        ModelSpend(
+            kind=kind,
+            model=None,
+            runs=u.runs,
+            replies=0,
+            cost_usd=u.cost_usd,
+            ended=u.ended,
+            failed=u.failed,
+            unread=bool(u.unread),
+        )
         for u in _unnamed_models(kind, since, until, ticket).all(conn)
     )
     return found
@@ -1368,6 +1588,8 @@ class _NamedModel(records.View):
     runs: int
     replies: int
     cost_usd: float
+    ended: int
+    failed: int
 
 
 @dataclass(frozen=True)
@@ -1377,6 +1599,8 @@ class _UnnamedModel(records.View):
     unread: bool | None
     runs: int
     cost_usd: float | None
+    ended: int
+    failed: int
 
 
 # A ticket's row with the workspace's for the same kind and model beside it. The ticket's runs are among the
@@ -1395,8 +1619,9 @@ def _named_models(kind: Kind, since: str, until: str, ticket: str | None = None)
     return (
         records.view(
             _NamedModel,
-            "m.model, {} AS asked, count(*) AS runs, SUM(m.replies) AS replies, SUM(m.cost_usd) AS cost_usd",
+            "m.model, {} AS asked, count(*) AS runs, SUM(m.replies) AS replies, SUM(m.cost_usd) AS cost_usd, {}",
             sql.frag(_ASKED_ANOTHER),
+            _outcomes(kind),
         )
         .from_("{} r CROSS JOIN run_models m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
@@ -1414,8 +1639,9 @@ def _unnamed_models(kind: Kind, since: str, until: str, ticket: str | None = Non
     return (
         records.view(
             _UnnamedModel,
-            "{} AS unread, count(*) AS runs, SUM(r.cost_usd) AS cost_usd",
+            "{} AS unread, count(*) AS runs, SUM(r.cost_usd) AS cost_usd, {}",
             run_models.unread(table),
+            _outcomes(kind),
         )
         .from_("{} r", sql.name(table))
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
@@ -1424,6 +1650,14 @@ def _unnamed_models(kind: Kind, since: str, until: str, ticket: str | None = Non
         .where("NOT EXISTS (SELECT 1 FROM run_models m WHERE m.run_table = ? AND m.run_id = r.id)", table)
         .group_by("unread")
         .order_by("unread DESC")
+    )
+
+
+# How many of a kind's runs, `r`, ended, and how many of those failed, as `ended` and `failed`.
+def _outcomes(kind: Kind) -> sql.Fragment:
+    return sql.frag(
+        "SUM(r.status != 'running') AS ended, SUM({}) AS failed",
+        sql.in_("r.status", sorted(FAILED[kind])),
     )
 
 

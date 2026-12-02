@@ -205,6 +205,7 @@ Work through these in order and stop at the first that explains it.
    what the overseer skipped (a ticket or a chore); what that tick dispatched still runs. A source that cannot read is
    `connector_failed` on the attention list, and a ticket it left stale is the harness's `wait`. `error` names the
    exception; `canopy.log` has its traceback.
+
 2. What did the overseer decide about KEY?
 
    ```sh
@@ -214,6 +215,7 @@ Work through these in order and stop at the first that explains it.
 
    No rows: the overseer never considered it. The ticket did not match `tracker.query`, lacks one of
    `tracker.labels`, or is closed. Only the labels authorize work; the query only finds candidates.
+
 3. Read the action:
    - `wait` or `skip`: the rationale says why. `blocked_by: <KEY>` means an open blocker.
    - `dispatch:<kind>`: dispatched. In a dry-run tick the rationale starts with `dry run: not dispatched`.
@@ -229,6 +231,7 @@ Work through these in order and stop at the first that explains it.
      runtime did not start; fix the install or the `runtime` config.
    - A run that ends `failed` with a summary starting `not authorized:` found the ticket closed or unlabeled: it
      changed nothing, but spent one of the kind's attempts.
+
 4. If it was dispatched, look at its runs:
 
    ```sh

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from canopy.core import db
+from canopy.core import db, records
 from canopy.core.vocab import Decider, TickStatus
 from canopy.loop import pacing, tick
 from tests.canopy.helpers import KEY, agent_runs, chore_waits, context, in_tick, present, raises, waits
@@ -93,6 +93,18 @@ def test_a_tick_with_a_ticket_left_runs_the_overseer(quiet: Scenario) -> None:
     assert (ticked.tick.status, ticked.tick.overseer_ran) == (TickStatus.OK, True)
     # The first tick's query, the `tracker` source's to read, left it nothing (DESIGN §39).
     assert overseer_runs(quiet.agent_log) == 1
+
+
+def test_a_tick_journals_how_many_kinds_of_work_its_block_left_the_overseer(quiet: Scenario) -> None:
+    """`ticks.left` counts the duties' kinds the block left the overseer: none, and a ticket and a chore (#389)."""
+    due_chore(quiet, MINE)
+    idle = quiet.tick()
+    quiet.seen("PROJ-2")
+    due_chore(quiet, THEIRS, when="Weekdays only.")
+    busy = quiet.tick(*waits("PROJ-2"), chore_waits(THEIRS, "not a weekday"))
+    ticks = records.select(records.Tick).where_in("id", (idle.tick.id, busy.tick.id)).order_by("id").all(quiet.conn)
+    assert [(t.left, t.overseer_ran) for t in ticks] == [(0, False), (2, True)]
+    chores_ended(quiet.conn)
 
 
 def test_a_tick_with_a_due_chore_with_a_when_runs_the_overseer(quiet: Scenario) -> None:

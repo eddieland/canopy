@@ -13,7 +13,6 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping, 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, LiteralString, assert_never, overload
 
@@ -32,7 +31,7 @@ from canopy.core.vocab import (
     StartStatus,
     TickStatus,
 )
-from canopy.infra import procs, tracing
+from canopy.infra import distribution, procs, tracing
 from canopy.runtime.report import ToolUse, Usage
 
 if TYPE_CHECKING:
@@ -50,7 +49,7 @@ CLOSED_RATIONALE: Final = "closed"
 #: The version of canopy this process runs, recorded on each tick it starts (DESIGN §6). Read once, at import: an
 #: upgrade while `canopy loop` runs replaces the installed package's metadata, not the code this process loaded, so a
 #: read per tick would name the new release on ticks the old code ran.
-CANOPY_VERSION: Final = version("canopy")
+CANOPY_VERSION: Final = distribution.version()
 
 #: The cursors the `ticket-set` tool names, and the column each one updates. The comment cursor is the ticket's; the
 #: review and ci cursors are a unit's, since each unit has its own PR (DESIGN §18). The message cursor is a ticket's,
@@ -393,9 +392,12 @@ def set_tick_query(conn: sqlite3.Connection, tick_id: int, *, due: bool) -> None
     records.update(records.Tick).set(query_due=int(due)).where("id = ?", tick_id).run(conn)
 
 
-def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool) -> None:
-    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39)."""
-    records.update(records.Tick).set(overseer_ran=int(ran)).where("id = ?", tick_id).run(conn)
+def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool, left: int | None = None) -> None:
+    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39).
+
+    `left` is how many kinds of work its state block left the overseer; None where the caller did not count them.
+    """
+    records.update(records.Tick).set(overseer_ran=int(ran), left=left).where("id = ?", tick_id).run(conn)
 
 
 def last_query_at(conn: sqlite3.Connection) -> str | None:
@@ -687,25 +689,33 @@ class DoneTicket(records.View):
     """A ticket marked done, and when."""
 
     key: str
-    #: The time of its newest `done` decision.
+    #: The time of its newest `done` decision, or of its row's last change when it has none since it was forgotten.
     done_at: str
 
 
 def recently_done(conn: sqlite3.Connection, since: str) -> list[DoneTicket]:
-    """Return the tickets marked done whose newest `done` decision is at or after `since`, by key (DESIGN §7).
+    """Return the tickets marked done at or after `since`, by key (DESIGN §7).
 
-    Not one: a ticket marked done with no `done` decision since
-    the operator last forgot it, or whose newest one says `closed`, since the tracker reports a closed ticket closed,
-    and leaving it out lets the query find it again once it is reopened.
+    A ticket's time is its newest `done` decision's since the operator last forgot it, or, with none, its row's last
+    change: the overseer can mark a ticket done with `ticket set` and decide nothing, and the query, still finding it,
+    would otherwise owe a decision on a ticket the block does not list. Not one whose newest `done` decision says
+    `closed`, since the tracker reports a closed ticket closed, and leaving it out lets the query find it again once it
+    is reopened.
+
+    Returns:
+        Each such ticket's key and that time.
     """
     # Each done ticket's newest decision by `decisions_ticket`, not a scan of every decision ever recorded.
     newest_done = sql.select("max(id)").from_("decisions").where("ticket_key = t.key AND action = 'done'")
     query = (
-        records.view(DoneTicket, "t.key, d.created_at AS done_at")
+        records.view(DoneTicket, "t.key, coalesce(d.created_at, t.changed_at) AS done_at")
         .from_("tickets t")
-        .join("decisions d ON d.id = ({})", newest_done)
-        .where("t.done = 1 AND d.created_at >= ? AND d.rationale != ?", since, CLOSED_RATIONALE)
-        .where("t.forgotten_at IS NULL OR d.created_at > t.forgotten_at")
+        .left_join(
+            "decisions d ON d.id = ({}) AND (t.forgotten_at IS NULL OR d.created_at > t.forgotten_at)",
+            newest_done,
+        )
+        .where("t.done = 1 AND coalesce(d.created_at, t.changed_at) >= ?", since)
+        .where("d.id IS NULL OR d.rationale != ?", CLOSED_RATIONALE)
         .order_by("t.key")
     )
     return query.all(conn)

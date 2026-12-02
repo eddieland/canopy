@@ -85,7 +85,7 @@ def test_the_shipped_plan_prompt_renders_completely(canopy_env: CanopyEnv, *, pr
     assert "at most 100,000\ncharacters, a limit" in text
     # The planner reports by calling canopy's `result` tool: the prompt holds no JSON to copy.
     assert "Report your result by calling `canopy_run_result`, as the last thing you do" in text
-    assert "cannot set your result's `effort` for you." in text
+    assert "cannot set your result's `effort` or `split` for you." in text
     assert '{"status"' not in text
     if private:
         assert "there is no label to check" in text

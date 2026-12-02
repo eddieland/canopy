@@ -452,6 +452,39 @@ def test_a_check_the_repository_gives_a_role_but_ci_is_not_ci(
     assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
 
 
+def test_a_pattern_gives_a_family_of_checks_a_role_and_an_exact_name_overrides_it(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    green(canopy_env, observed)
+    check(observed, "merge-queue/main", "queued", None)
+    observed.commit()
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"merge-queue/*": "merge"}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+    # Named exactly beside the pattern, it is CI again, whatever the pattern says.
+    both = {"merge-queue/*": "merge", "merge-queue/main": "ci"}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": both}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
+
+
+def test_a_required_check_not_reported_at_the_head_holds_the_pr_at_ci_running(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    green(canopy_env, observed)
+    observed.commit()
+    # The build it requires reported and passed.
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"build": {"required": True}}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+    # Its e2e has not reported: the PR does not pass its checks, as it would with no e2e required.
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"e2e": {"required": True}}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
+    # Reported and running, it is pending as any CI is.
+    check(observed, "e2e", "in_progress", None)
+    observed.commit()
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
+
+
 def test_a_failure_the_ci_cursor_has_passed_is_not_ci_red(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
     observe_pr(observed)
     unit(canopy_env, observed, ci=str(check(observed, conclusion="failure")))
@@ -701,6 +734,27 @@ def test_a_ready_ticket_the_overseer_dispatched_agrees_though_it_left_it_running
 
 
 @pytest.mark.parametrize(
+    ("action", "verdict"),
+    [("wait", "agrees"), ("dispatch:plan", "agrees"), ("dispatch:implement", "agrees"), ("done", "disagrees")],
+)
+def test_a_blocked_ticket_may_wait_be_stacked_or_be_planned(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    action: str,
+    verdict: str,
+) -> None:
+    """A plan does not wait on the blocker: the operator ruled the overseer's plans of blocked tickets right (M38)."""
+    seen(conn, canopy_env)
+    with in_tick(conn) as tick_id:
+        recorded(conn, tick_id, phases.Derived(KEY, None, (phases.Phase.BLOCKED,), candidate=True, closed=False))
+        db.record_decision(conn, tick_id, KEY, action, "because")
+        db.set_ticket(conn, KEY, str(canopy_env.root), phase=phases.MOVES_TO.get(action, phases.Phase.BLOCKED))
+        phases.record_overseer(conn, tick_id)
+    [compared] = phases.compare(conn, tick_id)
+    assert compared.verdict == verdict, compared.why
+
+
+@pytest.mark.parametrize(
     ("left", "action", "mismatch"),
     [
         (phases.Phase.CI_RED, "dispatch:resume", None),
@@ -732,6 +786,11 @@ def test_a_disagreement_says_whether_it_is_about_the_phase_the_decision_or_both(
     [compared] = phases.compare(conn, tick_id)
     assert compared.mismatch == mismatch, compared.why
     assert compared.verdict == ("agrees" if mismatch is None else "disagrees")
+    # A disagreement gives what was decided and what the row that held allows as lists, whatever its words name.
+    if mismatch is None:
+        assert (compared.decided, compared.allowed) == ((), ())
+    else:
+        assert (compared.decided, compared.allowed) == ((action,), tuple(sorted(phases.ALLOWS[phases.Phase.CI_RED])))
 
 
 def changes_requested(

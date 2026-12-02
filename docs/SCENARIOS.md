@@ -53,6 +53,12 @@ any OpenCode upgrade, and before relying on a permission they check.
   transcript to show none of the tools its role keeps out and its first prompt not waiting on them. Their tools
   offered means the runtime no longer takes the entry canopy turns a server off with: under 1, `enabled` false alone,
   merged into the operator's; under 2, a disabled definition of its own, which replaces theirs.
+- **S87. No question tool of the runtime's own** (taken on request 2026-11-25, #2525). Not confirmed in OpenCode's
+  source or in a run: canopy's own model of its rules says the deny holds. Give a worker a toy ticket that leaves a
+  choice open, one its prompt would ask about. Expect its transcript to show no call of OpenCode's `question` tool,
+  refused or not, and the question in its card or its `blocked` result. A refused call means the tool is still sent,
+  so `question: deny` no longer takes it away whole; a worker that asks in plain text and ends with no result means
+  the prompts need to say where a question goes.
 - **S3. The private worker's wildcard deny** (M18). Confirmed in OpenCode's source (1.18.35), not in a run. Start a
   ticket privately and check that its worker can call the tracker's `tracker.read_tools` and is refused every other
   tool of the tracker's server, and the tracker CLIs in bash.
@@ -192,6 +198,11 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   commit, and its new version to follow the note. Publish it, then publish it again: expect the second refused. On a
   second PR, stage the draft: expect a pending review under your login holding that version on its lines, and
   `review_unsettled` on the attention list, until you submit it on GitHub and the next read records it published.
+- **S85. A draft staged into your own pending review** (#2495). On a PR where you hold a pending review of your own,
+  with a comment on a line, a reply on a thread, and a body, stage a canopy draft with a comment, a reply, and a body.
+  Expect your one pending review to hold its earlier comments and body, with canopy's body below yours, and canopy's
+  comment and reply added. Stage again: expect nothing added twice. This is the fakes' stand-in checked against
+  GitHub: that a pending comment reads back its `line` or `originalLine`, and a pending reply its `replyTo`.
 
 ### Notifications and notices
 
@@ -301,7 +312,8 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   lines), waits reaching `loop.idle_max_minutes` after a quiet evening, back at `loop.interval_minutes` within one tick
   of the first morning activity, and each run's end followed by a tick within a couple of minutes. Re-measure
   afterwards with MEASUREMENTS' prompt; M39 waits on the result. For M39's median latency from an external event to
-  the tick that acted on it, `canopy latency --days 2` reads it from the journal.
+  the tick that acted on it, `canopy latency --days 2` reads it from the journal, by day and by night with
+  `--by hour`, and each item as data with `--json`; it counts a connector's backfill apart.
 - **S33. The overseer's prompt from the cache** (M34). Run two `canopy tick --dry-run` a minute apart, and read each
   tick's first model call from the journal: `SELECT id, tokens_first_call, tokens_first_cache_write, definitions_digest
   FROM ticks ORDER BY id DESC LIMIT 2` (DESIGN §13; the first `step_finish` event in `<state_dir>/ticks/<id>.log` holds
@@ -385,6 +397,12 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   disagreement listed with the overseer's rationale, and a stale request counted apart from the stale tickets. Record
   the row and each disagreement, read and attributed, in `MEASUREMENTS.md`. If no disagreement is the derivation's
   fault, a PR enables the row, citing that `MEASUREMENTS.md` section.
+- **S86. The session index on the real record** (M72). With `sessions.search = "text"` and the first build caught up
+  (the Sessions page's progress line), read the index's size from `canopy gc --dry-run` beside the runtime's database,
+  and time a search of `canopy sessions WORDS` for a few queries, common words and rare, on the real record. Expect the
+  size within a quarter of the runtime's database and each search within 0.25 s, the thresholds stage 0 measured
+  against, and record them in `MEASUREMENTS.md` beside its 2026-11-10 section. Run it again once the record has grown
+  a lot.
 
 ## Retired
 

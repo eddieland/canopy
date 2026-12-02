@@ -105,10 +105,10 @@ def test_a_joint_implement_works_in_a_desk_and_opens_a_pr_per_repository(
         "api": (BRANCH, PRS["api"]),
         "web": (BRANCH, PRS["web"]),
     }
-    assert json.loads(run.row.result_json)["prs"] == {"api": PRS["api"], "web": PRS["web"]}
+    assert json.loads(present(run.row.result_json))["prs"] == {"api": PRS["api"], "web": PRS["web"]}
     # Each PR's own title is recorded by its URL, on one line; docs's is not.
     titles = {"api": TITLES["api"], "web": "PROJ-1: call the endpoint"}
-    assert json.loads(run.row.result_json)["pr_titles"] == titles
+    assert json.loads(present(run.row.result_json))["pr_titles"] == titles
     assert {r.url: r.pr_title for r in pr_list.pull_requests(conn, 10)} == {PRS[r]: t for r, t in titles.items()}
     [(action, rationale)] = decisions(conn, int(run.row.tick_id))
     assert action == "dispatch:implement"
@@ -164,7 +164,7 @@ def test_a_joint_run_is_unpushed_if_any_repository_is(ws_scenario: Scenario, ws:
     run = ws_scenario.run(dispatches(repo=("api", "web")), worker=worker)
 
     assert run.status == "unpushed"
-    note = json.loads(run.row.result_json)["harness"]
+    note = json.loads(present(run.row.result_json))["harness"]
     assert note.startswith(f"web: commits on {BRANCH} are not on origin; the push failed: ")
     assert "api" not in note.split(":", 1)[1]  # api's branch is pushed, so only web is named
     assert ws.remote_head("api", BRANCH) is not None
@@ -457,7 +457,7 @@ def test_a_joint_run_refuses_a_workspace_that_defines_canopys_agents(
     (ws.root / ".opencode" / "agent" / "canopy-worker.md").write_text("---\npermission:\n  bash: allow\n---\n")
     run = ws_scenario.run(dispatches(repo=("api", "web")))
     assert run.status == "crashed"
-    assert "defines one of canopy's agents" in json.loads(run.row.result_json)["harness"]
+    assert "defines one of canopy's agents" in json.loads(present(run.row.result_json))["harness"]
     assert not ws_scenario.agent_log.exists()  # the worker never started
     assert pool_statuses(treehouse_state) == ["available", "available"]
     assert not (ws.root / "desks" / "PROJ-1").exists()
