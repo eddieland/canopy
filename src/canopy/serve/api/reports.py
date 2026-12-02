@@ -4,6 +4,9 @@ And how worker runs answered each repository's checklist over the last days, how
 `canopy health` reads them, what CI did on the PRs canopy observed, where their review feedback came from, how plans
 were approved, how each connector's runs ended, and which skills, MCP servers, and tools the agents were offered and
 used. Reads only.
+
+The heaviest, by month, CI, and connectors, go through `Backend.heavy_read`: a request for one already computing with
+the same window waits for its result, and only a few compute at once.
 """
 
 from __future__ import annotations
@@ -45,8 +48,7 @@ def monthly_report(
     ] = monthly.DEFAULT_MONTHS,
 ) -> MonthlyReport:
     """What each month cost by kind and by model, its tokens, and the tickets it landed with what each took."""
-    with backend.open() as ctx:
-        return report_views.monthly_report(backend, ctx, months)
+    return backend.heavy_read(("monthly_report", months), lambda ctx: report_views.monthly_report(backend, ctx, months))
 
 
 @router.get("/reports/checklist", operation_id="getChecklistCounts", summary="Get the checklist's counts")
@@ -109,8 +111,7 @@ def ci_report(
     ] = spending.DEFAULT_DAYS,
 ) -> CiReport:
     """Each check's red runs and how often a new head fixed it, each day's, the fixes and kicks, and the cooldown."""
-    with backend.open() as ctx:
-        return report_views.ci_report(backend, ctx, days)
+    return backend.heavy_read(("ci_report", days), lambda ctx: report_views.ci_report(backend, ctx, days))
 
 
 @router.get("/reports/reviews", operation_id="getReviewsReport", summary="Get who reviewed over the last days")
@@ -170,8 +171,10 @@ def connectors_report(
 
     A tick's runs and the loop's polls between ticks both count; only a tick's raises `connector_failed`.
     """
-    with backend.open() as ctx:
-        return report_views.connectors_report(backend, ctx, days)
+    return backend.heavy_read(
+        ("connectors_report", days),
+        lambda ctx: report_views.connectors_report(backend, ctx, days),
+    )
 
 
 @router.get(
