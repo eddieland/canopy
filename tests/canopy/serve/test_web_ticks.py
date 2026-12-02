@@ -8,12 +8,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from canopy.core import db, runtime_sessions
+from canopy.core import db, run_models, runtime_sessions
 from canopy.core import spend as spending
 from canopy.core.context import Context
-from canopy.core.vocab import RunKind
+from canopy.core.vocab import ModelsRead, RunKind
 from canopy.loop import attention
-from canopy.runtime.report import SessionPage, SessionSpend
+from canopy.runtime.report import ModelUse, SessionPage, SessionSpend
 from canopy.serve import tick_views
 from canopy.serve.backend import Backend
 from canopy.serve.mock import T0, history
@@ -169,6 +169,43 @@ def test_the_spend_breakdown_splits_the_worker_runs_by_what_each_did(ctx: Contex
     assert found == [
         {"kind": "implement", "runs": 1, "priced": 1, "cost_usd": 1.5, "per_run_usd": 1.5, "share": 0.75},
         {"kind": "resume", "runs": 1, "priced": 1, "cost_usd": 0.5, "per_run_usd": 0.5, "share": 0.25},
+    ]
+
+
+def test_the_spend_breakdown_sums_a_routers_runs_by_the_variant_asked_for(ctx: Context) -> None:
+    conn, now = ctx.conn, datetime.now(UTC)
+    for asked, models in (("acme/fusion@high", ("acme/a", "acme/b")), ("acme/fusion@low", ("acme/a",))):
+        run_id = worker_ran(conn, RunKind.IMPLEMENT, db.format_time(now), cost=1.5)
+        conn.execute("UPDATE runs SET model = ? WHERE id = ?", (asked, run_id))
+        used = [ModelUse(m, replies=2, cost_usd=0.5) for m in models]
+        run_models.record(conn, run_models.Due("runs", run_id, "ses", 0), ModelsRead.FOUND, used)
+    c, _ = signed_in_client(ctx)
+    found = c.get("/api/spend/breakdown", params={"days": 1}).json()
+    # The run sent on to two models is one run of the router's, and a row under each model.
+    assert found["asked"] == [
+        {
+            "kind": "workers",
+            "asked": "acme/fusion@high",
+            "runs": 1,
+            "replies": 4,
+            "cost_usd": 1.0,
+            "ended": 1,
+            "failed": 0,
+        },
+        {
+            "kind": "workers",
+            "asked": "acme/fusion@low",
+            "runs": 1,
+            "replies": 2,
+            "cost_usd": 0.5,
+            "ended": 1,
+            "failed": 0,
+        },
+    ]
+    assert [(m["model"], m["asked"], m["runs"]) for m in found["models"] if m["kind"] == "workers"] == [
+        ("acme/a", "acme/fusion@high", 1),
+        ("acme/a", "acme/fusion@low", 1),
+        ("acme/b", "acme/fusion@high", 1),
     ]
 
 

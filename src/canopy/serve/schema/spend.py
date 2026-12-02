@@ -231,6 +231,29 @@ class SpendModel(Model):
     model's row."""
 
 
+class SpendAsked(Model):
+    """What one kind's runs that asked for one model and were served by another spent, by what they asked for.
+
+    A router's runs, or those of a model that did not serve: the runs `SpendModel` lists under each model that served
+    them, its `asked` set, here each counted once, so a router at one variant reads against the same router at another.
+    """
+
+    kind: SpendKind
+    """The kind of run; the overseer's include dry runs."""
+    asked: str
+    """The model the runs asked for, as `provider/model` or `provider/model@variant`."""
+    runs: int
+    """How many runs asked for it and were served by another, each counted once whatever it was sent on to."""
+    replies: int
+    """How many replies the models that served them wrote."""
+    cost_usd: float
+    """What their sessions priced those replies at, in US dollars."""
+    ended: int
+    """Of `runs`, how many have ended."""
+    failed: int
+    """Of those, how many ended in a status their kind fails in, as the Health page counts them."""
+
+
 class SpendFirstCallWeek(Model):
     """The first model calls of one kind's runs that started in one local ISO week of the window (DESIGN §13).
 
@@ -433,5 +456,9 @@ class SpendBreakdown(Model):
     worker_kinds: list[SpendWorkerKind] = []
     """The `workers` kind's runs by what each did, a row per kind of worker run with a run in the window, in a fixed
     order: implement, resume, split, feedback-plan."""
+    asked: list[SpendAsked] = []
+    """What each kind's runs another model served than they asked for spent, a row per kind and model asked for, a
+    variant apart from another: the kinds in a fixed order, each kind's the most costly first. Asked for a ticket, its
+    runs alone, as `models` is."""
     previous: SpendPrevious
     """The window before this one, as many days or hours, for a page to say how this one compares."""

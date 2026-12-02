@@ -16,6 +16,7 @@ from canopy.core import spend as spending
 from canopy.core.vocab import RunKind
 from canopy.serve.schema.spend import (
     Spend,
+    SpendAsked,
     SpendBreakdown,
     SpendCosts,
     SpendDay,
@@ -200,6 +201,18 @@ def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> 
                 share=w.share,
             )
             for w in found.worker_kinds
+        ],
+        asked=[
+            SpendAsked(
+                kind=a.kind,
+                asked=a.asked,
+                runs=a.runs,
+                replies=a.replies,
+                cost_usd=a.cost_usd,
+                ended=a.ended,
+                failed=a.failed,
+            )
+            for a in found.asked
         ],
         previous=SpendPrevious(
             since=earlier,
