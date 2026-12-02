@@ -13,9 +13,10 @@ with a unit's PR no source reads at all, its URL naming no PR, until the operato
 open on a ticket the harness takes stands while the overseer is not given the ticket (`attention.current`).
 
 The rows it decides are `ROWS`: those it reads from its own journal alone, which need no measurement (§37, The
-evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; and `UNLABELED`, an open ticket
-with no queue label the query returned, which it skips. A row that rests on what a connector observed joins them only
-by a PR citing the measurement that shows the derivation right on it; no switch in config turns one on.
+evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; `UNLABELED`, an open ticket with
+no queue label the query returned, which it skips; and `BLOCKED`, a ticket with no blocker to stack on and no plan to
+dispatch, which waits. A row that rests on what a connector observed joins them only by a PR citing the measurement
+that shows the derivation right on it; no switch in config turns one on.
 
 Whatever the overseer records about a ticket the harness decided, through any of its tools, is refused `decided`
 (`loop.tools`), and the duties check owes it nothing about one (§6). A cursor the harness moves, past what needs no
@@ -30,8 +31,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from canopy.core import connector_runs, conversation, db, kept_items, memory, records
-from canopy.core.vocab import Decider, Phase
+from canopy.core import connector_runs, conversation, db, epics, kept_items, memory, observe, plans, records
+from canopy.core.vocab import Decider, Phase, TicketState
 from canopy.loop import attention
 
 if TYPE_CHECKING:
@@ -76,6 +77,12 @@ CLOSED: Final = Row("done", "the tracker says it is closed")
 #: (`phases.let_go`), so neither decides it; and a candidate no row holds for stays the overseer's, its `wait` or `skip`
 #: judgment.
 UNLABELED: Final = Row("skip", "open, with no queue label")
+#: The row `blocked` of a ticket none of whose open blockers has a PR, so there is none to stack on (§10), and that
+#: needs no plan dispatched, needing none or having one approved: `wait`, as the overseer records it, naming its
+#: blockers. Enabled on MEASUREMENTS "2026-12-02: M38, the blocked row": 14 situations, every disagreement ruled. One
+#: with an open blocker's PR, open or closed, stays the overseer's, whether to stack being judgment; so does one that
+#: still needs a plan, which may be planned while it is blocked.
+BLOCKED: Final = Row("wait", "none of its open blockers has a PR to stack on")
 
 
 @dataclass(frozen=True)
@@ -116,7 +123,7 @@ def decide(ctx: Context, derived: Iterable[Derived]) -> list[Decision]:
         subjects = by_ticket[key]
         if key in apart and any(Phase.MERGED in s.phases for s in subjects):
             continue
-        decision = _decided(ctx.conn, key, subjects, queried)
+        decision = _decided(ctx, key, subjects, queried)
         if decision is not None:
             found.append(decision)
     return found
@@ -177,7 +184,7 @@ def section(decisions: Iterable[records.Decision]) -> list[Decided]:
 
 
 def _decided(
-    conn: sqlite3.Connection,
+    ctx: Context,
     key: str,
     subjects: Sequence[Derived],
     queried: AbstractSet[str],
@@ -189,6 +196,7 @@ def _decided(
     Returns:
         The decision, or None when the ticket is left to the overseer.
     """
+    conn = ctx.conn
     own = subjects[0]
     stale = _stale(subjects)
     if stale is not None:
@@ -207,8 +215,23 @@ def _decided(
         return _closed(conn, key, subjects) if own.closed else _unlabeled(key, subjects, queried)
     if own.repo is not None or own.stale is not None or not own.phases:
         return None
-    private = conversation.is_started(conversation.start_of(conn, key))
-    if not all(_takes(s, private=private) for s in subjects):
+    return _rowed(ctx, key, subjects)
+
+
+def _rowed(ctx: Context, key: str, subjects: Sequence[Derived]) -> Decision | None:
+    """The harness's decision about ticket `key`, fresh and a candidate, from the rows that held for its `subjects`.
+
+    Returns:
+        The decision its own row names, or None when the ticket is left to the overseer: a row of it or a unit's is not
+        one the harness decides.
+    """
+    own = subjects[0]
+    private = conversation.is_started(conversation.start_of(ctx.conn, key))
+    if not all(_takes(s, private=private) for s in subjects[1:]):
+        return None
+    if tuple(own.phases) == (Phase.BLOCKED,):
+        return _blocked(ctx, key)
+    if not _takes(own, private=private):
         return None
     phase = own.phases[0]
     row = ROWS[phase]
@@ -240,6 +263,35 @@ def _unlabeled(key: str, subjects: Sequence[Derived], queried: AbstractSet[str])
     if key not in queried or any(s.phases or s.stale is not None for s in subjects):
         return None
     return Decision(key, None, UNLABELED.action, f"not_labeled: {UNLABELED.why}")
+
+
+def _blocked(ctx: Context, key: str) -> Decision | None:
+    """The harness's `wait` for ticket `key`, which only `blocked` holds for, as `BLOCKED` takes it.
+
+    The derivation found each blocker observed fresh, so each is read here as it was then.
+
+    Returns:
+        The decision, or None when it is left to the overseer: an open blocker has a PR, which it may stack on or must
+        answer for (§10), or the ticket needs a plan and has none approved, which it may dispatch (§25).
+    """
+    conn = ctx.conn
+    seen = records.select(records.ObservedTicket).where("key = ?", key).one(conn)
+    if seen is None:
+        return None
+    open_blockers = [
+        b
+        for b in observe.blockers_of(seen)
+        if (blocker := records.select(records.ObservedTicket).where("key = ?", b).one(conn)) is not None
+        and blocker.state is TicketState.OPEN
+    ]
+    if not open_blockers or any(u.pr_url for b in open_blockers for u in db.units(conn, b)):
+        return None
+    ticket = db.get_ticket(conn, key)
+    setting = None if ticket is None else ticket.plan_setting
+    if epics.plan_needed(conn, ctx.state_dir, ctx.config.policy, key, setting) and plans.approved_of(conn, key) is None:
+        return None
+    blockers = ", ".join(open_blockers)
+    return Decision(key, Phase.BLOCKED, BLOCKED.action, f"blocked_by: {blockers}; {BLOCKED.why}")
 
 
 def _stale(subjects: Sequence[Derived]) -> tuple[str, str | None] | None:

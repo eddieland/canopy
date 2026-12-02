@@ -1644,3 +1644,37 @@ of the seven `large` plans' tickets took 9 to 11 resumes each.
 - A bar in bytes is calibrated to the one persona and model that wrote these plans; nothing here says it holds for
   another.
 - Every large ticket was in one repository, so a bar per repository would have changed nothing here.
+
+## 2026-12-02: M38, the blocked row
+
+How the `blocked` row agreed with the overseer over two weeks, and the operator's rulings on its disagreements. Cited
+by M38.
+
+### Setup
+
+- `canopy agreement --days 14`, run by the operator on their workspace on 2026-12-02, and its disagreements read by
+  them. The numbers are as they reported them on the milestone's issue; the canopy version and window's ends were not
+  recorded.
+- The bar, as set on 2026-11-10: at least 3 distinct situations, and every disagreement on the row the overseer's
+  mistake.
+
+### The row
+
+| over | decisions | agree | disagree | situations |
+|---|---|---|---|---|
+| every ticket the row held for | 1293 | 1278 | 15 | 14 |
+| the tickets only `blocked` held for | 1128 | 1119 | 9 | |
+
+The 13 disagreements listed fall into two patterns:
+
+- 10, on 7 tickets: the overseer dispatched a plan while the ticket was blocked, each ticket still needing one under
+  `policy.plan`. The derivation allowed only `wait`, a stacked `implement`, or `attempt_limit`.
+- 3: only the phase differs. The overseer set `plan_proposed` on a ticket the row held `blocked`, and in one tick it
+  recorded nothing after a `capacity` refusal.
+
+### Rulings
+
+- The plans: the overseer was right. A plan does not wait on the blocker, so the derivation is fixed: `blocked`
+  allows a `plan` dispatch, as `ready` does.
+- The phase alone: harmless. A disagreement on the phase alone does not count against the row.
+- With both, the row clears the bar: 14 situations, and no disagreement left that is the derivation's.

@@ -226,9 +226,18 @@ of either free is refused `reserved`, at the ask and in a dry run (`harness_disp
 say so. Chosen conservatively, for the operator to change: a review the overseer asks for of a PR with an open request
 ranks with the harness's, so nothing is held for it; a revision, which the operator's note asks for, is held for
 nothing; and a request whose guard would refuse every persona before it starts, such as `reviewed`, holds nothing.
-Left:
-every other row, each on its measurement; the prompt cut to the
-judgment; and the design folded into the sections it names.
+Built
+(2026-12-02): the `blocked` row, on MEASUREMENTS "2026-12-02: M38, the blocked row", its 14 situations, every
+disagreement ruled by the operator. The derivation now allows a `plan` dispatch on `blocked`, as on `ready`, the
+operator having ruled the overseer's plans of blocked tickets right; and a disagreement on the phase alone does not
+count against the row. The harness records `wait`, `blocked_by` its open blockers, for a ticket only `blocked` holds
+for when none of those blockers has a PR in the journal, so there is none to stack on, and it needs no plan dispatched,
+needing none or having one approved; the overseer is no longer owed a decision on it, which ends issue #2572's failed
+ticks for such a ticket. Chosen conservatively, for the operator to change: one with an open blocker's PR, open or
+closed, stays the overseer's, whether to stack on it, or `needs_author` for one closed unmerged, being judgment; so
+does one that needs a plan and has none approved, though no blocker can be stacked on, since the overseer may plan it.
+Left: every other row, each on its measurement, `green_unreviewed`, `ci_running`, and `approved` next; the prompt cut
+to the judgment; and the design folded into the sections it names.
 Open for the operator: the bar a row clears in the measurement (recommended: at least three distinct situations, each
 disagreement the overseer's mistake), and whether `ci_red`'s `resume` needs a shared list of PR labels that hold a PR
 (recommended: yes).
@@ -238,4 +247,6 @@ that hold a PR. Measured 2026-11-10 (MEASUREMENTS "2026-11-10: M38, the derivati
 weeks"): of 19 rows, `review_request`, `closed`, and `none` clear the bar, with five, five, and six situations and no
 disagreement; every other row has disagreements, 1,090 records in all, and stays undecided. No row is enabled by it;
 each is a PR of its own. Open for the operator: which side was right in each disagreement, not yet judged, there being
-too many to review.
+too many to review. Proposed by the operator (2026-12-02), not yet settled: phase-only disagreements counted apart and
+never against a row, and a ruling made once per pattern of disagreements, kept on record so a later measurement shows
+only new patterns.

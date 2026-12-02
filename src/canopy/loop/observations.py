@@ -602,7 +602,7 @@ class Reader:
             "title": seen.title,
             "state": seen.state,
             "labels": [{"name": str(x["name"]), "added_at": x.get("added_at")} for x in labels],
-            "blockers": [{"key": b, "state": self.observed[b].state} for b in phases.blockers_of(seen)],
+            "blockers": [{"key": b, "state": self.observed[b].state} for b in observe.blockers_of(seen)],
         }
         # The repository and the slug are chosen from the body; once the ticket has a unit, its work says the rest.
         if not self.units_of.get(key):
@@ -627,7 +627,7 @@ class Reader:
         Returns:
             What, or None when all of it is fresh.
         """
-        for blocker in phases.blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             why = self._age(f"blocker {blocker}", self.observed.get(blocker))
             if why is not None:
                 return why

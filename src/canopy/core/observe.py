@@ -414,6 +414,15 @@ def conflicts(pr: records.ObservedPr) -> bool | None:
     return None
 
 
+def blockers_of(seen: records.ObservedTicket) -> list[str]:
+    """The keys an observed ticket names as blocking it.
+
+    Returns:
+        The keys, in the tracker's order.
+    """
+    return [str(b) for b in json.loads(seen.blockers)]
+
+
 def _pr_url(value: str) -> str:
     if not is_pr_url(value):
         raise ValueError("must be a PR's URL")
