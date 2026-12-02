@@ -48,7 +48,7 @@ export interface RouterGroup {
  * every kind with none, asked for and were sent on from, the most costly first. `asked` counts each run once, where
  * `models` counts it under each model that served it, so a router's runs, what a run of them cost, and how many
  * failed are its own; `models` says what they were sent on to. A router asked for at two variants or more has a row
- * for each under its own, so one intensity reads against another. A model that is no router and did not serve is in
+ * for each under its own, so one variant reads against another. A model that is no router and did not serve is in
  * no group: By model says what it asked for.
  */
 export function routerGroups(

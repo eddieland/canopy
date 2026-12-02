@@ -20,7 +20,7 @@ const SENT_HINT = 'The models that served its runs, each with its share of what 
  * What the runs that asked for a router spent, by router (`routerGroups`), the most costly first: its runs, each
  * counted once whatever it was sent on to, what they spent with a bar of the dearest's, per run, how many of its
  * ended runs failed, and the models it sent them on to, each with its share of the spend. A router asked for at more
- * than one variant has a row for each under its own, named by the variant, so one intensity reads against another.
+ * than one variant has a row for each under its own, named by the variant, so one variant reads against another.
  * The page shows it only when it has a router to show.
  */
 export function RouterSpend({ groups }: { groups: readonly RouterGroup[] }) {

@@ -185,7 +185,7 @@ rail's. Then:
   **default** for the runs that named none, which is the comparison you want before deciding the expensive setting
   earns its keep. **sent on to** is the models it picked, each with its share of that row's spend; hover it for the
   ids whole and the dollars. If `@high` and `@low` send everything to the same model, you have learned something
-  about your router. The same caution as By model applies: an intensity you saved for the hard tickets will look
+  about your router. The same caution as By model applies: a variant you saved for the hard tickets will look
   worse than it is.
 - **By tool**: which tools put the most into the runs' context, by the characters their calls returned, every kind
   summed or one kind's, with the same filter. Every later model call of the run reads those again, so a chatty tool
