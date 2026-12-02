@@ -561,6 +561,72 @@ def test_approving_a_split_is_refused_for_a_plan_that_lists_fewer_than_two_piece
     assert present(plans.current(scenario.conn, KEY)).approved_split is False
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(f"{TEXT}\n## Split\n\n### Piece 1: The button\n\n### Piece 1: The button\n", id="repeated"),
+        pytest.param(
+            f"{TEXT}\n## Steps\n\n### Piece 1: The button\n\n## Split\n\n### Piece 2: The test\n",
+            id="outside",
+        ),
+    ],
+)
+def test_approving_a_split_counts_only_the_distinct_pieces_its_split_lists(
+    scenario: Scenario,
+    git_pool: GitPool,
+    text: str,
+) -> None:
+    """A repeated piece, or a `### Piece` outside `## Split`, is no second piece to approve."""
+    scenario.configures("workspace", policy={"plan": "approve"})
+    scenario.run(PLAN, worker=planner_does(plan=text, result=SPLIT))
+    refused = scenario.operator("plan", KEY, "--approve", "--split", code=1)
+    assert f"plan refused (bad_plan): plan 1 of {KEY} recommends no split" in refused.err
+
+
+def test_an_implement_is_told_the_pieces_its_split_lists_and_none_elsewhere(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    scenario.configures("workspace", policy={"plan": "approve"})
+    text = f"{split_plan(2)}\n## Verification\n\n### Piece 3: Not one\n"
+    scenario.run(PLAN, worker=planner_does(plan=text, result=SPLIT))
+    scenario.operator("plan", KEY, "--approve", "--split")
+    implement = scenario.run(dispatches(slug="work"), worker=pushes())
+    assert prompts.split_note(2, 5) in implement.prompt
+
+
+def test_a_private_tickets_split_is_refused_and_its_plan_approved_whole(scenario: Scenario, git_pool: GitPool) -> None:
+    """Its follow-ups are public and carry nothing from its plan (§18), so its pieces could say nothing of the plan."""
+    scenario.operator("start", KEY)
+    run = scenario.run(dispatches(kind=RunKind.PLAN, label=None), worker=planner_does(plan=split_plan(3), result=SPLIT))
+    assert run.status == RunStatus.DONE
+    refused = scenario.operator("plan", KEY, "--approve", "--split", code=1)
+    assert (
+        f"plan refused (bad_plan): {KEY} is private, and its split's pieces would be public follow-ups" in refused.err
+    )
+    assert present(plans.current(scenario.conn, KEY)).status is PlanStatus.PROPOSED
+    scenario.operator("plan", KEY, "--approve")
+    assert present(plans.current(scenario.conn, KEY)).approved_split is False
+
+
+def test_whether_a_split_is_approved_does_not_change_while_its_implement_runs(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """The running worker was told one or the other; the operator's change waits for it to end."""
+    scenario.configures("workspace", policy={"plan": "approve"})
+    scenario.run(PLAN, worker=planner_does(plan=split_plan(2), result=SPLIT))
+    scenario.operator("plan", KEY, "--approve", "--split")
+    working = scenario.starts(dispatches(slug="work"), worker=pushes())
+    refused = scenario.operator("plan", KEY, "--approve", code=1)
+    reason = f"run {working.id}, {KEY}'s implement, is working on plan 1 as you approved its split"
+    assert f"plan refused (bad_plan): {reason}" in refused.err
+    assert present(plans.current(scenario.conn, KEY)).approved_split is True
+    assert working.finishes().status == RunStatus.DONE
+    scenario.operator("plan", KEY, "--approve")
+    assert present(plans.current(scenario.conn, KEY)).approved_split is False
+
+
 #: A planner's result saying its plan needs no review, with its reason, and that its work is one piece (DESIGN §25).
 NO_REVIEW: Final = {
     "status": "done",

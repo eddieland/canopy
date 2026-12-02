@@ -216,12 +216,8 @@ def _approve(
     words: str | None,
     split: bool,
 ) -> None:
-    if feedback_plans.waiting(ctx.conn, key):
-        if split:
-            raise conversation.Refused(
-                "bad_plan",
-                f"--split approves a plan's split, and {key}'s feedback plan waits: approve that first",
-            )
+    # A split is the ticket's plan's alone, which `plans.approve` refuses while a feedback plan waits.
+    if feedback_plans.waiting(ctx.conn, key) and not split:
         _approve_feedback(ctx, key, chosen=chosen, leave=leave, words=words)
         return
     if chosen or leave:

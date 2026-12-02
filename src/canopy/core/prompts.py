@@ -701,6 +701,24 @@ def split_note(pieces: int, limit: int) -> str:
     )
 
 
+def feedback_split_note(pieces: int) -> str:
+    """Return a `resume`'s `{{SPLIT}}` when it follows a feedback plan and the operator approved its ticket's split.
+
+    Its PR is the first of the split's `pieces` (ROADMAP M74), which the feedback leaves as it is: the run addresses the
+    feedback within that piece, widens the PR to none of the others, and files none of them, which are the ticket's
+    `implement`'s to file and which it has no copy of the plan to describe.
+
+    Returns:
+        What it does of the split.
+    """
+    return (
+        f"The operator approved a split of this ticket's plan into {pieces} pieces: this ticket's work is Piece 1 "
+        "alone, and its PR delivers that piece. Address the feedback within it: widen the PR to none of the later "
+        "pieces, and file none of them, since the ticket's implement files them. Should the earlier runs' reports "
+        "show some not filed, say which in your summary."
+    )
+
+
 def review_plan_note(copy: Path, outline: Sequence[str] | None, *, by_planner: bool = False) -> str:
     """Return a reviewer's `{{PLAN}}`: where its copy of the ticket's approved plan is, and the plan's outline (§21).
 

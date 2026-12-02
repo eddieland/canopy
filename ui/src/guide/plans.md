@@ -76,14 +76,14 @@ so you can tell a plan with questions from a rubber stamp before you open either
 
 There, the plan opens in an editor. The page's title names the plan and its ticket, and the line under it says which run
 wrote it, when you approved it and how, whether its file was edited since, its effort, whether it's large, and the split
-its planner recommends, with its reason, then where its file is, with a copy button, for your own editor. A member of an
-epic gets one more line: `follows epic:2's plan`, the start of that plan's hash, and when you approved it, since its
-planner read the epic's approved plan beside the ticket. When you've approved a newer plan of the epic since, the line
-says so and when, and leaves what changed for you to read on [the epic's plan page](epics#an-epics-plan). The **Plan**
-panel's
-header says where it stands and how old it is. Under the plan, **Persona** names the persona its planner wrote in,
-with the start of its text's digest, and **Show instructions** opens exactly what that persona told it: canopy keeps
-each persona's text once per digest, so editing the file later doesn't rewrite history. See
+its planner recommends, with its reason, and whether you approved it, then where its file is, with a copy button, for
+your own editor. A member of an epic gets one more line: `follows epic:2's plan`, the start of that plan's hash, and
+when you approved it, since its planner read the epic's approved plan beside the ticket. When you've approved a newer
+plan of the epic since, the line says so and when, and leaves what changed for you to read on
+[the epic's plan page](epics#an-epics-plan). The **Plan** panel's header says where it stands and how old it is.
+Under the plan, **Persona** names the persona its planner wrote in, with the start of its text's digest, and
+**Show instructions** opens exactly what that persona told it: canopy keeps each persona's text once per digest, so
+editing the file later doesn't rewrite history. See
 [Choosing a persona](tickets#choosing-a-persona). Older plans are folded under **Earlier plans**, read only, each
 with its own Persona panel. The trail at the top leads back to the ticket.
 
@@ -160,11 +160,13 @@ alarm. It refuses nothing, about one plan in three gets it, and the steps are a 
 one.
 
 Approving the plan here approves all of it, and the worker does the whole plan as one piece of work, filing none of the
-pieces. To take the split instead, run `canopy plan KEY --approve --split`, which only you can, and only for a plan
-whose `## Split` lists two pieces or more. The worker then does the first piece and files the rest as follow-up
-tickets, in order, each blocked by the one before. Like any follow-up, a piece does nothing until you label or start
-it, so a split nobody finishes is a few quiet tickets, not a runaway. The plan's page doesn't offer the split as a
-button yet.
+pieces. To take the split instead, run `canopy plan KEY --approve --split`, which only you can, and only for a public
+ticket's plan whose `## Split` lists two pieces or more: a private ticket's follow-ups are public and carry nothing
+from its plan, so its pieces would arrive as riddles. The worker then does the first piece and files the rest as
+follow-up tickets, in order, each blocked by the one before, and later runs on the ticket keep to that first piece.
+Like any follow-up, a piece does nothing until you label or start it, so a split nobody finishes is a few quiet
+tickets, not a runaway. Once a run is working on the plan, approving it again can't switch between whole and split
+until that run ends. The plan's page says when you approved a split, but doesn't offer it as a button yet.
 
 ## Diagrams
 

@@ -318,6 +318,26 @@ describe('TicketPlan', () => {
             )
         })
 
+        it('says you approved its split, beside how you approved it', async () => {
+            const approved = {
+                ...PLAN,
+                status: 'approved' as const,
+                approved_at: '2026-10-08T11:30:00Z',
+                approved_channel: 'cli',
+                split: 'recommended' as const,
+                split_reason: 'Two reviews.',
+                split_approved: true,
+            }
+            expect(await state({ newest: { ...NEWEST, plan: approved } })).toMatch(
+                new RegExp(
+                    '^Written by run:50, approved \\S+ ago via cli\\. Its planner recommends a split: Two reviews\\. ' +
+                        'You approved its split: its implement does the first piece and files the rest as ' +
+                        `follow-ups\\.${FILED}$`,
+                    'u',
+                ),
+            )
+        })
+
         it('says which run writes the next plan, and leaves changes you asked for to their band', async () => {
             expect(await state({ planning: 51 })).toBe(`Written by run:50. Run 51 is writing a new plan.${FILE}`)
             cleanup()

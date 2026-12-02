@@ -715,8 +715,8 @@ def approve(
 
     With `split`, the operator approves the plan's split rather than the plan whole (DESIGN §25, ROADMAP M74): its
     `implement` does the first piece and files the rest as follow-ups. It is the operator's alone, as every approval
-    here is, and only of a file that lists at least `MIN_PIECES` pieces under `## Split`; each approval sets or clears
-    it, so approving again whole takes the split back.
+    here is, and only of a public ticket's plan whose file lists at least `MIN_PIECES` distinct pieces under
+    `## Split` (`_check_split`); each approval sets or clears it, so approving again whole takes the split back.
 
     Returns:
         The approved plan's row.
@@ -725,8 +725,7 @@ def approve(
         Refused: `inside_run` inside one of canopy's own ticks or runs; `bad_plan` while a plan run for the ticket is
             running, when it has no current plan, when that plan is approved and neither its file, the ticket's
             text, its epic's plan, nor whether its split is approved has changed since, when its file is missing, not
-            a regular file, unreadable, or no longer a plan, or, with `split`, when it lists fewer than `MIN_PIECES`
-            pieces;
+            a regular file, unreadable, or no longer a plan, or as `_check_split` refuses the split it asks for;
             `bad_body` for a `note` empty or over `MAX_NOTE`.
     """
     conversation.check_operator()
@@ -751,13 +750,7 @@ def approve(
             )
         if reading.problem is not None:
             raise Refused("bad_plan", f"plan {plan.id}'s file {path} is {reading.problem}, so it cannot be approved")
-        # The file as it stands is what its implement reads, so its pieces decide, whatever its planner's result said.
-        if split and plan_metrics.pieces(reading.text or "") < MIN_PIECES:
-            raise Refused(
-                "bad_plan",
-                f"plan {plan.id} of {key} recommends no split: its `## Split` lists fewer than {MIN_PIECES} "
-                "`### Piece` headings; approve it whole",
-            )
+        _check_split(conn, plan, reading.text or "", split=split)
         seen = ticket_text(conn, key)
         [approved] = (
             records.update(records.Plan)
@@ -786,6 +779,60 @@ def approve(
                 answers=False,
             )
     return approved
+
+
+def _check_split(conn: sqlite3.Connection, plan: records.Plan, text: str, *, split: bool) -> None:
+    """Refuse an approval of `plan`, whose file holds `text`, that would set or change whether its split is approved.
+
+    Raises:
+        Refused: (`bad_plan`) with `split`, for a private ticket, whose follow-ups carry nothing from its plan (§18),
+            while its feedback plan waits on the operator, or when `text` lists fewer than `MIN_PIECES` distinct
+            pieces under `## Split`; and for an approved plan whose split the approval changes, while an `implement`
+            or `resume` of its ticket runs on the instructions it was given.
+    """
+    key = plan.ticket_key
+    if split and conversation.start_of(conn, key) is not None:
+        raise Refused(
+            "bad_plan",
+            f"{key} is private, and its split's pieces would be public follow-ups that carry nothing from its plan; "
+            "approve it whole",
+        )
+    if split and _feedback_waiting(conn, key):
+        raise Refused(
+            "bad_plan",
+            f"{key}'s feedback plan waits on you, and --split approves its ticket's plan: approve that one first",
+        )
+    # The file as it stands is what its implement reads, so its pieces decide, whatever its planner's result said.
+    if split and plan_metrics.split_pieces(text) < MIN_PIECES:
+        raise Refused(
+            "bad_plan",
+            f"plan {plan.id} of {key} recommends no split: its `## Split` lists fewer than {MIN_PIECES} distinct "
+            "`### Piece` headings; approve it whole",
+        )
+    running = db.running_run_of(conn, key)
+    if (
+        plan.status is PlanStatus.APPROVED
+        and plan.approved_split != split
+        and running is not None
+        and running.kind in (RunKind.IMPLEMENT, RunKind.RESUME)
+    ):
+        then = "its split" if plan.approved_split else "it whole"
+        raise Refused(
+            "bad_plan",
+            f"run {running.id}, {key}'s {running.kind}, is working on plan {plan.id} as you approved {then}; wait for "
+            "it to end before changing that",
+        )
+
+
+def _feedback_waiting(conn: sqlite3.Connection, key: str) -> bool:
+    """Whether the ticket's feedback plan waits on the operator, as `feedback_plans.waiting` reads it (DESIGN §32).
+
+    Returns:
+        True when its current feedback plan is waiting, or approved with no `resume` gone ahead on it.
+    """
+    waiting = records.select(records.FeedbackPlan).where("ticket_key = ? AND status != ?", key, PlanStatus.SUPERSEDED)
+    found = waiting.one(conn)
+    return found is not None and found.spent_run_id is None
 
 
 def approval_note(plan_id: int, note: str) -> str:

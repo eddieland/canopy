@@ -1210,7 +1210,7 @@ def _spawn(
     # `_run` writes the copy where the worker starts: its desk, or its one worktree (DESIGN §25).
     followed = plan_guards.plan_note(ctx, key, kind, (desk or first.slot_path) / plans.COPY, reasons)
     if followed is not None:
-        values["PLAN"], values["SPLIT"], split_required = _followed_values(ctx, key, followed)
+        values["PLAN"], values["SPLIT"], split_required = _followed_values(ctx, key, followed, private=plan.private)
         required = (*required, *prompts.REQUIRED_PLAN_COPY, *split_required)
     # `_run` copies them where the worker starts, as it does the plan, its epic's beside its own (DESIGN §22, §43).
     attached = attachments.of(ctx.conn, conversation.Ref(conversation.TICKET, key))
@@ -1304,19 +1304,30 @@ def _follow_ups_note(ctx: Context, key: str, *, private: bool) -> str:
     )
 
 
-def _followed_values(ctx: Context, key: str, followed: plan_guards.Followed) -> tuple[str, str, tuple[str, ...]]:
+def _followed_values(
+    ctx: Context,
+    key: str,
+    followed: plan_guards.Followed,
+    *,
+    private: bool,
+) -> tuple[str, str, tuple[str, ...]]:
     """Return the `{{PLAN}}` and `{{SPLIT}}` of an implement or a resume that follows a plan, and what they require.
 
-    With the plan's split approved, the worker does the first piece and files the rest, within the follow-ups
-    `_follow_ups_note` lets it file (DESIGN §18, §25); an override that drops `{{SPLIT}}` then fails to render, since
-    its worker would do the whole plan.
+    With the ticket's plan's split approved, the worker does the first piece and files the rest, within the follow-ups
+    `_follow_ups_note` lets it file, and a private one none, since its follow-ups carry nothing from the plan (DESIGN
+    §18, §25); a resume that follows a feedback plan keeps to the first piece and files none. An override that drops
+    `{{SPLIT}}` then fails to render, since its worker would do the whole plan.
 
     Returns:
         The plan's note, the split's, and the placeholders the prompt must then use beside `{{PLAN}}`.
     """
     if followed.pieces is None:
         return followed.note, prompts.SPLIT_ADVICE, ()
-    limit = 0 if follow_ups.get_follow_up(ctx.conn, key) is not None else ctx.config.policy.max_follow_ups
+    if followed.feedback_plan_id is not None:
+        return followed.note, prompts.feedback_split_note(followed.pieces), prompts.REQUIRED_SPLIT
+    limit = ctx.config.policy.max_follow_ups
+    if private or follow_ups.get_follow_up(ctx.conn, key) is not None:
+        limit = 0
     return followed.note, prompts.split_note(followed.pieces, limit), prompts.REQUIRED_SPLIT
 
 

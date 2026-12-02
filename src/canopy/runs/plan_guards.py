@@ -157,9 +157,9 @@ class Followed:
     #: The model canopy chose for the run that wrote the plan, which the worker's commits credit beside its own
     #: (`prompts.planner_trailer`); None when it chose none.
     planner_model: str | None = None
-    #: The pieces the plan's `## Split` lists when the operator approved its split, so the worker does the first and
-    #: files the rest (DESIGN §25, §18); None when they approved the plan whole, its planner did, or it is a feedback
-    #: plan.
+    #: The pieces the ticket's plan's `## Split` lists when the operator approved its split, so the worker does the
+    #: first, and an `implement` files the rest (DESIGN §25, §18), a feedback plan's `resume` too keeping to the first;
+    #: None when they approved the plan whole, or its planner did.
     pieces: int | None = None
 
 
@@ -192,15 +192,35 @@ def plan_note(ctx: Context, key: str, kind: str, copy: Path, reasons: Collection
                 by_planner=feedback.approved_channel == plans.PLANNER,
                 proposed={i.number: i.reply for i in covered if drafting and not i.left_out and i.reply is not None},
             )
-            return Followed(note=note, feedback_plan_id=feedback.id, planner_model=_model_of(ctx, feedback.run_id))
+            return Followed(
+                note=note,
+                feedback_plan_id=feedback.id,
+                planner_model=_model_of(ctx, feedback.run_id),
+                # Its PR is still the first piece of the ticket's plan's split, if the operator approved one.
+                pieces=_approved_pieces(ctx, key),
+            )
     approved = plans.approved_of(ctx.conn, key)
     text = plans.approved_text(ctx.state_dir, approved) if approved is not None else None
     if approved is None or text is None:
         return None
     note = prompts.plan_note(copy, plans.outline(text), by_planner=approved.approved_channel == plans.PLANNER)
-    # Counted from the text approved, which `approved_text` checked against its hash, as the approval counted them.
-    pieces = plan_metrics.pieces(text) if approved.approved_split else None
+    pieces = _approved_pieces(ctx, key)
     return Followed(note=note, plan_id=approved.id, planner_model=_model_of(ctx, approved.run_id), pieces=pieces)
+
+
+def _approved_pieces(ctx: Context, key: str) -> int | None:
+    """The pieces of the ticket's approved plan's split, when the operator approved its split (ROADMAP M74).
+
+    Returns:
+        How many distinct pieces its `## Split` lists, counted from the text approved, which `approved_text` checks
+        against its hash as the approval counted them; None when the operator approved no split, or the file is no
+        longer as approved, which `plan_changed` refuses.
+    """
+    approved = plans.approved_of(ctx.conn, key)
+    if approved is None or not approved.approved_split:
+        return None
+    text = plans.approved_text(ctx.state_dir, approved)
+    return plan_metrics.split_pieces(text) if text is not None else None
 
 
 def planner_model(ctx: Context, plan_id: int | None, feedback_plan_id: int | None) -> str | None:
