@@ -92,6 +92,7 @@ const WEEK: SpendBreakdown = {
     first_call_weeks: [],
     worker_kinds: [],
     asked: [],
+    asked_tickets: [],
     previous: {
         since: '2026-09-25T00:00:00Z',
         until: '2026-10-02T00:00:00Z',

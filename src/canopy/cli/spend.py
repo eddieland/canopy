@@ -9,9 +9,12 @@ import click
 
 from canopy.cli.common import open_context
 from canopy.core import db, reports, spend
+from canopy.core.vocab import RunKind
 from canopy.runtime.report import count_text
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from canopy.core.spend import Breakdown, Costs, Month
 
 GROUP_LABELS: Final[dict[spend.Group, str]] = {
@@ -285,8 +288,27 @@ def _asked(found: Breakdown) -> list[str]:
         served = [m for m in found.models if m.kind == a.kind and m.asked == a.asked and m.model is not None]
         sent = ", ".join(f"{m.model} {cost_text(m.cost_usd)}{_share(m.cost_usd, a.cost_usd)}" for m in served)
         lines.append(f"  sent on to {sent}")
+        lines.extend(_asked_tickets([t for t in found.asked_tickets if t.kind == a.kind and t.asked == a.asked]))
     lines.append("Asked counts a run once, and what the other models that served it cost: a router by variant.")
     return lines
+
+
+# What a line of the asked table cost by ticket, over however many runs each took, and, for worker runs, what a
+# ticket's first run cost apart from a resume after it. Nothing for a kind whose runs name no ticket.
+def _asked_tickets(rows: Sequence[spend.AskedTicket]) -> list[str]:
+    tickets = len({t.ticket for t in rows})
+    if not tickets:
+        return []
+    runs, cost = sum(t.runs for t in rows), sum(t.cost_usd for t in rows)
+    named = "1 ticket" if tickets == 1 else f"{tickets} tickets"
+    each = "" if tickets == 1 else " each"
+    lines = [f"  {named}, {cost_text(cost / tickets)} and {runs / tickets:.1f} runs{each}"]
+    sorts = [
+        f"{kind} {cost_text(sum(t.cost_usd for t in of) / sum(t.runs for t in of))}/run over {sum(t.runs for t in of)}"
+        for kind in (RunKind.IMPLEMENT, RunKind.RESUME)
+        if (of := [t for t in rows if t.run_kind is kind])
+    ]
+    return [*lines, *([f"  {', '.join(sorts)}"] if sorts else [])]
 
 
 def _failed(row: spend.AskedSpend) -> str:

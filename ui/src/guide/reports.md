@@ -183,7 +183,11 @@ rail's. Then:
   model that served it; here a run counts once, so **runs**, **per run**, and **failed** are the router's own. A
   router you asked for at more than one variant gets a row for each under its total, `@high` over `@low` and
   **default** for the runs that named none, which is the comparison you want before deciding the expensive setting
-  earns its keep. **sent on to** is the models it picked, each with its share of that row's spend; hover it for the
+  earns its keep. **per ticket** is the number to trust for that: what each ticket those runs name cost at that
+  variant, resumes and all, because a cheap run that needs three more is not cheap. Hover it for the tickets and the
+  runs each took. Narrow the kind to **workers** and **per run** splits in two, **implement** and **resume**, since
+  a ticket's first run costs more than one that picks it back up and a variant that got more of one will look
+  dearer for it. **sent on to** is the models it picked, each with its share of that row's spend; hover it for the
   ids whole and the dollars. If `@high` and `@low` send everything to the same model, you have learned something
   about your router. The same caution as By model applies: a variant you saved for the hard tickets will look
   worse than it is.

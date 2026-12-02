@@ -185,6 +185,8 @@ export type SpendTool = Schemas['SpendTool']
 export type SpendModel = Schemas['SpendModel']
 /** What one kind's runs that asked for one model and were served by another spent, by what they asked for. */
 export type SpendAsked = Schemas['SpendAsked']
+/** What one ticket's runs of one sort that asked for one model and were served by another spent. */
+export type SpendAskedTicket = Schemas['SpendAskedTicket']
 /** One week of a kind's first model calls, or one chore's or one model's of the kind: their size and cache hit rate. */
 export type SpendFirstCallWeek = Schemas['SpendFirstCallWeek']
 /** The local month so far against the operator's monthly budget. */
