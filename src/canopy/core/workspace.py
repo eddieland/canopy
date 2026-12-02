@@ -20,7 +20,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from pydantic import (
     AfterValidator,
@@ -77,7 +77,10 @@ class CheckRole(StrEnum):
     HUMAN = "human"
     #: It gates the merge itself, such as a merge queue's status, never green on an open PR: left out of the checks.
     MERGE = "merge"
-    #: Advisory or retired: left out of the checks.
+    #: It only recommends, such as an optional manual test, pending until someone runs it: it never holds the PR at
+    #: `ci_running`, and is shown apart from CI, whose failure, ended, is the operator's unless its map says CI's.
+    ADVISORY = "advisory"
+    #: Retired, or advisory with nothing worth showing: left out of the checks.
     IGNORE = "ignore"
     #: A job that only fans the others in, such as a required summary job, red whenever one of them is: left out of the
     #: checks, which count each failure once already, in the job that failed.
@@ -92,6 +95,8 @@ class CheckRules:
     roles: Mapping[str, CheckRole] = field(default_factory=dict[str, CheckRole])
     #: The CI checks, by exact name, a PR's head has to report before it passes its checks.
     required: AbstractSet[str] = frozenset()
+    #: The keys of `roles` that name advisory checks whose failure, ended, counts as CI's (`failure = "ci"`).
+    ci_failures: AbstractSet[str] = frozenset()
 
     def role(self, name: str) -> CheckRole:
         """Return the role of the check `name`.
@@ -102,18 +107,31 @@ class CheckRules:
         Returns:
             The role.
         """
-        exact = self.roles.get(name)
-        if exact is not None:
-            return exact
-        matched = [key for key in self.roles if _is_check_pattern(key) and _glob_matches(key, name)]
-        if not matched:
-            return CheckRole.CI
-        return self.roles[min(matched, key=lambda key: (-sum(c not in CHECK_WILDCARDS for c in key), key))]
+        key = self._key(name)
+        return CheckRole.CI if key is None else self.roles[key]
+
+    def fails_ci(self, name: str) -> bool:
+        """Return whether the check `name` failing is CI's to fix: a CI check, or an advisory one with `failure = "ci"`.
+
+        Returns:
+            Whether it makes the PR `ci_red`, and a worker may be sent to fix it.
+        """
+        key = self._key(name)
+        return key is None or self.roles[key] is CheckRole.CI or key in self.ci_failures
 
     @property
     def not_ci(self) -> Container[str]:
-        """The checks whose role is not CI, as a container of their names: `name in rules.not_ci`."""
+        """The checks whose failure is not CI's, as a container of their names: `name in rules.not_ci`."""
         return _NotCi(self)
+
+    def _key(self, name: str) -> str | None:
+        # The key of `roles` that gives `name` its role, as `role` says, or None for a check none names.
+        if name in self.roles:
+            return name
+        matched = [key for key in self.roles if _is_check_pattern(key) and _glob_matches(key, name)]
+        if not matched:
+            return None
+        return min(matched, key=lambda key: (-sum(c not in CHECK_WILDCARDS for c in key), key))
 
 
 def _is_check_pattern(key: str) -> bool:
@@ -143,12 +161,12 @@ def _glob_matches(pattern: str, name: str) -> bool:
 
 @dataclass(frozen=True)
 class _NotCi:
-    """The names of the checks `rules` gives a role other than CI."""
+    """The names of the checks whose failure `rules` says is not CI's."""
 
     rules: CheckRules
 
     def __contains__(self, name: object) -> bool:
-        return isinstance(name, str) and self.rules.role(name) is not CheckRole.CI
+        return isinstance(name, str) and not self.rules.fails_ci(name)
 
 
 def _summary(value: str) -> str:
@@ -247,6 +265,8 @@ class _CheckTable(_Table):
     role: CheckRole = CheckRole.CI
     #: Whether a PR's head has to report it before the PR passes its checks: a CI check named exactly.
     required: StrictBool = False
+    #: An advisory check's failure, ended: the operator's to see to, unset, or CI's, which a worker is sent to fix.
+    failure: Literal["operator", "ci"] | None = None
 
 
 class _RepoTable(_Table):
@@ -267,9 +287,13 @@ class _RepoTable(_Table):
 
     @field_validator("checks")
     @classmethod
-    def _required_checks(cls, checks: dict[str, CheckRole | _CheckTable]) -> dict[str, CheckRole | _CheckTable]:
+    def _check_tables(cls, checks: dict[str, CheckRole | _CheckTable]) -> dict[str, CheckRole | _CheckTable]:
         for key, check in checks.items():
-            if not isinstance(check, _CheckTable) or not check.required:
+            if not isinstance(check, _CheckTable):
+                continue
+            if check.failure is not None and check.role is not CheckRole.ADVISORY:
+                raise ValueError(f"{key!r} is {check.role.value!r}: only an advisory check takes a failure policy")
+            if not check.required:
                 continue
             if _is_check_pattern(key):
                 raise ValueError(f"{key!r} is a pattern: only a check named exactly can be required")
@@ -282,6 +306,9 @@ class _RepoTable(_Table):
         return CheckRules(
             roles={key: c if isinstance(c, CheckRole) else c.role for key, c in self.checks.items()},
             required=frozenset(key for key, c in self.checks.items() if isinstance(c, _CheckTable) and c.required),
+            ci_failures=frozenset(
+                key for key, c in self.checks.items() if isinstance(c, _CheckTable) and c.failure == "ci"
+            ),
         )
 
     @model_validator(mode="before")

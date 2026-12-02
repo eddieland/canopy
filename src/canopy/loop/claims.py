@@ -60,7 +60,6 @@ from typing import TYPE_CHECKING
 from canopy.core import conversation, db, item_numbers, notice, observe, passed_reviews, records, review_runs
 from canopy.core.config import CANOPY_REVIEWER
 from canopy.core.vocab import CheckStatus, Decider, PassReason, ResumeReason, ReviewItem, RunKind
-from canopy.core.workspace import CheckRole
 from canopy.loop import observations, phases
 from canopy.runs import artifact_authority, drafts
 from canopy.runs.dispatch import Refusal
@@ -550,7 +549,8 @@ def _failed_at_head(
 ) -> list[records.ObservedCheck]:
     """The CI checks that failed at a PR's head: those its repository gives no other role (DESIGN §30).
 
-    A check that waits on a person, gates the merge, or is ignored is not CI.
+    A check that waits on a person, gates the merge, or is ignored is not CI. An advisory one's failure is CI's only
+    where its repository says so.
 
     Returns:
         The checks, in the order the block reads them.
@@ -560,7 +560,7 @@ def _failed_at_head(
         c
         for c in reader.checks.get(pr["url"], [])
         if c.head_sha == pr["head"]
-        and roles.role(c.name) is CheckRole.CI
+        and roles.fails_ci(c.name)
         and c.status is CheckStatus.COMPLETED
         and c.conclusion in observe.FAILED
     ]

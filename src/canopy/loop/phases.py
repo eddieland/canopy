@@ -879,17 +879,21 @@ class _World:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.
         """
         roles = self.ctx.workspace.check_roles(repo)
-        ci = [
-            c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha and roles.role(c.name) is CheckRole.CI
-        ]
+        head = [c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha]
+        ci = [c for c in head if roles.role(c.name) is CheckRole.CI]
         missing = roles.required - {c.name for c in ci}
         pending = bool(missing) or any(c.status is not CheckStatus.COMPLETED for c in ci)
-        failed = [c for c in ci if c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED]
+        # An advisory check whose map counts its failure as CI's fails as CI does, though pending it holds nothing.
+        failed = [
+            c
+            for c in head
+            if roles.fails_ci(c.name) and c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED
+        ]
         phases = [Phase.CI_RUNNING] if pending else []
         cursor = unit.ci_cursor
         if any(cursor is None or (c.number is not None and c.number > cursor) for c in failed):
             phases.append(Phase.CI_RED)
-        return phases, not pending and all(c.conclusion in observe.PASSED for c in ci)
+        return phases, not pending and not failed and all(c.conclusion in observe.PASSED for c in ci)
 
     def _feedback(
         self,

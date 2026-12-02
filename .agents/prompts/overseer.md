@@ -141,7 +141,9 @@ it. A fresh candidate carries:
   unit's `pr_url` in `tickets`; its `checks` at the head: how many `passed`, the names of those `pending`, each `failed`
   one with its `number`, `conclusion`, `run_id`, and `url`, `stale` naming any that ended neither way, `human` the
   checks that wait on a person, and `merge` those that gate the merge itself, such as a merge queue's: gates, not CI,
-  which never make a unit `ci_running` or `ci_red`, and whose failure is the operator's, never a worker's; `verdicts`,
+  which never make a unit `ci_running` or `ci_red`, and whose failure is the operator's, never a worker's; `advisory`
+  the checks that only recommend, such as an optional test: not CI either, unless one failed is also in `failed`, when
+  its repository counts its failure as CI's; `verdicts`,
   each person's latest approval, change request, or dismissal, whenever it came; and `reviews`, the reviews, review
   comments (`comment`, on a line of the diff), and comments on the PR's conversation (`pr_comment`) past the unit's
   `review` cursor, oldest first, each with its `number` and marked `trusted` and `worker` by

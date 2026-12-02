@@ -772,6 +772,32 @@ def test_an_ownership_check_that_waits_on_a_person_is_never_ci_red(scenario: Sce
     assert unit.phases == (phases.Phase.GREEN_UNREVIEWED,)
 
 
+def test_an_advisory_check_holds_nothing_pending_and_its_failure_is_the_operators(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    # An optional manual test's status recommends it, pending until someone runs it.
+    scenario.operator("start", KEY)
+    db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=PR)
+    scenario.configures("workspace", repos={"repo": {"checks": {"manual/e2e": "advisory"}}})
+    scenario.conn.commit()
+    github_checks(github_state, {"name": "manual/e2e", "status": "pending", "run_id": 12})
+    scenario.tick(*waits(KEY))
+    # Pending, it asks nothing of anyone: the PR passes its checks, and the item names no gate.
+    assert scenario.attention() == [(KEY, "needs_reviewer")]
+    assert detail(scenario, "needs_reviewer") == f"{PR} passes its checks and no person has approved it"
+    # Run and failed, it is shown to the operator apart from CI: not `ci_red`, so no worker is sent.
+    github_checks(github_state, {"name": "manual/e2e", "status": "completed", "conclusion": "failure", "run_id": 12})
+    ticked = scenario.tick(*waits(KEY))
+    assert detail(scenario, "needs_reviewer") == (
+        f"{PR} passes CI; advisory check failed: `manual/e2e` (failure), not CI, so no worker is sent to fix it; no "
+        "person has approved it"
+    )
+    assert ticked.runs == []
+    [unit] = [d for d in phases.recorded(scenario.conn, ticked.tick.id) if d.repo == "repo"]
+    assert unit.phases == (phases.Phase.GREEN_UNREVIEWED,)
+
+
 #: A merge queue's status, waiting as it does on every open PR.
 QUEUED: Final[dict[str, object]] = {"name": "merge-queue", "status": "queued", "run_id": 12}
 
@@ -812,7 +838,7 @@ def test_a_check_pending_long_after_the_others_finished_names_the_key_to_set(
     assert detail.startswith(f"`merge-queue` is still pending on {PR} at abc1234, over 60 minutes after")
     assert detail.endswith(
         '`[repos.repo.checks]`: `"merge-queue" = "merge"` for a merge queue, `"human"` for a sign-off, `"rollup"` for '
-        'a job that only waits on the others, or `"ignore"`',
+        'a job that only waits on the others, `"advisory"` for an optional one that waits to be run, or `"ignore"`',
     )
     # Given its role, it holds the PR no longer, and its reviewer is asked for instead.
     scenario.configures("workspace", repos={"repo": {"checks": {"merge-queue": "merge"}}})
