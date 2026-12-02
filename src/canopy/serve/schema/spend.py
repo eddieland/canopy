@@ -254,6 +254,27 @@ class SpendAsked(Model):
     """Of those, how many ended in a status their kind fails in, as the Health page counts them."""
 
 
+class SpendAskedTicket(Model):
+    """What one ticket's runs of one sort that asked for one model and were served by another spent.
+
+    A part of a `SpendAsked` row, for the kinds whose runs name a ticket: so what a ticket cost at a router's variant,
+    over however many runs it took, reads beside what a run cost, and a first run apart from a resume.
+    """
+
+    kind: SpendKind
+    """The kind of run: workers, plans, or reviews."""
+    asked: str
+    """The model the runs asked for, as `SpendAsked.asked` is."""
+    ticket_key: str
+    """The ticket the runs name."""
+    run_kind: str | None = None
+    """What the runs did, as a worker run's kind is named, `implement` or `resume` among them; None for a review's."""
+    runs: int
+    """How many of the ticket's runs, each counted once."""
+    cost_usd: float
+    """What their sessions priced the replies of the models that served them at, in US dollars."""
+
+
 class SpendFirstCallWeek(Model):
     """The first model calls of one kind's runs that started in one local ISO week of the window (DESIGN §13).
 
@@ -460,5 +481,8 @@ class SpendBreakdown(Model):
     """What each kind's runs another model served than they asked for spent, a row per kind and model asked for, a
     variant apart from another: the kinds in a fixed order, each kind's the most costly first. Asked for a ticket, its
     runs alone, as `models` is."""
+    asked_tickets: list[SpendAskedTicket] = []
+    """The runs `asked` counts that name a ticket, a row per kind, model asked for, ticket, and sort of run. Asked for
+    a ticket, its runs alone, as `asked` is."""
     previous: SpendPrevious
     """The window before this one, as many days or hours, for a page to say how this one compares."""

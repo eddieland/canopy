@@ -434,7 +434,7 @@ def test_a_check_the_repository_names_human_is_not_ci(canopy_env: CanopyEnv, obs
     assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
 
 
-@pytest.mark.parametrize("role", ["human", "merge", "ignore", "rollup"])
+@pytest.mark.parametrize("role", ["human", "merge", "advisory", "ignore", "rollup"])
 @pytest.mark.parametrize(("status", "conclusion"), [("queued", None), ("completed", "failure")])
 def test_a_check_the_repository_gives_a_role_but_ci_is_not_ci(
     canopy_env: CanopyEnv,
@@ -449,6 +449,27 @@ def test_a_check_the_repository_gives_a_role_but_ci_is_not_ci(
     observed.commit()
     assert phases.Phase.GREEN_UNREVIEWED not in derived(canopy_env)[1].phases
     canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"merge-queue": role}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+
+
+def test_an_advisory_check_whose_failure_is_ci_s_holds_nothing_pending_and_is_ci_red_failed(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    advisory = {"manual/e2e": {"role": "advisory", "failure": "ci"}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": advisory}}})
+    green(canopy_env, observed)
+    # Pending until someone runs it, it only recommends: the PR passes its checks.
+    check(observed, "manual/e2e", "pending", None)
+    observed.commit()
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+    # Run and failed, it is CI's, as the map says: red, not green.
+    observed.execute("DELETE FROM observed_checks WHERE name = 'manual/e2e'")
+    check(observed, "manual/e2e", "completed", "failure")
+    observed.commit()
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RED,)
+    # Its failure the operator's, as unset, the PR passes its checks still.
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"manual/e2e": "advisory"}}}})
     assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
 
 
@@ -791,6 +812,8 @@ def test_a_disagreement_says_whether_it_is_about_the_phase_the_decision_or_both(
         assert (compared.decided, compared.allowed) == ((), ())
     else:
         assert (compared.decided, compared.allowed) == ((action,), tuple(sorted(phases.ALLOWS[phases.Phase.CI_RED])))
+    # And the phase it left the subject at, where no row held for it.
+    assert compared.left == (() if mismatch in {None, "action"} else (str(left),))
 
 
 def changes_requested(

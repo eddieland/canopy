@@ -1183,18 +1183,34 @@ def test_a_persons_comment_on_the_prs_conversation_is_an_item_and_a_bots_or_the_
 @pytest.mark.usefixtures("git_pool")
 def test_a_failed_check_its_repository_says_is_not_ci_is_no_item(scenario: Scenario, github_state: Path) -> None:
     with_a_pr(scenario)
-    roles = {"owners": "human", "merge-queue": "merge", "lint-legacy": "ignore", "all-green": "rollup"}
+    roles: dict[str, object] = {
+        "owners": "human",
+        "merge-queue": "merge",
+        "lint-legacy": "ignore",
+        "all-green": "rollup",
+        "manual/perf": "advisory",
+        "manual/e2e": {"role": "advisory", "failure": "ci"},
+    }
     scenario.configures("workspace", repos={"repo": {"checks": roles}})
     failed = [{"name": n, "status": "completed", "conclusion": "failure"} for n in ("build", *roles)]
     github_shows(github_state, ALICE, checks=failed)
     build = feedback_items.check_id(PR, HEAD, "build")
-    items = [{"id": 501, "proposal": "change", "reply": "Renamed."}, {"id": build, "proposal": "change"}]
+    e2e = feedback_items.check_id(PR, HEAD, "manual/e2e")
+    items = [
+        {"id": 501, "proposal": "change", "reply": "Renamed."},
+        {"id": build, "proposal": "change"},
+        {"id": e2e, "proposal": "change"},
+    ]
     planner = planner_does(["cat", feedback_items.ITEMS], plan=TEXT, result={**PLANNED, "items": items})
     assert scenario.run(FEEDBACK_PLAN, worker=planner).status == RunStatus.DONE
-    # Only the build is CI: the others wait on a person, gate the merge, fan the others in, or are ignored, so the
-    # planner is given none.
+    # Only the build is CI, and the advisory check whose failure the map says is CI's: the others wait on a person,
+    # gate the merge, fan the others in, only advise, or are ignored, so the planner is given none.
     [*_, [_, cat]] = commands_run(scenario.agent_log)
-    assert [(i["id"], i["item"]) for i in json.loads(cat["stdout"])] == [(501, "comment"), (build, "check")]
+    assert [(i["id"], i["item"]) for i in json.loads(cat["stdout"])] == [
+        (501, "comment"),
+        (build, "check"),
+        (e2e, "check"),
+    ]
 
 
 @pytest.mark.usefixtures("git_pool")

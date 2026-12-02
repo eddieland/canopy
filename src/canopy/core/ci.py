@@ -321,11 +321,12 @@ def windows(conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
 
 
 def not_ci(conn: sqlite3.Connection, roles: CheckRoles, prs: Iterable[str]) -> dict[str, Container[str]]:
-    """Return the checks each of `prs`'s repository gives a role other than CI, by PR (DESIGN §30).
+    """Return the checks each of `prs`'s repository says fail other than as CI does, by PR (DESIGN §30).
 
     None of them counts here, is a feedback plan's item (`feedback_items.raised`), or is part of what a plan saw
-    (`take`, `changes`): a check that waits on a person, gates the merge, fans the others in, or is ignored makes no
-    plan stale when it moves. A PR's repository is that of the ticket's unit whose PR it is.
+    (`take`, `changes`): a check that waits on a person, gates the merge, fans the others in, only advises, or is
+    ignored makes no plan stale when it moves. An advisory one whose failure the map counts as CI's is not among them.
+    A PR's repository is that of the ticket's unit whose PR it is.
 
     Returns:
         Their names, by PR URL, as a container a name is tested against; none for a PR no unit has, or whose

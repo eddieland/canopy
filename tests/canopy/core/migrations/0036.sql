@@ -1,4 +1,5 @@
--- sha256 of 0036_plan_split_approved.sql: c50951b238e2cd8168af0e1312e86b5f20fbecd2a24e2179be0d58b3f5c6b79a
+-- sha256 of 0036_unasked_items.sql: 3c88127c86ca87868d077d3566ed5eff0fb6e2e2a900b63c26b9c527a26d46ab
 
--- Creates no table, so seeds no row; a plan the operator approved with its split shows the column is taken.
-UPDATE plans SET approved_split = 1 WHERE id = (SELECT min(id) FROM plans WHERE approved_channel = 'cli');
+-- Rebuilds `checklist_answers` and creates no table; an item no push asked shows the new answer is taken.
+INSERT INTO checklist_answers (run_id, repo, item, answer)
+VALUES ((SELECT min(id) FROM runs), 'repo', 'narrow-except', 'unasked');

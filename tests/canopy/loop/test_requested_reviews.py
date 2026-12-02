@@ -321,8 +321,8 @@ def test_canopy_agreement_counts_the_requests_row_and_lists_its_disagreements(
     # Its line in the table of every row, then in the table of each row alone.
     counted, _ = (line.split() for line in out.splitlines() if line.startswith("review_request"))
     assert counted == ["review_request", "2", "1", "1", "0", "1", "1", "0"]
-    assert f"  {PR}  review_request  [action]  tick {waited.tick.id}: derived start at {HEAD}; decided wait\n" in out
-    assert "      the author is still pushing\n" in out
+    assert f"  review_request  [action]  decided wait: 1 decision, 1 situation ({PR})\n" in out
+    assert f"      {PR}, tick {waited.tick.id}: the author is still pushing\n" in out
 
 
 @pytest.mark.usefixtures("watching")

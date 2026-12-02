@@ -272,6 +272,36 @@ def test_only_a_ci_check_named_exactly_can_be_required(ws: Ws, entry: str, error
         workspace.load(ws.root)
 
 
+def test_an_advisory_checks_failure_is_ci_s_only_where_its_table_says_so(ws: Ws) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text()
+        + '\n[repos.api]\nurl = "https://x.test/a.git"\n'
+        + '[repos.api.checks]\n"manual/*" = "advisory"\n"manual/e2e" = { role = "advisory", failure = "ci" }\n'
+        + 'soak = { role = "advisory", failure = "operator" }\nowners = "human"\n',
+    )
+    rules = workspace.load(ws.root).check_roles("api")
+    assert rules.ci_failures == {"manual/e2e"}
+    assert {rules.role(n) for n in ("manual/perf", "manual/e2e", "soak")} == {workspace.CheckRole.ADVISORY}
+    # Unset, or `operator`, its failure is the operator's; `ci` makes it CI's, as a check the map does not name is.
+    assert [rules.fails_ci(n) for n in ("manual/perf", "soak", "owners")] == [False, False, False]
+    assert rules.fails_ci("manual/e2e")
+    assert rules.fails_ci("build")
+    assert "manual/perf" in rules.not_ci
+    assert "manual/e2e" not in rules.not_ci
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ['owners = { role = "human", failure = "ci" }', 'build = { failure = "operator" }'],
+)
+def test_only_an_advisory_check_takes_a_failure_policy(ws: Ws, entry: str) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text() + f'\n[repos.api]\nurl = "https://x.test/a.git"\n[repos.api.checks]\n{entry}\n',
+    )
+    with pytest.raises(config.ConfigError, match="only an advisory check takes a failure policy"):
+        workspace.load(ws.root)
+
+
 def test_a_repositorys_branch_url_comes_from_its_github_url_unless_the_map_sets_one(ws: Ws) -> None:
     template = "https://git.example/api/-/tree/{branch}"
     (ws.root / config.WORKSPACE_FILE_NAME).write_text(

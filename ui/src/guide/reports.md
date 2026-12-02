@@ -183,7 +183,11 @@ rail's. Then:
   model that served it; here a run counts once, so **runs**, **per run**, and **failed** are the router's own. A
   router you asked for at more than one variant gets a row for each under its total, `@high` over `@low` and
   **default** for the runs that named none, which is the comparison you want before deciding the expensive setting
-  earns its keep. **sent on to** is the models it picked, each with its share of that row's spend; hover it for the
+  earns its keep. **per ticket** is the number to trust for that: what each ticket those runs name cost at that
+  variant, resumes and all, because a cheap run that needs three more is not cheap. Hover it for the tickets and the
+  runs each took. Narrow the kind to **workers** and **per run** splits in two, **implement** and **resume**, since
+  a ticket's first run costs more than one that picks it back up and a variant that got more of one will look
+  dearer for it. **sent on to** is the models it picked, each with its share of that row's spend; hover it for the
   ids whole and the dollars. If `@high` and `@low` send everything to the same model, you have learned something
   about your router. The same caution as By model applies: a variant you saved for the hard tickets will look
   worse than it is.
@@ -223,16 +227,19 @@ A [checklist](checklists) is your list of rules for a repository that no linter 
 item and answer it. The checklist page, which **Checklist** on [Reports](/reports) opens, counts those answers so you
 can tell which items earn their place. It's what `canopy checklist` prints; [Tuning the
 list](checklists#tuning-the-list) says what to do with the numbers. The figures under the title are the window's
-headline over every repository: how many times runs were given an item, and how many of those were held or unanswered.
+headline over every repository: how many times runs were asked an item, and how many of those were held or unanswered.
 
 **By item** is one table, a group of rows per repository under its name and how many items it has. **reminded** is how
-many worker runs were given the item, a task's among them, by when they started. **answers** is the same runs as a
-bar, each answer its share in its own color: green for **pass** (the diff already held to it), blue for **fixed** (it
-didn't, and the worker committed the fix), red for **held** (it doesn't, and the worker left it so for a reason it
-gave), grey for **n/a** (the diff touches nothing the item is about), and amber for **unanswered** (the run said
-nothing of it). The legend is under the table, and the counts follow the bar, one column per answer, for when you want
-the numbers rather than the gist. A run still running hasn't answered yet, so it isn't counted. A zero is dimmed, so
-the answers that happened stand out. Hover a column's name for what it counts, or a bar for its answers in words.
+many worker runs were asked the item, a task's among them, by when they started. Runs given the item whose pushes
+changed none of its `paths:` were never asked it, and show beside the count, dimmed, as **+N unasked**: they aren't in
+the bar or the columns, so an n/a there is a diff that touched the item's paths and still had nothing for it.
+**answers** is the same runs as a bar, each answer its share in its own color: green for **pass** (the diff already held
+to it), blue for **fixed** (it didn't, and the worker committed the fix), red for **held** (it doesn't, and the worker
+left it so for a reason it gave), grey for **n/a** (the diff touches nothing the item is about), and amber for
+**unanswered** (the run said nothing of it). The legend is under the table, and the counts follow the bar, one column
+per answer, for when you want the numbers rather than the gist. A run still running hasn't answered yet, so it isn't
+counted. A zero is dimmed, so the answers that happened stand out. Hover a column's name for what it counts, or a bar
+for its answers in words.
 
 You read the bars before the numbers: an item that's one grey bar is about diffs your workers don't make, one solid
 green bar is a rule they keep without being asked, and a red band is a rule they keep declining.
@@ -328,7 +335,9 @@ Red means `failure`, `error`, `timed_out`, or `startup_failure`; green means `su
 `neutral`, `stale`, and `action_required` count as neither, so a check you cancelled never passes for one that broke.
 A check your workspace map gives a role other than CI under `[repos.<repo>.checks]` is in no count here, as it holds no
 PR in the loop: a sign-off (`human`), a merge queue's status (`merge`), a job that only waits on the others and goes
-red when one of them does (`rollup`), or one you ignore. So a rollup's red counts once, in the job that failed.
+red when one of them does (`rollup`), an optional test that only recommends itself (`advisory`), unless you set its
+`failure = "ci"`, which makes its red CI's and so counts it here, or one you ignore. So a rollup's red counts once, in
+the job that failed.
 
 - **Checks by name**: each check, the worst first, with its failure rate (red out of red and green) as a red bar, its
   red runs and its runs, and how often the next run on a new head of the same PR passed after a red one. **Same-head

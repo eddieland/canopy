@@ -77,7 +77,7 @@ plan; a plan of three steps or more marked large in `plan_review`, `canopy show`
 approval counted only for a plan that says no split and is not large. Chosen conservatively, for the operator to
 change: a plan marked large is never approved on its planner's word. Stage 2 is started. Built: the operator
 approves a plan's split, `canopy plan KEY --approve --split` or the plan route's `split`, refused inside any run and for
-a plan whose `## Split` lists fewer than two pieces, and recorded with the approval (migration 0036), which `canopy show`
+a plan whose `## Split` lists fewer than two pieces, and recorded with the approval (migration 0037), which `canopy show`
 and the plan's page say; its `implement` and `resume` are told to do the first piece alone and to file the rest as
 follow-ups in order, each blocked by the one before, within `policy.max_follow_ups`, listing in their summary any past
 it. Chosen for the operator to change: a private ticket's split is approved the same way, its pieces described in its

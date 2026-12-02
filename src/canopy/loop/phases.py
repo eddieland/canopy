@@ -103,6 +103,8 @@ MOVES_TO: Final[Mapping[str, Phase]] = {
 CLOSED_ALLOWS: Final[AbstractSet[str]] = frozenset({"done"})
 #: What it may decide for an open ticket no row holds for, such as one without a queue label.
 NONE_ALLOWS: Final[AbstractSet[str]] = frozenset({"skip", "wait"})
+#: The phase a comparison says the overseer left a subject at when it set none.
+NO_PHASE: Final = "no phase"
 #: An observed label: its `name`, and `added_at`, None where the tracker does not say.
 type Label = dict[str, str | None]
 #: How a ticket compares with the overseer in one tick.
@@ -257,6 +259,9 @@ class Compared:
     decided: Sequence[str] = ()
     #: On a disagreement, the actions the rows that held allow, sorted; empty otherwise, or when they allow none.
     allowed: Sequence[str] = ()
+    #: On a disagreement about the phase, the phase the overseer left each subject at that no row held for, in the
+    #: subjects' order, `no phase` where it set none; empty otherwise.
+    left: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -509,7 +514,7 @@ def _compared(
     if stale:
         return Compared(key, "stale", "; ".join(stale))
     chosen = [a for a in actions if not a.startswith(_ATTENTION)] or list(actions)
-    allowed, phase_wrong = _allowed(subjects, chosen)
+    allowed, phase_wrong, left = _allowed(subjects, chosen)
     if may_wait:
         allowed.add("wait")
     action_wrong = not any(a in allowed for a in chosen)
@@ -520,17 +525,29 @@ def _compared(
     if action_wrong:
         wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(allows) or 'nothing'}")
     mismatch: Mismatch = "both" if phase_wrong and action_wrong else "phase" if phase_wrong else "action"
-    return Compared(key, "disagrees", "; ".join(wrong), mismatch, decided=tuple(chosen), allowed=allows)
+    return Compared(
+        key,
+        "disagrees",
+        "; ".join(wrong),
+        mismatch,
+        decided=tuple(chosen),
+        allowed=allows,
+        left=tuple(left),
+    )
 
 
-def _allowed(subjects: Sequence[records.Derivation], chosen: Sequence[str]) -> tuple[set[str], list[str]]:
+def _allowed(
+    subjects: Sequence[records.Derivation],
+    chosen: Sequence[str],
+) -> tuple[set[str], list[str], list[str]]:
     """What a ticket's rows allow the overseer to decide, and each subject it left at a phase no row held for.
 
     Returns:
-        The actions allowed, and a sentence per subject whose phase is wrong.
+        The actions allowed, a sentence per subject whose phase is wrong, and the phase it left each such subject at.
     """
     allowed: set[str] = set()
     phase_wrong: list[str] = []
+    left: list[str] = []
     for s in subjects:
         held = [Phase(p) for p in json.loads(s.phases)]
         if s.closed:
@@ -548,10 +565,11 @@ def _allowed(subjects: Sequence[records.Derivation], chosen: Sequence[str]) -> t
             # Left at a phase no row held for: the decision is held to what the rows that did hold allow, so a
             # disagreement about the phase alone is told from one about what the overseer did.
             allowed.update(*(ALLOWS[p] for p in held))
-            phase_wrong.append(f"{_subject(s)} set {s.overseer_phase or 'no phase'}, held {', '.join(held)}")
+            left.append(str(s.overseer_phase or NO_PHASE))
+            phase_wrong.append(f"{_subject(s)} set {left[-1]}, held {', '.join(held)}")
     if not allowed and not phase_wrong:
         allowed |= NONE_ALLOWS
-    return allowed, phase_wrong
+    return allowed, phase_wrong, left
 
 
 def _subject(row: records.Derivation) -> str:
@@ -879,17 +897,21 @@ class _World:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.
         """
         roles = self.ctx.workspace.check_roles(repo)
-        ci = [
-            c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha and roles.role(c.name) is CheckRole.CI
-        ]
+        head = [c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha]
+        ci = [c for c in head if roles.role(c.name) is CheckRole.CI]
         missing = roles.required - {c.name for c in ci}
         pending = bool(missing) or any(c.status is not CheckStatus.COMPLETED for c in ci)
-        failed = [c for c in ci if c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED]
+        # An advisory check whose map counts its failure as CI's fails as CI does, though pending it holds nothing.
+        failed = [
+            c
+            for c in head
+            if roles.fails_ci(c.name) and c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED
+        ]
         phases = [Phase.CI_RUNNING] if pending else []
         cursor = unit.ci_cursor
         if any(cursor is None or (c.number is not None and c.number > cursor) for c in failed):
             phases.append(Phase.CI_RED)
-        return phases, not pending and all(c.conclusion in observe.PASSED for c in ci)
+        return phases, not pending and not failed and all(c.conclusion in observe.PASSED for c in ci)
 
     def _feedback(
         self,

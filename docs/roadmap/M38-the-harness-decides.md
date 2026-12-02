@@ -236,6 +236,11 @@ since its plan too is dispatched only with a blocker to stack on (the operator p
 one's plan made at its blocker's branch so it stacks); the overseer is no longer owed a decision on it, which ends the
 failed ticks of issue #2572. Chosen conservatively, for the operator to change: one with an open blocker's PR, open or closed,
 stays the overseer's, whether to plan and stack on it, or `needs_author` for one closed unmerged, being judgment.
+Built (2026-12-02), for the operator's proposal below: `canopy agreement` groups each row's disagreements into
+patterns, to be ruled on once each, by what they share: what they are about, the decision the overseer took that the
+rows did not allow, and the phase it left a subject at that no row held for; each with its count, its distinct tickets,
+and up to three of the overseer's rationales, each a different ticket's, those about the phase alone last. The text
+lists only the patterns; `--json` gives them as `patterns`, beside each disagreement.
 Left: every other row, each on its measurement, `green_unreviewed`, `ci_running`, and `approved` next; the prompt cut
 to the judgment; and the design folded into the sections it names.
 Open for the operator: the bar a row clears in the measurement (recommended: at least three distinct situations, each

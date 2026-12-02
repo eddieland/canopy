@@ -290,31 +290,40 @@ def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> tuple[st
     """Say which of the gates of the PR at `url`, the checks at `head` `repo` calls `human` or `merge`, are open.
 
     A gate is not CI (§30): pending, it holds no unit at `ci_running`; failed, it makes none `ci_red`, and no worker is
-    sent to fix it, so the operator is the one told. One passed, or ended neither way, is left out.
+    sent to fix it, so the operator is the one told. One passed, or ended neither way, is left out. So is an `advisory`
+    check pending, a recommendation that asks nothing yet; one failed is named as a gate's failure is, unless its
+    repository counts it as CI's.
 
     Returns:
-        A clause each for the sign-offs pending, the merge gates pending, and the gates failed, or "" for none open,
-        and whether any CI check reported at `head`.
+        A clause each for the sign-offs pending, the merge gates pending, the gates failed, and the advisory checks
+        failed, or "" for none open, and whether any CI check reported at `head`.
     """
     roles = ctx.workspace.check_roles(repo)
     query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head).order_by("name")
     human: list[str] = []
     merge: list[str] = []
     failed: list[str] = []
+    advised: list[str] = []
     ci = False
     for c in query.all(ctx.conn):
         role = roles.role(c.name)
         ci = ci or role is CheckRole.CI
+        ended_red = c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED
+        if role is CheckRole.ADVISORY:
+            if ended_red and not roles.fails_ci(c.name):
+                advised.append(f"`{c.name}` ({c.conclusion})")
+            continue
         if role is not CheckRole.HUMAN and role is not CheckRole.MERGE:
             continue
         if c.status is not CheckStatus.COMPLETED:
             (human if role is CheckRole.HUMAN else merge).append(f"`{c.name}`")
-        elif c.conclusion in observe.FAILED:
+        elif ended_red:
             failed.append(f"`{c.name}` ({role}, {c.conclusion})")
     clauses = [
         *([f"human sign-off pending: {', '.join(human)}"] if human else []),
         *([f"merge gate pending: {', '.join(merge)}"] if merge else []),
         *([f"gate failed: {', '.join(failed)}, not CI, so no worker is sent to fix it"] if failed else []),
+        *([f"advisory check failed: {', '.join(advised)}, not CI, so no worker is sent to fix it"] if advised else []),
     ]
     return "; ".join(clauses), ci
 
@@ -368,7 +377,7 @@ def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) ->
         f"`{name}` is still pending on {url} at {head[:12]}, {waited}, holding it at ci_running; if it is not CI, give "
         f"it a role in "
         f'`[repos.{repo}.checks]`: `{key} = "merge"` for a merge queue, `"human"` for a sign-off, `"rollup"` for a job '
-        f'that only waits on the others, or `"ignore"`'
+        f'that only waits on the others, `"advisory"` for an optional one that waits to be run, or `"ignore"`'
     )
 
 

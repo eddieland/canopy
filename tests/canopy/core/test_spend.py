@@ -1245,6 +1245,25 @@ def test_runs_another_model_served_are_summed_by_what_they_asked_for_each_counte
     assert [(a.asked, a.runs, a.cost_usd, a.failed) for a in narrowed] == [("copilot/fusion@high", 1, 3.0, 1)]
 
 
+def test_runs_another_model_served_are_summed_by_ticket_and_by_what_each_did(
+    tmp_path: Path,
+    journals: Journals,
+) -> None:
+    conn = journals.open(tmp_path / "canopy.db")
+    journal_of_a_router_at_variants(conn, NOW)
+    # The third run a retired fix-ci, which counts as the resume that took its place.
+    conn.execute("UPDATE runs SET kind = 'fix-ci' WHERE id = 3")
+    found = spend.breakdown(conn, NOW, 1, state_dir=STATE_DIR).asked_tickets
+    assert [(t.kind, t.asked, t.ticket, t.run_kind, t.runs, t.cost_usd) for t in found] == [
+        ("workers", "copilot/fusion@high", "PROJ-1", RunKind.IMPLEMENT, 1, 6.0),
+        ("workers", "copilot/fusion@high", "PROJ-1", RunKind.RESUME, 1, 1.0),
+        ("workers", "copilot/fusion@high", "PROJ-2", RunKind.IMPLEMENT, 1, 3.0),
+        ("workers", "copilot/fusion@low", "PROJ-1", RunKind.IMPLEMENT, 1, 0.5),
+    ]
+    since, until = (db.format_time(t) for t in spend.window(NOW, 1))
+    assert [t.ticket for t in spend.asked_tickets(conn, since, until, ticket="PROJ-2")] == ["PROJ-2"]
+
+
 def test_canopy_spend_lists_a_router_by_the_variant_asked_for_with_what_it_was_sent_on_to(
     canopy_env: CanopyEnv,
     capsys: pytest.CaptureFixture[str],
@@ -1255,6 +1274,9 @@ def test_canopy_spend_lists_a_router_by_the_variant_asked_for_with_what_it_was_s
     assert "copilot/fusion@high workers           3   $10.00    $3.33      1/3\n" in out
     assert "  sent on to copilot/gpt-x $7.00 (70%), copilot/claude-y $3.00 (30%)\n" in out
     assert "copilot/fusion@low  workers           1    $0.50    $0.50      0/1\n" in out
+    # Two tickets took the three runs at high, all of them implements.
+    assert "  2 tickets, $5.00 and 1.5 runs each\n  implement $3.33/run over 3\n" in out
+    assert "  1 ticket, $0.50 and 1.0 runs\n" in out
 
 
 def test_canopy_spend_lists_no_asked_model_when_every_run_was_served_by_its_own(
