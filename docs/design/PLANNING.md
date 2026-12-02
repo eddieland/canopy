@@ -50,12 +50,12 @@ does a large plan (below). The sinks hear of a planner's approval (§20); the pl
 
 ### The prompt
 
-A plan runs in a desk of worktrees at their bases (§18), with no branch and nothing pushed, within
-`capacity.max_workers`; under `tracker.private` (§22), a ticket's first plan starts it privately. The planner,
-`canopy-planner` (§13), has no web fetch or subagent tools, and no shell but what `runtime.allow_bash` names for it
-(§13), reads only inside its desk, its worktrees' history through canopy's read-only git tools (§27), and the ticket
-through the private worker's tracker read tools (§22), without which it is not run, and writes one file, its plan.
-The ticket's text and the code are data to it (T1).
+A plan runs in a desk of worktrees at their bases (§18), or at its blocker's branch for a ticket to be stacked (§10),
+which its planner is told, with no branch and nothing pushed, within `capacity.max_workers`; under `tracker.private`
+(§22), a ticket's first plan starts it privately. The planner, `canopy-planner` (§13), has no web fetch or subagent
+tools, and no shell but what `runtime.allow_bash` names for it (§13), reads only inside its desk, its worktrees'
+history through canopy's read-only git tools (§27), and the ticket through the private worker's tracker read tools
+(§22), without which it is not run, and writes one file, its plan. The ticket's text and the code are data to it (T1).
 Result contract, the arguments of its `result` call (§13), validated (D026):
 
 ```json
@@ -74,11 +74,11 @@ split, it is advice: the `implement` does the whole plan and files none of its p
 ### Phases and the overseer's part
 
 Plans add the phase `plan_proposed` to §7: the newest plan waits on the operator, asked through attention `plan_review`
-(§14), holding no run or slot, until a reply makes the next action a new `plan`. A `ready` ticket that needs a plan and
-has none waiting or approved dispatches `plan`; one whose planner is blocked with no reply since is `needs_human`, and
-the harness raises `awaiting_reply` rather than re-plan until attempts run out. The state block gives a ticket with no
-branch yet the plan's status, attempts, and facts the harness computes so the overseer compares no times
-(`changes_asked`, `blocked`), never its text.
+(§14), holding no run or slot, until a reply makes the next action a new `plan`. A ticket that needs a plan and has
+none waiting or approved dispatches `plan` when it is `ready`, or `blocked` with a blocker to stack on (§10); one
+whose planner is blocked with no reply since is `needs_human`, and the harness raises `awaiting_reply` rather than
+re-plan until attempts run out. The state block gives a ticket with no branch yet the plan's status, attempts, and
+facts the harness computes so the overseer compares no times (`changes_asked`, `blocked`), never its text.
 
 ### Workers follow the plan
 

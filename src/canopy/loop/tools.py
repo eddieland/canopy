@@ -1296,13 +1296,14 @@ def _would(kind: str, work: str, in_repo: str) -> str:
 def _work(key: str, kind: str, branch: str, base: str | None, repos: Sequence[str]) -> str:
     """Return what a dispatch's decision says the run works on: its branch, or for a kind counted per ticket, its key.
 
-    A plan works on no branch: it reads its repositories, and writes a plan. A feedback plan reads its branch, and
-    writes the plan its `resume` waits on (DESIGN §32).
+    A plan works on no branch: it reads its repositories, at `base` for a ticket to be stacked (DESIGN §10), and writes
+    a plan. A feedback plan reads its branch, and writes the plan its `resume` waits on (DESIGN §32).
     """
     if kind == policy.FEEDBACK_PLAN:
         return f"plan the feedback on {branch}"
     if kind == policy.PLAN:
-        return f"plan {key} over {', '.join(repos)}"
+        over = f"plan {key} over {', '.join(repos)}"
+        return f"{over} at {base}" if base is not None else over
     return f"{branch} on {base}" if base is not None else branch
 
 

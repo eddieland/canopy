@@ -19,7 +19,6 @@ from tests.canopy.helpers import (
     KEY,
     LABEL,
     QUESTION,
-    Called,
     InlineRunner,
     agent_runs,
     calls,
@@ -279,29 +278,9 @@ def test_a_name_already_taken_is_never_overwritten(scenario: Scenario, git_pool:
     assert plans.history(scenario.conn, KEY) == []
 
 
-@pytest.mark.parametrize(
-    ("move", "guard", "reason"),
-    [
-        (
-            dispatches(kind=RunKind.PLAN, slug="work"),
-            "bad_slug",
-            "a plan writes down the work and names no branch; leave out slug",
-        ),
-        (
-            dispatches(kind=RunKind.PLAN, base="agent/PROJ-2-work"),
-            "bad_base",
-            "a plan writes down the work and starts from no branch; leave out base",
-        ),
-    ],
-)
-def test_a_plan_takes_no_slug_or_base(
-    scenario: Scenario,
-    treehouse_state: Path,
-    move: Called,
-    guard: str,
-    reason: str,
-) -> None:
-    assert scenario.refuses(move) == [(f"refused:{guard}", reason)]
+def test_a_plan_takes_no_slug(scenario: Scenario, treehouse_state: Path) -> None:
+    reason = "a plan writes down the work and names no branch; leave out slug"
+    assert scenario.refuses(dispatches(kind=RunKind.PLAN, slug="work")) == [("refused:bad_slug", reason)]
 
 
 def test_a_started_ticket_is_not_planned(scenario: Scenario, treehouse_state: Path) -> None:

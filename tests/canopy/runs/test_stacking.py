@@ -14,7 +14,9 @@ from tests.canopy.helpers import (
     READ_PR,
     WORKER_DONE,
     agent_runs,
+    commands_run,
     decisions,
+    planner_does,
     pool,
     present,
     slot_of,
@@ -28,6 +30,7 @@ FIRST: Final = "agent/PROJ-1-first"
 SECOND: Final = "agent/PROJ-2-second"
 #: The PR of SECOND, one the tests' `vcs` source reads.
 SECOND_PR: Final = "https://github.com/acme/repo/pull/2"
+PLAN: Final = "# Plan for PROJ-2\n\n## repo\n\nBuild on the blocker's button.\n\n## Tests\n\nOne test.\n"
 
 
 def blocker(scenario: Scenario) -> Ran:
@@ -127,6 +130,52 @@ def test_later_runs_on_a_stacked_ticket_take_the_base_they_are_given(scenario: S
     # Retargeted, it is stacked no more, and its latest run shows no base.
     scenario.tick(*waits("PROJ-1", "PROJ-2", rationale="PR open"))
     assert ["repos" in t["last_run"] for t in scenario.state()["tickets"]] == [False, False]
+
+
+def test_a_ticket_that_needs_a_plan_is_planned_at_its_blockers_branch_and_then_stacked(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    # A blocked ticket waited for its blocker to close before it was planned, so one that needs a plan never stacked.
+    blocker(scenario)
+    scenario.configures("workspace", policy={"plan": "approve"})
+    on_first = dispatches("PROJ-2", RunKind.PLAN, base=FIRST)
+    plan = scenario.run(on_first, worker=planner_does(["git", "-C", "repo", "log", "--format=%s"], plan=PLAN))
+
+    # The planner read the blocker's work, and was told whose it is.
+    slot = slot_of(scenario.conn, plan.id)
+    assert (plan.status, plan.branch, slot.base_branch) == ("done", "", FIRST)
+    [(action, rationale)] = decisions(scenario.conn, int(plan.row.tick_id))
+    assert action == "dispatch:plan"
+    assert rationale.startswith(f"run 2: plan PROJ-2 over repo at {FIRST} in repo at {slot.slot_path}; desk ")
+    *_, [_, log] = commands_run(scenario.agent_log)
+    assert log["stdout"].splitlines() == ["PROJ-1: the blocker", "initial"]
+    prompt = read(plan)
+    assert f"at `{FIRST}`." in prompt
+    assert f"This ticket is stacked: `{FIRST}` is the branch of another ticket's open PR, not yet merged" in prompt
+
+    # Its implement waits on the plan like any other, and once approved follows it on the blocker's branch.
+    stack = dispatches("PROJ-2", slug="second", base=FIRST)
+    [(guard, _)] = scenario.refuses(stack)
+    assert guard == "refused:unplanned"
+    scenario.operator("plan", "PROJ-2", "--approve")
+    run = scenario.run(stack, worker=pushes(SECOND, "PROJ-2: stacked"))
+    assert (run.status, slot_of(scenario.conn, run.id).base_branch) == ("done", FIRST)
+    assert subjects(git_pool, SECOND) == ["PROJ-2: stacked", "PROJ-1: the blocker", "initial"]
+
+
+def test_an_unstacked_plan_says_nothing_of_stacking(scenario: Scenario, git_pool: GitPool) -> None:
+    plan = scenario.run(dispatches(kind=RunKind.PLAN), worker=planner_does(plan=PLAN))
+    assert plan.status == "done"
+    assert "This ticket is stacked" not in plan.prompt
+
+
+def test_a_plans_bad_base_is_refused_before_leasing(scenario: Scenario, treehouse_state: Path) -> None:
+    # A plan's desk is checked out at its base, so it takes only another ticket's branch, as an implement does.
+    assert scenario.refuses(dispatches("PROJ-2", RunKind.PLAN, base="main")) == [("refused:bad_base", BAD_BASE)]
+    own = "PROJ-2's plan cannot be stacked on agent/PROJ-2-own, a branch of its own"
+    assert scenario.refuses(dispatches("PROJ-2", RunKind.PLAN, base="agent/PROJ-2-own")) == [("refused:bad_base", own)]
+    assert not treehouse_state.exists()
 
 
 def test_a_base_gone_from_origin_is_crashed_and_returns_the_slot(
