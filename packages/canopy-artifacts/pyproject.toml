@@ -1,7 +1,10 @@
 [project]
-name = "canopy-artifacts"
-# From the latest v* tag, as canopy's is (D085), so every package canopy ships carries its version.
-dynamic = ["version"]
+# Its name on PyPI, where every package canopy ships takes the same prefix (D046). Its programs and modules keep
+# theirs.
+name = "eddieland-canopy-artifacts"
+# From the latest v* tag, as canopy's is (D085), so every package canopy ships carries its version. Its
+# dependencies are dynamic too, set at the end of this file.
+dynamic = ["version", "dependencies"]
 description = "canopy's local artifact store: pages workers publish and the comments on them, served over MCP on stdio."
 readme = "README.md"
 license = "MIT"
@@ -13,18 +16,12 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
-    # Makes PyPI refuse an upload (D046).
-    "Private :: Do Not Upload",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Topic :: Software Development",
 ]
 requires-python = ">=3.12"
-# click for its command line (D025), pydantic for its tools' arguments (D026), canopy-mcp for the protocol (D124), and
-# nothing from canopy: canopy names it in its runtime's MCP config and never imports it, so what workers publish stays
-# out of the journal (D041, §38).
-dependencies = ["canopy-mcp", "click>=8.5.1", "pydantic>=2.14.4"]
 
 [project.scripts]
 canopy-artifacts = "canopy_artifacts.cli:main"
@@ -54,3 +51,11 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/canopy_artifacts"]
+
+# click for its command line (D025), pydantic for its tools' arguments (D026), canopy-mcp for the protocol (D124), and
+# nothing from canopy: canopy names it in its runtime's MCP config and never imports it, so what workers publish stays
+# out of the journal (D041, §38).
+# Set here, not in [project], so that each canopy package it requires is pinned to its own version: a release
+# is built and published as one (D046).
+[tool.hatch.metadata.hooks.uv-dynamic-versioning]
+dependencies = ["eddieland-canopy-mcp=={{ version }}", "click>=8.5.1", "pydantic>=2.14.4"]

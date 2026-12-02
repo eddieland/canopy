@@ -6,7 +6,6 @@ import typing
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from importlib.metadata import version
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -15,7 +14,7 @@ import pytest
 
 from canopy.core import db, recorded_runs, sql
 from canopy.core.vocab import Phase, TickStatus
-from canopy.infra import resources
+from canopy.infra import distribution, resources
 from canopy.reviews import review_requests
 from canopy.runs import policy
 from canopy.runtime.report import ToolUse, Usage
@@ -393,7 +392,7 @@ def test_ticks_tickets_and_decisions(tmp_path: Path, journals: Journals) -> None
     assert (decision.ticket_key, decision.action) == ("PROJ-1", "wait")
     last = present(db.last_tick(conn))
     assert (last.id, last.status, last.dry_run) == (tick, TickStatus.OK, True)
-    assert last.canopy_version == version("canopy")
+    assert last.canopy_version == distribution.version()
 
 
 def test_a_ticket_is_active_when_it_changes_not_when_a_tick_sets_what_it_already_holds(
