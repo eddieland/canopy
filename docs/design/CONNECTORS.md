@@ -108,18 +108,18 @@ queue's is never green on an open PR. Counted as CI, one holds a green PR at `ci
 `needs_reviewer`. So each repository gives such a check a role in the map (§18), which is shared, a fact about the
 repository that runs, spends, and authorizes nothing (TRUST_MODEL T7): `human`, `merge`, `rollup` for a job that only
 fans the others in, `advisory` for one that only recommends, such as an optional test pending until someone runs it,
-or `ignore`; every other is `ci`. It names a check exactly or by a pattern, an exact name first,
-then the most specific pattern, though one that catches a CI job hides it red. A non-CI check never holds a unit at
+or `ignore`; every other is `ci`. It names a check exactly or by a pattern, an exact name first, then the most
+specific pattern, though one that catches a CI job hides it red. A non-CI check never holds a unit at
 `ci_running`, makes it `ci_red`, has to pass, becomes a feedback plan's item, makes a waiting one stale, or counts a run
 on the CI report (§11). A `human` or `merge` one is a gate: the overseer is shown it apart from CI, and
 `needs_reviewer` and `ready_to_merge` name one pending or failed, so the operator, not a worker, sees to it; what a
 gate says of itself, its writer's text, is shown to the operator alone and read by no agent. An `advisory` one is
 shown apart from CI too, pending, passed, or failed; pending it asks nothing, and failed it is named as a gate's
 failure is, unless the map counts its failure as CI's: then it fails as CI does, though pending it still holds
-nothing. A failure is the operator's by default, as a recommended test may fail for reasons no code fix answers. A CI check
-the map requires holds a unit at `ci_running` until it reports at the head, so CI not yet started is not green. One
-unnamed that stalls a PR long after the rest finished, or one required that never reports, raises `check_stuck` (§14):
-it only asks, and the role stays the operator's. The map names the exceptions, not the CI: a job left off a list of CI
-would hide a red build, while a check left off this one holds a PR where the operator sees it waiting. Rejected: branch
-protection's required checks (reading them needs admin, and one can be the human check); a time past which a pending
-check counts as human (a slow build crosses any threshold).
+nothing. A failure is the operator's by default, as a recommended test may fail for reasons no code fix answers. A CI
+check the map requires holds a unit at `ci_running` until it reports at the head, so CI not yet started is not green.
+One unnamed that stalls a PR long after the rest finished, or one required that never reports, raises `check_stuck`
+(§14): it only asks, and the role stays the operator's. The map names the exceptions, not the CI: a job left off a list
+of CI would hide a red build, while a check left off this one holds a PR where the operator sees it waiting. Rejected:
+branch protection's required checks (reading them needs admin, and one can be the human check); a time past which a
+pending check counts as human (a slow build crosses any threshold).
