@@ -417,7 +417,24 @@ def test_a_commit_statuss_failure_is_handled_by_its_runs_number(
     assert found[0] == action
 
 
-@pytest.mark.parametrize("role", ["human", "merge", "ignore", "rollup"])
+def test_an_advisory_checks_failure_its_repository_says_is_ci_s_starts_a_resume_for_ci(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # The build failed at run 11, which a worker had; `manual/e2e` failed since, at run 12, and the map counts it.
+    advisory = {"manual/e2e": {"role": "advisory", "failure": "ci"}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": advisory}}})
+    check(observed, "build", "completed", "failure", run_id=11)
+    check(observed, "manual/e2e", "completed", "failure", run_id=12)
+    had = str(number_of(observed, NumberedItem.CHECK_RUN, 11))
+    new = str(number_of(observed, NumberedItem.CHECK_RUN, 12))
+    assert moved(dispatched(observed, kind="resume", label=LABEL, reasons=["ci"])[1]) == {"ci": new}
+    observed.execute("UPDATE ticket_units SET ci_cursor = ?", (had,))
+    action, _ = dispatched(observed, kind="resume", label=LABEL, reasons=["ci"], cursors={"ci": new})
+    assert action == "dispatch:resume"
+
+
+@pytest.mark.parametrize("role", ["human", "merge", "advisory", "ignore", "rollup"])
 def test_a_check_its_repository_says_is_not_ci_starts_no_resume_for_ci(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,
