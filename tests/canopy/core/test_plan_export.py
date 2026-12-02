@@ -390,6 +390,7 @@ def test_a_name_carries_a_slug_of_the_title(heading: str, slug: str) -> None:
         epic_drift=None,
         split=None,
         split_reason=None,
+        approved_split=False,
     )
     assert plan_export.name("plan", plan, f"{heading}\n\n## Goal\n") == f"7-PROPOSED{slug}.md"
 

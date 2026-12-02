@@ -81,15 +81,18 @@ def ticket_plan(key: TicketKey, plan_id: PlanId, backend: BackendDep) -> PlanFil
     responses=REFUSED,
 )
 def change(key: TicketKey, body: PlanAction, backend: BackendDep) -> PlanChanged:
-    """`canopy plan KEY --approve [--message TEXT]`, `canopy plan KEY`, or `--skip`: approve, ask for a plan, or skip.
+    """`canopy plan KEY --approve [--message TEXT] [--split]`, `canopy plan KEY`, or `--skip`: approve, ask, or skip.
 
     Approving takes the file as it stands, edits included, and with `message` writes it on the ticket for the
-    implement, refused `bad_body` empty or over its bound. Asking for changes is a reply, not this; a `message` with
-    any other action is refused `bad_body`.
+    implement, refused `bad_body` empty or over its bound; with `split`, it approves the plan's split, refused
+    `bad_plan` for a plan that lists fewer than two pieces. Asking for changes is a reply, not this; a `message` or a
+    `split` with any other action is refused `bad_body`.
     """
     ref = ticket_ref(key, "plan")
     if body.message is not None and body.action != "approve":
         raise RefusedError(conversation.Refused("bad_body", "a message goes with approve; reply to say more"))
+    if body.split and body.action != "approve":
+        raise RefusedError(conversation.Refused("bad_body", "a split goes with approve"))
     with backend.open() as ctx:
         try:
             if body.action == "approve":
@@ -100,10 +103,17 @@ def change(key: TicketKey, body: PlanAction, backend: BackendDep) -> PlanChanged
                     channel=WEB,
                     dispatch_lock=ctx.dispatch_lock_path,
                     note=body.message,
+                    split=bool(body.split),
                 )
                 _log.info(
                     "plan approved",
-                    extra={"ticket": ref.id, "plan": plan.id, "noted": body.message is not None, "channel": WEB},
+                    extra={
+                        "ticket": ref.id,
+                        "plan": plan.id,
+                        "noted": body.message is not None,
+                        "split": bool(body.split),
+                        "channel": WEB,
+                    },
                 )
                 return PlanChanged(action=body.action, plan=plan.id, already=False)
             verb = plans.skip if body.action == "skip" else plans.ask

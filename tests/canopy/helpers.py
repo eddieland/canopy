@@ -170,6 +170,7 @@ PROMPT_VALUES: Final = {
     "PLAN": None,
     "REASONS": "- `review`: review comments to address.",
     "FOLLOW_UPS": prompts.follow_ups(5, ["repo"], needs_human="needs-human", labels=["agent-ready-alice"]),
+    "SPLIT": prompts.SPLIT_ADVICE,
     # How comments reach GitHub under `trust.review_replies = "post"`, the text the prompts held before (DESIGN §29).
     **replies.posted_values("In every comment and reply you post, start it with `CANOPY:` and a space.", "needs-human"),
 }

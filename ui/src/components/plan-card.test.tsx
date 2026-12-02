@@ -20,6 +20,7 @@ const PLAN: PlanSummary = {
     effort: null,
     split: null,
     split_reason: null,
+    split_approved: false,
     steps: 2,
     large: false,
     epic_plan: null,

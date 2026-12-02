@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from canopy.core.plan_metrics import DIAGRAM_LINES, LINE_CHARS, Metrics, measure
+from canopy.core.plan_metrics import DIAGRAM_LINES, LINE_CHARS, Metrics, measure, pieces, split_pieces
 
 #: A plan with every kind of block a planner writes, a list's items continued and nested, and a fence left open.
 EVERY_KIND: Final = """\
@@ -91,3 +91,17 @@ def test_a_plans_steps_and_decisions_are_its_third_level_headings_that_name_them
 """
     found = measure(plan)
     assert (found.steps, found.decisions) == (2, 2)
+
+
+def test_a_splits_pieces_are_the_distinct_ones_its_split_section_lists() -> None:
+    """What the operator approves as a split; every `### Piece` anywhere is what holds back its planner's approval."""
+    text = (
+        "# Plan\n\n## Steps\n\n### Piece 9: Not a piece\n\n## Split\n\n### Piece 1: The API\n\n#### Detail\n\n"
+        "### Piece 1: The API, again\n\n### Step 3: Not a piece either\n\n### Piece 2: The page\n\n"
+        "## Verification\n\n### Piece 3: After the section\n"
+    )
+    assert (split_pieces(text), pieces(text)) == (2, 5)
+    assert split_pieces("# Plan\n\n## Split\n\nNone.\n") == 0
+    assert split_pieces("# Plan\n\n### Piece 1: A\n\n### Piece 2: B\n") == 0
+    # A piece with no number counts by its text.
+    assert split_pieces("## Split\n\n### Piece: the API\n\n### Piece: the page\n\n### Piece: the API\n") == 2

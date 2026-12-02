@@ -30,7 +30,7 @@ import stat
 from dataclasses import dataclass
 from typing import IO, TYPE_CHECKING, Final, Literal, Protocol, TypedDict, assert_never
 
-from canopy.core import conversation, db, epic_changes, records, sql
+from canopy.core import conversation, db, epic_changes, plan_metrics, records, sql
 from canopy.core.conversation import KEY_RE, MAX_KEY, Refused
 from canopy.core.vocab import PlanEffort, PlanSetting, PlanSplit, PlanStatus, RunKind, RunStatus
 from canopy.infra import lock
@@ -75,6 +75,9 @@ _MAX_INDENT: Final = 3
 #: The most characters of the operator's note an approval carries to the plan's implement, within an operator message's
 #: bound after the sentence that names the plan (DESIGN §25, Approving a plan).
 MAX_NOTE: Final = conversation.MAX_OPERATOR - 200
+#: The fewest `### Piece` headings a plan's `## Split` lists for the operator to approve it as a split (ROADMAP M74):
+#: one piece is the whole work.
+MIN_PIECES: Final = 2
 
 #: The channel a plan's approval names when the harness approved it on its planner's word that it needs no review,
 #: under `policy.planner_may_approve`: the planner's approval, never the operator's (DESIGN §25).
@@ -696,6 +699,7 @@ def approve(
     channel: str,
     dispatch_lock: Path,
     note: str | None = None,
+    split: bool = False,
 ) -> records.Plan:
     """Approve the ticket's current plan as its file stands now, the operator's edits included, recording its hash.
 
@@ -709,14 +713,19 @@ def approve(
     operator's instruction, which the `implement` reads beside the plan, so a small point needs no new plan. Written
     after the approval, it asks for no changes (`changes_asked`), and it answers no question a run asked.
 
+    With `split`, the operator approves the plan's split rather than the plan whole (DESIGN §25, ROADMAP M74): its
+    `implement` does the first piece and files the rest as follow-ups. It is the operator's alone, as every approval
+    here is, and only of a public ticket's plan whose file lists at least `MIN_PIECES` distinct pieces under
+    `## Split` (`_check_split`); each approval sets or clears it, so approving again whole takes the split back.
+
     Returns:
         The approved plan's row.
 
     Raises:
         Refused: `inside_run` inside one of canopy's own ticks or runs; `bad_plan` while a plan run for the ticket is
             running, when it has no current plan, when that plan is approved and neither its file, the ticket's
-            text, nor its epic's plan has changed since, or when its file is missing, not a regular file, unreadable,
-            or no longer a plan;
+            text, its epic's plan, nor whether its split is approved has changed since, when its file is missing, not
+            a regular file, unreadable, or no longer a plan, or as `_check_split` refuses the split it asks for;
             `bad_body` for a `note` empty or over `MAX_NOTE`.
     """
     conversation.check_operator()
@@ -731,6 +740,7 @@ def approve(
         if (
             plan.status is PlanStatus.APPROVED
             and reading.sha256 == plan.approved_sha256
+            and plan.approved_split == split
             and not ticket_changed(conn, plan)
             and epic_changes.pending(conn, key) is None
         ):
@@ -740,6 +750,7 @@ def approve(
             )
         if reading.problem is not None:
             raise Refused("bad_plan", f"plan {plan.id}'s file {path} is {reading.problem}, so it cannot be approved")
+        _check_split(conn, plan, reading.text or "", split=split)
         seen = ticket_text(conn, key)
         [approved] = (
             records.update(records.Plan)
@@ -751,6 +762,7 @@ def approve(
                 approved_reason=None,
                 approved_title_sha256=seen.title_sha256 if seen is not None else None,
                 approved_body_sha256=seen.body_sha256 if seen is not None else None,
+                approved_split=split,
             )
             .where("id = ?", plan.id)
             .returned(conn)
@@ -767,6 +779,60 @@ def approve(
                 answers=False,
             )
     return approved
+
+
+def _check_split(conn: sqlite3.Connection, plan: records.Plan, text: str, *, split: bool) -> None:
+    """Refuse an approval of `plan`, whose file holds `text`, that would set or change whether its split is approved.
+
+    Raises:
+        Refused: (`bad_plan`) with `split`, for a private ticket, whose follow-ups carry nothing from its plan (§18),
+            while its feedback plan waits on the operator, or when `text` lists fewer than `MIN_PIECES` distinct
+            pieces under `## Split`; and for an approved plan whose split the approval changes, while an `implement`
+            or `resume` of its ticket runs on the instructions it was given.
+    """
+    key = plan.ticket_key
+    if split and conversation.start_of(conn, key) is not None:
+        raise Refused(
+            "bad_plan",
+            f"{key} is private, and its split's pieces would be public follow-ups that carry nothing from its plan; "
+            "approve it whole",
+        )
+    if split and _feedback_waiting(conn, key):
+        raise Refused(
+            "bad_plan",
+            f"{key}'s feedback plan waits on you, and --split approves its ticket's plan: approve that one first",
+        )
+    # The file as it stands is what its implement reads, so its pieces decide, whatever its planner's result said.
+    if split and plan_metrics.split_pieces(text) < MIN_PIECES:
+        raise Refused(
+            "bad_plan",
+            f"plan {plan.id} of {key} recommends no split: its `## Split` lists fewer than {MIN_PIECES} distinct "
+            "`### Piece` headings; approve it whole",
+        )
+    running = db.running_run_of(conn, key)
+    if (
+        plan.status is PlanStatus.APPROVED
+        and plan.approved_split != split
+        and running is not None
+        and running.kind in (RunKind.IMPLEMENT, RunKind.RESUME)
+    ):
+        then = "its split" if plan.approved_split else "it whole"
+        raise Refused(
+            "bad_plan",
+            f"run {running.id}, {key}'s {running.kind}, is working on plan {plan.id} as you approved {then}; wait for "
+            "it to end before changing that",
+        )
+
+
+def _feedback_waiting(conn: sqlite3.Connection, key: str) -> bool:
+    """Whether the ticket's feedback plan waits on the operator, as `feedback_plans.waiting` reads it (DESIGN §32).
+
+    Returns:
+        True when its current feedback plan is waiting, or approved with no `resume` gone ahead on it.
+    """
+    waiting = records.select(records.FeedbackPlan).where("ticket_key = ? AND status != ?", key, PlanStatus.SUPERSEDED)
+    found = waiting.one(conn)
+    return found is not None and found.spent_run_id is None
 
 
 def approval_note(plan_id: int, note: str) -> str:

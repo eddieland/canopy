@@ -12,7 +12,7 @@ from typing import Any, Final
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from canopy.core import conversation, db, plans, workspace
+from canopy.core import conversation, db, plans, prompts, workspace
 from canopy.core.config import load
 from canopy.core.vocab import (
     DraftStatus,
@@ -66,7 +66,7 @@ from tests.canopy.scenario_helpers import FEEDBACK_PLANNED as PLANNED
 from tests.canopy.scenario_helpers import FEEDBACK_RED as RED
 from tests.canopy.scenario_helpers import FEEDBACK_TEXT as TEXT
 from tests.canopy.web_helpers import signed_in_client
-from tests.conftest import CanopyEnv
+from tests.conftest import CanopyEnv, GitPool
 
 PR: Final = DRAFTS_PR
 FEEDBACK_PLAN: Final = dispatches(kind=RunKind.FEEDBACK_PLAN)
@@ -937,7 +937,7 @@ def test_an_approval_names_only_items_its_plan_covers(scenario: Scenario, github
     [plan] = feedback_plans.history(conn, KEY)
     assert (plan.status, plan.approved_message_id) == (PlanStatus.PROPOSED, None)
     alone = scenario.operator("plan", KEY, "--leave", "1", code=2)
-    assert "--item, --leave, and --message go with --approve" in alone.err
+    assert "--item, --leave, --message, and --split go with --approve" in alone.err
     both = scenario.operator("plan", KEY, "--approve", "--item", "1", "--leave", "2", code=2)
     assert "--item names the items to approve and --leave those to leave out; pass one" in both.err
 
@@ -1346,3 +1346,56 @@ def test_a_blocker_that_merges_under_a_waiting_plan_marks_it_stale_and_the_next_
     scenario.polls()
     assert stale_for(scenario) == []
     assert feedback_items.raised(conn, KEY, [PR], NO_BUILD) == []
+
+
+#: A ticket's plan whose `## Split` lists two pieces, and its planner's result recommending them (ROADMAP M74).
+SPLIT_PLAN: Final = (
+    "# Plan for PROJ-1\n\n## Split\n\n### Piece 1: The API\n\nStep 1.\n\n### Piece 2: The page\n\nStep 2.\n"
+)
+SPLIT_RESULT: Final = {"status": "done", "summary": "planned it", "split": "recommended", "split_reason": "Two."}
+
+
+def split_planned(scenario: Scenario, *, split: bool) -> None:
+    """KEY's plan recommends a split, which the operator approves, or approves whole, before its implement opens PR."""
+    scenario.configures("workspace", policy={"plan": "approve"})
+    planner = planner_does(plan=SPLIT_PLAN, result=SPLIT_RESULT)
+    assert scenario.run(dispatches(kind=RunKind.PLAN), worker=planner).status == RunStatus.DONE
+    scenario.operator("plan", KEY, "--approve", *(["--split"] if split else []))
+    with_a_pr(scenario)
+
+
+def test_a_resume_on_a_feedback_plan_keeps_to_the_first_piece_of_an_approved_split(
+    scenario: Scenario,
+    github_state: Path,
+    git_pool: GitPool,
+) -> None:
+    """Its PR is the split's first piece, which the feedback leaves as it is; the implement files the others."""
+    split_planned(scenario, split=True)
+    feedback_planned(scenario, github_state)
+    scenario.operator("plan", KEY, "--approve")
+    resume = scenario.run(RESUME, worker=pushes())
+    assert resume.status == RunStatus.DONE
+    assert resume.row.feedback_plan_id is not None
+    told = prompts.feedback_split_note(2)
+    assert told in resume.prompt
+    assert prompts.SPLIT_ADVICE not in resume.prompt
+    assert "this ticket's work is Piece 1 alone" in told
+    assert "widen the PR to none of the later pieces, and file none of them" in told
+
+
+def test_a_split_is_refused_while_a_feedback_plan_waits_on_every_channel(
+    scenario: Scenario,
+    github_state: Path,
+    git_pool: GitPool,
+) -> None:
+    """`--split` is the ticket's plan's, which waits on the feedback plan the operator has not decided."""
+    split_planned(scenario, split=False)
+    feedback_planned(scenario, github_state)
+    reason = f"{KEY}'s feedback plan waits on you, and --split approves its ticket's plan: approve that one first"
+    refused = scenario.operator("plan", KEY, "--approve", "--split", code=1)
+    assert f"plan refused (bad_plan): {reason}" in refused.err
+    c, write = signed_in_client(context(scenario.env))
+    said = c.post(f"/api/tickets/{KEY}/plan", json={"action": "approve", "split": True}, headers=write)
+    assert said.status_code != 200
+    assert reason in said.text
+    assert present(plans.current(scenario.conn, KEY)).approved_split is False
