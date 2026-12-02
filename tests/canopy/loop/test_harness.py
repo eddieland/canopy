@@ -376,6 +376,16 @@ def test_a_blocked_ticket_whose_blocker_has_a_pr_is_left_to_the_overseer(
     assert decided(canopy_env) == []
 
 
+def test_a_blocked_ticket_whose_blockers_unit_names_no_pr_is_the_harnesss_wait(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+) -> None:
+    """A URL that names no PR is never observed, so the overseer could not stack on it either (DESIGN §10)."""
+    db.set_unit(blocked, BLOCKER, str(canopy_env.root), "repo", pr_url=WORKER_PR)
+    blocked.commit()
+    assert decided(canopy_env) == [BLOCKED]
+
+
 @pytest.mark.parametrize("approved", [False, True])
 def test_a_blocked_ticket_that_needs_a_plan_waits_too_with_no_blocker_to_stack_on(
     canopy_env: CanopyEnv,

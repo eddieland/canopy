@@ -52,7 +52,8 @@ dispatches carry fixed contexts, never model-written text, and pass §8's guards
 A ticket is the harness's only when every row that holds for it and for each of its units is one the harness decides,
 and none rests on a stale observation. One row of judgment anywhere leaves the whole ticket to the overseer, with the
 harness's reading of the rest, so one `resume` still carries everything a unit needs (§8). A ticket whose next run a
-plan gates (§25, §32) is left to it too. A subject's phase is the first row of §7 that holds, so the table's order
+plan gates (§25, §32) is left to it too, but for a `blocked` one with no blocker to stack on: its plan, too, waits for
+one (§10). A subject's phase is the first row of §7 that holds, so the table's order
 becomes normative, and the harness records it for the tickets it decides.
 
 ### The evidence gate

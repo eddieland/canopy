@@ -284,7 +284,9 @@ def _blocked(ctx: Context, key: str) -> Decision | None:
         if (blocker := records.select(records.ObservedTicket).where("key = ?", b).one(conn)) is not None
         and blocker.state is TicketState.OPEN
     ]
-    if not open_blockers or any(u.pr_url for b in open_blockers for u in db.units(conn, b)):
+    # A URL that names no PR is never observed, so nothing could be stacked on it, as the derivation reads it (§30).
+    prs = (u.pr_url for b in open_blockers for u in db.units(conn, b))
+    if not open_blockers or any(url is not None and observe.is_pr_url(url) for url in prs):
         return None
     blockers = ", ".join(open_blockers)
     return Decision(key, Phase.BLOCKED, BLOCKED.action, f"blocked_by: {blockers}; {BLOCKED.why}")
