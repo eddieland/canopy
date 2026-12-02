@@ -3,6 +3,7 @@ import { Paperclip, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 
+import { ApiError } from '@/api/client'
 import { attachFile, detachFile, refreshSubject } from '@/api/mutations'
 import type { AttachmentSubject } from '@/api/mutations'
 import type { Attached, Attachments as AttachmentsData } from '@/api/types'
@@ -21,9 +22,10 @@ import { cn } from '@/lib/utils'
  * some are dragged over it, it wears the accent's tint and a dashed outline, and says where they would go. The page
  * refuses what the server would, a file over a bound, one too many, a name taken, or bytes not UTF-8, before sending
  * it, in the CLI's words; the server's guards decide the rest. One refused keeps none of the others back: what was
- * attached is said, and the first refusal under it, with how many more there were. Under the list, how much of
- * `policy`'s limits it holds. `closed`, for a stopped task or epic, keeps the list and drops the button and the drop:
- * it takes no more.
+ * attached is said, and the first refusal under it, with how many more there were. A failure that is no refusal, as
+ * when canopy does not answer, ends the batch there. A list that holds all it may takes no drop. Under the list, how
+ * much of `policy`'s limits it holds. `closed`, for a stopped task or epic, keeps the list and drops the button and
+ * the drop: it takes no more.
  */
 export function Attachments({
     subject,
@@ -49,37 +51,49 @@ export function Attachments({
     const [dragged, setOver] = useState(false)
     const ref = subject.kind === 'ticket' ? subject.key : (subject.kind === 'task' ? taskRef : epicRef)(subject.id)
     const { items, max_files: maxFiles, max_total_bytes: maxTotal } = attachments
+    function say(attached: readonly Attached[], failed: readonly unknown[]) {
+        setSaid(attached.length === 0 ? null : attachedText(ref, attached))
+        setRefused(failed)
+    }
     const attach = useMutation({
         mutationFn: async (files: readonly File[]) => {
             const held = items.map(({ name, size }) => ({ name, size }))
             const attached: Attached[] = []
             const failed: unknown[] = []
             for (const file of files) {
+                let read: { name: string; text: string }
                 try {
                     // oxlint-disable-next-line eslint/no-await-in-loop -- each is checked beside the ones before it
-                    const { name, text } = await readBeside(file, held, attachments, ref)
-                    // oxlint-disable-next-line eslint/no-await-in-loop -- one after another, in the order chosen
-                    const sent = await attachFile(subject, name, text)
-                    attached.push(sent)
-                    held.push({ name: sent.attachment.name, size: sent.attachment.size })
+                    read = await readBeside(file, held, attachments, ref)
                 } catch (error) {
                     // A refusal holds none of the files after it back: each is taken or refused by itself.
                     failed.push(error)
+                    continue
+                }
+                try {
+                    // oxlint-disable-next-line eslint/no-await-in-loop -- one after another, in the order chosen
+                    const sent = await attachFile(subject, read.name, read.text)
+                    attached.push(sent)
+                    held.push({ name: sent.attachment.name, size: sent.attachment.size })
+                } catch (error) {
+                    if (error instanceof ApiError && error.guard !== null) {
+                        failed.push(error)
+                        continue
+                    }
+                    // No answer, or one that is no refusal, such as a session gone: the files after it would meet
+                    // the same, so none is sent, and the failure is the mutation's, which the app's client reads.
+                    say(attached, failed)
+                    throw error
                 }
             }
-            return { attached, failed }
+            say(attached, failed)
         },
         onMutate: () => {
             setSaid(null)
             setRefused([])
         },
-        onSuccess: ({ attached, failed }) => {
-            setSaid(attached.length === 0 ? null : attachedText(ref, attached))
-            setRefused(failed)
-            if (attached.length > 0) {
-                void refreshSubject(client, subject)
-            }
-        },
+        // Whatever came of it, since a file may be kept though its answer never came.
+        onSettled: () => void refreshSubject(client, subject),
     })
     const detach = useMutation({
         mutationFn: (name: string) => detachFile(subject, name),
@@ -98,6 +112,8 @@ export function Attachments({
     const open = !closed && maxFiles > 0
     // A section closed while files are over it takes none, and stops saying it would.
     const over = dragged && open
+    // Whether a drop now would be sent: not while one is, and not onto a list that holds all it may.
+    const takes = !pending && !full
     // Only files are taken: text or a link dragged across the page is none of the section's business.
     const drags = (event: DragEvent<HTMLElement>) => open && event.dataTransfer.types.includes('Files')
     const [firstRefused] = refused
@@ -117,14 +133,14 @@ export function Attachments({
             onDragEnter={(event) => {
                 if (drags(event)) {
                     event.preventDefault()
-                    setOver(!pending)
+                    setOver(takes)
                 }
             }}
             onDragOver={(event) => {
                 if (drags(event)) {
                     // Without this the browser takes the drop itself, and opens the file over the page.
                     event.preventDefault()
-                    event.dataTransfer.dropEffect = pending ? 'none' : 'copy'
+                    event.dataTransfer.dropEffect = takes ? 'copy' : 'none'
                 }
             }}
             onDragLeave={(event) => {
@@ -145,7 +161,7 @@ export function Attachments({
                     event.preventDefault()
                     setOver(false)
                     const dropped = [...event.dataTransfer.files]
-                    if (!pending && dropped.length > 0) {
+                    if (takes && dropped.length > 0) {
                         attach.mutate(dropped)
                     }
                 }
@@ -211,8 +227,9 @@ export function Attachments({
                 {over ? `Drop to attach to ${ref}.` : heldText(items.length, maxFiles, total, maxTotal, closed)}
             </p>
             <Notice>{said}</Notice>
-            <Notice error={firstRefused ?? detach.error} />
+            <Notice error={firstRefused} />
             {refused.length > 1 && <p className="text-xs text-status-failed">{moreRefusedText(refused.length - 1)}</p>}
+            <Notice error={attach.error ?? detach.error} />
         </section>
     )
 }
