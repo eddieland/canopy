@@ -161,7 +161,7 @@ dev = [
     "libcst>=1.9.0",
     # Git hooks (prek.toml) that run the formatters and linters on a commit: `make hooks` installs them.
     "prek>=0.5.11",
-    "pyrefly>=1.4.1",
+    "pyrefly>=1.5.0",
     "pytest>=9.2.0",
     # Line and branch coverage: `make coverage`, and `make check COVERAGE=1`, whose coverage.xml CI sends to Codecov.
     "pytest-cov>=7.1.0",

@@ -105,7 +105,7 @@ def test_a_run_whose_process_died_is_crashed_its_worker_killed_and_its_slot_retu
     assert ticked.actions == ["attention:crashed", "wait", "queried", "wait"]
     crashed = dies.row
     assert crashed.status == "crashed"
-    assert json.loads(crashed.result_json) == {"harness": "the worker process is gone"}
+    assert json.loads(present(crashed.result_json)) == {"harness": "the worker process is gone"}
     deadline = time.monotonic() + 30
     while procs.alive(left_behind) and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -131,7 +131,7 @@ def test_a_run_never_claimed_is_crashed_and_its_slot_returned(
         assert main(["tick"]) == 0
     run = present(db.get_run(conn, never_started))
     assert run.status == "crashed"
-    assert json.loads(run.result_json) == {"harness": "the worker process is gone"}
+    assert json.loads(present(run.result_json)) == {"harness": "the worker process is gone"}
     assert [s["status"] for s in pool(treehouse_state)] == ["available"]
     assert last_tick_decisions(conn)[0][:2] == ("PROJ-1", "attention:crashed")
 
@@ -149,7 +149,7 @@ def test_a_run_a_stop_killed_is_closed_stopped_though_the_stop_died_before_closi
         assert main(["tick"]) == 0
     run = present(db.get_run(conn, killed))
     assert run.status == "stopped"
-    assert json.loads(run.result_json) == {"harness": reconcile.STOP_NOTE}
+    assert json.loads(present(run.result_json)) == {"harness": reconcile.STOP_NOTE}
     assert [s["status"] for s in pool(treehouse_state)] == ["available"]
     assert attention.from_runs(conn) == []
     # Asked of a run that has ended, it records nothing.
@@ -392,7 +392,7 @@ def test_live_tick_takes_a_ticket_to_a_pushed_branch(
     assert run.branch == "agent/PROJ-1-add-login"
     assert run.pid is not None
     assert run.ended_at is not None
-    assert json.loads(run.result_json)["prs"] == {"repo": READ_PR}
+    assert json.loads(present(run.result_json))["prs"] == {"repo": READ_PR}
     assert git_pool.remote_head("agent/PROJ-1-add-login") is not None
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
