@@ -14,9 +14,9 @@ open on a ticket the harness takes stands while the overseer is not given the ti
 
 The rows it decides are `ROWS`: those it reads from its own journal alone, which need no measurement (§37, The
 evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; `UNLABELED`, an open ticket with
-no queue label the query returned, which it skips; and `BLOCKED`, a ticket with no blocker to stack on and no plan to
-dispatch, which waits. A row that rests on what a connector observed joins them only by a PR citing the measurement
-that shows the derivation right on it; no switch in config turns one on.
+no queue label the query returned, which it skips; and `BLOCKED`, a ticket with no blocker to stack on, which waits.
+A row that rests on what a connector observed joins them only by a PR citing the measurement that shows the derivation
+right on it; no switch in config turns one on.
 
 Whatever the overseer records about a ticket the harness decided, through any of its tools, is refused `decided`
 (`loop.tools`), and the duties check owes it nothing about one (§6). A cursor the harness moves, past what needs no
@@ -31,7 +31,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from canopy.core import connector_runs, conversation, db, epics, kept_items, memory, observe, plans, records
+from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, records
 from canopy.core.vocab import Decider, Phase, TicketState
 from canopy.loop import attention
 
@@ -77,11 +77,11 @@ CLOSED: Final = Row("done", "the tracker says it is closed")
 #: (`phases.let_go`), so neither decides it; and a candidate no row holds for stays the overseer's, its `wait` or `skip`
 #: judgment.
 UNLABELED: Final = Row("skip", "open, with no queue label")
-#: The row `blocked` of a ticket none of whose open blockers has a PR, so there is none to stack on (§10), and that
-#: needs no plan dispatched, needing none or having one approved: `wait`, as the overseer records it, naming its
-#: blockers. Enabled on MEASUREMENTS "2026-12-02: M38, the blocked row": 14 situations, every disagreement ruled. One
-#: with an open blocker's PR, open or closed, stays the overseer's, whether to stack being judgment; so does one that
-#: still needs a plan, which may be planned while it is blocked.
+#: The row `blocked` of a ticket none of whose open blockers has a PR, so there is none to stack on (§10): `wait`, as
+#: the overseer records it, naming its blockers, whether or not it needs a plan, since its plan too is dispatched only
+#: with a blocker to stack on (§25). Enabled on MEASUREMENTS "2026-12-02: M38, the blocked row": 14 situations, every
+#: disagreement ruled. One with an open blocker's PR, open or closed, stays the overseer's: whether to plan or stack on
+#: it is judgment, and one closed unmerged wants its `needs_author`.
 BLOCKED: Final = Row("wait", "none of its open blockers has a PR to stack on")
 
 
@@ -271,8 +271,8 @@ def _blocked(ctx: Context, key: str) -> Decision | None:
     The derivation found each blocker observed fresh, so each is read here as it was then.
 
     Returns:
-        The decision, or None when it is left to the overseer: an open blocker has a PR, which it may stack on or must
-        answer for (§10), or the ticket needs a plan and has none approved, which it may dispatch (§25).
+        The decision, or None when it is left to the overseer: an open blocker has a PR, which it may plan and stack on
+        or must answer for (§10, §25).
     """
     conn = ctx.conn
     seen = records.select(records.ObservedTicket).where("key = ?", key).one(conn)
@@ -285,10 +285,6 @@ def _blocked(ctx: Context, key: str) -> Decision | None:
         and blocker.state is TicketState.OPEN
     ]
     if not open_blockers or any(u.pr_url for b in open_blockers for u in db.units(conn, b)):
-        return None
-    ticket = db.get_ticket(conn, key)
-    setting = None if ticket is None else ticket.plan_setting
-    if epics.plan_needed(conn, ctx.state_dir, ctx.config.policy, key, setting) and plans.approved_of(conn, key) is None:
         return None
     blockers = ", ".join(open_blockers)
     return Decision(key, Phase.BLOCKED, BLOCKED.action, f"blocked_by: {blockers}; {BLOCKED.why}")

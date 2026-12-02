@@ -231,11 +231,11 @@ Built
 disagreement ruled by the operator. The derivation now allows a `plan` dispatch on `blocked`, as on `ready`, the
 operator having ruled the overseer's plans of blocked tickets right; and a disagreement on the phase alone does not
 count against the row. The harness records `wait`, `blocked_by` its open blockers, for a ticket only `blocked` holds
-for when none of those blockers has a PR in the journal, so there is none to stack on, and it needs no plan dispatched,
-needing none or having one approved; the overseer is no longer owed a decision on it, which ends issue #2572's failed
-ticks for such a ticket. Chosen conservatively, for the operator to change: one with an open blocker's PR, open or
-closed, stays the overseer's, whether to stack on it, or `needs_author` for one closed unmerged, being judgment; so
-does one that needs a plan and has none approved, though no blocker can be stacked on, since the overseer may plan it.
+for when none of those blockers has a PR in the journal, so there is none to stack on, whether or not it needs a plan,
+since its plan too is dispatched only with a blocker to stack on (the operator plans every ticket, and wants a blocked
+one's plan made at its blocker's branch so it stacks); the overseer is no longer owed a decision on it, which ends the
+failed ticks of issue #2572. Chosen conservatively, for the operator to change: one with an open blocker's PR, open or closed,
+stays the overseer's, whether to plan and stack on it, or `needs_author` for one closed unmerged, being judgment.
 Left: every other row, each on its measurement, `green_unreviewed`, `ci_running`, and `approved` next; the prompt cut
 to the judgment; and the design folded into the sections it names.
 Open for the operator: the bar a row clears in the measurement (recommended: at least three distinct situations, each

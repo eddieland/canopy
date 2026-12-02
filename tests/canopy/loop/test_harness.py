@@ -376,18 +376,34 @@ def test_a_blocked_ticket_whose_blocker_has_a_pr_is_left_to_the_overseer(
     assert decided(canopy_env) == []
 
 
-def test_a_blocked_ticket_that_needs_a_plan_is_left_to_the_overseer_until_one_is_approved(
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_blocked_ticket_that_needs_a_plan_waits_too_with_no_blocker_to_stack_on(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+    *,
+    approved: bool,
+) -> None:
+    """Its plan is dispatched only with a blocker to stack on, at that blocker's branch (DESIGN §10, §25)."""
+    canopy_env.configure(canopy_env.shared_file, {"policy": {"plan": "approve"}})
+    if approved:
+        run_id = proposed(blocked, context(canopy_env).state_dir)
+        db.finish_run(blocked, "runs", run_id, RunStatus.DONE, None)
+        blocked.commit()
+        assert operator("plan", KEY, "--approve") == 0
+    assert decided(canopy_env) == [BLOCKED]
+
+
+def test_a_blocked_ticket_that_needs_a_plan_is_the_overseers_once_its_blocker_has_a_pr(
     canopy_env: CanopyEnv,
     blocked: sqlite3.Connection,
 ) -> None:
-    """A plan does not wait on its blocker, so the overseer may dispatch one while the ticket is blocked (§25)."""
+    """The overseer may plan it at the blocker's branch, then stack its implement (DESIGN §10)."""
     canopy_env.configure(canopy_env.shared_file, {"policy": {"plan": "approve"}})
-    assert decided(canopy_env) == []
-    run_id = proposed(blocked, context(canopy_env).state_dir)
-    db.finish_run(blocked, "runs", run_id, RunStatus.DONE, None)
+    db.set_unit(blocked, BLOCKER, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(blocked)
+    check(blocked, "build", "completed", "success")
     blocked.commit()
-    assert operator("plan", KEY, "--approve") == 0
-    assert decided(canopy_env) == [BLOCKED]
+    assert decided(canopy_env) == []
 
 
 def test_a_blocked_ticket_with_another_row_is_left_to_the_overseer(
