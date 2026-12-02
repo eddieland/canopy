@@ -161,7 +161,8 @@ rail's. Then:
   asked for something else get a row of their own, marked with what they asked for: `via github-copilot/auto` for a
   router, one you [named](runs#the-runs-page) included, which is how you learn what your router has been buying on
   your behalf, and `asked X` for a model that simply
-  didn't serve. The runs no session named a
+  didn't serve. That scatters a router over every model it picked, so **By router** below adds it back up. The runs
+  no session named a
   model for sit last, at what they reported costing, in two rows. **unread** is the ones whose sessions canopy hasn't
   read yet: still running, waiting for a tick to read them, or a read that failed and will be tried again. The header
   says how much of the table that is (`43% unread`), since a big **unread** quietly flatters every model above it.
@@ -177,6 +178,15 @@ rail's. Then:
   ticket's own runs and adds **workspace per run**, what every run of that kind on that model cost each, the ticket's
   included. **all** brings its plan and review runs back, and **every ticket** drops the ticket again. Only this table
   narrows: the rest of the page is still the whole workspace's.
+- **By router**: what the runs that asked for a router cost, by router, the dearest first. It shows up once a run in
+  the window asked for one, and follows By model's **kind** filter and its ticket. By model counts a run under each
+  model that served it; here a run counts once, so **runs**, **per run**, and **failed** are the router's own. A
+  router you asked for at more than one variant gets a row for each under its total, `@high` over `@low` and
+  **default** for the runs that named none, which is the comparison you want before deciding the expensive setting
+  earns its keep. **sent on to** is the models it picked, each with its share of that row's spend; hover it for the
+  ids whole and the dollars. If `@high` and `@low` send everything to the same model, you have learned something
+  about your router. The same caution as By model applies: a variant you saved for the hard tickets will look
+  worse than it is.
 - **By tool**: which tools put the most into the runs' context, by the characters their calls returned, every kind
   summed or one kind's, with the same filter. Every later model call of the run reads those again, so a chatty tool
   costs more than once. The filters stay put when you switch the window, so you can watch the workers' `bash` habit

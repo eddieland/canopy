@@ -1210,6 +1210,62 @@ def test_canopy_spend_names_what_a_models_runs_asked_for_when_it_was_another(
     assert "A model's runs that asked for another, as a router's did, are a line of their own.\n" in out
 
 
+def journal_of_a_router_at_variants(conn: sqlite3.Connection, now: datetime) -> None:
+    """A day of runs on a router at two variants: at `high` three, one failed and one sent on to two models."""
+    ticket(conn, "PROJ-1")
+    ticket(conn, "PROJ-2")
+    first = tick(conn, earlier(now, 0, 3), 0.5)
+    asks = ["copilot/fusion@high", "copilot/fusion@high", "copilot/fusion@high", "copilot/fusion@low", "copilot/gpt-x"]
+    for n, asked in enumerate(asks, start=1):
+        run(conn, first, "PROJ-2" if n == 2 else "PROJ-1", earlier(now, 0, 3), 1.0, None)
+        conn.execute("UPDATE runs SET model = ? WHERE id = ?", (asked, n))
+    conn.execute("UPDATE runs SET status = 'failed' WHERE id = 2")
+    served(conn, "runs", 1, ("copilot/gpt-x", 2, 4.0), ("copilot/claude-y", 1, 2.0))
+    served(conn, "runs", 2, ("copilot/gpt-x", 3, 3.0))
+    served(conn, "runs", 3, ("copilot/claude-y", 1, 1.0))
+    served(conn, "runs", 4, ("copilot/gpt-x", 1, 0.5))
+    served(conn, "runs", 5, ("copilot/gpt-x", 1, 9.0))
+
+
+def test_runs_another_model_served_are_summed_by_what_they_asked_for_each_counted_once(
+    tmp_path: Path,
+    journals: Journals,
+) -> None:
+    conn = journals.open(tmp_path / "canopy.db")
+    journal_of_a_router_at_variants(conn, NOW)
+    since, until = (db.format_time(t) for t in spend.window(NOW, 1))
+    found = spend.breakdown(conn, NOW, 1, state_dir=STATE_DIR).asked
+    assert [(a.kind, a.asked, a.runs, a.replies, a.cost_usd, a.ended, a.failed) for a in found] == [
+        # A run sent on to two models is one run; the run that asked for the model that served it is in no row.
+        ("workers", "copilot/fusion@high", 3, 7, 10.0, 3, 1),
+        ("workers", "copilot/fusion@low", 1, 1, 0.5, 1, 0),
+    ]
+    assert spend.asked(conn, since, until, kind="overseer") == []
+    narrowed = spend.asked(conn, since, until, ticket="PROJ-2")
+    assert [(a.asked, a.runs, a.cost_usd, a.failed) for a in narrowed] == [("copilot/fusion@high", 1, 3.0, 1)]
+
+
+def test_canopy_spend_lists_a_router_by_the_variant_asked_for_with_what_it_was_sent_on_to(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    journal_of_a_router_at_variants(canopy_env.journal(), noon_today())
+    assert main(["spend", "--days", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "copilot/fusion@high workers           3   $10.00    $3.33      1/3\n" in out
+    assert "  sent on to copilot/gpt-x $7.00 (70%), copilot/claude-y $3.00 (30%)\n" in out
+    assert "copilot/fusion@low  workers           1    $0.50    $0.50      0/1\n" in out
+
+
+def test_canopy_spend_lists_no_asked_model_when_every_run_was_served_by_its_own(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    journal_of_models(canopy_env.journal(), noon_today())
+    assert main(["spend", "--days", "1"]) == 0
+    assert "sent on to" not in capsys.readouterr().out
+
+
 def test_a_ticket_s_spend_by_model_is_its_runs_beside_the_workspace_s(tmp_path: Path, journals: Journals) -> None:
     """Narrowed to a ticket, a row counts its runs on a model, with the workspace's runs of its kind on it beside."""
     conn = journals.open(tmp_path / "canopy.db")

@@ -28,6 +28,7 @@ import { ReadoutTiles } from '@/components/readout-tiles'
 import type { ReadoutTile } from '@/components/readout-tiles'
 import { ReportTable } from '@/components/report-table'
 import type { ReportColumn } from '@/components/report-table'
+import { RouterSpend } from '@/components/router-spend'
 import { TicketLink } from '@/components/ticket-link'
 import { TicketTitle } from '@/components/ticket-title'
 import { Clipped, Hinted, Tip } from '@/components/tip'
@@ -42,6 +43,7 @@ import { firstKind, KIND_SERIES, seriesOf, seriesWeeks } from '@/lib/first-calls
 import { isRouter, unnamedHint, UNREAD, UNREAD_RUNS_HINT } from '@/lib/models'
 import { readoutDelta, usdChange, wholeChange } from '@/lib/readout-delta'
 import { windowBefore, windowName } from '@/lib/report-window'
+import { routerGroups } from '@/lib/router-spend'
 import {
     alertMarks,
     alertsText,
@@ -217,7 +219,8 @@ const NO_OVERSEER_HINT =
  * by the hour, or `?days=`, a week or 30 days; the nav opens the week, and the rail's Spent counters their own window.
  * `?model_kind=` and `?tool_kind=` keep one kind's rows of By model and By tool, which otherwise sum every kind's.
  * `?ticket=` narrows By model to that ticket's runs, each beside the workspace's per run, and opens it on its workers'
- * (`modelKind`), which `?model_kind=all` widens again; every other panel is the workspace's still.
+ * (`modelKind`), which `?model_kind=all` widens again, and By router with it; every other panel is the workspace's
+ * still.
  * `?first_kind=` picks the kind First calls by week draws, the first with a week otherwise, and `?first_series=` one
  * of its chores or models, `chore:deps` or `model:` and the model's id, in place of all its runs.
  */
@@ -254,6 +257,9 @@ function SpendPage() {
     // By day's pitch: the hour in a window of hours, the week when picked over 30 days, else the day.
     const pitch = pitchOf(shown, search.pitch)
     const { data } = query
+    // The routers By model's runs asked for, of the kind it shows, which By router lists under it.
+    const routers = useRouters()
+    const routed = routerGroups(data?.asked ?? [], data?.models ?? [], modelsOf, routers)
     // The month against its budget, whatever the window; null with no budget set, and while nothing is read.
     const month = data?.month ?? null
     // A read that failed with nothing on screen says so once, in Totals, with Read again, rather than leave every panel
@@ -377,6 +383,19 @@ function SpendPage() {
                             />
                         )}
                     </Panel>
+                    {routed.length > 0 && (
+                        <Panel data-testid="spend-routers">
+                            <PanelHeader label="By router">
+                                <span
+                                    className="readout text-xs text-muted-foreground"
+                                    data-testid="spend-router-count"
+                                >
+                                    {routed.length}
+                                </span>
+                            </PanelHeader>
+                            <RouterSpend groups={routed} />
+                        </Panel>
+                    )}
                     <Panel data-testid="spend-tools">
                         <PanelHeader label="By tool">
                             <span className="flex flex-wrap items-center gap-x-3">

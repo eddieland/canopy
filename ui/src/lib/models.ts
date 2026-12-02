@@ -112,7 +112,7 @@ export function isRouter(model: string, routers: readonly string[]): boolean {
 }
 
 /** A model as `provider/model[@variant]` without its variant, as `pickerModel` reads one. */
-function withoutVariant(model: string): string {
+export function withoutVariant(model: string): string {
     return pickerModel(model).variant === null ? model : model.slice(0, model.lastIndexOf('@'))
 }
 
