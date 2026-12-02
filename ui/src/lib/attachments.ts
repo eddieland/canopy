@@ -86,16 +86,17 @@ function decoded(name: string, bytes: ArrayBuffer): string {
 }
 
 /**
- * Read `file` to attach beside `held`, the files a form holds for `subject` before it sends them, such as the new epic
- * the epics page submits: refused as `readAttachment` refuses it, and as the server's `_check_room` would once they are
- * all attached, in its words: past the count, a name one of them has, and past the total.
+ * Read `file` to attach beside `held`, the files `subject` has already, or a form holds for it before it sends them,
+ * such as the new epic the epics page submits: refused as `readAttachment` refuses it, and as the server's
+ * `_check_room` would once they are all attached, in its words: past the count, a name one of them has, and past the
+ * total.
  *
  * @returns The file, read.
  * @throws {ApiError} A refusal, as the server's would be.
  */
 export async function readBeside(
     file: File,
-    held: readonly HeldFile[],
+    held: readonly Pick<HeldFile, 'name' | 'size'>[],
     limits: AttachmentLimits & { max_total_bytes: number },
     subject: string,
 ): Promise<HeldFile> {

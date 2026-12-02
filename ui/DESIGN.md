@@ -1422,9 +1422,13 @@ reader, so no table repeats them.
 - **Attachments** (`src/components/attachments.tsx`, DESIGN §22) are a section with a `panel-label` heading, under the
   verbs at the foot of a ticket's, a task's, or an epic's conversation, beside the reply that says what to do with
   them: each file a row of its name in monospace, its size muted, and a ghost `icon-xs` ✕ named `Remove NAME`; an
-  outline `xs` **Attach a file** beside the heading opens the browser's file picker. A muted line says how much of the
-  limits it holds. The page refuses a file over the bound, not UTF-8, holding a NUL, or blank before sending it, as an
-  `ApiError` naming the CLI's guard, so it reads in the `Notice` as the server's refusal would.
+  outline `xs` **Attach a file** beside the heading opens the browser's file picker, which takes several. A muted line
+  says how much of the limits it holds, and that files may be dropped here. The whole section is the drop target, the
+  one in the UI: while files are dragged over it, it sits on the accent's tint inside a dashed accent outline, the
+  line says in the accent where they would go, and nothing moves. The page refuses a file over a bound, one too many,
+  a name taken, not UTF-8, holding a NUL, or blank before sending it, as an `ApiError` naming the CLI's guard, so it
+  reads in the `Notice` as the server's refusal would. Of several files each is taken or refused by itself: one line
+  says what was attached, the first refusal is under it, and a line in `status-failed` counts the rest.
 - **A limit something is stuck at** (`GrantLimits`) sits under a ticket's actions, after its reply, but under the run on
   a broken run's item, which asks for another try first, and in the foot of a PR's Pull request panel. While something
   is stuck it is a block on the `status-failed` tint, the color its `attempt_limit` chip wears, so it stands out from

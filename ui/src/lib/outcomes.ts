@@ -964,10 +964,18 @@ export function memoryForgottenText(forgot: MemoryForgotten): string {
     )
 }
 
-/** What an upload did, as `canopy attach` says it (canopy/cli/attachments.py): the name, its size, and the subject. */
-export function attachedText(ref: string, attached: Attached): string {
-    const { name, size } = attached.attachment
-    return `Attached ${name} (${size} bytes) to ${ref}; its next run reads it.`
+/**
+ * What an upload did, as `canopy attach` says it (canopy/cli/attachments.py): the name, its size, and the subject. Of
+ * several files at once, how many and what they hold together.
+ */
+export function attachedText(ref: string, attached: readonly Attached[]): string {
+    const [first] = attached
+    if (first !== undefined && attached.length === 1) {
+        const { name, size } = first.attachment
+        return `Attached ${name} (${size} bytes) to ${ref}; its next run reads it.`
+    }
+    const total = attached.reduce((sum, a) => sum + a.attachment.size, 0)
+    return `Attached ${attached.length} files (${total} bytes) to ${ref}; its next run reads them.`
 }
 
 /** What a removal did, as `canopy detach` says it. */
