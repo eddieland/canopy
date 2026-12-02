@@ -734,6 +734,27 @@ def test_a_ready_ticket_the_overseer_dispatched_agrees_though_it_left_it_running
 
 
 @pytest.mark.parametrize(
+    ("action", "verdict"),
+    [("wait", "agrees"), ("dispatch:plan", "agrees"), ("dispatch:implement", "agrees"), ("done", "disagrees")],
+)
+def test_a_blocked_ticket_may_wait_be_stacked_or_be_planned(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    action: str,
+    verdict: str,
+) -> None:
+    """A plan does not wait on the blocker: the operator ruled the overseer's plans of blocked tickets right (M38)."""
+    seen(conn, canopy_env)
+    with in_tick(conn) as tick_id:
+        recorded(conn, tick_id, phases.Derived(KEY, None, (phases.Phase.BLOCKED,), candidate=True, closed=False))
+        db.record_decision(conn, tick_id, KEY, action, "because")
+        db.set_ticket(conn, KEY, str(canopy_env.root), phase=phases.MOVES_TO.get(action, phases.Phase.BLOCKED))
+        phases.record_overseer(conn, tick_id)
+    [compared] = phases.compare(conn, tick_id)
+    assert compared.verdict == verdict, compared.why
+
+
+@pytest.mark.parametrize(
     ("left", "action", "mismatch"),
     [
         (phases.Phase.CI_RED, "dispatch:resume", None),

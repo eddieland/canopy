@@ -70,10 +70,11 @@ _ATTEMPT_LIMIT: Final = f"{_ATTENTION}attempt_limit"
 _NEEDS_AUTHOR: Final = f"{_ATTENTION}needs_author"
 #: What the overseer may decide for a subject at each phase: §7's next action, and the attention items it records for
 #: it. A dispatch at its attempt limit is an attention item instead (§8); a resume may wait on a feedback plan (§32).
+#: A `blocked` ticket may be planned, as a `ready` one may: its plan does not wait on the blocker (§10, §25).
 ALLOWS: Final[Mapping[Phase, AbstractSet[str]]] = {
     Phase.READY: frozenset({f"{_DISPATCH}implement", f"{_DISPATCH}plan", _ATTEMPT_LIMIT}),
     Phase.PLAN_PROPOSED: frozenset({f"{_ATTENTION}plan_review", f"{_DISPATCH}plan", _ATTEMPT_LIMIT}),
-    Phase.BLOCKED: frozenset({f"{_DISPATCH}implement", "wait", _ATTEMPT_LIMIT}),
+    Phase.BLOCKED: frozenset({f"{_DISPATCH}implement", f"{_DISPATCH}plan", "wait", _ATTEMPT_LIMIT}),
     Phase.RUNNING: frozenset({"wait"}),
     Phase.PUSHED_NO_PR: frozenset({_RESUME, _ATTEMPT_LIMIT}),
     Phase.CONFLICTED: frozenset({_RESUME, _ATTEMPT_LIMIT}),
@@ -369,15 +370,6 @@ def labels_of(seen: records.ObservedTicket) -> list[Label]:
     return [x for x in found if isinstance(x, dict) and isinstance(x.get("name"), str)]
 
 
-def blockers_of(seen: records.ObservedTicket) -> list[str]:
-    """The keys an observed ticket names as blocking it.
-
-    Returns:
-        The keys, in the tracker's order.
-    """
-    return [str(b) for b in json.loads(seen.blockers)]
-
-
 def branch_of(branches: Iterable[records.ObservedBranch], prefix: str, key: str, branch: str | None) -> str | None:
     """A ticket's branch among a repository's observed `branches`: `branch`, as recorded, or one named for it.
 
@@ -668,7 +660,7 @@ class _World:
             seen = self.observed[key]
             closed = seen.state is TicketState.CLOSED
             candidate = self._queued(seen)
-            blockers_open = any(self.observed[b].state is TicketState.OPEN for b in blockers_of(seen))
+            blockers_open = any(self.observed[b].state is TicketState.OPEN for b in observe.blockers_of(seen))
         if closed:
             return Derived(key, None, candidate=False, closed=True)
         phases: list[Phase] = []
@@ -702,7 +694,7 @@ class _World:
         stale = self._age(key, seen)
         if stale is not None or seen is None:
             return stale
-        for blocker in blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             stale = self._age(f"blocker {blocker}", self.observed.get(blocker))
             if stale is not None:
                 return stale
@@ -736,7 +728,7 @@ class _World:
         Returns:
             What, or None when each such PR is fresh.
         """
-        for blocker in blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             if self.observed[blocker].state is not TicketState.OPEN or blocker in self.done:
                 continue
             for unit in self.units_of.get(blocker, []):
