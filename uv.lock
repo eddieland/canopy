@@ -9,15 +9,15 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "canopy",
-    "canopy-artifacts",
-    "canopy-github",
-    "canopy-http",
-    "canopy-jira",
-    "canopy-mcp",
-    "canopy-notify-slack",
     "canopy-review-bench",
-    "canopy-sandbox",
+    "eddieland-canopy",
+    "eddieland-canopy-artifacts",
+    "eddieland-canopy-github",
+    "eddieland-canopy-http",
+    "eddieland-canopy-jira",
+    "eddieland-canopy-mcp",
+    "eddieland-canopy-notify-slack",
+    "eddieland-canopy-sandbox",
 ]
 
 [[package]]
@@ -81,172 +81,6 @@ wheels = [
 ]
 
 [[package]]
-name = "canopy"
-source = { editable = "." }
-dependencies = [
-    { name = "anyio" },
-    { name = "canopy-artifacts" },
-    { name = "canopy-github" },
-    { name = "canopy-jira" },
-    { name = "canopy-mcp" },
-    { name = "canopy-notify-slack" },
-    { name = "canopy-sandbox" },
-    { name = "click" },
-    { name = "fastapi" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-sdk" },
-    { name = "pydantic" },
-    { name = "rich" },
-    { name = "starlette" },
-    { name = "tomlkit" },
-    { name = "uvicorn" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "actionlint-py" },
-    { name = "brash" },
-    { name = "canopy-review-bench" },
-    { name = "editorconfig-checker" },
-    { name = "httpx2" },
-    { name = "hypothesis" },
-    { name = "jsonschema" },
-    { name = "libcst" },
-    { name = "prek" },
-    { name = "pyrefly" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "pytest-xdist" },
-    { name = "ruff" },
-    { name = "rumdl" },
-    { name = "shellcheck-py" },
-    { name = "syrupy" },
-    { name = "types-jsonschema" },
-    { name = "zizmor" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "anyio", specifier = ">=4.16.0" },
-    { name = "canopy-artifacts", editable = "packages/canopy-artifacts" },
-    { name = "canopy-github", editable = "packages/canopy-github" },
-    { name = "canopy-jira", editable = "packages/canopy-jira" },
-    { name = "canopy-mcp", editable = "packages/canopy-mcp" },
-    { name = "canopy-notify-slack", editable = "packages/canopy-notify-slack" },
-    { name = "canopy-sandbox", editable = "packages/canopy-sandbox" },
-    { name = "click", specifier = ">=8.5.1" },
-    { name = "fastapi", specifier = ">=0.165.0" },
-    { name = "opentelemetry-api", specifier = ">=1.45.2" },
-    { name = "opentelemetry-sdk", specifier = ">=1.45.1" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "rich", specifier = ">=15.0.0" },
-    { name = "starlette", specifier = ">=1.10.0" },
-    { name = "tomlkit", specifier = ">=0.15.1" },
-    { name = "uvicorn", specifier = ">=0.54.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "actionlint-py", specifier = ">=1.7.12.25" },
-    { name = "brash", specifier = ">=0.2.0" },
-    { name = "canopy-review-bench", editable = "packages/canopy-review-bench" },
-    { name = "editorconfig-checker", specifier = ">=3.11.1" },
-    { name = "httpx2", specifier = ">=2.16.2" },
-    { name = "hypothesis", specifier = ">=6.170.17" },
-    { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "libcst", specifier = ">=1.9.0" },
-    { name = "prek", specifier = ">=0.5.11" },
-    { name = "pyrefly", specifier = ">=1.5.0" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-cov", specifier = ">=7.1.0" },
-    { name = "pytest-xdist", specifier = ">=3.8.0" },
-    { name = "ruff", specifier = ">=0.17.6" },
-    { name = "rumdl", specifier = ">=0.3.5" },
-    { name = "shellcheck-py", specifier = ">=0.11.0.1" },
-    { name = "syrupy", specifier = ">=7.0.3" },
-    { name = "types-jsonschema", specifier = ">=4.26.0.20261006" },
-    { name = "zizmor", specifier = ">=1.33.1" },
-]
-
-[[package]]
-name = "canopy-artifacts"
-source = { editable = "packages/canopy-artifacts" }
-dependencies = [
-    { name = "canopy-mcp" },
-    { name = "click" },
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "canopy-mcp", editable = "packages/canopy-mcp" },
-    { name = "click", specifier = ">=8.5.1" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-]
-
-[[package]]
-name = "canopy-github"
-source = { editable = "packages/canopy-github" }
-dependencies = [
-    { name = "canopy-http" },
-    { name = "click" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "canopy-http", editable = "packages/canopy-http" },
-    { name = "click", specifier = ">=8.5.1" },
-]
-
-[[package]]
-name = "canopy-http"
-source = { editable = "packages/canopy-http" }
-dependencies = [
-    { name = "httpx2" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "httpx2", specifier = ">=2.16.2" }]
-
-[[package]]
-name = "canopy-jira"
-source = { editable = "packages/canopy-jira" }
-dependencies = [
-    { name = "canopy-http" },
-    { name = "click" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "canopy-http", editable = "packages/canopy-http" },
-    { name = "click", specifier = ">=8.5.1" },
-]
-
-[[package]]
-name = "canopy-mcp"
-source = { editable = "packages/canopy-mcp" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.14.4" }]
-
-[[package]]
-name = "canopy-notify-slack"
-source = { editable = "packages/canopy-notify-slack" }
-dependencies = [
-    { name = "canopy-http" },
-    { name = "click" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "canopy-http", editable = "packages/canopy-http" },
-    { name = "click", specifier = ">=8.5.1" },
-]
-
-[[package]]
 name = "canopy-review-bench"
 source = { editable = "packages/canopy-review-bench" }
 dependencies = [
@@ -259,10 +93,6 @@ requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
 ]
-
-[[package]]
-name = "canopy-sandbox"
-source = { editable = "packages/canopy-sandbox" }
 
 [[package]]
 name = "click"
@@ -392,6 +222,176 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/ed/72/205999bf9be05e3bd1ff6eeb475f8a1a084cdba575385e09a6e088c43614/coverage-7.17.4-cp315-cp315t-win_arm64.whl", hash = "sha256:7720afcf240957c785051e5ebee44b46ffb594938e2072c9f880487f7ea43023", size = 232306, upload-time = "2026-11-20T20:09:43.811Z" },
     { url = "https://files.pythonhosted.org/packages/fb/b5/3039295337fcda9dfcaf6d4d294246c4400587d8f4a23b29b001c5cea588/coverage-7.17.4-py3-none-any.whl", hash = "sha256:0f9547c30aeef70904ede391f4cb43d2ddd0a0d2d8fb4a96c75cc422f64afaac", size = 220592, upload-time = "2026-11-20T20:09:44.939Z" },
 ]
+
+[[package]]
+name = "eddieland-canopy"
+source = { editable = "." }
+dependencies = [
+    { name = "anyio" },
+    { name = "click" },
+    { name = "eddieland-canopy-artifacts" },
+    { name = "eddieland-canopy-github" },
+    { name = "eddieland-canopy-jira" },
+    { name = "eddieland-canopy-mcp" },
+    { name = "eddieland-canopy-notify-slack" },
+    { name = "eddieland-canopy-sandbox" },
+    { name = "fastapi" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "pydantic" },
+    { name = "rich" },
+    { name = "starlette" },
+    { name = "tomlkit" },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "actionlint-py" },
+    { name = "brash" },
+    { name = "canopy-review-bench" },
+    { name = "editorconfig-checker" },
+    { name = "httpx2" },
+    { name = "hypothesis" },
+    { name = "jsonschema" },
+    { name = "libcst" },
+    { name = "prek" },
+    { name = "pyrefly" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "pytest-xdist" },
+    { name = "ruff" },
+    { name = "rumdl" },
+    { name = "shellcheck-py" },
+    { name = "syrupy" },
+    { name = "types-jsonschema" },
+    { name = "zizmor" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anyio", specifier = ">=4.16.0" },
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "eddieland-canopy-artifacts", editable = "packages/canopy-artifacts" },
+    { name = "eddieland-canopy-github", editable = "packages/canopy-github" },
+    { name = "eddieland-canopy-jira", editable = "packages/canopy-jira" },
+    { name = "eddieland-canopy-mcp", editable = "packages/canopy-mcp" },
+    { name = "eddieland-canopy-notify-slack", editable = "packages/canopy-notify-slack" },
+    { name = "eddieland-canopy-sandbox", editable = "packages/canopy-sandbox" },
+    { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.1" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "rich", specifier = ">=15.0.0" },
+    { name = "starlette", specifier = ">=1.10.0" },
+    { name = "tomlkit", specifier = ">=0.15.1" },
+    { name = "uvicorn", specifier = ">=0.54.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "actionlint-py", specifier = ">=1.7.12.25" },
+    { name = "brash", specifier = ">=0.2.0" },
+    { name = "canopy-review-bench", editable = "packages/canopy-review-bench" },
+    { name = "editorconfig-checker", specifier = ">=3.11.1" },
+    { name = "httpx2", specifier = ">=2.16.2" },
+    { name = "hypothesis", specifier = ">=6.170.17" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "libcst", specifier = ">=1.9.0" },
+    { name = "prek", specifier = ">=0.5.11" },
+    { name = "pyrefly", specifier = ">=1.5.0" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-cov", specifier = ">=7.1.0" },
+    { name = "pytest-xdist", specifier = ">=3.8.0" },
+    { name = "ruff", specifier = ">=0.17.6" },
+    { name = "rumdl", specifier = ">=0.3.5" },
+    { name = "shellcheck-py", specifier = ">=0.11.0.1" },
+    { name = "syrupy", specifier = ">=7.0.3" },
+    { name = "types-jsonschema", specifier = ">=4.26.0.20261006" },
+    { name = "zizmor", specifier = ">=1.33.1" },
+]
+
+[[package]]
+name = "eddieland-canopy-artifacts"
+source = { editable = "packages/canopy-artifacts" }
+dependencies = [
+    { name = "click" },
+    { name = "eddieland-canopy-mcp" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "eddieland-canopy-mcp", editable = "packages/canopy-mcp" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+]
+
+[[package]]
+name = "eddieland-canopy-github"
+source = { editable = "packages/canopy-github" }
+dependencies = [
+    { name = "click" },
+    { name = "eddieland-canopy-http" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "eddieland-canopy-http", editable = "packages/canopy-http" },
+]
+
+[[package]]
+name = "eddieland-canopy-http"
+source = { editable = "packages/canopy-http" }
+dependencies = [
+    { name = "httpx2" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "httpx2", specifier = ">=2.16.2" }]
+
+[[package]]
+name = "eddieland-canopy-jira"
+source = { editable = "packages/canopy-jira" }
+dependencies = [
+    { name = "click" },
+    { name = "eddieland-canopy-http" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "eddieland-canopy-http", editable = "packages/canopy-http" },
+]
+
+[[package]]
+name = "eddieland-canopy-mcp"
+source = { editable = "packages/canopy-mcp" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pydantic", specifier = ">=2.14.4" }]
+
+[[package]]
+name = "eddieland-canopy-notify-slack"
+source = { editable = "packages/canopy-notify-slack" }
+dependencies = [
+    { name = "click" },
+    { name = "eddieland-canopy-http" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "eddieland-canopy-http", editable = "packages/canopy-http" },
+]
+
+[[package]]
+name = "eddieland-canopy-sandbox"
+source = { editable = "packages/canopy-sandbox" }
 
 [[package]]
 name = "editorconfig-checker"

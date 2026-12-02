@@ -391,6 +391,12 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   disagreement listed with the overseer's rationale, and a stale request counted apart from the stale tickets. Record
   the row and each disagreement, read and attributed, in `MEASUREMENTS.md`. If no disagreement is the derivation's
   fault, a PR enables the row, citing that `MEASUREMENTS.md` section.
+- **S86. The session index on the real record** (M72). With `sessions.search = "text"` and the first build caught up
+  (the Sessions page's progress line), read the index's size from `canopy gc --dry-run` beside the runtime's database,
+  and time a search of `canopy sessions WORDS` for a few queries, common words and rare, on the real record. Expect the
+  size within a quarter of the runtime's database and each search within 0.25 s, the thresholds stage 0 measured
+  against, and record them in `MEASUREMENTS.md` beside its 2026-11-10 section. Run it again once the record has grown
+  a lot.
 
 ## Retired
 

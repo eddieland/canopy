@@ -81,7 +81,7 @@ Check each, and show one table of what is there, with its version, and what is m
 | git | clones, worktrees | `git --version` |
 | uv | installs canopy | `uv --version` |
 | Go | builds treehouse at its pinned commit | `go version` |
-| Node 22.12+ and npm | the install builds the web UI; the sandbox installs `srt` with npm | `node --version`, `npm --version` |
+| Node 22.12+ and npm | the sandbox installs `srt` with npm; an install from git builds the web UI | `node --version`, `npm --version` |
 | OpenCode | canopy's agent runtime: 2.1.4 or later; 1, deprecated, only with `runtime.version = 1` | `opencode --version` |
 | gh (optional) | an HTTPS credential helper for git, `gh auth setup-git` | `gh --version` |
 
@@ -91,9 +91,10 @@ For each missing one, propose how to install it on this OS (the upstream install
 ## 3. Install treehouse and canopy
 
 README "Install" steps 1 and 2, with its exact commands: treehouse from source at the pinned commit (never a release,
-never `treehouse update`), then canopy with `uv tool install git+https://github.com/eddieland/canopy`, never
-`uv tool install canopy`, which is an unrelated project on PyPI. If canopy is already installed, ask whether to
-upgrade it with `--reinstall`.
+never `treehouse update`), then canopy with `uv tool install eddieland-canopy`, never `uv tool install canopy`,
+which is an unrelated project on PyPI. If canopy is already installed, ask whether to upgrade it with
+`uv tool upgrade eddieland-canopy`. One that `uv tool list` names `canopy` was installed from git before canopy went
+to PyPI: `uv tool uninstall canopy` first, or the new install refuses to replace its commands.
 
 Then check that `treehouse`, `canopy`, and `canopy-sandbox` are on `PATH` in a new login shell. If not, the usual fix
 is `$(go env GOPATH)/bin` for treehouse and `uv tool update-shell` for canopy; ask before you edit a startup file.

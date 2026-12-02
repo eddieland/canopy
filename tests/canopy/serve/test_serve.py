@@ -15,7 +15,6 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
-from importlib.metadata import version
 from pathlib import Path
 from typing import Final, override
 from unittest import mock
@@ -29,7 +28,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from canopy.core import conversation, db, epics, review_runs
 from canopy.core.context import Context, db_path
-from canopy.infra import logs
+from canopy.infra import distribution, logs
 from canopy.runs import tasks
 from canopy.serve import live, secret, server, views
 from canopy.serve import mock as serve_mock
@@ -1295,7 +1294,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
 
 def test_openapi_describes_every_route_parameter_error_and_field() -> None:
     schema = json.loads(invoke(main, ["openapi"]).stdout)
-    assert schema["info"]["version"] == version("canopy")
+    assert schema["info"]["version"] == distribution.version()
     assert schema["info"]["description"]
     tags = {t["name"] for t in schema["tags"] if t["description"]}
     assert len(tags) == len(schema["tags"])

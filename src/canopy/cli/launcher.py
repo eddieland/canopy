@@ -6,7 +6,8 @@ read. Any other arguments go to `canopy.cli.main`.
 """
 
 import sys
-from importlib.metadata import version
+
+from canopy.infra import distribution
 
 
 def main() -> int:
@@ -16,7 +17,7 @@ def main() -> int:
         The process exit code.
     """
     if sys.argv[1:] == ["--version"]:
-        sys.stdout.write(f"canopy {version('canopy')}\n")
+        sys.stdout.write(f"canopy {distribution.version()}\n")
         return 0
     # Imported here: it is what `--version` skips.
     from canopy.cli.main import main as run  # noqa: PLC0415
