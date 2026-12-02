@@ -9,7 +9,8 @@ ticks record or leave out, until what it names ends it:
 - a `needs_author` naming an item: its ticket's comment cursor, or the review cursor of the unit whose PR it is on,
   passes that item, so the overseer has handled it;
 - a `needs_author` and a `multi_repo`: the operator answers on the ticket after it, a message that answers questions;
-- a `notice_rerun`: a newer run of the check run it names is observed on its PR;
+- a `notice_rerun`: a newer run of the check it names, by a check run's or a commit status's run's number, is
+  observed on its PR;
 - any of them: its ticket is done, or the operator stopped it.
 
 The overseer cannot end one itself, but by moving a cursor past the item it names (TRUST_MODEL T1). A record that names
@@ -52,6 +53,8 @@ _AUTHOR_ITEMS: Final[frozenset[NumberedItem]] = frozenset(
         NumberedItem.REVIEW_RUN,
     },
 )
+#: What a `notice_rerun` may name: a check's run, a check run or a commit status's run.
+_RUN_ITEMS: Final[frozenset[NumberedItem]] = frozenset({NumberedItem.CHECK_RUN, NumberedItem.STATUS_RUN})
 
 
 @dataclass(frozen=True)
@@ -112,7 +115,7 @@ def _foreign(
     Returns:
         What is wrong with it; None when it is a comment on the ticket, or an item of its kind on one of its units' PRs.
     """
-    wanted = _AUTHOR_ITEMS if reason == NEEDS_AUTHOR else frozenset({NumberedItem.CHECK_RUN})
+    wanted = _AUTHOR_ITEMS if reason == NEEDS_AUTHOR else _RUN_ITEMS
     if item.kind not in wanted:
         return f"item {item.number} is a {item.kind}, which no {reason} names"
     if item.kind is NumberedItem.COMMENT:
@@ -212,7 +215,7 @@ def _ended(
     if reason == MULTI_REPO:
         return answered
     if reason == NOTICE_RERUN:
-        # A check run the journal no longer holds names no check: it stays, until its ticket is done or stopped.
+        # A run the journal no longer holds names no check: it stays, until its ticket is done or stopped.
         return item is not None and _rerun(conn, item)
     return False
 
@@ -229,7 +232,7 @@ def _passed(conn: sqlite3.Connection, key: str, item: records.ItemNumber) -> boo
         case NumberedItem.REVIEW | NumberedItem.REVIEW_COMMENT | NumberedItem.PR_COMMENT | NumberedItem.REVIEW_RUN:
             units = records.view(_Cursor, "review_cursor AS cursor").from_("ticket_units")
             query = units.where("ticket_key = ? AND pr_url = ?", key, item.subject)
-        case NumberedItem.CHECK_RUN:
+        case NumberedItem.CHECK_RUN | NumberedItem.STATUS_RUN:
             return False
         case _:
             assert_never(item.kind)
@@ -244,28 +247,36 @@ class _Cursor(records.View):
 
 
 def _rerun(conn: sqlite3.Connection, item: records.ItemNumber) -> bool:
-    """Whether a newer run of the check run `item` names is observed on its PR: a run of its name, numbered after it.
+    """Whether a newer run of the check whose run `item` names is observed on its PR: a run of its name, numbered after.
 
     Returns:
         True once one is.
     """
-    if item.kind is not NumberedItem.CHECK_RUN:
+    if item.kind not in _RUN_ITEMS:
         return False
     runs = [
         run
         for table in (
             records.view(_CheckRun).from_("observed_check_runs").where("pr_url = ?", item.subject),
             records.view(_CheckRun).from_("observed_checks").where("pr_url = ?", item.subject),
+            # A status has no run id; its runs are kept apart, each by its row.
+            records.view(_CheckRun, "name, NULL AS run_id, number")
+            .from_("observed_status_runs")
+            .where("pr_url = ? AND number IS NOT NULL", item.subject),
         )
         for run in table.all(conn)
     ]
-    names = {run.name for run in runs if str(run.run_id) == item.id}
+    if item.kind is NumberedItem.STATUS_RUN:
+        # A status's run is named by its row, which has no run id: its number tells it.
+        names = {run.name for run in runs if run.run_id is None and run.number == item.number}
+    else:
+        names = {run.name for run in runs if str(run.run_id) == item.id}
     return any(run.name in names and run.number is not None and run.number > item.number for run in runs)
 
 
 @dataclass(frozen=True)
 class _CheckRun(records.View):
-    """A check run observed on a PR, from either table that holds one: its check's name, its id, and its number."""
+    """A run of a check observed on a PR, from any table that holds one: its check's name, its id, and its number."""
 
     name: str
     run_id: int | None

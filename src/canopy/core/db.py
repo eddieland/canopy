@@ -13,7 +13,6 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping, 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, LiteralString, assert_never, overload
 
@@ -32,7 +31,7 @@ from canopy.core.vocab import (
     StartStatus,
     TickStatus,
 )
-from canopy.infra import procs, tracing
+from canopy.infra import distribution, procs, tracing
 from canopy.runtime.report import ToolUse, Usage
 
 if TYPE_CHECKING:
@@ -50,7 +49,7 @@ CLOSED_RATIONALE: Final = "closed"
 #: The version of canopy this process runs, recorded on each tick it starts (DESIGN §6). Read once, at import: an
 #: upgrade while `canopy loop` runs replaces the installed package's metadata, not the code this process loaded, so a
 #: read per tick would name the new release on ticks the old code ran.
-CANOPY_VERSION: Final = version("canopy")
+CANOPY_VERSION: Final = distribution.version()
 
 #: The cursors the `ticket-set` tool names, and the column each one updates. The comment cursor is the ticket's; the
 #: review and ci cursors are a unit's, since each unit has its own PR (DESIGN §18). The message cursor is a ticket's,
@@ -393,9 +392,12 @@ def set_tick_query(conn: sqlite3.Connection, tick_id: int, *, due: bool) -> None
     records.update(records.Tick).set(query_due=int(due)).where("id = ?", tick_id).run(conn)
 
 
-def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool) -> None:
-    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39)."""
-    records.update(records.Tick).set(overseer_ran=int(ran)).where("id = ?", tick_id).run(conn)
+def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool, left: int | None = None) -> None:
+    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39).
+
+    `left` is how many kinds of work its state block left the overseer; None where the caller did not count them.
+    """
+    records.update(records.Tick).set(overseer_ran=int(ran), left=left).where("id = ?", tick_id).run(conn)
 
 
 def last_query_at(conn: sqlite3.Connection) -> str | None:

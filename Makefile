@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := help
 
 .PHONY: help all check fmt lint test coverage snapshots ui-fmt ui-gen ui-check ui-e2e ui-build install-check
-.PHONY: sandbox-canary
+.PHONY: sandbox-canary linters lint-ruff-format lint-ruff lint-brash lint-pyrefly lint-rumdl lint-ec lint-shellcheck
+.PHONY: lint-actionlint lint-zizmor lint-tsc
 .PHONY: hooks screenshots test-plugin pool-contract treehouse prompt-sizes burn-in burn-in-py burn-in-ui ui-e2e-burn-in
 
 ##@ General
@@ -28,16 +29,44 @@ fmt: ui-fmt ## Run autoformatters (codemods, ruff imports and trailing commas, r
 # zizmor runs offline, so the lint needs no GitHub token and gives the same answer on every machine.
 # tsc checks the JSDoc types of the plugin canopy ships for its agents against the pinned OpenCode's (tests/plugins).
 # brash --check prints the diff a codemod would make and fails on one; `make fmt` applies it.
-lint: tests/plugins/node_modules ## Lint and type check: ruff, codemods, pyrefly, rumdl, ec, shellcheck, actionlint, ...
+# Each linter is a target of its own, `make lint-pyrefly`, so CI runs them all and names the ones that failed, where
+# `make lint` stops at the first. On GitHub Actions pyrefly also prints each error as an annotation on its line; ruff
+# and rumdl take the same from the variables CI's lint job sets.
+LINTERS := ruff-format ruff brash pyrefly rumdl ec shellcheck actionlint zizmor tsc
+
+lint: $(LINTERS:%=lint-%) ## Lint and type check: ruff, codemods, pyrefly, rumdl, ec, shellcheck, actionlint, ...
+
+linters: ## Print the name of each linter `make lint` runs, each a target of its own: `make lint-ruff`
+	@echo $(LINTERS)
+
+lint-ruff-format:
 	uv run ruff format --check .
+
+lint-ruff:
 	uv run ruff check .
+
+lint-brash:
 	uv run brash --check .
-	uv run pyrefly check
+
+lint-pyrefly:
+	uv run pyrefly check$(if $(GITHUB_ACTIONS), --output-format=full-text-with-github)
+
+lint-rumdl:
 	uv run rumdl check .
+
+lint-ec:
 	uv run ec
+
+lint-shellcheck:
 	uv run shellcheck $$(git ls-files '*.sh')
+
+lint-actionlint:
 	uv run actionlint
+
+lint-zizmor:
 	uv run zizmor --offline --quiet .
+
+lint-tsc: tests/plugins/node_modules
 	npm --prefix tests/plugins exec -- tsc -p tests/plugins
 
 # One worker per CPU. For one test or a debugger, run `uv run pytest` without -n: it stays serial.

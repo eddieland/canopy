@@ -48,7 +48,9 @@ A feedback plan, the one for what came back to a PR, lives on that PR's page, no
 that points there, and its run's page names the plan it wrote.
 
 The planner's word counts only until you've had one of your own. Once you've asked for changes, or asked for the plan
-by name with `canopy plan KEY`, every plan after waits on you, whatever the planner thinks. Edit an approved plan and
+by name with `canopy plan KEY`, every plan after waits on you, whatever the planner thinks. It doesn't count on a plan
+of three steps or more, or one whose planner recommends a [split](#large-plans-and-splits) or didn't say: a plan that
+big is worth your read, whatever the planner thinks of its own work. Edit an approved plan and
 it needs your approval again, as any plan does. The ticket's text can talk a planner into anything, including this,
 so the PR's review is still where the work gets judged.
 
@@ -59,7 +61,9 @@ A plan has a page of its own, so it gets the whole width and its comments get a 
 shows the same card. It says where the plan stands (`waiting on you`, in amber like everything else that is, then
 `approved` or `superseded`), which plan it is (`plan:2`), the run that wrote it and when, its **effort**, and how
 many comments are open. The effort is the planner's guess at how much work the plan is for the worker that follows
-it, `small`, `medium`, or `large`: a hint for your reading, which canopy acts on nowhere. **Approve** on the card
+it, `small`, `medium`, or `large`: a hint for your reading, which canopy acts on nowhere. A plan canopy counts large
+says **size** too, and one whose planner recommends a split says **split** (see
+[Large plans and splits](#large-plans-and-splits)). **Approve** on the card
 approves it as its file stands, for when you've already read it; **Open plan** opens its page, where the rest
 happens: comments, edits, asking for changes, skipping.
 
@@ -70,12 +74,13 @@ approval, to the implement. While you've picked nothing, the button reads **Appr
 planner's choices, and says so itself. In Attention, a `plan review` row says `2 decisions` beside its ticket's key,
 so you can tell a plan with questions from a rubber stamp before you open either.
 
-There, the plan opens in an editor. The page's title names the plan and its ticket, and the line under it says which
-run wrote it, when you approved it and how, whether its file was edited since, and its effort, then where its file
-is, with a copy button, for your own editor. A member of an epic
-gets one more line: `follows epic:2's plan`, the start of that plan's hash, and when you approved it, since its planner
-read the epic's approved plan beside the ticket. When you've approved a newer plan of the epic since, the line says so
-and when, and leaves what changed for you to read on [the epic's plan page](epics#an-epics-plan). The **Plan** panel's
+There, the plan opens in an editor. The page's title names the plan and its ticket, and the line under it says which run
+wrote it, when you approved it and how, whether its file was edited since, its effort, whether it's large, and the split
+its planner recommends, with its reason, then where its file is, with a copy button, for your own editor. A member of an
+epic gets one more line: `follows epic:2's plan`, the start of that plan's hash, and when you approved it, since its
+planner read the epic's approved plan beside the ticket. When you've approved a newer plan of the epic since, the line
+says so and when, and leaves what changed for you to read on [the epic's plan page](epics#an-epics-plan). The **Plan**
+panel's
 header says where it stands and how old it is. Under the plan, **Persona** names the persona its planner wrote in,
 with the start of its text's digest, and **Show instructions** opens exactly what that persona told it: canopy keeps
 each persona's text once per digest, so editing the file later doesn't rewrite history. See
@@ -140,6 +145,22 @@ for a PR description; the menu beside it has **Copy for a spreadsheet**, which p
 cells, and **Save as CSV**. A cell that starts with `=`, `+`, `-`, or `@` goes as text, behind a `'` that tells the
 spreadsheet so, and a planner's `=HYPERLINK(...)` arrives as words rather than as a formula in your sheet. A spreadsheet
 opening the CSV may show that `'`; better a stray apostrophe than a cell that runs. Numbers like `-3` stay numbers.
+
+## Large plans and splits
+
+Every plan has a `## Split` section. It says `None.`, or it lists the pieces the planner would land the work in, each
+its own PR: the steps each piece takes, which piece it comes after, and why a reviewer could approve one and reject its
+neighbor. The planner looks for one when the plan has three steps or more, or when it judges the work past about 400
+hand-written lines, lockfiles and generated files aside. That's where review cost doubled when canopy measured it, and
+nobody enjoys finding out a ticket was too big from an 1800-line PR.
+
+canopy counts the steps itself, whatever the planner said. A plan of three or more is marked large: its `plan review`
+item in [Attention](attention) says `large, 4 steps`, and so do the card and the plan's page. It's a note, not an
+alarm. It refuses nothing, about one plan in three gets it, and the steps are a guess at a diff, not a measurement of
+one.
+
+For now, the split is advice for your reading. Approving the plan approves all of it, and the worker does the whole
+plan as one piece of work, filing none of the pieces.
 
 ## Diagrams
 

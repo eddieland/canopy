@@ -231,6 +231,18 @@ class PlanEffort(StrEnum):
     LARGE = "large"
 
 
+class PlanSplit(StrEnum):
+    """Whether a plan's planner recommends splitting its work into pieces, each its own PR (DESIGN §25).
+
+    `plans.split`; NULL when the planner said neither. Only `none` lets its planner's approval count.
+    """
+
+    #: The work is one piece: the plan's `## Split` says `None.`
+    NONE = "none"
+    #: The plan's `## Split` lists the pieces the work divides into.
+    RECOMMENDED = "recommended"
+
+
 class FlakyCause(StrEnum):
     """Where a failed check a `resume` worker left as flaky failed, as it judged from evidence (DESIGN §23).
 
@@ -576,6 +588,8 @@ class NumberedItem(StrEnum):
     REVIEW_COMMENT = "review_comment"
     PR_COMMENT = "pr_comment"
     CHECK_RUN = "check_run"
+    #: A commit status's run, by its row in `observed_status_runs`: numbered when first observed ended, not started.
+    STATUS_RUN = "status_run"
     REVIEW_RUN = "review_run"
 
 
@@ -781,3 +795,17 @@ class RequestAction(StrEnum):
     WAIT = "wait"
     #: End the request, for the reason it names: the PR merged, closed, in no repository here, or already reviewed.
     END = "end"
+
+
+class FileKind(StrEnum):
+    """Who wrote a file a run changed, as canopy classed it, `run_change_files.kind` (DESIGN §45)."""
+
+    #: Written by hand: what nothing below names.
+    HAND = "hand"
+    #: Written by a tool, or vendored from elsewhere, as the repository's `.gitattributes`, canopy's own list, or the
+    #: map's `generated_paths` say.
+    GENERATED = "generated"
+    #: A package manager's lockfile.
+    LOCKFILE = "lockfile"
+    #: A test's recorded snapshot.
+    SNAPSHOT = "snapshot"

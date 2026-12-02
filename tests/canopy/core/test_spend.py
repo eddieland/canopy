@@ -14,9 +14,9 @@ import pytest
 from canopy.cli.main import main
 from canopy.core import db, run_models, runtime_sessions, spend, sql
 from canopy.core.run_models import Due, RunTable
-from canopy.core.vocab import ModelsRead
+from canopy.core.vocab import ModelsRead, RunKind, RunStatus
 from canopy.runtime.report import ModelUse, SessionPage, SessionSpend, ToolUse, Usage
-from tests.canopy.helpers import earlier, in_zone
+from tests.canopy.helpers import earlier, in_zone, worker_ran
 from tests.conftest import CanopyEnv, Journals
 
 NOW: Final = datetime(2026, 10, 8, 12, tzinfo=UTC)
@@ -601,6 +601,96 @@ def test_plan_runs_are_a_kind_of_their_own_with_old_triages_among_them(
     assert out[-1] == "No cost reported: 1 of 4 plan runs."
 
 
+def test_worker_runs_are_split_by_what_each_did_with_a_run_s_cost_and_share(tmp_path: Path, journals: Journals) -> None:
+    """An implement reads apart from a resume, an old fix-ci among the resumes; a plan run is no worker's."""
+    conn = journals.open(tmp_path / "canopy.db")
+    t = tick(conn, earlier(NOW, 0), 1.0)
+    for kind, cost in (
+        (RunKind.IMPLEMENT, 0.6),
+        (RunKind.IMPLEMENT, 0.5),
+        (RunKind.IMPLEMENT, None),  # reported nothing: no part of a run's cost
+        (RunKind.RESUME, 0.3),
+        (RunKind.FIX_CI, 0.2),
+        (RunKind.FEEDBACK_PLAN, 0.4),
+    ):
+        worker_ran(conn, kind, earlier(NOW, 1), cost=cost)
+    worker_ran(conn, RunKind.RESUME, earlier(NOW, 9), cost=5.0)  # before the window
+    plan_run(conn, t, "PROJ-1", earlier(NOW, 0), 1.0)
+
+    found = spend.breakdown(conn, NOW, 7, state_dir=STATE_DIR)
+    assert found.totals.total == pytest.approx(4.0)
+    assert [(w.kind, w.runs, w.priced) for w in found.worker_kinds] == [
+        (RunKind.IMPLEMENT, 3, 2),
+        (RunKind.RESUME, 2, 2),
+        (RunKind.FEEDBACK_PLAN, 1, 1),
+    ]
+    implement, resume, feedback = found.worker_kinds
+    assert (implement.cost_usd, implement.per_run_usd, implement.share) == (
+        pytest.approx(1.1),
+        pytest.approx(0.55),
+        pytest.approx(1.1 / 4.0),
+    )
+    assert (resume.cost_usd, resume.per_run_usd, resume.share) == (
+        pytest.approx(0.5),
+        pytest.approx(0.25),
+        pytest.approx(0.125),
+    )
+    # The parts add up to the kind they break down.
+    assert sum(w.cost_usd or 0.0 for w in found.worker_kinds) == pytest.approx(found.totals.workers)
+    assert feedback.per_run_usd == pytest.approx(0.4)
+
+
+def test_worker_runs_that_reported_no_cost_have_no_cost_a_run(tmp_path: Path, journals: Journals) -> None:
+    conn = journals.open(tmp_path / "canopy.db")
+    worker_ran(conn, RunKind.RESUME, earlier(NOW, 0), status=RunStatus.RUNNING)
+    found = spend.breakdown(conn, NOW, 1, state_dir=STATE_DIR)
+    assert found.worker_kinds == [
+        spend.WorkerKindSpend(kind=RunKind.RESUME, runs=1, priced=0, cost_usd=None, per_run_usd=None, share=None),
+    ]
+    assert spend.breakdown(conn, NOW + timedelta(days=9), 1, state_dir=STATE_DIR).worker_kinds == []
+
+
+def test_canopy_spend_prints_the_worker_runs_by_what_each_did(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    now = noon_today()
+    conn = canopy_env.journal()
+    tick(conn, earlier(now, 0), 1.0)
+    worker_ran(conn, RunKind.IMPLEMENT, earlier(now, 0, 1), cost=2.0)
+    worker_ran(conn, RunKind.RESUME, earlier(now, 0, 1), cost=0.5)
+    worker_ran(conn, RunKind.RESUME, earlier(now, 0, 1), cost=0.5)
+    assert main(["spend", "--days", "1"]) == 0
+    words = [line.split() for line in capsys.readouterr().out.splitlines()]
+    at = words.index(["worker", "run", "runs", "spent", "per", "run", "share"])
+    # The note after the two rows ends the table, so a third row would fail here.
+    assert words[at + 1 : at + 3] == [
+        ["implement", "1", "$2.00", "$2.00", "50.0%"],
+        ["resume", "2", "$1.00", "$0.50", "25.0%"],
+    ]
+    assert words[at + 3][:2] == ["Per", "run"]
+
+    assert main(["spend", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["worker_kinds"][1] == {
+        "kind": "resume",
+        "runs": 2,
+        "priced": 2,
+        "cost_usd": 1.0,
+        "per_run_usd": 0.5,
+        "share": 0.25,
+    }
+
+
+def test_canopy_spend_says_when_no_worker_run_started(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    canopy_env.journal()
+    assert main(["spend", "--days", "1"]) == 0
+    assert "No worker run started." in capsys.readouterr().out.splitlines()
+
+
 def first_call(sent: int, written: int, read: int | None = None) -> Usage:
     """What a run reported whose first model call was sent `sent` tokens and wrote `written` of them to the cache.
 
@@ -1001,6 +1091,28 @@ def test_each_kind_s_spend_is_split_by_the_models_its_sessions_name(tmp_path: Pa
     assert {(m.workspace_runs, m.workspace_cost_usd) for m in found} == {(None, None)}  # the workspace's own
 
 
+def test_a_models_runs_say_how_many_ended_and_how_many_of_those_failed(tmp_path: Path, journals: Journals) -> None:
+    """Failed is as `canopy health` counts it: a worker that asked a question did not fail; a running one is open."""
+    conn = journals.open(tmp_path / "canopy.db")
+    ticket(conn, "PROJ-1")
+    first = tick(conn, earlier(NOW, 0, 3), 0.5)
+    served(conn, "ticks", first, ("anthropic/claude-haiku", 1, 0.5))
+    failed = tick(conn, earlier(NOW, 0, 2), 0.5, status="overseer_failed")
+    served(conn, "ticks", failed, ("anthropic/claude-haiku", 1, 0.5))
+    for n, status in enumerate(["done", "blocked", "crashed", "unpushed", "running"], start=1):
+        run(conn, first, "PROJ-1", earlier(NOW, 0, 2), 1.0, None)
+        conn.execute("UPDATE runs SET status = ? WHERE id = ?", (status, n))
+        served(conn, "runs", n, ("openai/gpt-x", 1, 1.0))
+    run(conn, first, "PROJ-1", earlier(NOW, 0, 2), 1.0, None)  # no session: no model named
+    conn.execute("UPDATE runs SET status = 'timeout' WHERE id = 6")
+    found = spend.breakdown(conn, NOW, 1, state_dir=STATE_DIR).models
+    assert [(m.kind, m.model, m.runs, m.ended, m.failed) for m in found] == [
+        ("overseer", "anthropic/claude-haiku", 2, 2, 1),
+        ("workers", "openai/gpt-x", 5, 4, 2),
+        ("workers", None, 1, 1, 1),
+    ]
+
+
 def test_the_runs_no_session_named_a_model_for_are_unread_apart_from_none(tmp_path: Path, journals: Journals) -> None:
     """Unread is a session canopy has yet to read: running, never read, or a failed read; the rest were read to none."""
     conn = journals.open(tmp_path / "canopy.db")
@@ -1130,14 +1242,16 @@ def test_canopy_spend_prints_the_spend_by_model(canopy_env: CanopyEnv, capsys: p
     assert main(["spend", "--days", "1"]) == 0
     out = capsys.readouterr().out.splitlines()
     start = out.index(next(line for line in out if line.startswith("model ")))
-    assert [line.split() for line in out[start : start + 6]] == [
-        ["model", "kind", "runs", "replies", "spent"],
-        ["anthropic/claude-haiku", "overseer", "1", "4", "$0.50"],
-        ["(unread)", "overseer", "1", "-", "$0.25"],
-        ["openai/gpt-x", "workers", "2", "15", "$3.00"],
-        ["anthropic/claude-sonnet", "workers", "1", "6", "$2.00"],
-        ["A", "run", "on", "two", "models", "counts", "under", "each."],
+    assert [line.split() for line in out[start : start + 5]] == [
+        ["model", "kind", "runs", "replies", "spent", "failed"],
+        ["anthropic/claude-haiku", "overseer", "1", "4", "$0.50", "0/1"],
+        ["(unread)", "overseer", "1", "-", "$0.25", "0/1"],
+        ["openai/gpt-x", "workers", "2", "15", "$3.00", "0/2"],
+        ["anthropic/claude-sonnet", "workers", "1", "6", "$2.00", "0/1"],
     ]
+    assert out[start + 5] == (
+        "A run on two models counts under each. Failed is failed/ended, as `canopy health` counts."
+    )
 
 
 def test_canopy_spend_says_when_no_run_s_models_were_read(

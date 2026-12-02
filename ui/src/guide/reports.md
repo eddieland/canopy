@@ -154,10 +154,13 @@ rail's. Then:
   each model summed over every kind of run; the **kind** filter in its header narrows it to the overseer's, the
   workers', or any other kind the window has runs of. A run that switched models counts under both, with its share
   of the cost under each, so the runs column won't add up to the kind's. **per run** is what a model spent over its
-  runs, which is how you compare a model that ran twice with one that ran twenty times. A model's runs that asked
-  for something else get a row of their own, marked with what they asked for: `via github-copilot/auto` for a router,
-  one you [named](runs#the-runs-page) included, which is how you learn what your router has been buying on your
-  behalf, and `asked X` for a model that simply
+  runs, which is how you compare a model that ran twice with one that ran twenty times. **failed** is how many of its
+  runs that ended failed, as [Health](#the-health-page) counts them; hover it for `2 of 14 runs failed, 14%`. Read it
+  with the sample size, and with the tickets in mind: a model you tried on the three gnarliest tickets of the month
+  will look worse than it is, and one that only ever did dependency bumps will look like a genius. A model's runs that
+  asked for something else get a row of their own, marked with what they asked for: `via github-copilot/auto` for a
+  router, one you [named](runs#the-runs-page) included, which is how you learn what your router has been buying on
+  your behalf, and `asked X` for a model that simply
   didn't serve. The runs no session named a
   model for sit last, at what they reported costing, in two rows. **unread** is the ones whose sessions canopy hasn't
   read yet: still running, waiting for a tick to read them, or a read that failed and will be tried again. The header
@@ -404,6 +407,17 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   median, and the table folded under it holds the same numbers. The median for the whole window is the **median first
   review** tile above. A PR canopy read before it kept GitHub's times, or one still a draft, has no start, so its
   reviews are counted apart rather than drag the median somewhere imaginary; the tile's tip says how many.
+- **Who did what by day**: a lane for each reviewer, their name over the window's days, with a bar on every day they
+  left something, stacked by what it was: an approval, a review that asked for changes, a review that only commented,
+  or a plain comment. The days line up with the first reviews chart above, so you can drop your eye from a slow first
+  review to who was around that day. Every lane shares one scale, so a tall bar is a busy day whoever's lane it's in,
+  and the tallest says its count. A day far busier than the rest, the reviewer who left forty comments in one sitting,
+  is drawn to the top with a notch through it and its real count, rather than squash everyone else's week into a row
+  of dashes. Each lane's total is at the end of its line; hover a bar for its counts. The eight busiest reviewers get
+  a lane each and the rest share one, because a chart with forty lanes is a spreadsheet with ambitions. **Export** in
+  the panel's header takes it with you: the picture as a PNG or an SVG, in the theme you're looking at, or copied as
+  an image, and the numbers as CSV, a row for each reviewer's day. The files are made in your browser; nothing is sent
+  anywhere.
 - **Who reviews**: each reviewer with their reviews, the ones that asked for changes and the ones that **approved**,
   comments, the PRs they reviewed, and their median wait from a PR's start to their own first review of it. Their
   reviews have a bar against the busiest reviewer's and their wait one against the slowest's, so you can tell the
@@ -414,8 +428,10 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   keep needing three resumes, the planner is an optimist, and now you have the receipts.
 - **Feedback rounds**: each feedback plan written in the window, with its ticket, who approved it (you on the web, you
   from the CLI, or the planner when it judged the plan needs no review), its effort, the resumes that went ahead on it
-  with what the round spent, and its **turnaround**. Hover a turnaround for its parts, or a dash for the step its clock
-  still waits on.
+  with what the round spent, and its **turnaround**. With `policy.feedback_plan` off, canopy answers feedback with no
+  plan, so each resume that started for a review or a reply is a round of its own, marked **no plan**; a resume for red
+  checks or a conflict alone is not a round. Hover a turnaround for its parts, or a dash for the step its clock still
+  waits on.
 - **canopy's reviewer**: its review **runs**, what they **cost**, the **findings dismissed**, and the **drafts
   published** as figures across the top; hover the last for where every draft stands. Under them, its runs by purpose
   (`own` for a ticket's PR, `request` for one you asked for) and how they ended, with what they cost, and the findings
@@ -423,12 +439,14 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   `trust.trusted_reviewers`, which decides whether workers act on its findings without you.
 - **By pull request**: each PR with its ticket, time to first review with a bar against the slowest PR's, reviews,
   changes requested, **approved**, comments, feedback rounds, the **rounds to approval**, what those rounds cost, and
-  the time from ready to merge. Rounds to approval counts the feedback plans approved before its first approval: `0`
-  means a reviewer approved it before canopy had to answer anything, and a dash that nobody has approved it yet.
+  the time from ready to merge. Rounds to approval counts the rounds that went ahead before its first approval, a plan
+  approved or a resume without one: `0` means a reviewer approved it before canopy had to answer anything, and a dash
+  that nobody has approved it yet.
 
 The rest of the page times your reviewers; **turnaround** times canopy. It runs from the review that started a round
 to the push that answered it, in four parts: review to plan, plan to your approval (or the planner's), approval to
-the resume starting, and the resume to its push. A push is seen as the first check run on a new head, so a PR whose
+the resume starting, and the resume to its push. A round with no plan has two: review to the resume starting, and the
+resume to its push. A push is seen as the first check run on a new head, so a PR whose
 checks no source watches never stops the clock, and its round goes untimed rather than guessed at. The tile is the
 median of the rounds answered in the window, and its tip has each part's own median, which is where you learn
 whether a round takes four hours because the planner is slow or because the plan sat waiting on you over lunch. Each

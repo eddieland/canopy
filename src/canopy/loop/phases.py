@@ -251,6 +251,11 @@ class Compared:
     why: str | None = None
     #: What a disagreement is about; None when it agrees or is stale.
     mismatch: Mismatch | None = None
+    #: On a disagreement, the overseer's decision, its actions in the order recorded; empty otherwise, or when it
+    #: decided nothing.
+    decided: Sequence[str] = ()
+    #: On a disagreement, the actions the rows that held allow, sorted; empty otherwise, or when they allow none.
+    allowed: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -518,11 +523,12 @@ def _compared(
     action_wrong = not any(a in allowed for a in chosen)
     if not phase_wrong and not action_wrong:
         return Compared(key, "agrees")
+    allows = tuple(sorted(allowed))
     wrong = list(phase_wrong)
     if action_wrong:
-        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(sorted(allowed)) or 'nothing'}")
+        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(allows) or 'nothing'}")
     mismatch: Mismatch = "both" if phase_wrong and action_wrong else "phase" if phase_wrong else "action"
-    return Compared(key, "disagrees", "; ".join(wrong), mismatch)
+    return Compared(key, "disagrees", "; ".join(wrong), mismatch, decided=tuple(chosen), allowed=allows)
 
 
 def _allowed(subjects: Sequence[records.Derivation], chosen: Sequence[str]) -> tuple[set[str], list[str]]:
@@ -873,19 +879,19 @@ class _World:
     def _ci(self, repo: str, pr: records.ObservedPr, unit: records.TicketUnit) -> tuple[list[Phase], bool]:
         """Derive the CI rows from the PR's checks at its head, those its repository gives no other role (§30).
 
-        A failure is new when its check run was first observed after the unit's `ci` cursor, a journal number (§35); a
-        commit status, which has no run, only while the cursor is empty.
+        A failure is new when its run, a check run or a commit status's, was first observed ended after the unit's `ci`
+        cursor, a journal number (§35); one with no number, a status run that ended before runs were numbered, only
+        while the cursor is empty. A check the repository requires that has not reported at the head is pending.
 
         Returns:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.
         """
         roles = self.ctx.workspace.check_roles(repo)
         ci = [
-            c
-            for c in self.checks.get(pr.url, [])
-            if c.head_sha == pr.head_sha and roles.get(c.name, CheckRole.CI) is CheckRole.CI
+            c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha and roles.role(c.name) is CheckRole.CI
         ]
-        pending = any(c.status is not CheckStatus.COMPLETED for c in ci)
+        missing = roles.required - {c.name for c in ci}
+        pending = bool(missing) or any(c.status is not CheckStatus.COMPLETED for c in ci)
         failed = [c for c in ci if c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED]
         phases = [Phase.CI_RUNNING] if pending else []
         cursor = unit.ci_cursor

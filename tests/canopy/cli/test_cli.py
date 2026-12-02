@@ -4,7 +4,6 @@ import os
 import pkgutil
 import sys
 from collections.abc import Iterable
-from importlib.metadata import version
 from pathlib import Path
 from unittest import mock
 
@@ -15,14 +14,14 @@ from canopy import cli as cli_package
 from canopy.cli import launcher
 from canopy.cli import main as cli_main
 from canopy.cli.main import main
-from canopy.infra import procs, resources
+from canopy.infra import distribution, procs, resources
 from tests.canopy.helpers import present
 from tests.conftest import CanopyEnv
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == f"canopy {version('canopy')}"
+    assert capsys.readouterr().out.strip() == f"canopy {distribution.version()}"
 
 
 def test_the_console_script_answers_version_without_loading_the_cli() -> None:
@@ -34,14 +33,14 @@ def test_the_console_script_answers_version_without_loading_the_cli() -> None:
     result = procs.SubprocessRunner().run([sys.executable, "-c", code])
     assert result.ok, result.stderr
     said, code, *imported = result.stdout.splitlines()
-    assert (said, code) == (f"canopy {version('canopy')}", "0")
+    assert (said, code) == (f"canopy {distribution.version()}", "0")
     assert {"click", "pydantic", "canopy.cli.main", "canopy.core.config"}.isdisjoint(imported)
 
 
 def test_python_m_canopy_answers_version_as_the_console_script_does() -> None:
     result = procs.SubprocessRunner().run([sys.executable, "-m", "canopy", "--version"])
     assert result.ok, result.stderr
-    assert result.stdout == f"canopy {version('canopy')}\n"
+    assert result.stdout == f"canopy {distribution.version()}\n"
 
 
 @pytest.mark.parametrize("argv", [["--help"], ["--version", "--help"], ["--help", "--version"]])
@@ -53,7 +52,7 @@ def test_the_console_script_hands_anything_but_version_alone_to_the_cli(
         assert launcher.main() == 0
     out = capsys.readouterr().out
     # click handles the flag it reads first.
-    assert out.startswith("Usage: canopy") if argv[0] == "--help" else out == f"canopy {version('canopy')}\n"
+    assert out.startswith("Usage: canopy") if argv[0] == "--help" else out == f"canopy {distribution.version()}\n"
 
 
 @pytest.mark.parametrize("argv", [["--help"], ["-h"], []])

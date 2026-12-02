@@ -3,8 +3,10 @@
 `canopy config show` prints them, so a chore that recommends a setting can see what it is now and whether a file set
 it, and name only keys that exist. Only a number, a switch, or a choice is shown, each chore's among them: a key that
 holds text, a command, a path, or a table of those may name a host, carry a token, or say what the operator kept off
-the tracker, and an agent that reads this reports what it reads. It reads only, so the overseer's reach to it changes
-nothing it can do.
+the tracker, and an agent that reads this reports what it reads. The one list of text shown is `TEXT_LISTS`'s:
+`trust.trusted_reviewers`, logins and `canopy:review`, which the overseer's state block carries already, and which
+says before any review setting whether canopy's own findings go to a worker unasked. It reads only, so the overseer's
+reach to it changes nothing it can do.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
-from typing import TYPE_CHECKING, Annotated, Literal, TypeAliasType, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAliasType, Union, get_args, get_origin
 
 from pydantic.fields import FieldInfo
 
@@ -33,8 +35,12 @@ class Layer(StrEnum):
     PRIVATE = "private"
 
 
-#: A value as JSON holds it: a number, a switch, a choice, a list of choices, or None for unset.
+#: A value as JSON holds it: a number, a switch, a choice, a list of choices or of text, or None for unset.
 type Value = int | float | bool | str | Sequence[str] | None
+
+#: The keys that hold a list of text and are shown all the same, as a list of no choices: each entry names no host and
+#: carries no token.
+TEXT_LISTS: Final = frozenset({"trust.trusted_reviewers"})
 
 
 @dataclass(frozen=True)
@@ -63,7 +69,8 @@ def settings(cfg: Config, origin: Mapping[str, Path], files: tuple[Path, Path, P
     `origin` is `config.origins`, and `files` is `config.config_files`, for the workspace `cfg` was loaded for.
 
     Returns:
-        A setting for every number, switch, and choice in the schema, and in each chore's table.
+        A setting for every number, switch, and choice in the schema, and in each chore's table, and for each key of
+        `TEXT_LISTS`.
     """
     layers = dict(zip(files, Layer, strict=True))
     found: list[Setting] = []
@@ -85,9 +92,9 @@ def settings(cfg: Config, origin: Mapping[str, Path], files: tuple[Path, Path, P
     return found
 
 
-# The setting of a key shown, or None for one that is not a number, a switch, or a choice.
+# The setting of a key shown, or None for one that is not a number, a switch, a choice, or one of `TEXT_LISTS`.
 def _setting(name: str, field: FieldInfo, value: object, set_in: Layer | None) -> Setting | None:
-    kind = _kind(field.annotation)
+    kind = () if name in TEXT_LISTS else _kind(field.annotation)
     if kind is None:
         return None
     low, high = _bounds(field)

@@ -194,6 +194,9 @@ class Rendered:
     values: Mapping[str, str]
     required: tuple[str, ...]
     ids: tuple[int, ...] = ()
+    #: How many notes, and lessons, each digest's cap left out; None for a tier not rendered at `use`.
+    notes_left_out: int | None = None
+    lessons_left_out: int | None = None
 
 
 def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, repos: Collection[str]) -> Rendered | None:
@@ -215,6 +218,8 @@ def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, rep
     values: dict[str, str] = {}
     required: list[str] = []
     ids: list[int] = []
+    notes_left_out: int | None = None
+    lessons_left_out: int | None = None
     if modes.ticket_notes is MemoryMode.USE:
         digest = ticket_digest(conn, key)
         # It starts the line of the heading after it, so it ends with the blank line before that heading; a ticket with
@@ -222,17 +227,26 @@ def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, rep
         values[TICKET_MEMORY] = f"{digest.text}\n\n" if digest.ids or digest.left_out else ""
         required.append(TICKET_MEMORY)
         ids.extend(digest.ids)
+        notes_left_out = digest.left_out
     if modes.proposals is MemoryMode.USE:
         lessons = lessons_digest(conn, repos, cite=True)
         # It ends the standing instructions' last line, so it starts with the blank line after them.
         values[WORKSPACE_LESSONS] = f"\n\n{lessons.text}"
         required.append(WORKSPACE_LESSONS)
         ids.extend(lessons.ids)
-    return Rendered(modes=modes, values=values, required=tuple(required), ids=tuple(ids))
+        lessons_left_out = lessons.left_out
+    return Rendered(
+        modes=modes,
+        values=values,
+        required=tuple(required),
+        ids=tuple(ids),
+        notes_left_out=notes_left_out,
+        lessons_left_out=lessons_left_out,
+    )
 
 
 def record_rendered(conn: sqlite3.Connection, run_id: int, rendered: Rendered) -> None:
-    """Record what run `run_id`'s prompt was rendered under: each tier's mode, and the ids rendered into it.
+    """Record what run `run_id`'s prompt was rendered under: each tier's mode, the ids rendered, and those left out.
 
     Call inside the transaction that inserts the run (`db.insert_run`), so a run and what it read are one fact.
     """
@@ -241,6 +255,8 @@ def record_rendered(conn: sqlite3.Connection, run_id: int, rendered: Rendered) -
         run_id=run_id,
         ticket_notes=rendered.modes.ticket_notes,
         proposals=rendered.modes.proposals,
+        notes_left_out=rendered.notes_left_out,
+        lessons_left_out=rendered.lessons_left_out,
     ).run(conn)
     records.insert_rows(records.MemoryRead, ("run_id", "memory_id")).many(conn, [(run_id, i) for i in rendered.ids])
 

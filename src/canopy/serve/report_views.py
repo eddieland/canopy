@@ -81,6 +81,7 @@ from canopy.serve.schema.reports import (
     ReportTokens,
 )
 from canopy.serve.schema.review_report import (
+    ReviewsActivity,
     ReviewsDay,
     ReviewsDismissals,
     ReviewsDrafts,
@@ -330,6 +331,17 @@ def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
                 median_wait_hours=_hours(d.median_wait),
             )
             for d in found.per_day
+        ],
+        activity=[
+            ReviewsActivity(
+                day=a.day,
+                author=a.author,
+                approved=a.approved,
+                changes_requested=a.changes_requested,
+                commented=a.commented,
+                comments=a.comments,
+            )
+            for a in found.activity
         ],
         reviewers=[
             ReviewsReviewer(
@@ -928,8 +940,8 @@ def _turnaround(found: review_report.Turnaround | None) -> ReviewsTurnaround | N
     if found is None:
         return None
     return ReviewsTurnaround(
-        to_plan_hours=found.to_plan.total_seconds() / 3600,
-        to_approval_hours=found.to_approval.total_seconds() / 3600,
+        to_plan_hours=_hours(found.to_plan),
+        to_approval_hours=_hours(found.to_approval),
         to_resume_hours=found.to_resume.total_seconds() / 3600,
         to_push_hours=found.to_push.total_seconds() / 3600,
     )

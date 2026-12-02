@@ -170,7 +170,8 @@ The **Transcript** is the run's session, from its log, oldest first, strung on o
 is something the agent said, a dot a tool call, cyan when it worked and red when it didn't, and a diamond the end of a
 model call, whose darker band closes the turn above it:
 
-- its text, with its reasoning set in italics and marked `thinking`. Long thinking shows its first four lines and
+- its text, with its reasoning set in italics and marked `thinking`, its **bold**, *emphasis*, ~~struck~~, and
+  `code` drawn as such rather than left as asterisks. Long thinking shows its first four lines and
   **show N more lines** for the rest, since a model that thinks out loud rarely thinks briefly. **All open**, or a
   search that finds a line in the folded part, shows it whole;
 - each tool call, with an icon for the kind of thing it did (ran a command, read, wrote, searched), what it did, and
@@ -213,7 +214,9 @@ transcript never passes for a short session. **Find lines** searches the transcr
 Escape clears it. On a long session the rows take a moment to catch up with what you typed: until they do, the count
 says `searching…` and the last search's rows stay, dimmed, so an old count never answers a new question. **By call**
 groups the events by model call instead, each call one row that opens to the same input and output; a session of one
-call has nothing to group, so it has no By call.
+call has nothing to group, so it has no By call. **Thinking** keeps only the agent's thinking, in order, for when you
+want the reasoning without the tool calls between it; Find lines then searches the thoughts alone. It and By call
+take turns, and a session that never thought, or did nothing else, doesn't offer it.
 **All open** opens every call at once, for when you'd rather scroll than click.
 
 A long session draws its first 1,000 rows in a box that scrolls on its own, so the panels below the transcript don't

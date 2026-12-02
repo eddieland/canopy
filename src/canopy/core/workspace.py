@@ -12,9 +12,11 @@ web UI's branch links. A branch URL is only ever a link.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -28,6 +30,7 @@ from pydantic import (
     StrictBool,
     StrictStr,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
@@ -52,6 +55,9 @@ DESKS_DIR: Final = "desks"
 MAX_SUMMARY: Final = 200
 #: The longest name of a check a repository's `checks` names: a connector's longest (DESIGN §30).
 MAX_CHECK_NAME: Final = 200
+#: The characters that make a key of a repository's `checks` a pattern of names: `*` matches any run of characters,
+#: `?` any one.
+CHECK_WILDCARDS: Final = "*?"
 #: Where a repository's `branch_url` puts a branch's name.
 BRANCH_NAME: Final = "{branch}"
 #: A GitHub clone URL as `git clone` takes it: https (credentials allowed, and dropped), scp-style SSH, or ssh://, with
@@ -76,6 +82,73 @@ class CheckRole(StrEnum):
     #: A job that only fans the others in, such as a required summary job, red whenever one of them is: left out of the
     #: checks, which count each failure once already, in the job that failed.
     ROLLUP = "rollup"
+
+
+@dataclass(frozen=True)
+class CheckRules:
+    """The roles a repository's map gives its checks, and the CI checks it requires at a PR's head (DESIGN §30)."""
+
+    #: The role of each check the map names, by its exact name or by a pattern of names (`CHECK_WILDCARDS`).
+    roles: Mapping[str, CheckRole] = field(default_factory=dict[str, CheckRole])
+    #: The CI checks, by exact name, a PR's head has to report before it passes its checks.
+    required: AbstractSet[str] = frozenset()
+
+    def role(self, name: str) -> CheckRole:
+        """Return the role of the check `name`.
+
+        Its exact name wins. Otherwise the most specific pattern that matches it does: the one with the most characters
+        other than wildcards, and of those the first in sorted order. A check nothing matches is CI.
+
+        Returns:
+            The role.
+        """
+        exact = self.roles.get(name)
+        if exact is not None:
+            return exact
+        matched = [key for key in self.roles if _is_check_pattern(key) and _glob_matches(key, name)]
+        if not matched:
+            return CheckRole.CI
+        return self.roles[min(matched, key=lambda key: (-sum(c not in CHECK_WILDCARDS for c in key), key))]
+
+    @property
+    def not_ci(self) -> Container[str]:
+        """The checks whose role is not CI, as a container of their names: `name in rules.not_ci`."""
+        return _NotCi(self)
+
+
+def _is_check_pattern(key: str) -> bool:
+    # Whether a key of a repository's `checks` is a pattern of names rather than one exact name.
+    return any(c in CHECK_WILDCARDS for c in key)
+
+
+def _glob_matches(pattern: str, name: str) -> bool:
+    # Only the two wildcards, as a check's name may hold `[` or `\`, which `fnmatch` reads as a class or an escape. A
+    # star gives up one more character each time what follows it fails, so a match takes at most the product of the
+    # lengths, where a regular expression of many stars could backtrack for as long as the map's author liked.
+    p = n = 0
+    star, mark = -1, 0
+    while n < len(name):
+        # A star in the pattern is a wildcard even where the name holds a `*` too, so it is tried first.
+        if p < len(pattern) and pattern[p] == "*":
+            star, mark, p = p, n, p + 1
+        elif p < len(pattern) and pattern[p] in {"?", name[n]}:
+            p, n = p + 1, n + 1
+        elif star >= 0:
+            mark += 1
+            p, n = star + 1, mark
+        else:
+            return False
+    return all(c == "*" for c in pattern[p:])
+
+
+@dataclass(frozen=True)
+class _NotCi:
+    """The names of the checks `rules` gives a role other than CI."""
+
+    rules: CheckRules
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and self.rules.role(name) is not CheckRole.CI
 
 
 def _summary(value: str) -> str:
@@ -129,6 +202,32 @@ def impact_path(value: str) -> str:
     return value
 
 
+def covers(entry: str, path: str) -> bool:
+    """Return whether `entry`, a path or pattern `impact_path` takes, covers `path`, from the root as git names it.
+
+    An entry covers the paths it matches and everything under them, compared by whole components: `.agents/` and
+    `.agents` both cover `.agents/x.md`, and neither `.agentsrc`. Within a component `*` matches any run of characters
+    and `?` one; a component `**` matches any number of components, none included, so `**/OWNERS` covers `OWNERS` and
+    `services/billing/OWNERS`, and `services/*/migrations/` covers `services/billing/migrations/0001.py`.
+
+    Returns:
+        True when it does.
+    """
+    components = path.split("/")
+    # Walks the parts once, keeping every count of components they can have matched so far, so a pattern with many
+    # wildcards costs parts times components, never the backtracking of one regular expression over the whole path.
+    # Any count left at the end is a prefix the pattern matches, and an entry covers everything under what it matches.
+    reached = {0}
+    for part in entry.removesuffix("/").split("/"):
+        if part == "**":
+            reached = set(range(min(reached), len(components) + 1))
+        else:
+            reached = {n + 1 for n in reached if n < len(components) and fnmatch.fnmatchcase(components[n], part)}
+        if not reached:
+            return False
+    return True
+
+
 def _url(value: str) -> str:
     error = url_error(value)
     if error is not None:
@@ -144,18 +243,46 @@ class _WorkspaceTable(_Table):
     name: RepoName | None = None
 
 
+class _CheckTable(_Table):
+    role: CheckRole = CheckRole.CI
+    #: Whether a PR's head has to report it before the PR passes its checks: a CI check named exactly.
+    required: StrictBool = False
+
+
 class _RepoTable(_Table):
     url: Annotated[StrictStr, AfterValidator(_url)]
     summary: Annotated[StrictStr, AfterValidator(_summary)] = ""
-    # A branch's page on the repository's host, with {branch} where its name goes: the web UI links branches there
-    # (DESIGN §18). Unset means the one `url` gives on GitHub, if any; empty means no link.
+    #: A branch's page on the repository's host, with {branch} where its name goes: the web UI links branches there
+    #: (DESIGN §18). Unset means the one `url` gives on GitHub, if any; empty means no link.
     branch_url: Annotated[StrictStr, link_template(BRANCH_NAME)] | None = None
-    # The role of each check named, by its exact name; every other check is CI (DESIGN §30).
-    checks: dict[Annotated[StrictStr, AfterValidator(_check_name)], CheckRole] = {}
-    # Paths whose change makes a review high impact, beside CI's workflows, which no entry removes (DESIGN §21).
+    #: The role of each check named, by its exact name or a pattern, and whether a PR's head has to report it; every
+    #: other check is CI (DESIGN §30).
+    checks: dict[Annotated[StrictStr, AfterValidator(_check_name)], CheckRole | _CheckTable] = {}
+    #: Paths whose change makes a review high impact, beside CI's workflows, which no entry removes (DESIGN §21).
     high_impact_paths: tuple[Annotated[StrictStr, AfterValidator(impact_path)], ...] = ()
-    # Whether its host dismisses a PR's approvals when a commit is pushed to it (DESIGN §7). Most keep them.
+    #: Paths a tool writes, whose lines a run's change counts apart from those written by hand (DESIGN §45).
+    generated_paths: tuple[Annotated[StrictStr, AfterValidator(impact_path)], ...] = ()
+    #: Whether its host dismisses a PR's approvals when a commit is pushed to it (DESIGN §7). Most keep them.
     push_dismisses_approval: StrictBool = False
+
+    @field_validator("checks")
+    @classmethod
+    def _required_checks(cls, checks: dict[str, CheckRole | _CheckTable]) -> dict[str, CheckRole | _CheckTable]:
+        for key, check in checks.items():
+            if not isinstance(check, _CheckTable) or not check.required:
+                continue
+            if _is_check_pattern(key):
+                raise ValueError(f"{key!r} is a pattern: only a check named exactly can be required")
+            if check.role is not CheckRole.CI:
+                raise ValueError(f"{key!r} is {check.role.value!r}: only a CI check can be required")
+        return checks
+
+    def rules(self) -> CheckRules:
+        """Return the roles its `checks` give, and the checks they require."""
+        return CheckRules(
+            roles={key: c if isinstance(c, CheckRole) else c.role for key, c in self.checks.items()},
+            required=frozenset(key for key, c in self.checks.items() if isinstance(c, _CheckTable) and c.required),
+        )
 
     @model_validator(mode="before")
     @classmethod
@@ -183,12 +310,17 @@ class Repo:
     url: str | None = None
     summary: str = ""
     branch_url: str = ""
-    #: The role of each check its map names, by exact name: every other check is CI (DESIGN §30).
-    checks: Mapping[str, CheckRole] = field(default_factory=dict[str, CheckRole])
+    #: The role of each check its map names, by exact name or pattern, and the checks it requires: every other check
+    #: is CI (DESIGN §30).
+    checks: CheckRules = field(default_factory=CheckRules)
     #: The paths or patterns from the root, each covering what it matches and everything under it, whose change makes
     #: a review of this repository `high` impact. They add to `.github/workflows/`, which covers every repository
     #: (DESIGN §21).
     high_impact_paths: Sequence[str] = ()
+    #: The paths or patterns from the root, each covering what it matches and everything under it (`covers`), that a
+    #: tool writes: a run's change counts their lines apart from those written by hand, as it does a file the
+    #: repository's `.gitattributes` or canopy's own list names (DESIGN §45).
+    generated_paths: Sequence[str] = ()
     #: Whether its host dismisses a PR's approvals when a commit is pushed to it, so feedback on an approved PR may be
     #: left for the operator as `would_reset_approval`. Elsewhere an approval stands, and a fix after it is a push like
     #: any other (DESIGN §7).
@@ -236,14 +368,23 @@ class Workspace:
             return self.repos[0].name
         return name
 
-    def check_roles(self, name: str | None) -> Mapping[str, CheckRole]:
-        """Return the roles repository `name` gives its checks, by name: none for a repository the map does not have.
+    def check_roles(self, name: str | None) -> CheckRules:
+        """Return the roles repository `name` gives its checks: none for a repository the map does not have.
 
         Returns:
-            The roles. A check they do not name is CI: read one as `check_roles(name).get(check, CheckRole.CI)`.
+            The roles, and the checks it requires. Read a check's as `check_roles(name).role(check)`.
         """
         repo = self.repo(name)
-        return repo.checks if repo is not None else {}
+        return repo.checks if repo is not None else CheckRules()
+
+    def generated_paths(self, name: str | None) -> Sequence[str]:
+        """Return the paths repository `name`'s map says a tool writes: none for a repository the map does not have.
+
+        Returns:
+            Its `generated_paths`.
+        """
+        repo = self.repo(name)
+        return repo.generated_paths if repo is not None else ()
 
     def treehouse_pool(self, name: str | None) -> treehouse.Pool:
         """Return where treehouse runs for repository `name`'s pool.
@@ -355,8 +496,9 @@ def load(root: Path) -> Workspace:
             url=table.url,
             summary=table.summary,
             branch_url=github_branch_url(table.url) if table.branch_url is None else table.branch_url,
-            checks=table.checks,
+            checks=table.rules(),
             high_impact_paths=table.high_impact_paths,
+            generated_paths=table.generated_paths,
             push_dismisses_approval=table.push_dismisses_approval,
         )
         for name, table in sorted(parsed.repos.items())

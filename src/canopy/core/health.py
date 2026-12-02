@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import contract, db, records, spend, sql
-from canopy.core.vocab import ChoreRunStatus, ReviewRunStatus, RunKind, RunStatus, TickStatus
+from canopy.core.vocab import RunKind
 
 if TYPE_CHECKING:
     import sqlite3
@@ -37,21 +37,6 @@ REFUSED: Final = "refused:"
 ASKS: Final = 5
 
 
-#: The statuses each kind of run ends in when it did not do what it was started for. A worker that asked a question
-#: (`blocked`) or that the operator stopped did, as did a tick that closed `ok`. A plan run (§25), an old triage before
-#: a plan among them, is a run of the `runs` table, and fails as a worker does.
-_WORKER_FAILED: Final = frozenset(
-    {RunStatus.FAILED, RunStatus.UNKNOWN, RunStatus.UNPUSHED, RunStatus.CRASHED, RunStatus.TIMEOUT},
-)
-_FAILED: Final[dict[Kind, frozenset[str]]] = {
-    "overseer": frozenset(TickStatus) - {TickStatus.RUNNING, TickStatus.OK},
-    "workers": _WORKER_FAILED,
-    "plans": _WORKER_FAILED,
-    "chores": frozenset(ChoreRunStatus) - {ChoreRunStatus.RUNNING, ChoreRunStatus.OK},
-    "reviews": frozenset(ReviewRunStatus) - {ReviewRunStatus.RUNNING, ReviewRunStatus.DONE},
-    # A task's run fails as a worker's does (DESIGN §36).
-    "tasks": _WORKER_FAILED,
-}
 #: Each kind's runs as one shape: its id, what it was (a tick's `live` or `dry run`, a run's kind, a chore's name, or
 #: `review`), its status, when it started and ended, what it was about, its note, and its cost. A plan run is a row of
 #: `runs`, a kind of its own, an old triage among them, as `canopy spend` counts them. The tables are fixed, never
@@ -324,7 +309,7 @@ def by_day(conn: sqlite3.Connection, now: datetime, days: int) -> list[Day]:
                 if row.day is None or row.day not in ended:
                     continue
                 ended[row.day][kind] += row.runs
-                if row.status in _FAILED[kind]:
+                if row.status in spend.FAILED[kind]:
                     failed[row.day][kind] += row.runs
     return [Day(day=day, start=at, ended=ended[day], failed=failed[day]) for day, at in starts.items()]
 
@@ -440,7 +425,7 @@ def _outcomes(conn: sqlite3.Connection, kind: Kind, since: str, until: str) -> l
             kind=kind,
             what=row.what,
             status=row.status,
-            failed=row.status in _FAILED[kind],
+            failed=row.status in spend.FAILED[kind],
             runs=row.runs,
             cost_usd=row.cost_usd,
         )
@@ -493,7 +478,7 @@ def _failures(conn: sqlite3.Connection, kind: Kind, since: str, until: str) -> I
         records.view(_Failed)
         .from_("({})", _ROWS[kind])
         .where("started_at >= ? AND started_at < ?", since, until)
-        .where_in("status", sorted(_FAILED[kind]))
+        .where_in("status", sorted(spend.FAILED[kind]))
         .order_by("started_at DESC, id DESC")
     )
     for row in failed.all(conn):

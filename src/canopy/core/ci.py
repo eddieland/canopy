@@ -36,15 +36,15 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 
 from canopy.core import contract, db, records, spend, sql, tracked_prs
 from canopy.core.vocab import CheckConclusion, ResumeReason, RunKind
-from canopy.core.workspace import CheckRole
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
     from datetime import datetime
 
     from canopy.core.vocab import Phase, RunStatus
+    from canopy.core.workspace import CheckRules
 
 #: The conclusions that count a check run red. `success` alone counts it green; every other counts as neither.
 RED: Final = frozenset(
@@ -58,7 +58,7 @@ type Verdict = Literal["green", "red", "neither"]
 #: A PR's spell of red: when it began, and when it ended, None while it lasts; journal times.
 type Spell = tuple[str, str | None]
 #: The roles a repository gives its checks, by the repository's name in the map: `Workspace.check_roles`.
-type CheckRoles = Callable[[str | None], Mapping[str, CheckRole]]
+type CheckRoles = Callable[[str | None], CheckRules]
 
 
 @dataclass(frozen=True)
@@ -320,7 +320,7 @@ def windows(conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
     ]
 
 
-def not_ci(conn: sqlite3.Connection, roles: CheckRoles, prs: Iterable[str]) -> dict[str, frozenset[str]]:
+def not_ci(conn: sqlite3.Connection, roles: CheckRoles, prs: Iterable[str]) -> dict[str, Container[str]]:
     """Return the checks each of `prs`'s repository gives a role other than CI, by PR (DESIGN §30).
 
     None of them counts here, is a feedback plan's item (`feedback_items.raised`), or is part of what a plan saw
@@ -328,13 +328,11 @@ def not_ci(conn: sqlite3.Connection, roles: CheckRoles, prs: Iterable[str]) -> d
     plan stale when it moves. A PR's repository is that of the ticket's unit whose PR it is.
 
     Returns:
-        Their names, by PR URL; none for a PR no unit has, or whose repository the map does not have.
+        Their names, by PR URL, as a container a name is tested against; none for a PR no unit has, or whose
+        repository the map does not have.
     """
     units = records.view(_UnitPr).from_("ticket_units").where_in("pr_url", tuple(prs)).all(conn)
-    found: dict[str, frozenset[str]] = {}
-    for unit in units:
-        found[unit.pr_url] = frozenset(name for name, role in roles(unit.repo).items() if role is not CheckRole.CI)
-    return found
+    return {unit.pr_url: roles(unit.repo).not_ci for unit in units}
 
 
 @dataclass(frozen=True)

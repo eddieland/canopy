@@ -78,6 +78,10 @@ class Disagreement:
     why: str
     #: What it is about: the phase alone, the decision, or both.
     mismatch: phases.Mismatch
+    #: What the overseer decided, and what the rows allowed, in the latest tick: `why`'s words as lists, there even
+    #: when `why` names only the phase. For a review request, its moves about the PR, and the one move derived.
+    decided: Sequence[str]
+    allowed: Sequence[str]
     ticks: int
     first_tick: int
     last_tick: int
@@ -130,7 +134,8 @@ class Agreement:
 
         Returns:
             `since`, `until`, `days`, `ticks`, `decisions`, `stale`, `stale_tickets`, `stale_requests`, then `rows`,
-            `alone`, `disagreements`, and `sources`, each a list of objects with its dataclass's fields.
+            `alone`, `disagreements`, and `sources`, each a list of objects with its dataclass's fields, a
+            disagreement's `rows`, `decided`, and `allowed` each a list.
         """
         return {
             "since": self.since,
@@ -143,7 +148,10 @@ class Agreement:
             "stale_requests": self.stale_requests,
             "rows": [vars(r) for r in self.rows],
             "alone": [vars(r) for r in self.alone],
-            "disagreements": [{**vars(d), "rows": list(d.rows)} for d in self.disagreements],
+            "disagreements": [
+                {**vars(d), "rows": list(d.rows), "decided": list(d.decided), "allowed": list(d.allowed)}
+                for d in self.disagreements
+            ],
             "sources": [vars(s) for s in self.sources],
         }
 
@@ -241,10 +249,10 @@ class _Tally:
     #: Each subject under every row that held for it, and under its row when that was its only one.
     every: _Counts = field(default_factory=_Counts)
     alone: _Counts = field(default_factory=_Counts)
-    #: By ticket and the comparison's words: the rows, the ticks, the rationale, and what it is about, each the latest
-    #: tick's.
-    found: dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Mismatch]] = field(
-        default_factory=dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Mismatch]],
+    #: By ticket and the comparison's words: the rows, the ticks, the rationale, and the comparison, each but the ticks
+    #: the latest tick's.
+    found: dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Compared]] = field(
+        default_factory=dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Compared]],
     )
 
     def read(self, conn: sqlite3.Connection, tick_id: int) -> None:
@@ -257,7 +265,14 @@ class _Tally:
         for asked in requested_reviews.compare(conn, tick_id):
             # A request has no phase the overseer sets: a disagreement on one is about what it did.
             mismatch: phases.Mismatch | None = "action" if asked.verdict == "disagrees" else None
-            compared = phases.Compared(asked.pr_url, asked.verdict, asked.why, mismatch)
+            compared = phases.Compared(
+                asked.pr_url,
+                asked.verdict,
+                asked.why,
+                mismatch,
+                decided=asked.decided,
+                allowed=asked.allowed,
+            )
             self.add(tick_id, asked.pr_url, (REQUEST,), compared, rationale=rationale.get(asked.pr_url, ""))
 
     def add(
@@ -280,8 +295,8 @@ class _Tally:
             self.alone.add(key, rows, compared)
         if compared.mismatch is not None:
             said = compared.why or ""
-            _, seen, _, _ = self.found.get((key, said), ((), [], "", compared.mismatch))
-            self.found[key, said] = (rows, [*seen, tick_id], rationale, compared.mismatch)
+            _, seen, _, _ = self.found.get((key, said), ((), [], "", compared))
+            self.found[key, said] = (rows, [*seen, tick_id], rationale, compared)
 
     def grouped(self) -> list[Disagreement]:
         """Return each disagreement, the one held in the newest tick first."""
@@ -290,13 +305,16 @@ class _Tally:
                 ticket_key=key,
                 rows=rows,
                 why=why,
-                mismatch=mismatch,
+                mismatch=compared.mismatch,
+                decided=compared.decided,
+                allowed=compared.allowed,
                 ticks=len(seen),
                 first_tick=seen[0],
                 last_tick=seen[-1],
                 rationale=rationale,
             )
-            for (key, why), (rows, seen, rationale, mismatch) in self.found.items()
+            for (key, why), (rows, seen, rationale, compared) in self.found.items()
+            if compared.mismatch is not None
         ]
         return sorted(found, key=lambda d: (-d.last_tick, d.ticket_key, d.why))
 

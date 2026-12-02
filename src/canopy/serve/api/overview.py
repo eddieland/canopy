@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from importlib.metadata import version
 from typing import Annotated, Final
 
 from fastapi import APIRouter, HTTPException, Query
 
 from canopy.core import spend as spending
+from canopy.infra import distribution
 from canopy.serve import spend_views, views
 from canopy.serve.api.deps import BackendDep, SpaDep
 from canopy.serve.schema import AttentionItem, Meta
@@ -26,7 +26,7 @@ def meta(backend: BackendDep, spa: SpaDep) -> Meta:
     routers.
     """
     return Meta(
-        version=version("canopy"),
+        version=distribution.version(),
         build=spa.build(),
         mock=backend.mock,
         ticket_url=backend.config.tracker.ticket_url or None,

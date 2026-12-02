@@ -214,6 +214,8 @@ def measure(ctx: Context, now: datetime) -> Report:
 def file_kinds(ctx: Context, now: datetime) -> list[FileKind]:
     """The files of runs, ticks, chore runs, and reviews, then the unrecorded, each removable as a pass at `now` would.
 
+    The diffs a worker or task run kept (DESIGN §45, §42) are a kind of their own, apart from its log and prompt.
+
     A file is removable only when it is a regular file inside the state directory, through no link, and its row ended
     before its retention while its run, if it has one, holds no lifelock; a file no row names, once an hour old.
 
@@ -224,9 +226,12 @@ def file_kinds(ctx: Context, now: datetime) -> list[FileKind]:
     files = _Files(ctx.state_dir.absolute())
     runs = retention_cutoff(now, retention.run_files_days)
     by_runs = f"run_files_days = {retention.run_files_days}"
+    worker = _run_files(ctx.conn, runs)
+    task = _task_run_files(ctx.conn, runs)
     return [
-        files.kind("run files", _run_files(ctx.conn, runs), by_runs),
-        files.kind("task run files", _task_run_files(ctx.conn, runs), by_runs),
+        files.kind("run files", worker.files, by_runs),
+        files.kind("task run files", task.files, by_runs),
+        files.kind("kept diffs", [*worker.diffs, *task.diffs], by_runs),
         files.kind(
             "tick files",
             _tick_files(ctx.conn, files.root, retention_cutoff(now, retention.tick_files_days), runs),
@@ -429,6 +434,14 @@ class _Owned:
         return self.lifelock is None or not lock.held(self.lifelock)
 
 
+@dataclass(frozen=True)
+class _RunOwned:
+    """What the runs of one table own: their logs and prompts, and apart from them, the diffs they kept."""
+
+    files: Sequence[_Owned]
+    diffs: Sequence[_Owned]
+
+
 @dataclass
 class _Tally:
     count: int = 0
@@ -514,7 +527,7 @@ def _logged(conn: sqlite3.Connection, table: db.RunTable, cutoff: str, *suffixes
     return owned
 
 
-def _run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
+def _run_files(conn: sqlite3.Connection, cutoff: str) -> _RunOwned:
     """Each worker run's log, its prompt, and the diffs it kept, with the lifelock it holds while it lives.
 
     A run keeps, for each repository it leased, its own change and its branch against its base, with that diff's head
@@ -522,7 +535,7 @@ def _run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
     prompt as long as the plan, forever, so the plan's archive can say what its planner was given (§25).
 
     Returns:
-        What each run owns, oldest first.
+        What each run owns, oldest first, its kept diffs apart.
     """
     repos: dict[int, list[str]] = {}
     slots = sql.select("run_id, repo").from_("run_slots").where("repo IS NOT NULL").order_by("run_id, repo")
@@ -532,6 +545,7 @@ def _run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
     planned = sql.union(sql.select("run_id").from_("plans"), sql.select("run_id").from_("feedback_plans"))
     planned_ids = set(records.fetch_values(conn, int, planned))
     owned: list[_Owned] = []
+    diffs: list[_Owned] = []
     for r in records.view(_Log).from_("runs").order_by("id").all(conn):
         log = Path(r.log_path)
         run_id = r.id
@@ -544,31 +558,35 @@ def _run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
         if run_id in planned_ids:
             # A cutoff of "" is one no time is before: kept forever.
             owned.append(_Owned((prompt,), r.ended_at, "", lifelock=lifelock))
-            paths = (log, *kept)
+            paths = (log,)
         else:
-            paths = (log, prompt, *kept)
+            paths = (log, prompt)
         owned.append(_Owned(paths, r.ended_at, cutoff, lifelock=lifelock))
-    return owned
+        diffs.append(_Owned(kept, r.ended_at, cutoff, lifelock=lifelock))
+    return _RunOwned(owned, diffs)
 
 
-def _task_run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
+def _task_run_files(conn: sqlite3.Connection, cutoff: str) -> _RunOwned:
     """Each task run's log, its prompt, and the diffs it kept, as a worker run's (DESIGN §36, §45), with its lifelock.
 
     Its report is the task's, kept in the state directory's `tasks/`, and never removed here.
 
     Returns:
-        What each task run owns, oldest first.
+        What each task run owns, oldest first, its kept diffs apart.
     """
     stretches = _stretches(conn, "task_run_id")
     owned: list[_Owned] = []
+    diffs: list[_Owned] = []
     for run in records.select(records.TaskRun).order_by("id").all(conn):
         log = Path(run.log_path)
         kept = (
             *run_changes.files(log, [run.repo]),
             *(checklist_answers.diff_path(log, repo, shown) for repo, shown in stretches.get(run.id, [])),
         )
-        owned.append(_Owned((log, log.with_suffix(".prompt"), *kept), run.ended_at, cutoff, procs.lifelock(log)))
-    return owned
+        lifelock = procs.lifelock(log)
+        owned.append(_Owned((log, log.with_suffix(".prompt")), run.ended_at, cutoff, lifelock))
+        diffs.append(_Owned(kept, run.ended_at, cutoff, lifelock))
+    return _RunOwned(owned, diffs)
 
 
 def _stretches(conn: sqlite3.Connection, column: Literal["run_id", "task_run_id"]) -> dict[int, list[tuple[str, str]]]:

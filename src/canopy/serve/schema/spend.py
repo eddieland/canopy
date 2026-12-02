@@ -213,6 +213,10 @@ class SpendModel(Model):
     cost_usd: float | None = None
     """What the sessions priced those replies at, in US dollars; for the runs no session named a model for, what the
     runs reported, None when none did."""
+    ended: int
+    """Of `runs`, how many have ended."""
+    failed: int
+    """Of those, how many ended in a status their kind fails in, as the Health page counts them."""
     workspace_runs: int | None = None
     """For a row narrowed to a ticket, the workspace's runs of its kind on its model in the window, the ticket's among
     them, to compare with; None for a row of the whole workspace."""
@@ -297,6 +301,34 @@ class SpendUnpriced(Model):
     """How many ended in the window."""
     unpriced: int
     """How many of them reported no cost."""
+
+
+type SpendWorkerRunKind = Annotated[
+    Literal["implement", "resume", "split", "feedback-plan"],
+    Field(
+        description="What a worker run did, as `runs.kind` names it: an implement, a resume (a retired fix-ci among "
+        "them), a split, or a feedback plan.",
+    ),
+]
+
+
+class SpendWorkerKind(Model):
+    """What one kind of worker run cost of the window's `workers`, so an implement reads apart from a resume."""
+
+    kind: SpendWorkerRunKind
+    """What its runs did, as `runs.kind` names it (DESIGN §8); a fix-ci from before a resume fixed CI counts as a
+    resume."""
+    runs: int
+    """How many started in the window, running ones included."""
+    priced: int
+    """How many of them reported a cost."""
+    cost_usd: float | None = None
+    """What they cost, in US dollars; None when none reported a cost."""
+    per_run_usd: float | None = None
+    """What a run of them cost, over those that reported a cost; None when none did."""
+    share: float | None = None
+    """Their share of the window's whole spend, `totals.total`, from 0 to 1; None when nothing reported a cost, or it
+    all cost nothing."""
 
 
 class SpendMonth(Model):
@@ -398,5 +430,8 @@ class SpendBreakdown(Model):
     """Each kind's first model calls by local ISO week: the kinds in a fixed order, overseer, workers, plans, chores,
     reviews, tasks, each kind's series its own first, then its chores' and its models' by name, the runs no single
     model served last, and each series' weeks oldest first."""
+    worker_kinds: list[SpendWorkerKind] = []
+    """The `workers` kind's runs by what each did, a row per kind of worker run with a run in the window, in a fixed
+    order: implement, resume, split, feedback-plan."""
     previous: SpendPrevious
     """The window before this one, as many days or hours, for a page to say how this one compares."""

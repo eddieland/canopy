@@ -1,19 +1,19 @@
 """Reading what a worker's or a task's run changed in each of its slots as it ends, and keeping the diffs (DESIGN §45).
 
 After the push check (`checkpoint.ensure_pushed`) and before a flaky kick rewrites the branch (§8 step 5, §23), `keep`
-reads one slot: the commit the branch is at on origin as the push check read it, not again, since someone else may
-have moved it since, and for a slot left unpushed the last commit the run made there (`checkpoint.left_work`), and the
-merge base of the one it diffs with the base as the slot last fetched it. It keeps two diffs beside the run's log: the
-run's own change, from the commit it started from, and the branch against its base, with the commit it was taken at;
-and it counts each file's lines in the run's own change, which a run's page and its ticket's runs list name. A run that
-brought its base in, by a rebase or a merge, started from a commit that lacks what the base brought, so its own change
-is read against that commit with the base merged in (`_own_from`), and holds none of the base's changes; one whose
-start is no longer in its branch's history, as a rebase leaves it, is recorded as having rewritten it. A run that
-started where its branch leaves the base keeps the one diff for both, since the two are the same. It logs
-the commits in the run's range too, bounded, each with canopy's marks on it (TRUST_MODEL T5) and whether the push
-check's own push, not the worker, put it on origin, so who put what on a branch can be told after a kick rewrites it.
-Each is kept then or never: the slot is returned, a kick may rewrite the branch, and the run's objects are deleted with
-it.
+reads one slot: the commit the branch is at on origin as the push check read it, not again, since someone else may have
+moved it since, and for a slot left unpushed the last commit the run made there (`checkpoint.left_work`), and the merge
+base of the one it diffs with the base as the slot last fetched it. It keeps two diffs beside the run's log: the run's
+own change, from the commit it started from, and the branch against its base, with the commit it was taken at; and it
+counts each file's lines in the run's own change, which a run's page and its ticket's runs list name, and who wrote each
+(`file_kinds`), read from the attributes of the commit counted to. A run that brought its base in, by a rebase or a
+merge, started from a commit that lacks what the base brought, so its own change is read against that commit with the
+base merged in (`_own_from`), and holds none of the base's changes; one whose start is no longer in its branch's
+history, as a rebase leaves it, is recorded as having rewritten it. A run that started where its branch leaves the base
+keeps the one diff for both, since the two are the same. It logs the commits in the run's range too, bounded, each with
+canopy's marks on it (TRUST_MODEL T5) and whether the push check's own push, not the worker, put it on origin, so who
+put what on a branch can be told after a kick rewrites it. Each is kept then or never: the slot is returned, a kick may
+rewrite the branch, and the run's objects are deleted with it.
 
 Every read is of commits the slot already holds, by the harness's git with hooks, drivers, and textconv off (D107):
 nothing here fetches, pushes, or moves a ref. Best effort throughout, as a kept diff is: the run needs none of it, so a
@@ -26,14 +26,14 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import review_diff, run_changes
+from canopy.core import file_kinds, review_diff, run_changes
 from canopy.core.config import AUTOSQUASH
 from canopy.core.memory_text import visible
-from canopy.core.vocab import RunKind
+from canopy.core.vocab import FileKind, RunKind
 from canopy.runs import checkpoint
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
     from canopy.core import commit_hooks
@@ -52,6 +52,11 @@ _MAX_LOG_CHARS: Final = 512 * 1024
 _NAMED_RE: Final = re.compile(r"<U\+[0-9A-F]{4,6}>|.", re.DOTALL)
 #: The trailer key of a co-author, as git matches it, ignoring case.
 _CO_AUTHOR: Final = "co-authored-by"
+#: How many paths one `git check-attr` is asked about, so a change of many files is read in batches of bounded output.
+_ATTR_BATCH: Final = 5000
+#: How much of `git check-attr`'s output each path may take besides its own name, once per attribute: the attribute's
+#: name, its value, and their NULs. A value past it cuts the output short, and the files go unclassed.
+_ATTR_ENTRY_CHARS: Final = 100
 
 
 def keep(
@@ -63,6 +68,7 @@ def keep(
     start: checkpoint.Start,
     pushed: checkpoint.Pushed,
     marks: commit_hooks.Marks,
+    generated_paths: Iterable[str],
     log_path: str | Path,
     log: logs.TickAdapter,
 ) -> run_changes.Change:
@@ -70,7 +76,8 @@ def keep(
 
     `pushed` is what the push check found: where origin's branch was, the run's end, and whether the slot's work is
     there; a slot whose work is not keeps the diffs of the last commit the run made there, as work not on origin.
-    `marks` are what canopy's hooks put on the run's commits, which each commit is read for.
+    `marks` are what canopy's hooks put on the run's commits, which each commit is read for, and `generated_paths` the
+    map's paths of the repository that a tool writes, whose lines are counted apart from those written by hand.
 
     Returns:
         The slot's range, its commits, which diffs were kept, and why one was not.
@@ -102,7 +109,7 @@ def keep(
     change = against if start.commit == fork else _keep(git, own_from, head, run_changes.change_path(log_path, repo))
     if change is not None:
         log.warning("run's change not kept", extra={**fields, "error": change})
-    counted = _count(git, own_from, head)
+    counted = _count(git, own_from, head, generated_paths, log=log, fields=fields)
     if isinstance(counted, str):
         log.warning("run's change not counted", extra={**fields, "error": counted})
     try:
@@ -367,10 +374,19 @@ def _keep(git: checkpoint.Git, fork: str, head: str, path: Path, *, at: str | No
     return None
 
 
-def _count(git: checkpoint.Git, fork: str, head: str) -> run_changes.Counted | str:
-    """Count each file's lines in the diff of `head` against `fork`, as git's `--numstat` does.
+def _count(
+    git: checkpoint.Git,
+    fork: str,
+    head: str,
+    generated_paths: Iterable[str],
+    *,
+    log: logs.TickAdapter,
+    fields: Mapping[str, str],
+) -> run_changes.Counted | str:
+    """Count each file's lines in the diff of `head` against `fork`, as git's `--numstat` does, and who wrote each.
 
     Read no further than a kept diff is: a change whose count runs past that is not counted, rather than counted short.
+    Files canopy could not tell who wrote are counted all the same, with no kinds and no lines by hand, logged.
 
     Returns:
         The count, or why there is none.
@@ -383,7 +399,53 @@ def _count(git: checkpoint.Git, fork: str, head: str) -> run_changes.Counted | s
         return _cut(f"git diff --numstat exited {found.returncode}: {found.stderr.strip()}")
     if len(found.stdout) >= review_diff.KEPT_CHARS:
         return "git's count ran past what canopy reads"
-    return run_changes.counted(review_diff.counts(found.stdout))
+    files = review_diff.counts(found.stdout)
+    kinds = file_kinds_of(git, head, [f.path for f in files], generated_paths)
+    if isinstance(kinds, str):
+        log.warning("who wrote the run's files not read", extra={**fields, "error": kinds})
+        return run_changes.counted(files)
+    return run_changes.counted(files, kinds)
+
+
+def file_kinds_of(
+    git: checkpoint.Git,
+    head: str,
+    paths: Sequence[str],
+    generated_paths: Iterable[str],
+) -> list[FileKind] | str:
+    """Return who wrote each of `paths`, by `head`'s `.gitattributes`, canopy's own list, and `generated_paths`.
+
+    The attributes are read from `head`'s tree with no attributes file of the operator's, in batches of `_ATTR_BATCH`
+    paths, each read no further than its paths' entries can fill. git still reads the slot's `info/attributes`, which
+    nothing writes but its owner, and the kinds gate nothing.
+
+    Returns:
+        A kind per path, in order, or why git could not say.
+    """
+    said: dict[str, file_kinds.Said] = {}
+    for at in range(0, len(paths), _ATTR_BATCH):
+        batch = paths[at : at + _ATTR_BATCH]
+        try:
+            found = git.result(
+                "-c",
+                "core.attributesFile=/dev/null",
+                "check-attr",
+                f"--source={head}",
+                "-z",
+                "--stdin",
+                *file_kinds.ATTRIBUTES,
+                stdin="".join(f"{path}\0" for path in batch),
+                max_stdout=sum(len(path) + _ATTR_ENTRY_CHARS for path in batch) * len(file_kinds.ATTRIBUTES),
+            )
+        except checkpoint.SetupError as e:
+            return _cut(str(e))
+        if not found.ok:
+            return _cut(f"git check-attr exited {found.returncode}: {found.stderr.strip()}")
+        said |= file_kinds.attributes(found.stdout)
+    if not said.keys() >= set(paths):
+        return "git check-attr did not name every file's attributes"
+    generated_paths = tuple(generated_paths)
+    return [file_kinds.kind(path, said[path], generated_paths) for path in paths]
 
 
 def _cut(text: str) -> str:
