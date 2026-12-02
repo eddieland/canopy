@@ -17,7 +17,7 @@ from canopy.loop import agreement
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from canopy.loop.agreement import Agreement, RowCounts
+    from canopy.loop.agreement import Agreement, Pattern, RowCounts
 
 #: The rows tables' count columns after the row. `phase only` is of the count before it: the decisions that disagreed,
 #: then the situations that did, about the phase alone.
@@ -26,6 +26,8 @@ _ROW_COUNTS: Final = ("decisions", "agree", "disagree", "phase only", "situation
 _SOURCE_COLUMNS: Final = ("kind", "tick runs", "poll runs", "failed", "median s", "s per tick")
 #: How many of the sources table's columns are words, the source's name and its kind, aligned left.
 _WORDS: Final = 2
+#: How many of a pattern's tickets its line names; `--json` gives them all.
+_TICKETS: Final = 5
 
 
 @click.command("agreement")
@@ -48,10 +50,12 @@ def cmd_agreement(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     decided each tick is one. The operator's review requests are one more row, review_request, each counted by its
     PR. A ticket under several rows counts against each, so a second table counts each row over the tickets it alone
     held for, the only ones the harness would take. "phase only" counts the disagreements where the overseer's
-    decision was one the rows allow and only the phase it left differs. Each disagreement is listed once per ticket or
-    PR and reason, marked phase, action, or both, with the ticks it held across and the overseer's rationale, for the
-    operator to say which side was right. A ticket or request with a stale subject is counted
-    apart. Then each connector source's runs and seconds.
+    decision was one the rows allow and only the phase it left differs. Each row's disagreements are grouped into
+    patterns, for the operator to rule on once each, marked phase, action, or both: what the overseer decided that the
+    rows did not allow, the phase it left that none held, how many decisions, the distinct tickets, and a few of the
+    overseer's rationales; those about the phase alone come last. A ticket or request with a stale subject is counted
+    apart. Then each connector source's runs and seconds. --json gives each pattern, and each disagreement once per
+    ticket or PR and reason, with the ticks it held across and the overseer's rationale.
     """
     ctx = open_context(click_ctx)
     found = agreement.agreement(ctx.conn, datetime.now(UTC), days)
@@ -60,10 +64,10 @@ def cmd_agreement(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
 
 
 def render(found: Agreement) -> list[str]:
-    """The agreement as `canopy agreement` prints it: the rows, the disagreements, then the sources.
+    """The agreement as `canopy agreement` prints it: the rows, the disagreements by pattern, then the sources.
 
     A rationale is the overseer's text, which read tickets and PRs: shown as data, made printable on a line of its own,
-    whole, since attributing a disagreement reads all of it.
+    whole, since ruling on a pattern reads all of it.
 
     Returns:
         Its lines, without line ends.
@@ -84,7 +88,7 @@ def render(found: Agreement) -> list[str]:
             on += f" and {_counted(found.stale_requests, 'review request')}"
         lines.append(f"Stale, counted apart: {_counted(found.stale, 'decision')} on {on}.")
     lines.append("")
-    lines.extend(_disagreements(found))
+    lines.extend(_patterns(found.patterns))
     lines.append("")
     lines.extend(_sources(found))
     return lines
@@ -113,16 +117,30 @@ def _rows(rows: Sequence[RowCounts]) -> list[str]:
     return lines
 
 
-def _disagreements(found: Agreement) -> list[str]:
-    if not found.disagreements:
+def _patterns(patterns: Sequence[Pattern]) -> list[str]:
+    if not patterns:
         return ["No disagreement."]
-    lines = ["Disagreements, newest first: the ticket, its rows, what it is about, its ticks, why; rationale below."]
-    for d in found.disagreements:
-        ticks = f"tick {d.last_tick}" if d.ticks == 1 else f"ticks {d.first_tick}-{d.last_tick} ({d.ticks})"
-        rationale = " ".join(text.printable(d.rationale).split()) or "(no rationale)"
-        lines.extend(
-            [f"  {d.ticket_key}  {', '.join(d.rows)}  [{d.mismatch}]  {ticks}: {d.why}", f"      {rationale}"],
+    head = (
+        "Disagreements by pattern, per row: what the overseer decided that no row allowed, or the phase it left that "
+        "none held; a few rationales below."
+    )
+    lines = [head]
+    for p in patterns:
+        shared = []
+        if p.mismatch != "phase":
+            shared.append(f"decided {', '.join(p.decided) or 'nothing'}")
+        if p.mismatch != "action":
+            shared.append(f"left {', '.join(p.left)}")
+        tickets = ", ".join(p.tickets[:_TICKETS])
+        if len(p.tickets) > _TICKETS:
+            tickets += f" and {len(p.tickets) - _TICKETS} more"
+        lines.append(
+            f"  {p.row}  [{p.mismatch}]  {', '.join(shared)}: {_counted(p.decisions, 'decision')}, "
+            f"{_counted(len(p.tickets), 'situation')} ({tickets})",
         )
+        for e in p.examples:
+            rationale = " ".join(text.printable(e.rationale).split()) or "(no rationale)"
+            lines.append(f"      {e.ticket_key}, tick {e.tick}: {rationale}")
     return lines
 
 

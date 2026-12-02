@@ -791,6 +791,8 @@ def test_a_disagreement_says_whether_it_is_about_the_phase_the_decision_or_both(
         assert (compared.decided, compared.allowed) == ((), ())
     else:
         assert (compared.decided, compared.allowed) == ((action,), tuple(sorted(phases.ALLOWS[phases.Phase.CI_RED])))
+    # And the phase it left the subject at, where no row held for it.
+    assert compared.left == (() if mismatch in {None, "action"} else (str(left),))
 
 
 def changes_requested(
