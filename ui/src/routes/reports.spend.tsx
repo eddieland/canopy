@@ -219,7 +219,8 @@ const NO_OVERSEER_HINT =
  * by the hour, or `?days=`, a week or 30 days; the nav opens the week, and the rail's Spent counters their own window.
  * `?model_kind=` and `?tool_kind=` keep one kind's rows of By model and By tool, which otherwise sum every kind's.
  * `?ticket=` narrows By model to that ticket's runs, each beside the workspace's per run, and opens it on its workers'
- * (`modelKind`), which `?model_kind=all` widens again; every other panel is the workspace's still.
+ * (`modelKind`), which `?model_kind=all` widens again, and By router with it; every other panel is the workspace's
+ * still.
  * `?first_kind=` picks the kind First calls by week draws, the first with a week otherwise, and `?first_series=` one
  * of its chores or models, `chore:deps` or `model:` and the model's id, in place of all its runs.
  */

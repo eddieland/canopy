@@ -285,7 +285,7 @@ def _asked(found: Breakdown) -> list[str]:
         served = [m for m in found.models if m.kind == a.kind and m.asked == a.asked and m.model is not None]
         sent = ", ".join(f"{m.model} {cost_text(m.cost_usd)}{_share(m.cost_usd, a.cost_usd)}" for m in served)
         lines.append(f"  sent on to {sent}")
-    lines.append("Asked counts a run once, whatever served it: a router at each variant it was asked for at.")
+    lines.append("Asked counts a run once, and what the other models that served it cost: a router by variant.")
     return lines
 
 

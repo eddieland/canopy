@@ -651,7 +651,8 @@ def breakdown(
     """What the last `days` local days cost, today's so far included, by day, by kind, and by what the ticks bought.
 
     `state_dir` is the workspace's: a session of the runtime's that ran in it is canopy's (`runtime_sessions.spend`).
-    `ticket` narrows `models` alone to that ticket's runs, as `models` does; every other figure is the workspace's.
+    `ticket` narrows `models` and `asked` to that ticket's runs, as `models` does; every other figure is the
+    workspace's.
 
     Returns:
         The breakdown; a window with nothing in it lists each day with no costs.

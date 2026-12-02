@@ -443,7 +443,7 @@ class SpendBreakdown(Model):
     """What each kind spent on each model, a row per kind and model: the kinds in a fixed order, overseer, workers,
     plans, chores, reviews, tasks, each kind's models the most costly first, and its runs no session named a model for
     last. Asked for a ticket, its runs alone, its workers', plans', and reviews', each row with the workspace's beside
-    it; every other figure is the workspace's still."""
+    it; every other figure but `asked` is the workspace's still."""
     month: SpendMonth | None = None
     """The local calendar month so far against the operator's monthly budget, whatever the window; None when no budget
     is set."""

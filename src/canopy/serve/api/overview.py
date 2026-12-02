@@ -84,8 +84,8 @@ def spend_breakdown(
             min_length=1,
             max_length=200,
             description=(
-                "A ticket's key: its spend by model is that ticket's runs alone, each beside the workspace's. Every "
-                "other figure is the workspace's still."
+                "A ticket's key: its spend by model is that ticket's runs alone, each beside the workspace's, and its "
+                "runs by the model asked for (asked) are too. Every other figure is the workspace's still."
             ),
         ),
     ] = None,
