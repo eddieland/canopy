@@ -525,14 +525,17 @@ def _planned_repositories(
     *,
     prs: Mapping[str, str],
     desk: Path | None,
+    base: str | None,
 ) -> str:
     """Return a run's `{{REPOSITORIES}}`: a plan's at their bases, a feedback plan's at their PRs' heads, or a worker's.
+
+    `base` is the branch the run is stacked on, if any, which a plan's section says.
 
     Returns:
         The section.
     """
     if kind == policy.PLAN:
-        return plan_guards.plan_repositories_note(ctx, slots, desk)
+        return plan_guards.plan_repositories_note(ctx, slots, desk, base)
     if kind == policy.FEEDBACK_PLAN:
         return plan_guards.feedback_repositories_note(ctx, branch, slots, prs, desk)
     return repositories_note(ctx, branch, slots, prs, desk)
@@ -569,8 +572,11 @@ def _plan(
     _check_reasons(kind, reasons, cursors, base=base)
     names = _check_repos(ctx, key, repos)
     if kind == policy.PLAN:
-        _refuse(plan_guards.plan_refusal(ctx, key, slug=slug, base=base))
-        return Plan(branch="", base=None, label=configured, repos=names, private=private or starts, starts=starts)
+        _refuse(plan_guards.plan_refusal(ctx, key, slug=slug))
+        # A ticket to be stacked is planned at the branch its implement will start from (DESIGN §10).
+        if base is not None:
+            _check_base(ctx.config.trust.branch_prefix, "", base)
+        return Plan(branch="", base=base, label=configured, repos=names, private=private or starts, starts=starts)
     if kind == policy.FEEDBACK_PLAN:
         # It reads each unit's PR at its head, the ticket's branch (DESIGN §32): one that is not due is refused before
         # the branch is read, and one with a unit that has no branch or no PR after.
@@ -1122,7 +1128,7 @@ def _spawn(
         "BRANCH": branch,
         "BASE": first.base_branch if len(bases) == 1 else "each repository's base branch, listed under Repositories",
         "STACKING": stacking_note(branch, plan.base),
-        "REPOSITORIES": _planned_repositories(ctx, kind, branch, slots, prs=prs, desk=desk),
+        "REPOSITORIES": _planned_repositories(ctx, kind, branch, slots, prs=prs, desk=desk, base=plan.base),
         "TRACKER_PROVIDER": cfg.tracker.provider,
         "NEEDS_HUMAN_LABEL": cfg.tracker.needs_human_label,
         "TIMEOUT_MINUTES": str(cfg.runtime.worker_timeout_minutes),

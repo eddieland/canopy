@@ -439,7 +439,9 @@ reads either (HOST_ISOLATION §1).
   `blocked_by: <KEY>`, unless it stacks the ticket.
 - Stacking: a `dispatch` of `implement` with `base` set to the blocker's branch starts the worker from
   the blocker's branch, and its PR targets that branch, so it shows only this ticket's commits. The overseer stacks
-  only on a ticket's single unresolved blocker whose PR is open and green, and reads the branch from that PR.
+  only on a ticket's single unresolved blocker whose PR is open and green, and reads the branch from that PR. A
+  ticket that needs a plan (§25) is planned first, by a `plan` with the same `base`, since one planned only once its
+  blocker closed would never stack.
 - `policy.stacking` (§12) defaults to `"auto"`. Under `"never"`, a blocked ticket waits until its blocker has landed,
   and gets `needs_author` attention if the blocker's PR closed unmerged. The harness adds no guard for it.
 - The harness checks the shape of `--base` (`bad_base`, §8), so a PR cannot target a release branch, and refuses a
