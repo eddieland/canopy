@@ -15,6 +15,10 @@ for it or one of its units; one with no row is counted under `closed` when the t
 decided it (MEASUREMENTS 2026-10-15 F26), so the count is a floor. A disagreement is grouped by its ticket and the
 comparison's words, with the ticks it held across and the overseer's latest rationale.
 
+Judging each disagreement alone does not scale, so each row's are grouped again into patterns, for the operator to rule
+on once each: what they share, the decision the overseer took that the rows did not allow and the phase it left a
+subject at that no row held for, with their count, their distinct tickets, and a few of the overseer's rationales.
+
 Two things make a row's count read for what the harness would take. A ticket under several rows counts against each,
 whichever the disagreement was about, so each row is counted again over the tickets it alone held for, the only ones
 the harness takes whole (§37). And a disagreement about the phase alone, the overseer's decision one the rows that held
@@ -29,7 +33,7 @@ import statistics
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from canopy.core import db, records, spend, sql
 from canopy.core.vocab import ConnectorRunStatus, Decider, Phase, TickStatus
@@ -46,6 +50,8 @@ CLOSED: Final = "closed"
 NONE: Final = "none"
 #: The rows in the order the report lists them: the vocabulary's, then the three above.
 ROW_ORDER: Final[Sequence[str]] = (*(str(p) for p in Phase), REQUEST, CLOSED, NONE)
+#: How many of the overseer's rationales a pattern gives as examples, each a different ticket's.
+EXAMPLES: Final = 3
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,42 @@ class Disagreement:
 
 
 @dataclass(frozen=True)
+class Example:
+    """One of a pattern's disagreements, as an example: a ticket's latest, with the overseer's rationale."""
+
+    #: The ticket, or for a review request, its PR's URL.
+    ticket_key: str
+    tick: int
+    #: Empty when the overseer recorded none.
+    rationale: str
+
+
+@dataclass(frozen=True)
+class Pattern:
+    """What some of one row's disagreements share, for the operator to rule on once.
+
+    Two disagreements share a pattern when they are about the same thing (`phases.Mismatch`), the overseer took the
+    same decision the rows did not allow, and it left a subject at the same phases no row held for.
+    """
+
+    row: str
+    mismatch: phases.Mismatch
+    #: The overseer's decision the rows did not allow, its distinct actions sorted; empty when it was one they allow,
+    #: the disagreement being about the phase alone, or when it decided nothing.
+    decided: Sequence[str]
+    #: The phases it left a subject at that no row held for, distinct and sorted (`phases.NO_PHASE` for none); empty
+    #: when the disagreement is about the decision alone.
+    left: Sequence[str]
+    #: Each subject in each tick that disagreed so, as a row counts its `disagrees`.
+    decisions: int
+    #: The distinct tickets, or for a review request PRs' URLs, sorted: its situations.
+    tickets: Sequence[str]
+    #: Up to `EXAMPLES`, each a different ticket's latest disagreement, newest first, one with a rationale before one
+    #: without.
+    examples: Sequence[Example]
+
+
+@dataclass(frozen=True)
 class SourceCost:
     """What one connector source cost over the window."""
 
@@ -127,6 +169,9 @@ class Agreement:
     alone: Sequence[RowCounts] = ()
     #: Newest first.
     disagreements: Sequence[Disagreement] = ()
+    #: Each row's disagreements grouped, by row in `ROW_ORDER`; in a row, those about the decision before those about
+    #: the phase alone, each most frequent first.
+    patterns: Sequence[Pattern] = ()
     sources: Sequence[SourceCost] = field(default_factory=tuple)
 
     def as_json(self) -> dict[str, object]:
@@ -134,8 +179,8 @@ class Agreement:
 
         Returns:
             `since`, `until`, `days`, `ticks`, `decisions`, `stale`, `stale_tickets`, `stale_requests`, then `rows`,
-            `alone`, `disagreements`, and `sources`, each a list of objects with its dataclass's fields, a
-            disagreement's `rows`, `decided`, and `allowed` each a list.
+            `alone`, `patterns`, `disagreements`, and `sources`, each a list of objects with its dataclass's fields,
+            each of their sequences a list: a pattern's `examples` too, each an object.
         """
         return {
             "since": self.since,
@@ -148,6 +193,16 @@ class Agreement:
             "stale_requests": self.stale_requests,
             "rows": [vars(r) for r in self.rows],
             "alone": [vars(r) for r in self.alone],
+            "patterns": [
+                {
+                    **vars(p),
+                    "decided": list(p.decided),
+                    "left": list(p.left),
+                    "tickets": list(p.tickets),
+                    "examples": [vars(e) for e in p.examples],
+                }
+                for p in self.patterns
+            ],
             "disagreements": [
                 {**vars(d), "rows": list(d.rows), "decided": list(d.decided), "allowed": list(d.allowed)}
                 for d in self.disagreements
@@ -192,6 +247,7 @@ def agreement(conn: sqlite3.Connection, now: datetime, days: int) -> Agreement:
         rows=tally.every.rows(),
         alone=tally.alone.rows(),
         disagreements=tally.grouped(),
+        patterns=tally.patterns(),
         sources=_sources(conn, since, until),
     )
 
@@ -238,6 +294,15 @@ class _Counts:
         ]
 
 
+class _Shared(NamedTuple):
+    """What a row's disagreements share: the row, and a `Pattern`'s fields of the same names."""
+
+    row: str
+    mismatch: phases.Mismatch
+    decided: tuple[str, ...]
+    left: tuple[str, ...]
+
+
 @dataclass
 class _Tally:
     """The window's comparisons as they are read, tick by tick, oldest first."""
@@ -253,6 +318,10 @@ class _Tally:
     #: the latest tick's.
     found: dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Compared]] = field(
         default_factory=dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Compared]],
+    )
+    #: Each row's disagreements by what they share: how many, and each ticket's latest tick and rationale.
+    shared: dict[_Shared, tuple[int, dict[str, tuple[int, str]]]] = field(
+        default_factory=dict[_Shared, tuple[int, dict[str, tuple[int, str]]]],
     )
 
     def read(self, conn: sqlite3.Connection, tick_id: int) -> None:
@@ -297,6 +366,42 @@ class _Tally:
             said = compared.why or ""
             _, seen, _, _ = self.found.get((key, said), ((), [], "", compared))
             self.found[key, said] = (rows, [*seen, tick_id], rationale, compared)
+            # A decision the rows allow is not part of what a phase's disagreement shares: any of them would do.
+            decided = () if compared.mismatch == "phase" else tuple(sorted(set(compared.decided)))
+            left = tuple(sorted(set(compared.left)))
+            for row in rows:
+                self.share(_Shared(row, compared.mismatch, decided, left), tick_id, key, rationale)
+
+    def share(self, shared: _Shared, tick_id: int, key: str, rationale: str) -> None:
+        """Count subject `key`'s disagreement in tick `tick_id` under the pattern it `shared`."""
+        count, latest = self.shared.get(shared, (0, {}))
+        latest[key] = (tick_id, rationale)
+        self.shared[shared] = (count + 1, latest)
+
+    def patterns(self) -> list[Pattern]:
+        """Return each row's patterns: by row, those about the decision first, each most frequent first."""
+        found = [
+            Pattern(
+                row=shared.row,
+                mismatch=shared.mismatch,
+                decided=shared.decided,
+                left=shared.left,
+                decisions=count,
+                tickets=tuple(sorted(latest)),
+                examples=tuple(
+                    Example(key, tick, rationale)
+                    for key, (tick, rationale) in sorted(
+                        latest.items(),
+                        key=lambda item: (not item[1][1], -item[1][0], item[0]),
+                    )[:EXAMPLES]
+                ),
+            )
+            for shared, (count, latest) in self.shared.items()
+        ]
+        return sorted(
+            found,
+            key=lambda p: (ROW_ORDER.index(p.row), p.mismatch == "phase", -p.decisions, p.decided, p.left),
+        )
 
     def grouped(self) -> list[Disagreement]:
         """Return each disagreement, the one held in the newest tick first."""
