@@ -328,9 +328,14 @@ jobs:
         with:
           enable-cache: false
 
-      # The workspace members before canopy, so canopy is never on PyPI without a package it requires. --check-url
-      # skips a file PyPI already has, so a rerun after a failed upload finishes the release.
+      # Each package after every package it requires, so an upload that stops partway never leaves one on PyPI that
+      # cannot install: http, mcp, and sandbox require none of canopy's; artifacts requires mcp, and github, jira, and
+      # notify-slack require http; canopy requires the rest. --check-url skips a file PyPI already has, so a rerun
+      # after a failed upload finishes the release.
       - name: Publish to PyPI
         run: |
-          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/eddieland_canopy_*
-          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/eddieland_canopy-*
+          publish() { uv publish --trusted-publishing always --check-url https://pypi.org/simple/ "$@"; }
+          publish dist/eddieland_canopy_http-* dist/eddieland_canopy_mcp-* dist/eddieland_canopy_sandbox-*
+          publish dist/eddieland_canopy_artifacts-* dist/eddieland_canopy_github-* dist/eddieland_canopy_jira-* \
+            dist/eddieland_canopy_notify_slack-*
+          publish dist/eddieland_canopy-*
