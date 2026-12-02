@@ -328,6 +328,9 @@ jobs:
         with:
           enable-cache: false
 
-      # --check-url skips a file PyPI already has, so a rerun after a failed upload finishes the release.
+      # The workspace members before canopy, so canopy is never on PyPI without a package it requires. --check-url
+      # skips a file PyPI already has, so a rerun after a failed upload finishes the release.
       - name: Publish to PyPI
-        run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*
+        run: |
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/eddieland_canopy_*
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/eddieland_canopy-*
