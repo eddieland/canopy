@@ -575,7 +575,7 @@ def _plan(
         _refuse(plan_guards.plan_refusal(ctx, key, slug=slug))
         # A ticket to be stacked is planned at the branch its implement will start from (DESIGN §10).
         if base is not None:
-            _check_base(ctx.config.trust.branch_prefix, "", base)
+            _check_plan_base(ctx.config.trust.branch_prefix, key, base)
         return Plan(branch="", base=base, label=configured, repos=names, private=private or starts, starts=starts)
     if kind == policy.FEEDBACK_PLAN:
         # It reads each unit's PR at its head, the ticket's branch (DESIGN §32): one that is not due is refused before
@@ -788,6 +788,18 @@ def _check_base(prefix: str, branch: str, base: str) -> None:
         raise Refusal("bad_base", f"base must be another ticket's branch, {prefix}<KEY>-<slug>")
     if base == branch:
         raise Refusal("bad_base", f"{branch} cannot be stacked on itself")
+
+
+def _check_plan_base(prefix: str, key: str, base: str) -> None:
+    """Refuse a plan's base that is not another ticket's agent branch (DESIGN §10): a plan has no branch to compare.
+
+    Raises:
+        Refusal: `bad_base`, when `base` has not the shape `_check_base` asks, or is a branch named for `key` itself.
+    """
+    _check_base(prefix, "", base)
+    named = f"{prefix}{key}"
+    if base == named or base.startswith(f"{named}-"):
+        raise Refusal("bad_base", f"{key}'s plan cannot be stacked on {base}, a branch of its own")
 
 
 def _check_persona(ctx: Context, key: str, kind: str) -> personas.Persona | None:

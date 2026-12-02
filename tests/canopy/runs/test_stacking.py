@@ -173,6 +173,8 @@ def test_an_unstacked_plan_says_nothing_of_stacking(scenario: Scenario, git_pool
 def test_a_plans_bad_base_is_refused_before_leasing(scenario: Scenario, treehouse_state: Path) -> None:
     # A plan's desk is checked out at its base, so it takes only another ticket's branch, as an implement does.
     assert scenario.refuses(dispatches("PROJ-2", RunKind.PLAN, base="main")) == [("refused:bad_base", BAD_BASE)]
+    own = "PROJ-2's plan cannot be stacked on agent/PROJ-2-own, a branch of its own"
+    assert scenario.refuses(dispatches("PROJ-2", RunKind.PLAN, base="agent/PROJ-2-own")) == [("refused:bad_base", own)]
     assert not treehouse_state.exists()
 
 

@@ -678,7 +678,7 @@ Ticket B, blocked by an unresolved ticket A, with no branch of its own yet:
   The worker starts from A's branch and opens B's PR against it, so B's PR shows only B's work.
   When B needs a plan (see "Plans"), do not wait for A to close: dispatch each `plan` of B with the same `base`, so
   its planner reads A's work, and stack its `implement` once the plan is approved, if A's PR still qualifies then. If
-  A has closed by then, B is `ready`, and its `implement` follows the same plan with no `base`.
+  A is resolved by then, its PR merged, B is `ready`, and its `implement` follows the same plan with no `base`.
 - Otherwise record `wait` for B with the rationale `blocked_by: <A>`, and its phase `blocked` with `canopy_ticket-set`.
   Never stack on a red, pending, draft, or merged PR, on a branch outside the branch prefix, or on a ticket that is not
   B's blocker. With several open blockers, stack only when exactly one is unresolved and it qualifies.
