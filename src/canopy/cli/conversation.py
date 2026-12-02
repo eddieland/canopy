@@ -49,7 +49,16 @@ from canopy.core import (
     review_runs,
     run_changes,
 )
-from canopy.core.vocab import Decider, DismissalReason, PlanItem, PlanSetting, PlanStatus, ReviewRunStatus, RunKind
+from canopy.core.vocab import (
+    Decider,
+    DismissalReason,
+    PlanItem,
+    PlanSetting,
+    PlanSplit,
+    PlanStatus,
+    ReviewRunStatus,
+    RunKind,
+)
 from canopy.infra import lock, logs
 from canopy.infra.text import one_line
 from canopy.loop import attention, readback
@@ -1041,6 +1050,8 @@ def _show_plans(ctx: Context, ticket: records.Ticket, *, every: bool) -> None:
     newest = found[-1] if found else None
     if newest is not None and newest.status is PlanStatus.PROPOSED:
         click.echo(f"\nApprove it with `canopy plan {key} --approve`, or ask for changes with `canopy reply {key}`.")
+        if newest.split is PlanSplit.RECOMMENDED:
+            click.echo(f"Its planner recommends a split: `canopy plan {key} --approve --split` approves that instead.")
 
 
 def _show_plan(ctx: Context, plan: records.Plan) -> None:
@@ -1059,7 +1070,8 @@ def _show_plan(ctx: Context, plan: records.Plan) -> None:
         reason = conversation.printable(plan.approved_reason or "")
         click.echo(f"  approved {attention.age(plan.approved_at)} ago by the planner: {reason}")
     elif plan.approved_at is not None:
-        click.echo(f"  approved {attention.age(plan.approved_at)} ago via {plan.approved_channel}")
+        split = ", its split: its implement does the first piece and files the rest" if plan.approved_split else ""
+        click.echo(f"  approved {attention.age(plan.approved_at)} ago via {plan.approved_channel}{split}")
     state = f"its file is {reading.problem}" if reading.problem is not None else ""
     if not state and reading.sha256 != plan.sha256:
         state = "edited since the planner wrote it"

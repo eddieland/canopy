@@ -183,8 +183,7 @@ name), and never quote it on the ticket, a PR, or a commit message. In your summ
 finished, by number where it numbers them, and each departure from the plan, with its step and why.
 In your progress, take its `steps` from the plan: one for each step of the plan, titled as the plan titles it, its
 section the step's stage, so the operator follows the plan they approved being done.
-A `## Split` that lists pieces is its planner's advice to the operator, not yours to act on: do the whole plan, and
-file none of its pieces as follow-ups, unless the operator's messages ask for it.
+{{SPLIT}}
 
 {{/PLAN}}
 

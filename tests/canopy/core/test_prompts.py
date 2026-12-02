@@ -656,3 +656,15 @@ def test_each_levels_review_section_whole(markdown_snapshot: SnapshotAssertion) 
         for feedback in (False, True)
     ]
     assert "\n\n".join(sections) + "\n" == markdown_snapshot
+
+
+def test_an_approved_splits_note_bounds_the_pieces_it_files_by_the_follow_ups_it_may() -> None:
+    """The pieces after the first are follow-ups (ROADMAP M74), so a worker that may file none lists them instead."""
+    within = prompts.split_note(3, 5)
+    assert "into the 3 pieces its `## Split` lists: this ticket's work is Piece 1 alone" in within
+    assert "File each later piece as a follow-up" in within
+    assert "more than" not in within
+    assert "file the first 2, and list the rest in your summary" in prompts.split_note(4, 2)
+    none = prompts.split_note(3, 0)
+    assert "You may file no tickets, as Follow-up tickets says: list the later pieces in your summary." in none
+    assert "File each later piece" not in none

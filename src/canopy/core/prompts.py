@@ -156,6 +156,14 @@ REQUIRED_OPERATOR: Final = ("OPERATOR_MESSAGES",)
 #: override would otherwise run the work without the plan the operator approved for it. A reviewer's must too, once the
 #: ticket of the PR it reviews has one (DESIGN §21), or it would review the change without the plan it was to follow.
 REQUIRED_PLAN_COPY: Final = ("PLAN",)
+#: Placeholders an implement's or a resume's prompt must use once the operator approved its plan's split (ROADMAP M74):
+#: an older override would otherwise have the worker do the whole plan in one PR.
+REQUIRED_SPLIT: Final = ("SPLIT",)
+#: An implement's or a resume's `{{SPLIT}}` while the operator approved no split of its plan (DESIGN §25).
+SPLIT_ADVICE: Final = (
+    "A `## Split` that lists pieces is its planner's advice to the operator, not yours to act on: do the whole plan, "
+    "and file none of its pieces as follow-ups, unless the operator's messages ask for it."
+)
 #: Placeholders a worker's or a task's prompt must use once its subject has attachments (DESIGN §22): an older override
 #: would otherwise run the work without the files the operator attached for it.
 REQUIRED_ATTACHMENTS: Final = ("ATTACHMENTS",)
@@ -659,6 +667,38 @@ def plan_note(copy: Path, outline: Sequence[str], *, by_planner: bool = False) -
     who = _BY_PLANNER if by_planner else "the operator approved"
     lines = [f"`{copy}` is the plan {who} for this ticket, a copy written for this run alone."]
     return "\n".join([*lines, *_outline(outline)])
+
+
+def split_note(pieces: int, limit: int) -> str:
+    """Return an implement's or a resume's `{{SPLIT}}` once the operator approved its plan's split (DESIGN §25, §18).
+
+    The worker does the first of the split's `pieces` and files the rest as follow-ups, in order, each blocked by the
+    one before: requests, which authorize nothing until the operator labels or starts them (D123). `limit` is how many
+    follow-ups it may file, as its `{{FOLLOW_UPS}}` says, 0 for none; the pieces past it go in its summary.
+
+    Returns:
+        What it does of the split.
+    """
+    work = (
+        f"The operator approved this plan's split into the {pieces} pieces its `## Split` lists: this ticket's work is "
+        "Piece 1 alone, and its PR delivers that piece, leaving the repository's checks passing. Do only the steps "
+        "Piece 1 takes, and take your progress's `steps` from them alone."
+    )
+    if limit == 0:
+        return f"{work} You may file no tickets, as Follow-up tickets says: list the later pieces in your summary."
+    later = pieces - 1
+    bound = (
+        f" They are more than the {limit} follow-ups you may file: file the first {limit}, and list the rest in your "
+        "summary."
+        if later > limit
+        else ""
+    )
+    return (
+        f"{work} File each later piece as a follow-up, as Follow-up tickets says, in the split's order: its title "
+        "names its piece, its body describes the piece's work, and the tracker's blocker relation makes it wait on the "
+        "piece before it, Piece 2 on this ticket. An earlier run of this ticket may have filed some: file none that is "
+        f"already a ticket.{bound}"
+    )
 
 
 def review_plan_note(copy: Path, outline: Sequence[str] | None, *, by_planner: bool = False) -> str:

@@ -1165,6 +1165,7 @@ def _spawn(
         "MAX_PLAN_CHARS": f"{plans.MAX_CHARS:,}",
         "REASONS": prompts.reasons_note(tuple(reasons), private=plan.private),
         "FOLLOW_UPS": _follow_ups_note(ctx, key, private=plan.private),
+        "SPLIT": prompts.SPLIT_ADVICE,
         "PLAN_REVIEW": prompts.plan_review(offered, feedback=kind == policy.FEEDBACK_PLAN),
     }
     if kind == policy.FEEDBACK_PLAN:
@@ -1209,8 +1210,8 @@ def _spawn(
     # `_run` writes the copy where the worker starts: its desk, or its one worktree (DESIGN §25).
     followed = plan_guards.plan_note(ctx, key, kind, (desk or first.slot_path) / plans.COPY, reasons)
     if followed is not None:
-        values["PLAN"] = followed.note
-        required = (*required, *prompts.REQUIRED_PLAN_COPY)
+        values["PLAN"], values["SPLIT"], split_required = _followed_values(ctx, key, followed)
+        required = (*required, *prompts.REQUIRED_PLAN_COPY, *split_required)
     # `_run` copies them where the worker starts, as it does the plan, its epic's beside its own (DESIGN §22, §43).
     attached = attachments.of(ctx.conn, conversation.Ref(conversation.TICKET, key))
     epic = attachments.epic_of(ctx.conn, key)
@@ -1301,6 +1302,22 @@ def _follow_ups_note(ctx: Context, key: str, *, private: bool) -> str:
         labels=ctx.config.tracker.labels,
         private=private,
     )
+
+
+def _followed_values(ctx: Context, key: str, followed: plan_guards.Followed) -> tuple[str, str, tuple[str, ...]]:
+    """Return the `{{PLAN}}` and `{{SPLIT}}` of an implement or a resume that follows a plan, and what they require.
+
+    With the plan's split approved, the worker does the first piece and files the rest, within the follow-ups
+    `_follow_ups_note` lets it file (DESIGN §18, §25); an override that drops `{{SPLIT}}` then fails to render, since
+    its worker would do the whole plan.
+
+    Returns:
+        The plan's note, the split's, and the placeholders the prompt must then use beside `{{PLAN}}`.
+    """
+    if followed.pieces is None:
+        return followed.note, prompts.SPLIT_ADVICE, ()
+    limit = 0 if follow_ups.get_follow_up(ctx.conn, key) is not None else ctx.config.policy.max_follow_ups
+    return followed.note, prompts.split_note(followed.pieces, limit), prompts.REQUIRED_SPLIT
 
 
 def _launch(ctx: Context, run_id: int, prompt: str) -> int:

@@ -75,4 +75,12 @@ split requests came after a PR was open.
 Status: in progress. Stage 1 is built: the plan's `## Split` and the result's `split`, with its reason, kept with the
 plan; a plan of three steps or more marked large in `plan_review`, `canopy show`, and the plan's page; and a planner's
 approval counted only for a plan that says no split and is not large. Chosen conservatively, for the operator to
-change: a plan marked large is never approved on its planner's word. Stage 2 is next.
+change: a plan marked large is never approved on its planner's word. Stage 2 is started. Built: the operator
+approves a plan's split, `canopy plan KEY --approve --split` or the plan route's `split`, refused inside any run and for
+a plan whose `## Split` lists fewer than two pieces, and recorded with the approval (migration 0036), which `canopy show`
+and the plan's page say; its `implement` and `resume` are told to do the first piece alone and to file the rest as
+follow-ups in order, each blocked by the one before, within `policy.max_follow_ups`, listing in their summary any past
+it. Chosen for the operator to change: a private ticket's split is approved the same way, its pieces described in its
+worker's own words as any private follow-up. Left for stage 2: the parent listing its pieces and which have not
+started, starting them in one action, a button on the plan's page, and the Open points on the parent's end and pieces
+filed twice.

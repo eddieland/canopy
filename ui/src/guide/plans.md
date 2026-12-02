@@ -159,8 +159,12 @@ item in [Attention](attention) says `large, 4 steps`, and so do the card and the
 alarm. It refuses nothing, about one plan in three gets it, and the steps are a guess at a diff, not a measurement of
 one.
 
-For now, the split is advice for your reading. Approving the plan approves all of it, and the worker does the whole
-plan as one piece of work, filing none of the pieces.
+Approving the plan here approves all of it, and the worker does the whole plan as one piece of work, filing none of the
+pieces. To take the split instead, run `canopy plan KEY --approve --split`, which only you can, and only for a plan
+whose `## Split` lists two pieces or more. The worker then does the first piece and files the rest as follow-up
+tickets, in order, each blocked by the one before. Like any follow-up, a piece does nothing until you label or start
+it, so a split nobody finishes is a few quiet tickets, not a runaway. The plan's page doesn't offer the split as a
+button yet.
 
 ## Diagrams
 

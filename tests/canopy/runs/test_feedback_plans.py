@@ -937,7 +937,7 @@ def test_an_approval_names_only_items_its_plan_covers(scenario: Scenario, github
     [plan] = feedback_plans.history(conn, KEY)
     assert (plan.status, plan.approved_message_id) == (PlanStatus.PROPOSED, None)
     alone = scenario.operator("plan", KEY, "--leave", "1", code=2)
-    assert "--item, --leave, and --message go with --approve" in alone.err
+    assert "--item, --leave, --message, and --split go with --approve" in alone.err
     both = scenario.operator("plan", KEY, "--approve", "--item", "1", "--leave", "2", code=2)
     assert "--item names the items to approve and --leave those to leave out; pass one" in both.err
 

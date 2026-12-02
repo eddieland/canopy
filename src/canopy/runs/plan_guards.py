@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from canopy.core import db, epic_changes, epics, plans, prompts, records, sql
+from canopy.core import db, epic_changes, epics, plan_metrics, plans, prompts, records, sql
 from canopy.core.vocab import PlanStatus, ReplyMode, RunKind
 from canopy.runs import feedback_plans, policy
 
@@ -157,6 +157,10 @@ class Followed:
     #: The model canopy chose for the run that wrote the plan, which the worker's commits credit beside its own
     #: (`prompts.planner_trailer`); None when it chose none.
     planner_model: str | None = None
+    #: The pieces the plan's `## Split` lists when the operator approved its split, so the worker does the first and
+    #: files the rest (DESIGN §25, §18); None when they approved the plan whole, its planner did, or it is a feedback
+    #: plan.
+    pieces: int | None = None
 
 
 def plan_note(ctx: Context, key: str, kind: str, copy: Path, reasons: Collection[str]) -> Followed | None:
@@ -167,8 +171,8 @@ def plan_note(ctx: Context, key: str, kind: str, copy: Path, reasons: Collection
     this prompt names, and no other (DESIGN §25, §32).
 
     Returns:
-        The plan's id, and where the run's copy will be with the plan's outline; or None for another kind, or a ticket
-        with no approved plan.
+        The plan's id, where the run's copy will be with the plan's outline, and its pieces when the operator approved
+        its split; or None for another kind, or a ticket with no approved plan.
     """
     if kind not in (RunKind.IMPLEMENT, RunKind.RESUME):
         return None
@@ -194,7 +198,9 @@ def plan_note(ctx: Context, key: str, kind: str, copy: Path, reasons: Collection
     if approved is None or text is None:
         return None
     note = prompts.plan_note(copy, plans.outline(text), by_planner=approved.approved_channel == plans.PLANNER)
-    return Followed(note=note, plan_id=approved.id, planner_model=_model_of(ctx, approved.run_id))
+    # Counted from the text approved, which `approved_text` checked against its hash, as the approval counted them.
+    pieces = plan_metrics.pieces(text) if approved.approved_split else None
+    return Followed(note=note, plan_id=approved.id, planner_model=_model_of(ctx, approved.run_id), pieces=pieces)
 
 
 def planner_model(ctx: Context, plan_id: int | None, feedback_plan_id: int | None) -> str | None:
