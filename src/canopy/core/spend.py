@@ -395,6 +395,28 @@ class AskedSpend:
 
 
 @dataclass(frozen=True)
+class AskedTicket:
+    """What one ticket's runs of one sort that asked for one model and were served by another spent (§13).
+
+    A part of an `AskedSpend` row: its runs that name the ticket and did the same thing. So what a ticket cost at a
+    router's variant, over however many runs it took, reads beside what a run of it cost, and a ticket's first run
+    reads apart from the resumes after it.
+    """
+
+    kind: Kind
+    #: The model the runs asked for, as `AskedSpend.asked` is.
+    asked: str
+    ticket: str
+    #: What the runs did, as `runs.kind` holds it, a retired `fix-ci` as the `resume` that took its place (M56); None
+    #: for a review's runs, which have no such kind.
+    run_kind: RunKind | None
+    #: How many of the ticket's runs, each counted once.
+    runs: int
+    #: What their sessions priced the replies of the models that served them at.
+    cost_usd: float
+
+
+@dataclass(frozen=True)
 class Breakdown:
     """The window's spend: per day, oldest first, every day in it listed; in total; and by what the ticks bought.
 
@@ -440,6 +462,9 @@ class Breakdown:
     #: What each kind's runs another model served than they asked for spent, by what they asked for: the kinds in
     #: `KINDS` order, each kind's the most costly first. Narrowed to a ticket as `models` is.
     asked: Sequence[AskedSpend] = ()
+    #: The same runs by ticket and by what each did, for the kinds whose runs name a ticket: the kinds in `KINDS`
+    #: order, each kind's by model asked for, ticket, and sort of run. Narrowed to a ticket as `models` is.
+    asked_tickets: Sequence[AskedTicket] = ()
 
 
 @dataclass(frozen=True)
@@ -807,6 +832,7 @@ def _breakdown(
         tools = _tools(conn, since, until)
         by_model = models(conn, since, until, ticket=ticket)
         by_asked = asked(conn, since, until, ticket=ticket)
+        by_asked_ticket = asked_tickets(conn, since, until, ticket=ticket)
         sessions = runtime_sessions.spend(conn, since, until, state_dir=state_dir)
     for row in rows:
         day = by_day.setdefault(row.day, {})
@@ -842,6 +868,7 @@ def _breakdown(
         first_call_weeks=_first_call_weeks(calls),
         worker_kinds=_worker_kinds(worker_runs, totals.total),
         asked=by_asked,
+        asked_tickets=by_asked_ticket,
     )
 
 
@@ -1544,6 +1571,72 @@ def _asked_of(kind: Kind, since: str, until: str, ticket: str | None) -> records
         .where("{} IS NOT NULL", sql.frag(_ASKED_ANOTHER))
         .group_by("asked")
         .order_by("SUM(m.cost_usd) DESC, asked")
+    )
+
+
+def asked_tickets(
+    conn: sqlite3.Connection,
+    since: str,
+    until: str,
+    *,
+    ticket: str | None = None,
+) -> list[AskedTicket]:
+    """What the runs `asked` counts spent by ticket and by what each did, for the kinds whose runs name a ticket.
+
+    Workers', plans', and reviews' runs that name a ticket; `ticket` keeps that ticket's, as `asked` takes it.
+
+    Returns:
+        A row per kind, model asked for, ticket, and sort of run, the kinds in `KINDS` order, then in that order.
+    """
+    summed: dict[tuple[Kind, str, str, RunKind | None], tuple[int, float]] = {}
+    with db.read_snapshot(conn):
+        for kind in KINDS:
+            if KIND_TABLES[kind][0] not in _TICKET_TABLES:
+                continue
+            for row in _asked_tickets_of(kind, since, until, ticket).all(conn):
+                # A retired `fix-ci` among the `resume`s that took its place (M56), as the worker runs' kinds count.
+                run_kind = RunKind.RESUME if row.run_kind is RunKind.FIX_CI else row.run_kind
+                runs, cost = summed.get((kind, row.asked, row.ticket_key, run_kind), (0, 0.0))
+                summed[kind, row.asked, row.ticket_key, run_kind] = (runs + row.runs, cost + row.cost_usd)
+    return [
+        AskedTicket(kind=kind, asked=model, ticket=key, run_kind=run_kind, runs=runs, cost_usd=cost)
+        for (kind, model, key, run_kind), (runs, cost) in sorted(
+            summed.items(),
+            key=lambda found: (KINDS.index(found[0][0]), found[0][1], found[0][2], found[0][3] or ""),
+        )
+    ]
+
+
+@dataclass(frozen=True)
+class _AskedTicket(records.View):
+    """What one ticket's runs of one `runs.kind` that asked for one model and were served by another spent."""
+
+    asked: str
+    ticket_key: str
+    run_kind: RunKind | None
+    runs: int
+    cost_usd: float
+
+
+# One kind's runs that `_asked_of` counts and that name a ticket, by ticket and by the run table's kind of run, which a
+# review's runs have none of.
+def _asked_tickets_of(kind: Kind, since: str, until: str, ticket: str | None) -> records.Query[_AskedTicket]:
+    table, which = KIND_TABLES[kind]
+    sort = sql.frag("r.kind" if table == "runs" else "NULL")
+    return (
+        records.view(
+            _AskedTicket,
+            "{} AS asked, r.ticket_key, {} AS run_kind, count(DISTINCT r.id) AS runs, SUM(m.cost_usd) AS cost_usd",
+            sql.frag(_ASKED_ANOTHER),
+            sort,
+        )
+        .from_("{} r CROSS JOIN run_models m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
+        .where("r.started_at >= ? AND r.started_at < ? AND r.ticket_key IS NOT NULL", since, until)
+        .where("{}", which)
+        .where("{}", _of_ticket(ticket))
+        .where("{} IS NOT NULL", sql.frag(_ASKED_ANOTHER))
+        .group_by("asked, r.ticket_key, run_kind")
+        .order_by("asked, r.ticket_key, run_kind")
     )
 
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { SpendAsked, SpendModel } from '@/api/types'
+import type { SpendAsked, SpendAskedTicket, SpendModel } from '@/api/types'
 
-import { perRouterRun, routerGroups, routerRows } from './router-spend'
+import { perRouterRun, perRouterTicket, routerGroups, routerRows, routerTicketHint } from './router-spend'
 
 const ROUTERS = ['acme/fusion']
 
@@ -44,9 +44,20 @@ const MODELS = [
     served('workers', 'acme/big', null, 7, 70),
 ]
 
+function ticket(model: string, key: string, sort: string | null, runs: number, cost: number): SpendAskedTicket {
+    return { kind: 'workers', asked: model, ticket_key: key, run_kind: sort, runs, cost_usd: cost }
+}
+
+const TICKETS = [
+    ticket('acme/fusion@high', 'PROJ-1', 'implement', 1, 4),
+    ticket('acme/fusion@high', 'PROJ-1', 'resume', 1, 2),
+    ticket('acme/fusion@high', 'PROJ-2', 'implement', 1, 3),
+    ticket('acme/fusion@low', 'PROJ-1', 'resume', 4, 2),
+]
+
 describe('routerGroups', () => {
     it('sums a router over its variants, each run once, with a row for each variant under it', () => {
-        const [auto, fusion, ...rest] = routerGroups(ASKED, MODELS, undefined, ROUTERS)
+        const [auto, fusion, ...rest] = routerGroups(ASKED, MODELS, TICKETS, undefined, ROUTERS)
         expect(rest).toEqual([])
         // The dearest router first; one asked for one way alone is its own row, named as asked.
         expect(auto).toMatchObject({ router: 'copilot/auto', total: { name: 'copilot/auto', runs: 2 }, variants: [] })
@@ -74,21 +85,21 @@ describe('routerGroups', () => {
     })
 
     it("keeps one kind's runs", () => {
-        const [fusion, ...rest] = routerGroups(ASKED, MODELS, 'reviews', ROUTERS)
+        const [fusion, ...rest] = routerGroups(ASKED, MODELS, TICKETS, 'reviews', ROUTERS)
         expect(rest).toEqual([])
         expect(fusion?.total).toMatchObject({ name: 'acme/fusion@low', runs: 1, cost_usd: 1, member: false })
         expect(fusion?.variants).toEqual([])
     })
 
     it('takes a model for a router by its name alone when config names none', () => {
-        expect(routerGroups(ASKED, MODELS, undefined, []).map((g) => g.router)).toEqual(['copilot/auto'])
-        expect(routerGroups([], MODELS, undefined, ROUTERS)).toEqual([])
+        expect(routerGroups(ASKED, MODELS, TICKETS, undefined, []).map((g) => g.router)).toEqual(['copilot/auto'])
+        expect(routerGroups([], MODELS, [], undefined, ROUTERS)).toEqual([])
     })
 })
 
 describe('routerRows and perRouterRun', () => {
     it("lists a router's own row, then its variants', each with what a run cost", () => {
-        const rows = routerRows(routerGroups(ASKED, MODELS, 'workers', ROUTERS))
+        const rows = routerRows(routerGroups(ASKED, MODELS, TICKETS, 'workers', ROUTERS))
         expect(rows.map((r) => [r.name, perRouterRun(r)])).toEqual([
             ['copilot/auto', 6.5],
             ['acme/fusion', 11 / 7],
@@ -96,5 +107,28 @@ describe('routerRows and perRouterRun', () => {
             ['acme/fusion@low', 0.5],
         ])
         expect(perRouterRun({ runs: 0, cost_usd: 0 })).toBeNull()
+    })
+})
+
+describe('a router row by ticket', () => {
+    it('counts each ticket once, with what it cost over its runs, and a first run apart from a resume', () => {
+        const [, fusion] = routerGroups(ASKED, MODELS, TICKETS, 'workers', ROUTERS)
+        const [high, low] = fusion?.variants ?? []
+        // Two tickets took the three runs at high: one an implement and a resume, the other an implement.
+        expect(high).toMatchObject({
+            tickets: 2,
+            ticketed: { runs: 3, cost_usd: 9 },
+            implement: { runs: 2, cost_usd: 7 },
+            resume: { runs: 1, cost_usd: 2 },
+        })
+        expect(high === undefined ? null : perRouterTicket(high)).toBe(4.5)
+        expect(high === undefined ? null : routerTicketHint(high)).toBe('2 tickets, 1.5 runs each')
+        expect(low === undefined ? null : routerTicketHint(low)).toBe('1 ticket, 4.0 runs')
+        // A ticket worked at both variants is one ticket of the router's.
+        expect(fusion?.total).toMatchObject({ tickets: 2, ticketed: { runs: 7, cost_usd: 11 } })
+        // The router whose runs name no ticket has none to cost.
+        const [auto] = routerGroups(ASKED, MODELS, TICKETS, undefined, ROUTERS)
+        expect(auto === undefined ? 0 : perRouterTicket(auto.total)).toBeNull()
+        expect(auto === undefined ? '' : routerTicketHint(auto.total)).toBeUndefined()
     })
 })

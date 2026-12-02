@@ -202,6 +202,10 @@ def test_the_spend_breakdown_sums_a_routers_runs_by_the_variant_asked_for(ctx: C
             "failed": 0,
         },
     ]
+    assert [(t["asked"], t["ticket_key"], t["run_kind"], t["runs"], t["cost_usd"]) for t in found["asked_tickets"]] == [
+        ("acme/fusion@high", "PROJ-1", "implement", 1, 1.0),
+        ("acme/fusion@low", "PROJ-1", "implement", 1, 0.5),
+    ]
     assert [(m["model"], m["asked"], m["runs"]) for m in found["models"] if m["kind"] == "workers"] == [
         ("acme/a", "acme/fusion@high", 1),
         ("acme/a", "acme/fusion@low", 1),

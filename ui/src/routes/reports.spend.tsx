@@ -259,7 +259,7 @@ function SpendPage() {
     const { data } = query
     // The routers By model's runs asked for, of the kind it shows, which By router lists under it.
     const routers = useRouters()
-    const routed = routerGroups(data?.asked ?? [], data?.models ?? [], modelsOf, routers)
+    const routed = routerGroups(data?.asked ?? [], data?.models ?? [], data?.asked_tickets ?? [], modelsOf, routers)
     // The month against its budget, whatever the window; null with no budget set, and while nothing is read.
     const month = data?.month ?? null
     // A read that failed with nothing on screen says so once, in Totals, with Read again, rather than leave every panel
@@ -393,7 +393,7 @@ function SpendPage() {
                                     {routed.length}
                                 </span>
                             </PanelHeader>
-                            <RouterSpend groups={routed} />
+                            <RouterSpend groups={routed} kind={modelsOf} />
                         </Panel>
                     )}
                     <Panel data-testid="spend-tools">
