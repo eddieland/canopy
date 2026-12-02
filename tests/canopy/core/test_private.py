@@ -385,7 +385,7 @@ def test_stop_wrap_up_asks_the_running_run_to_end_and_leaves_it_running(scenario
     # The plugin tells the agent; canopy kills nothing, and the run ends on its own.
     assert db.parse_time(json.loads(asks.read_text())["asked"])
     assert working.row.status == "running"
-    assert procs.alive(int(working.row.worker_pid))
+    assert procs.alive(present(working.row.worker_pid))
     assert conversation.stopped(scenario.conn) == [KEY]
 
     assert working.finishes().status == "done"

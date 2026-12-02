@@ -288,7 +288,7 @@ def test_spawn_failure_returns_the_slot_and_closes_the_run(
         assert decisions(conn, tick_id) == [("refused:spawn_failed", "no processes left")]
         run = present(db.get_run(conn, 1))
         assert run.status == "crashed"
-        assert json.loads(run.result_json) == {"harness": "could not start the worker: no processes left"}
+        assert json.loads(present(run.result_json)) == {"harness": "could not start the worker: no processes left"}
         assert all(s["status"] == "available" for s in pool(treehouse_state))
 
 

@@ -326,7 +326,7 @@ def test_overseer_failure_closes_the_tick(scenario: Scenario, case: tuple[int, s
     failed = scenario.tick(*waits(KEY), result=last_line, exit_code=exit_code, dry_run=True, code=1)
     assert only_tick(scenario.conn).id == failed.tick.id
     assert failed.tick.status == "overseer_failed"
-    assert summary in failed.tick.summary
+    assert summary in present(failed.tick.summary)
 
 
 @pytest.mark.parametrize(
@@ -495,7 +495,7 @@ def test_overseer_refuses_to_start_when_the_workspace_defines_its_agent(scenario
     assert only_tick(scenario.conn).id == failed.tick.id
     assert failed.tick.status == "overseer_failed"
     assert f"defines one of canopy's agents or one of its MCP servers, `canopy` or `canopy_*` ({config})" in (
-        failed.tick.summary
+        present(failed.tick.summary)
     )
     assert not scenario.agent_log.exists()
 
@@ -552,7 +552,7 @@ def test_missing_overseer_command(scenario: Scenario) -> None:
     failed = scenario.tick(*waits(KEY), dry_run=True, code=1)
     assert only_tick(scenario.conn).id == failed.tick.id
     assert failed.tick.status == "overseer_failed"
-    assert "command not found" in failed.tick.summary
+    assert "command not found" in present(failed.tick.summary)
 
 
 @contextmanager
@@ -584,7 +584,7 @@ def test_a_block_too_long_for_one_argument_fails_the_tick_naming_why(scenario: S
     with block_padded_past_one_argument():
         failed = scenario.tick(*waits(KEY), dry_run=True, code=1)
     assert failed.tick.status == "overseer_failed"
-    assert "arguments and environment too long to start env: its longest argument is " in failed.tick.summary
+    assert "arguments and environment too long to start env: its longest argument is " in present(failed.tick.summary)
     assert not scenario.agent_log.exists()
 
 

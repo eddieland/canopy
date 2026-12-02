@@ -645,7 +645,7 @@ def test_a_shadowing_config_above_the_cwd_stops_the_chore(canopy_env: CanopyEnv,
     run_id = run_inline(conn, OK)
     run = present(chore_runs.get_chore_run(conn, run_id))
     assert run.status == "crashed"
-    assert "canopy-chore.md" in json.loads(run.result_json)["harness"]
+    assert "canopy-chore.md" in json.loads(present(run.result_json))["harness"]
     assert not agent_log.exists() or "canopy-chore" not in agent_log.read_text()
 
 
@@ -721,7 +721,7 @@ def test_a_project_agent_named_for_a_chores_copy_stops_the_chore(
         assert main(["_chore", "1"], runner=InlineRunner()) == 0
     run = present(chore_runs.get_chore_run(conn, 1))
     assert run.status == "crashed"
-    assert "canopy-chore-triage.md" in json.loads(run.result_json)["harness"]
+    assert "canopy-chore-triage.md" in json.loads(present(run.result_json))["harness"]
     assert agent_runs(agent_log) == []
 
 
@@ -804,7 +804,7 @@ def test_a_chore_that_times_out(canopy_env: CanopyEnv, chores: Path) -> None:
         assert main(["_chore", "1"], runner=InlineRunner(timeout_agent=True)) == 0
         row = present(chore_runs.get_chore_run(conn, 1))
         assert row.status == "timeout"
-        assert json.loads(row.result_json) == {"harness": "the chore timed out after 1 minutes"}
+        assert json.loads(present(row.result_json)) == {"harness": "the chore timed out after 1 minutes"}
 
 
 def test_a_killed_chore_run_is_crashed_on_the_next_tick(
@@ -1034,7 +1034,7 @@ def test_a_try_from_the_web_is_recorded_and_done_by_a_chore_process_of_its_own(
     assert row is not None
     assert row.status == "ok"
     # Its findings are the chore's, listed once `max_chores` is above 0.
-    assert [f["id"] for f in json.loads(row.result_json)["findings"]] == [FINDING["id"]]
+    assert [f["id"] for f in json.loads(present(row.result_json))["findings"]] == [FINDING["id"]]
     assert [d["action"] for d in conn.execute("SELECT action FROM decisions")] == []
     tried = json.loads(agent_log.read_text().splitlines()[-1])
     assert tried["env"]["CANOPY_RUN_ID"] == "chore-1"
@@ -1189,7 +1189,7 @@ def test_a_chore_run_records_what_it_cost(
         usage = present(db.usage_of(row))
         assert usage.cost_usd == 0.25  # two model calls at 0.125
         assert (usage.first_call, usage.first_cache_write, usage.first_cache_read) == (5500, 500, 4000)
-        assert (canopy_env.state_dir / definitions.RUNTIME_DIR / row.definitions_digest).is_dir()
+        assert (canopy_env.state_dir / definitions.RUNTIME_DIR / present(row.definitions_digest)).is_dir()
         assert db.spent_since(conn, "2000-01-01T00:00:00Z") == 0.25
         # Its `result` call is one of its tool calls.
         [reporting, *ran] = tools_of(conn, "chore_runs", run_id)

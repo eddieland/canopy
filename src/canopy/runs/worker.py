@@ -102,6 +102,11 @@ from canopy.runtime.watch import Watch
 if TYPE_CHECKING:
     from canopy.core.context import Context
 
+    # Imported by another name for `Outcome`, whose fields of these names would hide the modules in its annotations.
+    from canopy.core.memory import Fields as MemoryFields
+    from canopy.runs.drafts import Fields as DraftFields
+    from canopy.runs.follow_ups import Checked as CheckedFollowUps
+
 MAX_TEXT: Final = 2000
 #: A planner's reason for saying its plan needs no review: a sentence, as a sink's line carries it.
 MAX_REVIEW_REASON: Final = 300
@@ -311,12 +316,12 @@ class Outcome:
     result: WorkerResult | PlanResult | None
     note: str = ""
     #: What the worker sent of agent memory, and the commit its branch was at when it ended (DESIGN §28).
-    memory: memory.Fields | None = None
+    memory: MemoryFields | None = None
     head: str | None = None
     #: The comments it drafted in place of posting them (DESIGN §29).
-    drafts: drafts.Fields | None = None
+    drafts: DraftFields | None = None
     #: The follow-up tickets the worker reported, checked: those to record, and those refused (DESIGN §18).
-    follow_ups: follow_ups.Checked | None = None
+    follow_ups: CheckedFollowUps | None = None
     #: What a resume's worker answered of the review findings it was handed, checked (DESIGN §21).
     answers: review_answers.Checked | None = None
     #: Whether the worker left a failed check flaky, and the branches the harness kicked to rerun it (DESIGN §23).

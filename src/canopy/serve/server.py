@@ -41,7 +41,7 @@ class _ToCanopyLog(logging.Handler):
 
     @override
     def emit(self, record: logging.LogRecord) -> None:
-        error = record.exc_info[1] if record.exc_info is not None else None
+        error = record.exc_info[1] if record.exc_info else None
         if _is_shutdown_cancel(error):
             record = _cancelled(record)
         logging.getLogger("canopy").handle(record)

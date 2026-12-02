@@ -59,7 +59,7 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
 
     assert run.status == "done"
     assert run.row.ended_at is not None
-    assert json.loads(run.row.result_json) == {
+    assert json.loads(present(run.row.result_json)) == {
         "status": "done",
         "branch": "agent/PROJ-1-work",
         "pr": None,  # the contract before joint runs, which the `result` tool no longer takes
@@ -272,7 +272,7 @@ def test_commits_the_worker_moved_head_off_are_unpushed(scenario: Scenario, git_
         ),
     )
     assert run.status == "unpushed"
-    assert "the worker moved HEAD off 1 commit(s) not on origin" in json.loads(run.row.result_json)["harness"]
+    assert "the worker moved HEAD off 1 commit(s) not on origin" in json.loads(present(run.row.result_json))["harness"]
     assert git_pool.remote_head("agent/PROJ-1-work") is None
 
 
@@ -346,7 +346,7 @@ def test_without_rebase_a_rebased_branch_is_never_forced(scenario: Scenario, git
     before = git_pool.remote_head("agent/PROJ-1-work")
     run = scenario.run(worker=worker_does(["git", "rebase", "--quiet", "origin/main"]))
     assert run.status == "unpushed"
-    assert "not on origin; the push failed: " in json.loads(run.row.result_json)["harness"]
+    assert "not on origin; the push failed: " in json.loads(present(run.row.result_json))["harness"]
     assert git_pool.remote_head("agent/PROJ-1-work") == before
 
 
@@ -394,7 +394,7 @@ def test_with_rebase_canopy_never_overwrites_a_push_made_since_the_run_started(
     pushed_meanwhile = ["sh", "-c", script]
     run = scenario.run(worker=worker_does(pushed_meanwhile, ["git", "rebase", "--quiet", "origin/main"]))
     assert run.status == "unpushed"
-    assert "not on origin; the push failed: " in json.loads(run.row.result_json)["harness"]
+    assert "not on origin; the push failed: " in json.loads(present(run.row.result_json))["harness"]
     assert git("log", "-1", "--format=%s", git_pool.remote_head("agent/PROJ-1-work") or "", cwd=other) == "a coworker"
 
 
@@ -421,7 +421,7 @@ def test_failed_push_is_unpushed(scenario: Scenario, git_pool: GitPool, treehous
     git_pool.reject_pushes()
     run = scenario.run(worker=pushes())
     assert run.status == "unpushed"
-    result = json.loads(run.row.result_json)
+    result = json.loads(present(run.row.result_json))
     assert result["status"] == "done"  # what the worker claimed is kept
     assert "not on origin; the push failed: " in result["harness"]
     assert "push refused by test hook" in result["harness"]
@@ -431,7 +431,7 @@ def test_failed_push_is_unpushed(scenario: Scenario, git_pool: GitPool, treehous
 def test_no_commits_is_not_unpushed(scenario: Scenario, git_pool: GitPool) -> None:
     run = scenario.run(worker=asks("which API?"))
     assert run.status == "blocked"
-    assert json.loads(run.row.result_json)["question"] == "which API?"
+    assert json.loads(present(run.row.result_json))["question"] == "which API?"
     assert git_pool.remote_head("agent/PROJ-1-work") is None
 
 
@@ -459,7 +459,7 @@ def test_a_worker_that_reports_no_result_is_unknown(
 ) -> None:
     run = scenario.run(worker=worker_does(result=result, exit_code=exit_code))
     assert run.status == "unknown"
-    assert json.loads(run.row.result_json) == {"harness": "the worker reported no result"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "the worker reported no result"}
 
 
 def test_a_worker_that_ends_without_a_result_is_asked_once_more_in_its_session(
@@ -470,7 +470,7 @@ def test_a_worker_that_ends_without_a_result_is_asked_once_more_in_its_session(
     blocked = json.dumps(blocked_result())
     run = scenario.run(worker=worker_does(result="", resent=blocked, session="ses_work"))
     assert run.status == "blocked"
-    assert json.loads(run.row.result_json)["question"] == QUESTION
+    assert json.loads(present(run.row.result_json))["question"] == QUESTION
     first, again = agent_runs(scenario.agent_log)
     # The same command, told the same of its result, sent the message in place of the prompt, in the same session.
     assert again["argv"][:-2] == first["argv"][:-1]
@@ -483,7 +483,7 @@ def test_a_worker_asked_again_that_still_reports_none_is_unknown(scenario: Scena
     """It is asked once: a second answer that is no result leaves the run as it was."""
     run = scenario.run(worker=worker_does(result="not json"))
     assert run.status == "unknown"
-    assert json.loads(run.row.result_json) == {"harness": "the worker reported no result"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "the worker reported no result"}
     assert len(agent_runs(scenario.agent_log)) == 2
 
 
@@ -521,7 +521,7 @@ def test_a_result_reported_with_the_result_tool_is_the_runs_result(scenario: Sce
     line = '{"status": "failed", "summary": "printed, so read by nobody"}'
     run = scenario.run(worker=worker_does(then_tools=reported, result=f"chatter\n{line}"))
     assert run.status == "blocked"
-    result = json.loads(run.row.result_json)
+    result = json.loads(present(run.row.result_json))
     assert (result["question"], result.get("harness")) == ("which API?", None)
     assert git_pool.remote_head("agent/PROJ-1-work") is None
 
@@ -532,13 +532,13 @@ def test_a_result_the_result_tool_refused_is_no_result(scenario: Scenario, git_p
     refused = calls(RESULT, status="finished")
     run = scenario.run(worker=worker_does(then_tools=[taken, refused], result=""))
     assert run.status == "blocked"
-    assert json.loads(run.row.result_json)["question"] == "which API?"
+    assert json.loads(present(run.row.result_json))["question"] == "which API?"
 
     # Nor is a line the worker printed read in its place.
     line = '{"status": "blocked", "question": "which API?"}'
     unreported = scenario.run(worker=worker_does(then_tools=[refused], result=f"chatter\n{line}"))
     assert unreported.status == "unknown"
-    assert json.loads(unreported.row.result_json) == {"harness": "the worker reported no result"}
+    assert json.loads(present(unreported.row.result_json)) == {"harness": "the worker reported no result"}
 
 
 def test_result_text_is_bounded(scenario: Scenario, git_pool: GitPool) -> None:
@@ -557,7 +557,7 @@ def test_result_text_is_bounded(scenario: Scenario, git_pool: GitPool) -> None:
 def test_timeout(scenario: Scenario, git_pool: GitPool, treehouse_state: Path) -> None:
     run = scenario.run(runner=InlineRunner(timeout_agent=True))
     assert run.status == "timeout"
-    assert json.loads(run.row.result_json) == {"harness": "the worker timed out after 45 minutes"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "the worker timed out after 45 minutes"}
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
 
@@ -593,7 +593,7 @@ def test_worker_refuses_to_start_on_a_branch_that_defines_its_agent(
 
     run = scenario.run()
     assert run.status == "crashed"
-    assert "defines one of canopy's agents" in json.loads(run.row.result_json)["harness"]
+    assert "defines one of canopy's agents" in json.loads(present(run.row.result_json))["harness"]
     assert not scenario.agent_log.exists()
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
@@ -607,7 +607,7 @@ def test_git_failure_is_crashed_and_returns_the_slot(
         git("remote", "set-url", "origin", str(git_pool.origin.parent / "gone.git"), cwd=slot)
     run = scenario.run()
     assert run.status == "crashed"
-    assert json.loads(run.row.result_json)["harness"].startswith("repo: git fetch exited 128")
+    assert json.loads(present(run.row.result_json))["harness"].startswith("repo: git fetch exited 128")
     assert not scenario.agent_log.exists()  # the worker never ran
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
@@ -639,7 +639,7 @@ def test_sigterm_returns_the_slot(scenario: Scenario, git_pool: GitPool, treehou
     finally:
         timer.cancel()
     assert run.status == "crashed"
-    assert json.loads(run.row.result_json) == {"harness": "stopped by signal SIGTERM"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "stopped by signal SIGTERM"}
     assert all(s["status"] == "available" for s in pool(treehouse_state))
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
@@ -720,7 +720,7 @@ def test_a_worker_records_the_session_and_cost_it_reported(
 
     # The result is read from the events: its `result` call.
     assert run.status == "done"
-    assert json.loads(run.row.result_json)["summary"] == "did it"
+    assert json.loads(present(run.row.result_json))["summary"] == "did it"
     assert unit_of(scenario.conn, "PROJ-1").pr_url == "https://example.test/pr/1"
     # Two model calls, summed.
     row = run.row
