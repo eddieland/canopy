@@ -46,7 +46,7 @@ export function Attachments({
     // What the last files chosen were refused for, the first of them shown.
     const [refused, setRefused] = useState<readonly unknown[]>([])
     // Whether files are dragged over the section now.
-    const [over, setOver] = useState(false)
+    const [dragged, setOver] = useState(false)
     const ref = subject.kind === 'ticket' ? subject.key : (subject.kind === 'task' ? taskRef : epicRef)(subject.id)
     const { items, max_files: maxFiles, max_total_bytes: maxTotal } = attachments
     const attach = useMutation({
@@ -96,6 +96,8 @@ export function Attachments({
     const pending = attach.isPending || detach.isPending
     const full = items.length >= maxFiles
     const open = !closed && maxFiles > 0
+    // A section closed while files are over it takes none, and stops saying it would.
+    const over = dragged && open
     // Only files are taken: text or a link dragged across the page is none of the section's business.
     const drags = (event: DragEvent<HTMLElement>) => open && event.dataTransfer.types.includes('Files')
     const [firstRefused] = refused
@@ -126,8 +128,15 @@ export function Attachments({
                 }
             }}
             onDragLeave={(event) => {
-                // Crossing onto one of the section's own rows leaves nothing.
-                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+                // Crossing onto one of the section's own rows leaves nothing. By where the pointer is, since not
+                // every browser says what it crossed onto.
+                const box = event.currentTarget.getBoundingClientRect()
+                const within =
+                    event.clientX > box.left &&
+                    event.clientX < box.right &&
+                    event.clientY > box.top &&
+                    event.clientY < box.bottom
+                if (!within) {
                     setOver(false)
                 }
             }}

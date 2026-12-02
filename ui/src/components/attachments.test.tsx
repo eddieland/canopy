@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { Middleware } from 'openapi-fetch'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/api/client'
 import { mockNoAttachments } from '@/api/mocks'
@@ -103,7 +103,11 @@ describe('Attachments', () => {
         const files = [new File([DOC], 'design.md'), new File([DOC], 'notes.txt')]
         fireEvent.dragEnter(section, dragged(...files))
         expect(screen.getByText('Drop to attach to task:7.')).toBeTruthy()
-        fireEvent.dragLeave(section, dragged(...files))
+        // Crossing onto a row inside it leaves nothing: it goes by where the pointer is.
+        vi.spyOn(section, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100))
+        fireEvent(section, new MouseEvent('dragleave', { bubbles: true, clientX: 20, clientY: 20 }))
+        expect(screen.getByText('Drop to attach to task:7.')).toBeTruthy()
+        fireEvent(section, new MouseEvent('dragleave', { bubbles: true, clientX: 20, clientY: 140 }))
         expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
         fireEvent.dragEnter(section, dragged(...files))
         fireEvent.drop(section, dragged(...files))
