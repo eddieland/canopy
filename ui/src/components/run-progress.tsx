@@ -8,10 +8,10 @@ import type { RunCard, RunCardQuestion } from '@/api/types'
 import { Age } from '@/components/age'
 import { Disclosure } from '@/components/disclosure'
 import { LetteredOption } from '@/components/lettered-option'
-import { LinkedText } from '@/components/linked-text'
 import { Notice } from '@/components/notice'
 import { Panel, PanelHeader } from '@/components/panel'
 import { ProgressMeter } from '@/components/progress-meter'
+import { InlineText } from '@/components/rich-text'
 import { RunDot } from '@/components/status'
 import { Clipped } from '@/components/tip'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
@@ -19,6 +19,7 @@ import { LETTERS, OPTION_HOVER, OPTION_ROW } from '@/lib/lettered-options'
 import { answeredText } from '@/lib/outcomes'
 import { checklist, isStale } from '@/lib/progress'
 import type { Item, ItemStatus } from '@/lib/progress'
+import { plainText } from '@/lib/rich-text'
 import { useNow } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -49,7 +50,7 @@ export function RunProgress({
             <div className="flex flex-col gap-1.5">
                 {freshness && <ProgressFreshness card={card} running={running} />}
                 <p className="text-sm font-medium text-pretty">
-                    <LinkedText text={card.summary} />
+                    <InlineText text={card.summary} />
                 </p>
                 {counted && <MeterLine card={card} running={running} />}
             </div>
@@ -68,7 +69,7 @@ export function RunProgress({
                     <Hourglass aria-hidden className="size-3 shrink-0 translate-y-0.5 text-muted-foreground" />
                     <span className="shrink-0 text-xs text-muted-foreground">working around</span>
                     <span className="min-w-0 wrap-break-word">
-                        <LinkedText text={card.stuck} />
+                        <InlineText text={card.stuck} />
                     </span>
                 </p>
             )}
@@ -146,7 +147,10 @@ export function RunProgressLine({ card, className }: { card: RunCard; className?
                     <span className="readout text-muted-foreground">{doneOf(card)}</span>
                 </span>
             )}
-            <Clipped text={card.now} className="min-w-0" />
+            {/* It sits in a run's link (the rail's, a glance's), so it links nothing. */}
+            <Clipped text={plainText(card.now)} className="min-w-0">
+                <InlineText text={card.now} links={false} />
+            </Clipped>
             {card.question !== null && card.question.answer === null && (
                 <span className="shrink-0 text-status-blocked">asks you</span>
             )}
@@ -202,7 +206,10 @@ function Checklist({ items, now, counted }: { items: readonly Item[]; now: strin
         <div className="flex flex-col gap-1" data-testid="run-progress-steps">
             {counted && !working && (
                 <p className="text-xs text-muted-foreground">
-                    now <span className="text-foreground">{now}</span>
+                    now{' '}
+                    <span className="text-foreground">
+                        <InlineText text={now} />
+                    </span>
                 </p>
             )}
             <ol className="flex flex-col gap-1">
@@ -220,11 +227,11 @@ function Checklist({ items, now, counted }: { items: readonly Item[]; now: strin
                                         'text-muted-foreground',
                                 )}
                             >
-                                <LinkedText text={item.title} />
+                                <InlineText text={item.title} />
                                 {item.proof !== null && (
                                     <span className="font-mono text-xs text-muted-foreground">
                                         {' '}
-                                        <LinkedText text={item.proof} />
+                                        <InlineText text={item.proof} />
                                     </span>
                                 )}
                                 {item.stage !== null && (
@@ -240,7 +247,10 @@ function Checklist({ items, now, counted }: { items: readonly Item[]; now: strin
                                 (item.status === 'working' || item.status === 'stuck') &&
                                 !sameWords(now, item.title) && (
                                     <span className="text-xs text-muted-foreground">
-                                        now <span className="text-foreground">{now}</span>
+                                        now{' '}
+                                        <span className="text-foreground">
+                                            <InlineText text={now} />
+                                        </span>
                                     </span>
                                 )}
                         </span>
@@ -294,16 +304,16 @@ function WroteDoneNext({ card }: { card: RunCard }) {
             <CollapsibleContent className="flex flex-col gap-1 pt-1">
                 {card.done.map((d, i) => (
                     <NoteLine key={`done-${i}`} label="done">
-                        <LinkedText text={d.step} />
+                        <InlineText text={d.step} />
                         <span className="font-mono text-xs text-muted-foreground">
                             {' '}
-                            <LinkedText text={d.proof} />
+                            <InlineText text={d.proof} />
                         </span>
                     </NoteLine>
                 ))}
                 {card.next.map((n, i) => (
                     <NoteLine key={`next-${i}`} label="next">
-                        <LinkedText text={n} />
+                        <InlineText text={n} />
                     </NoteLine>
                 ))}
             </CollapsibleContent>
@@ -371,12 +381,14 @@ export function ProgressQuestion({
                 {waiting && <span>· it hears your answer on its next tool call</span>}
             </p>
             <p className="text-sm font-medium text-pretty">
-                <LinkedText text={question.ask} />
+                <InlineText text={question.ask} />
             </p>
             <ol className="flex flex-col gap-0.5">
                 {question.options.map((option, i) => {
                     const letter = LETTERS[i] ?? '?'
                     const chosen = letter === question.answer
+                    // An option that is its answer's button links nothing: a link inside a button is never pressed.
+                    const button = running && answers !== undefined && !chosen
                     const body = (
                         <LetteredOption
                             letter={letter}
@@ -384,17 +396,17 @@ export function ProgressQuestion({
                             recommended={letter === question.recommend}
                             recommendedNote={waiting ? 'recommended · working toward it' : 'recommended'}
                         >
-                            <LinkedText text={option} />
+                            <InlineText text={option} links={!button} />
                         </LetteredOption>
                     )
                     return (
                         <li key={letter}>
-                            {running && answers !== undefined && !chosen ? (
+                            {button ? (
                                 <button
                                     type="button"
                                     className={cn(OPTION_ROW, OPTION_HOVER)}
                                     disabled={mutation.isPending}
-                                    aria-label={`Answer ${letter}: ${option}`}
+                                    aria-label={`Answer ${letter}: ${plainText(option)}`}
                                     onClick={() => mutation.mutate({ target: answers, letter })}
                                 >
                                     {body}
