@@ -165,6 +165,7 @@ shorter one removes is gone; the file can set any value, and the page may still 
 | `memory.ticket_notes`, `memory.proposals`, `sessions.search` | any value |
 | `retention.run_files_days`, `retention.tick_files_days`, `retention.journal_days`, `retention.memory_days` | at least 7, 1, 30, 7, or 0 (forever) |
 | `retention.log_max_mib`, `retention.log_keep` | at least 50, 3, or 0 (forever) |
+| `runtime.models`, a role at a time, from Settings' Models panel | a model the runtime lists, at a variant it lists, or none |
 
 With no ceiling of the page's own, a stolen session can turn spend up as far as the file could. That raise outlives a
 new secret, and the residual is spend, which the page and the log show. `capacity.repo_slots` is edited as its entries:
@@ -193,6 +194,12 @@ repositories shows the few that differ from `capacity.slots_per_repo`. A save:
 - logs each change with channel `web`, the key, and its old and new values, then asks the loop to read its config
   again through the same path as Reload (§6). A save whose reload is refused, or never asked for because the server
   stopped between the two, takes effect at the next reload.
+
+A model picked in Settings' Models panel is saved the same way, with two differences. It is checked against the
+runtime's list first, as a ticket's override is (§13), so a session can choose only among the providers the operator
+already set up. And it carries no hash: it changes one role of the table as the file stands under the lock, and a
+hand edit that lands before the replace still refuses it. `runtime.models` is one key, so a table the private file
+does not have yet starts from the models the files give, and the user file's other roles stay as they were here.
 
 There is no CLI verb for it: the operator's editor is the CLI's way, and a `canopy config set` would be in reach of
 the overseer's `canopy *` bash rule. Pools: a changed `capacity.slots_per_repo` or `capacity.repo_slots` bounds leases
@@ -454,7 +461,8 @@ promises:
   the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is. A model
   may name the variant it runs at, such as a reasoning effort, as
   `provider/model@variant`. `runtime.models` is private (T7): a model
-  is what the operator's spend buys, and its provider is sent the ticket and the code. The override is set only by the
+  is what the operator's spend buys, and its provider is sent the ticket and the code. The web UI's settings page
+  sets a role's default there, in the private file alone (§12). The override is set only by the
   operator's `canopy model`, the ticket's page, or the web UI's start of the ticket, with the start or not at all,
   through one function refused inside an agent run (T1); the overseer, a dispatch, and ticket text choose none.
 - **What is recorded is what served.** No event names the model a call went to, so canopy reads each run's session

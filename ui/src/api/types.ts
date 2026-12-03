@@ -101,6 +101,8 @@ export type ConfigModels = Schemas['ConfigModels']
 export type ConfiguredModel = Schemas['ConfiguredModel']
 /** The model one chore runs on as config chooses it, and where that choice comes from (DESIGN §13, §19). */
 export type ChoreModel = Schemas['ChoreModel']
+/** What choosing an agent's model on the settings page wrote, and what the reload it asked for found. */
+export type ConfigModelSaved = Schemas['ConfigModelSaved']
 /** A persona a run could get, as `canopy personas` lists it (DESIGN §31): what the operator may choose from. */
 export type PersonaChoice = Schemas['PersonaChoice']
 /** Every persona a run could get, and the one a review request that chooses none is reviewed in (DESIGN §31). */

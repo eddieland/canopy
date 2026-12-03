@@ -9,6 +9,7 @@ import type {
     AgentPersona,
     ChoreTried,
     ConfigReload,
+    ConfiguredModel,
     Dismissed,
     EpicMemberAdded,
     EpicMemberRemoved,
@@ -48,7 +49,7 @@ import type {
 } from '@/api/types'
 import { currentClock } from '@/lib/clock'
 import { REACTION_LOOKS } from '@/lib/drafts'
-import { RUNTIME_DEFAULT } from '@/lib/models'
+import { RUNTIME_DEFAULT, withVariant } from '@/lib/models'
 import { epicRef, runRef, taskRef } from '@/lib/refs'
 import { localTime } from '@/lib/time'
 import type { NewToast } from '@/lib/toasts'
@@ -222,6 +223,17 @@ export function modelText(ticketKey: string, now: AgentModel): string {
     const dropped =
         now.dropped_variant === null ? '' : ` (config's variant \`${now.dropped_variant}\` no longer applies)`
     return `${ticketKey}'s ${now.agent} runs use ${model} from their next run: ${source}${dropped}.`
+}
+
+/**
+ * What choosing an agent's model on the settings page did, as `modelText` says a ticket's: the model its runs use from
+ * their next, and where that now comes from. A run already going keeps its model, and a ticket's override still wins.
+ */
+export function configModelText(now: ConfiguredModel): string {
+    if (now.model === null) {
+        return `${now.agent} runs use the runtime's default from their next run: nothing sets one.`
+    }
+    return `${now.agent} runs use ${withVariant(now.model, now.variant)} from their next run: ${MODEL_SOURCES.config}.`
 }
 
 /**

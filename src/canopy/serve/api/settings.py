@@ -2,7 +2,8 @@
 
 Only the keys `GET /config` lists, a retention no shorter than its floor (TRUST_MODEL T8). A
 save writes the private file alone, keeping its comments, and then asks the loop to read its config again, as Reload
-does. Each agent's and chore's model the page shows and never changes: the operator chooses them in the file alone.
+does. Each agent's model in `[runtime.models]` the page sets too, a role at a time, one the runtime lists (DESIGN §13);
+a chore's own model it shows and never changes: that stays the file's.
 """
 
 from __future__ import annotations
@@ -12,18 +13,26 @@ from typing import TYPE_CHECKING, Final
 
 from fastapi import APIRouter
 
-from canopy.core import agent_models, chore_view, config, conversation
+from canopy.core import agent_models, chore_view, config, conversation, ticket_models
 from canopy.infra import logs
 from canopy.serve import config_edit
 from canopy.serve.api.deps import BackendDep
 from canopy.serve.api.refs import REFUSED, WEB, RefusedError
 from canopy.serve.schema import ConfigChange, ConfigKey, ConfigPatch, ConfigReload, ConfigSaved, ConfigSettings
-from canopy.serve.schema.model import ChoreModel, ConfigModels, ConfiguredModel
+from canopy.serve.schema.model import (
+    ChoreModel,
+    ConfigModelRequest,
+    ConfigModels,
+    ConfigModelSaved,
+    ConfigRole,
+    ConfiguredModel,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from canopy.runtime.agents import Model
+    from canopy.serve.backend import Backend
 
 TAG: Final = "config"
 router = APIRouter(tags=[TAG])
@@ -83,20 +92,7 @@ def save_config(body: ConfigPatch, backend: BackendDep) -> ConfigSaved:
             "config changed",
             extra={"channel": WEB, "key": change.name, "old": _shown(change.old), "new": _shown(change.new)},
         )
-    reload, refused = None, None
-    if saved.changes:
-        with backend.open() as ctx:
-            try:
-                found = backend.reload(ctx)
-            except config.ConfigError as e:
-                refused = str(e)
-            else:
-                reload = ConfigReload(
-                    changed=list(found.changed),
-                    restart=list(found.restart),
-                    after_tick=found.after_tick,
-                )
-        _log.info("config reload asked for", extra={"channel": WEB, "refused": refused})
+    reload, refused = _reload(backend) if saved.changes else (None, None)
     return ConfigSaved(
         changed=[ConfigChange(name=c.name, old=_shown(c.old), new=_shown(c.new)) for c in saved.changes],
         hash=saved.hash,
@@ -145,6 +141,70 @@ def read_models(backend: BackendDep) -> ConfigModels:
         user_file=str(backend.user_file),
         private_file=str(config.private_config_path(root)),
     )
+
+
+@router.put(
+    "/config/models/{agent}",
+    operation_id="chooseConfigModel",
+    summary="Choose an agent's model in the private config",
+    responses=REFUSED,
+)
+def choose_model(agent: ConfigRole, body: ConfigModelRequest, backend: BackendDep) -> ConfigModelSaved:
+    """Set `runtime.models.<agent>` in the workspace's private file, or drop it with no `model`, then reload.
+
+    It covers every run of that agent from its next, but a ticket's override. Refused, writing nothing: `inside_run`;
+    `unknown_model` for a model the runtime does not list, or a variant the model does not; `model_list_failed` when
+    its list cannot be read; and `stale`, `unsafe_file`, `not_roundtrip`, and `config_invalid` as a save is.
+    """
+    with backend.open() as ctx:
+        try:
+            conversation.check_operator()
+            if body.model is not None:
+                ticket_models.check(body.model, backend.model_list_for(ctx, body.model))
+            change = config_edit.save_model(ctx.repo_root, backend.user_file, agent, body.model)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    reload, refused = None, None
+    if change is not None:
+        _log.info(
+            "config changed",
+            extra={"channel": WEB, "key": change.name, "old": _shown(change.old), "new": _shown(change.new)},
+        )
+        reload, refused = _reload(backend)
+    chosen = agent_models.parse(body.model) if body.model is not None else None
+    return ConfigModelSaved(
+        agent=ConfiguredModel(
+            agent=agent,
+            model=_id(chosen),
+            variant=_variant(chosen),
+            source="config" if chosen is not None else "default",
+        ),
+        changed=change is not None,
+        reload=reload,
+        reload_refused=refused,
+    )
+
+
+def _reload(backend: Backend) -> tuple[ConfigReload | None, str | None]:
+    """Ask the loop to read its config again after a write, as Reload does.
+
+    Returns:
+        What it found, or None and why it was refused: the write stands, and takes effect at the next reload.
+    """
+    reload, refused = None, None
+    with backend.open() as ctx:
+        try:
+            found = backend.reload(ctx)
+        except config.ConfigError as e:
+            refused = str(e)
+        else:
+            reload = ConfigReload(
+                changed=list(found.changed),
+                restart=list(found.restart),
+                after_tick=found.after_tick,
+            )
+    _log.info("config reload asked for", extra={"channel": WEB, "refused": refused})
+    return reload, refused
 
 
 def _id(model: Model | None) -> str | None:

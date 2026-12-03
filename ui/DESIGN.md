@@ -1418,7 +1418,10 @@ reader, so no table repeats them.
   would take: the model chosen now, when it is not one, is a disabled item with why under it in `status-failed`, and a
   model gone from the list marks its trigger in `status-failed`, as its attention item's chip is. A list that cannot be
   read says why, offers no model, and has a `Read again` item. While a choice saves, its trigger is `aria-busy` and
-  `aria-disabled`, never `disabled`, so the focus the list hands back stays on it.
+  `aria-disabled`, never `disabled`, so the focus the list hands back stays on it. Settings' Models panel
+  (`src/components/config-models.tsx`) is the same menu on each key of `[runtime.models]`, read as it opens, then
+  what the key covers in muted `text-xs`, which the confirmation takes the place of; the chores' rows under a
+  hairline are read only, plain monospace with no button, so what can be picked and what cannot never look alike.
 - **Attachments** (`src/components/attachments.tsx`, DESIGN §22) are a section with a `panel-label` heading, under the
   verbs at the foot of a ticket's, a task's, or an epic's conversation, beside the reply that says what to do with
   them: each file a row of its name in monospace, its size muted, and a ghost `icon-xs` ✕ named `Remove NAME`; an
