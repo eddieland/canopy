@@ -28,6 +28,7 @@ from canopy.serve.schema.spend import (
     SpendPullRequest,
     SpendSessions,
     SpendShare,
+    SpendSummary,
     SpendTicket,
     SpendTicks,
     SpendTool,
@@ -90,6 +91,23 @@ def spend_breakdown(backend: Backend, ctx: Context, days: int, *, ticket: str | 
         return _spend_breakdown(ctx, found, now)
 
 
+def spend_summary(backend: Backend, ctx: Context, days: int) -> SpendSummary:
+    """What the last `days` local days cost, by day and in total, and the tickets done in them, as a breakdown's.
+
+    Returns:
+        The figures alone: none of the breakdown's lists, and nothing of the window before read.
+    """
+    found = spending.daily(ctx.conn, backend.clock(), days, state_dir=ctx.state_dir)
+    return SpendSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        per_day=[_spend_day(d) for d in found.per_day],
+        totals=_spend_costs(found.totals),
+        done=found.done,
+    )
+
+
 def spend_breakdown_hours(
     backend: Backend,
     ctx: Context,
@@ -122,10 +140,7 @@ def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> 
         since=db.parse_time(found.since),
         days=found.days,
         hours=found.hours,
-        per_day=[
-            SpendDay(day=d.day, start=db.parse_time(d.start), costs=_spend_costs(d.costs), done=d.done)
-            for d in found.per_day
-        ],
+        per_day=[_spend_day(d) for d in found.per_day],
         totals=_spend_costs(found.totals),
         ticks=[
             SpendTicks(group=g.group, ticks=g.ticks, cost_usd=g.cost_usd, without_overseer=g.without_overseer)
@@ -262,6 +277,10 @@ def _spend_month(found: spending.Month) -> SpendMonth:
         outside_usd=found.outside_usd,
         sessions_read_at=db.parse_time(found.sessions_read_at) if found.sessions_read_at is not None else None,
     )
+
+
+def _spend_day(found: spending.Day) -> SpendDay:
+    return SpendDay(day=found.day, start=db.parse_time(found.start), costs=_spend_costs(found.costs), done=found.done)
 
 
 def _spend_costs(costs: spending.Costs) -> SpendCosts:

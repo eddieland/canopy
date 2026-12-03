@@ -41,15 +41,14 @@ describe('plan report', () => {
     })
 
     it("says the window's plans, those approved, and how many of their PRs needed a resume", () => {
-        const plans = Array.from({ length: 8 }, () => ({}) as never)
-        expect(plansLine({ days: 30, plans, outcomes: OUTCOMES, groups: [group(2, 1), group(3, 1)] })).toBe(
+        expect(plansLine({ days: 30, plans: 8, outcomes: OUTCOMES, groups: [group(2, 1), group(3, 1)] })).toBe(
             '8 plans · 5 approved, 2 by the planner · 2 of 5 PRs needed a resume over 30 days',
         )
         // None implemented yet: nothing to say of resumes.
-        expect(plansLine({ days: 7, plans: plans.slice(0, 2), outcomes: { waiting: 2 }, groups: [] })).toBe(
+        expect(plansLine({ days: 7, plans: 2, outcomes: { waiting: 2 }, groups: [] })).toBe(
             '2 plans · 0 approved, 0 by the planner over 7 days',
         )
-        expect(plansLine({ days: 7, plans: [], outcomes: {}, groups: [] })).toBe('no plans over 7 days')
+        expect(plansLine({ days: 7, plans: 0, outcomes: {}, groups: [] })).toBe('no plans over 7 days')
     })
 
     it('names a level, a share of PRs resumed, and a length bucket in pages, its lines for the hover', () => {

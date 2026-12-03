@@ -149,3 +149,23 @@ class PlansReport(Model):
     """How many of the plan editor's lines the page counts as a page, which the lengths are cut at multiples of."""
     outcomes: dict[str, int]
     """How many of the window's plans went each way, every outcome named, 0 for none."""
+
+
+class PlansSummary(Model):
+    """How the window's plans were approved, in the figures a card shows: the plans report's, without its plans.
+
+    Each figure is the full report's over the same days.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    plans: int
+    """The plans written in the window: how many the full report lists."""
+    groups: list[PlansGroup]
+    """By level, `off` to `lenient`, then none kept; within each, the planner's, as written, then revised."""
+    outcomes: dict[str, int]
+    """How many of the window's plans went each way, every outcome named, 0 for none."""

@@ -169,6 +169,8 @@ export type Spend = Schemas['Spend']
 export type SpendWindow = Schemas['SpendWindow']
 /** What a window of whole UTC days cost, by day, by kind, and by what its ticks bought, as `canopy spend` prints. */
 export type SpendBreakdown = Schemas['SpendBreakdown']
+/** A window of local days' spend by day and in total, and the tickets done in it: the Reports page's card's. */
+export type SpendSummary = Schemas['SpendSummary']
 /** What each kind of agent run cost: the overseer (idle ticks' part of it too), dry runs, workers, chores, reviews. */
 export type SpendCosts = Schemas['SpendCosts']
 /** One UTC day's costs. */
@@ -217,6 +219,8 @@ export type RepoChecklist = Schemas['RepoChecklist']
 export type ChecklistItem = Schemas['ChecklistItem']
 /** How the worker runs of a window of local days answered each repository's checklist, as `canopy checklist` counts. */
 export type ChecklistCounts = Schemas['ChecklistCounts']
+/** How many checklist items a window's runs answered, in how many repositories, and how often they held one. */
+export type ChecklistSummary = Schemas['ChecklistSummary']
 /** One item of one repository's checklist: the runs reminded of it, and how many gave each answer. */
 export type ChecklistItemCounts = Schemas['ChecklistItemCounts']
 /** The window before the checklist's counts: the items asked, held, and unanswered, over every item. */
@@ -243,6 +247,8 @@ export type ChangedFile = Schemas['ChangedFile']
 export type ItemAnswer = Schemas['ItemAnswer']
 /** How the last days' runs ended, the newest failures, what the guards refused, and each day's counts. */
 export type HealthReport = Schemas['HealthReport']
+/** How many of a window's runs ended and failed each day: the health report's figures for a card. */
+export type HealthSummary = Schemas['HealthSummary']
 /** How many of one kind's runs, of one sort, ended in one status, and what they cost. */
 export type HealthOutcome = Schemas['HealthOutcome']
 /** One run that ended in a failed status, with what it was about by its kind. */
@@ -267,6 +273,8 @@ export type HealthBins = Schemas['HealthBins']
 export type SpendUnpriced = Schemas['SpendUnpriced']
 /** Which checks failed in a window, what fixing them cost, and whether the flaky kicks worked. */
 export type CiReport = Schemas['CiReport']
+/** A window's PR heads, their share green first time, its kicks, and each day's red runs: a card's figures. */
+export type CiSummary = Schemas['CiSummary']
 /** One check's runs in a window, by its name across every PR, and how often a new head fixed it. */
 export type CiCheck = Schemas['CiCheck']
 /** One local day's red check runs, by the chart's series. */
@@ -287,6 +295,8 @@ export type CiVerdict = Schemas['CiVerdict']
 export type CiPrevious = Schemas['CiPrevious']
 /** How each source's runs ended over a window, how long they took, and how fresh each source reads now. */
 export type ConnectorsReport = Schemas['ConnectorsReport']
+/** Each source now, its runs over a window, and each day's short ones: the Connectors report's card's figures. */
+export type ConnectorsSummary = Schemas['ConnectorsSummary']
 /** A source that reads, as `canopy status` names it: its latest run, and how old its observations are. */
 export type ConnectorsSource = Schemas['ConnectorsSource']
 /** One source's runs in a window: how they ended, how long they took, and the lines they read. */
@@ -301,6 +311,8 @@ export type ConnectorsRefusal = Schemas['ConnectorsRefusal']
 export type ConnectorsPrevious = Schemas['ConnectorsPrevious']
 /** Which skills a window's agent runs were offered and loaded, and what each one's front matter cost. */
 export type SkillsReport = Schemas['SkillsReport']
+/** A window's skills offered, those never loaded, the loads, and the front matter a call: a card's figures. */
+export type SkillsSummary = Schemas['SkillsSummary']
 /** One skill over a window: its figures over every agent, then each agent's own. */
 export type SkillsSkill = Schemas['SkillsSkill']
 /** One agent's use of one skill over a window: the runs offered it, those that loaded it, and what it cost. */
@@ -311,6 +323,8 @@ export type SkillsAgent = Schemas['SkillsAgent']
 export type SkillsPrevious = Schemas['SkillsPrevious']
 /** Which MCP servers and tools a window's agent runs were offered and called, and what the calls returned. */
 export type ToolsReport = Schemas['ToolsReport']
+/** A window's servers and tools offered, those never called, and the calls and failures: a card's figures. */
+export type ToolsSummary = Schemas['ToolsSummary']
 /** One MCP server or one tool over a window: its figures over every agent, then each agent's own. */
 export type ToolsRow = Schemas['ToolsRow']
 /** One agent's use of one server or tool over a window: the runs offered it, those that called it, and the calls. */
@@ -321,6 +335,8 @@ export type ToolsAgent = Schemas['ToolsAgent']
 export type ToolsPrevious = Schemas['ToolsPrevious']
 /** Where a window's review feedback came from, how long it took, and what answering it cost. */
 export type ReviewsReport = Schemas['ReviewsReport']
+/** A window's reviews, PRs, median first review, and each day's first reviews: a card's figures. */
+export type ReviewsSummary = Schemas['ReviewsSummary']
 /** A PR in a window: its feedback, how soon its first review came, and what answering cost. */
 export type ReviewsPullRequest = Schemas['ReviewsPullRequest']
 /** Someone who left feedback in a window, trusted or not, with how soon they reviewed. */
@@ -341,6 +357,8 @@ export type ReviewsRunCount = Schemas['ReviewsRunCount']
 export type ReviewsPrevious = Schemas['ReviewsPrevious']
 /** How a window's plans were approved, by the level their planners were offered, and what their PRs needed. */
 export type PlansReport = Schemas['PlansReport']
+/** A window's plans counted, by level and approver, and how they went: the Plans report's card's figures. */
+export type PlansSummary = Schemas['PlansSummary']
 /** A ticket plan written in a window: how it went, how long approving it took, and the resumes its ticket needed. */
 export type PlansRow = Schemas['PlansRow']
 /** A window's approved plans of one level and one outcome, and what their tickets needed after. */

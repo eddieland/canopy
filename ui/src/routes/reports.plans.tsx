@@ -96,7 +96,11 @@ function PlansPage() {
                     />
                 }
             >
-                {data === undefined ? (query.isPending ? 'reading the plans' : null) : plansLine(data)}
+                {data === undefined
+                    ? query.isPending
+                        ? 'reading the plans'
+                        : null
+                    : plansLine({ ...data, plans: data.plans.length })}
             </PageHeader>
             <Panel data-testid="plans-levels">
                 <PanelHeader label="Approvals by level" />

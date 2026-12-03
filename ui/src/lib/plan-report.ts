@@ -1,7 +1,7 @@
 // The Plans page: how plans were approved, by the level of `policy.planner_may_approve` their planners were offered,
 // and what their PRs needed after. The numbers are the server's (`canopy.core.plan_report`); this lays them out.
 
-import type { PlanLevel, PlanMetrics, PlanOutcome, PlansGroup, PlansLength, PlansReport, PlansRow } from '@/api/types'
+import type { PlanLevel, PlanMetrics, PlanOutcome, PlansGroup, PlansLength, PlansRow, PlansSummary } from '@/api/types'
 import { sizeText } from '@/lib/attachments'
 import { counted } from '@/lib/descriptions'
 import { grouped } from '@/lib/fold'
@@ -62,16 +62,13 @@ export function levelText(level: PlanLevel | null): string {
  * The page's description, the window's state: `9 plans · 5 approved, 2 by the planner · 2 of 5 PRs needed a resume
  * over 30 days`, or `no plans over 7 days`.
  */
-export function plansLine(found: Pick<PlansReport, 'days' | 'plans' | 'outcomes' | 'groups'>): string {
+export function plansLine(found: Pick<PlansSummary, 'days' | 'plans' | 'outcomes' | 'groups'>): string {
     const over = `over ${windowName(found)}`
-    if (found.plans.length === 0) {
+    if (found.plans === 0) {
         return `no plans ${over}`
     }
     const approved = approvedCount(found.outcomes)
-    const parts = [
-        counted(found.plans.length, 'plan'),
-        `${approved} approved, ${found.outcomes.planner ?? 0} by the planner`,
-    ]
+    const parts = [counted(found.plans, 'plan'), `${approved} approved, ${found.outcomes.planner ?? 0} by the planner`]
     const implemented = found.groups.reduce((sum, g) => sum + g.implemented, 0)
     if (implemented > 0) {
         const resumed = found.groups.reduce((sum, g) => sum + g.with_resume, 0)

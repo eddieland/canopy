@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { mockReportMonth, mockReportTicket, mockReportTokens } from '@/api/mocks'
 import { keys } from '@/api/queries'
-import type { HealthCounts, HealthReport, MonthlyReport } from '@/api/types'
+import type { HealthCounts, HealthSummary, MonthlyReport } from '@/api/types'
 
 import { Route } from './reports.index'
 
@@ -65,8 +65,8 @@ const YEAR: MonthlyReport = {
     ],
 }
 
-// The last 30 days' health: 2 of 10 runs failed, both on the last day.
-const HEALTH: HealthReport = {
+// The last 30 days' health, as its summary has it: 2 of 10 runs failed, both on the last day.
+const HEALTH: HealthSummary = {
     days: 30,
     since: '2026-09-09T00:00:00Z',
     until: '2026-10-09T00:00:00Z',
@@ -79,27 +79,14 @@ const HEALTH: HealthReport = {
             failed: { ...NO_RUNS, workers: 2 },
         },
     ],
-    previous: {
-        since: '2026-08-10T00:00:00Z',
-        until: '2026-09-09T00:00:00Z',
-        runs_ended: 0,
-        failed: 0,
-        failed_cost_usd: null,
-    },
-    outcomes: [],
-    causes: [],
-    durations: [],
-    failures: [],
-    refusals: [],
-    unpriced: [],
 }
 
-/** The reports page at `path`, its year already read as `YEAR`, and of the cards' reports Health's alone. */
+/** The reports page at `path`, its year already read as `YEAR`, and of the cards' summaries Health's alone. */
 async function renderPage(path = '/reports') {
     // Nothing reads the server: the reports are the ones set here, and every other query stays off.
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
     client.setQueryData(keys.monthlyReport(12), YEAR)
-    client.setQueryData(keys.healthReport(30), HEALTH)
+    client.setQueryData(keys.reportSummary('health', 30), HEALTH)
     const root = createRootRoute()
     const page = Route.update({ id: '/reports/', path: '/reports', getParentRoute: () => root } as never)
     // Where the cards go, so the router can build their links.

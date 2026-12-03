@@ -9,6 +9,7 @@ import type {
     ChecklistItem,
     ChecklistItemCounts,
     ChecklistList,
+    ChecklistSummary,
     ChecklistWeek,
     ItemAnswer,
 } from '@/api/types'
@@ -121,14 +122,24 @@ export function itemsByRepo(items: readonly ChecklistItemCounts[], repo: string 
  * counted, that no list was answered.
  */
 export function checklistLine(items: readonly ChecklistItemCounts[], days: number): string {
-    const span = windowName({ days })
-    if (items.length === 0) {
+    return checklistSummaryLine({
+        days,
+        items: items.length,
+        repositories: new Set(items.map((i) => i.repo)).size,
+        held: items.reduce((sum, i) => sum + i.held, 0),
+    })
+}
+
+/** The same line from the window's summary, which counts the items, their repositories, and the held answers. */
+export function checklistSummaryLine(
+    found: Pick<ChecklistSummary, 'days' | 'items' | 'repositories' | 'held'>,
+): string {
+    const span = windowName(found)
+    if (found.items === 0) {
         return `no checklist answered over ${span}`
     }
-    const repos = new Set(items.map((i) => i.repo)).size
-    const held = items.reduce((sum, i) => sum + i.held, 0)
-    const where = repos === 1 ? '1 repository' : `${repos} repositories`
-    return `${counted(items.length, 'item')} in ${where} over ${span} · ${held} held`
+    const where = found.repositories === 1 ? '1 repository' : `${found.repositories} repositories`
+    return `${counted(found.items, 'item')} in ${where} over ${span} · ${found.held} held`
 }
 
 /** The window's headline figures, over every item of every repository, as the page's tiles show them. */

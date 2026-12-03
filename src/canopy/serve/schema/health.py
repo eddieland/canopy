@@ -222,3 +222,19 @@ class HealthReport(Model):
     cost nothing, and is never among them."""
     previous: HealthPrevious
     """The window before this one, as many days, for a page to say how this one compares."""
+
+
+class HealthSummary(Model):
+    """How many of the last days' runs ended and failed each day: the health report's figures a card shows, alone.
+
+    Read without the report's lists or the window before, as the full report reads the same days.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    per_day: list[HealthDay]
+    """Every day of the window, oldest first."""
