@@ -1,7 +1,7 @@
--- sha256 of 0038_done_comments.sql: 2d46e3b1c1d04ef7d0803687a6b52717b0c8da23858942e14925cc4b60ba7e21
+-- sha256 of 0038_follow_up_fates.sql: 8650e4df3f3fed7692f285f91db611ae7cc76cc4cd8f40140c50061148ec9347
 
-INSERT INTO done_comments (ticket_key, status, body, comment_id, url, noted_at, posted_at)
-VALUES (
-    (SELECT min(key) FROM tickets), 'sent', 'CANOPY: This looks done: https://github.com/acme/api/pull/7 merged.',
-    '9001', 'https://github.com/acme/api/issues/12#issuecomment-9001', '2026-12-03T10:00:00Z', '2026-12-03T10:00:05Z'
-);
+-- Creates no table, so seeds no row; a follow-up read labeled and closed, and asked for, shows the columns are taken.
+UPDATE follow_ups
+SET labeled_at = '2026-10-20T09:00:00.000Z', closed_at = '2026-10-22T09:00:00.000Z', closed_as = 'declined',
+    asked_at = '2026-10-22T08:00:00.000Z', misses = 1
+WHERE key = (SELECT min(key) FROM follow_ups);
