@@ -78,6 +78,10 @@ class FollowUp(Row):
     closed_at: str | None = None
     #: How it closed, where the tracker says; None while open, or closed and the tracker does not say.
     closed_as: ClosedAs | None = None
+    #: When canopy last asked the tracker source for it, whether or not the read came back; None if never.
+    asked_at: str | None = None
+    #: How many reads in a row it was asked for and not read whole: past a few, it is no longer asked for.
+    misses: int = 0
 
 
 @dataclass(frozen=True)

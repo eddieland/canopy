@@ -6,8 +6,8 @@ checks each entry alone, on its text, since the harness reads no tracker (D003),
 run; a refused entry is named in the run's note and stored with its result, and raises `follow_up_unrecorded`
 (`unrecorded`) until the run's ticket is done or forgotten. A recorded follow-up authorizes nothing: the run's close
 tells the sinks once (`follow_ups.filed`, DESIGN §20); a label or the operator's start authorizes it, as any ticket.
-What became of it the tracker source records as it reads it, asked for each one not seen closed (`to_read`), and
-`fates` reads back with its first run.
+What became of it the tracker source records as it reads it, asked for each one not seen closed (`ask`, `note_read`),
+and `fates` reads back with its first run.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from canopy.core import contract, conversation, db, records, sql
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from collections.abc import Set as AbstractSet
     from datetime import datetime
 
 #: Where a run's stored result keeps the entries `_run` refused: the valid keys, and how many were not valid keys.
@@ -35,10 +36,12 @@ REASON: Final = "follow_up_unrecorded"
 MAX_NAMED: Final = 20
 #: How long an attention item's detail may be.
 MAX_DETAIL: Final = 2000
-#: How long a follow-up not seen closed goes unread before the tracker source is asked for it again.
+#: How long after canopy last asked for a follow-up not seen closed, or last read it, it is asked for again.
 READ_EVERY: Final = timedelta(hours=1)
-#: The most follow-ups one read of the tracker source is asked for, the newest first.
+#: The most follow-ups one read of the tracker source is asked for.
 MAX_READ: Final = 100
+#: How many reads in a row may miss a follow-up, one the tracker cannot read, before it is no longer asked for.
+MAX_MISSES: Final = 3
 
 
 class _Reported(BaseModel):
@@ -237,26 +240,53 @@ def fates(conn: sqlite3.Connection, parent: str) -> list[Fate]:
     return records.fetch_all(conn, Fate, query)
 
 
-def to_read(conn: sqlite3.Connection, now: datetime) -> list[str]:
-    """Return the follow-ups the tracker source is asked for, so what becomes of each is observed (DESIGN §18, §30).
+def ask(conn: sqlite3.Connection, now: datetime, *, room: int, skip: AbstractSet[str]) -> list[str]:
+    """Choose the follow-ups the tracker source is asked for now, and record that canopy asked (DESIGN §18, §30).
 
-    Each not seen closed and not read within `READ_EVERY`, at most `MAX_READ`, the newest filed first: one the query
-    finds is read with it, and any other within the hour, so a close is seen whether or not anyone worked it.
+    Each one not seen closed, not missed by `MAX_MISSES` reads in a row, not in `skip`, and neither asked for nor read
+    within `READ_EVERY`; at most `room`, what the request has left, and `MAX_READ`. One never asked for comes first,
+    then the one asked for longest ago, so none waits behind newer ones. One the query finds is read with it, so only
+    the others are asked for, each about once an hour until a read sees it closed.
 
     Returns:
-        Their keys.
+        Their keys, in that order.
     """
+    limit = min(room, MAX_READ)
+    if limit <= 0:
+        return []
     since = db.format_time(now - READ_EVERY)
-    query = (
+    due = (
         sql.select("f.key")
         .from_("follow_ups f")
         .left_join("observed_tickets o ON o.key = f.key")
         .where("f.closed_at IS NULL")
+        .where("f.misses < ?", MAX_MISSES)
+        .where_not_in("f.key", skip)
+        .where("(f.asked_at IS NULL OR f.asked_at < ?)", since)
         .where("(o.observed_at IS NULL OR o.observed_at < ?)", since)
-        .order_by("f.at DESC, f.key")
-        .limit(MAX_READ)
+        .order_by("f.asked_at IS NOT NULL, f.asked_at, f.at, f.key")
+        .limit(limit)
     )
-    return records.fetch_values(conn, str, query)
+    with db.transaction(conn):
+        keys = records.fetch_values(conn, str, due)
+        if keys:
+            records.update(records.FollowUp).set(asked_at=db.format_time(now)).where_in("key", keys).run(conn)
+    return keys
+
+
+def note_read(conn: sqlite3.Connection, asked: Collection[str], whole: AbstractSet[str]) -> None:
+    """Count a miss for each follow-up among `asked`, the keys a read that ended was asked for, it did not read whole.
+
+    One it read whole has its count cleared. A read that ended without its `end` line is no read, and is not noted.
+    """
+    known = records.fetch_values(conn, str, sql.select("key").from_("follow_ups").where_in("key", asked))
+    read = [k for k in known if k in whole]
+    missed = [k for k in known if k not in whole]
+    with db.transaction(conn):
+        if read:
+            records.update(records.FollowUp).set(misses=0).where_in("key", read).run(conn)
+        if missed:
+            records.update(records.FollowUp).set_to("misses = misses + 1").where_in("key", missed).run(conn)
 
 
 @dataclass(frozen=True)

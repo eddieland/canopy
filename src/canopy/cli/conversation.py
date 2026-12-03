@@ -1020,6 +1020,8 @@ def _show_follow_ups(ctx: Context, key: str) -> None:
         if f.closed_at is not None:
             how = f" as {f.closed_as}" if f.closed_as is not None else ""
             said.append(f"closed{how} {attention.age(f.closed_at)} ago")
+        elif f.misses >= follow_ups.MAX_MISSES:
+            said.append(f"the tracker source could not read it {f.misses} times in a row, so it is no longer asked for")
         elif f.read_at is None:
             said.append("not read yet")
         else:

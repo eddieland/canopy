@@ -468,8 +468,9 @@ class _Ticket(_Line):
     labels: Annotated[list[_Label], Field(max_length=MAX_LIST)] = []
     updated_at: Time | None = None
     blockers: Annotated[list[_Key], Field(max_length=MAX_LIST)] = []
-    # When and how a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
+    #: When a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
     closed_at: Time | None = None
+    #: How a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
     closed_as: ClosedAs | None = None
 
     @property

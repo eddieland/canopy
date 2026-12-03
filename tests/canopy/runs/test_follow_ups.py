@@ -5,7 +5,8 @@ import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final, cast
+from typing import Any, Final, cast
+from unittest import mock
 
 import pydantic
 import pytest
@@ -14,7 +15,7 @@ from canopy.core import contract, conversation, db, observe, outbox, records, sq
 from canopy.core.context import Context
 from canopy.core.vocab import ClosedAs, RunStatus
 from canopy.infra import logs
-from canopy.loop import attention
+from canopy.loop import attention, connectors
 from canopy.notify import message
 from canopy.runs import follow_ups, worker
 from tests.canopy.helpers import (
@@ -77,9 +78,14 @@ def ticket_line(key: str, state: str = "open", *labels: str | tuple[str, str], *
 
 def asked_for(state: Path) -> list[str]:
     """The tickets the newest read of the tracker source was asked for, in order."""
+    return [t["key"] for t in newest_request(state).get("tickets", [])]
+
+
+def newest_request(state: Path) -> dict[str, Any]:
+    """What the newest read of the tracker source was asked."""
     reads = [json.loads(line) for line in state.with_name("connector.jsonl").read_text().splitlines()]
     [*_, newest] = [r["request"] for r in reads if r["name"] == TRACKER_SOURCE]
-    return [t["key"] for t in newest.get("tickets", [])]
+    return newest
 
 
 def ago(**passed: float) -> str:
@@ -382,7 +388,9 @@ def test_what_becomes_of_each_follow_up_is_read_from_the_tracker_and_shown_on_it
     # The tracker source is asked for each follow-up, after the tickets the state block lists, and the journal keeps
     # what it said: when the queue label was added, and when and how one closed.
     assert asked_for(connector_state)[0] == KEY
-    assert sorted(asked_for(connector_state)[1:]) == [FOLLOW_UP, "PROJ-15", "PROJ-16"]
+    assert asked_for(connector_state)[1:] == [FOLLOW_UP, "PROJ-15", "PROJ-16"]
+    # Only a follow-up's state, labels, and close are wanted, so none is asked for its comment history.
+    assert all("comments_since" in t for t in newest_request(connector_state)["tickets"][1:])
     assert fate_of(scenario.conn, FOLLOW_UP).labeled_at == labeled
     declined = fate_of(scenario.conn, "PROJ-15")
     assert (declined.labeled_at, declined.closed_at, declined.closed_as) == (None, closed, ClosedAs.DECLINED)
@@ -452,3 +460,48 @@ def test_a_follow_ups_label_time_is_the_earliest_read_and_a_reopen_clears_its_cl
     reads(ticket_line(FOLLOW_UP, "open"))
     reopened = fate_of(scenario.conn, FOLLOW_UP)
     assert (reopened.labeled_at, reopened.closed_at, reopened.closed_as) == (earlier, None, None)
+
+
+def test_a_follow_up_is_asked_for_hourly_oldest_attempt_first_and_left_after_a_few_misses(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    scenario.run(worker=pushes(created={FOLLOW_UP: None, "PROJ-15": None}))
+    conn, now = scenario.conn, datetime.now(UTC)
+
+    def asks(minutes: float, *, room: int = 1, skip: frozenset[str] = frozenset()) -> list[str]:
+        return follow_ups.ask(conn, now + timedelta(minutes=minutes), room=room, skip=skip)
+
+    # Asking is recorded whether or not a read comes back, so one no read ever answers waits its hour like any other.
+    assert asks(0) == [FOLLOW_UP]
+    assert asks(1) == ["PROJ-15"]
+    assert asks(30, room=5) == []
+    # The one asked for longest ago goes first, so a newer one never starves an older one.
+    assert asks(62) == [FOLLOW_UP]
+    assert asks(62, room=0) == []
+    assert asks(63, skip=frozenset({"PROJ-15"})) == []
+    # A read that misses it counts; one that reads it clears the count; a few misses in a row and it is left alone.
+    follow_ups.note_read(conn, [KEY, FOLLOW_UP, "PROJ-15"], frozenset({KEY, "PROJ-15"}))
+    follow_ups.note_read(conn, [FOLLOW_UP, "PROJ-15"], frozenset())
+    assert (fate_of(conn, FOLLOW_UP).misses, fate_of(conn, "PROJ-15").misses) == (2, 1)
+    follow_ups.note_read(conn, [FOLLOW_UP, "PROJ-15"], frozenset({"PROJ-15"}))
+    assert (fate_of(conn, FOLLOW_UP).misses, fate_of(conn, "PROJ-15").misses) == (follow_ups.MAX_MISSES, 0)
+    assert asks(200, room=5) == ["PROJ-15"]
+
+
+def test_a_read_that_misses_a_follow_up_counts_it_and_the_request_keeps_to_the_connectors_bound(
+    scenario: Scenario,
+    git_pool: GitPool,
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    scenario.run(worker=pushes(created={FOLLOW_UP: None, "PROJ-15": None}))
+    # Open tickets come first; the follow-ups fill only the room they leave under the bound.
+    with mock.patch.object(connectors, "MAX_TICKETS", 2):
+        asked = connectors.tracker_request(ctx)
+    assert [t.key for t in asked.tickets or ()] == [KEY, FOLLOW_UP]
+    # A tracker that cannot read one ends its read partial, and the miss is counted on the follow-up.
+    connector_state.write_text(json.dumps({TRACKER_SOURCE: {"end": {"tickets": [KEY, FOLLOW_UP]}}}))
+    connectors.run(ctx, None, logs.for_tick(None), dry_run=False)
+    assert asked_for(connector_state) == [KEY, "PROJ-15"]
+    assert (fate_of(scenario.conn, FOLLOW_UP).misses, fate_of(scenario.conn, "PROJ-15").misses) == (0, 1)
