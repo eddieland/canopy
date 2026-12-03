@@ -207,16 +207,20 @@ def cmd_proposals(click_ctx: click.Context, *, as_json: bool) -> int:
 
 @memory_group.command("lessons")
 @click.option("--repo", type=REPO, help="Only the lessons a run in this repository is served: its own and every one's.")
+@click.option("--all", "every", is_flag=True, help="Also list replaced lessons, and forgotten ones as tombstones.")
 @click.option("--digest", is_flag=True, help="Print the lessons a run would get, as its prompt would carry them.")
 @click.option("--json", "as_json", is_flag=True, help="Print the modes and the lessons as one JSON object instead.")
 @click.pass_context
-def cmd_lessons(click_ctx: click.Context, repo: str | None, *, digest: bool, as_json: bool) -> int:
-    """List the lessons you promoted, each with its review date or pin, reads, citations, and any wrong report."""
-    if as_json and digest:
-        raise click.UsageError("--json lists lessons: give it without --digest")
+def cmd_lessons(click_ctx: click.Context, repo: str | None, *, every: bool, digest: bool, as_json: bool) -> int:
+    """List the lessons you promoted, each with its review date or pin, reads, citations, and any wrong report.
+
+    With --all, each lesson replaced or forgotten too, with its state and its reads and citations.
+    """
+    if digest and (as_json or every):
+        raise click.UsageError(f"--{'json' if as_json else 'all'} lists lessons: give it without --digest")
     ctx = open_context(click_ctx)
     if as_json:
-        click.echo(reports.read_lessons(ctx, reports.MemoryLessons(repo=repo)))
+        click.echo(reports.read_lessons(ctx, reports.MemoryLessons(repo=repo), every=every))
         return 0
     _print_modes(ctx)
     if digest:
@@ -224,16 +228,16 @@ def cmd_lessons(click_ctx: click.Context, repo: str | None, *, digest: bool, as_
         label = "served to every run" if ctx.config.memory.proposals is MemoryMode.USE else "would be served at use"
         click.echo(f"\nThe lessons{f' for {repo}' if repo else ''}, {label}:\n\n{found.text}")
         return 0
-    lessons = [m for m in memory.active_lessons(ctx.conn) if repo is None or m.repo in (None, repo)]
+    lessons = [m for m in memory.lessons(ctx.conn, every=every) if repo is None or m.repo in (None, repo)]
     if not lessons:
         click.echo("\nNo lessons.")
     seen = memory.reads(ctx.conn, [m.id for m in lessons])
     for m in lessons:
         where = f" for {m.repo}" if m.repo else ""
         wrong = f"; run {m.wrong_run_id} reported it wrong at {m.wrong_at}" if m.wrong_at is not None else ""
+        text = quoted(m.body if m.body is not None else "(text deleted)", _INDENT)
         click.echo(
-            f"\n  {m.id}  `{m.key}`{where}; {_made(ctx, m)}; {_review(m)}; "
-            f"{_use(m, reports.read_of(seen, m))}{wrong}\n{quoted(m.body or '', _INDENT)}",
+            f"\n  {m.id}  `{m.key}`{where}{_standing(ctx, m)}; {_use(m, reports.read_of(seen, m))}{wrong}\n{text}",
         )
     return 0
 
@@ -561,6 +565,18 @@ def _print_modes(ctx: Context) -> None:
     # Each band starts with its mode in words, which no two modes share.
     click.echo(f"{memory.NOTES_TIER}: {memory.notes_band(settings.ticket_notes)}")
     click.echo(f"{memory.LESSONS_TIER}: {memory.lessons_band(settings.proposals)}")
+
+
+def _standing(ctx: Context, lesson: records.Memory) -> str:
+    """How a lesson came to be and where it stands, as `memory lessons` lists it after its key.
+
+    One in force says when it comes up for review, or that it is pinned; one replaced or forgotten says so first, and
+    why, as a note's line does.
+    """
+    if lesson.status is MemoryStatus.ACTIVE:
+        return f"; {_made(ctx, lesson)}; {_review(lesson)}"
+    status = lesson.status if lesson.why is None else f"{lesson.status}, {lesson.why}"
+    return f"  {status}; {_made(ctx, lesson)}"
 
 
 def _review(lesson: records.Memory) -> str:

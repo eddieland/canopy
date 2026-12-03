@@ -922,6 +922,17 @@ def active_lessons(conn: sqlite3.Connection) -> list[records.Memory]:
     )
 
 
+def lessons(conn: sqlite3.Connection, *, every: bool = False) -> list[records.Memory]:
+    """Return the lessons in force, as `active_lessons` does, or with `every` all of them, replaced and forgotten too.
+
+    Returns:
+        The lessons, in key order; with `every`, by key, then newest first.
+    """
+    if not every:
+        return active_lessons(conn)
+    return _MEMORIES.where("scope = ?", MemoryScope.LESSON).order_by("key, id DESC").all(conn)
+
+
 def past(conn: sqlite3.Connection, scope: MemoryScope, *, limit: int = HISTORY_SHOWN) -> list[records.Memory]:
     """Return the latest proposals or lessons of `scope` no longer pending or in force, the latest to leave first.
 
