@@ -14,12 +14,10 @@ timeout, the lines they recorded and canopy refused, each day's that read less t
 from __future__ import annotations
 
 import json
-import math
 import statistics
-from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from canopy.core import db, records, run_metrics, spend, sql
 from canopy.core.vocab import ConnectorRunStatus, SourceKind
@@ -35,6 +33,8 @@ if TYPE_CHECKING:
 FAILED_REASON: Final = "connector_failed"
 #: The newest runs that read less than asked a report lists, across every source.
 NEWEST: Final = 20
+#: A run's length, in minutes; a clock that went back, or a time SQLite reads none from, reads 0.
+_MINUTES: Final = sql.frag("max(coalesce((julianday(ended_at) - julianday(started_at)) * 1440, 0.0), 0.0)")
 
 
 #: A table of what a connector observed.
@@ -303,27 +303,26 @@ def report(conn: sqlite3.Connection, config: Config, now: datetime, days: int) -
 def between(conn: sqlite3.Connection, config: Config, start: datetime, end: datetime) -> Connectors:
     """The sources' runs that started from one local midnight, `start`, to another, `end`.
 
-    Each source is held to its `timeout_minutes` as `config` sets it now.
+    Each source is held to its `timeout_minutes` as `config` sets it now. Its runs are counted, and their lengths
+    ranked, by SQLite: the window's runs are not read one by one.
 
     Returns:
-        The report, as `report` gives it for any such window: the one before a page's among them.
+        The report, as `report` gives it for any such window.
     """
     since = db.format_time(start)
     until = db.format_time(end)
     window = ("started_at >= ? AND started_at < ?", since, until)
-    each = (
-        records.view(
-            _Started,
-            "source, kind, status, tick_id IS NOT NULL AS by_tick, "
-            "(julianday(ended_at) - julianday(started_at)) * 1440 AS minutes, {} AS day",
-            spend.DAY,
-        )
-        .from_("connector_runs")
-        .where(*window)
-        .order_by("id")
-    )
     with db.read_snapshot(conn):
-        ran = [_ran(row) for row in each.all(conn)]
+        tallies = {t.source: t for t in _tallies(conn, since, until)}
+        lengths = _lengths(conn, since, until)
+        shorts = (
+            records.view(_Short, "source, {} AS day, count(*) AS short", spend.DAY)
+            .from_("connector_runs")
+            .where(*window)
+            .where("status != ?", ConnectorRunStatus.OK)
+            .group_by("source, day")
+            .all(conn)
+        )
         recorded = _lines(conn, "recorded", since, until)
         refused = _lines(conn, "refused", since, until)
         newest = (
@@ -335,19 +334,46 @@ def between(conn: sqlite3.Connection, config: Config, start: datetime, end: date
             .all(conn)
         )
     configured = config.connect.named()
-    names = _ordered({r.source for r in ran}, configured)
+    names = _ordered(tallies.keys(), configured)
     return Connectors(
         since=since,
         until=until,
         days=spend.days_between(start, end),
-        sources=[
-            _source_runs([r for r in ran if r.source == name], configured.get(name), recorded, refused)
-            for name in names
-        ],
-        per_day=_per_day(ran, names, start, end),
+        sources=[_source_runs(tallies[name], lengths[name], configured.get(name), recorded, refused) for name in names],
+        per_day=_per_day(shorts, names, start, end),
         newest=newest,
         refusals=[r for name in names for r in sorted(refused.get(name, ()), key=lambda r: (-r.lines, r.line))],
     )
+
+
+@dataclass(frozen=True)
+class Totals:
+    """The sources' runs that started in a window, `[since, until)`, counted whole: what a report compares against."""
+
+    since: str
+    until: str
+    #: The window's runs, of every source.
+    runs: int
+    #: Of those, the ones that read less than they were asked.
+    short: int
+    #: The lines canopy refused of them.
+    refused: int
+
+
+def totals(conn: sqlite3.Connection, start: datetime, end: datetime) -> Totals:
+    """The runs, short runs, and refused lines of the window from `start` to `end`, as `between` would total them.
+
+    Returns:
+        The totals: the window before a page's, read without the rest of its report.
+    """
+    since = db.format_time(start)
+    until = db.format_time(end)
+    runs = records.select(records.ConnectorRun).where("started_at >= ? AND started_at < ?", since, until)
+    with db.read_snapshot(conn):
+        found = runs.count(conn)
+        short = runs.where("status != ?", ConnectorRunStatus.OK).count(conn)
+        refused = _lines(conn, "refused", since, until)
+    return Totals(since, until, found, short, sum(r.lines for lines in refused.values() for r in lines))
 
 
 def _ages(conn: sqlite3.Connection, request: str | None) -> tuple[list[str], int]:
@@ -399,44 +425,82 @@ class _Seen(records.View):
     observed_at: str
 
 
-class _Ran(NamedTuple):
-    """One run of a window, as `between` reads it."""
-
-    source: str
-    kind: SourceKind
-    status: ConnectorRunStatus
-    #: Whether a tick made it, rather than a poll.
-    by_tick: bool
-    #: Its length, in minutes; a clock that went back reads 0.
-    minutes: float
-    #: The local day it started on, as `spend.local_day` names it.
-    day: str
-
-
-# A row of `between`'s read: source, kind, status, whether a tick made it, its length in minutes, and its local day.
-def _ran(row: _Started) -> _Ran:
-    return _Ran(
-        source=row.source,
-        kind=row.kind,
-        status=row.status,
-        by_tick=row.by_tick,
-        minutes=max(row.minutes or 0.0, 0.0),
-        day=str(row.day),
+# Each source's runs of the window: how many, how they ended, and the kind of the newest.
+def _tallies(conn: sqlite3.Connection, since: str, until: str) -> list[_Tally]:
+    # With `max(id)` the one aggregate of min or max, SQLite reads the bare `kind` from the row that holds it.
+    tallied = (
+        records.view(
+            _Tally,
+            "source, kind, max(id) AS newest, count(*) AS runs, sum(tick_id IS NOT NULL) AS ticks, "
+            "sum(status = ?) AS ok, sum(status = ?) AS partial, sum(status = ?) AS failed",
+            ConnectorRunStatus.OK,
+            ConnectorRunStatus.PARTIAL,
+            ConnectorRunStatus.FAILED,
+        )
+        .from_("connector_runs")
+        .where("started_at >= ? AND started_at < ?", since, until)
+        .group_by("source")
     )
+    return tallied.all(conn)
 
 
 @dataclass(frozen=True)
-class _Started(records.View):
-    """One run of a window, as the journal has it."""
+class _Tally(records.View):
+    """One source's runs of a window, counted."""
 
     source: str
+    #: The kind of its newest run.
     kind: SourceKind
-    status: ConnectorRunStatus
-    by_tick: bool
-    #: How long it took; None when SQLite reads no time from its start or its end.
-    minutes: float | None
-    #: The local day it started on; None for a start SQLite reads no date from.
+    #: Its newest run's id, which `kind` is read from.
+    newest: int
+    runs: int
+    ticks: int
+    ok: int
+    partial: int
+    failed: int
+
+
+# Each source's runs' lengths in the window that its median, p90, and longest are read from: by rank, shortest first.
+def _lengths(conn: sqlite3.Connection, since: str, until: str) -> dict[str, dict[int, float]]:
+    ranked = (
+        sql.select(
+            "source, {} AS minutes, count(*) OVER (PARTITION BY source) AS n, "
+            "row_number() OVER (PARTITION BY source ORDER BY {}) AS rank",
+            _MINUTES,
+            _MINUTES,
+        )
+        .from_("connector_runs")
+        .where("started_at >= ? AND started_at < ?", since, until)
+    )
+    # The middle one or two, the 90th percentile's nearest rank, `ceil(0.9 * n)` in integers, and the longest.
+    wanted = (
+        records.view(_Ranked, "source, minutes, rank")
+        .from_("({})", ranked)
+        .where("rank IN ((n + 1) / 2, n / 2 + 1, (9 * n + 9) / 10, n)")
+    )
+    found: dict[str, dict[int, float]] = {}
+    for row in wanted.all(conn):
+        found.setdefault(row.source, {})[row.rank] = row.minutes
+    return found
+
+
+@dataclass(frozen=True)
+class _Ranked(records.View):
+    """One run's length in a window, by its rank among its source's, shortest first, from 1."""
+
+    source: str
+    minutes: float
+    rank: int
+
+
+@dataclass(frozen=True)
+class _Short(records.View):
+    """A source's runs that started on one local day of a window and read less than they were asked."""
+
+    source: str
+    #: The local day, as `spend.local_day` names it; None for a start SQLite reads no date from.
     day: str | None
+    short: int
 
 
 # The sources that ran, in the order a tick runs those configured, then those no longer configured, by name.
@@ -444,41 +508,40 @@ def _ordered(ran: Collection[str], configured: Mapping[str, Source]) -> list[str
     return [name for name in configured if name in ran] + sorted(name for name in ran if name not in configured)
 
 
-# One source's row, from its runs of the window, oldest first, and every source's lines by kind.
+# One source's row, from its runs of the window counted, their lengths by rank, and every source's lines by kind.
 def _source_runs(
-    ran: Sequence[_Ran],
+    tally: _Tally,
+    lengths: Mapping[int, float],
     source: Source | None,
     recorded: Mapping[str, Sequence[Lines]],
     refused: Mapping[str, Sequence[Lines]],
 ) -> SourceRuns:
-    name = ran[-1].source
-    statuses = Counter(r.status for r in ran)
-    minutes = sorted(r.minutes for r in ran)
+    n = tally.runs
     return SourceRuns(
-        source=name,
-        kind=ran[-1].kind,
-        runs=len(ran),
-        ticks=sum(r.by_tick for r in ran),
-        ok=statuses[ConnectorRunStatus.OK],
-        partial=statuses[ConnectorRunStatus.PARTIAL],
-        failed=statuses[ConnectorRunStatus.FAILED],
-        median_minutes=statistics.median(minutes),
-        p90_minutes=minutes[math.ceil(0.9 * len(minutes)) - 1],
-        longest_minutes=minutes[-1],
+        source=tally.source,
+        kind=tally.kind,
+        runs=n,
+        ticks=tally.ticks,
+        ok=tally.ok,
+        partial=tally.partial,
+        failed=tally.failed,
+        median_minutes=statistics.median(lengths[rank] for rank in range((n + 1) // 2, n // 2 + 2)),
+        p90_minutes=lengths[(9 * n + 9) // 10],
+        longest_minutes=lengths[n],
         limit_minutes=None if source is None else source.timeout_minutes,
-        recorded={r.line: r.lines for r in recorded.get(name, ())},
-        refused={r.line: r.lines for r in refused.get(name, ())},
+        recorded={r.line: r.lines for r in recorded.get(tally.source, ())},
+        refused={r.line: r.lines for r in refused.get(tally.source, ())},
     )
 
 
 # Every day of the window, oldest first, with each source's runs that started in it and read less than asked.
-def _per_day(ran: Iterable[_Ran], names: Sequence[str], start: datetime, end: datetime) -> list[Day]:
+def _per_day(shorts: Iterable[_Short], names: Sequence[str], start: datetime, end: datetime) -> list[Day]:
     starts = spend.day_starts(start, spend.days_between(start, end))
     short = {day: [0] * len(names) for day in starts}
-    for run in ran:
+    for row in shorts:
         # A day the clock puts outside the window's names is in none of them, as `spend` leaves it.
-        if run.status is not ConnectorRunStatus.OK and run.day in short:
-            short[run.day][names.index(run.source)] += 1
+        if row.day in short:
+            short[row.day][names.index(row.source)] += row.short
     return [Day(day=day, start=at, short=short[day]) for day, at in starts.items()]
 
 
@@ -492,6 +555,8 @@ def _lines(conn: sqlite3.Connection, column: _Lines, since: str, until: str) -> 
         )
         .from_("connector_runs AS r, json_each(r.{}) AS j", sql.name(column))
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
+        # Most runs record or refuse no line: those are passed over before their JSON is read.
+        .where("r.{} != ?", sql.name(column), "{}")
         .where("j.value > 0")
         .group_by("r.source, j.key")
     )
