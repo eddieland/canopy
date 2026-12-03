@@ -3,6 +3,7 @@
 It fast-forwards only when that branch is checked out with nothing to lose.
 """
 
+import json
 import shutil
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import pytest
 
 from canopy.cli.main import main
 from tests.canopy.conftest import Ws
-from tests.conftest import git
+from tests.conftest import executable, git
 
 
 def origin_moves_on(ws: Ws, name: str, tmp_path: Path) -> str:
@@ -142,3 +143,26 @@ def test_a_fetch_that_fails_fails_the_sync(ws: Ws, capsys: pytest.CaptureFixture
     out = capsys.readouterr().out
     assert "api: failed: git fetch exited 128: " in out
     assert f"web: up to date: main at {head(ws, 'web')}\n" in out
+
+
+def test_a_fetch_that_says_much_is_cut_at_a_line_and_logged_whole(
+    ws: Ws,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A long failure is cut at a line, says how many lines it left out, and names the log that holds them all."""
+    said = [f"error: object {n:040x} is missing" for n in range(60)]
+    errors = "\n".join(said)
+    remote = executable(tmp_path / "upload-pack", f"#!/bin/sh\ncat >&2 <<'END'\n{errors}\nEND\nexit 1\n")
+    git("config", "remote.origin.uploadpack", str(remote), cwd=ws.clone("api"))
+
+    assert main(["workspace", "sync"]) == 1
+
+    out = capsys.readouterr().out
+    log = ws.state_dir / "canopy.log"
+    logged = [json.loads(line) for line in log.read_text().splitlines()]
+    whole = next(line["output"] for line in logged if line["msg"] == "git said more than sync reports")
+    assert whole.startswith(errors)  # and what git says after it, of the remote that hung up
+    left = len(whole.splitlines()) - 7
+    shown = "\n".join(said[:7])
+    assert f"api: failed: git fetch exited 128: {shown}\n[{left} more lines not shown; the whole is in {log}]\n" in out

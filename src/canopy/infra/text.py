@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Final
 
 #: Agent-written text is cut to this many characters to fit one terminal line.
@@ -36,3 +37,35 @@ def one_line(text: str) -> str:
     """
     flat = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     return flat if len(flat) <= SUMMARY_WIDTH else flat[: SUMMARY_WIDTH - 3] + "..."
+
+
+def head(text: str, limit: int, *, whole_in: Path | None = None) -> str:
+    """`text` cut to at most `limit` characters at a line boundary, saying how many lines it left out, and where.
+
+    A first line longer than `limit` is itself cut, ended with "...", as no line boundary falls within it.
+
+    Args:
+        text: What a program printed.
+        limit: The most characters of `text` to keep.
+        whole_in: The file that holds the whole of `text`, named in the marker, if anything keeps it.
+
+    Returns:
+        `text` when it fits; else the lines that do, then a line `[N more lines not shown; the whole is in FILE]`.
+    """
+    if len(text) <= limit:
+        return text
+    lines = text.splitlines()
+    kept: list[str] = []
+    size = 0
+    for line in lines:
+        size += len(line) + bool(kept)  # the newline before every line but the first
+        if size > limit:
+            break
+        kept.append(line)
+    if not kept:
+        kept = [lines[0][: max(limit - 3, 0)] + "..."]
+    dropped = len(lines) - len(kept)
+    said = [f"{dropped} more line{'s' if dropped != 1 else ''} not shown"] if dropped else []
+    if whole_in is not None:
+        said.append(f"the whole is in {whole_in}")
+    return "\n".join([*kept, f"[{'; '.join(said)}]"] if said else kept)

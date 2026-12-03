@@ -28,7 +28,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from canopy.core import hostgit, pool, pools, workspace
 from canopy.core.config import REPO_NAME_RE, WORKSPACE_FILE_NAME, WORKSPACE_STATE_DIR, private_config_path
-from canopy.infra import procs
+from canopy.infra import logs, procs
+from canopy.infra.text import head
 from canopy.setup import init
 
 GITIGNORE: Final = ".gitignore"
@@ -45,6 +46,8 @@ _STAGING_SUFFIX: Final = ".cloning"
 _PROGRESS: Final = re.compile(r"(remote: )?([A-Z][a-z]+( [a-z]+)*: +\d+|Total \d+ \(delta \d+\))")
 _GIT_TIMEOUT_SECONDS: Final = 30
 _FETCH_TIMEOUT_SECONDS: Final = 900
+#: The most of what git said that sync's report shows; the rest is cut at a line, and the whole logged.
+_REPORTED_CHARS: Final = 500
 
 MAP_TEXT: Final = """\
 # Workspace map
@@ -301,7 +304,8 @@ def clone(
         _remove_staging(staging)
         status = "timed out" if result.timed_out else f"exited {result.returncode}"
         output = (_said(result.stderr) or result.stdout.strip()).replace(str(repo.url), shown(str(repo.url)))
-        return Checked(repo, "failed", f"git clone {status}: {output[:500]}" if output else f"git clone {status}")
+        detail = f": {_reported(output, repo, 'clone')}" if output else ""
+        return Checked(repo, "failed", f"git clone {status}{detail}")
     try:
         if repo.path.is_dir() and not repo.path.is_symlink():
             repo.path.rmdir()  # the empty directory checked above; one something wrote to since is refused here
@@ -311,7 +315,7 @@ def clone(
         return Checked(repo, "failed", f"the clone could not be moved to {repo.path}: {e.strerror}; sync again")
     # With --quiet, what git says of a clone that worked, past its progress, is about the seed: one it could not use.
     said = _said(result.stderr) if seed is not None else ""
-    return Checked(repo, "cloned", f"the seed was not used: {said[:500]}" if said else "")
+    return Checked(repo, "cloned", f"the seed was not used: {_reported(said, repo, 'clone')}" if said else "")
 
 
 def _progress_lines(on_progress: Callable[[str], None]) -> Callable[[str], None]:
@@ -328,6 +332,18 @@ def _progress_lines(on_progress: Callable[[str], None]) -> Callable[[str], None]
 def _said(stderr: str) -> str:
     """Return what git said on `stderr`, its progress left out."""
     return "\n".join(line.rstrip() for line in stderr.splitlines() if not _PROGRESS.match(line)).strip()
+
+
+def _reported(said: str, repo: workspace.Repo, command: str) -> str:
+    """Return what git `command` said in `repo`, fit for sync's report: cut at a line once past `_REPORTED_CHARS`.
+
+    What is cut is logged whole first, and the report names the log, so the operator can read the rest.
+    """
+    if len(said) <= _REPORTED_CHARS:
+        return said
+    fields = {"repo": repo.name, "command": command, "output": said}
+    logs.for_tick(None).warning("git said more than sync reports", extra=fields)
+    return head(said, _REPORTED_CHARS, whole_in=logs.current_file())
 
 
 def _remove_staging(staging: Path) -> None:
@@ -388,7 +404,7 @@ def turn_off_auto_maintenance(runner: procs.Runner, repo: workspace.Repo) -> Che
             return Checked(
                 repo,
                 "failed",
-                f"git config {key} exited {result.returncode}: {result.stderr.strip()[:500]}",
+                f"git config {key} exited {result.returncode}: {_reported(result.stderr.strip(), repo, 'config')}",
             )
     return None
 
@@ -518,7 +534,7 @@ class _Git:
             raise _GitFailedError(str(e)) from e
         if result.timed_out or result.returncode not in ok_codes:
             status = "timed out" if result.timed_out else f"exited {result.returncode}"
-            output = (result.stderr.strip() or result.stdout.strip())[:500]
+            output = _reported(result.stderr.strip() or result.stdout.strip(), self.repo, args[0])
             raise _GitFailedError(f"git {args[0]} {status}: {output}")
         return result
 
