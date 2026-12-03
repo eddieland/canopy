@@ -268,8 +268,9 @@ own. Each row is a menu naming the model at the variant it runs at, `provider/mo
 
 Open a menu and pick. It's the same menu a ticket's page has ([choosing a model](tickets#choosing-a-model)): the
 models the runtime lists, less what `[runtime] hide_models` hides, each one's variants under it, and a field to narrow
-them. The row says **saved** once the file holds it. **Use the runtime's default**, at the menu's foot, drops the key.
-A model the runtime doesn't list is refused, and nothing is written.
+them. The row says **saved** once the file holds it. **Use the runtime's default**, at the menu's foot, drops the
+key; the table stays in the workspace's file even when it's empty, so the user file's models don't come back on their
+own. A model the runtime doesn't list is refused, and nothing is written.
 
 ```toml
 [runtime.models]

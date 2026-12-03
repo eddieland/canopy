@@ -195,11 +195,8 @@ repositories shows the few that differ from `capacity.slots_per_repo`. A save:
   again through the same path as Reload (§6). A save whose reload is refused, or never asked for because the server
   stopped between the two, takes effect at the next reload.
 
-A model picked in Settings' Models panel is saved the same way, with two differences. It is checked against the
-runtime's list first, as a ticket's override is (§13), so a session can choose only among the providers the operator
-already set up. And it carries no hash: it changes one role of the table as the file stands under the lock, and a
-hand edit that lands before the replace still refuses it. `runtime.models` is one key, so a table the private file
-does not have yet starts from the models the files give, and the user file's other roles stay as they were here.
+A model picked in Settings' Models panel is saved the same way, once it is checked against the runtime's list, as a
+ticket's override is (§13): a session can choose only among the providers the operator already set up.
 
 There is no CLI verb for it: the operator's editor is the CLI's way, and a `canopy config set` would be in reach of
 the overseer's `canopy *` bash rule. Pools: a changed `capacity.slots_per_repo` or `capacity.repo_slots` bounds leases

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, LiteralString
@@ -635,11 +636,14 @@ def _rereading(backend: Backend, user_file: Path) -> Backend:
     Returns:
         `backend`, whose reload serves what the files say now and names the keys that changed.
     """
+    # One at a time, so a reload that read the files earlier never serves over one that read them later.
+    reading = threading.Lock()
 
     def reload(ctx: Context) -> Reloading:
-        new = config.load(ctx.repo_root, user_file)
-        changed = tuple(config.changed(backend.config, new))
-        backend.use(new, ctx.ws)
+        with reading:
+            new = config.load(ctx.repo_root, user_file)
+            changed = tuple(config.changed(backend.config, new))
+            backend.use(new, ctx.ws)
         return Reloading(changed=changed, restart=(), after_tick=False)
 
     backend.reload = reload
