@@ -47,6 +47,30 @@ describe('RunProgress', () => {
         expect(screen.queryByText('stale')).toBeNull()
     })
 
+    it('sets each line the agent wrote as it wrote it: code, strong, and emphasis', () => {
+        render(
+            <RunProgress
+                card={{
+                    ...CARD,
+                    summary: 'The **callback** is in',
+                    now: 'running `make test`',
+                    done: [{ step: 'add *the* callback', proof: '`12/12` pass' }],
+                    next: ['wire `LoginButton`'],
+                    stuck: 'CI is **down**',
+                }}
+                running
+            />,
+        )
+        const card = screen.getByTestId('run-progress')
+        expect(card.textContent).not.toMatch(/[*`]/u)
+        expect(screen.getByText('callback').tagName).toBe('STRONG')
+        expect(screen.getByText('make test').tagName).toBe('CODE')
+        expect(screen.getByText('the').tagName).toBe('EM')
+        expect(screen.getByText('12/12').tagName).toBe('CODE')
+        expect(screen.getByText('LoginButton').tagName).toBe('CODE')
+        expect(screen.getByText('down').tagName).toBe('STRONG')
+    })
+
     it('marks running progress stale once its time comes, without a new read', () => {
         render(<RunProgress card={CARD} running />)
         expect(screen.queryByText('stale')).toBeNull()
@@ -82,6 +106,12 @@ describe('RunProgressLine', () => {
             vi.advanceTimersByTime(5 * 60_000)
         })
         expect(screen.getByText('stale')).toBeDefined()
+    })
+
+    it('sets what it does now as the agent wrote it, its markers gone', () => {
+        render(<RunProgressLine card={{ ...CARD, now: 'running `make test`' }} />)
+        expect(screen.getByTestId('run-progress-line').textContent).toContain('running make test6m ago')
+        expect(screen.getByText('make test').tagName).toBe('CODE')
     })
 })
 
