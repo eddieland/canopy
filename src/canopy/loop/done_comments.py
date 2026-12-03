@@ -144,7 +144,7 @@ def text(trust: Trust, prs: Sequence[str]) -> str:
 class _Outcome(BaseModel):
     """How one post ended, as its row records it."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, defer_build=True)
 
     status: DoneCommentStatus
     why: str | None = None
@@ -155,7 +155,7 @@ class _Outcome(BaseModel):
 class _Line(BaseModel):
     """A line the post command printed: its `comment`, naming what it posted, or its `end`, saying whether it did."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", defer_build=True)
 
     kind: StrictStr
     submitted: StrictBool | None = None
