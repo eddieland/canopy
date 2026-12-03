@@ -16,6 +16,10 @@ A lock beside the file is held from reading it to replacing it, so two saves mad
 the hash check; the hash is checked again just before the replace, so a hand edit is lost only if it lands in that
 last moment. The edited copy is validated by `config.load`, as any `canopy` command would read it, before it replaces
 the file atomically, with the file's mode kept.
+
+An agent's model in `[runtime.models]` is written the same way, by `save_model`, a role at a time: the settings page's
+model menus (DESIGN §13). The table is one key, so the private file's shadows the user file's whole, and one it does
+not have yet starts from the models the files give now.
 """
 
 from __future__ import annotations
@@ -36,8 +40,9 @@ from canopy.core import config, conversation
 from canopy.infra import lock
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence, Sized
 
+    from canopy.core import agent_models
     from canopy.core.config import Config
 
 type Value = int | bool | str | tuple[str, ...] | tuple[int, ...] | dict[str, int] | None
@@ -158,6 +163,8 @@ BY_NAME: Final = {e.name: e for e in EDITABLE}
 #: The file as it was before the latest save, beside it: `config.toml.bak`. None when the save made the file.
 BACKUP_SUFFIX: Final = ".bak"
 REPO_SLOTS: Final = "capacity.repo_slots"
+#: Each agent's model, which `save_model` alone writes, a role at a time: never a key of `EDITABLE`.
+MODELS: Final = "runtime.models"
 #: A private file the save makes: the operator's alone, as `config.load` requires of it.
 NEW_FILE_MODE: Final = 0o600
 
@@ -266,15 +273,84 @@ def save(root: Path, user_file: Path, expected: str, changes: Mapping[str, objec
             CONFIG_INVALID,
             f"{', '.join(unset)} needs a value; unset it in {target} if that is what you want",
         )
+
+    def apply(doc: tomlkit.TOMLDocument, old: Config) -> None:
+        for name, wanted in changes.items():
+            _set(doc, BY_NAME[name], wanted, old)
+
+    def verify(old: Config, new: Config) -> tuple[Change, ...]:
+        _check_rest(old, new, changes, target)
+        found = tuple(Change(n, value(old, n), value(new, n)) for n in BY_NAME if value(old, n) != value(new, n))
+        for change in found:
+            _check(BY_NAME[change.name], change, old, target)
+        return found
+
+    return Saved(*_edit(root, user_file, expected, apply, verify))
+
+
+def save_model(root: Path, user_file: Path, role: agent_models.Role, model: str | None) -> Change | None:
+    """Set `runtime.models.<role>` to `model` in the private file of the workspace at `root`, or drop it for None.
+
+    As `save` writes a key: the private file alone, in place, validated as the loop loads it, the file as it was kept
+    beside it. It carries no hash of the page's, since it changes one role as the file stands when it is read under
+    the lock; a hand edit that lands before the replace still refuses it. A table the private file does not have yet
+    starts from the models the files give now, so the user file's other roles stay as they were for this workspace.
+    Whether the runtime lists the model is the caller's to check.
+
+    Returns:
+        The role's model before and after, named `runtime.models.<role>`; None when it was already so, and nothing
+        was written.
+
+    Raises:
+        Refused: as `save` raises them, but `not_editable` only for an edit that would change another key, and never
+            `past_bound`; `config_invalid` for a model the loader does not take.
+    """
+    conversation.check_operator()
+    target = config.private_config_path(root)
+
+    def apply(doc: tomlkit.TOMLDocument, old: Config) -> None:
+        _set_model(doc, role, model, old.runtime.models)
+
+    def verify(old: Config, new: Config) -> tuple[Change, ...]:
+        _check_rest(old, new, {MODELS: model}, target)
+        was, now = old.runtime.models.get(role), new.runtime.models.get(role)
+        return () if was == now else (Change(f"{MODELS}.{role}", was, now),)
+
+    found, _ = _edit(root, user_file, None, apply, verify)
+    return found[0] if found else None
+
+
+def _edit[T: Sized](
+    root: Path,
+    user_file: Path,
+    expected: str | None,
+    apply: Callable[[tomlkit.TOMLDocument, Config], None],
+    verify: Callable[[Config, Config], T],
+) -> tuple[T, str]:
+    """Edit the private file of the workspace at `root` with `apply`, and replace it if `verify` finds a change.
+
+    `apply` changes the file's tree, given the config the files load to now. `verify` reads that config and the one
+    the edited copy loads to, refuses what the edit may not do, and returns what changed: nothing written when that
+    is empty. `expected` is the hash the page read the file with, None for an edit made on the file as it stands.
+
+    Returns:
+        What `verify` returned, and the file's hash now.
+
+    Raises:
+        Refused: `config_invalid` for a workspace with no state directory, or files that do not load, before or
+            after; `unsafe_file`, `not_roundtrip`, and `stale` as `save` says; and whatever `verify` raises.
+    """
+    target = config.private_config_path(root)
     if not target.parent.is_dir():
         raise conversation.Refused(CONFIG_INVALID, f"no state directory at {target.parent}; run `canopy init`")
     with lock.hold(target.with_name(target.name + ".lock"), wait=True):
         text, mode = _read_own(target)
-        _check_hash(target, text, expected)
+        read = digest(text)
+        if expected is not None:
+            _check_hash(target, text, expected)
         old = _load(root, user_file, None, target)
         doc = _parse_exactly(text, target)
-        for name, wanted in changes.items():
-            _set(doc, BY_NAME[name], wanted, old)
+        apply(doc, old)
         written = tomlkit.dumps(doc).encode()
         # Beside the file, so a relative `paths.*` value in it resolves as the file's own does.
         fd, temp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
@@ -283,21 +359,17 @@ def save(root: Path, user_file: Path, expected: str, changes: Mapping[str, objec
             with os.fdopen(fd, "wb") as f:
                 os.fchmod(f.fileno(), mode or NEW_FILE_MODE)
                 f.write(written)
-            new = _load(root, user_file, copy, target)
-            _check_rest(old, new, changes, target)
-            found = tuple(Change(n, value(old, n), value(new, n)) for n in BY_NAME if value(old, n) != value(new, n))
-            for change in found:
-                _check(BY_NAME[change.name], change, old, target)
+            found = verify(old, _load(root, user_file, copy, target))
             if not found:
-                return Saved((), expected)
+                return found, read
             # Again just before the replace: a hand edit since the first read is kept, and this save refused.
-            _check_hash(target, _read_own(target)[0], expected)
+            _check_hash(target, _read_own(target)[0], read)
             if mode is not None:
                 _back_up(target, text, mode)
             copy.replace(target)
         finally:
             copy.unlink(missing_ok=True)
-    return Saved(found, digest(written))
+    return found, digest(written)
 
 
 def digest(text: bytes) -> str:
@@ -495,6 +567,29 @@ def _set_slots(
         table[name] = slots
     for repo, count in wanted.items():
         slots[str(repo)] = count
+
+
+def _set_model(doc: tomlkit.TOMLDocument, role: str, model: str | None, now: Mapping[str, str]) -> None:
+    """Set `[runtime.models]`'s `role` to `model` in `doc`, the private file's tree, or drop it for None.
+
+    A table the tree does not have yet starts from `now`, the models the files give: it is one key, so the private
+    file's replaces the user file's whole.
+    """
+    runtime = doc.get("runtime")
+    if not isinstance(runtime, tomlkit.items.Table | tomlkit.items.InlineTable):
+        # A table of `models` alone is written as `[runtime.models]`, with no empty `[runtime]` above it.
+        runtime = tomlkit.table(is_super_table=True)
+        doc["runtime"] = runtime
+    models = runtime.get("models")
+    if not isinstance(models, tomlkit.items.Table | tomlkit.items.InlineTable):
+        inline = isinstance(runtime, tomlkit.items.InlineTable)
+        models = tomlkit.inline_table() if inline else tomlkit.table()
+        models.update(now)
+        runtime["models"] = models
+    if model is None:
+        models.pop(role, None)
+    else:
+        models[role] = model
 
 
 def _check_rest(old: Config, new: Config, changes: Mapping[str, object], path: Path) -> None:

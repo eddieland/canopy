@@ -372,7 +372,8 @@ Controls:
   line that looks like the hook's, and a forged one can only ask the agent to check its own diff against a list it
   already holds.
 - Each agent's model (DESIGN §13, M58), and the variant it runs at, is the operator's choice alone: `runtime.models`
-  and a chore's `model`, both private (T7), which canopy writes into the agent's definition, or for one ticket's worker,
+  and a chore's `model`, both private (T7), which canopy writes into the agent's definition, the first also set a
+  role at a time from the web UI's settings page (T8), or for one ticket's worker,
   planner, or reviewer an override of the model, at one of its variants or none, set with `canopy model` or the
   ticket's page (T8), or for the reviews of a PR they requested `canopy start URL --review --model` or the web UI
   (T8), each of which refuses inside a tick or a run and refuses a model the runtime does not list, or a variant
@@ -1307,7 +1308,11 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   `policy.planner_may_approve`, the entries of `trust.authorized_repliers` and `trust.trusted_reviewers`, added as
   well as removed, `trust.review_replies`, `trust.rebase`, `trust.max_flaky_kicks`, `trust.commit_trailer`, the
   `memory` tiers, `sessions.search`, the entries of `artifacts.authorized_authors` and `artifacts.publish_roles`, and
-  whether the plan archive takes prompts, conversations, and comments. The retentions alone keep a floor: the day
+  whether the plan archive takes prompts, conversations, and comments. And each agent's model, `runtime.models`, a
+  role at a time (DESIGN §13): only a model the runtime lists, at a variant it lists, checked in code before anything
+  is written, so a session chooses among the providers the operator set up and can name no other. A ticket's page
+  already chose so for one ticket's agents; this adds every ticket's, the overseer's, and the chores'. The retentions
+  alone keep a floor: the day
   counts in `retention` may be lengthened, set to 0 (forever), or shortened to a floor, never past it, since a shorter
   one removes the transcripts that show what a run did, and a removal cannot be undone. The log's rotation
   (`retention.log_max_mib`, `retention.log_keep`) is held the same way, to its defaults as floors, since the log names
@@ -1355,7 +1360,8 @@ read the UI, and write with it only by also reading the token, which takes a sam
 cannot be ended alone before its 30 days: a new secret ends them all. Whoever holds a session can set that
 workspace's limits and trust settings as the file could, and that outlives a new secret until the operator reads the
 private file or the log, which names each change with its old and new values: the residual is spend, which no ceiling
-of the page's bounds, and authority over workers, since it can add an authorized replier or a trusted reviewer, turn
+of the page's bounds, a model chosen among those the runtime lists, so which of the operator's providers is sent the
+tickets and the code, and authority over workers, since it can add an authorized replier or a trusted reviewer, turn
 plan approval off, or let workers post their replies and rebase. The operator accepted both (D128). It can also
 shorten a
 retention to its floor, so a tick removes history older than that, the floor's worth always kept. Plain HTTP on a
