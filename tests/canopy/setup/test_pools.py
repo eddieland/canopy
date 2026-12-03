@@ -300,7 +300,7 @@ def test_sync_passes_over_a_slot_treehouse_keeps_and_says_so_when_it_cannot_conv
     assert not Path(paths[0]).exists()
 
     set_slots(treehouse_state, ws, "api", "leased", "available", unmerged=[unmerged])
-    assert main(["workspace", "sync"]) == 1
+    assert main(["workspace", "sync"]) == 0
     out = capsys.readouterr().out
     assert "api: kept: 2 of 1, removed none; slot 2 kept: skipped " in out
     assert "unmerged" in out
@@ -380,24 +380,36 @@ def test_sync_removes_a_clean_clone_the_map_dropped_with_its_slots(
     assert ws.clone("api").exists()
 
 
+IGNORED_BLOCK: Final = (
+    "ignored files block removal too, since sync cannot tell a cache that would be made again from a file someone wants"
+)
+
+
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ("untracked", "it has uncommitted, untracked, or ignored files"),
-        ("ignored", "it has uncommitted, untracked, or ignored files"),
-        ("stash", "it has stashed changes"),
-        ("unpushed", "it has commits no remote has"),
-        ("detached", "it has commits no remote has"),
-        ("leased", "slot 1 is leased"),
+        ("untracked", "it has untracked files (notes.txt); push or discard them, then sync again\n"),
+        (
+            "ignored",
+            (
+                f"it has only ignored files (.env); {IGNORED_BLOCK}: delete them, or the whole clone, by hand once "
+                "nothing in them is needed, then sync again\n"
+            ),
+        ),
+        ("stash", "it has stashed changes; push or discard it, then sync again\n"),
+        ("unpushed", "it has commits no remote has; push or discard it, then sync again\n"),
+        ("detached", "it has commits no remote has; push or discard it, then sync again\n"),
+        ("leased", "slot 1 is leased\n"),
     ],
 )
-def test_sync_keeps_a_dropped_clone_with_anything_to_lose(
+def test_sync_keeps_a_dropped_clone_with_anything_to_lose_and_warns_of_it(
     ws: Ws,
     treehouse_state: Path,
     capsys: pytest.CaptureFixture[str],
     change: str,
     reason: str,
 ) -> None:
+    """Keeping a clone on purpose is a warning, apart from the steps that fail, and sync exits 0."""
     clone = ws.clone("web")
     set_slots(treehouse_state, ws, "web", "leased" if change == "leased" else "available")
     if change in ("untracked", "stash"):
@@ -414,10 +426,69 @@ def test_sync_keeps_a_dropped_clone_with_anything_to_lose(
         git("commit", "--quiet", "--allow-empty", "-m", "local only", cwd=clone)
     drop_from_map(ws, "api")
 
-    assert main(["workspace", "sync"]) == 1
-    assert f"web: kept: {reason}" in capsys.readouterr().out
+    assert main(["workspace", "sync"]) == 0
+    out, err = capsys.readouterr()
+    assert f"web: kept: {reason}" in out
+    assert "steps kept what they would have removed or moved, since something there could be lost; see above" in err
+    assert err.startswith("Warning: 1 of ")
+    assert "did not reach" not in err
     assert clone.is_dir()
     assert len(slots_of(treehouse_state, ws, "web")) == 1
+
+
+def test_a_kept_clone_names_each_kind_of_file_it_has_and_a_few_of_each(
+    ws: Ws,
+    treehouse_state: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Uncommitted changes, a rename among them, untracked files past the five shown, and ignored ones, each named."""
+    clone = ws.clone("web")
+    set_slots(treehouse_state, ws, "web", "available")
+    for name in ("app.py", "old.py"):
+        (clone / name).write_text("committed\n")
+    git("add", "app.py", "old.py", cwd=clone)
+    git("commit", "--quiet", "-m", "local", cwd=clone)
+    (clone / "app.py").write_text("changed\n")
+    git("mv", "old.py", "new.py", cwd=clone)
+    for i in range(7):
+        (clone / f"scratch{i}.txt").write_text("mine")
+    (clone / ".git" / "info" / "exclude").write_text(".venv/\n")
+    (clone / ".venv").mkdir()
+    (clone / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
+    drop_from_map(ws, "api")
+
+    assert main(["workspace", "sync"]) == 0
+    untracked = ", ".join(f"scratch{i}.txt" for i in range(5))
+    assert (
+        f"web: kept: it has uncommitted changes (app.py, new.py), untracked files ({untracked}, and 2 more), and "
+        f"ignored files (.venv/); push or discard them, then sync again; {IGNORED_BLOCK}\n"
+    ) in capsys.readouterr().out
+    assert clone.is_dir()
+
+
+def test_a_failed_step_fails_sync_and_a_kept_clone_is_counted_apart(
+    ws: Ws,
+    canopy_env: CanopyEnv,
+    treehouse_state: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    declare(canopy_env, "[capacity.repo_slots]\napi = 3")
+    set_slots(treehouse_state, ws, "api", "available")
+    set_slots(treehouse_state, ws, "web", "available")
+    state = fake_state(treehouse_state)
+    pool_of(state, ws, "api")["max_trees"] = 2
+    treehouse_state.write_text(json.dumps(state))
+    (ws.clone("web") / "notes.txt").write_text("mine")
+    drop_from_map(ws, "api")
+
+    assert main(["workspace", "sync"]) == 1
+    out, err = capsys.readouterr()
+    assert "api: failed: 2 of 3, made 1: treehouse get exited 1: " in out
+    assert "web: kept: it has untracked files (notes.txt)" in out
+    [warning, error] = err.splitlines()
+    assert warning.startswith("Warning: 1 of ")
+    assert error.startswith("Error: 1 of ")
+    assert error.endswith(" steps did not reach what is declared; see above")
 
 
 def test_sync_keeps_what_under_repos_is_not_a_clone(
@@ -429,7 +500,7 @@ def test_sync_keeps_what_under_repos_is_not_a_clone(
     (ws.root / "repos" / "notes").write_text("a file of the operator's")
     (ws.root / "repos" / "linked").symlink_to(tmp_path)
 
-    assert main(["workspace", "sync"]) == 1
+    assert main(["workspace", "sync"]) == 0
     out = capsys.readouterr().out
     assert f"linked: kept: {ws.root / 'repos' / 'linked'} is not a clone" in out
     assert f"notes: kept: {ws.root / 'repos' / 'notes'} is not a clone" in out
