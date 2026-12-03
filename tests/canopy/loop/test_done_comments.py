@@ -3,7 +3,6 @@
 import json
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 from unittest import mock
@@ -15,7 +14,16 @@ from canopy.core.context import Context
 from canopy.core.vocab import DoneCommentStatus, PrState, StartStatus, TicketState, TickStatus
 from canopy.infra import logs, procs
 from canopy.loop import done_comments
-from tests.canopy.helpers import KEY, READ_PR, TRACKER_POSTS, decides, last_tick, reads, ticket_sets
+from tests.canopy.helpers import (
+    KEY,
+    READ_PR,
+    TRACKER_POSTS,
+    decides,
+    done_and_merged,
+    last_tick,
+    reads,
+    ticket_sets,
+)
 from tests.canopy.scenario_helpers import Scenario
 from tests.conftest import CanopyEnv
 
@@ -34,7 +42,7 @@ def ctx(canopy_env: CanopyEnv, github_state: Path) -> Context:
     """The context `canopy` builds in the workspace, the comment on, over a journal with `KEY`'s PR merged."""
     canopy_env.configure(canopy_env.private_file, ON)
     found = loaded(canopy_env, canopy_env.journal())
-    merged(found.conn)
+    done_and_merged(found.conn)
     github_state.write_text(json.dumps({}))
     return found
 
@@ -43,36 +51,6 @@ def loaded(env: CanopyEnv, conn: sqlite3.Connection) -> Context:
     """The context `canopy` builds in `env`'s workspace as its config stands now, over the journal `conn`."""
     cfg = config.load(env.root, env.user_file)
     return Context(config=cfg, conn=conn, runner=procs.SubprocessRunner(), ws=workspace.load(env.root))
-
-
-def merged(conn: sqlite3.Connection, *prs: str, key: str = KEY, state: PrState = PrState.MERGED) -> None:
-    """Ticket `key` is done, open in the tracker, with a unit for each of `prs`, `READ_PR` if none, read as `state`."""
-    now = db.format_time(datetime.now(UTC))
-    with db.transaction(conn):
-        db.set_ticket(conn, key, "acme", done=True)
-        records.insert(
-            records.ObservedTicket,
-            key=key,
-            title=key,
-            body="",
-            state=TicketState.OPEN,
-            labels="[]",
-            blockers="[]",
-            observed_at=now,
-        ).or_replace().run(conn)
-        for n, url in enumerate(prs or (READ_PR,)):
-            repo = f"repo{n}"
-            records.insert(records.TicketUnit, ticket_key=key, repo=repo, pr_url=url).or_replace().run(conn)
-            records.insert(
-                records.ObservedPr,
-                url=url,
-                repository="acme/repo",
-                number=int(url.rsplit("/", 1)[-1]),
-                state=state,
-                draft=False,
-                author="op",
-                observed_at=now,
-            ).or_replace().run(conn)
 
 
 def noted(ctx: Context, key: str = KEY) -> bool:
@@ -167,7 +145,7 @@ def test_nothing_is_posted_unless_the_operator_turns_it_on(scenario: Scenario, g
 
 
 def test_the_comment_names_every_pr_of_a_ticket_in_several_repositories(ctx: Context) -> None:
-    merged(ctx.conn, READ_PR, OTHER_PR)
+    done_and_merged(ctx.conn, READ_PR, OTHER_PR)
     assert noted(ctx)
     [row] = comments(ctx.conn)
     assert row.body == (
@@ -208,13 +186,13 @@ def unread(ctx: Context) -> None:
 
 def still_open(ctx: Context) -> None:
     """A second unit's PR is still open."""
-    merged(ctx.conn, READ_PR, OTHER_PR)
+    done_and_merged(ctx.conn, READ_PR, OTHER_PR)
     records.update(records.ObservedPr).set(state=PrState.OPEN).where("url = ?", OTHER_PR).run(ctx.conn)
 
 
 def closed_unmerged(ctx: Context) -> None:
     """The PR was closed without merging."""
-    merged(ctx.conn, state=PrState.CLOSED)
+    done_and_merged(ctx.conn, state=PrState.CLOSED)
 
 
 def no_pr(ctx: Context) -> None:
@@ -336,7 +314,7 @@ def test_a_waiting_comment_is_dropped_once_the_operator_forgets_the_ticket(ctx: 
 def test_a_tick_posts_a_few_comments_and_leaves_the_rest_for_the_next(ctx: Context, github_state: Path) -> None:
     keys = [f"PROJ-{n}" for n in range(1, done_comments.POST_LIMIT + 2)]
     for n, key in enumerate(keys):
-        merged(ctx.conn, f"https://github.com/acme/repo/pull/{n + 1}", key=key)
+        done_and_merged(ctx.conn, f"https://github.com/acme/repo/pull/{n + 1}", key=key)
         assert noted(ctx, key)
     assert posts(ctx) == done_comments.POST_LIMIT
     assert posts(ctx) == 1

@@ -37,19 +37,19 @@ import click
 
 from canopy_jira import (
     Client,
-    Endpoint,
     InputError,
     JiraError,
+    Sites,
     default_credentials_file,
     document_text,
     emit,
-    endpoint,
     format_time,
     items,
     parse_site,
     parse_time,
     read_credentials,
     read_input,
+    site_options,
     text,
 )
 from canopy_jira import field as at
@@ -84,22 +84,8 @@ class Request:
     tickets: Sequence[Asked]
 
 
-@dataclass(frozen=True)
-class Sites:
-    """How the connector reaches a Jira site: as Jira Cloud's are reached, unless a test gives its own."""
-
-    #: The site's host, to the base URL of its REST API.
-    endpoint_of: Endpoint = endpoint
-
-
 @click.command("canopy-connect-jira", context_settings={"help_option_names": ["-h", "--help"]})
-@click.option("--site", required=True, help="Your Jira Cloud site, such as acme.atlassian.net.")
-@click.option(
-    "--credentials-file",
-    type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
-    help=f"One line, EMAIL:API_TOKEN, readable by you alone. Default: {default_credentials_file()}",
-)
+@site_options
 @click.pass_context
 def main(ctx: click.Context, site: str, credentials_file: Path | None) -> None:
     """Read Jira Cloud's tickets into canopy's journal: canopy's tracker source for Jira (DESIGN §30).

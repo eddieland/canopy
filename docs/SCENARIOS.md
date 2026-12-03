@@ -261,13 +261,15 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   conversation quoting its passage, and a `resume` whose worker publishes a new version that answers it, replies, and
   resolves the thread. As someone not listed, comment too: expect `untrusted_artifact_comment` on the attention list
   and no dispatch until the operator replies on the ticket. Run it again after a change to the store's feed.
-- **S88. A done ticket's comment, on a real issue** (#2592). With `gh` logged in, in a workspace whose tracker is
-  GitHub Issues, give the `tracker` source `post_cmd = "canopy-post-github --repo <owner>/<name>"` and set
-  `trust.done_comment = true` in the private file. Merge the PR of a public toy ticket and let a live tick mark it
-  done. Expect one comment on the issue, as you, opening with `trust.comment_prefix` and naming the PR; the issue
-  still open; its `done_comments` row `sent`, with the comment's URL; and the next tick reading the comment back as a
-  worker's, not as your reply. `canopy forget` the ticket and let a tick mark it done again: expect no second
-  comment. Run it again after a change to the poster or to GitHub's comment API.
+- **S88. A done ticket's comment, on a real ticket** (#2592). In a workspace whose tracker is Jira, give the
+  `tracker` source `post_cmd = "canopy-post-jira --site <your site>"` and set `trust.done_comment = true` in the
+  private file. Merge the PR of a public toy ticket and let a live tick mark it done. Expect one comment on the
+  ticket, as you, opening with `trust.comment_prefix`, the PR in it a link; the ticket not moved; its `done_comments`
+  row `sent`, with the comment's URL; and the next tick reading the comment back as a worker's, not as your reply.
+  `canopy forget` the ticket and let a tick mark it done again: expect no second comment. With
+  `trust.review_replies = "approve"`, approve a ticket's draft too: expect it posted on the ticket word for word.
+  Run it once with GitHub Issues as the tracker, `post_cmd = "canopy-post-github --repo <owner>/<name>"`, and again
+  after a change to either poster.
 
 ### Running agents
 

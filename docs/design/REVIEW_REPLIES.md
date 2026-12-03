@@ -112,6 +112,10 @@ Enterprise works as github.com does and the harness never holds a token (TRUST_M
 it reads a token only for a host `gh` is logged in to, and follows no redirect. Rejected: posting through an agent (the
 text it posts is the model's last word, not the operator's); the harness calling GitHub (D003).
 
+With Jira as the tracker, a ticket's comment goes through `canopy-post-jira` (`packages/canopy-jira`), where the
+operator names it as the source's `post_cmd`: one comment on that ticket, at the site the operator names, as plain
+text, with the reader's credentials (§30), and nothing else written.
+
 ### Open
 
 - Whether a draft on a PR that merged or closed should still be sendable, as it is.

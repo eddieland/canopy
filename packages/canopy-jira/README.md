@@ -1,10 +1,11 @@
 # canopy-jira
 
-canopy's Jira connector (DESIGN §30): `canopy-connect-jira` reads Jira Cloud's tickets and comments into canopy's
-journal. canopy runs it as a command, a `tracker` source's, and never imports it, so the harness holds no token and
-opens no connection (TRUST_MODEL T2, D003). It writes nothing to Jira.
+canopy's Jira programs. `canopy-connect-jira` (DESIGN §30) reads Jira Cloud's tickets and comments into canopy's
+journal, and writes nothing to Jira. `canopy-post-jira` (§29, §46) posts one comment on a ticket, and writes nothing
+else. canopy runs each as a command, a `tracker` source's, and never imports it, so the harness holds no token and
+opens no connection (TRUST_MODEL T2, D003).
 
-It is installed beside canopy: `uv tool install` puts it on `PATH`.
+They are installed beside canopy: `uv tool install` puts them on `PATH`.
 
 ## Setup
 
@@ -32,10 +33,43 @@ It is installed beside canopy: `uv tool install` puts it on `PATH`.
 
 4. Run `canopy tick --dry-run`, and check that `canopy status` names the source with an `ok` run.
 
+## Posting
+
+Optional. A `post_cmd` on the source lets canopy comment on a ticket as you, with the same credentials file:
+
+```toml
+[connect.sources.jira]
+kind = "tracker"
+cmd = "canopy-connect-jira --site acme.atlassian.net"
+post_cmd = "canopy-post-jira --site acme.atlassian.net"
+```
+
+It changes two things:
+
+- Under `trust.review_replies = "approve"`, the default, a public ticket's worker drafts its ticket comment for you
+  to approve instead of posting it itself, and canopy posts what you approve.
+- With `trust.done_comment = true`, canopy comments once on a public ticket it marks done, when it saw each of its
+  PRs merged (DESIGN §46). It never moves the ticket.
+
+On stdin, one JSON object: `{"ticket": "PROJ-1", "body": TEXT}`, canopy's done comment, or
+`{"issue": URL, "ticket": "PROJ-1", "body": TEXT}`, a ticket's draft, whose URL must be that ticket's page at the
+site, `https://acme.atlassian.net/browse/PROJ-1`. The text is posted as it is, in plain paragraphs, each `https://`
+URL a link to itself; Markdown is not rendered.
+
+On stdout, a `comment` line with the new comment's id and URL, then an `end` line: `"submitted": true` once Jira has
+the comment, `"submitted": false` when nothing was posted. No `end` line means the outcome is unknown, as when Jira's
+reply broke off: the comment may be there, and it is not sent again.
+
+Exit codes: 0 posted; 1 Jira refused, or the outcome is unknown; 2 the site, the credentials file, or stdin is not
+usable, and nothing was posted.
+
+An API token carries your whole account, so the token does not limit the poster to comments; the program does. The
+comment is the only request it makes.
+
 ## Contract
 
-On stdin, one JSON object naming what to observe, each key optional: `query`, in JQL, and `tickets`, each
-`{"key": "PROJ-1", "comments_since": TIME}`.
+The reader's. On stdin, one JSON object naming what to observe, each key optional: `query`, in JQL, and `tickets`,
+each `{"key": "PROJ-1", "comments_since": TIME}`.
 
 On stdout, one JSON line per observation, in the shapes [DESIGN §30](../../docs/design/CONNECTORS.md) gives:
 

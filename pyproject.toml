@@ -41,8 +41,10 @@ canopy-connect-slack = "canopy_notify_slack.connect:main"
 # canopy's GitHub reader and poster, a workspace member too: commands, so the harness holds no token (DESIGN §29).
 canopy-connect-github = "canopy_github.connect:main"
 canopy-post-github = "canopy_github.post:main"
-# canopy's Jira connector, a workspace member too: a `tracker` source's command, with credentials of its own (§30).
+# canopy's Jira connector and poster, a workspace member too: a `tracker` source's commands, with credentials of
+# their own (§30, §29).
 canopy-connect-jira = "canopy_jira.connect:main"
+canopy-post-jira = "canopy_jira.post:main"
 # The sandbox wrapper, a workspace member too: the prefix on a sandboxed run's command template (DESIGN §24).
 canopy-sandbox = "canopy_sandbox:main"
 # The local artifact store, a workspace member too: an MCP server the runtime's config names (DESIGN §38).

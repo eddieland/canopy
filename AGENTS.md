@@ -162,7 +162,7 @@ If code and the design disagree, the design doc wins until a decision entry says
   and npm; `make check` runs its checks, and `make ui-e2e` its Playwright tests.
 
 - Nothing tracker- or VCS-API-specific is ever imported by the harness, `src/canopy`. No Jira client, no GitHub
-  client: canopy's own GitHub programs, `packages/canopy-github` (D003), and its Jira connector, `packages/canopy-jira`,
+  client: canopy's own GitHub programs, `packages/canopy-github` (D003), and its Jira programs, `packages/canopy-jira`,
   are separate programs it runs as commands.
   The harness reaches those systems only through the agent runtime's MCP servers and the commands its config names,
   and knows nothing about Jira or GitHub beyond strings in config and prompts.
