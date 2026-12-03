@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Middleware } from 'openapi-fetch'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -195,20 +195,22 @@ describe('RunProgress question', () => {
         expect(sent).toEqual([{ path: '/api/runs/41/answers', body: { letter: 'B', asked_at: QUESTION.asked_at } }])
     })
 
-    it('sets the code spans of its question and options as code, and names an option without its backticks', () => {
+    it('sets its question and options as the agent wrote them, and names an option without its markers', () => {
         renderQuestion({
             ...QUESTION,
             ask: 'Rename `login_form` or keep it?',
-            options: ['rename it `sign_in_form`', 'keep `login_form`'],
+            options: ['rename it `sign_in_form`', '**keep** `login_form`, *for now*'],
         })
         const asked = screen.getByTestId('run-progress-question')
-        expect(asked.textContent).not.toContain('`')
+        expect(asked.textContent).not.toMatch(/[*`]/u)
         expect([...asked.querySelectorAll('code')].map((code) => code.textContent)).toEqual([
             'login_form',
             'sign_in_form',
             'login_form',
         ])
-        expect(screen.getByRole('button', { name: 'Answer A: rename it sign_in_form' })).toBeDefined()
+        const keep = screen.getByRole('button', { name: 'Answer B: keep login_form, for now' })
+        expect(within(keep).getByText('keep').tagName).toBe('STRONG')
+        expect(within(keep).getByText('for now').tagName).toBe('EM')
     })
 
     it('marks your answer, and offers the other options to change it', () => {

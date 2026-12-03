@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { WRAP, clamp, codeSpans, inline, lineCount, parse } from '@/lib/rich-text'
+import { WRAP, clamp, codeSpans, inline, lineCount, parse, plainText } from '@/lib/rich-text'
 import type { Block } from '@/lib/rich-text'
 
 const text = (value: string) => ({ kind: 'text', text: value })
@@ -238,6 +238,12 @@ describe('inline', () => {
         for (const written of ['snake_case_name', '__init__', '2*3*4', 'a * b * c', '_ spaced _', '~~ spaced ~~']) {
             expect(inline(written)).toEqual([text(written)])
         }
+    })
+})
+
+describe('plainText', () => {
+    it('drops the markers of code spans and runs, and keeps an unclosed one as written', () => {
+        expect(plainText('**keep** `login_form`, *for now*, ~~not~~ 2 * 3')).toBe('keep login_form, for now, not 2 * 3')
     })
 })
 
