@@ -413,6 +413,55 @@ def test_memory_lessons_counts_the_runs_that_read_a_lesson_apart_from_those_that
     assert (found["read_count"], found["last_read_at"], found["use_count"]) == (2, started, 1)
 
 
+def test_memory_lessons_all_lists_replaced_and_forgotten_lessons_with_their_reads_and_citations(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`--all` lists each lesson out of force too, a forgotten one as a tombstone, each with its reads and citations."""
+    conn, canopy_env = scenario.conn, scenario.env
+    scenario.configures("private", memory=memory_modes(proposals="use"))
+    old = promoted(conn, canopy_env)
+    gone = promoted(conn, canopy_env, "Lint first.", key="lint", ticket="PROJ-2")
+    ran = scenario.run(WORK, worker=pushes(memory_used=[old.id]))
+    started = present(db.get_run(conn, ran.id)).started_at
+    cited = present(memory.get(conn, old.id)).last_used_at
+    scenario.operator("memory", "edit", str(old.id), "--text", "Newer words.")
+    scenario.operator("memory", "forget", str(gone.id))
+    [new] = memory.active_lessons(conn)
+    assert [m["id"] for m in json.loads(scenario.operator("memory", "lessons", "--json").out)["lessons"]] == [new.id]
+    shown = scenario.operator("memory", "lessons").out
+    assert f"\n  {old.id}  " not in shown
+    assert "`lint`" not in shown
+    out = scenario.operator("memory", "lessons", "--all").out
+    # The lesson in force first, its line as the listing without --all prints it, then the version it replaced.
+    assert (
+        f"\n  {new.id}  `api-tests`; edited from lesson {old.id} at {new.approved_at} from proposal "
+        f"{old.promoted_from}; review at {new.review_at}; read by no run\n"
+    ) in out
+    assert (
+        f"\n  {old.id}  `api-tests`  superseded, edited into lesson {new.id}; promoted at {old.approved_at} from "
+        f"proposal {old.promoted_from}; read by 1 run (last at {started}), cited by 1 (last at {cited})\n"
+    ) in out
+    assert f"\n  {gone.id}  `lint`  invalid, forgotten; promoted at {gone.approved_at} from proposal " in out
+    assert f"read by 1 run (last at {started}), cited by none\n      (text deleted)\n" in out
+    listed = json.loads(scenario.operator("memory", "lessons", "--all", "--json").out)["lessons"]
+    fields = ("id", "status", "why", "read_count", "use_count", "text")
+    assert [{k: m[k] for k in fields} for m in listed] == [
+        {"id": new.id, "status": "active", "why": None, "read_count": 0, "use_count": 0, "text": "Newer words."},
+        {
+            "id": old.id,
+            "status": "superseded",
+            "why": f"edited into lesson {new.id}",
+            "read_count": 1,
+            "use_count": 1,
+            "text": LESSON,
+        },
+        {"id": gone.id, "status": "invalid", "why": "forgotten", "read_count": 1, "use_count": 0, "text": None},
+    ]
+    refused = scenario.operator("memory", "lessons", "--all", "--digest", code=2)
+    assert "--all lists lessons: give it without --digest" in refused.err
+
+
 def test_review_dates_raise_one_lesson_review_once_lessons_are_in_use(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,

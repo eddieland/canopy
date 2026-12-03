@@ -142,6 +142,11 @@ class MemoryLessons(Request):
             description="Only the lessons a run in this repository is served: its own and every one's.",
         ),
     ] = None
+    #: Replaced and forgotten lessons too.
+    all: Annotated[
+        StrictBool,
+        Field(description="Also list replaced lessons, and forgotten ones as tombstones."),
+    ] = False
 
 
 class MemoryProposals(Request):
@@ -198,10 +203,13 @@ def read_spend(ctx: Context, request: Spend) -> str:
 def read_lessons(ctx: Context, request: MemoryLessons) -> str:
     """List the lessons in force, of `request.repo` if it names one, as `canopy memory lessons --json` prints them.
 
+    With `request.all`, the lessons replaced and forgotten too, each with its reads and citations.
+
     Returns:
         The tiers' modes and the lessons, as JSON.
     """
-    lessons = [m for m in memory.active_lessons(ctx.conn) if request.repo is None or m.repo in (None, request.repo)]
+    found = memory.lessons(ctx.conn, every=request.all)
+    lessons = [m for m in found if request.repo is None or m.repo in (None, request.repo)]
     seen = memory.reads(ctx.conn, [m.id for m in lessons])
     return report_json({"modes": _modes(ctx), "lessons": [_lesson_json(ctx, m, read_of(seen, m)) for m in lessons]})
 
@@ -386,6 +394,8 @@ def _lesson_json(ctx: Context, lesson: records.Memory, read: memory.Reads) -> di
         "id": lesson.id,
         "key": lesson.key,
         "repo": lesson.repo,
+        "status": lesson.status,
+        "why": lesson.why,
         "made": "edited" if memory.edited(lesson) else "promoted",
         "renamed_from": _renamed_from(ctx, lesson),
         "approved_at": lesson.approved_at,
