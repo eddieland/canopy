@@ -4,12 +4,13 @@ Each summary's figures are its full report's over the same days, and none of the
 """
 
 from collections.abc import Callable, Hashable, Mapping
+from datetime import datetime
 from typing import Final
 from unittest import mock
 
 import pytest
 
-from canopy.core import spend
+from canopy.core import plan_lengths, spend
 from canopy.serve.backend import Backend
 from tests.canopy.web_helpers import client
 
@@ -43,9 +44,12 @@ def _health(full: Json) -> Json:
 def _ci(full: Json) -> Json:
     kicks = full["kicks"]
     assert isinstance(kicks, list)
+    per_day = full["per_day"]
+    assert isinstance(per_day, list)
     return {
-        **{k: full[k] for k in ("days", "since", "until", "heads", "green_first", "series", "per_day")},
+        **{k: full[k] for k in ("days", "since", "until", "heads", "green_first")},
         "kicks": len(kicks),
+        "per_day": [{"day": d["day"], "start": d["start"], "red": sum(d["red"])} for d in per_day],
     }
 
 
@@ -61,9 +65,15 @@ def _reviews(full: Json) -> Json:
 
 
 def _plans(full: Json) -> Json:
-    plans = full["plans"]
+    plans, groups = full["plans"], full["groups"]
     assert isinstance(plans, list)
-    return {**{k: full[k] for k in ("days", "since", "until", "groups", "outcomes")}, "plans": len(plans)}
+    assert isinstance(groups, list)
+    return {
+        **{k: full[k] for k in ("days", "since", "until", "outcomes")},
+        "plans": len(plans),
+        "implemented": sum(g["implemented"] for g in groups),
+        "with_resume": sum(g["with_resume"] for g in groups),
+    }
 
 
 def _skills(full: Json) -> Json:
@@ -102,9 +112,9 @@ def test_a_summary_holds_its_reports_figures_and_none_of_its_lists(backend: Back
     summary = c.get(f"{path}/summary", params={"days": DAYS})
     assert summary.status_code == 200
     found = summary.json()
-    # The spend's window is in days alone, and says when it ends as the other summaries do.
+    # The breakdown says no end; its summary's is the window's, local midnight after today, as the others'.
     if path == "/api/spend/breakdown":
-        assert found.pop("until") > found["since"]
+        assert datetime.fromisoformat(found.pop("until")) == spend.window(backend.clock(), DAYS)[1]
     assert found == REPORTS[path](full.json())
     assert "previous" not in found
     assert len(summary.content) < len(full.content)
@@ -124,6 +134,16 @@ def test_a_summary_reads_nothing_of_the_window_before(backend: Backend, path: st
         assert c.get(path, params={"days": DAYS}).status_code == 200
     if path != "/api/reports/plans":
         assert before.call_count > 0
+
+
+def test_the_plans_summary_measures_no_plan(backend: Backend) -> None:
+    """It shows no length, so it reads no plan's measurements, nor measures a plan from its file."""
+    c = client(None, backend)
+    with mock.patch.object(plan_lengths, "read", autospec=True, side_effect=plan_lengths.read) as read:
+        assert c.get("/api/reports/plans/summary", params={"days": DAYS}).json()["plans"] > 0
+        assert read.call_count == 0
+        c.get("/api/reports/plans", params={"days": DAYS})
+    assert read.call_count == 1
 
 
 @pytest.mark.parametrize("report", ["ci", "connectors"])

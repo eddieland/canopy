@@ -38,6 +38,7 @@ from canopy.serve.schema.ci import (
     CiPullRequest,
     CiReport,
     CiSummary,
+    CiSummaryDay,
 )
 from canopy.serve.schema.connector_report import (
     ConnectorKind,
@@ -303,17 +304,7 @@ def ci_summary(backend: Backend, ctx: Context, days: int) -> CiSummary:
         heads=found.heads,
         green_first=found.green_first,
         kicks=len(found.kicks),
-        series=list(found.series),
-        per_day=[
-            CiDay(
-                day=d.day,
-                start=db.parse_time(d.start),
-                red=list(d.red),
-                heads=d.heads,
-                green_first=d.green_first,
-            )
-            for d in found.per_day
-        ],
+        per_day=[CiSummaryDay(day=d.day, start=db.parse_time(d.start), red=sum(d.red)) for d in found.per_day],
     )
 
 
@@ -506,15 +497,17 @@ def plans_summary(backend: Backend, ctx: Context, days: int) -> PlansSummary:
     """How the plans written over the last `days` local days were approved, in `plans_report`'s figures for a card.
 
     Returns:
-        How many plans, each level's and approver's group, and the outcomes; none of the plans listed.
+        How many plans, how many an `implement` followed and needed a resume, and the outcomes; none of the plans
+        listed, and none of them measured, as nothing here shows a length.
     """
-    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days)
+    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days, measure=False)
     return PlansSummary(
         days=found.days,
         since=db.parse_time(found.since),
         until=db.parse_time(found.until),
         plans=len(found.plans),
-        groups=[_plans_group(g) for g in found.groups],
+        implemented=sum(g.implemented for g in found.groups),
+        with_resume=sum(g.with_resume for g in found.groups),
         outcomes={o: found.count(o) for o in plan_report.Outcome},
     )
 

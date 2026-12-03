@@ -321,7 +321,7 @@ function ReportCards() {
                 page={ciPage}
                 query={ci}
                 line={ciLine}
-                series={(found) => found.per_day.map((day) => ({ key: day.day, value: sum(day.red) }))}
+                series={(found) => found.per_day.map((day) => ({ key: day.day, value: day.red }))}
             />
             <ReportCard
                 page={connectorsPage}

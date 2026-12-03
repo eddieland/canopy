@@ -165,7 +165,9 @@ class PlansSummary(Model):
     """When it ends: local midnight after today."""
     plans: int
     """The plans written in the window: how many the full report lists."""
-    groups: list[PlansGroup]
-    """By level, `off` to `lenient`, then none kept; within each, the planner's, as written, then revised."""
+    implemented: int
+    """Of those, the plans an `implement` followed: the full report's groups' `implemented`, summed."""
+    with_resume: int
+    """Of those, the plans whose PR needed a resume: the groups' `with_resume`, summed."""
     outcomes: dict[str, int]
     """How many of the window's plans went each way, every outcome named, 0 for none."""

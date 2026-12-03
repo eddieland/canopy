@@ -631,8 +631,8 @@ whole either side.
   what it draws.
 - **Report cards** head the reports page: a card per page under Reports, in the nav's order, each a link to its page
   over 30 days, the longest window every page offers, with the page's name in `panel-label` type, its description line
-  as the page gives it, and a sparkline of its by-day series where it has one. Each reads its own report, so one slow
-  read holds its own line's place alone.
+  as the page gives it, and a sparkline of its by-day series where it has one. Each reads its own report's summary,
+  the figures it shows without the report's lists, so one slow read holds its own line's place alone.
 
 ## Charts
 

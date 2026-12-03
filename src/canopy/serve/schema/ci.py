@@ -210,6 +210,17 @@ class CiReport(Model):
     """The window before this one, as many days, for a page to say how this one compares."""
 
 
+class CiSummaryDay(Model):
+    """One local day of a CI summary: its red check runs, of every check together."""
+
+    day: str
+    """The day, `YYYY-MM-DD`, in the local time of the machine canopy runs on."""
+    start: datetime
+    """When it starts: its local midnight, so a page can write it in its own zone."""
+    red: int
+    """Its red check runs, of every check: the sum of `CiDay.red`."""
+
+
 class CiSummary(Model):
     """What CI did over the window, in the figures a card shows: the CI report's, read without its lists.
 
@@ -228,7 +239,5 @@ class CiSummary(Model):
     """Of those, the heads whose first run of every check was not red."""
     kicks: int
     """The flaky kicks of the window: how many the full report lists."""
-    series: list[str | None]
-    """The check names the red-by-day chart names apart, as `CiReport.series`."""
-    per_day: list[CiDay]
+    per_day: list[CiSummaryDay]
     """Every day of the window, oldest first."""
