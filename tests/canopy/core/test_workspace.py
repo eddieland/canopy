@@ -5,7 +5,6 @@ import fnmatch
 import json
 from pathlib import Path
 from typing import Final
-from unittest import mock
 
 import pytest
 from hypothesis import given
@@ -219,27 +218,6 @@ def test_a_pattern_gives_a_family_of_checks_a_role_and_an_exact_name_wins(ws: Ws
     # Of two as specific, the first in sorted order; `*` alone catches what nothing else does.
     assert rules.role("xqz") is workspace.CheckRole.IGNORE
     assert rules.role("build") is workspace.CheckRole.ROLLUP
-
-
-def test_a_name_is_matched_against_the_patterns_once() -> None:
-    """A report asks for the role of a check on every run of it, so the rules match each name only the first time."""
-    rules = workspace.CheckRules(roles={"review/*": workspace.CheckRole.HUMAN, "deploy *": workspace.CheckRole.MERGE})
-
-    def glob(pattern: str, name: str) -> bool:
-        # The names hold no `[` or `\`, so `fnmatch` matches them as the rules' own matcher does.
-        return fnmatch.fnmatchcase(name, pattern)
-
-    with mock.patch.object(workspace, "_glob_matches", autospec=True, side_effect=glob) as matches:
-        assert [rules.role("review/owners") for _ in range(3)] == [workspace.CheckRole.HUMAN] * 3
-        assert ["build" in rules.not_ci for _ in range(3)] == [False] * 3
-    assert sorted(c.args for c in matches.call_args_list) == [
-        ("deploy *", "build"),
-        ("deploy *", "review/owners"),
-        ("review/*", "build"),
-        ("review/*", "review/owners"),
-    ]
-    # The memo is no part of the value: rules that have matched names equal rules that have not.
-    assert rules == workspace.CheckRules(roles=dict(rules.roles))
 
 
 def test_a_pattern_reads_only_its_wildcards_so_a_name_may_hold_any_other_character() -> None:

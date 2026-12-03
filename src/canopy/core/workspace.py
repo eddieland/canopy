@@ -13,7 +13,6 @@ web UI's branch links. A branch URL is only ever a link.
 from __future__ import annotations
 
 import fnmatch
-import functools
 import re
 import tomllib
 from collections.abc import Container, Mapping, Sequence
@@ -126,23 +125,9 @@ class CheckRules:
         return _NotCi(self)
 
     def _key(self, name: str) -> str | None:
-        # The key of `roles` that gives `name` its role, as `role` says, or None for a check none names. A name no key
-        # names exactly is matched against the patterns once: a report asks again for every run of the check.
+        # The key of `roles` that gives `name` its role, as `role` says, or None for a check none names.
         if name in self.roles:
             return name
-        found = self._matched
-        if name not in found:
-            found[name] = self._match(name)
-        return found[name]
-
-    @functools.cached_property
-    def _matched(self) -> dict[str, str | None]:
-        # What `_match` found for each name asked about: the rules are frozen, so a name's key never changes. Kept in
-        # the instance's own `__dict__`, which neither `==` nor the repr reads.
-        return {}
-
-    def _match(self, name: str) -> str | None:
-        # The most specific pattern of `roles` that matches `name`, as `role` says, or None.
         matched = [key for key in self.roles if _is_check_pattern(key) and _glob_matches(key, name)]
         if not matched:
             return None
