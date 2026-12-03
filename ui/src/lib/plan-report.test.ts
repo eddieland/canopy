@@ -10,6 +10,7 @@ import {
     measuredText,
     notProseText,
     pagesText,
+    plansCounts,
     plansLine,
     plansWindow,
     reasonsText,
@@ -41,15 +42,27 @@ describe('plan report', () => {
     })
 
     it("says the window's plans, those approved, and how many of their PRs needed a resume", () => {
-        const plans = Array.from({ length: 8 }, () => ({}) as never)
-        expect(plansLine({ days: 30, plans, outcomes: OUTCOMES, groups: [group(2, 1), group(3, 1)] })).toBe(
+        expect(plansLine({ days: 30, plans: 8, outcomes: OUTCOMES, implemented: 5, with_resume: 2 })).toBe(
             '8 plans · 5 approved, 2 by the planner · 2 of 5 PRs needed a resume over 30 days',
         )
         // None implemented yet: nothing to say of resumes.
-        expect(plansLine({ days: 7, plans: plans.slice(0, 2), outcomes: { waiting: 2 }, groups: [] })).toBe(
+        expect(plansLine({ days: 7, plans: 2, outcomes: { waiting: 2 }, implemented: 0, with_resume: 0 })).toBe(
             '2 plans · 0 approved, 0 by the planner over 7 days',
         )
-        expect(plansLine({ days: 7, plans: [], outcomes: {}, groups: [] })).toBe('no plans over 7 days')
+        expect(plansLine({ days: 7, plans: 0, outcomes: {}, implemented: 0, with_resume: 0 })).toBe(
+            'no plans over 7 days',
+        )
+    })
+
+    it("counts a report's plans and its groups' PRs and resumes as its summary does", () => {
+        const plans = Array.from({ length: 8 }, () => ({}) as never)
+        expect(plansCounts({ days: 30, plans, outcomes: OUTCOMES, groups: [group(2, 1), group(3, 1)] })).toEqual({
+            days: 30,
+            plans: 8,
+            outcomes: OUTCOMES,
+            implemented: 5,
+            with_resume: 2,
+        })
     })
 
     it('names a level, a share of PRs resumed, and a length bucket in pages, its lines for the hover', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ReviewsDay, ReviewsPullRequest } from '@/api/types'
+import type { ReviewsDay } from '@/api/types'
 import type { Clock } from '@/lib/clock'
 
 import {
@@ -27,27 +27,6 @@ function day(name: string, firstReviews: number[], median: number | null = null)
     return { day: name, start: `${name}T00:00:00Z`, first_reviews: firstReviews, median_wait_hours: median }
 }
 
-// A PR row, only its count mattering to the line.
-const PR: ReviewsPullRequest = {
-    url: 'https://github.com/acme/web/pull/7',
-    ticket_key: 'PROJ-1',
-    phase: null,
-    waiting_since: null,
-    first_review_at: null,
-    first_review_hours: null,
-    reviews: 1,
-    changes_requested: 0,
-    comments: 0,
-    rounds: 0,
-    cost_usd: null,
-    ready_at: null,
-    merged_at: null,
-    hours_to_merge: null,
-    approved: 0,
-    approved_at: null,
-    rounds_to_approval: null,
-}
-
 describe('review-report', () => {
     it('offers the week and 30 days, as the health and CI pages do', () => {
         expect(reviewsWindow({ days: '30' })).toEqual({ days: 30 })
@@ -56,10 +35,10 @@ describe('review-report', () => {
     })
 
     it("says the window's state: its reviews, its PRs, and the median first review", () => {
-        expect(reviewsLine({ days: 30, reviews: 38, pull_requests: [PR, PR], median_first_review_hours: 4 })).toBe(
+        expect(reviewsLine({ days: 30, reviews: 38, pull_requests: 2, median_first_review_hours: 4 })).toBe(
             '38 reviews on 2 PRs · median first review 4.0h over 30 days',
         )
-        expect(reviewsLine({ days: 7, reviews: 1, pull_requests: [PR], median_first_review_hours: null })).toBe(
+        expect(reviewsLine({ days: 7, reviews: 1, pull_requests: 1, median_first_review_hours: null })).toBe(
             '1 review on 1 PR · no first review timed over 7 days',
         )
     })

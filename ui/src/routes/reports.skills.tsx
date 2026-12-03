@@ -34,6 +34,7 @@ import {
     skillsAgent,
     skillsFigures,
     skillsLine,
+    uncountableSkills,
     skillsSort,
     skillsWindow,
     sortedAgents,
@@ -164,7 +165,7 @@ function SkillsPage() {
                     ? query.isPending
                         ? 'reading what the runs were offered'
                         : null
-                    : skillsLine(data)}
+                    : skillsLine({ ...data, uncountable: uncountableSkills(data.skills) })}
             </PageHeader>
             <Panel data-testid="skills-agents">
                 <PanelHeader label="Agents">

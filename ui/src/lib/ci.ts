@@ -1,7 +1,17 @@
 // The CI page: which checks fail, what fixing them cost, and whether flaky kicks worked, on the PRs canopy observed.
 // The numbers are the server's; this lays them out.
 
-import type { CiCheck, CiDay, CiFix, CiKick, CiPrevious, CiPullRequest, CiReport, CiVerdict } from '@/api/types'
+import type {
+    CiCheck,
+    CiDay,
+    CiFix,
+    CiKick,
+    CiPrevious,
+    CiPullRequest,
+    CiReport,
+    CiSummary,
+    CiVerdict,
+} from '@/api/types'
 import type { DayBar, DayChartSeries } from '@/lib/chart'
 import type { Clock } from '@/lib/clock'
 import { counted } from '@/lib/descriptions'
@@ -41,12 +51,12 @@ export function ciWindow(search: { days?: unknown }): ReportWindow | undefined {
  * The page's description, the window's state: `40% of PR heads green first time · 4 flaky kicks over 7 days`, or,
  * with no head checked, `no PR head checked · no flaky kicks over 7 days`.
  */
-export function ciLine(found: Pick<CiReport, 'days' | 'heads' | 'green_first' | 'kicks'>): string {
+export function ciLine(found: Pick<CiSummary, 'days' | 'heads' | 'green_first' | 'kicks'>): string {
     const heads =
         found.heads === 0
             ? 'no PR head checked'
             : `${shareText(found.green_first / found.heads)} of PR heads green first time`
-    return `${heads} · ${counted(found.kicks.length, 'flaky kick')} over ${windowName(found)}`
+    return `${heads} · ${counted(found.kicks, 'flaky kick')} over ${windowName(found)}`
 }
 
 /** The window's headline figures, as the page's tiles show them. */

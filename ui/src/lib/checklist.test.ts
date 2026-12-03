@@ -11,6 +11,7 @@ import {
     checklistDays,
     checklistFigures,
     checklistLine,
+    checklistSummaryLine,
     checklistSort,
     checklistVerdict,
     itemKey,
@@ -80,6 +81,13 @@ describe('checklistLine', () => {
 
     it('says no list was answered over a window with none', () => {
         expect(checklistLine([], 14)).toBe('no checklist answered over 14 days')
+    })
+
+    it("says the same from the window's summary, which counts what the rows hold", () => {
+        expect(checklistSummaryLine({ days: 7, items: 3, repositories: 2, held: 3 })).toBe(checklistLine(ITEMS, 7))
+        expect(checklistSummaryLine({ days: 30, items: 0, repositories: 0, held: 0 })).toBe(
+            'no checklist answered over 30 days',
+        )
     })
 })
 

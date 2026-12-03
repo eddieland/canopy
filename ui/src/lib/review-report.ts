@@ -8,6 +8,7 @@ import type {
     ReviewsPullRequest,
     ReviewsReport,
     ReviewsRound,
+    ReviewsSummary,
     ReviewsTurnaround,
 } from '@/api/types'
 import type { DayBar, DayChartSeries } from '@/lib/chart'
@@ -74,13 +75,13 @@ export function reviewsWindow(search: { days?: unknown }): ReportWindow | undefi
  * with no first review timed, `2 reviews on 1 PR · no first review timed over 7 days`.
  */
 export function reviewsLine(
-    found: Pick<ReviewsReport, 'days' | 'reviews' | 'pull_requests' | 'median_first_review_hours'>,
+    found: Pick<ReviewsSummary, 'days' | 'reviews' | 'pull_requests' | 'median_first_review_hours'>,
 ): string {
     const median =
         found.median_first_review_hours === null
             ? 'no first review timed'
             : `median first review ${hoursText(found.median_first_review_hours)}`
-    const reviews = `${counted(found.reviews, 'review')} on ${counted(found.pull_requests.length, 'PR')}`
+    const reviews = `${counted(found.reviews, 'review')} on ${counted(found.pull_requests, 'PR')}`
     return `${reviews} · ${median} over ${windowName(found)}`
 }
 

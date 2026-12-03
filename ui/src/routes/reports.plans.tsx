@@ -28,6 +28,7 @@ import {
     OUTCOME_WORD,
     pagesText,
     PLANS_WINDOWS,
+    plansCounts,
     plansLine,
     plansWindow,
     reasonsText,
@@ -96,7 +97,7 @@ function PlansPage() {
                     />
                 }
             >
-                {data === undefined ? (query.isPending ? 'reading the plans' : null) : plansLine(data)}
+                {data === undefined ? (query.isPending ? 'reading the plans' : null) : plansLine(plansCounts(data))}
             </PageHeader>
             <Panel data-testid="plans-levels">
                 <PanelHeader label="Approvals by level" />

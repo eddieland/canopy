@@ -19,6 +19,7 @@ import {
     skillsAgent,
     skillsFigures,
     skillsLine,
+    uncountableSkills,
     skillsSort,
     skillsWindow,
     sortedAgents,
@@ -122,7 +123,7 @@ describe('the Skills report', () => {
             listed: 19,
             counted: 8,
             est_call_tokens: 348,
-            skills: [],
+            uncountable: 0,
         }
         expect(skillsLine(found)).toBe(
             '8 skills offered over 7 days · 4 never loaded · ' +
@@ -138,7 +139,7 @@ describe('the Skills report', () => {
                 ...found,
                 offered: 1,
                 unused: 0,
-                skills: [{ countable: false, offered: 2 }] as SkillsSkill[],
+                uncountable: 1,
             }),
         ).toContain('1 skill offered over 7 days · none known never loaded')
         // No run counted yet: not known, which is not a cost of nothing.
@@ -152,6 +153,16 @@ describe('the Skills report', () => {
         expect(skillsLine({ ...found, offered: 0, unused: 0, loads: 12 })).toBe(
             'no skill offered over 7 days · 12 loads',
         )
+    })
+
+    it('counts the skills offered whose loads go uncounted, which the summary counts for the line', () => {
+        const skills = [
+            skill('a', { countable: false, offered: 2 }),
+            skill('b', { countable: false, offered: 0 }),
+            skill('c', { offered: 3 }),
+        ]
+        expect(uncountableSkills(skills)).toBe(1)
+        expect(uncountableSkills([])).toBe(0)
     })
 
     it('compares a window with the one before by its counts and the mean of a call', () => {

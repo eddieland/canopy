@@ -208,3 +208,36 @@ class CiReport(Model):
     """What the `cooldown` guard refused in the window, as the health report counts it; None when it refused nothing."""
     previous: CiPrevious
     """The window before this one, as many days, for a page to say how this one compares."""
+
+
+class CiSummaryDay(Model):
+    """One local day of a CI summary: its red check runs, of every check together."""
+
+    day: str
+    """The day, `YYYY-MM-DD`, in the local time of the machine canopy runs on."""
+    start: datetime
+    """When it starts: its local midnight, so a page can write it in its own zone."""
+    red: int
+    """Its red check runs, of every check: the sum of `CiDay.red`."""
+
+
+class CiSummary(Model):
+    """What CI did over the window, in the figures a card shows: the CI report's, read without its lists.
+
+    Nor the window before; each figure is the full report's over the same days.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    heads: int
+    """The PR heads first checked in the window that had a red or a green first run of a check."""
+    green_first: int
+    """Of those, the heads whose first run of every check was not red."""
+    kicks: int
+    """The flaky kicks of the window: how many the full report lists."""
+    per_day: list[CiSummaryDay]
+    """Every day of the window, oldest first."""

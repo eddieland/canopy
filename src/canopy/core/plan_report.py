@@ -254,11 +254,12 @@ class Plans:
         }
 
 
-def report(conn: sqlite3.Connection, state_dir: Path, now: datetime, days: int) -> Plans:
+def report(conn: sqlite3.Connection, state_dir: Path, now: datetime, days: int, *, measure: bool = True) -> Plans:
     """How the plans written over the last `days` local days were approved, today's so far included.
 
     Each plan's measurements are the journal's (`plan_lengths`), or measured from its file under `state_dir`, as its
-    planner wrote it, where the journal has none yet.
+    planner wrote it, where the journal has none yet. With `measure` False none is read or measured: every plan's
+    `metrics` is None, so no group or length has a median of them, for a read that shows none.
 
     Returns:
         The report; a window with no plan has no rows, groups, or lengths.
@@ -278,7 +279,7 @@ def report(conn: sqlite3.Connection, state_dir: Path, now: datetime, days: int) 
         runs = _runs(conn, keys)
         said = _comments(conn, keys)
         reasons = db.run_reasons(conn, [r.id for r in runs if r.kind is RunKind.RESUME])
-        measured = plan_lengths.read(conn, state_dir, written)
+        measured = plan_lengths.read(conn, state_dir, written) if measure else {}
     by_ticket: dict[str, list[records.Plan]] = {}
     for p in every:
         by_ticket.setdefault(p.ticket_key, []).append(p)
