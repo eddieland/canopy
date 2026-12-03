@@ -11,6 +11,9 @@ where the `vcs` source read them (DESIGN §30): a ticket lands when its PRs merg
 of it was first asked for once it was ready, or from when it was ready. Where a PR has no such time read, as one read
 before canopy read them, a proxy stands in: the tick that marked the ticket done, and the end of its first worker run
 that ended `done`. Neither is backfilled, and there is no history of a ticket's phase.
+
+A month's `Stamp` is a cheap read of what its spend was read from, so a month that has ended can be served as it was
+read until it changes (`canopy.serve.closed_months`).
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
+    from canopy.core.run_models import RunTable
     from canopy.core.spend import Kind
 
 #: The most months a report reads, and how many it reads unless asked.
@@ -41,6 +45,8 @@ DEFAULT_MONTHS: Final = 12
 _WORK_KINDS: Final = (RunKind.IMPLEMENT, RunKind.FIX_CI, RunKind.RESUME)
 #: The local month a row started in, as `YYYY-MM`: SQLite reads the journal's UTC time in the local time Python does.
 _MONTH_FORMAT: Final = "%Y-%m"
+#: The tables a month's runs are in, each once, as a `Stamp` reads them: every kind's, the overseer's ticks among them.
+_STAMPED: Final[Sequence[RunTable]] = tuple(dict.fromkeys(table for table, _ in KIND_TABLES.values()))
 #: A month's row by model: its model, and for no model, whether its runs are unread.
 type _ModelKey = tuple[str | None, bool]
 
@@ -208,6 +214,60 @@ class Month:
         return cost / len(self.landed) if self.landed and cost is not None else None
 
 
+@dataclass(frozen=True)
+class Span:
+    """A local calendar month, by name and bounds, before anything in it is read."""
+
+    #: The month, as `YYYY-MM`.
+    month: str
+    #: When it starts and ends, each a journal time: its first local midnight and the next month's.
+    since: str
+    until: str
+
+
+@dataclass(frozen=True)
+class Stamp:
+    """What a month's spend was read from, in figures that move whenever a row of it is written, read cheaply.
+
+    Equal stamps say the month's runs and sessions are as they were: none added, ended, or removed, and no cost or read
+    of a session's models landed since. They say nothing of what canopy learns later about the month's tickets, PRs, and
+    check heads, which its landings, CI figures, and reviews read as they stand now.
+    """
+
+    #: The newest migration the journal has applied.
+    schema: int
+    #: Each run table's runs that started in the month, in `_STAMPED` order.
+    runs: Sequence[RunsStamp]
+    #: The runtime's sessions that started in it.
+    sessions: SessionsStamp
+
+
+@dataclass(frozen=True)
+class RunsStamp(records.View):
+    """One run table's runs that started in a month, as a `Stamp` reads them."""
+
+    runs: int
+    #: The newest one's id; None with none.
+    newest: int | None
+    #: How many have ended.
+    ended: int
+    #: What they cost: a `TOTAL`, 0.0 where none reported a cost.
+    cost: float
+    #: When canopy last read one's session for its models, which may fill its cost (`run_models`); None with none read.
+    read_at: str | None
+
+
+@dataclass(frozen=True)
+class SessionsStamp(records.View):
+    """The runtime's sessions that started in a month, as a `Stamp` reads them."""
+
+    sessions: int
+    #: What they cost: a `TOTAL`, 0.0 with none.
+    cost: float
+    #: When canopy last read one of them, as each read writes them all again; None with none.
+    read_at: str | None
+
+
 def months(conn: sqlite3.Connection, now: datetime, count: int = DEFAULT_MONTHS, *, state_dir: Path) -> list[Month]:
     """The last `count` local calendar months, the one holding `now` so far included, the oldest first.
 
@@ -216,9 +276,32 @@ def months(conn: sqlite3.Connection, now: datetime, count: int = DEFAULT_MONTHS,
     Returns:
         Each month, one with nothing in it among them.
     """
+    return months_of(conn, spans(now, count), state_dir=state_dir)
+
+
+def spans(now: datetime, count: int = DEFAULT_MONTHS) -> list[Span]:
+    """The last `count` local calendar months, the one holding `now` included, the oldest first, unread.
+
+    Returns:
+        Each month's name and bounds.
+    """
     firsts = _firsts(now.astimezone().date().replace(day=1), count)
-    bounds = [(f.strftime(_MONTH_FORMAT), _midnight(f), _midnight(_next(f))) for f in firsts]
-    since, until = bounds[0][1], bounds[-1][2]
+    return [Span(month=f.strftime(_MONTH_FORMAT), since=_midnight(f), until=_midnight(_next(f))) for f in firsts]
+
+
+def months_of(conn: sqlite3.Connection, found: Sequence[Span], *, state_dir: Path) -> list[Month]:
+    """Each of the months `found` names, the oldest first, as `months` reads them, which need not follow each other.
+
+    `state_dir` is as `months` takes it.
+
+    Returns:
+        Each month, in the order of `found`; none for none.
+    """
+    if not found:
+        return []
+    # Every row from the first month's start to the last's end is read, those of a month between not asked for too,
+    # and each falls in its own month's figures by name.
+    since, until = found[0].since, found[-1].until
     with db.read_snapshot(conn):
         kinds = _kinds(conn, since, until)
         models = _models(conn, since, until)
@@ -229,24 +312,45 @@ def months(conn: sqlite3.Connection, now: datetime, count: int = DEFAULT_MONTHS,
     closed = [_month_of(at) for how, at in done.values() if how == "closed"]
     return [
         Month(
-            month=name,
-            since=start,
-            until=end,
+            month=span.month,
+            since=span.since,
+            until=span.until,
             kinds=[
-                kinds.get((name, kind), KindMonth(kind=kind, runs=0, cost_usd=None, tokens=Tokens())) for kind in KINDS
+                kinds.get((span.month, kind), KindMonth(kind=kind, runs=0, cost_usd=None, tokens=Tokens()))
+                for kind in KINDS
             ],
-            models=_costliest(models.get(name, {})),
+            models=_costliest(models.get(span.month, {})),
             landed=sorted(
-                (t for t in landed if _month_of(t.landed_at) == name),
+                (t for t in landed if _month_of(t.landed_at) == span.month),
                 key=lambda t: t.landed_at,
                 reverse=True,
             ),
-            closed=closed.count(name),
-            pull_requests=sum(1 for pr in prs.values() if _month_of(pr.first_named) == name),
-            outside=outside.get(name, Outside()),
+            closed=closed.count(span.month),
+            pull_requests=sum(1 for pr in prs.values() if _month_of(pr.first_named) == span.month),
+            outside=outside.get(span.month, Outside()),
         )
-        for name, start, end in bounds
+        for span in found
     ]
+
+
+def stamps(conn: sqlite3.Connection, found: Iterable[Span]) -> dict[str, Stamp]:
+    """Each of the months `found` names, stamped: its runs and sessions as a `Stamp` reads them, by the month's name.
+
+    Each table is asked by its index on when a row started, a month at a time.
+
+    Returns:
+        Each month's stamp.
+    """
+    with db.read_snapshot(conn):
+        schema = db.schema_version(conn)
+        return {
+            span.month: Stamp(
+                schema=schema,
+                runs=tuple(_runs_stamp(conn, table, span) for table in _STAMPED),
+                sessions=_sessions_stamp(conn, span),
+            )
+            for span in found
+        }
 
 
 def median(values: Iterable[float | None]) -> float | None:
@@ -257,6 +361,30 @@ def median(values: Iterable[float | None]) -> float | None:
     """
     known = [v for v in values if v is not None]
     return statistics.median(known) if known else None
+
+
+def _runs_stamp(conn: sqlite3.Connection, table: RunTable, span: Span) -> RunsStamp:
+    [found] = (
+        records.view(
+            RunsStamp,
+            "count(*) AS runs, max(r.id) AS newest, count(r.ended_at) AS ended, TOTAL(r.cost_usd) AS cost, "
+            "max(m.read_at) AS read_at",
+        )
+        .from_("{} r LEFT JOIN run_model_reads m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
+        .where("r.started_at >= ? AND r.started_at < ?", span.since, span.until)
+        .all(conn)
+    )
+    return found
+
+
+def _sessions_stamp(conn: sqlite3.Connection, span: Span) -> SessionsStamp:
+    [found] = (
+        records.view(SessionsStamp, "count(*) AS sessions, TOTAL(cost_usd) AS cost, max(read_at) AS read_at")
+        .from_("runtime_sessions")
+        .where("started_at >= ? AND started_at < ?", span.since, span.until)
+        .all(conn)
+    )
+    return found
 
 
 # The first day of `count` months, ending with `last`'s, the oldest first.

@@ -2,14 +2,16 @@
 
 import json
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
 import pytest
 
-from canopy.core import db, runtime_sessions, spend
-from canopy.runtime.report import SessionPage, SessionSpend
+from canopy.core import db, run_models, runtime_sessions, spend
+from canopy.core.vocab import ModelsRead
+from canopy.runtime.report import ModelUse, SessionPage, SessionSpend
 from canopy.serve import monthly
 from tests.canopy.helpers import in_zone
 from tests.conftest import Journals
@@ -180,6 +182,39 @@ def test_a_month_counts_the_sessions_outside_canopy_beside_its_runs(tmp_path: Pa
     # What canopy's runs cost to land a ticket: the operator's own sessions landed nothing canopy knows of.
     assert october.per_landed == 2.5
     assert (september.outside.sessions, september.cost_usd) == (1, 0.75)
+
+
+def test_a_months_stamp_moves_when_one_of_its_runs_or_sessions_is_written(tmp_path: Path, journals: Journals) -> None:
+    """A run that ends, a read of its session's models, a session read late: each moves its month's stamp alone."""
+    conn = journals.open(tmp_path / "canopy.db")
+    ticket(conn, "PROJ-1", done=False)
+    first = tick(conn, at(9, 2), 0.5)
+    running = conn.execute(
+        "INSERT INTO runs (tick_id, ticket_key, kind, branch, started_at, log_path) VALUES (?, 'PROJ-1', 'implement', "
+        "'b', ?, 'l')",
+        (first, at(9, 30)),
+    ).lastrowid
+    assert running is not None
+    spans = monthly.spans(NOW, 2)
+
+    def moved(write: Callable[[], object]) -> list[str]:
+        before = monthly.stamps(conn, spans)
+        write()
+        after = monthly.stamps(conn, spans)
+        return [name for name, stamp in before.items() if after[name] != stamp]
+
+    assert moved(lambda: run(conn, tick(conn, at(10, 2), 0.25), "PROJ-1", at(10, 3))) == ["2026-10"]
+    ended = "UPDATE runs SET status = 'done', ended_at = ? WHERE id = ?"
+    assert moved(lambda: conn.execute(ended, (at(10, 4), running))) == ["2026-09"]
+    due = run_models.Due("runs", running, "ses_late", 0)
+    assert moved(lambda: run_models.record(conn, due, ModelsRead.FOUND, [ModelUse("opus", 2, 0.5)])) == ["2026-09"]
+    started = int(db.parse_time(at(9, 5)).timestamp() * 1000)
+    late = SessionSpend("ses_old", None, "/home/me/notes", started, started, 0.75, 100, 20, 5, 300, 40)
+    page = SessionPage("found", (late,), cursor=(started, "ses_old"))
+    assert moved(lambda: runtime_sessions.record(conn, page)) == ["2026-09"]
+    # Read again, nothing written: every stamp as it was.
+    assert moved(lambda: monthly.months(conn, NOW, 2, state_dir=STATE_DIR)) == []
+    assert {s.schema for s in monthly.stamps(conn, spans).values()} == {db.schema_version(conn)}
 
 
 def test_a_landed_ticket_counts_its_iterations_reviews_and_waits(tmp_path: Path, journals: Journals) -> None:

@@ -264,6 +264,16 @@ def migrate(conn: sqlite3.Connection, migrations_dir: Path) -> list[int]:
     return applied_now
 
 
+def schema_version(conn: sqlite3.Connection) -> int:
+    """The newest migration the journal has applied, read from the migrations' own ledger.
+
+    Returns:
+        Its version; 0 for a journal with none applied.
+    """
+    newest = records.fetch_value(conn, int, sql.select("max(version)").from_("schema_migrations"))
+    return newest or 0
+
+
 def live_runs(conn: sqlite3.Connection) -> list[str]:
     """Every run that is `running` and whose process is alive, read from any schema this canopy or an older one wrote.
 
