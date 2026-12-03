@@ -5,7 +5,7 @@ name = "eddieland-canopy-jira"
 # From the latest v* tag, as canopy's is (D085), so every package canopy ships carries its version. Its
 # dependencies are dynamic too, set at the end of this file.
 dynamic = ["version", "dependencies"]
-description = "canopy's Jira connector: read Jira Cloud's tickets and comments into canopy's journal."
+description = "canopy's Jira programs: read Jira Cloud's tickets and comments into its journal, and post a comment."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "eddieland" }]
@@ -25,6 +25,7 @@ requires-python = ">=3.12"
 
 [project.scripts]
 canopy-connect-jira = "canopy_jira.connect:main"
+canopy-post-jira = "canopy_jira.post:main"
 
 [project.urls]
 Homepage = "https://github.com/eddieland/canopy"

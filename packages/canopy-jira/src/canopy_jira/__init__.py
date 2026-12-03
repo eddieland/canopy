@@ -1,10 +1,11 @@
-"""canopy's Jira programs (DESIGN §30): `canopy-connect-jira` reads Jira Cloud into canopy's journal.
+"""canopy's Jira programs: `canopy-connect-jira` reads Jira Cloud into canopy's journal, `canopy-post-jira` comments.
 
-canopy runs it as a command, never imports it, so the harness holds no token and opens no connection (TRUST_MODEL T2,
-D003). It talks to Jira Cloud's REST API at the one site the operator names, with an email and API token read from a
-file of the operator's that nobody else can read, held to the Slack sink's checks (§20): never from argv, the
-environment, or canopy's config. This module holds the site, the credentials, the client, and the reading of what
-Jira sends: its times and its rich text (Atlassian Document Format).
+The reader is DESIGN §30's, and the poster posts one comment on a ticket (§29, §46). canopy runs each as a command,
+never imports it, so the harness holds no token and opens no connection (TRUST_MODEL T2, D003). Each talks to Jira
+Cloud's REST API at the one site the operator names, with an email and API token read from a file of the operator's
+that nobody else can read, held to the Slack sink's checks (§20): never from argv, the environment, or canopy's
+config. This module holds what the two share: the command line's options, the site, the credentials, the client, and
+the reading of what Jira sends, its times and its rich text (Atlassian Document Format).
 
 click (D025), canopy-http for every request (D130), and nothing from canopy.
 """
@@ -17,14 +18,16 @@ import os
 import re
 import stat
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, TextIO
 
 import canopy_http
+import click
 
 #: How long a read Jira answered with a server error, or whose reply broke off, waits before each new try: one try,
-#: then one more for each pause. Every request this program makes is a read (canopy-http).
+#: then one more for each pause. The poster's one write is never sent again once it may have reached Jira (canopy-http).
 RETRY_PAUSES: Final[Sequence[float]] = (1.0, 3.0)
 #: How much of a description's or comment's text is printed. canopy bounds what it records again.
 MAX_BODY: Final = 8000
@@ -42,6 +45,27 @@ class InputError(Exception):
 
 class JiraError(Exception):
     """Jira refused a request, answered with something not the shape asked for, or could not be reached."""
+
+    def __init__(self, message: str, *, certain: bool = False) -> None:
+        """Make the error; `certain` is whether the request is known not to have been carried out, as a write asks."""
+        super().__init__(message)
+        self.certain = certain
+
+
+def site_options[**P, R](command: Callable[P, R]) -> Callable[P, R]:
+    """Give `command` the options both programs take: `--site` and `--credentials-file`.
+
+    Returns:
+        The command, taking `site` and `credentials_file`.
+    """
+    credentials = click.option(
+        "--credentials-file",
+        type=click.Path(dir_okay=False, path_type=Path),
+        default=None,
+        help=f"One line, EMAIL:API_TOKEN, readable by you alone. Default: {default_credentials_file()}",
+    )
+    site = click.option("--site", required=True, help="Your Jira Cloud site, such as acme.atlassian.net.")
+    return site(credentials(command))
 
 
 def parse_site(site: str) -> str:
@@ -70,6 +94,14 @@ def endpoint(host: str) -> str:
         `https://HOST`.
     """
     return f"https://{host}"
+
+
+@dataclass(frozen=True)
+class Sites:
+    """How a program reaches a Jira site: as Jira Cloud's are reached, unless a test gives its own."""
+
+    #: The site's host, to the base URL of its REST API.
+    endpoint_of: Endpoint = endpoint
 
 
 def default_credentials_file() -> Path:
@@ -144,7 +176,7 @@ class Client:
         return self._send("GET", path, params={k: str(v) for k, v in params.items()})
 
     def post(self, path: str, body: Mapping[str, object]) -> Mapping[str, object]:
-        """POST `body` as JSON to `path`. Jira's searches are posts; nothing here writes.
+        """POST `body` as JSON to `path`, as a read: Jira's searches are posts. A write goes through `write`.
 
         Returns:
             The reply, a JSON object.
@@ -154,6 +186,18 @@ class Client:
         """
         return self._send("POST", path, body=dict(body))
 
+    def write(self, path: str, body: Mapping[str, object]) -> Mapping[str, object]:
+        """POST `body` as JSON to `path`, as a write: it is never sent again once it may have reached Jira.
+
+        Returns:
+            The reply, a JSON object.
+
+        Raises:
+            JiraError: Jira refused it, its reply is not a JSON object, or it could not be reached; `certain` when it
+                is known not to have been carried out.
+        """
+        return self._send("POST", path, body=dict(body), again=False)
+
     def _send(
         self,
         method: str,
@@ -161,8 +205,9 @@ class Client:
         *,
         params: Mapping[str, str] | None = None,
         body: object = None,
+        again: bool = True,
     ) -> Mapping[str, object]:
-        """Send one read, sent again as canopy-http sends a read.
+        """Send one request, sent again as canopy-http sends a read unless `again` is False.
 
         Returns:
             The reply, a JSON object.
@@ -171,9 +216,9 @@ class Client:
             JiraError: Jira refused it, its reply is not a JSON object, or it could not be reached.
         """
         try:
-            parsed = self._http.json(method, path, params=params, body=body, again=True)
+            parsed = self._http.json(method, path, params=params, body=body, again=again)
         except canopy_http.HttpError as e:
-            raise JiraError(str(e)) from e
+            raise JiraError(str(e), certain=e.certain) from e
         return obj(parsed, "reply")
 
 

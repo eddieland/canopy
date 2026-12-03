@@ -98,6 +98,16 @@ Controls:
   PR; neither has a narrower name to deny: where they are granted, keeping them to labels and the PR's own text is the
   prompt's. Jira's issue edit cannot change status. Label writes replace the whole set and are not atomic; the
   tracker skills read the set immediately before writing it.
+- With `trust.done_comment` (private, off by default; DESIGN §46), the harness posts one comment of its own on a
+  public ticket it marks done, as the operator (T5): the one text canopy posts that the operator did not send word for
+  word. It is fixed words in code, naming the ticket's PRs, with the workers' marks, so no reader, canopy's or another
+  loop's, takes it for an authorized reply (D069); no model writes it, and it holds nothing the tracker acts on. The
+  done mark is the overseer's word, so the comment is noted only where the harness's own journal agrees: the `tracker`
+  source last saw the ticket open, and the `vcs` source saw each of its units' PRs merged. It goes through the
+  `tracker` source's `post_cmd` (T2), never an agent, at most once a ticket: a post whose outcome is unknown is not run
+  again. Residual: a unit's PR is a worker's word until a source reads it, so a steered worker that names someone
+  else's merged PR as its own, with an overseer that then marks the ticket done, gets the comment posted on a ticket
+  whose work did not merge; it says only that the PR merged, names it, and closes nothing.
 - Authorized repliers are matched on the tracker's stable account id, never a display name, whatever the tracker.
 - The overseer's state block carries what canopy's connectors observed (DESIGN §30): each ticket marked a candidate or
   not in code from its observed labels and state, a non-candidate by key and why with none of its text, and a
@@ -535,7 +545,11 @@ Controls:
   never reads it.
   `canopy-connect-jira` (DESIGN §30) reads an email and API token from an operator-only file of its own, held to the
   Slack sink's checks, never from canopy's config, argv, journal, or logs, and sends them only to the Jira site the
-  operator names, over https, following no redirect, through `canopy-http` (D130). Lint bans network modules in the
+  operator names, over https, following no redirect, through `canopy-http` (D130). `canopy-post-jira`, a Jira
+  `tracker` source's `post_cmd` where the operator sets one, reads the same file and sends it the same way: its one
+  write is a comment on the ticket its request names, at that site, never a transition, an edit, or a label, and one
+  that may have reached Jira is never sent again. An API token carries the whole account, so what keeps the write to
+  a comment is this program, not the token. Lint bans network modules in the
   harness (`urllib.request`, `http.client`, `socket`) but for `infra/otlp.py`'s one import of `urllib.request`, and
   `test_layers.py` bans `canopy-http`, httpx2, and any import of these programs, so the process that holds the journal
   and enforces the guards opens no connection but that export, and reads no token or sink's secret.
@@ -901,7 +915,8 @@ Controls:
   sent them: its prompt says to post none and to draft each instead (DESIGN §29), and both worker definitions deny the
   GitHub server's reply and review-comment tools and `gh pr comment` by name, as defense in depth; where a tracker
   source posts the ticket's drafts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied
-  whatever the setting. canopy posts what the operator sent through `canopy-post-github` (T2), never through an agent.
+  whatever the setting. canopy posts what the operator sent through `canopy-post-github`, and a Jira ticket's drafts
+  through `canopy-post-jira` (T2), never through an agent, and its own comment on a done ticket (T1) the same way.
 - A private ticket's worker (DESIGN §22) runs `canopy-worker-private`, whose definition canopy renders from the user
   config: every tool of the tracker's MCP server (`tracker.mcp_server`) is denied by a wildcard, then only
   `tracker.read_tools`, the provider's tools that create a ticket (`issue_write` on GitHub, `createJiraIssue` on

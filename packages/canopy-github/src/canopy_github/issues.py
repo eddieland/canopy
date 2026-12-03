@@ -193,6 +193,16 @@ def observe(repo: str, hosts: Hosts, stdin: TextIO, stdout: TextIO) -> int:
     return 1 if reader.failed else 0
 
 
+def issue_number(key: str) -> int | None:
+    """The number of the issue this tracker keys `key`: 12 for `GH-12` (DESIGN §17).
+
+    Returns:
+        The number; None for a key that is not one of this tracker's.
+    """
+    match = _KEY.fullmatch(key)
+    return None if match is None else int(match[1])
+
+
 def parse_repo(value: str) -> Repository:
     """Read `--repo`: `OWNER/NAME`, on github.com, or `HOST/OWNER/NAME`.
 
@@ -236,8 +246,7 @@ def _request(raw: Mapping[str, object]) -> Request:
         moment = None if since is None else parse_time(since)
         if since is not None and moment is None:
             raise InputError(f"{key}'s comments_since {since!r} is not an ISO 8601 time")
-        match = _KEY.fullmatch(key)
-        asked.setdefault(key, Asked(key, None if match is None else int(match[1]), moment))
+        asked.setdefault(key, Asked(key, issue_number(key), moment))
     return Request(query if isinstance(query, str) else None, list(asked.values()))
 
 

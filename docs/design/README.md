@@ -134,6 +134,9 @@ not go in the middle of the sequence.
 - [What a run changed](RUN_CHANGES.md): what a worker's or a task's run leaves of its push, the commits its branch went
   from and to and the diff between them, kept for the operator.
   - [45. What a run changed](RUN_CHANGES.md#45-what-a-run-changed)
+- [The comment on a done ticket](DONE_COMMENTS.md): the one comment canopy posts of its own, on a public ticket it
+  marks done.
+  - [46. The comment on a done ticket](DONE_COMMENTS.md#46-the-comment-on-a-done-ticket)
 
 ## 1. Problem
 

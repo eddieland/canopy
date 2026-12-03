@@ -55,6 +55,7 @@ from canopy.loop import (
     archive,
     attention,
     connectors,
+    done_comments,
     duties,
     gc_pass,
     harness,
@@ -596,9 +597,7 @@ def _steps(
         )
     # After the overseer, whatever its run ended as, every run it recorded and the harness's own; a tick halted before
     # it starts none (DESIGN §37, §40).
-    with _step(Step.SPAWN):
-        _spawn(ctx, tick_id, log)
-    _upkeep(ctx, tick_id, log, dry_run=dry_run)
+    _after_overseer(ctx, tick_id, log, dry_run=dry_run)
     if failure is not None:
         return finish(TickStatus.OVERSEER_FAILED, failure, usage)
     owed = rendered.owed
@@ -874,6 +873,30 @@ def _spawn(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
         spawns.make(ctx, tick_id, log)
     except Exception as e:
         log.exception("starting the runs after the overseer raised", extra={"error": str(e)})
+
+
+def _after_overseer(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:
+    """Start the runs the tick recorded, then, on a live tick, run the pools' upkeep and post the done comments.
+
+    The comments are those of each ticket this tick marked done, and any an earlier tick's post left to try again (§46).
+    """
+    with _step(Step.SPAWN):
+        _spawn(ctx, tick_id, log)
+    _upkeep(ctx, tick_id, log, dry_run=dry_run)
+    if not dry_run:
+        _post_done_comments(ctx, log)
+
+
+def _post_done_comments(ctx: Context, log: logs.TickAdapter) -> None:
+    """Post the done comments that wait (§46). What it raises is logged, never the tick's outcome.
+
+    The tick's runs have started by now, and a comment whose post was cut short stays claimed, which the next tick
+    records as unknown and never posts again.
+    """
+    try:
+        done_comments.post(ctx, log)
+    except Exception as e:
+        log.exception("posting the done comments raised", extra={"error": str(e)})
 
 
 def _upkeep(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:

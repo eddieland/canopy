@@ -166,6 +166,7 @@ from canopy.core.records.tasks import (
     TaskTicket,
 )
 from canopy.core.records.tickets import (
+    DoneComment,
     FollowUp,
     SplitChild,
     Ticket,
@@ -194,6 +195,7 @@ __all__ = [
     "Decision",
     "Delete",
     "Derivation",
+    "DoneComment",
     "Draft",
     "DraftVersion",
     "Epic",

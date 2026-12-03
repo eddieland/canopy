@@ -40,7 +40,7 @@ from pydantic_core import PydanticUndefined
 from canopy.core import config, contract, conversation, db, kept_items, memory, passed_reviews, recorded_runs, vocab
 from canopy.core.vocab import RecordedStatus, ResumeReason, RunKind, TickStatus
 from canopy.infra import logs
-from canopy.loop import attention, claims, harness, harness_dispatches
+from canopy.loop import attention, claims, done_comments, harness, harness_dispatches
 from canopy.reviews import findings
 from canopy.runs import dispatch, policy
 
@@ -1052,6 +1052,9 @@ def _record_setting(ctx: Context, tick_id: int, checked: _Checked, *, dry_run: b
     if done and not dry_run:
         # A done ticket's notes are invalidated: its work merged or was closed (DESIGN §28, Retention).
         memory.end_ticket_notes(ctx.conn, key, "ticket done")
+        # With `trust.done_comment`, the ticket's one comment is noted with the mark, where the harness saw its PRs
+        # merged, and posted as the tick ends (DESIGN §46).
+        done_comments.note(ctx, key)
     unit_cursors: dict[str, str] = {} if dry_run else {n: v for n, v in cursor_pairs if n in db.UNIT_CURSORS}
     if unit is not None and (unit_phase is not None or unit_cursors):
         db.set_unit(ctx.conn, key, ctx.repo, unit, phase=unit_phase, cursors=unit_cursors)

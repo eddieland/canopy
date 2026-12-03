@@ -14,6 +14,7 @@ from canopy.core.orm import Row
 # read.
 from canopy.core.vocab import (
     ClosedAs,
+    DoneCommentStatus,
     Phase,
     PlanSetting,
     PrState,
@@ -140,6 +141,33 @@ class UnitChange(Row):
     missing: str | None
     #: When the harness counted it.
     recorded_at: str
+
+
+@dataclass(frozen=True)
+class DoneComment(Row):
+    """The one comment canopy posts on a public ticket it marked done as merged (DESIGN §46), with `trust.done_comment`.
+
+    Noted with the done mark and posted by the same tick, at most once a ticket, ever. Never removed.
+    """
+
+    TABLE: ClassVar[LiteralString] = "done_comments"
+
+    ticket_key: str
+    status: DoneCommentStatus
+    #: The comment's text as noted: the harness's own words, with the workers' marks (D069).
+    body: str
+    #: How many posts said nothing was posted.
+    attempts: int
+    #: What the latest post that did not post it said, or one whose outcome is unknown; None otherwise.
+    why: str | None
+    #: The comment's id in the tracker, as the post named it; None until it is sent, or when the post named none.
+    comment_id: str | None
+    #: The comment's URL, as the post named it.
+    url: str | None
+    #: When the done mark noted it.
+    noted_at: str
+    #: When it was posted; None unless it is sent.
+    posted_at: str | None
 
 
 @dataclass(frozen=True)

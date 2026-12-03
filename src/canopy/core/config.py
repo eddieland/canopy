@@ -744,6 +744,10 @@ class Trust(Section):
     # Whether workers draft the comments they would post, for the operator to send, or post them, marked (DESIGN
     # §29). Private: a shared file must not decide what is said in the operator's name.
     review_replies: Annotated[ReplyMode, Scope.PRIVATE] = ReplyMode.APPROVE
+    #: Whether canopy comments once on a public ticket it marks done, when it saw each of the ticket's PRs merged
+    #: (DESIGN §46, TRUST_MODEL T1): its own fixed words, carrying the workers' marks, posted through the `tracker`
+    #: source's `post_cmd`. Private: a shared file must not decide what is said in the operator's name.
+    done_comment: Annotated[StrictBool, Scope.PRIVATE] = False
 
     @model_validator(mode="after")
     def _one_comment_mark(self) -> Trust:
@@ -2051,6 +2055,16 @@ class Config(Section):
                     raise ValueError(
                         f"runtime.mcp_servers turns off {server} for the {role}, {whose} MCP server, which it needs",
                     )
+        return self
+
+    @model_validator(mode="after")
+    def _done_comment_has_a_poster(self) -> Config:
+        # The comment goes through the `tracker` source's `post_cmd`: with none it would be noted and never posted.
+        if self.trust.done_comment and not notify_words(self.connect.tracker().post_cmd):
+            raise ValueError(
+                "trust.done_comment needs a post_cmd on the tracker source in [connect.sources], which posts the "
+                "comment",
+            )
         return self
 
     @property

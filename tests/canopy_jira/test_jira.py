@@ -1,4 +1,4 @@
-"""canopy's Jira connector (DESIGN §30), against a local stand-in for Jira Cloud's REST API."""
+"""canopy's Jira connector (DESIGN §30) and poster (§29, §46), against a local stand-in for Jira Cloud's REST API."""
 
 import contextlib
 import json
@@ -14,19 +14,23 @@ from unittest import mock
 
 import canopy_jira
 import pytest
-from canopy_jira import connect
-from canopy_jira.connect import Sites
+from canopy_jira import Sites, connect, post
 
-from canopy.core import config, db, observe, records, sql
+from canopy.core import config, conversation, db, observe, records, sql, workspace
 from canopy.core.config import Source
-from canopy.core.vocab import ConnectorRunStatus, TicketState
+from canopy.core.context import Context
+from canopy.core.vocab import ConnectorRunStatus, DoneCommentStatus, TicketState
 from canopy.infra import logs, procs
-from tests.conftest import CanopyEnv, invoke
+from canopy.loop import done_comments
+from tests.canopy.helpers import done_and_merged
+from tests.conftest import TRACKER_SOURCE, CanopyEnv, invoke
 
 #: What the stand-in pages by: smaller than the connector asks for, so every read crosses a page.
 PAGE: Final = 2
 EMAIL: Final = "op@example.com"
 TOKEN: Final = "ATATT-secret-token"  # noqa: S105
+#: The id the stand-in gives the first comment posted on a ticket that holds none.
+POSTED: Final = 10000
 
 
 def doc(*paragraphs: str) -> dict[str, Any]:
@@ -117,6 +121,10 @@ class Jira:
             return {"issues": [self.node(i, changelog=log) for i in found], "issueErrors": []}
         key, _, what = path.removeprefix("/rest/api/3/issue/").partition("/")
         issue = self.issues[urllib.parse.unquote(key)]
+        if body is not None and (method, what) == ("POST", "comment"):
+            posted = Comment(str(POSTED + len(issue.comments)), "2026-12-03T10:00:00.000+0000", body["body"], "acc-op")
+            issue.comments.append(posted)
+            return self.comment(posted)
         start = int(params["startAt"])
         if what == "comment":
             ordered = sorted(issue.comments, key=lambda c: c.created, reverse=params.get("orderBy") == "-created")
@@ -184,7 +192,8 @@ class _Api(BaseHTTPRequestHandler):
             self.wfile.write(b'{"errorMessages": ["no"]}')
             return
         reply = json.dumps(_Api.jira.handle(self.command, url.path, params, body)).encode()
-        self.send_response(200)
+        # Jira answers a comment it made with 201.
+        self.send_response(201 if self.command == "POST" and url.path.endswith("/comment") else 200)
         self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
         if _Api.jira.cuts:
@@ -564,7 +573,7 @@ def test_canopy_records_every_line_it_prints(jira: tuple[Jira, str], credentials
 
 @dataclass(frozen=True)
 class InProcess:
-    """A runner that runs the connector in this process against the stand-in at `url`, as canopy would run it."""
+    """A runner that runs a Jira program in this process against the stand-in at `url`, as canopy would run it."""
 
     url: str
 
@@ -584,8 +593,8 @@ class InProcess:
         unset: Iterable[str] = (),
     ) -> procs.Result:
         del cwd, env, timeout, on_start, on_err_line, stdout_to_file, max_stdout, unset
-        assert args[0] == "canopy-connect-jira"
-        result = invoke(connect.main, args[1:], stdin=stdin or "", obj=Sites(lambda _: self.url))
+        program = {"canopy-connect-jira": connect.main, "canopy-post-jira": post.main}[args[0]]
+        result = invoke(program, args[1:], stdin=stdin or "", obj=Sites(lambda _: self.url))
         for line in result.stdout.splitlines(keepends=True):
             if on_line is not None:
                 on_line(line)
@@ -593,6 +602,249 @@ class InProcess:
 
     def spawn(self, args: Sequence[str], *, cwd: Path, log_path: Path) -> int:
         raise AssertionError(f"a connector is run, never spawned: {args}, {cwd}, {log_path}")
+
+
+# Posting
+
+
+def send(url: str, request: object, credentials: Path, *, site: str = "acme.atlassian.net") -> Read:
+    """Run the poster for `request`, against the stand-in at `url`."""
+    argv = ["--site", site, "--credentials-file", str(credentials)]
+    result = invoke(post.main, argv, stdin=json.dumps(request), obj=Sites(lambda _: url))
+    return Read(result.exit_code, [json.loads(line) for line in result.stdout.splitlines()], result.stderr)
+
+
+def comment_posts(fake: Jira) -> list[tuple[str, Any]]:
+    """Each comment the stand-in was sent: its path, and its body."""
+    return [(path, body) for method, path, _, _, body in fake.seen if method == "POST" and path.endswith("/comment")]
+
+
+#: Where the stand-in takes PROJ-1's comments.
+COMMENTS: Final = "/rest/api/3/issue/PROJ-1/comment"
+DONE: Final = "CANOPY: This looks done: https://github.com/acme/api/pull/7 has merged. It is left open for a person."
+
+
+def test_a_comment_that_names_no_issue_goes_on_the_ticket_its_key_names(
+    jira: tuple[Jira, str],
+    credentials: Path,
+) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"), Issue("PROJ-2"))
+
+    found = send(url, {"ticket": "PROJ-1", "body": f"{DONE}\n\nsent by canopy"}, credentials)
+
+    page = f"https://acme.atlassian.net/browse/PROJ-1?focusedCommentId={POSTED}"
+    assert (found.code, found.err) == (0, "")
+    assert found.lines == [{"kind": "comment", "id": POSTED, "url": page}, {"kind": "end", "submitted": True}]
+    assert fake.paths() == [f"POST {COMMENTS}"], "its one request is the comment"
+    [comment] = fake.issues["PROJ-1"].comments
+    assert canopy_jira.document_text(comment.body) == f"{DONE}\nsent by canopy"
+    assert not fake.issues["PROJ-2"].comments
+
+
+def test_a_draft_goes_on_the_ticket_whose_page_it_names(jira: tuple[Jira, str], credentials: Path) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"))
+    for issue in ("https://acme.atlassian.net/browse/PROJ-1", "https://ACME.atlassian.net/browse/PROJ-1/?focus=1"):
+        found = send(url, {"issue": issue, "ticket": "PROJ-1", "body": "Which branch should this go on?"}, credentials)
+        assert (found.code, found.end()) == (0, {"kind": "end", "submitted": True})
+    texts = [canopy_jira.document_text(c.body) for c in fake.issues["PROJ-1"].comments]
+    assert texts == ["Which branch should this go on?"] * 2
+
+
+@pytest.mark.parametrize(
+    ("request_", "message"),
+    [
+        ([], "stdin is not a JSON object"),
+        ({"body": "x"}, "is not a Jira ticket's key"),
+        ({"ticket": "PROJ-1/../PROJ-2", "body": "x"}, "is not a Jira ticket's key"),
+        ({"ticket": "GH 1", "body": "x"}, "is not a Jira ticket's key"),
+        ({"ticket": 1, "body": "x"}, "is not a Jira ticket's key"),
+        ({"ticket": "PROJ-1"}, "the body must be text that is not blank"),
+        ({"ticket": "PROJ-1", "body": " \n"}, "the body must be text that is not blank"),
+        ({"ticket": "PROJ-1", "body": "x" * 32768}, "longer than Jira takes"),
+        ({"issue": None, "ticket": "PROJ-1", "body": "x"}, "the issue must be the ticket's page"),
+        (
+            {"issue": "https://acme.atlassian.net/browse/PROJ-2", "ticket": "PROJ-1", "body": "x"},
+            "is not PROJ-1's page",
+        ),
+        ({"issue": "https://evil.example/browse/PROJ-1", "ticket": "PROJ-1", "body": "x"}, "is not PROJ-1's page"),
+        ({"issue": "http://acme.atlassian.net/browse/PROJ-1", "ticket": "PROJ-1", "body": "x"}, "is not PROJ-1's page"),
+        ({"issue": "https://github.com/acme/api/issues/1", "ticket": "PROJ-1", "body": "x"}, "is not PROJ-1's page"),
+    ],
+)
+def test_a_comment_it_cannot_post_is_refused_and_says_nothing_was_posted(
+    jira: tuple[Jira, str],
+    credentials: Path,
+    request_: object,
+    message: str,
+) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"), Issue("PROJ-2"))
+    found = send(url, request_, credentials)
+    assert (found.code, found.lines) == (2, [{"kind": "end", "submitted": False}])
+    assert message in found.err
+    assert not fake.seen
+
+
+def test_a_poster_without_usable_credentials_posts_nothing(jira: tuple[Jira, str], tmp_path: Path) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"))
+    path = tmp_path / "jira-credentials"
+    path.write_text(f"{EMAIL}:{TOKEN}")
+    path.chmod(0o644)
+
+    found = send(url, {"ticket": "PROJ-1", "body": DONE}, path)
+
+    assert (found.code, found.lines) == (2, [{"kind": "end", "submitted": False}])
+    assert "is readable by others" in found.err
+    assert TOKEN not in found.err
+    assert not fake.seen
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+def test_a_comment_jira_refuses_is_not_posted_and_says_so(
+    jira: tuple[Jira, str],
+    credentials: Path,
+    status: int,
+) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"))
+    fake.fail[COMMENTS] = status
+
+    found = send(url, {"ticket": "PROJ-1", "body": DONE}, credentials)
+
+    assert (found.code, found.lines) == (1, [{"kind": "end", "submitted": False}])
+    assert f"cannot comment on PROJ-1: HTTP {status}" in found.err
+    assert len(comment_posts(fake)) == 1
+
+
+def test_a_comment_jira_may_have_taken_prints_no_end_and_is_not_sent_again(
+    jira: tuple[Jira, str],
+    credentials: Path,
+) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"))
+    # A server error, then a reply that broke off after Jira made the comment.
+    fake.fail[COMMENTS] = 500
+    failed = send(url, {"ticket": "PROJ-1", "body": DONE}, credentials)
+    del fake.fail[COMMENTS]
+    fake.cuts = 1
+    cut = send(url, {"ticket": "PROJ-1", "body": DONE}, credentials)
+
+    for found in (failed, cut):
+        assert (found.code, found.lines) == (1, [])
+        assert "the outcome is unknown, PROJ-1 may hold the comment" in found.err
+    assert len(comment_posts(fake)) == 2, "one request each, never a second try"
+    assert len(fake.issues["PROJ-1"].comments) == 1
+
+
+def test_a_reply_that_names_no_comment_still_says_it_posted(jira: tuple[Jira, str], credentials: Path) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"))
+    with mock.patch.object(Jira, "comment", autospec=True, return_value={"created": "2026-12-03T10:00:00.000+0000"}):
+        found = send(url, {"ticket": "PROJ-1", "body": DONE}, credentials)
+    assert (found.code, found.lines) == (0, [{"kind": "comment"}, {"kind": "end", "submitted": True}])
+
+
+def test_the_posters_credentials_go_only_in_the_header_and_only_to_the_site(
+    jira: tuple[Jira, str],
+    credentials: Path,
+) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"))
+
+    found = send(url, {"ticket": "PROJ-1", "body": DONE}, credentials)
+
+    assert {auth for _, _, _, auth, _ in fake.seen} == {"Basic b3BAZXhhbXBsZS5jb206QVRBVFQtc2VjcmV0LXRva2Vu"}
+    assert TOKEN not in json.dumps([fake.paths(), comment_posts(fake), found.lines]) + found.err
+
+
+def test_a_post_that_is_redirected_is_refused_and_the_credentials_do_not_follow_it(credentials: Path) -> None:
+    _Listener.heard.clear()
+    with serving(_Listener) as elsewhere, serving(_Redirect) as url:
+        _Redirect.to = f"{elsewhere}{COMMENTS}"
+        found = send(url, {"ticket": "PROJ-1", "body": DONE}, credentials)
+    assert (found.code, found.lines) == (1, [{"kind": "end", "submitted": False}])
+    assert "HTTP 302" in found.err
+    assert not _Listener.heard
+
+
+def test_the_text_is_plain_paragraphs_with_each_url_a_link_to_itself() -> None:
+    link = "https://github.com/acme/api/pull/7"
+    wiki = "https://en.wikipedia.org/wiki/Jira_(software)"
+
+    def linked(url: str) -> dict[str, Any]:
+        return {"type": "text", "text": url, "marks": [{"type": "link", "attrs": {"href": url}}]}
+
+    def said(words: str) -> dict[str, Any]:
+        return {"type": "text", "text": words}
+
+    body = f"Merged: {link}.\r\nSee ({link}, {wiki}).\n\n \n**not bold**\n"
+    assert post.document(body) == {
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {
+                "type": "paragraph",
+                "content": [
+                    said("Merged: "),
+                    linked(link),
+                    said("."),
+                    {"type": "hardBreak"},
+                    said("See ("),
+                    linked(link),
+                    said(", "),
+                    linked(wiki),
+                    said(")."),
+                ],
+            },
+            {"type": "paragraph", "content": [said("**not bold**")]},
+        ],
+    }
+    assert canopy_jira.document_text(post.document(body)) == f"Merged: {link}.\nSee ({link}, {wiki}).\n**not bold**"
+
+
+def test_the_posters_help_ends_before_stdin_is_read() -> None:
+    helped = invoke(post.main, ["--help"], stdin="not JSON")
+    assert helped.exit_code == 0
+    assert helped.stdout.startswith("Usage: canopy-post-jira [OPTIONS]")
+    assert "--site" in helped.stdout
+    assert "--credentials-file" in helped.stdout
+
+
+def test_canopy_posts_its_done_comment_through_the_poster_and_reads_it_back_as_a_workers(
+    jira: tuple[Jira, str],
+    credentials: Path,
+    canopy_env: CanopyEnv,
+) -> None:
+    fake, url = jira
+    fake.add(Issue("PROJ-1"))
+    at_site = f"--site acme.atlassian.net --credentials-file {credentials}"
+    source = {"kind": "tracker", "cmd": f"canopy-connect-jira {at_site}", "post_cmd": f"canopy-post-jira {at_site}"}
+    canopy_env.configure(
+        canopy_env.private_file,
+        {"trust": {"done_comment": True}, "connect": {"sources": {TRACKER_SOURCE: source}}},
+    )
+    conn = canopy_env.journal()
+    cfg = config.load(canopy_env.root, canopy_env.user_file)
+    ctx = Context(config=cfg, conn=conn, runner=InProcess(url), ws=workspace.load(canopy_env.root))
+    done_and_merged(conn)
+
+    with db.transaction(conn):
+        assert done_comments.note(ctx, "PROJ-1")
+    assert done_comments.post(ctx, logs.for_tick(None)) == 1
+    assert done_comments.post(ctx, logs.for_tick(None)) == 0
+
+    [row] = records.select(records.DoneComment).all(conn)
+    assert (row.status, row.comment_id) == (DoneCommentStatus.SENT, str(POSTED))
+    assert row.url == f"https://acme.atlassian.net/browse/PROJ-1?focusedCommentId={POSTED}"
+    assert [path for path, _ in comment_posts(fake)] == [COMMENTS], "posted once"
+    # Read back by the connector, it carries the workers' marks, so nothing takes it for the operator's reply.
+    back = read(url, {"tickets": [{"key": "PROJ-1"}]}, credentials)
+    [comment] = [line for line in back.lines if line["kind"] == "comment"]
+    assert comment["body"] == row.body
+    assert conversation.worker_marked(comment["body"], cfg.trust.comment_prefix, cfg.trust.comment_suffix)
 
 
 # The site, the credentials, and the request
