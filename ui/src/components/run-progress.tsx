@@ -12,6 +12,7 @@ import { LinkedText } from '@/components/linked-text'
 import { Notice } from '@/components/notice'
 import { Panel, PanelHeader } from '@/components/panel'
 import { ProgressMeter } from '@/components/progress-meter'
+import { InlineCode } from '@/components/rich-text'
 import { RunDot } from '@/components/status'
 import { Clipped } from '@/components/tip'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
@@ -19,6 +20,7 @@ import { LETTERS, OPTION_HOVER, OPTION_ROW } from '@/lib/lettered-options'
 import { answeredText } from '@/lib/outcomes'
 import { checklist, isStale } from '@/lib/progress'
 import type { Item, ItemStatus } from '@/lib/progress'
+import { codeSpans } from '@/lib/rich-text'
 import { useNow } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -371,12 +373,14 @@ export function ProgressQuestion({
                 {waiting && <span>· it hears your answer on its next tool call</span>}
             </p>
             <p className="text-sm font-medium text-pretty">
-                <LinkedText text={question.ask} />
+                <InlineCode text={question.ask} />
             </p>
             <ol className="flex flex-col gap-0.5">
                 {question.options.map((option, i) => {
                     const letter = LETTERS[i] ?? '?'
                     const chosen = letter === question.answer
+                    // An option that is its answer's button links nothing: a link inside a button is never pressed.
+                    const button = running && answers !== undefined && !chosen
                     const body = (
                         <LetteredOption
                             letter={letter}
@@ -384,17 +388,17 @@ export function ProgressQuestion({
                             recommended={letter === question.recommend}
                             recommendedNote={waiting ? 'recommended · working toward it' : 'recommended'}
                         >
-                            <LinkedText text={option} />
+                            <InlineCode text={option} links={!button} />
                         </LetteredOption>
                     )
                     return (
                         <li key={letter}>
-                            {running && answers !== undefined && !chosen ? (
+                            {button ? (
                                 <button
                                     type="button"
                                     className={cn(OPTION_ROW, OPTION_HOVER)}
                                     disabled={mutation.isPending}
-                                    aria-label={`Answer ${letter}: ${option}`}
+                                    aria-label={`Answer ${letter}: ${plainText(option)}`}
                                     onClick={() => mutation.mutate({ target: answers, letter })}
                                 >
                                     {body}
@@ -409,4 +413,11 @@ export function ProgressQuestion({
             <Notice error={mutation.error}>{said}</Notice>
         </div>
     )
+}
+
+// Text with its code spans' backticks dropped, as a screen reader should say it.
+function plainText(text: string): string {
+    return codeSpans(text)
+        .map((piece) => piece.text)
+        .join('')
 }

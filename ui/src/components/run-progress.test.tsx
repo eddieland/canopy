@@ -195,6 +195,22 @@ describe('RunProgress question', () => {
         expect(sent).toEqual([{ path: '/api/runs/41/answers', body: { letter: 'B', asked_at: QUESTION.asked_at } }])
     })
 
+    it('sets the code spans of its question and options as code, and names an option without its backticks', () => {
+        renderQuestion({
+            ...QUESTION,
+            ask: 'Rename `login_form` or keep it?',
+            options: ['rename it `sign_in_form`', 'keep `login_form`'],
+        })
+        const asked = screen.getByTestId('run-progress-question')
+        expect(asked.textContent).not.toContain('`')
+        expect([...asked.querySelectorAll('code')].map((code) => code.textContent)).toEqual([
+            'login_form',
+            'sign_in_form',
+            'login_form',
+        ])
+        expect(screen.getByRole('button', { name: 'Answer A: rename it sign_in_form' })).toBeDefined()
+    })
+
     it('marks your answer, and offers the other options to change it', () => {
         renderQuestion({ ...QUESTION, answer: 'B', answered_at: '2026-10-08T12:26:00Z' })
         expect(screen.getByTestId('run-progress-question').textContent).toContain('answered B')
