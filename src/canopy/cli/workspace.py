@@ -24,8 +24,6 @@ from canopy.setup import workspace as setup_workspace
 if TYPE_CHECKING:
     from canopy.core.context import Context
 
-#: What sync reports for a repository it could not bring to what is declared; any of them makes it exit 1.
-_UNMET: Final = ("failed", "kept")
 #: How long a clone runs before sync echoes its progress, and then how often.
 _PROGRESS_SECONDS: Final = 10
 
@@ -60,7 +58,8 @@ def cmd_sync(click_ctx: click.Context, *, dry_run: bool, seeds: tuple[str, ...])
     capacity.slots_per_repo or capacity.repo_slots set, makes or removes idle slots until each pool has its declared
     size. Removes a clone under repos/ that the map no longer lists, with its slots, when nothing in either would be
     lost. Prints each clone before it runs. Never changes an existing clone's remotes, and never moves a branch with
-    local changes or commits. Waits for a running tick to end.
+    local changes or commits. Waits for a running tick to end. What it keeps because something there could be lost is
+    a warning; a step that fails exits 1.
     """
     require_workspace()
     check_synced(sync(click_ctx, dry_run=dry_run, seeds=_seeds(seeds)))
@@ -129,14 +128,23 @@ def sync(
 
 
 def check_synced(results: Sequence[setup_workspace.Checked]) -> None:
-    """Refuse, exit 1, if any step did not reach what is declared.
+    """Warn of the steps that kept what they would have removed or moved, and refuse, exit 1, if any step failed.
+
+    A step `kept` is sync declining, on purpose, to lose something: the operator resolves it, and it is no failure.
 
     Raises:
-        CliError: A step ended `failed` or `kept`.
+        CliError: A step ended `failed`.
     """
-    unmet = sum(r.outcome in _UNMET for r in results)
-    if unmet:
-        raise CliError(f"{unmet} of {len(results)} steps did not reach what is declared; see above")
+    kept = sum(r.outcome == "kept" for r in results)
+    if kept:
+        click.echo(
+            f"Warning: {kept} of {len(results)} steps kept what they would have removed or moved, since something "
+            "there could be lost; see above",
+            err=True,
+        )
+    failed = sum(r.outcome == "failed" for r in results)
+    if failed:
+        raise CliError(f"{failed} of {len(results)} steps did not reach what is declared; see above")
 
 
 def _seeds(args: Iterable[str]) -> dict[str, Path]:

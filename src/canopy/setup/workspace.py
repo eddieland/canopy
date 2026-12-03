@@ -44,6 +44,12 @@ _STAGING_SUFFIX: Final = ".cloning"
 #: (450/1000)`, `Enumerating objects: 302, done.`, or the remote's tally, `Total 302 (delta 0), ...`.
 _PROGRESS: Final = re.compile(r"(remote: )?([A-Z][a-z]+( [a-z]+)*: +\d+|Total \d+ \(delta \d+\))")
 _GIT_TIMEOUT_SECONDS: Final = 30
+#: How many paths of each kind of file sync names when it keeps a clone for them, before `and N more`.
+_PATHS_SHOWN: Final = 5
+#: Why ignored files keep a clone too, which the operator would not guess of a cache or a virtualenv.
+_IGNORED_BLOCK: Final = (
+    "ignored files block removal too, since sync cannot tell a cache that would be made again from a file someone wants"
+)
 _FETCH_TIMEOUT_SECONDS: Final = 900
 
 MAP_TEXT: Final = """\
@@ -159,8 +165,8 @@ class Checked:
     `fast-forwarded`, `up to date`, `not fast-forwarded`, `to fetch` in a dry run, or `failed`. For a pool: `slots`,
     `failed`, or `kept` when the pool keeps a surplus slot with work in it; after a switch of `pools.backend`, `moved`
     or `to move` for treehouse's idle slots moved into canopy's pool, and `removed` or `to remove` for canopy's idle
-    slots removed. For a clone the map no longer lists: `removed`, `to remove` in a dry run, or `kept` when it has work
-    to lose.
+    slots removed. For a clone the map no longer lists: `removed`, `to remove` in a dry run, `kept` when it has work
+    to lose, or `failed`. `kept` is sync declining on purpose, for the operator to resolve; `failed` is an error.
     """
 
     repo: workspace.Repo
@@ -689,29 +695,34 @@ def move_slots(source: pools.Pool, into: pool.CanopyPool, repo: workspace.Repo, 
     and a later sync moves it.
 
     Returns:
-        None when treehouse's pool has no idle slot; else `moved`, `to move` in a dry run, or `kept` with each slot
-        that could not move, or when treehouse's pool cannot be read.
+        None when treehouse's pool has no idle slot; else `moved`, `to move` in a dry run, `kept` with each slot
+        canopy's pool refused, or `failed` when treehouse's pool cannot be read or a move went wrong.
     """
     try:
         idle = sorted((s for s in source.status() if s.status == pools.AVAILABLE), key=_slot_order)
     except pools.PoolError as e:
         hint = "remove .treehouse/ once it holds nothing you need"
-        return Checked(repo, "kept", f"treehouse's pool cannot be read, so its idle slots stay ({hint}): {e}")
+        return Checked(repo, "failed", f"treehouse's pool cannot be read, so its idle slots stay ({hint}): {e}")
     if not idle:
         return None
     if dry_run:
         return Checked(repo, "to move", f"{len(idle)} idle treehouse slots into {pool.POOLS_DIR}/")
     moved: list[str] = []
     kept: list[str] = []
+    failed: list[str] = []
     for slot in idle:
         try:
             into.move_in(slot.path)
-        except pools.PoolError as e:
+        except pools.RefusedError as e:
             kept.append(f"slot {slot.name} stays in treehouse's pool: {e}")
+        except pools.PoolError as e:
+            failed.append(f"slot {slot.name} could not be moved, and stays in treehouse's pool: {e}")
         else:
             moved.append(slot.name)
     detail = f"moved {len(moved)} of {len(idle)} idle treehouse slots into {pool.POOLS_DIR}/"
-    return Checked(repo, "kept", "; ".join((detail, *kept))) if kept else Checked(repo, "moved", detail)
+    # A move that went wrong fails the step, whatever else was kept: only a refusal is sync keeping a slot on purpose.
+    outcome = "failed" if failed else "kept" if kept else "moved"
+    return Checked(repo, outcome, "; ".join((detail, *failed, *kept)))
 
 
 def incoming(source: pools.Pool, *, dry_run: bool) -> Incoming:
@@ -739,13 +750,13 @@ def drop_idle(source: pools.Pool, repo: workspace.Repo, *, dry_run: bool) -> Che
     sync's trim removes a slot, so one with anything to lose is kept.
 
     Returns:
-        None when canopy's pool has no idle slot; else `removed`, `to remove` in a dry run, or `kept` with each slot
-        the pool kept, or when the pool cannot be read.
+        None when canopy's pool has no idle slot; else `removed`, `to remove` in a dry run, `kept` with each slot
+        the pool kept, or `failed` when the pool cannot be read.
     """
     try:
         idle = sorted((s for s in source.status() if s.status == pools.AVAILABLE), key=_slot_order)
     except pools.PoolError as e:
-        return Checked(repo, "kept", f"canopy's pool cannot be read, so its idle slots stay: {e}")
+        return Checked(repo, "failed", f"canopy's pool cannot be read, so its idle slots stay: {e}")
     if not idle:
         return None
     if dry_run:
@@ -769,67 +780,162 @@ def remove(runner: procs.Runner, pool: pools.Pool, repo: workspace.Repo, *, dry_
     """Remove a clone the map no longer lists, and its slots in `pool`, unless anything in them could be lost.
 
     Returns:
-        `removed`, `to remove` in a dry run, or `kept` with what could be lost or the slot the pool kept.
+        `removed`, `to remove` in a dry run, `kept` with what could be lost or the slot the pool kept, or `failed` when
+        git or the pool could not say.
     """
-    blocked, slots = _removable(runner, repo, pool)
-    if blocked is not None:
-        return Checked(repo, "kept", blocked)
+    refused, slots = _removable(runner, repo, pool)
+    if refused is not None:
+        return refused
     if dry_run:
         return Checked(repo, "to remove", f"{repo.path} and its {len(slots)} slots")
     for slot in slots:
         try:
             why = pool.destroy(slot.path)
         except pools.PoolError as e:
-            why = str(e)
+            return Checked(repo, "failed", f"slot {slot.name} could not be removed: {e}")
         if why is not None:
             return Checked(repo, "kept", f"slot {slot.name} kept: {why}")
     shutil.rmtree(repo.path)
     return Checked(repo, "removed", f"{repo.path} and its {len(slots)} slots")
 
 
-def _removable(runner: procs.Runner, repo: workspace.Repo, pool: pools.Pool) -> tuple[str | None, Sequence[pools.Slot]]:
-    """Say why the clone cannot be removed, or None, and return its pool's slots.
+def _removable(
+    runner: procs.Runner,
+    repo: workspace.Repo,
+    pool: pools.Pool,
+) -> tuple[Checked | None, Sequence[pools.Slot]]:
+    """Say why the clone cannot be removed, as what sync reports for it, or None, and return its pool's slots.
 
     Returns:
-        The reason or None, and the pool's slots, which are empty when there is a reason before the pool is read.
+        `kept` or `failed` with why, or None, and the pool's slots, which are empty when there is a reason before the
+        pool is read.
     """
     if repo.path.is_symlink() or not repo.path.is_dir() or not repo.cloned:
-        return f"{repo.path} is not a clone; canopy removes only clones", []
-    unsaved = _unsaved(runner, repo.path)
-    if unsaved:
-        return f"{unsaved}; push or discard it, then sync again", []
+        return Checked(repo, "kept", f"{repo.path} is not a clone; canopy removes only clones"), []
+    unsaved = _unsaved(runner, repo)
+    if unsaved is not None:
+        return unsaved, []
     try:
         slots = pool.status()
     except pools.PoolError as e:
-        return f"its pool cannot be read: {e}", []
+        return Checked(repo, "failed", f"its pool cannot be read: {e}"), []
     busy = [f"slot {s.name} is {s.status}" for s in slots if s.status != pools.AVAILABLE]
-    return ("; ".join(busy) if busy else None), slots
+    return (Checked(repo, "kept", "; ".join(busy)) if busy else None), slots
 
 
-def _unsaved(runner: procs.Runner, path: Path) -> str | None:
-    """Say what in the clone at `path` would be lost by removing it, or None if nothing would.
+def _unsaved(runner: procs.Runner, repo: workspace.Repo) -> Checked | None:
+    """Say what in `repo`'s clone would be lost by removing it, or None if nothing would.
 
     Returns:
-        The first thing found, or why git could not check, or None.
+        `kept` with the first thing found and what to do about it, `failed` with why git could not check, or None.
     """
-    checks = (
+    checks: Sequence[tuple[Sequence[str], Callable[[str], str | None]]] = (
         # Ignored files too: a primary clone holds local config that `.worktreeinclude` seeds into slots (DESIGN §9).
-        (("status", "--porcelain", "--ignored"), "it has uncommitted, untracked, or ignored files"),
-        (("stash", "list"), "it has stashed changes"),
+        (("status", "--porcelain=v1", "-z", "--ignored"), _files_to_lose),
+        (("stash", "list"), _if_any("it has stashed changes")),
         # Commits that no remote-tracking ref has, on a branch, a tag, or a detached HEAD: never pushed, as far as this
         # clone knows.
         (
             ("rev-list", "--max-count=1", "HEAD", "--branches", "--tags", "--not", "--remotes"),
-            "it has commits no remote has",
+            _if_any("it has commits no remote has"),
         ),
     )
-    for args, reason in checks:
+    for args, read in checks:
         try:
-            result = runner.run(hostgit.argv(*args), cwd=path, env=hostgit.ENV, timeout=_GIT_TIMEOUT_SECONDS)
+            result = runner.run(hostgit.argv(*args), cwd=repo.path, env=hostgit.ENV, timeout=_GIT_TIMEOUT_SECONDS)
         except procs.ProcError as e:
-            return f"git {args[0]} failed: {e}"
+            return Checked(repo, "failed", f"git {args[0]} failed: {e}")
         if not result.ok:
-            return f"git {args[0]} exited {result.returncode}"
-        if result.stdout.strip():
-            return reason
+            return Checked(repo, "failed", f"git {args[0]} exited {result.returncode}")
+        if (reason := read(result.stdout)) is not None:
+            return Checked(repo, "kept", reason)
     return None
+
+
+def _files_to_lose(status: str) -> str | None:
+    """Say which kinds of file `git status --porcelain=v1 -z --ignored` printed, a few paths of each, and what to do.
+
+    Returns:
+        Which of uncommitted changes, untracked files, and ignored files the clone has, with up to `_PATHS_SHOWN` paths
+        of each, and what to do about them; None when it has none.
+    """
+    uncommitted = _Paths()
+    untracked = _Paths()
+    ignored = _Paths()
+    fields = iter(status.split("\0"))
+    for entry in fields:
+        if not entry:
+            continue
+        code, path = entry[:2], entry[3:]
+        match code:
+            case "??":
+                untracked.add(path)
+            case "!!":
+                ignored.add(path)
+            case _:
+                uncommitted.add(path)
+                if "R" in code or "C" in code:
+                    next(fields, None)  # the path it was renamed or copied from, which `-z` prints after it
+    if not uncommitted and not untracked:
+        if not ignored:
+            return None
+        return (
+            f"it has only ignored files ({_some(ignored)}); {_IGNORED_BLOCK}: delete them, or the whole clone, by "
+            "hand once nothing in them is needed, then sync again"
+        )
+    kinds = [
+        f"{kind} ({_some(paths)})"
+        for kind, paths in (
+            ("uncommitted changes", uncommitted),
+            ("untracked files", untracked),
+            ("ignored files", ignored),
+        )
+        if paths
+    ]
+    *rest, last = kinds
+    listed = f"{', '.join(rest)}{',' * (len(rest) > 1)} and {last}" if rest else last
+    also = f"; {_IGNORED_BLOCK}" if ignored else ""
+    return f"it has {listed}; push or discard them, then sync again{also}"
+
+
+class _Paths:
+    """The paths of one kind `git status` printed: the first `_PATHS_SHOWN`, kept, and how many there are in all.
+
+    Only the paths shown are kept, so a clone with a great many files costs a count, not a list of them.
+    """
+
+    def __init__(self) -> None:
+        #: The first `_PATHS_SHOWN` paths, each with any character a terminal would act on escaped.
+        self.shown: list[str] = []
+        #: How many paths of this kind there are, the shown ones included.
+        self.count = 0
+
+    def __bool__(self) -> bool:
+        return self.count > 0
+
+    def add(self, path: str) -> None:
+        """Count `path`, and keep it, made safe to print, while fewer than `_PATHS_SHOWN` are kept."""
+        self.count += 1
+        if len(self.shown) < _PATHS_SHOWN:
+            # A file's name may hold a newline or a terminal's control sequence; print it as Python would spell it.
+            self.shown.append("".join(c if c.isprintable() else repr(c)[1:-1] for c in path))
+
+
+def _some(paths: _Paths) -> str:
+    """Return the paths `paths` keeps, joined, and how many more there are."""
+    more = paths.count - len(paths.shown)
+    shown = ", ".join(paths.shown)
+    return f"{shown}, and {more} more" if more > 0 else shown
+
+
+def _if_any(reason: str) -> Callable[[str], str | None]:
+    """Return a reading of git's output that is `reason`, with what to do, when git printed anything.
+
+    Returns:
+        The reading: `reason` and what to do when the output is not blank, else None.
+    """
+
+    def read(out: str) -> str | None:
+        return f"{reason}; push or discard it, then sync again" if out.strip() else None
+
+    return read
