@@ -448,15 +448,21 @@ def _tallies(conn: sqlite3.Connection, since: str, until: str) -> list[_Tally]:
 class _Tally(records.View):
     """One source's runs of a window, counted."""
 
+    #: The source's name.
     source: str
     #: The kind of its newest run.
     kind: SourceKind
     #: Its newest run's id, which `kind` is read from.
     newest: int
+    #: Its runs.
     runs: int
+    #: Of those, the ones a tick made.
     ticks: int
+    #: The ones that read everything they were asked.
     ok: int
+    #: The ones that ended with their `end` line but read less than asked.
     partial: int
+    #: The ones that recorded nothing.
     failed: int
 
 
@@ -488,8 +494,11 @@ def _lengths(conn: sqlite3.Connection, since: str, until: str) -> dict[str, dict
 class _Ranked(records.View):
     """One run's length in a window, by its rank among its source's, shortest first, from 1."""
 
+    #: The source's name.
     source: str
+    #: The run's length, in minutes.
     minutes: float
+    #: Its rank among the source's runs of the window, shortest first, from 1.
     rank: int
 
 
@@ -497,9 +506,11 @@ class _Ranked(records.View):
 class _Short(records.View):
     """A source's runs that started on one local day of a window and read less than they were asked."""
 
+    #: The source's name.
     source: str
     #: The local day, as `spend.local_day` names it; None for a start SQLite reads no date from.
     day: str | None
+    #: How many of its runs that started that day read less than they were asked.
     short: int
 
 
