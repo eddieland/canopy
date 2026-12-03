@@ -40,7 +40,8 @@ is left as it is, never deleted: the `comment` lines name each reply and comment
 only when nothing but the reactions its `reaction` lines name was posted, with `pending` naming a pending review it
 could not delete; a pending review GitHub may have opened without saying so is looked for and deleted. No `end` line
 means the outcome is unknown: the submit may have reached GitHub. A reaction GitHub already holds is not added twice, so
-a reaction whose outcome is unknown is one to send again, never one that can post twice.
+a reaction whose outcome is unknown is one to send again, never one that can post twice. A ticket's comment that names
+no issue and is refused before anything is sent, as without `--repo`, prints `end` with `"submitted": false`.
 
 It never approves, requests changes, resolves a thread, or deletes a review but the pending one it is handed, or one it
 opened and could not fill; never one it joined.
@@ -77,7 +78,7 @@ from canopy_github import (
     read_input,
     text,
 )
-from canopy_github.issues import PREFIX, parse_repo
+from canopy_github.issues import PREFIX, issue_number, parse_repo
 from canopy_github.read import threads
 
 #: GitHub's own limit on a comment's body.
@@ -293,11 +294,18 @@ def main(ctx: click.Context, repo: str | None) -> None:
     """
     hosts = ctx.find_object(Hosts) or Hosts()
     out = Out(sys.stdout)
+    own = False
     try:
-        request = parse_request(read_input(sys.stdin), repo)
+        raw = read_input(sys.stdin)
+        own = "issue" not in raw and "pr" not in raw and "ticket" in raw
+        request = parse_request(raw, repo)
         ref = request.pr if isinstance(request, Review) else request.issue
         client = client_for(ref.host, hosts.endpoint_of, hosts.token_of)
     except InputError as e:
+        if own:
+            # canopy's own comment is posted at most once, so a refusal says outright that nothing was: without an
+            # `end` line canopy could not tell, and would record an outcome it does not know rather than why.
+            out.line({"kind": "end", "submitted": False})
         print(f"canopy-post-github: {e}", file=sys.stderr)  # noqa: T201
         ctx.exit(2)
     try:
@@ -377,10 +385,10 @@ def _issue_of(key: object, repo: str | None) -> Ref:
     if repo is None:
         raise InputError("a ticket's comment that names no issue needs --repo OWNER/NAME, the tickets' repository")
     at = parse_repo(repo)
-    match = _KEY.fullmatch(key) if isinstance(key, str) and key.startswith(f"{PREFIX}-") else None
-    if match is None:
+    # The connector's own reading of a key, so the poster comments on no issue the tracker source would not read.
+    issue = issue_number(key) if isinstance(key, str) else None
+    if issue is None:
         raise InputError(f"ticket {key!r} is not a key of {at.full}'s issues, {PREFIX}-N")
-    issue = int(match.group(1))
     url = f"https://{at.host}/{at.owner}/{at.name}/issues/{issue}"
     return Ref(url=url, host=at.host, owner=at.owner, name=at.name, number=issue)
 

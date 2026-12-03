@@ -124,6 +124,16 @@ def test_a_post_that_raises_does_not_fail_the_tick(scenario: Scenario, github_st
     assert [row.status for row in comments(scenario.conn)] == [DoneCommentStatus.SENT]
 
 
+def test_a_ticket_with_a_comments_row_is_never_removed(ctx: Context) -> None:
+    assert noted(ctx)
+    # All the journal holds of it besides: what the tracker source saw, and its unit.
+    records.delete(records.ObservedTicket).where("key = ?", KEY).run(ctx.conn)
+    records.delete(records.TicketUnit).where("ticket_key = ?", KEY).run(ctx.conn)
+    assert not db.holds_nothing_of(ctx.conn, KEY)
+    records.delete(records.DoneComment).where("ticket_key = ?", KEY).run(ctx.conn)
+    assert db.holds_nothing_of(ctx.conn, KEY)
+
+
 def test_a_dry_run_notes_and_posts_nothing(scenario: Scenario, github_state: Path) -> None:
     scenario.configures("private", **ON)
     scenario.seen()

@@ -449,6 +449,7 @@ class DoneCommentStatus(StrEnum):
     WAITING = "waiting"
     #: Claimed by a tick that is posting it now.
     POSTING = "posting"
+    #: Posted: the post said the tracker has it.
     SENT = "sent"
     #: Every post it was allowed said nothing was posted.
     FAILED = "failed"

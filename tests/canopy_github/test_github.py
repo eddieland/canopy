@@ -1930,7 +1930,7 @@ def test_a_tickets_comment_that_names_no_issue_is_refused_without_its_repository
     fake, url = github
     code, lines, err = send(url, {"ticket": key, "body": "?"}, args)
     assert code == 2
-    assert not lines
+    assert lines == [{"kind": "end", "submitted": False}], "nothing was sent, and it says so"
     assert message in err
     assert not fake.seen
 

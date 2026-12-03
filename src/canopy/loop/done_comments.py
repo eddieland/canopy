@@ -115,12 +115,16 @@ def post(ctx: Context, log: logs.TickAdapter, *, limit: int = POST_LIMIT) -> int
             continue
         _claim(conn, row.ticket_key)
         outcome = _run(ctx.runner, argv, row, timeout=source.timeout_minutes * 60)
-        _record(conn, row, outcome)
-        posted += outcome.status is DoneCommentStatus.SENT
-        log.info(
-            "done comment posted" if outcome.status is DoneCommentStatus.SENT else "done comment not posted",
-            extra={"ticket": row.ticket_key, "outcome": outcome.status.value, "why": outcome.why},
-        )
+        status = _record(conn, row, outcome)
+        posted += status is DoneCommentStatus.SENT
+        said = {"ticket": row.ticket_key, "outcome": status.value, "why": outcome.why}
+        if status in {DoneCommentStatus.FAILED, DoneCommentStatus.UNKNOWN}:
+            # The ticket gets no comment now, and nothing else tells the operator.
+            log.warning("done comment left unposted", extra=said)
+        elif status is DoneCommentStatus.SENT:
+            log.info("done comment posted", extra=said)
+        else:
+            log.info("done comment not posted", extra=said)
     return posted
 
 
@@ -246,8 +250,12 @@ def _lines(stdout: str) -> dict[str, _Line]:
     return found
 
 
-def _record(conn: sqlite3.Connection, row: records.DoneComment, outcome: _Outcome) -> None:
-    """Record how `row`'s post ended: sent, unknown, or not posted, which waits for a later tick or has failed."""
+def _record(conn: sqlite3.Connection, row: records.DoneComment, outcome: _Outcome) -> DoneCommentStatus:
+    """Record how `row`'s post ended: sent, unknown, or not posted, which waits for a later tick or has failed.
+
+    Returns:
+        The status its row now holds.
+    """
     status, attempts = outcome.status, row.attempts
     if status is DoneCommentStatus.WAITING:
         attempts += 1
@@ -266,3 +274,4 @@ def _record(conn: sqlite3.Connection, row: records.DoneComment, outcome: _Outcom
         .where("ticket_key = ?", row.ticket_key)
         .run(conn)
     )
+    return status

@@ -1993,9 +1993,9 @@ def forget_ticket(conn: sqlite3.Connection, key: str, *, channel: str, branch: s
 def holds_nothing_of(conn: sqlite3.Connection, key: str) -> bool:
     """Return whether the journal holds nothing of ticket `key` but its row, its decisions, and empty forgets.
 
-    No source observed it, and it has no run, unit, branch, start, message, plan setting, or forget that dropped a
-    branch or PR: a key the overseer named from nowhere before its tools refused one (DESIGN §22). A forget from before
-    forgets were recorded dropped what is unknown, so it counts as one that dropped something.
+    No source observed it, and it has no run, unit, branch, start, message, plan setting, done comment, or forget that
+    dropped a branch or PR: a key the overseer named from nowhere before its tools refused one (DESIGN §22). A forget
+    from before forgets were recorded dropped what is unknown, so it counts as one that dropped something.
     """
     held = sql.union(
         sql.select("1").from_("observed_tickets").where("key = ?", key),
@@ -2007,6 +2007,8 @@ def holds_nothing_of(conn: sqlite3.Connection, key: str) -> bool:
         .from_("forgets")
         .where("ticket_key = ? AND (branch IS NOT NULL OR prs IS NULL OR prs != '[]')", key),
         sql.select("1").from_("tickets").where("key = ? AND (branch IS NOT NULL OR plan_setting IS NOT NULL)", key),
+        # Kept for good: it is what says the ticket has had its one comment (§46).
+        sql.select("1").from_("done_comments").where("ticket_key = ?", key),
         every=True,
     )
     return not records.exists(conn, held)

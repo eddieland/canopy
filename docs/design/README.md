@@ -88,9 +88,8 @@ not go in the middle of the sequence.
 - [Agent memory](MEMORY.md): what workers record of what they learn, who reads it, and who decides.
   - [28. Agent memory](MEMORY.md#28-agent-memory)
 - [Review replies](REVIEW_REPLIES.md): replies to coworkers' review comments that workers draft and the operator
-  sends, and the one comment canopy posts of its own.
+  sends.
   - [29. Review replies the operator sends](REVIEW_REPLIES.md#29-review-replies-the-operator-sends)
-  - [46. The comment on a done ticket](REVIEW_REPLIES.md#46-the-comment-on-a-done-ticket)
 - [Connectors](CONNECTORS.md): the programs that read the tracker and GitHub into the journal, and the phases canopy
   derives from them beside the overseer's.
   - [30. Connectors](CONNECTORS.md#30-connectors)
@@ -135,6 +134,9 @@ not go in the middle of the sequence.
 - [What a run changed](RUN_CHANGES.md): what a worker's or a task's run leaves of its push, the commits its branch went
   from and to and the diff between them, kept for the operator.
   - [45. What a run changed](RUN_CHANGES.md#45-what-a-run-changed)
+- [The comment on a done ticket](DONE_COMMENTS.md): the one comment canopy posts of its own, on a public ticket it
+  marks done.
+  - [46. The comment on a done ticket](DONE_COMMENTS.md#46-the-comment-on-a-done-ticket)
 
 ## 1. Problem
 
