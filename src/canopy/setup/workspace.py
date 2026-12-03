@@ -696,7 +696,7 @@ def move_slots(source: pools.Pool, into: pool.CanopyPool, repo: workspace.Repo, 
 
     Returns:
         None when treehouse's pool has no idle slot; else `moved`, `to move` in a dry run, `kept` with each slot
-        that could not move, or `failed` when treehouse's pool cannot be read.
+        canopy's pool refused, or `failed` when treehouse's pool cannot be read or a move went wrong.
     """
     try:
         idle = sorted((s for s in source.status() if s.status == pools.AVAILABLE), key=_slot_order)
@@ -709,15 +709,20 @@ def move_slots(source: pools.Pool, into: pool.CanopyPool, repo: workspace.Repo, 
         return Checked(repo, "to move", f"{len(idle)} idle treehouse slots into {pool.POOLS_DIR}/")
     moved: list[str] = []
     kept: list[str] = []
+    failed: list[str] = []
     for slot in idle:
         try:
             into.move_in(slot.path)
-        except pools.PoolError as e:
+        except pools.RefusedError as e:
             kept.append(f"slot {slot.name} stays in treehouse's pool: {e}")
+        except pools.PoolError as e:
+            failed.append(f"slot {slot.name} could not be moved, and stays in treehouse's pool: {e}")
         else:
             moved.append(slot.name)
     detail = f"moved {len(moved)} of {len(idle)} idle treehouse slots into {pool.POOLS_DIR}/"
-    return Checked(repo, "kept", "; ".join((detail, *kept))) if kept else Checked(repo, "moved", detail)
+    # A move that went wrong fails the step, whatever else was kept: only a refusal is sync keeping a slot on purpose.
+    outcome = "failed" if failed else "kept" if kept else "moved"
+    return Checked(repo, outcome, "; ".join((detail, *failed, *kept)))
 
 
 def incoming(source: pools.Pool, *, dry_run: bool) -> Incoming:
@@ -854,9 +859,9 @@ def _files_to_lose(status: str) -> str | None:
         Which of uncommitted changes, untracked files, and ignored files the clone has, with up to `_PATHS_SHOWN` paths
         of each, and what to do about them; None when it has none.
     """
-    uncommitted: list[str] = []
-    untracked: list[str] = []
-    ignored: list[str] = []
+    uncommitted = _Paths()
+    untracked = _Paths()
+    ignored = _Paths()
     fields = iter(status.split("\0"))
     for entry in fields:
         if not entry:
@@ -864,11 +869,11 @@ def _files_to_lose(status: str) -> str | None:
         code, path = entry[:2], entry[3:]
         match code:
             case "??":
-                untracked.append(path)
+                untracked.add(path)
             case "!!":
-                ignored.append(path)
+                ignored.add(path)
             case _:
-                uncommitted.append(path)
+                uncommitted.add(path)
                 if "R" in code or "C" in code:
                     next(fields, None)  # the path it was renamed or copied from, which `-z` prints after it
     if not uncommitted and not untracked:
@@ -893,10 +898,33 @@ def _files_to_lose(status: str) -> str | None:
     return f"it has {listed}; push or discard them, then sync again{also}"
 
 
-def _some(paths: Sequence[str]) -> str:
-    """Return the first `_PATHS_SHOWN` of `paths`, joined, and how many more there are."""
-    more = len(paths) - _PATHS_SHOWN
-    shown = ", ".join(paths[:_PATHS_SHOWN])
+class _Paths:
+    """The paths of one kind `git status` printed: the first `_PATHS_SHOWN`, kept, and how many there are in all.
+
+    Only the paths shown are kept, so a clone with a great many files costs a count, not a list of them.
+    """
+
+    def __init__(self) -> None:
+        #: The first `_PATHS_SHOWN` paths, each with any character a terminal would act on escaped.
+        self.shown: list[str] = []
+        #: How many paths of this kind there are, the shown ones included.
+        self.count = 0
+
+    def __bool__(self) -> bool:
+        return self.count > 0
+
+    def add(self, path: str) -> None:
+        """Count `path`, and keep it, made safe to print, while fewer than `_PATHS_SHOWN` are kept."""
+        self.count += 1
+        if len(self.shown) < _PATHS_SHOWN:
+            # A file's name may hold a newline or a terminal's control sequence; print it as Python would spell it.
+            self.shown.append("".join(c if c.isprintable() else repr(c)[1:-1] for c in path))
+
+
+def _some(paths: _Paths) -> str:
+    """Return the paths `paths` keeps, joined, and how many more there are."""
+    more = paths.count - len(paths.shown)
+    shown = ", ".join(paths.shown)
     return f"{shown}, and {more} more" if more > 0 else shown
 
 

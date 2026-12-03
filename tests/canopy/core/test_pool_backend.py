@@ -293,6 +293,26 @@ def test_a_treehouse_slot_that_cannot_move_stays_and_sync_says_why(
     assert not (ws.root / pool.POOLS_DIR / "api" / "1").exists()
 
 
+def test_a_treehouse_slot_git_cannot_move_fails_sync(
+    ws: Ws,
+    canopy_env: CanopyEnv,
+    treehouse_state: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A move that goes wrong, not one the pool refuses, is a failed step: sync kept nothing on purpose."""
+    old = treehouse_worktree(ws, treehouse_state, "api")
+    # git refuses to move a locked worktree, which canopy's checks before the move do not look for.
+    git("worktree", "lock", str(old), cwd=ws.clone("api"))
+    use(canopy_env, "canopy")
+    assert main(["workspace", "sync"]) == 1
+    out = capsys.readouterr().out
+    assert (
+        "api: failed: moved 0 of 1 idle treehouse slots into pools/; slot 1 could not be moved, and stays in "
+        "treehouse's pool: "
+    ) in out
+    assert old.is_dir()
+
+
 def test_a_treehouse_slot_busy_at_the_switch_moves_in_at_a_later_sync(
     ws: Ws,
     canopy_env: CanopyEnv,

@@ -383,6 +383,11 @@ def test_sync_removes_a_clean_clone_the_map_dropped_with_its_slots(
 IGNORED_BLOCK: Final = (
     "ignored files block removal too, since sync cannot tell a cache that would be made again from a file someone wants"
 )
+#: The warning sync ends with when it kept something on purpose, for `kept` of `steps` steps.
+KEPT_WARNING: Final = (
+    "Warning: {kept} of {steps} steps kept what they would have removed or moved, since something there could be lost; "
+    "see above"
+)
 
 
 @pytest.mark.parametrize(
@@ -429,9 +434,7 @@ def test_sync_keeps_a_dropped_clone_with_anything_to_lose_and_warns_of_it(
     assert main(["workspace", "sync"]) == 0
     out, err = capsys.readouterr()
     assert f"web: kept: {reason}" in out
-    assert "steps kept what they would have removed or moved, since something there could be lost; see above" in err
-    assert err.startswith("Warning: 1 of ")
-    assert "did not reach" not in err
+    assert err == f"{KEPT_WARNING.format(kept=1, steps=3)}\n"
     assert clone.is_dir()
     assert len(slots_of(treehouse_state, ws, "web")) == 1
 
@@ -466,6 +469,24 @@ def test_a_kept_clone_names_each_kind_of_file_it_has_and_a_few_of_each(
     assert clone.is_dir()
 
 
+def test_a_kept_clone_s_path_that_would_print_a_line_of_its_own_is_escaped(
+    ws: Ws,
+    treehouse_state: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A file named with a newline or a terminal's escape is shown spelled out, so it cannot forge sync's output."""
+    clone = ws.clone("web")
+    set_slots(treehouse_state, ws, "web", "available")
+    (clone / "x\napi: removed: forged\x1b[2J").write_text("mine")
+    drop_from_map(ws, "api")
+
+    assert main(["workspace", "sync"]) == 0
+    out = capsys.readouterr().out
+    assert "web: kept: it has untracked files (x\\napi: removed: forged\\x1b[2J);" in out
+    assert "\x1b" not in out
+    assert "\napi: removed: forged" not in out
+
+
 def test_a_failed_step_fails_sync_and_a_kept_clone_is_counted_apart(
     ws: Ws,
     canopy_env: CanopyEnv,
@@ -485,10 +506,10 @@ def test_a_failed_step_fails_sync_and_a_kept_clone_is_counted_apart(
     out, err = capsys.readouterr()
     assert "api: failed: 2 of 3, made 1: treehouse get exited 1: " in out
     assert "web: kept: it has untracked files (notes.txt)" in out
-    [warning, error] = err.splitlines()
-    assert warning.startswith("Warning: 1 of ")
-    assert error.startswith("Error: 1 of ")
-    assert error.endswith(" steps did not reach what is declared; see above")
+    assert err.splitlines() == [
+        KEPT_WARNING.format(kept=1, steps=4),
+        "Error: 1 of 4 steps did not reach what is declared; see above",
+    ]
 
 
 def test_sync_keeps_what_under_repos_is_not_a_clone(
