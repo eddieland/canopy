@@ -50,10 +50,12 @@ model = "provider/model@high"
 - **Where a run works.** Each run of a chore with steps gets a directory of its own, private in the state directory,
   where every step starts; a chore that sets `cwd` starts them there instead, as today, and answers for what earlier
   runs left in it. A file a command writes in the run's directory is there for the steps after it: a log too long for
-  a prompt, which an agent step reads a part at a time with its read tools, as data (T1). canopy reads none of it,
-  and bounds the directory's size, checked after each step. It goes when the run ends, by reconcile for a dead run
-  (§26), so no step reads what an earlier run left; a sandboxed command may write there and nowhere else (§24). It is
-  also where a chore that names repositories would find their worktrees (Not in this milestone).
+  a prompt, which an agent step reads a part at a time with its read tools, as data (T1). canopy reads none of it.
+  Its size is bounded, checked after each step: a guard against a command that keeps too much, not a quota, since a
+  command is the operator's own program and its timeout is what stops it (§7). The directory is removed when the run
+  ends, however it ended, and by reconcile when the run died (§26), so no step reads what an earlier run left; a
+  sandboxed command may write there and nowhere else (§24). It is also where a chore that names repositories would
+  find their worktrees (Not in this milestone).
 - **What a step is given.** A command reads one JSON object on stdin: the chore, the step, `now`, when the latest run
   and the latest `ok` run started and ended, the run's directory, the gate's answer and the cursor before it (below),
   and `inputs`, each needed step's output by name. An agent step reads its inputs in the section canopy generates,
@@ -65,16 +67,17 @@ model = "provider/model@high"
   then parse. It is for what the next step needs whole, a list of failing checks, and it is bounded: a step past the
   bound fails rather than being cut, since half a document reads as a whole one, and what is larger belongs in a
   file. Exit 0 is success and anything else a failure. Its stderr is the operator's: it goes to the run's log and to
-  no step, prompt, or sink, and a failed step's row keeps its exit status and the end of its stderr, bounded, which
-  is what `chore_failed` and the run's page say went wrong. A non-final agent step reports a bounded text through the
-  result tool (stage 3).
+  no step, prompt, or sink, and a failed step's row keeps its exit status and the end of its stderr, bounded as it
+  is read, which is what `chore_failed` and the run's page say went wrong. A non-final agent step reports a bounded
+  text through the result tool (stage 3).
 - **A gate** is a command the chore names in `gate`, asked before a run exists: whether one is worth starting, a fact
   no model need judge.
   - It is asked as a source is run (§30), by a tick and by the loop's poll between ticks (§6), at no model's cost: at
     most every `gate_every_minutes`, and only while a run could start, inside the chore's days and hours,
-    `every_minutes` after its latest run, with none running.
+    `every_minutes` after its latest run, with none running and `max_chores` not full.
   - It reads one JSON object on stdin, as a step does, and answers with one on stdout,
-    `{"go": true|false, "reason": "one line", "cursor": "what it saw"}`, validated (D026).
+    `{"go": true|false, "reason": "one line", "cursor": "what it saw"}`, validated (D026) and bounded whole, as a
+    step's output is.
   - `go` makes the chore due, which ends the loop's wait as a due chore does, and the tick starts the run through its
     guards. A `no` starts no run, wakes no tick, and records only the chore's latest answer: a quiet day costs no
     model run, the overseer's included, and leaves no run in the chore's history.
@@ -108,21 +111,23 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
   - `canopy _chore` walks the steps one at a time, in an order that respects `needs`; `capacity.max_chores` counts
     runs, as it does.
   - A command step runs through `procs`, in the run's directory, with the run's environment, so the operator's
-    commands refuse inside it as inside any run (§22); a sandbox prefix (§24) wraps it as it wraps the agent.
+    commands refuse inside it as inside any run (§22); a sandbox prefix (§24) wraps it as it wraps the agent, and
+    the `chore` role, which writes nowhere today, may write in the run's directory.
   - A gate runs through `procs` as a source's command does (§30), outside any run, under the tick lock, so its
     timeout is short and bounded in code, as a sink's hold on the lock is (§20).
   - The journal gains a row per step of a run: its kind and status, both closed vocabularies, its times, its
     output, a failed one's exit status and the end of its stderr, and for an agent step what the runtime reported of
-    its cost. The run's row keeps the sum, and a run's statuses are unchanged. Each gated chore's latest answer is
-    kept, with the cursor of its latest `ok` run. Reconcile closes a dead run's open step with it and removes its
-    directory.
+    its cost. The run's row keeps the sum, and a run's statuses are unchanged. Each gated chore's latest asking is
+    kept, its answer or how it failed, with the cursor of its latest `ok` run: `chore_failed` is raised from a failed
+    asking as from a failed run, and cleared by the next answer. Reconcile closes a dead run's open step with it and
+    removes its directory.
   - `canopy show chore:NAME` and `canopy chore history` list a run's steps, each with its status, time, and cost; a
     run printed whole prints each step's output, as data.
   - `canopy chore try NAME --until STEP` is a `--no-record` try that stops after STEP and prints its output and
-    where its directory is: how a command is got right before a model is paid to read it. `--gate` asks only the
-    gate and prints its answer, moving no cursor. What either prints has control characters dropped, as every page
-    that prints a step's output does. `try` with neither is a real run, as today, and asks no gate: the operator's
-    word is enough.
+    where its directory is, which stays for the operator to read until the chore's next try replaces it: how a
+    command is got right before a model is paid to read it. `--gate` asks only the gate and prints its answer, moving
+    no cursor. What either prints has control characters dropped, as every page that prints a step's output does.
+    `try` with neither is a real run, as today, and asks no gate: the operator's word is enough.
   - A dry run checks the same guards and starts nothing (D036). It asks no gate.
 
 - **Stage 2, shown and used.** The web UI's page of a chore's run lists its steps as the CLI does, with each output
@@ -149,9 +154,9 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
 - **Guards in code** (§4, T3): only a tick or the operator's try starts a chore's run, and a step starts only inside its
   chore's run; one run of a chore at a time, no sooner than `every_minutes`, within its days and hours and `max_chores`;
   a gate is asked no sooner than `gate_every_minutes`, which code bounds below, and its answer only holds a run back,
-  never starts one another guard refuses; the steps of a chore, the size of each output, and the size of a run's
-  directory are bounded; each step has its timeout and the run its own; the graph is the config's, so no step adds,
-  drops, reorders, or repeats one; nothing retries.
+  never starts one another guard refuses; the steps of a chore, the size of each output and of a gate's answer, what
+  is kept of a step's stderr, and the size of a run's directory are bounded; each step has its timeout and the run its
+  own; the graph is the config's, so no step adds, drops, reorders, or repeats one; nothing retries.
 
 - **Not in this milestone, with what would bring each:**
   - A desk (§18) for a chore that names repositories, as a plan run has (§25): when a chore's command needs the code
@@ -215,14 +220,15 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
     empty when it starts and gone when it ends, and one past its bound failing the run; the last step's prompt
     holding the open findings and their ids; a failed step's later steps recorded as not run; a step's timeout and
     the run's; a run killed mid-step reconciled, its directory removed; each guard a one-agent chore has, on a chore
-    with steps; `try --until` and `try --gate` recording nothing, and a control character in what they print
-    dropped; a chore with no steps as before, in the journal and in the overseer's state block (a snapshot); the
-    migration's companion, the row type, and `test_layers.py`.
+    with steps; `try --until` and `try --gate` recording nothing, an `--until` try's directory left until the next,
+    and a control character in what they print dropped; a chore with no steps as before, in the journal and in the
+    overseer's state block (a snapshot); the migration's companion, the row type, and `test_layers.py`.
   - Stage 1, the gate: a go starting the run and ending the wait; a no starting no run, waking no tick, and kept as
     the latest answer; a non-zero exit, a timeout, and an answer that does not validate each raising `chore_failed`
-    naming the gate, cleared by its next answer; a cursor given back only after its run ended `ok`; a gate asked no
-    sooner than `gate_every_minutes` and not at all outside the chore's hours, before `every_minutes`, or while it
-    runs; a chore with a gate and a `when` listed to the overseer only past the gate; a dry run asking none.
+    naming the gate, cleared by its next answer; an answer past its bound failing as one that does not validate; a
+    cursor given back only after its run ended `ok`; a gate asked no sooner than `gate_every_minutes` and not at all
+    outside the chore's hours, before `every_minutes`, while it runs, or while `max_chores` is full; a chore with a
+    gate and a `when` listed to the overseer only past the gate; a dry run asking none.
   - Stage 2: the run's page through the web's mock `backend`, and the UI's own tests and spec.
   - Stage 3: two agent steps, each on its model, each cost on its row and their sum on the run's; a non-final
     step's result that does not validate failing the step; a step that stops the run, its `skipped` run leaving the
