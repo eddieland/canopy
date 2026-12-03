@@ -1,20 +1,25 @@
 """Follow-up tickets (DESIGN §18, ROADMAP M46): what a worker reports filing, recorded and put to the operator."""
 
 import json
+import re
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, cast
 
 import pydantic
 import pytest
 
-from canopy.core import contract, conversation, db, outbox, records, sql
-from canopy.core.vocab import RunStatus
+from canopy.core import contract, conversation, db, observe, outbox, records, sql
+from canopy.core.context import Context
+from canopy.core.vocab import ClosedAs, RunStatus
+from canopy.infra import logs
 from canopy.loop import attention
 from canopy.notify import message
 from canopy.runs import follow_ups, worker
 from tests.canopy.helpers import (
     KEY,
+    LABEL,
     agent_runs,
     commit_and_push,
     in_tick,
@@ -25,8 +30,8 @@ from tests.canopy.helpers import (
     waits,
     worker_does,
 )
-from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
-from tests.conftest import GitPool
+from tests.canopy.scenario_helpers import Scenario, dispatches, fails, pushes
+from tests.conftest import TRACKER_SOURCE, GitPool
 
 #: The follow-up the parent's worker files, and its repository.
 FOLLOW_UP: Final = "PROJ-14"
@@ -57,6 +62,33 @@ def takes_runs(scenario: Scenario) -> None:
 
 def note_of(row: records.Run) -> str:
     return str(contract.stored_object(row.result_json).get("harness") or "")
+
+
+def tracker_says(state: Path, *lines: dict[str, object]) -> None:
+    """The tests' tracker answers with `lines` from its next read on, and holds every other ticket open and labeled."""
+    state.write_text(json.dumps({TRACKER_SOURCE: {"lines": list(lines)}}))
+
+
+def ticket_line(key: str, state: str = "open", *labels: str | tuple[str, str], **more: object) -> dict[str, object]:
+    """A `ticket` line of `key`: each label a name, or a name and when it was added."""
+    named = [{"name": x} if isinstance(x, str) else {"name": x[0], "added_at": x[1]} for x in labels]
+    return {"kind": "ticket", "key": key, "title": key, "state": state, "labels": named, **more}
+
+
+def asked_for(state: Path) -> list[str]:
+    """The tickets the newest read of the tracker source was asked for, in order."""
+    reads = [json.loads(line) for line in state.with_name("connector.jsonl").read_text().splitlines()]
+    [*_, newest] = [r["request"] for r in reads if r["name"] == TRACKER_SOURCE]
+    return [t["key"] for t in newest.get("tickets", [])]
+
+
+def ago(**passed: float) -> str:
+    """The time `passed` ago, as the journal writes one."""
+    return db.format_time(datetime.now(UTC) - timedelta(**passed))
+
+
+def fate_of(conn: sqlite3.Connection, key: str) -> records.FollowUp:
+    return present(records.select(records.FollowUp).where("key = ?", key).one(conn))
 
 
 def test_an_implement_records_each_follow_up_it_reports_with_its_repository(
@@ -331,3 +363,92 @@ def test_behind_the_tool_a_created_field_that_is_not_an_object_is_one_refused_en
     checked = follow_ups.check(scenario.conn, created, parent=KEY, repos={"repo"}, limit=5)
     assert checked.recorded == {}
     assert [(r.key, r.why) for r in checked.refused] == [(None, "`created` is not an object of ticket keys")]
+
+
+def test_what_becomes_of_each_follow_up_is_read_from_the_tracker_and_shown_on_its_parent(
+    scenario: Scenario,
+    git_pool: GitPool,
+    connector_state: Path,
+) -> None:
+    filed = scenario.run(worker=pushes(created={FOLLOW_UP: "repo", "PROJ-15": None, "PROJ-16": None}))
+    labeled, closed = ago(hours=2), ago(hours=1)
+    tracker_says(
+        connector_state,
+        ticket_line(FOLLOW_UP, "open", (LABEL, labeled), "bug"),
+        ticket_line("PROJ-15", "closed", "bug", closed_at=closed, closed_as="declined"),
+        ticket_line("PROJ-16"),
+    )
+    scenario.tick(*waits(KEY))
+    # The tracker source is asked for each follow-up, after the tickets the state block lists, and the journal keeps
+    # what it said: when the queue label was added, and when and how one closed.
+    assert asked_for(connector_state)[0] == KEY
+    assert sorted(asked_for(connector_state)[1:]) == [FOLLOW_UP, "PROJ-15", "PROJ-16"]
+    assert fate_of(scenario.conn, FOLLOW_UP).labeled_at == labeled
+    declined = fate_of(scenario.conn, "PROJ-15")
+    assert (declined.labeled_at, declined.closed_at, declined.closed_as) == (None, closed, ClosedAs.DECLINED)
+    left = fate_of(scenario.conn, "PROJ-16")
+    assert (left.labeled_at, left.closed_at, left.closed_as) == (None, None, None)
+
+    # The labeled one is worked; an hour on, the one left alone closed, by a tracker that says neither when nor how.
+    worked = scenario.run(dispatches(FOLLOW_UP), worker=fails())
+    scenario.time_passes(minutes=61)
+    tracker_says(
+        connector_state,
+        ticket_line(FOLLOW_UP, "open", (LABEL, labeled)),
+        ticket_line("PROJ-15", "closed", closed_at=closed, closed_as="declined"),
+        ticket_line("PROJ-16", "closed"),
+    )
+    scenario.tick(*waits(FOLLOW_UP))
+    assert "PROJ-15" not in asked_for(connector_state), "one seen closed is not asked for again"
+    alone = fate_of(scenario.conn, "PROJ-16")
+    assert alone.closed_at is not None
+    assert (alone.closed_as, datetime.now(UTC) - db.parse_time(alone.closed_at) < timedelta(minutes=5)) == (None, True)
+
+    shown = scenario.operator("show", KEY).out
+    assert "Follow-ups (3): each is worked only once labeled or started" in shown
+    [*_, worked_on, declined_on, alone_on] = shown.split("Follow-ups (3)")[1].splitlines()[:4]
+    assert re.fullmatch(
+        rf"  {FOLLOW_UP} \(repo\)  filed 1h ago by run:{filed.id}; labeled 3h ago; first run run:{worked.id} 1h ago; "
+        r"open when read \d+s ago",
+        worked_on,
+    )
+    assert (
+        declined_on == f"  PROJ-15  filed 1h ago by run:{filed.id}; not labeled or started; closed as declined 2h ago"
+    )
+    assert re.fullmatch(
+        rf"  PROJ-16  filed 1h ago by run:{filed.id}; not labeled or started; closed \d+s ago",
+        alone_on,
+    )
+
+
+def test_a_follow_ups_label_time_is_the_earliest_read_and_a_reopen_clears_its_close(
+    scenario: Scenario,
+    git_pool: GitPool,
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    scenario.run(worker=pushes(created={FOLLOW_UP: None}))
+
+    def reads(*line: dict[str, object]) -> None:
+        tracker_says(connector_state, *line)
+        asked = observe.Request(tickets=[observe.AskedTicket(FOLLOW_UP)])
+        observe.observe(ctx.conn, ctx.config, ctx.runner, ctx.config.connect.tracker(), asked, log=logs.for_tick(None))
+
+    reads(ticket_line(FOLLOW_UP, "open", "bug"))
+    assert fate_of(scenario.conn, FOLLOW_UP).labeled_at is None, "only a queue label counts"
+    reads(ticket_line(FOLLOW_UP, "open", LABEL))
+    first = fate_of(scenario.conn, FOLLOW_UP).labeled_at
+    assert first is not None, "a label the tracker gives no time is the read's"
+    earlier = ago(days=1)
+    reads(ticket_line(FOLLOW_UP, "closed", (LABEL, earlier), closed_as="done"))
+    done = fate_of(scenario.conn, FOLLOW_UP)
+    assert (done.labeled_at, done.closed_as) == (earlier, ClosedAs.DONE)
+    assert done.closed_at is not None
+    reads(ticket_line(FOLLOW_UP, "closed", (LABEL, ago(hours=1)), closed_at=ago(minutes=1), closed_as="declined"))
+    kept = fate_of(scenario.conn, FOLLOW_UP)
+    assert (kept.labeled_at, kept.closed_at, kept.closed_as) == (earlier, done.closed_at, ClosedAs.DONE), (
+        "the first read of a close keeps it"
+    )
+    reads(ticket_line(FOLLOW_UP, "open"))
+    reopened = fate_of(scenario.conn, FOLLOW_UP)
+    assert (reopened.labeled_at, reopened.closed_at, reopened.closed_as) == (earlier, None, None)

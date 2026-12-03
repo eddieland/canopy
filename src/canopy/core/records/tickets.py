@@ -13,6 +13,7 @@ from canopy.core.orm import Row
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is
 # read.
 from canopy.core.vocab import (
+    ClosedAs,
     Phase,
     PlanSetting,
     PrState,
@@ -70,6 +71,13 @@ class FollowUp(Row):
     #: The repository the worker named for it, the only one it is dispatched in; None leaves that to the overseer.
     repo: str | None
     at: str
+    #: When the tracker source first saw it carry a queue label: the label's time where the tracker gave one, else
+    #: the read's. None until then.
+    labeled_at: str | None = None
+    #: When it closed, as the tracker says, else when a read first saw it closed; None while open or never read.
+    closed_at: str | None = None
+    #: How it closed, where the tracker says; None while open, or closed and the tracker does not say.
+    closed_as: ClosedAs | None = None
 
 
 @dataclass(frozen=True)

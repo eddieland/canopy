@@ -13,9 +13,9 @@ keeps it across reads (`item_numbers`): what a cursor passes. A run with no `end
 
 An observation is a dated copy of what a connector saw, never authority (DESIGN §22): in M36 it decides which thread a
 draft answers and what the PR's page shows, and nothing the overseer or a worker is told to do. Each comment is also
-recorded in its ticket's conversation when first observed, as data (§35). A comment `connect.ignore_comments` names is
-recorded marked ignored, and every reader that derives from review items or hands them to an agent reads them through
-`heeded`.
+recorded in its ticket's conversation when first observed, as data (§35), and what a read sees of a follow-up's labels
+and close is recorded with it, as its fate (§18). A comment `connect.ignore_comments` names is recorded marked ignored,
+and every reader that derives from review items or hands them to an agent reads them through `heeded`.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from canopy.core.config import REPO_NAME_RE, notify_words
 from canopy.core.vocab import (
     CheckConclusion,
     CheckStatus,
+    ClosedAs,
     ConnectorRunStatus,
     MergeState,
     NumberedItem,
@@ -467,6 +468,9 @@ class _Ticket(_Line):
     labels: Annotated[list[_Label], Field(max_length=MAX_LIST)] = []
     updated_at: Time | None = None
     blockers: Annotated[list[_Key], Field(max_length=MAX_LIST)] = []
+    # When and how a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
+    closed_at: Time | None = None
+    closed_as: ClosedAs | None = None
 
     @property
     def of(self) -> str:
@@ -767,6 +771,7 @@ def _insert(
                 blockers=json.dumps(line.blockers),
                 observed_at=now,
             ).or_replace().run(conn)
+            _follow_up_seen(conn, line, now, queue=frozenset(config.tracker.labels))
         case _Comment():
             if line.ticket not in known:
                 return False
@@ -819,6 +824,29 @@ def _insert(
                 observed_at=now,
             ).or_replace().run(conn)
     return True
+
+
+def _follow_up_seen(conn: sqlite3.Connection, line: _Ticket, now: str, *, queue: AbstractSet[str]) -> None:
+    """Record what a read of a follow-up saw of its fate (§18): when it first carried a queue label, and its close.
+
+    `queue` is `tracker.labels`. The label's time is the earliest the reads gave, each the label's own where the
+    tracker says, else the read's, `now`. A close is kept from the read that first saw it, at the tracker's time or
+    `now`, and how where the tracker says; a read that sees the ticket open clears it. A ticket no run reported as a
+    follow-up changes nothing.
+    """
+    found = records.select(records.FollowUp).where("key = ?", line.key).one(conn)
+    if found is None:
+        return
+    labeled = [label.added_at or now for label in line.labels if label.name in queue]
+    labeled_at = min([*labeled, *([found.labeled_at] if found.labeled_at is not None else [])], default=None)
+    closed_at, closed_as = found.closed_at, found.closed_as
+    if line.state is TicketState.OPEN:
+        closed_at, closed_as = None, None
+    elif closed_at is None:
+        closed_at, closed_as = line.closed_at or now, line.closed_as
+    if (labeled_at, closed_at, closed_as) != (found.labeled_at, found.closed_at, found.closed_as):
+        fate = records.update(records.FollowUp).set(labeled_at=labeled_at, closed_at=closed_at, closed_as=closed_as)
+        fate.where("key = ?", line.key).run(conn)
 
 
 def _record_comment(

@@ -65,7 +65,8 @@ the query returns, PRs passed over, and for each blocker one of them names; last
 whole. A blocker is an issue GitHub's issue dependencies say blocks it, or one a line of its body names,
 `Blocked by #N`. A key names an issue of this repository alone, so a query that returns another repository's issue is
 not read, and a ticket an open issue of another repository blocks is not read whole: it stays stale, and canopy
-dispatches nothing on it. A comment's author is its login, a bot's ending `[bot]`.
+dispatches nothing on it. A comment's author is its login, a bot's ending `[bot]`. A closed issue's line says when it
+closed, and how, as GitHub says: `done` for completed, `declined` for not planned or a duplicate.
 
 The same exit codes, 2 also when `--repo` is not a repository's name or `gh` holds no token for its host.
 

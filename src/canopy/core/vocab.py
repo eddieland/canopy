@@ -635,6 +635,15 @@ class TicketState(StrEnum):
     CLOSED = "closed"
 
 
+class ClosedAs(StrEnum):
+    """How a closed ticket was closed, as the tracker says, `follow_ups.closed_as` (DESIGN §18, §30)."""
+
+    #: Its work was done, whoever did it.
+    DONE = "done"
+    #: It was closed without its work: not planned, or a duplicate.
+    DECLINED = "declined"
+
+
 class CheckStatus(StrEnum):
     """Where a CI context stands, `observed_checks.status` (DESIGN §30), in words a connector maps its host's onto."""
 

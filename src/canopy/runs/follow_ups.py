@@ -6,6 +6,8 @@ checks each entry alone, on its text, since the harness reads no tracker (D003),
 run; a refused entry is named in the run's note and stored with its result, and raises `follow_up_unrecorded`
 (`unrecorded`) until the run's ticket is done or forgotten. A recorded follow-up authorizes nothing: the run's close
 tells the sinks once (`follow_ups.filed`, DESIGN §20); a label or the operator's start authorizes it, as any ticket.
+What became of it the tracker source records as it reads it, asked for each one not seen closed (`to_read`), and
+`fates` reads back with its first run.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import json
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import TYPE_CHECKING, Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
@@ -22,6 +25,7 @@ from canopy.core import contract, conversation, db, records, sql
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from datetime import datetime
 
 #: Where a run's stored result keeps the entries `_run` refused: the valid keys, and how many were not valid keys.
 STORED: Final = "follow_ups_unrecorded"
@@ -31,6 +35,10 @@ REASON: Final = "follow_up_unrecorded"
 MAX_NAMED: Final = 20
 #: How long an attention item's detail may be.
 MAX_DETAIL: Final = 2000
+#: How long a follow-up not seen closed goes unread before the tracker source is asked for it again.
+READ_EVERY: Final = timedelta(hours=1)
+#: The most follow-ups one read of the tracker source is asked for, the newest first.
+MAX_READ: Final = 100
 
 
 class _Reported(BaseModel):
@@ -199,6 +207,56 @@ def record(conn: sqlite3.Connection, checked: Checked, *, parent: str, run_id: i
     if late:
         _note_late(conn, run_id, late)
     return done
+
+
+@dataclass(frozen=True)
+class Fate(records.FollowUp):
+    """A follow-up with what became of it (DESIGN §18): a `records.FollowUp`, and read as one, with its first run."""
+
+    #: Its ticket's first run, and when it started; None for a follow-up never worked.
+    first_run_id: int | None = None
+    first_run_at: str | None = None
+    #: When the tracker source last read it; None for one never read.
+    read_at: str | None = None
+
+
+def fates(conn: sqlite3.Connection, parent: str) -> list[Fate]:
+    """Return what became of each follow-up `parent`'s runs filed, as the tracker source last read it (DESIGN §18).
+
+    Returns:
+        Each follow-up, in the order filed.
+    """
+    query = (
+        sql.select("f.*, r.id AS first_run_id, r.started_at AS first_run_at, o.observed_at AS read_at")
+        .from_("follow_ups f")
+        .left_join("runs r ON r.id = (SELECT min(id) FROM runs WHERE ticket_key = f.key)")
+        .left_join("observed_tickets o ON o.key = f.key")
+        .where("f.parent_key = ?", parent)
+        .order_by("f.at, f.key")
+    )
+    return records.fetch_all(conn, Fate, query)
+
+
+def to_read(conn: sqlite3.Connection, now: datetime) -> list[str]:
+    """Return the follow-ups the tracker source is asked for, so what becomes of each is observed (DESIGN §18, §30).
+
+    Each not seen closed and not read within `READ_EVERY`, at most `MAX_READ`, the newest filed first: one the query
+    finds is read with it, and any other within the hour, so a close is seen whether or not anyone worked it.
+
+    Returns:
+        Their keys.
+    """
+    since = db.format_time(now - READ_EVERY)
+    query = (
+        sql.select("f.key")
+        .from_("follow_ups f")
+        .left_join("observed_tickets o ON o.key = f.key")
+        .where("f.closed_at IS NULL")
+        .where("(o.observed_at IS NULL OR o.observed_at < ?)", since)
+        .order_by("f.at DESC, f.key")
+        .limit(MAX_READ)
+    )
+    return records.fetch_values(conn, str, query)
 
 
 @dataclass(frozen=True)

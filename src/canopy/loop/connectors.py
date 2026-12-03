@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, assert_never
 from urllib.parse import urlsplit, urlunsplit
 
@@ -19,7 +20,7 @@ from canopy.core import connector_runs, conversation, db, observe, records, revi
 from canopy.core.vocab import ConnectorRunStatus, PrState, SourceKind
 from canopy.loop import slack_replies
 from canopy.reviews import review_requests, waiting
-from canopy.runs import artifact_feed, drafts, drafts_manage
+from canopy.runs import artifact_feed, drafts, drafts_manage, follow_ups
 
 if TYPE_CHECKING:
     import sqlite3
@@ -98,13 +99,16 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
 def tracker_request(ctx: Context) -> observe.Request:
     """What a `tracker` source is asked: the query, and every ticket the state block lists, with its newest comment.
 
-    The newest is the newest the connector recorded, in `observed_comments`: what the overseer mirrored is apart.
+    The newest is the newest the connector recorded, in `observed_comments`: what the overseer mirrored is apart. The
+    follow-ups `follow_ups.to_read` names are asked for too, after them, so what becomes of each is observed (§18).
 
     Returns:
         The request.
     """
     stopped = conversation.stopped(ctx.conn)
     keys = [t.key for t in db.open_tickets(ctx.conn) if t.key not in stopped]
+    asked = set(keys)
+    keys += [k for k in follow_ups.to_read(ctx.conn, datetime.now(UTC)) if k not in asked and k not in stopped]
     commented = (
         records.view(_Commented, "ticket, max(commented_at) AS newest").from_("observed_comments").group_by("ticket")
     )
