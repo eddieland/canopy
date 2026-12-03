@@ -1,11 +1,12 @@
 """The monthly report's months that have ended, kept in memory as last read (DESIGN §11).
 
-A month that has ended changes little: a run that started in it may still end, a cost or a read of a run's or the
-runtime's sessions may land in it late, and the config the CI figures read may change. Each read stamps the months it
-serves (`monthly.Stamp`), and a month kept is served again only while its stamp, the journal's schema, and the config
-and workspace served (by identity, so any reload of the config reads it again) are those it was read with, and for
-`KEEP_SECONDS` at most: what canopy learns later about the month's tickets, PRs, and check heads, which the stamp does
-not cover, shows within that. The month holding now is never kept.
+A month that has ended changes little: a run that started in it may still report and end, a cost or a read of a run's
+or the runtime's sessions may land in it late, a ticket it marked done may be reopened or done again, and the config
+the CI figures read may change. Each read stamps the months it serves (`monthly.Stamp`), and a month kept is served
+again only while its stamp, the journal's schema, and the config and workspace served (by identity, so any reload of
+the config reads it again) are those it was read with, and for `KEEP_SECONDS` at most: what canopy learns later about
+its landed tickets' PRs, its check heads, and its reviews, which the stamp does not cover, shows within that. The
+month holding now is never kept.
 
 Kept on the `Backend`, so it lasts as long as the server, and bounded: at most as many months as a report reads.
 """

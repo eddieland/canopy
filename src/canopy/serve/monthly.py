@@ -229,9 +229,10 @@ class Span:
 class Stamp:
     """What a month's spend was read from, in figures that move whenever a row of it is written, read cheaply.
 
-    Equal stamps say the month's runs and sessions are as they were: none added, ended, or removed, and no cost or read
-    of a session's models landed since. They say nothing of what canopy learns later about the month's tickets, PRs, and
-    check heads, which its landings, CI figures, and reviews read as they stand now.
+    Equal stamps say the month's runs and sessions are as they were: none added, ended, or removed, no cost, tokens,
+    session, or read of a session's models landed since, and the tickets it marked done are the same ones. They say
+    nothing of what canopy learns later about those tickets' PRs, or the month's check heads and reviews, which its
+    landings, CI figures, and reviews read as they stand now.
     """
 
     #: The newest migration the journal has applied.
@@ -240,6 +241,9 @@ class Stamp:
     runs: Sequence[RunsStamp]
     #: The runtime's sessions that started in it.
     sessions: SessionsStamp
+    #: The tickets marked done in it as `spend.done_in` reads them, each as when, its key, and how, the earliest first:
+    #: one reopened, forgotten, or marked done again since leaves it.
+    done: Sequence[tuple[str, str, str]]
 
 
 @dataclass(frozen=True)
@@ -251,8 +255,18 @@ class RunsStamp(records.View):
     newest: int | None
     #: How many have ended.
     ended: int
-    #: What they cost: a `TOTAL`, 0.0 where none reported a cost.
+    #: What they cost: a `TOTAL`, 0.0 where none reported a cost, and how many reported one, so a cost of 0 shows.
     cost: float
+    costed: int
+    #: Their tokens, by kind, each a `TOTAL`: a running run's grow as it reports, and its last report may follow its
+    #: end.
+    input: float
+    output: float
+    reasoning: float
+    cache_read: float
+    cache_write: float
+    #: How many have a session, which tells the runtime's sessions that are canopy's (`runtime_sessions.sessions_in`).
+    with_session: int
     #: When canopy last read one's session for its models, which may fill its cost (`run_models`); None with none read.
     read_at: str | None
 
@@ -341,15 +355,21 @@ def stamps(conn: sqlite3.Connection, found: Iterable[Span]) -> dict[str, Stamp]:
     Returns:
         Each month's stamp.
     """
+    spans = list(found)
+    if not spans:
+        return {}
     with db.read_snapshot(conn):
         schema = db.schema_version(conn)
+        # Read once for every month, as the figures read it: a ticket's newest `done` decides its month.
+        done = done_in(conn, min(s.since for s in spans), max(s.until for s in spans))
         return {
             span.month: Stamp(
                 schema=schema,
                 runs=tuple(_runs_stamp(conn, table, span) for table in _STAMPED),
                 sessions=_sessions_stamp(conn, span),
+                done=tuple(sorted((at, key, how) for key, (how, at) in done.items() if span.since <= at < span.until)),
             )
-            for span in found
+            for span in spans
         }
 
 
@@ -368,6 +388,9 @@ def _runs_stamp(conn: sqlite3.Connection, table: RunTable, span: Span) -> RunsSt
         records.view(
             RunsStamp,
             "count(*) AS runs, max(r.id) AS newest, count(r.ended_at) AS ended, TOTAL(r.cost_usd) AS cost, "
+            "count(r.cost_usd) AS costed, TOTAL(r.tokens_input) AS input, TOTAL(r.tokens_output) AS output, "
+            "TOTAL(r.tokens_reasoning) AS reasoning, TOTAL(r.tokens_cache_read) AS cache_read, "
+            "TOTAL(r.tokens_cache_write) AS cache_write, count(r.session_id) AS with_session, "
             "max(m.read_at) AS read_at",
         )
         .from_("{} r LEFT JOIN run_model_reads m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)

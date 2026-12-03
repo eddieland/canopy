@@ -58,8 +58,8 @@ ready, or asked for review after, to the first review, each on GitHub's clock as
 a PR has no such time, read before canopy kept them, a proxy stands in, the tick that marked the ticket done and its
 first worker run that ended `done`; the page says which a figure used, rather than pass a proxy off as GitHub's own
 clock. A month that has ended is read once and kept in memory, read again when one of its runs or sessions is added,
-ends, or has its cost read late, when the config is read again, and hourly, so what canopy learns later of its
-tickets and PRs shows within the hour.
+reports, ends, or has its cost read late, when a ticket it marked done is reopened or done again, when the config is
+read again, and hourly, so what canopy learns later of its tickets' PRs shows within the hour.
 The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
 with each day's failed runs by kind, and the CI page: each check's red runs from the check runs canopy keeps (§35),
 whether a `resume` for `ci` turned them green on the next head, whether a rerun on the same head did, which tells a

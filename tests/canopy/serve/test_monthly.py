@@ -185,10 +185,12 @@ def test_a_month_counts_the_sessions_outside_canopy_beside_its_runs(tmp_path: Pa
 
 
 def test_a_months_stamp_moves_when_one_of_its_runs_or_sessions_is_written(tmp_path: Path, journals: Journals) -> None:
-    """A run that ends, a read of its session's models, a session read late: each moves its month's stamp alone."""
+    """A run that reports or ends, a read of its session, a ticket done again: each moves its month's stamp alone."""
     conn = journals.open(tmp_path / "canopy.db")
     ticket(conn, "PROJ-1", done=False)
+    ticket(conn, "PROJ-2")
     first = tick(conn, at(9, 2), 0.5)
+    decide(conn, first, "PROJ-2", at(9, 3))
     running = conn.execute(
         "INSERT INTO runs (tick_id, ticket_key, kind, branch, started_at, log_path) VALUES (?, 'PROJ-1', 'implement', "
         "'b', ?, 'l')",
@@ -203,7 +205,12 @@ def test_a_months_stamp_moves_when_one_of_its_runs_or_sessions_is_written(tmp_pa
         after = monthly.stamps(conn, spans)
         return [name for name, stamp in before.items() if after[name] != stamp]
 
-    assert moved(lambda: run(conn, tick(conn, at(10, 2), 0.25), "PROJ-1", at(10, 3))) == ["2026-10"]
+    october = tick(conn, at(10, 2), 0.25)
+    assert moved(lambda: run(conn, october, "PROJ-1", at(10, 3))) == ["2026-10"]
+    # September's run, still running, names its session, then reports a cost of nothing, then its tokens.
+    assert moved(lambda: db.set_run_progress(conn, running, "ses_run")) == ["2026-09"]
+    assert moved(lambda: conn.execute("UPDATE runs SET cost_usd = 0 WHERE id = ?", (running,))) == ["2026-09"]
+    assert moved(lambda: conn.execute("UPDATE runs SET tokens_output = 50 WHERE id = ?", (running,))) == ["2026-09"]
     ended = "UPDATE runs SET status = 'done', ended_at = ? WHERE id = ?"
     assert moved(lambda: conn.execute(ended, (at(10, 4), running))) == ["2026-09"]
     due = run_models.Due("runs", running, "ses_late", 0)
@@ -212,6 +219,9 @@ def test_a_months_stamp_moves_when_one_of_its_runs_or_sessions_is_written(tmp_pa
     late = SessionSpend("ses_old", None, "/home/me/notes", started, started, 0.75, 100, 20, 5, 300, 40)
     page = SessionPage("found", (late,), cursor=(started, "ses_old"))
     assert moved(lambda: runtime_sessions.record(conn, page)) == ["2026-09"]
+    # A ticket marked done in September and again in October is October's; reopened, it is neither's.
+    assert moved(lambda: decide(conn, october, "PROJ-2", at(10, 5))) == ["2026-09", "2026-10"]
+    assert moved(lambda: conn.execute("UPDATE tickets SET done = 0 WHERE key = 'PROJ-2'")) == ["2026-10"]
     # Read again, nothing written: every stamp as it was.
     assert moved(lambda: monthly.months(conn, NOW, 2, state_dir=STATE_DIR)) == []
     assert {s.schema for s in monthly.stamps(conn, spans).values()} == {db.schema_version(conn)}
