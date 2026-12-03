@@ -117,16 +117,30 @@ _COOLDOWN: Final = "cooldown"
 def monthly_report(backend: Backend, ctx: Context, months: int) -> MonthlyReport:
     """The last `months` local calendar months, the current one so far included, by the backend's clock.
 
+    A month that has ended is served as the backend kept it while nothing it was read from changed
+    (`closed_months`); the rest are read, and those that have ended kept.
+
     Returns:
         Each month, oldest first.
     """
+    now = backend.clock()
+    asked = monthly.spans(now, months)
+    ended = [s for s in asked if db.parse_time(s.until) <= now]
+    kept = backend.closed_months
+    at = backend.monotonic()
     with db.read_snapshot(ctx.conn):
-        found = monthly.months(ctx.conn, backend.clock(), months, state_dir=ctx.state_dir)
+        stamps = monthly.stamps(ctx.conn, ended)
+        served = {s.month: m for s in ended if (m := kept.get(ctx, s, stamps[s.month], at)) is not None}
+        found = monthly.months_of(ctx.conn, [s for s in asked if s.month not in served], state_dir=ctx.state_dir)
         read = runtime_sessions.last_read(ctx.conn)
         # Each month over the day pages' own reads, so a month and its days agree by construction.
-        rows = list(starmap(_month, zip(found, _figures(ctx, found), strict=True)))
+        rows = {m.month: m for m in starmap(_month, zip(found, _figures(ctx, found), strict=True))}
+    for span in ended:
+        if span.month in rows:
+            kept.keep(ctx, span, stamps[span.month], at, rows[span.month])
+    rows.update(served)
     return MonthlyReport(
-        months=rows,
+        months=[rows[s.month] for s in asked],
         sessions_read_at=db.parse_time(read.read_at) if read is not None else None,
     )
 

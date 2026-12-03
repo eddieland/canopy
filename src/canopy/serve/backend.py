@@ -8,7 +8,8 @@ SIGHUP does) or for a tick now (`loop.tick_now`, as `t` does), the attempt and r
 theirs, so `canopy loop` passes them in, and `python -m canopy.serve --mock` passes stand-ins over its seeded journal.
 Reading a pool is the pool's own `status` unless told otherwise, and the models and the skills the runtime lists its
 own answers: the mock has no pool or runtime to ask. The server keeps the model list it read for a
-few minutes (`Backend.model_list`), since each read starts the runtime; a run's dispatch reads its own.
+few minutes (`Backend.model_list`), since each read starts the runtime; a run's dispatch reads its own. It keeps the
+monthly report's months that have ended too (`closed_months`), since each costs seconds to read on a long journal.
 
 The loop's config and workspace map are read by each request as it opens, and replaced when the loop reads them again
 (`use`), so a request runs on one config throughout, the one the loop runs on.
@@ -36,6 +37,7 @@ from canopy.runtime import models as runtime_models
 from canopy.runtime import offerings
 from canopy.runtime.agents import Skills
 from canopy.serve import host
+from canopy.serve.closed_months import ClosedMonths
 from canopy.serve.host import Samples
 from canopy.serve.processes import ProcessWatch
 from canopy.serve.single_flight import SingleFlight
@@ -220,7 +222,8 @@ class Backend:
     #: The machine's processes, for the system resources page, each measured against the read before (processes.py).
     #: The mock's are a fixed list, as its machine is.
     processes: Callable[[], HostProcesses] = field(default_factory=lambda: ProcessWatch().read)
-    #: Seconds on a clock that only moves forward, for how long a model list read from the runtime is served.
+    #: Seconds on a clock that only moves forward, for how long a model list read from the runtime, and a month the
+    #: monthly report read, are served.
     monotonic: Callable[[], float] = field(default=time.monotonic)
     #: Held while a recording is transcribed (dictation.py), so a second is refused rather than started beside it: a
     #: speech model is the heaviest thing the server runs, and the operator records one field at a time.
@@ -232,6 +235,8 @@ class Backend:
         repr=False,
         compare=False,
     )
+    #: The months the monthly report read that had ended, each served again while nothing it was read from changed.
+    closed_months: ClosedMonths = field(default_factory=ClosedMonths, init=False, repr=False, compare=False)
     #: Held while `config` and `workspace` are read or replaced, so a request never gets one of each.
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
     #: Held while the model list is looked up or read, so requests that find none kept start one runtime, not one each.
