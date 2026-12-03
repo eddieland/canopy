@@ -55,7 +55,7 @@ from canopy.infra.text import one_line
 from canopy.loop import attention, readback
 from canopy.loop.render import phase_of
 from canopy.reviews import grants, review_requests
-from canopy.runs import drafts, feedback_items, feedback_plans, halt, policy
+from canopy.runs import drafts, feedback_items, feedback_plans, follow_ups, halt, policy
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
@@ -979,6 +979,7 @@ def _show_ticket(ctx: Context, key: str, *, every_plan: bool) -> None:
         _show_passed(ctx, key)
         _show_plans(ctx, ticket, every=every_plan)
         _show_feedback_plan(ctx, key)
+        _show_follow_ups(ctx, key)
     _show_runs(ctx, key)
     attachments_cli.listed(ctx, conversation.Ref(conversation.TICKET, key))
     _show_conversation(ctx, key, record)
@@ -1000,6 +1001,33 @@ def _show_passed(ctx: Context, key: str) -> None:
             f"by {who} in tick {p.tick_id}",
         )
         click.echo(f"    {p.url or p.pr_url}")
+
+
+def _show_follow_ups(ctx: Context, key: str) -> None:
+    """Print what became of each follow-up the ticket's runs filed, as the tracker source last read it (§18)."""
+    found = follow_ups.fates(ctx.conn, key)
+    if not found:
+        return
+    click.echo(f"\nFollow-ups ({len(found)}): each is worked only once labeled or started")
+    for f in found:
+        said = [f"filed {attention.age(f.at)} ago by run:{f.run_id}"]
+        if f.labeled_at is not None:
+            said.append(f"labeled {attention.age(f.labeled_at)} ago")
+        if f.first_run_id is not None and f.first_run_at is not None:
+            said.append(f"first run run:{f.first_run_id} {attention.age(f.first_run_at)} ago")
+        if f.labeled_at is None and f.first_run_id is None:
+            said.append("not labeled or started")
+        if f.closed_at is not None:
+            how = f" as {f.closed_as}" if f.closed_as is not None else ""
+            said.append(f"closed{how} {attention.age(f.closed_at)} ago")
+        elif f.misses >= follow_ups.MAX_MISSES:
+            said.append(f"the tracker source could not read it {f.misses} times in a row, so it is no longer asked for")
+        elif f.read_at is None:
+            said.append("not read yet")
+        else:
+            said.append(f"open when read {attention.age(f.read_at)} ago")
+        repo = f" ({f.repo})" if f.repo is not None else ""
+        click.echo(f"  {f.key}{repo}  {'; '.join(said)}")
 
 
 def _forget_line(forget: records.Forget) -> str:
