@@ -1,13 +1,15 @@
 """What CI did on the PRs canopy observed (DESIGN §11): the CI page's report, over a journal of check runs by hand."""
 
+import fnmatch
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
+from unittest import mock
 
 import pytest
 
-from canopy.core import ci, db, records, spend
+from canopy.core import ci, db, records, spend, workspace
 from canopy.core.vocab import CheckConclusion, ResumeReason, RunKind, RunStatus
 from canopy.core.workspace import CheckRole, CheckRules
 from tests.canopy.helpers import check_ran, earlier, in_zone, kicked, worker_ran
@@ -129,6 +131,32 @@ def test_a_check_its_repository_says_is_not_ci_counts_no_run(
     ]
     assert found.series == ["e2e", "build", "docs", "unit"]
     assert [list(d.red) for d in found.per_day[-3:]] == [[0, 0, 0, 0], [1, 1, 1, 0], [1, 0, 0, 0]]
+
+
+def test_a_check_is_matched_against_its_repositorys_patterns_once_a_read(tmp_path: Path, journals: Journals) -> None:
+    """A report tests a check's name on every run of it, so `not_ci` matches each name only the first time in a read."""
+    conn = journals.open(tmp_path / "canopy.db")
+    db.touch_ticket(conn, "PROJ-1", "/ws")
+    db.touch_ticket(conn, "PROJ-2", "/ws")
+    records.insert(records.TicketUnit, ticket_key="PROJ-1", repo="web", pr_url=PR_1).run(conn)
+    records.insert(records.TicketUnit, ticket_key="PROJ-2", repo="web", pr_url=PR_2).run(conn)
+    rules = CheckRules(roles={"review/*": CheckRole.HUMAN, "deploy *": CheckRole.MERGE})
+
+    def glob(pattern: str, name: str) -> bool:
+        # The names hold no `[` or `\`, so `fnmatch` matches them as the rules' own matcher does.
+        return fnmatch.fnmatchcase(name, pattern)
+
+    with mock.patch.object(workspace, "_glob_matches", autospec=True, side_effect=glob) as matches:
+        skip = ci.not_ci(conn, lambda _repo: rules, [PR_1, PR_2])
+        # Both PRs' repository is `web`, so a name tested on either is matched once.
+        assert ["review/owners" in skip[pr] for pr in (PR_1, PR_2, PR_1)] == [True] * 3
+        assert ["build" in skip[pr] for pr in (PR_2, PR_1, PR_2)] == [False] * 3
+    assert sorted(c.args for c in matches.call_args_list) == [
+        ("deploy *", "build"),
+        ("deploy *", "review/owners"),
+        ("review/*", "build"),
+        ("review/*", "review/owners"),
+    ]
 
 
 def test_a_commit_status_counts_as_its_runs_and_one_still_running_not_at_all(
