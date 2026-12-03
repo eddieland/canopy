@@ -47,18 +47,21 @@ model = "provider/model@high"
   chore's result, under the contract it has today (§19), so findings, attention, dismissals, and sinks are untouched.
 - **A chore with steps** sets no `prompt`, `cmd`, or `model` of its own. When it may start, `when`, `max_findings`,
   `whole_summary`, `cwd`, and `workspaces` stay the chore's.
-- **What a step is given.** A command reads one JSON object on stdin: the chore, the step, `now`, when the latest
-  run and the latest `ok` run started and ended, and `inputs`, each needed step's output by name. An agent step reads
-  the same in the section canopy generates, which its prompt file cannot drop, each input marked as data (T1). A
-  step's output is never put into an argv, an environment variable, a path, or the instructions of a prompt, and the
-  config has no way to ask for it: no `{steps.x}` in any key.
+- **What a step is given.** A command reads one JSON object on stdin: the chore, the step, `now`, when the latest run
+  and the latest `ok` run started and ended, and `inputs`, each needed step's output by name. An agent step reads its
+  inputs in the section canopy generates, which its prompt file cannot drop, each marked as data (T1), beside everything
+  that section holds for a chore today (§19): the operator's notes, the latest run, the open findings with their ids,
+  and the result contract, so the last step keeps a standing problem's id. A step's output is never put into an argv, an
+  environment variable, a path, or the instructions of a prompt, and the config has no way to ask for it: no `{steps.x}`
+  in any key.
 - **What a step gives.** A command's output is its stdout, text, or JSON when it says `output = "json"`, which must
   then parse. It is bounded, and a step past the bound fails rather than being cut, since half a document reads as a
   whole one. Exit 0 is success and anything else a failure. A non-final agent step reports a bounded text through
   the result tool (stage 3).
 - **A gate** is a command with `gate = true`: exit 0 goes on, exit 1 ends the run there, and anything else is a
   failure. A run a gate ended is `skipped`, a new status: the open findings stand, as after a run that failed, since
-  nothing was checked; it raises nothing and notifies nothing; and the next run waits `every_minutes` from it, as from
+  nothing was checked; it raises nothing, records no event for a sink, and is no failure to health or spend; and the
+  next run waits `every_minutes` from it, as from
   any run. A chore whose every condition a gate can check needs no `when`, so the harness runs it and no overseer run
   is spent on it (§37).
 - **Failure.** A step that fails or times out ends the run with that status, the steps after it are recorded as not
@@ -87,7 +90,9 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
   - `canopy show chore:NAME` and `canopy chore history` list a run's steps, each with its status, time, and cost; a
     run printed whole prints each step's output, as data.
   - `canopy chore try NAME --until STEP` runs up to a step and prints its output, recording nothing: how a command
-    is got right before a model is paid to read it. `try` with no flag is a real run, as today.
+    is got right before a model is paid to read it. It is refused while the chore runs, as any try is, and what it
+    prints has control characters dropped, as every page that prints a step's output does. `try` with no flag is a
+    real run, as today.
   - A dry run checks the same guards and starts nothing (D036). Gates are not run by it.
 
 - **Stage 2, shown and used.** The web UI's page of a chore's run lists its steps as the CLI does, with each output
@@ -109,10 +114,10 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
   alone, as every input. `TRUST_MODEL.md` changes in its PR, which says what that lets the loop do; canopy goes on
   assuming a chore's commands only read (§7), and whether one may write stays §19's open question, settled apart.
 
-- **Guards in code** (§4, T3): only a tick starts a chore, and a step starts only inside its chore's run; one run of
-  a chore at a time, no sooner than `every_minutes`, within its days and hours and `max_chores`; the steps of a chore
-  and the size of each output are bounded; each step has its timeout and the run its own; the graph is the config's,
-  so no step adds, drops, reorders, or repeats one; nothing retries.
+- **Guards in code** (§4, T3): only a tick or the operator's try starts a chore's run, and a step starts only inside its
+  chore's run; one run of a chore at a time, no sooner than `every_minutes`, within its days and hours and `max_chores`;
+  the steps of a chore and the size of each output are bounded; each step has its timeout and the run its own; the graph
+  is the config's, so no step adds, drops, reorders, or repeats one; nothing retries.
 
 - **Not in this milestone, with what would bring each:**
   - Steps side by side: when a chore's independent steps, run in turn, pass its timeout in real use. It needs a
@@ -150,11 +155,13 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
   - Stage 1: each graph error, naming its step; a chore with steps that sets `prompt`, and one whose command would
     follow an agent step, refused; steps run in an order that respects `needs`, each given the others' output and
     nothing else; a command's stdin, whole; output past the bound, and JSON that does not parse, failing the step; a
-    gate's three exits, with a `skipped` run leaving the open findings, raising nothing, and holding the next run by
-    `every_minutes`; a failed step's later steps recorded as not run; a step's timeout and the run's; a run killed
-    mid-step reconciled; each guard a one-agent chore has, on a chore with steps; `try --until` recording nothing; a
-    chore with no steps as before, in the journal and in the overseer's state block (a snapshot); the migration's
-    companion, the row type, and `test_layers.py`.
+    gate's three exits, with a `skipped` run leaving the open findings, raising nothing, sending no sink an event,
+    counted as no failure by health and spend, and holding the next run by `every_minutes`; the last step's prompt
+    holding the open findings and their ids; `try --until` refused while the chore runs, and a control character in a
+    step's output not printed; a failed step's later steps recorded as not run; a step's timeout and the run's; a run
+    killed mid-step reconciled; each guard a one-agent chore has, on a chore with steps; `try --until` recording
+    nothing; a chore with no steps as before, in the journal and in the overseer's state block (a snapshot); the
+    migration's companion, the row type, and `test_layers.py`.
   - Stage 2: the run's page through the web's mock `backend`, and the UI's own tests and spec.
   - Stage 3: two agent steps, each on its model, each cost on its row and their sum on the run's; a non-final
     step's result that does not validate failing the step; a step that stops the run; the tool-less definition
