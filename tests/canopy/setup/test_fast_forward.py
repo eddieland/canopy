@@ -125,6 +125,32 @@ def test_an_untracked_file_the_fast_forward_would_overwrite_holds_it_back(
     assert (ws.clone("api") / "notes.txt").read_text() == "the operator's\n"
 
 
+def test_a_long_refusal_is_cut_on_its_line_and_logged_whole(
+    ws: Ws,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A refusal past what the report shows is cut within its one line, and the log it names holds every file."""
+    other = tmp_path / "other-api"
+    git("clone", "--quiet", str(ws.origins["api"]), str(other), cwd=tmp_path)
+    names = [f"notes-{n:02}-{'x' * 30}.txt" for n in range(30)]
+    for name in names:
+        (other / name).write_text("theirs\n")
+        (ws.clone("api") / name).write_text("the operator's\n")
+    git("add", *names, cwd=other)
+    git("commit", "--quiet", "-m", "notes", cwd=other)
+    git("push", "--quiet", "origin", "main", cwd=other)
+
+    assert main(["workspace", "sync"]) == 0
+
+    log = ws.state_dir / "canopy.log"
+    [line] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("api: not fast-forwarded: ")]
+    assert line.endswith(f"... [the whole is in {log}]")
+    logged = [json.loads(line) for line in log.read_text().splitlines()]
+    whole = next(line["output"] for line in logged if line["msg"] == "git said more than sync reports")
+    assert all(name in whole for name in names)
+
+
 def test_a_dry_run_fetches_nothing(ws: Ws, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     before = git("rev-parse", "origin/main", cwd=ws.clone("api"))
     origin_moves_on(ws, "api", tmp_path)

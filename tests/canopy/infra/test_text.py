@@ -1,5 +1,6 @@
 """`text.quoted`: untrusted text as a Markdown quote that no line of it can leave; `text.head`, long output cut."""
 
+import re
 from pathlib import Path
 
 from hypothesis import given
@@ -40,9 +41,21 @@ def test_head_cuts_a_first_line_too_long_to_keep_whole() -> None:
     assert text.head("0123456789", 8, whole_in=Path("log")) == "01234...\n[the whole is in log]"
 
 
-@given(st.text(), st.integers(min_value=3, max_value=50))
+@given(st.text(), st.integers(min_value=0, max_value=50))
 def test_head_keeps_only_whole_lines_of_text_cut_after_its_first(value: str, limit: int) -> None:
-    kept = text.head(value, limit).splitlines()
+    """What is kept is the first lines whole, within `limit`, or the first line cut; the marker counts the rest."""
+    out = text.head(value, limit)
+    if len(value) <= limit:
+        assert out == value
+        return
     lines = value.splitlines()
-
-    assert kept == lines or kept[1:-1] == lines[1 : len(kept) - 1]
+    *body, last = out.split("\n")
+    if re.fullmatch(r"\[\d+ more lines? not shown\]", last):
+        assert last == f"[{len(lines) - len(body)} more line{'s' if len(lines) - len(body) != 1 else ''} not shown]"
+    else:
+        body.append(last)
+    assert len("\n".join(body)) <= limit
+    if body == lines[: len(body)]:
+        return
+    [cut] = body
+    assert lines[0].startswith(cut.removesuffix("...")) if limit >= len("...") else cut == lines[0][:limit]

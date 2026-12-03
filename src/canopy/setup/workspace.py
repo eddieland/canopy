@@ -48,6 +48,8 @@ _GIT_TIMEOUT_SECONDS: Final = 30
 _FETCH_TIMEOUT_SECONDS: Final = 900
 #: The most of what git said that sync's report shows; the rest is cut at a line, and the whole logged.
 _REPORTED_CHARS: Final = 500
+#: The most of what git said that sync logs: past it, the log holds this much and the report does not name the log.
+_LOGGED_CHARS: Final = 1_000_000
 
 MAP_TEXT: Final = """\
 # Workspace map
@@ -341,9 +343,18 @@ def _reported(said: str, repo: workspace.Repo, command: str) -> str:
     """
     if len(said) <= _REPORTED_CHARS:
         return said
-    fields = {"repo": repo.name, "command": command, "output": said}
+    return head(said, _REPORTED_CHARS, whole_in=_logged(said, repo, command))
+
+
+def _logged(said: str, repo: workspace.Repo, command: str) -> Path | None:
+    """Log what git `command` said in `repo`, up to `_LOGGED_CHARS` of it, so what sync's report cuts can be read.
+
+    Returns:
+        The log that holds the whole of `said`; None when no log file is written or `said` was past the bound.
+    """
+    fields = {"repo": repo.name, "command": command, "output": said[:_LOGGED_CHARS]}
     logs.for_tick(None).warning("git said more than sync reports", extra=fields)
-    return head(said, _REPORTED_CHARS, whole_in=logs.current_file())
+    return logs.current_file() if len(said) <= _LOGGED_CHARS else None
 
 
 def _remove_staging(staging: Path) -> None:
@@ -525,7 +536,11 @@ class _Git:
         if result.returncode == 0:
             return None
         said = " ".join((result.stderr.strip() or result.stdout.strip()).split()).removeprefix("error: ")
-        return f"git {args[0]} refused: {said[:500]}"
+        if len(said) > _REPORTED_CHARS:
+            # One line, so cut within it; the whole, line breaks and all, goes to the log the report names.
+            whole_in = _logged(result.stderr.strip() or result.stdout.strip(), self.repo, args[0])
+            said = said[: _REPORTED_CHARS - 3] + "..." + (f" [the whole is in {whole_in}]" if whole_in else "")
+        return f"git {args[0]} refused: {said}"
 
     def _run(self, args: Sequence[str], timeout: int, ok_codes: Collection[int]) -> procs.Result:
         try:

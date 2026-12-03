@@ -42,7 +42,8 @@ def one_line(text: str) -> str:
 def head(text: str, limit: int, *, whole_in: Path | None = None) -> str:
     """`text` cut to at most `limit` characters at a line boundary, saying how many lines it left out, and where.
 
-    A first line longer than `limit` is itself cut, ended with "...", as no line boundary falls within it.
+    A first line longer than `limit` is itself cut, ended with "..." where `limit` leaves room for it, as no line
+    boundary falls within it.
 
     Args:
         text: What a program printed.
@@ -63,7 +64,7 @@ def head(text: str, limit: int, *, whole_in: Path | None = None) -> str:
             break
         kept.append(line)
     if not kept:
-        kept = [lines[0][: max(limit - 3, 0)] + "..."]
+        kept = [lines[0][: limit - 3] + "..." if limit >= len("...") else lines[0][: max(limit, 0)]]
     dropped = len(lines) - len(kept)
     said = [f"{dropped} more line{'s' if dropped != 1 else ''} not shown"] if dropped else []
     if whole_in is not None:
