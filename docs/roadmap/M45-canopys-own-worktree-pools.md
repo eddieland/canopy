@@ -258,7 +258,8 @@ lists treehouse's pool beside canopy's after a switch, and the files seeding wro
      its base, and `cache/warm.bin` at its inode; and no `canopy lease with no running worker` line for B's slot.
   3. `canopy workspace sync --dry-run`: A's slot to move, B's waiting, the idle one kept for its changes, nothing
      changed on disk. `canopy workspace sync`: A's slot moved into `pools/toy-calc/`, its cache at the same inode and
-     its row's `seeded` naming `settings.local`; B's slot waiting; the idle one kept, named with `stray.txt`; exit 1.
+     its row's `seeded` naming `settings.local`; B's slot waiting; the idle one kept, named with `stray.txt`,
+     in a warning; exit 0.
   4. Remove `stray.txt`, and `canopy stop --now` B. Expect its slot returned in place, as A's was. Sync: both moved,
      `.treehouse/` gone, `slots: 3 of 3`, exit 0.
   5. Start a run. Expect it to reuse a moved slot, `settings.local` reading `v1`, no quarantine, and `cache/warm.bin`
