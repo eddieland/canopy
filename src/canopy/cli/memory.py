@@ -220,7 +220,7 @@ def cmd_lessons(click_ctx: click.Context, repo: str | None, *, every: bool, dige
         raise click.UsageError(f"--{'json' if as_json else 'all'} lists lessons: give it without --digest")
     ctx = open_context(click_ctx)
     if as_json:
-        click.echo(reports.read_lessons(ctx, reports.MemoryLessons(repo=repo, all=every)))
+        click.echo(reports.read_lessons(ctx, reports.MemoryLessons(repo=repo), every=every))
         return 0
     _print_modes(ctx)
     if digest:

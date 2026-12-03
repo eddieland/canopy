@@ -313,8 +313,7 @@ REPORT_TOOLS: Final = (
     _report(
         reports.MEMORY_LESSONS,
         "The lessons the operator promoted, as JSON (lessons), each with its reads, citations, review date, and any "
-        "run's report that it is wrong, and with all those replaced and forgotten too, each with its status and why; "
-        "and each memory tier's mode (modes).",
+        "run's report that it is wrong; and each memory tier's mode (modes).",
         reports.MemoryLessons,
         reports.read_lessons,
     ),

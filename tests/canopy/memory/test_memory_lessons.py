@@ -429,15 +429,17 @@ def test_memory_lessons_all_lists_replaced_and_forgotten_lessons_with_their_read
     scenario.operator("memory", "forget", str(gone.id))
     [new] = memory.active_lessons(conn)
     assert [m["id"] for m in json.loads(scenario.operator("memory", "lessons", "--json").out)["lessons"]] == [new.id]
+    in_force = (
+        f"\n  {new.id}  `api-tests`; edited from lesson {old.id} at {new.approved_at} from proposal "
+        f"{old.promoted_from}; review at {new.review_at}; read by no run\n      Newer words.\n"
+    )
     shown = scenario.operator("memory", "lessons").out
+    assert in_force in shown
     assert f"\n  {old.id}  " not in shown
     assert "`lint`" not in shown
     out = scenario.operator("memory", "lessons", "--all").out
     # The lesson in force first, its line as the listing without --all prints it, then the version it replaced.
-    assert (
-        f"\n  {new.id}  `api-tests`; edited from lesson {old.id} at {new.approved_at} from proposal "
-        f"{old.promoted_from}; review at {new.review_at}; read by no run\n"
-    ) in out
+    assert in_force in out
     assert (
         f"\n  {old.id}  `api-tests`  superseded, edited into lesson {new.id}; promoted at {old.approved_at} from "
         f"proposal {old.promoted_from}; read by 1 run (last at {started}), cited by 1 (last at {cited})\n"

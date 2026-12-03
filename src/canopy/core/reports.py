@@ -142,11 +142,6 @@ class MemoryLessons(Request):
             description="Only the lessons a run in this repository is served: its own and every one's.",
         ),
     ] = None
-    #: Replaced and forgotten lessons too.
-    all: Annotated[
-        StrictBool,
-        Field(description="Also list replaced lessons, and forgotten ones as tombstones."),
-    ] = False
 
 
 class MemoryProposals(Request):
@@ -200,15 +195,19 @@ def read_spend(ctx: Context, request: Spend) -> str:
     return report_json(spend_dict(spend.breakdown(ctx.conn, now, request.days, state_dir=ctx.state_dir), month))
 
 
-def read_lessons(ctx: Context, request: MemoryLessons) -> str:
+def read_lessons(ctx: Context, request: MemoryLessons, *, every: bool = False) -> str:
     """List the lessons in force, of `request.repo` if it names one, as `canopy memory lessons --json` prints them.
 
-    With `request.all`, the lessons replaced and forgotten too, each with its reads and citations.
+    Args:
+        ctx: The workspace's context.
+        request: What to list.
+        every: The lessons replaced and forgotten too, as `--all` lists them. The operator's alone: the report tool
+            takes no such field, since a replaced lesson's words are served to no run.
 
     Returns:
         The tiers' modes and the lessons, as JSON.
     """
-    found = memory.lessons(ctx.conn, every=request.all)
+    found = memory.lessons(ctx.conn, every=every)
     lessons = [m for m in found if request.repo is None or m.repo in (None, request.repo)]
     seen = memory.reads(ctx.conn, [m.id for m in lessons])
     return report_json({"modes": _modes(ctx), "lessons": [_lesson_json(ctx, m, read_of(seen, m)) for m in lessons]})
