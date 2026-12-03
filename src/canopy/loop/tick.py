@@ -884,7 +884,19 @@ def _after_overseer(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_ru
         _spawn(ctx, tick_id, log)
     _upkeep(ctx, tick_id, log, dry_run=dry_run)
     if not dry_run:
+        _post_done_comments(ctx, log)
+
+
+def _post_done_comments(ctx: Context, log: logs.TickAdapter) -> None:
+    """Post the done comments that wait (§46). What it raises is logged, never the tick's outcome.
+
+    The tick's runs have started by now, and a comment whose post was cut short stays claimed, which the next tick
+    records as unknown and never posts again.
+    """
+    try:
         done_comments.post(ctx, log)
+    except Exception as e:
+        log.exception("posting the done comments raised", extra={"error": str(e)})
 
 
 def _upkeep(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:

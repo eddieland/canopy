@@ -6,15 +6,16 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
+from unittest import mock
 
 import pytest
 
 from canopy.core import config, conversation, db, records, workspace
 from canopy.core.context import Context
-from canopy.core.vocab import DoneCommentStatus, PrState, StartStatus, TicketState
+from canopy.core.vocab import DoneCommentStatus, PrState, StartStatus, TicketState, TickStatus
 from canopy.infra import logs, procs
 from canopy.loop import done_comments
-from tests.canopy.helpers import KEY, READ_PR, TRACKER_POSTS, decides, reads, ticket_sets
+from tests.canopy.helpers import KEY, READ_PR, TRACKER_POSTS, decides, last_tick, reads, ticket_sets
 from tests.canopy.scenario_helpers import Scenario
 from tests.conftest import CanopyEnv
 
@@ -127,6 +128,22 @@ def test_a_ticket_marked_done_with_its_pr_merged_gets_one_marked_comment(
     scenario.operator("forget", KEY)
     scenario.tick(ticket_sets(KEY, done=True), decides(KEY, "done", f"merged: {READ_PR}"))
     assert len(reads(github_state, "post")) == 1
+
+
+def test_a_post_that_raises_does_not_fail_the_tick(scenario: Scenario, github_state: Path) -> None:
+    scenario.configures("private", **ON)
+    scenario.seen()
+    db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=READ_PR)
+    github(github_state, prs={READ_PR: {"pr": {"state": "merged"}}})
+    with mock.patch.object(done_comments, "post", autospec=True, side_effect=RuntimeError("no journal")):
+        scenario.tick(ticket_sets(KEY, done=True), decides(KEY, "done", "merged"))
+    assert last_tick(scenario.conn).status is TickStatus.OK
+    assert [row.status for row in comments(scenario.conn)] == [DoneCommentStatus.WAITING]
+    assert reads(github_state, "post") == []
+
+    # The next tick posts it.
+    scenario.tick()
+    assert [row.status for row in comments(scenario.conn)] == [DoneCommentStatus.SENT]
 
 
 def test_a_dry_run_notes_and_posts_nothing(scenario: Scenario, github_state: Path) -> None:
