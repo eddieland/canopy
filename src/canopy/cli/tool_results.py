@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 #: How many days the report reads unless told otherwise: the two weeks the milestone measures over.
 DEFAULT_DAYS: Final = 14
 #: A tool's columns, as the table's head names them.
-_HEADS: Final = ("tool", "calls", "chars", "median", "share", "cut", "unknown", "repeated")
+_HEADS: Final = ("tool", "calls", "errors", "chars", "median", "share", "cut", "unknown", "repeated")
 _MIB: Final = 1024 * 1024
 
 
@@ -39,9 +39,10 @@ _MIB: Final = 1024 * 1024
 def cmd_tool_results(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     """Measure, per role and tool, what the tool calls of the last days' runs returned into their context.
 
-    Each ended run's transcript is read: per tool, its calls, the characters they returned in total and at the median,
-    and the share of the role's characters that is; cut counts the results the runtime said it cut, unknown those it
-    said nothing of, and repeated the reads of a path the same run had read already. A shell call counts as the program
+    Each ended run's transcript is read: per tool, its calls, those that ended in an error, the characters they
+    returned in total and at the median, and the share of the role's characters that is; cut counts the results the
+    runtime said it cut, unknown those it said nothing of, and repeated the reads of a path the same run had read
+    already, a path in the run's worktree matched whether written from it or in full. A shell call counts as the program
     it runs, as `$ gh run view`. Per role, the characters its runs' `status` calls sent, and the calls the permission
     rules refused, by permission, where the runtime names it. A log is read to the transcript's bound, which the report
     names, and a run whose log holds more is counted as cut.
@@ -51,6 +52,7 @@ def cmd_tool_results(click_ctx: click.Context, *, days: int, as_json: bool) -> i
         ctx.conn,
         datetime.now(UTC),
         days,
+        root=ctx.workspace.root,
         state_dir=ctx.state_dir,
         version=ctx.config.runtime.version,
     )
@@ -114,6 +116,7 @@ def _cells(tool: ToolResult) -> tuple[str, ...]:
     return (
         tool.tool,
         str(tool.calls),
+        str(tool.errors),
         count_text(tool.chars),
         count_text(round(tool.median)),
         share,
