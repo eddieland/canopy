@@ -38,7 +38,7 @@ import { Mark, MarkedText } from '@/components/marked-text'
 import { MoreLines } from '@/components/more-lines'
 import { OrderToggle } from '@/components/order-toggle'
 import { Empty, Panel, PanelHeader, PanelScroll, PanelSkeleton } from '@/components/panel'
-import { Mark as RunMark, RichText } from '@/components/rich-text'
+import { InlineText, Mark as RunMark, RichText } from '@/components/rich-text'
 import { RowGrid, RowLine } from '@/components/rows'
 import { RunProgress } from '@/components/run-progress'
 import { Chip, RunDot } from '@/components/status'
@@ -974,7 +974,7 @@ function Posted({ call }: { call: CallCard }) {
                     <div className="flex max-w-3xl flex-col gap-2">
                         <p className="text-xs text-status-blocked">asks the operator</p>
                         <p className="text-sm font-medium text-pretty">
-                            <LinkedText text={question.ask} />
+                            <InlineText text={question.ask} />
                         </p>
                         <ol className="flex flex-col gap-1">
                             {/* A question's options never reorder. */}
@@ -985,7 +985,7 @@ function Posted({ call }: { call: CallCard }) {
                                         chosen={false}
                                         recommended={LETTERS[i] === question.recommend}
                                     >
-                                        <LinkedText text={option} />
+                                        <InlineText text={option} />
                                     </LetteredOption>
                                 </li>
                             ))}

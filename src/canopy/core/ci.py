@@ -333,7 +333,11 @@ def not_ci(conn: sqlite3.Connection, roles: CheckRoles, prs: Iterable[str]) -> d
         repository the map does not have.
     """
     units = records.view(_UnitPr).from_("ticket_units").where_in("pr_url", tuple(prs)).all(conn)
-    return {unit.pr_url: roles(unit.repo).not_ci for unit in units}
+    by_repo: dict[str | None, _Remembered] = {}
+    for unit in units:
+        if unit.repo not in by_repo:
+            by_repo[unit.repo] = _Remembered(roles(unit.repo).not_ci)
+    return {unit.pr_url: by_repo[unit.repo] for unit in units}
 
 
 @dataclass(frozen=True)
@@ -342,6 +346,27 @@ class _UnitPr(records.View):
 
     pr_url: str
     repo: str | None
+
+
+class _Remembered:
+    """A repository's checks whose failure is not CI's, each name tested against its map once for the one read.
+
+    A report tests a check's name on every run of it, and matching a name against the map's patterns is what costs.
+    The answers are kept only as long as the read that made them, so no map that changes is read stale.
+    """
+
+    def __init__(self, names: Container[str]) -> None:
+        self._names = names
+        #: Whether each name tested so far is in `names`.
+        self._known: dict[str, bool] = {}
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        known = self._known.get(name)
+        if known is None:
+            known = self._known[name] = name in self._names
+        return known
 
 
 def _window(

@@ -1086,6 +1086,8 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
         ("spend", {"days": 367}, "days: Input should be less than or equal to 366"),
         ("spend", {"days": "7"}, "days: Input should be a valid integer"),
         ("memory-lessons", {"repo": "../web"}, "invalid repository name '../web'"),
+        # A replaced lesson's words are served to no run: `--all` is the operator's command alone.
+        ("memory-lessons", {"all": True}, "all: Extra inputs are not permitted"),
         ("memory-list", {"key": "PROJ 1"}, "invalid ticket key 'PROJ 1'"),
         ("memory-proposals", {"all": True}, "all: Extra inputs are not permitted"),
         ("decisions", {"tick": 99}, "no tick 99"),

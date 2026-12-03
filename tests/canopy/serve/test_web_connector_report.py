@@ -162,6 +162,39 @@ def test_the_connectors_report_counts_each_sources_runs_ticks_and_polls_alike(ca
     assert (now_["github"]["status"], now_["github"]["stale"], now_["github"]["tick_id"]) == ("ok", False, None)
 
 
+def test_the_connectors_report_ranks_lengths_and_totals_the_window_before_alike(canopy_env: CanopyEnv) -> None:
+    """Eleven runs' median and p90 by nearest rank, the newest run's kind, and a window's totals as its report has."""
+    ctx = context(canopy_env)
+    db.migrate(ctx.conn, resources.migrations_dir())
+    conn = ctx.conn
+    start, end = spend.window(datetime.now(UTC), spend.DEFAULT_DAYS)
+    # Lengths 0 to 10 minutes out of order, the 0 a clock that went back, every third run short, and the last a vcs's.
+    for i, minutes in enumerate([4, -1, 9, 2, 10, 7, 1, 5, 8, 3, 6]):
+        ran(
+            conn,
+            GONE,
+            start + timedelta(days=1, hours=2 + i),
+            ConnectorRunStatus.PARTIAL if i % 3 == 0 else ConnectorRunStatus.OK,
+            minutes=minutes,
+            kind=SourceKind.VCS if i == 10 else SourceKind.TRACKER,
+            refused={"ticket": i % 2},
+        )
+
+    found = connector_runs.between(conn, ctx.config, start, end)
+    [source] = found.sources
+    assert (source.kind, source.runs, source.ok, source.partial) == (SourceKind.VCS, 11, 7, 4)
+    assert (source.median_minutes, source.p90_minutes, source.longest_minutes) == (
+        pytest.approx(5),
+        pytest.approx(9),
+        pytest.approx(10),
+    )
+    totals = connector_runs.totals(conn, start, end)
+    assert (totals.since, totals.until) == (found.since, found.until)
+    assert (totals.runs, totals.short, totals.refused) == (found.runs, found.short, found.refused) == (11, 4, 5)
+    empty = connector_runs.totals(conn, *spend.window_before(found.since, spend.DEFAULT_DAYS))
+    assert (empty.runs, empty.short, empty.refused) == (0, 0, 0)
+
+
 def test_the_connectors_report_counts_the_mocks_four_days_of_runs(backend: Backend) -> None:
     """The mock's week: two sources' polls and ticks' runs, four of them short, and `jira` stale."""
     c = client(None, backend)

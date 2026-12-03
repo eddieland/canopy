@@ -267,7 +267,7 @@ def connectors_report(backend: Backend, ctx: Context, days: int) -> ConnectorsRe
     with db.read_snapshot(ctx.conn):
         sources = connector_runs.statuses(ctx.conn, ctx.config, now)
         found = connector_runs.report(ctx.conn, ctx.config, now, days)
-        before = connector_runs.between(ctx.conn, ctx.config, *spend.window_before(found.since, days))
+        before = connector_runs.totals(ctx.conn, *spend.window_before(found.since, days))
     return ConnectorsReport(
         days=found.days,
         since=db.parse_time(found.since),
