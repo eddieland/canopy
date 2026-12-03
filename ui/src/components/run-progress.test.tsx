@@ -24,6 +24,11 @@ const CARD: RunCard = {
     question: null,
 }
 
+// What each element found says.
+function texts(found: readonly HTMLElement[]): (string | null)[] {
+    return found.map((element) => element.textContent)
+}
+
 beforeEach(() => {
     vi.useFakeTimers({ now: Date.parse('2026-10-08T12:30:00Z') })
 })
@@ -63,12 +68,10 @@ describe('RunProgress', () => {
         )
         const card = screen.getByTestId('run-progress')
         expect(card.textContent).not.toMatch(/[*`]/u)
-        expect(screen.getByText('callback').tagName).toBe('STRONG')
-        expect(screen.getByText('make test').tagName).toBe('CODE')
-        expect(screen.getByText('the').tagName).toBe('EM')
-        expect(screen.getByText('12/12').tagName).toBe('CODE')
-        expect(screen.getByText('LoginButton').tagName).toBe('CODE')
-        expect(screen.getByText('down').tagName).toBe('STRONG')
+        expect(card.textContent).toContain('The callback is in')
+        expect(texts(within(card).getAllByRole('strong'))).toEqual(['callback', 'down'])
+        expect(texts(within(card).getAllByRole('code'))).toEqual(['12/12', 'make test', 'LoginButton'])
+        expect(texts(within(card).getAllByRole('emphasis'))).toEqual(['the'])
     })
 
     it('marks running progress stale once its time comes, without a new read', () => {
@@ -111,7 +114,7 @@ describe('RunProgressLine', () => {
     it('sets what it does now as the agent wrote it, its markers gone', () => {
         render(<RunProgressLine card={{ ...CARD, now: 'running `make test`' }} />)
         expect(screen.getByTestId('run-progress-line').textContent).toContain('running make test6m ago')
-        expect(screen.getByText('make test').tagName).toBe('CODE')
+        expect(texts(screen.getAllByRole('code'))).toEqual(['make test'])
     })
 })
 
@@ -232,15 +235,13 @@ describe('RunProgress question', () => {
             options: ['rename it `sign_in_form`', '**keep** `login_form`, *for now*'],
         })
         const asked = screen.getByTestId('run-progress-question')
-        expect(asked.textContent).not.toMatch(/[*`]/u)
-        expect([...asked.querySelectorAll('code')].map((code) => code.textContent)).toEqual([
-            'login_form',
-            'sign_in_form',
-            'login_form',
-        ])
+        expect(asked.textContent).toContain('Rename login_form or keep it?')
+        expect(asked.textContent).toContain('Arename it sign_in_form')
+        expect(asked.textContent).toContain('Bkeep login_form, for now')
+        expect(texts(within(asked).getAllByRole('code'))).toEqual(['login_form', 'sign_in_form', 'login_form'])
         const keep = screen.getByRole('button', { name: 'Answer B: keep login_form, for now' })
-        expect(within(keep).getByText('keep').tagName).toBe('STRONG')
-        expect(within(keep).getByText('for now').tagName).toBe('EM')
+        expect(texts(within(keep).getAllByRole('strong'))).toEqual(['keep'])
+        expect(texts(within(keep).getAllByRole('emphasis'))).toEqual(['for now'])
     })
 
     it('marks your answer, and offers the other options to change it', () => {

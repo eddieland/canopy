@@ -317,10 +317,10 @@ describe('PlanCard', () => {
             const option = await screen.findByRole('radio', {
                 name: /^A: UTF-8, the default, as export_csv already writes\./u,
             })
-            expect(within(option).getByText('the default').tagName).toBe('STRONG')
-            expect(within(option).getByText('export_csv').tagName).toBe('CODE')
-            expect(within(option).getByText('already').tagName).toBe('EM')
-            expect(option.textContent).not.toMatch(/[*`]/u)
+            expect(option.textContent).toContain('UTF-8, the default, as export_csv already writes.')
+            expect(within(option).getByRole('strong').textContent).toBe('the default')
+            expect(within(option).getByRole('code').textContent).toBe('export_csv')
+            expect(within(option).getByRole('emphasis').textContent).toBe('already')
         })
 
         it('approves with another option picked as a note for the implement, and says it went', async () => {
