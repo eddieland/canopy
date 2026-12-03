@@ -75,7 +75,8 @@ model = "provider/model@high"
   - It is asked as a source is run (§30), by a tick and by the loop's poll between ticks (§6), at no model's cost: at
     most every `gate_every_minutes`, and only while a run could start, inside the chore's days and hours,
     `every_minutes` after its latest run, with none running and `max_chores` not full.
-  - It reads one JSON object on stdin, as a step does, and answers with one on stdout,
+  - It reads one JSON object on stdin: the chore, `now`, when the latest run and the latest `ok` run started and
+    ended, and its cursor (below); nothing of a run, since none exists. It answers with one on stdout,
     `{"go": true|false, "reason": "one line", "cursor": "what it saw"}`, validated (D026) and bounded whole, as a
     step's output is.
   - `go` makes the chore due, which ends the loop's wait as a due chore does, and the tick starts the run through its
@@ -114,7 +115,8 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
     commands refuse inside it as inside any run (§22); a sandbox prefix (§24) wraps it as it wraps the agent, and
     the `chore` role, which writes nowhere today, may write in the run's directory.
   - A gate runs through `procs` as a source's command does (§30), outside any run, under the tick lock, so its
-    timeout is short and bounded in code, as a sink's hold on the lock is (§20).
+    timeout is short and bounded in code, as a sink's hold on the lock is (§20). It is in no run, but its environment
+    is marked as a run's is, so the operator's commands refuse inside it too (§22).
   - The journal gains a row per step of a run: its kind and status, both closed vocabularies, its times, its
     output, a failed one's exit status and the end of its stderr, and for an agent step what the runtime reported of
     its cost. The run's row keeps the sum, and a run's statuses are unchanged. Each gated chore's latest asking is
@@ -227,8 +229,9 @@ Each in its own PRs, in order. The milestone is done at stage 2; stages 3 and 4 
     the latest answer; a non-zero exit, a timeout, and an answer that does not validate each raising `chore_failed`
     naming the gate, cleared by its next answer; an answer past its bound failing as one that does not validate; a
     cursor given back only after its run ended `ok`; a gate asked no sooner than `gate_every_minutes` and not at all
-    outside the chore's hours, before `every_minutes`, while it runs, or while `max_chores` is full; a chore with a
-    gate and a `when` listed to the overseer only past the gate; a dry run asking none.
+    outside the chore's hours, before `every_minutes`, while it runs, or while `max_chores` is full; a gate's
+    stdin, whole, and an operator's command refusing inside one; a chore with a gate and a `when` listed to the
+    overseer only past the gate; a dry run asking none.
   - Stage 2: the run's page through the web's mock `backend`, and the UI's own tests and spec.
   - Stage 3: two agent steps, each on its model, each cost on its row and their sum on the run's; a non-final
     step's result that does not validate failing the step; a step that stops the run, its `skipped` run leaving the
