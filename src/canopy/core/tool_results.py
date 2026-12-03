@@ -111,9 +111,9 @@ class RoleResults:
     runs: int
     read: int
     cut_logs: int
-    #: Every call of the read runs, those that ended in an error, the characters they returned, and the repeated reads
-    #: among them.
+    #: Every call of the read runs, the characters they returned, and the repeated reads among them.
     calls: int
+    #: The calls of the read runs that ended in an error, a refused one among them.
     errors: int
     chars: int
     repeated: int
@@ -199,9 +199,11 @@ def measure(
     """
     start, end = spend.window(now, days)
     since, until = db.format_time(start), db.format_time(end)
+    ran_in_window = _ran(conn, since, until)
+    # Read after the runs: a run leases its slots before it ends, so each run read has its slots read too.
     slots = _slots(conn, since, until)
     measured: dict[str, list[_RunCalls]] = defaultdict(list)
-    for ran in _ran(conn, since, until):
+    for ran in ran_in_window:
         leased = slots.get((ran.role == EPIC_PLAN, ran.run_id), ())
         uses = _read(ran, state_dir=state_dir, version=version)
         measured[ran.role].append(_RunCalls(uses, _roots(ran, leased, root)))

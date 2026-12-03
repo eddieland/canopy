@@ -42,10 +42,10 @@ def cmd_tool_results(click_ctx: click.Context, *, days: int, as_json: bool) -> i
     Each ended run's transcript is read: per tool, its calls, those that ended in an error, the characters they
     returned in total and at the median, and the share of the role's characters that is; cut counts the results the
     runtime said it cut, unknown those it said nothing of, and repeated the reads of a path the same run had read
-    already, a path in the run's worktree matched whether written from it or in full. A shell call counts as the program
-    it runs, as `$ gh run view`. Per role, the characters its runs' `status` calls sent, and the calls the permission
-    rules refused, by permission, where the runtime names it. A log is read to the transcript's bound, which the report
-    names, and a run whose log holds more is counted as cut.
+    already. A path in the run's worktree is the same file whether it is written in full or relative to the worktree.
+    A shell call counts as the program it runs, as `$ gh run view`. Per role, the characters its runs' `status` calls
+    sent, and the calls the permission rules refused, by permission, where the runtime names it. A log is read to the
+    transcript's bound, which the report names, and a run whose log holds more is counted as cut.
     """
     ctx = open_context(click_ctx)
     found = tool_results.measure(
