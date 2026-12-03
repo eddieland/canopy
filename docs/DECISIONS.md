@@ -53,7 +53,8 @@ such as a shipped migration, may still cite one, and git history has its text.
 - The harness imports no tracker or VCS client and holds no token. Agents reach trackers and GitHub through MCP.
 - Settled by the operator (2026-10-17, REQUIREMENTS C7): canopy ships separate programs, run as commands with their own
   credentials, that read the tracker and GitHub into the journal (DESIGN §30) and post what the operator approved word
-  for word (§29); the harness itself polls nothing.
+  for word (§29), and with `trust.done_comment` the harness's own fixed comment on a done ticket (§46); the harness
+  itself polls nothing.
 - Consequence: the harness can check what a connector observed, such as who wrote a comment (DESIGN §7), never more;
   a subject no source observes stays the agents' word.
 

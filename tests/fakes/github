@@ -26,6 +26,7 @@ State keys, each optional:
                 reply and first comment) or `joined_none` (GitHub refuses its first reply or comment). With
                 `unknown`, `posted: true` makes it post all the same, as a submit that reached GitHub would.
     issues      [{"url": URL, "body": TEXT, "id": N}]: the comments the poster made on issues, appended as it posts.
+                A ticket's comment that names no issue goes on the issue its key numbers in `acme/api`.
     reactions   [{"pr": URL, "comment": ID, "reaction": NAME, "by": LOGIN}]: the reactions the poster added, appended
                 as it adds them, once each, as GitHub keeps them.
     react       `refused`: GitHub refuses the first reaction, so the post adds none and opens no review.
@@ -140,6 +141,9 @@ def post(state: dict[str, Any], request: dict[str, Any]) -> int:
     if outcome == "refused":
         emit({"kind": "end", "submitted": False})
         return 1
+    if "issue" not in request and "pr" not in request:
+        # A ticket's comment that names no issue, as canopy's done comment: the real poster's `--repo` names where.
+        request = {**request, "issue": f"https://github.com/acme/api/issues/{request['ticket'].rsplit('-', 1)[1]}"}
     if "issue" in request:
         return post_issue(state, request, outcome)
     return post_pr(state, request, login, outcome)

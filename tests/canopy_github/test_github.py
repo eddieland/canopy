@@ -5,7 +5,7 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -635,8 +635,8 @@ def read(
     return result.exit_code, [json.loads(line) for line in result.stdout.splitlines()], result.stderr
 
 
-def send(url: str, request: object) -> tuple[int, list[dict[str, Any]], str]:
-    result = invoke(post.main, stdin=json.dumps(request), obj=Hosts(lambda _: url, lambda _: "t"))
+def send(url: str, request: object, args: Sequence[str] = ()) -> tuple[int, list[dict[str, Any]], str]:
+    result = invoke(post.main, args, stdin=json.dumps(request), obj=Hosts(lambda _: url, lambda _: "t"))
     return result.exit_code, [json.loads(line) for line in result.stdout.splitlines()], result.stderr
 
 
@@ -1900,6 +1900,39 @@ def test_a_tickets_draft_posts_one_issue_comment(github: tuple[Fake, str]) -> No
     assert fake.issue_comments == [("I_12", "Which base should this target?")]
     assert [line["kind"] for line in lines] == ["as", "comment", "end"]
     assert lines[-1] == {"kind": "end", "submitted": True}
+
+
+def test_a_tickets_comment_that_names_no_issue_goes_on_the_issue_its_key_numbers_in_the_repository(
+    github: tuple[Fake, str],
+) -> None:
+    fake, url = github
+    code, lines, _ = send(url, {"ticket": "GH-12", "body": "CANOPY: This looks done."}, ["--repo", "acme/api"])
+    assert code == 0
+    assert fake.issue_comments == [("I_12", "CANOPY: This looks done.")]
+    assert lines[-1] == {"kind": "end", "submitted": True}
+
+
+@pytest.mark.parametrize(
+    ("args", "key", "message"),
+    [
+        ((), "GH-12", "needs --repo OWNER/NAME"),
+        (("--repo", "acme"), "GH-12", "is not OWNER/NAME"),
+        (("--repo", "acme/api"), "PROJ-12", "is not a key of acme/api's issues, GH-N"),
+        (("--repo", "acme/api"), 12, "is not a key of acme/api's issues, GH-N"),
+    ],
+)
+def test_a_tickets_comment_that_names_no_issue_is_refused_without_its_repository_or_a_key_of_it(
+    github: tuple[Fake, str],
+    args: Sequence[str],
+    key: object,
+    message: str,
+) -> None:
+    fake, url = github
+    code, lines, err = send(url, {"ticket": key, "body": "?"}, args)
+    assert code == 2
+    assert not lines
+    assert message in err
+    assert not fake.seen
 
 
 def test_an_issue_comment_that_may_have_posted_prints_no_end(github: tuple[Fake, str]) -> None:

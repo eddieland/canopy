@@ -88,8 +88,9 @@ not go in the middle of the sequence.
 - [Agent memory](MEMORY.md): what workers record of what they learn, who reads it, and who decides.
   - [28. Agent memory](MEMORY.md#28-agent-memory)
 - [Review replies](REVIEW_REPLIES.md): replies to coworkers' review comments that workers draft and the operator
-  sends.
+  sends, and the one comment canopy posts of its own.
   - [29. Review replies the operator sends](REVIEW_REPLIES.md#29-review-replies-the-operator-sends)
+  - [46. The comment on a done ticket](REVIEW_REPLIES.md#46-the-comment-on-a-done-ticket)
 - [Connectors](CONNECTORS.md): the programs that read the tracker and GitHub into the journal, and the phases canopy
   derives from them beside the overseer's.
   - [30. Connectors](CONNECTORS.md#30-connectors)
