@@ -93,6 +93,9 @@ class PlansGroup(Model):
 
     level: PlanLevel | None = None
     """The level their plan runs were offered; None for the runs that kept none."""
+    replan: bool
+    """Whether they are replans, each written after an earlier plan of its ticket, which is offered `off` while that
+    plan is current; else their tickets' first plans. A replan the operator approved is `revised`."""
     outcome: Literal["planner", "as_written", "revised"]
     """How they were approved."""
     plans: int
@@ -142,7 +145,8 @@ class PlansReport(Model):
     plans: list[PlansRow]
     """The newest first."""
     groups: list[PlansGroup]
-    """By level, `off` to `lenient`, then none kept; within each, the planner's, as written, then revised."""
+    """The first plans, then the replans; within each, by level, `off` to `lenient`, then none kept; within each, the
+    planner's, as written, then revised."""
     lengths: list[PlansLength]
     """The shortest first; only those with a plan. A plan that could not be measured is in none."""
     page_lines: int
