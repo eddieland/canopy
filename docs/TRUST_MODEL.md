@@ -534,8 +534,10 @@ Controls:
   `infra/otlp.py` alone, through no proxy, following no redirect and carrying no credential; a shared workspace file
   can set none of these keys. `canopy health`, when the operator runs it and never in a tick or a run, asks the git
   URL canopy was installed from, as its own install metadata records it, which commit a branch is at (`git
-  ls-remote`, through `procs`, with git asking no one for credentials): it sends nothing of canopy's and reads only
-  commit ids, and no config, journal, or agent can name that URL.
+  ls-remote`, through `procs`, from an empty directory outside any repository, so no repository's config applies,
+  with no credential helper, no redirect followed, and git asking no one for credentials, so over HTTPS it carries no
+  credential): it sends nothing of canopy's and reads only commit ids, and no config, journal, or agent can name that
+  URL.
   canopy ships programs that make the others, each a separate distribution it runs only as a command.
   The Slack sink (DESIGN §20) runs only as a sink the operator configured, and reads its webhook or bot token from an
   operator-only file of its own, never from canopy's config, argv, journal, or logs; `canopy-connect-slack`, which

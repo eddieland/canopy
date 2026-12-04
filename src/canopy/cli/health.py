@@ -144,12 +144,15 @@ def render_install(found: Install) -> list[str]:
     """Where a git install stands as `canopy health` prints it: flagged when its source's branch is elsewhere now.
 
     The source is not fetched, so a commit other than the one installed is said to differ, not counted as newer. A
-    source that did not answer is said without a flag: the network, not the install, may be at fault.
+    source that did not answer is said without a flag: the network, not the install, may be at fault. Nor is an install
+    pinned to a tag or a commit, which follows no branch.
 
     Returns:
         Its lines, without line ends.
     """
     at = f"Install: from {found.url} at {found.installed[:_SHORT_SHA]}"
+    if found.pinned:
+        return [f"{at}, pinned to {found.revision}, which follows no branch."]
     branch = "its default branch" if found.branch is None else f"its branch {found.branch}"
     if found.remote is None:
         return [f"{at}; {branch} could not be read: {found.problem}"]
