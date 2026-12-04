@@ -252,10 +252,12 @@ def test_replans_replies_efforts_and_final_resumes_are_counted_apart(
     message(conn, "PROJ-1", earlier(now, 3, 23), source="operator", kind="reply", channel="web", instruction=True)
     replan = plan(conn, "PROJ-1", earlier(now, 3, 22), level=PlannerApproval.OFF, channel="web", wait=1)
     # PROJ-2: a first plan at normal sent back by an authorized replier's comment on the ticket, and one by another
-    # account that counts for nothing; its replan is waiting.
+    # account and a worker's, under the replier's account but with the workers' marks, that count for nothing; its
+    # replan is waiting.
     by_comment = plan(conn, "PROJ-2", earlier(now, 4), level=PlannerApproval.NORMAL)
     message(conn, "PROJ-2", earlier(now, 3, 23), source="tracker", kind="comment", channel="tracker", author="ops")
     message(conn, "PROJ-2", earlier(now, 3, 22), source="tracker", kind="comment", channel="tracker", author="bot")
+    message(conn, "PROJ-2", earlier(now, 3, 21), source="worker", kind="comment", channel="tracker", author="ops")
     plan(conn, "PROJ-2", earlier(now, 3, 20), level=PlannerApproval.OFF, current=True)
     # PROJ-3: dropped with neither.
     plan(conn, "PROJ-3", earlier(now, 3), level=PlannerApproval.NORMAL)

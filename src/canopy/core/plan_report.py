@@ -55,7 +55,8 @@ class Outcome(StrEnum):
 
     #: The harness approved it on its planner's word that it needs no review.
     PLANNER = "planner"
-    #: The operator approved the ticket's first plan as its planner wrote it, with no comment on it.
+    #: The operator approved the ticket's first plan as its planner wrote it, with no comment on it in its plan threads.
+    #: A reply on its ticket while it waited is counted apart, `PlanRow.replies`: one that sent it back led to a replan.
     AS_WRITTEN = "as_written"
     #: The operator approved it after editing it or commenting on it, or after sending an earlier plan of its ticket
     #: back for a new one.
@@ -166,10 +167,11 @@ class Group:
     replan: bool
     outcome: Outcome
     plans: int
-    #: Of those, the ones whose file was edited before approval, the ones commented on in their plan threads while they
-    #: waited, and the ones with a reply on their ticket then (`PlanRow.replies`).
+    #: Of those, the ones whose file was edited before approval.
     edited: int
+    #: Of those, the ones commented on in their plan threads while they waited (`PlanRow.comments`).
     commented: int
+    #: Of those, the ones with a reply on their ticket while they waited (`PlanRow.replies`).
     replied: int
     #: The median of their times to approval.
     median_to_approve: timedelta | None
@@ -183,8 +185,9 @@ class Group:
     resumes: int
     #: Those whose ticket the loop marked done, so their count is final.
     done: int
-    #: Of those, the ones whose ticket needed at least one `resume`, and every `resume` after them: final counts.
+    #: Of those done, the ones whose ticket needed at least one `resume`: a final count.
     done_with_resume: int
+    #: Every `resume` after those done: a final count.
     done_resumes: int
 
     def as_json(self) -> dict[str, object]:
@@ -228,11 +231,13 @@ class Effort:
     effort: PlanEffort | None
     #: True for the planner's approvals; False for the operator's, as written or revised.
     by_planner: bool
+    #: How many approved first plans of the level and effort this approver approved.
     plans: int
-    #: Those whose ticket the loop marked done; of those, the ones whose ticket needed at least one `resume`, and every
-    #: `resume` after them.
+    #: Of those, the ones whose ticket the loop marked done.
     done: int
+    #: Of those done, the ones whose ticket needed at least one `resume`.
     done_with_resume: int
+    #: Every `resume` after those done.
     done_resumes: int
 
     def as_json(self) -> dict[str, object]:
@@ -444,7 +449,9 @@ def _comments(conn: sqlite3.Connection, keys: Collection[str]) -> dict[str, list
 
 # Every reply on the tickets, by ticket, oldest first: the operator's messages but for a verb's instruction, such as a
 # feedback plan's approval, which asks for no change (as `plans` reads them), and the comments of `repliers` that carry
-# none of the workers' marks. A tracker comment is timed by when it was written, not when a source observed it.
+# none of the workers' marks. A worker runs as the operator, so its comment can be a replier's account's: the tracker
+# source records one with the workers' marks as source `worker`, not `tracker` (D069), so it is left out here. A
+# tracker comment is timed by when it was written, not when a source observed it.
 def _replies(conn: sqlite3.Connection, keys: Collection[str], repliers: Collection[str]) -> dict[str, list[str]]:
     query = (
         sql.select("subject_id AS ticket_key, coalesce(commented_at, at) AS created_at")
