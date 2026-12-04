@@ -84,6 +84,8 @@ class _PrRead(records.View):
     conclusions: str
     #: When a source first observed each run completed.
     observed: str
+    #: Each run's key in `_EVERY_RUN`, which orders the runs a source observed at the same instant.
+    keys: str
 
 
 @dataclass(frozen=True)
@@ -522,6 +524,7 @@ class _PrRuns:
         columns = [
             cast("list[str]", json.loads(c)) for c in (found.names, found.heads, found.conclusions, found.observed)
         ]
+        columns = _in_order(columns, cast("list[int]", json.loads(found.keys)))
         # A PR's runs are of a few dozen checks, so each name is matched against `skip` once, not once a run.
         skipped = {n for n in set(columns[0]) if n in skip}
         if skipped:
@@ -577,7 +580,7 @@ def _prs_of(run: records.Run, tracked: Mapping[str, tracked_prs.TrackedPr]) -> l
 # a fix's, for the runs before and after the window's that judge them.
 def _check_runs(conn: sqlite3.Connection, since: str, until: str, *, prs: Iterable[str]) -> list[_PrRead]:
     ordered = (
-        sql.select("pr_url, name, head_sha, conclusion, observed_at")
+        sql.select("pr_url, name, head_sha, conclusion, observed_at, key")
         .from_("every_run")
         .where(
             "(pr_url IN (SELECT pr_url FROM every_run WHERE observed_at >= ? AND observed_at < ?) "
@@ -589,18 +592,30 @@ def _check_runs(conn: sqlite3.Connection, since: str, until: str, *, prs: Iterab
         .order_by("pr_url, observed_at, key")
     )
     # Grouped here, a row a PR, since building a record a run costs more than the read. SQLite keeps the order of a
-    # FROM subquery's ORDER BY for an aggregate other than count, min, or max, so each array is in it.
+    # FROM subquery's ORDER BY for an aggregate other than count, min, or max, but does not promise to, so the arrays
+    # carry each run's key and `_PrRuns.of` sorts any PR's that come back out of order (`_in_order`).
     query = (
         records.view(
             _PrRead,
             "pr_url, json_group_array(name) AS names, json_group_array(head_sha) AS heads, "
-            "json_group_array(conclusion) AS conclusions, json_group_array(observed_at) AS observed",
+            "json_group_array(conclusion) AS conclusions, json_group_array(observed_at) AS observed, "
+            "json_group_array(key) AS keys",
         )
         .with_("every_run AS ({})", _EVERY_RUN)
         .from_("({})", ordered)
         .group_by("pr_url")
     )
     return query.all(conn)
+
+
+# One PR's columns as `_check_runs` read them, each run's field to a list, put in the order of each run's observed time
+# and then its key, the order the walk needs; already in it, as SQLite gives them, they are returned as they are.
+def _in_order(columns: list[list[str]], keys: Sequence[int]) -> list[list[str]]:
+    observed = columns[3]
+    if all((observed[i], keys[i]) <= (observed[i + 1], keys[i + 1]) for i in range(len(keys) - 1)):
+        return columns
+    order = sorted(range(len(keys)), key=lambda i: (observed[i], keys[i]))
+    return [[column[i] for i in order] for column in columns]
 
 
 # Every run at one of `heads`, of any PR, the first observed first.

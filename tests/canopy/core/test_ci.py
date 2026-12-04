@@ -1,7 +1,9 @@
 """What CI did on the PRs canopy observed (DESIGN §11): the CI page's report, over a journal of check runs by hand."""
 
 import fnmatch
+import json
 import sqlite3
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -147,6 +149,35 @@ def test_runs_observed_at_once_are_in_the_order_of_their_ids(tmp_path: Path, jou
     assert (found.heads, found.green_first) == (1, 1)
     assert [(c.red, c.green, c.reruns) for c in found.checks] == [(1, 1, 0)]
     assert [(p.red_at, p.green_at) for p in found.pull_requests] == [(earlier(NOW, 1), None)]
+
+
+def test_a_prs_runs_read_out_of_order_are_walked_in_order() -> None:
+    """A PR's runs the grouped read gives back out of order are sorted by when each was observed, then its key."""
+    # SQLite gives them back in order today, so the read is built by hand, in the order of its rows.
+    pr_read = ci._PrRead  # noqa: SLF001  (one PR's read, as `_check_runs` gives it)
+    walk = ci._PrRuns.of  # noqa: SLF001  (what the report makes of one PR's read)
+    runs = [  # observed, key, name, head, conclusion: in the order the walk needs
+        (earlier(NOW, 3), 1, "unit", "h1", F),
+        (earlier(NOW, 3), 2, "lint", "h1", S),
+        (earlier(NOW, 2), 3, "unit", "h1", F),
+        (earlier(NOW, 1), 4, "unit", "h2", S),
+    ]
+
+    def read(order: Iterable[int]) -> ci._PrRead:
+        picked = [runs[i] for i in order]
+        return pr_read(
+            pr_url=PR_1,
+            names=json.dumps([r[2] for r in picked]),
+            heads=json.dumps([r[3] for r in picked]),
+            conclusions=json.dumps([str(r[4]) for r in picked]),
+            observed=json.dumps([r[0] for r in picked]),
+            keys=json.dumps([r[1] for r in picked]),
+        )
+
+    assert walk(read([3, 1, 0, 2]), ()) == walk(read([0, 1, 2, 3]), ())
+    walked = walk(read([2, 0, 3, 1]), ())
+    assert list(walked.observed) == [r[0] for r in runs]
+    assert walked.reruns == {2}  # the second red `unit` on h1
 
 
 @pytest.mark.parametrize("role", [CheckRole.HUMAN, CheckRole.MERGE, CheckRole.IGNORE, CheckRole.ROLLUP])
