@@ -176,6 +176,7 @@ from canopy.core.records.tickets import (
 from canopy.core.records.ticks import (
     Decision,
     Derivation,
+    EffectiveConfig,
     GcPass,
     OverseerRun,
     RecordedRun,
@@ -198,6 +199,7 @@ __all__ = [
     "DoneComment",
     "Draft",
     "DraftVersion",
+    "EffectiveConfig",
     "Epic",
     "EpicMember",
     "EpicMemberEntry",

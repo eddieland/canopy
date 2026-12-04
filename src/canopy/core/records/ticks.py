@@ -1,7 +1,7 @@
 """The loop's tables: its ticks and what each one ran, decided, and asked for.
 
-Each tick, its overseer's runs, the decisions it recorded, the runs it was asked for, what it derived in shadow,
-garbage collection's passes, and the pools' upkeep (DESIGN §6, §26, §30, §40).
+Each tick, the settings it ran under, its overseer's runs, the decisions it recorded, the runs it was asked for, what it
+derived in shadow, garbage collection's passes, and the pools' upkeep (DESIGN §6, §11, §26, §30, §40).
 """
 
 from __future__ import annotations
@@ -80,6 +80,22 @@ class Tick(Row):
     #: of tickets to decide, chores, and reviews; None for a tick that ended before its block was rendered, and on a
     #: tick from before canopy kept it.
     left: int | None
+    #: The digest of the settings it ran under, which `effective_configs` keeps (DESIGN §11); None on a tick from before
+    #: canopy recorded it.
+    config_digest: str | None
+
+
+@dataclass(frozen=True)
+class EffectiveConfig(Row):
+    """The settings ticks ran under, once per digest (DESIGN §11): what `canopy config show` lists, and the models."""
+
+    TABLE: ClassVar[LiteralString] = "effective_configs"
+
+    #: The sha256 of `settings`, in hex, as a tick's `config_digest` names it.
+    digest: str
+    #: The settings as JSON, each key under its section as the config files spell it.
+    settings: str
+    recorded_at: str
 
 
 @dataclass(frozen=True)
