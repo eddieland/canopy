@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from canopy.core import config, effective_config, records
+from canopy.core import config, effective_config, records, sql
 from canopy.core.context import Context
 from tests.conftest import CanopyEnv
 
@@ -51,8 +51,5 @@ def test_the_same_settings_are_kept_once_and_a_change_keeps_another(canopy_env: 
     found = {c.digest: c.settings for c in records.select(records.EffectiveConfig).all(conn)}
     assert set(found) == {first, changed}
     assert all(hashlib.sha256(text.encode()).hexdigest() == digest for digest, text in found.items())
-    every = conn.execute(
-        "SELECT json_extract(settings, '$.connect.every_minutes') FROM effective_configs WHERE digest = ?",
-        (changed,),
-    )
-    assert every.fetchone()[0] == 3
+    every = sql.select("json_extract(settings, '$.connect.every_minutes')").from_("effective_configs")
+    assert records.fetch_value(conn, int, every.where("digest = ?", changed)) == 3

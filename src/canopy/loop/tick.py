@@ -478,7 +478,9 @@ def _locked(ctx: Context, *, dry_run: bool, woken_by: WokenBy | None) -> Outcome
     run_metrics.abandoned(ctx.conn, abandoned)
     # A run a dead tick recorded and did not start is never started: this tick decides again (DESIGN §40).
     unstarted = recorded_runs.close_unstarted(ctx.conn)
-    tick_id = db.start_tick(ctx.conn, dry_run=dry_run, config_digest=effective_config.record(ctx.conn, ctx.config))
+    # The settings and the tick that names them are kept together: a tick that fails to start keeps neither.
+    with db.transaction(ctx.conn):
+        tick_id = db.start_tick(ctx.conn, dry_run=dry_run, config_digest=effective_config.record(ctx.conn, ctx.config))
     began = time.monotonic()
     log = logs.for_tick(tick_id)
     log.info("tick started", extra={"dry_run": dry_run, "repo": ctx.repo, "migrations_applied": applied})
