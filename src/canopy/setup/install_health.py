@@ -94,7 +94,7 @@ def installed(dist: metadata.Distribution) -> Standing | None:
 class _VcsInfo(BaseModel):
     """PEP 610's `vcs_info`: what an install from a version control URL records."""
 
-    model_config = ConfigDict(extra="ignore", frozen=True)
+    model_config = ConfigDict(extra="ignore", frozen=True, defer_build=True)
 
     #: The version control system, `git` for the only one read here.
     vcs: str
@@ -107,7 +107,7 @@ class _VcsInfo(BaseModel):
 class _DirectUrl(BaseModel):
     """PEP 610's `direct_url.json`, of which only an install from version control is read."""
 
-    model_config = ConfigDict(extra="ignore", frozen=True)
+    model_config = ConfigDict(extra="ignore", frozen=True, defer_build=True)
 
     #: The URL installed from, without the `git+` prefix.
     url: str
