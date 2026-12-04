@@ -30,7 +30,7 @@ from __future__ import annotations
 import bisect
 import json
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final, Literal, cast
 
@@ -61,14 +61,39 @@ type Spell = tuple[str, str | None]
 type CheckRoles = Callable[[str | None], CheckRules]
 
 
+#: How the page counts a check run, by its conclusion: `red` for one of `RED`, `green` for `success`, and `neither` for
+#: the rest.
+_VERDICTS: Final[Mapping[str, Verdict]] = {
+    c.value: "red" if c in RED else "green" if c is CheckConclusion.SUCCESS else "neither" for c in CheckConclusion
+}
+
+
 @dataclass(frozen=True)
-class _Run(records.View):
-    """A completed run of a CI context on a PR: a check run, or a commit status's run as canopy told it apart."""
+class _PrRead(records.View):
+    """A PR's completed runs, check runs and commit status runs alike, each field a JSON array of the runs' values.
+
+    The first observed is first in each, so a run's place in the arrays is what tells it from the PR's others.
+    """
 
     pr_url: str
-    #: What tells it from its PR's other runs: a check run's id, or a commit status run's id negated, which no check
-    #: run's id is.
-    key: int
+    #: Each run's check name.
+    names: str
+    #: Each run's head.
+    heads: str
+    #: Each run's conclusion.
+    conclusions: str
+    #: When a source first observed each run completed.
+    observed: str
+
+
+@dataclass(frozen=True)
+class _Run(records.View):
+    """A completed run of a CI context at a kick's head.
+
+    A check run, or a commit status's run as canopy told it apart.
+    """
+
+    pr_url: str
     name: str
     head_sha: str
     conclusion: CheckConclusion
@@ -76,7 +101,8 @@ class _Run(records.View):
     observed_at: str
 
 
-#: Every completed run the page counts, check runs and commit status runs alike.
+#: Every completed run the page counts, check runs and commit status runs alike. Its `key` orders the runs observed at
+#: once: a check run's id, or a commit status run's id negated, which no check run's id is.
 _EVERY_RUN: Final = sql.union(
     sql.select("pr_url, run_id AS key, name, head_sha, conclusion, observed_at").from_("observed_check_runs"),
     sql.select("pr_url, -id AS key, name, head_sha, conclusion, observed_at")
@@ -295,15 +321,13 @@ def windows(conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
             {r.id: _prs_of(r, found) for r in fixes if since <= r.started_at < until}
             for (since, until), found in zip(bounds, tracked, strict=True)
         ]
-        found = _check_runs(
-            conn,
-            first,
-            last,
-            prs={url for found in fix_prs for urls in found.values() for url in urls},
-            heads={h for k in kicks for h in (k.from_head, k.to_head)},
-        )
-        skip = not_ci(conn, roles, {r.pr_url for r in found})
-        runs = _CheckRuns.of([r for r in found if r.name not in skip.get(r.pr_url, ())])
+        prs = {url for found in fix_prs for urls in found.values() for url in urls}
+        # The heads of the kicks the windows hold, whose runs `_kick` reads.
+        heads = {h for k in kicks if k.kicked_at >= first for h in (k.from_head, k.to_head)}
+        found = _check_runs(conn, first, last, prs=prs)
+        at_heads = _head_runs(conn, heads)
+        skip = not_ci(conn, roles, {r.pr_url for r in found} | {r.pr_url for r in at_heads})
+        runs = _CheckRuns.of(found, at_heads, skip)
     return [
         _window(
             since,
@@ -389,87 +413,135 @@ def _window(
     start, end = db.parse_time(since), db.parse_time(until)
     days = spend.days_between(start, end)
     starts = spend.day_starts(start, days)
-    runs = read.picked(
-        since,
-        until,
-        prs={url for urls in fix_prs.values() for url in urls},
-        heads={h for k in kicks for h in (k.from_head, k.to_head)},
-    )
+    in_window = [(pr, at) for pr in read.prs.values() if (at := pr.between(since, until))]
+    first_heads = [
+        (day, green)
+        for _, day, green in read.first_heads[
+            bisect.bisect_left(read.first_checked, since) : bisect.bisect_left(read.first_checked, until)
+        ]
+    ]
     window_fixes = [r for r in fixes if r.id in fix_prs]
-    by_pr: dict[str, list[_Run]] = {}
-    by_head: dict[str, list[_Run]] = {}
-    for run in runs:
-        by_pr.setdefault(run.pr_url, []).append(run)
-        by_head.setdefault(run.head_sha, []).append(run)
-    in_window = [r for r in runs if since <= r.observed_at < until]
-    first_heads = _first_heads(by_pr, since, until)
-    series = _series(in_window)
+    reds = [(pr, i) for pr, at in in_window for i in at if pr.verdicts[i] == "red"]
+    series = _series(reds)
     window_kicks = [k for k in kicks if k.kicked_at >= since]
-    found_kicks = [_kick(k, kicks, kick_runs, by_head) for k in reversed(window_kicks)]
-    spells = {url: _red_spells(pr_runs) for url, pr_runs in by_pr.items()}
+    found_kicks = [_kick(k, kicks, kick_runs, read.by_head) for k in reversed(window_kicks)]
     return Ci(
         since=since,
         until=until,
         days=days,
         heads=len(first_heads),
         green_first=sum(green for _, green in first_heads),
-        checks=_checks(in_window, by_pr),
+        checks=_checks(in_window),
         series=series,
-        per_day=_per_day(in_window, series, starts, first_heads),
-        fixes=[_fix(r, fix_prs[r.id], by_pr, spells) for r in window_fixes],
+        per_day=_per_day(reds, series, starts, first_heads),
+        fixes=[_fix(r, fix_prs[r.id], read.prs) for r in window_fixes],
         kicks=found_kicks,
         kicked_prs=_kicked_prs(found_kicks, tracked, kick_runs),
-        pull_requests=_pull_requests({r.pr_url for r in in_window}, spells, named),
+        pull_requests=_pull_requests([pr for pr, _ in in_window], named),
     )
 
 
 @dataclass(frozen=True)
 class _CheckRuns:
-    """The check runs `_check_runs` read for every window, the first observed first, indexed to pick each one's."""
+    """The check runs read for every window, and what each PR's runs say of them.
 
-    runs: Sequence[_Run]
-    #: Each run's `observed_at`, in the same order, to find a window's by bisection.
-    observed: Sequence[str]
-    #: The positions in `runs` of each PR's runs, and of each head's.
-    by_pr: Mapping[str, Sequence[int]]
-    by_head: Mapping[str, Sequence[int]]
+    What a PR's runs before and after one of them say of it is the same in every window that counts it, so it is worked
+    out once a read, PR by PR, not once a window: a window takes each PR's runs, and the heads first checked in it, by
+    bisection.
+    """
+
+    #: Each PR's runs the report counts, by PR.
+    prs: Mapping[str, _PrRuns]
+    #: The runs the report counts at each kick's heads, by head, the first observed first, which `_kick` reads.
+    by_head: Mapping[str, Sequence[_Run]]
+    #: Each PR head that had a red or green first run of a check, as when it was first checked, the local day of that,
+    #: and whether no check's first run on it was red; the first checked first.
+    first_heads: Sequence[tuple[str, str, bool]]
+    #: When each of those heads was first checked, in the same order, to find a window's by bisection.
+    first_checked: Sequence[str]
 
     @classmethod
-    def of(cls, runs: Sequence[_Run]) -> _CheckRuns:
-        """Index `runs`, the first observed first.
+    def of(
+        cls,
+        found: Iterable[_PrRead],
+        at_heads: Iterable[_Run],
+        skip: Mapping[str, Container[str]],
+    ) -> _CheckRuns:
+        """Work out what each PR's runs in `found` say of them, and index the runs `at_heads`.
+
+        A run of a check `skip` names for its PR is left out of both.
 
         Returns:
             The index.
         """
-        by_pr: dict[str, list[int]] = {}
-        by_head: dict[str, list[int]] = {}
-        for i, run in enumerate(runs):
-            by_pr.setdefault(run.pr_url, []).append(i)
-            by_head.setdefault(run.head_sha, []).append(i)
-        return cls(runs=runs, observed=[r.observed_at for r in runs], by_pr=by_pr, by_head=by_head)
+        prs = {pr.pr_url: _PrRuns.of(pr, skip.get(pr.pr_url, ())) for pr in found}
+        by_head: dict[str, list[_Run]] = {}
+        for run in at_heads:
+            if run.name not in skip.get(run.pr_url, ()):
+                by_head.setdefault(run.head_sha, []).append(run)
+        first_heads = sorted(head for pr in prs.values() for head in pr.first_heads)
+        return cls(
+            prs=prs,
+            by_head=by_head,
+            first_heads=first_heads,
+            first_checked=[seen for seen, _, _ in first_heads],
+        )
 
-    def picked(self, since: str, until: str, *, prs: AbstractSet[str], heads: AbstractSet[str]) -> list[_Run]:
-        """The runs `_check_runs` would read for the window `[since, until)` alone, and `prs` and `heads`.
 
-        Every run of a PR with one observed in the window or of `prs`, and every run at one of `heads`.
+@dataclass(frozen=True)
+class _PrRuns:
+    """One PR's runs the report counts, the first observed first, and what they say of each other.
+
+    A run is its place in each sequence, which holds one of its fields.
+    """
+
+    url: str
+    names: Sequence[str]
+    heads: Sequence[str]
+    verdicts: Sequence[Verdict]
+    #: When a source first observed each run completed.
+    observed: Sequence[str]
+    #: The places of the runs observed after a red run of their check on the same head: reruns with no change to the
+    #: code.
+    reruns: AbstractSet[int]
+    #: How the next run of a red run's check on a new head ended, by the red run's place; none for a red run no such
+    #: run followed.
+    next_on_new_head: Mapping[int, Verdict]
+    #: Each of its heads that had a red or green first run of a check, as `_CheckRuns.first_heads` holds them.
+    first_heads: Sequence[tuple[str, str, bool]]
+    spells: Sequence[Spell]
+
+    @classmethod
+    def of(cls, found: _PrRead, skip: Container[str]) -> _PrRuns:
+        """Work out what one PR's runs, as `_check_runs` read them, say of each other, leaving out a check of `skip`.
 
         Returns:
-            Them, the first observed first.
+            The PR's runs.
         """
-        seen = {
-            r.pr_url
-            for r in self.runs[bisect.bisect_left(self.observed, since) : bisect.bisect_left(self.observed, until)]
-        }
-        at = {i for url in seen | prs for i in self.by_pr.get(url, ())}
-        at.update(i for head in heads for i in self.by_head.get(head, ()))
-        return [self.runs[i] for i in sorted(at)]
+        # The arrays are of TEXT columns that are never NULL, which SQLite gives back as JSON strings.
+        columns = [
+            cast("list[str]", json.loads(c)) for c in (found.names, found.heads, found.conclusions, found.observed)
+        ]
+        # A PR's runs are of a few dozen checks, so each name is matched against `skip` once, not once a run.
+        skipped = {n for n in set(columns[0]) if n in skip}
+        if skipped:
+            kept = [i for i, n in enumerate(columns[0]) if n not in skipped]
+            columns = [[column[i] for i in kept] for column in columns]
+        names, heads, conclusions, observed = columns
+        return _walk(found.pr_url, names, heads, [_VERDICTS[c] for c in conclusions], observed)
+
+    def between(self, since: str, until: str) -> range:
+        """The places of its runs observed in `[since, until)`.
+
+        Returns:
+            Them, as a range.
+        """
+        return range(bisect.bisect_left(self.observed, since), bisect.bisect_left(self.observed, until))
 
 
-# How the page counts a check run: `red` for one of `RED`, `green` for `success`, and `neither` for the rest.
+# How the page counts a check run, as `_VERDICTS` holds it.
 def _verdict(conclusion: CheckConclusion) -> Verdict:
-    if conclusion in RED:
-        return "red"
-    return "green" if conclusion is CheckConclusion.SUCCESS else "neither"
+    return _VERDICTS[conclusion]
 
 
 # Each `resume` for `ci` that started in the window, and each retired `fix-ci`, which counts as one (DESIGN §8), the
@@ -501,98 +573,228 @@ def _prs_of(run: records.Run, tracked: Mapping[str, tracked_prs.TrackedPr]) -> l
     return list(dict.fromkeys(named)) or [url for url, pr in tracked.items() if pr.ticket == run.ticket_key]
 
 
-# The check runs the report reads, oldest first: every run of each PR with a run observed in the window or a fix's,
-# for the runs before and after the window's that judge them, and every run at a kick's heads.
-def _check_runs(
-    conn: sqlite3.Connection,
-    since: str,
-    until: str,
-    *,
-    prs: Iterable[str],
-    heads: Iterable[str],
-) -> list[_Run]:
-    query = (
-        sql.select("pr_url, key, name, head_sha, conclusion, observed_at")
-        .with_("every_run AS ({})", _EVERY_RUN)
+# Each PR the report reads, with every run of it, the first observed first: each PR with a run observed in the window or
+# a fix's, for the runs before and after the window's that judge them.
+def _check_runs(conn: sqlite3.Connection, since: str, until: str, *, prs: Iterable[str]) -> list[_PrRead]:
+    ordered = (
+        sql.select("pr_url, name, head_sha, conclusion, observed_at")
         .from_("every_run")
         .where(
             "(pr_url IN (SELECT pr_url FROM every_run WHERE observed_at >= ? AND observed_at < ?) "
-            "OR pr_url IN (SELECT value FROM json_each(?)) OR head_sha IN (SELECT value FROM json_each(?)))",
+            "OR pr_url IN (SELECT value FROM json_each(?)))",
             since,
             until,
             json.dumps(sorted(set(prs))),
-            json.dumps(sorted(set(heads))),
         )
+        .order_by("pr_url, observed_at, key")
+    )
+    # Grouped here, a row a PR, since building a record a run costs more than the read. SQLite keeps the order of a
+    # FROM subquery's ORDER BY for an aggregate other than count, min, or max, so each array is in it.
+    query = (
+        records.view(
+            _PrRead,
+            "pr_url, json_group_array(name) AS names, json_group_array(head_sha) AS heads, "
+            "json_group_array(conclusion) AS conclusions, json_group_array(observed_at) AS observed",
+        )
+        .with_("every_run AS ({})", _EVERY_RUN)
+        .from_("({})", ordered)
+        .group_by("pr_url")
+    )
+    return query.all(conn)
+
+
+# Every run at one of `heads`, of any PR, the first observed first.
+def _head_runs(conn: sqlite3.Connection, heads: Collection[str]) -> list[_Run]:
+    if not heads:
+        return []
+    query = (
+        records.view(_Run)
+        .with_("every_run AS ({})", _EVERY_RUN)
+        .from_("every_run")
+        .where("head_sha IN (SELECT value FROM json_each(?))", json.dumps(sorted(heads)))
         .order_by("observed_at, key")
     )
-    return records.fetch_all(conn, _Run, query)
+    return query.all(conn)
 
 
-# Each PR head first checked in the window that had a red or green first run of a check, as the local day it was first
-# checked and whether it had no red one: each check's first run on the head is what the head's push got, before any
-# rerun.
-def _first_heads(
-    by_pr: Mapping[str, Sequence[_Run]],
-    since: str,
-    until: str,
-) -> list[tuple[str, bool]]:
-    found: list[tuple[str, bool]] = []
-    for runs in by_pr.values():
-        first_seen: dict[str, str] = {}
-        first_runs: dict[str, dict[str, Verdict]] = {}
-        for run in runs:
-            first_seen.setdefault(run.head_sha, run.observed_at)
-            first_runs.setdefault(run.head_sha, {}).setdefault(run.name, _verdict(run.conclusion))
-        for head, seen in first_seen.items():
-            verdicts = set(first_runs[head].values())
-            if not since <= seen < until or verdicts == {"neither"}:
-                continue
-            found.append((spend.local_day(seen), "red" not in verdicts))
+# One PR's runs, its URL and each run's field to a sequence, the first observed first, walked for what they say of each
+# other:
+# - a run is a rerun when a run of its check on its head was red before it;
+# - a red run's next run on a new head, by `_next_on_new_head`;
+# - a head, first checked when its first run was observed, counts when a check's first run on it, what its push got
+#   before any rerun, was red or green, and went green first when none was red;
+# - its spells of red, by `_red_spells`, from its red runs and when each head went green, by `_green_at`.
+def _walk(
+    url: str,
+    names: Sequence[str],
+    heads: Sequence[str],
+    verdicts: Sequence[Verdict],
+    observed: Sequence[str],
+) -> _PrRuns:
+    reruns: set[int] = set()
+    # By check on a head, whether a run of it there was red yet; a check on a head not in it has had no run there.
+    red_yet: dict[tuple[str, str], bool] = {}
+    at_head: dict[str, _Head] = {}
+    reds: list[tuple[str, str]] = []
+    for i, (name, head, verdict) in enumerate(zip(names, heads, verdicts, strict=True)):
+        on = at_head.get(head)
+        if on is None:
+            on = at_head[head] = _Head(observed[i])
+        was_red = red_yet.get((head, name))
+        if was_red is None:
+            red_yet[head, name] = verdict == "red"
+            on.red_first = on.red_first or verdict == "red"
+            on.judged_first = on.judged_first or verdict != "neither"
+        elif was_red:
+            reruns.add(i)
+        elif verdict == "red":
+            red_yet[head, name] = True
+        if verdict == "neither":
+            continue
+        on.deciding[name] = i
+        if verdict == "red":
+            reds.append((observed[i], head))
+    order = {head: n for n, head in enumerate(at_head)}
+    green = [_green_at(observed, verdicts, on.deciding.values()) for on in at_head.values()]
+    return _PrRuns(
+        url=url,
+        names=names,
+        heads=heads,
+        verdicts=verdicts,
+        observed=observed,
+        reruns=reruns,
+        next_on_new_head=_next_on_new_head(names, heads, verdicts),
+        first_heads=[
+            (on.first_seen, spend.local_day(on.first_seen), not on.red_first)
+            for on in at_head.values()
+            if on.judged_first
+        ],
+        spells=_red_spells([(seen, order[head]) for seen, head in reds], green),
+    )
+
+
+# How each red run of one PR's runs, each run's field to a sequence, the first observed first, was followed on a new
+# head: the verdict of the first run of its check after it on another head than its own, by the red run's place.
+def _next_on_new_head(names: Sequence[str], heads: Sequence[str], verdicts: Sequence[Verdict]) -> dict[int, Verdict]:
+    found: dict[int, Verdict] = {}
+    # By check, the head of its red runs that no run on another head has followed yet, and their places.
+    waiting: dict[str, tuple[str, list[int]]] = {}
+    for i, (name, head, verdict) in enumerate(zip(names, heads, verdicts, strict=True)):
+        waits = waiting.get(name)
+        if waits is not None and waits[0] != head:
+            for red in waits[1]:
+                found[red] = verdict
+            del waiting[name]
+            waits = None
+        if verdict != "red":
+            continue
+        if waits is None:
+            waiting[name] = (head, [i])
+        else:
+            waits[1].append(i)
     return found
 
 
-# Each check's runs in the window, the worst first, with how often a red one's next run on a new head passed, and how
-# often a rerun on a head it had been red on did.
-def _checks(
-    in_window: Iterable[_Run],
-    by_pr: Mapping[str, Sequence[_Run]],
-) -> list[Check]:
-    by_name: dict[str, list[_Run]] = {}
-    for run in in_window:
-        by_name.setdefault(run.name, []).append(run)
-    reruns = _reruns(by_pr)
-    found: list[Check] = []
-    for name, runs in by_name.items():
-        verdicts = [_verdict(r.conclusion) for r in runs]
-        after = [_next_on_new_head(by_pr[r.pr_url], r) for r in runs if _verdict(r.conclusion) == "red"]
-        followed = [r for r in after if r is not None]
-        rerun = [r for r in runs if (r.pr_url, r.key) in reruns]
-        found.append(
-            Check(
-                name=name,
-                runs=len(runs),
-                red=verdicts.count("red"),
-                green=verdicts.count("green"),
-                followed=len(followed),
-                passed=sum(1 for r in followed if _verdict(r.conclusion) == "green"),
-                reruns=len(rerun),
-                reruns_green=sum(1 for r in rerun if _verdict(r.conclusion) == "green"),
+@dataclass
+class _Head:
+    """One head of a PR, as `_walk` finds it run by run."""
+
+    #: When a source first observed a run on it.
+    first_seen: str
+    #: Whether a check's first run on it was red.
+    red_first: bool = False
+    #: Whether a check's first run on it was red or green.
+    judged_first: bool = False
+    #: By check, the place of its last red or green run on it.
+    deciding: dict[str, int] = field(default_factory=dict[str, int])
+
+
+# When a head went green, from the places of each check's last red or green run on it: none red and one green, at the
+# latest of those runs' observations; None when they are not green.
+def _green_at(observed: Sequence[str], verdicts: Sequence[Verdict], deciding: Collection[int]) -> str | None:
+    if not deciding or any(verdicts[i] == "red" for i in deciding):
+        return None
+    return max(observed[i] for i in deciding)
+
+
+# A PR's spells of red, oldest first, as the module's docstring says: when each began, and when it ended, None for one
+# that lasts, which is the last. From its red runs, the first observed first, each as when it was observed and its
+# head's place among the PR's heads, the first checked first, and when each of those heads went green, if it did.
+def _red_spells(reds: Sequence[tuple[str, int]], green: Sequence[str | None]) -> list[Spell]:
+    found: list[Spell] = []
+    # A spell starts at the first red run after the last one ended, on its head or a later one; both only grow, so the
+    # red runs one spell's search passed over are never the next one's.
+    after, floor, at = "", 0, 0
+    while True:
+        while at < len(reds) and not (reds[at][0] > after and reds[at][1] >= floor):
+            at += 1
+        if at == len(reds):
+            return found
+        red_at, head = reds[at]
+        ended = next(
+            (
+                (place, seen)
+                for place in range(head, len(green))
+                if (seen := green[place]) is not None and seen >= red_at
             ),
+            None,
         )
+        if ended is None:
+            return [*found, (red_at, None)]
+        floor, after = ended
+        found.append((red_at, after))
+
+
+# Each check's runs in the window, each PR's at the places beside it, the worst first, with how often a red one's next
+# run on a new head passed, and how often a rerun on a head it had been red on did.
+def _checks(in_window: Iterable[tuple[_PrRuns, range]]) -> list[Check]:
+    tallies: dict[str, _Tally] = {}
+    for pr, at in in_window:
+        for i in at:
+            name = pr.names[i]
+            tally = tallies.get(name)
+            if tally is None:
+                tally = tallies[name] = _Tally()
+            verdict = pr.verdicts[i]
+            tally.runs += 1
+            if verdict == "red":
+                tally.red += 1
+                after = pr.next_on_new_head.get(i)
+                if after is not None:
+                    tally.followed += 1
+                    tally.passed += after == "green"
+            elif verdict == "green":
+                tally.green += 1
+            if i in pr.reruns:
+                tally.reruns += 1
+                tally.reruns_green += verdict == "green"
+    found = [
+        Check(
+            name=name,
+            runs=t.runs,
+            red=t.red,
+            green=t.green,
+            followed=t.followed,
+            passed=t.passed,
+            reruns=t.reruns,
+            reruns_green=t.reruns_green,
+        )
+        for name, t in tallies.items()
+    ]
     return sorted(found, key=lambda c: (-c.red, -_share(c), c.name))
 
 
-# The runs, by PR and id, observed after a red run of their check on their PR's same head.
-def _reruns(by_pr: Mapping[str, Sequence[_Run]]) -> set[tuple[str, int]]:
-    found: set[tuple[str, int]] = set()
-    for url, runs in by_pr.items():
-        red: set[tuple[str, str]] = set()
-        for run in runs:
-            if (run.head_sha, run.name) in red:
-                found.add((url, run.key))
-            elif _verdict(run.conclusion) == "red":
-                red.add((run.head_sha, run.name))
-    return found
+@dataclass
+class _Tally:
+    """One check's counts in a window, as `Check` holds them, added to run by run."""
+
+    runs: int = 0
+    red: int = 0
+    green: int = 0
+    followed: int = 0
+    passed: int = 0
+    reruns: int = 0
+    reruns_green: int = 0
 
 
 def _share(check: Check) -> float:
@@ -600,32 +802,21 @@ def _share(check: Check) -> float:
     return check.red / judged if judged else 0.0
 
 
-# The first run of `run`'s check on its PR, observed after it, on a head other than its own.
-def _next_on_new_head(
-    runs: Iterable[_Run],
-    run: _Run,
-) -> _Run | None:
-    later = (
-        r
-        for r in runs
-        if r.name == run.name and r.head_sha != run.head_sha and (r.observed_at, r.key) > (run.observed_at, run.key)
-    )
-    return next(later, None)
-
-
-# The chart's series: the `TOP_CHECKS` names most often red in the window, then None for the rest, if any was red.
-def _series(in_window: Iterable[_Run]) -> list[str | None]:
+# The chart's series: the `TOP_CHECKS` names most often red in the window, then None for the rest, if any was red. From
+# the window's red runs, each a PR's and its place.
+def _series(reds: Iterable[tuple[_PrRuns, int]]) -> list[str | None]:
     red: dict[str, int] = {}
-    for run in in_window:
-        if _verdict(run.conclusion) == "red":
-            red[run.name] = red.get(run.name, 0) + 1
+    for pr, i in reds:
+        name = pr.names[i]
+        red[name] = red.get(name, 0) + 1
     ranked = sorted(red, key=lambda name: (-red[name], name))
     named: list[str | None] = list(ranked[:TOP_CHECKS])
     return [*named, None] if len(ranked) > TOP_CHECKS else named
 
 
+# Each day of the window, from its red runs, each a PR's and its place, and the heads first checked in it.
 def _per_day(
-    in_window: Iterable[_Run],
+    reds: Iterable[tuple[_PrRuns, int]],
     series: Sequence[str | None],
     starts: Mapping[str, str],
     first_heads: Iterable[tuple[str, bool]],
@@ -638,13 +829,12 @@ def _per_day(
         if day in heads:
             heads[day] += 1
             green_first[day] += green
-    for run in in_window:
-        if _verdict(run.conclusion) != "red":
-            continue
-        day = red.get(spend.local_day(run.observed_at))
+    for pr, i in reds:
+        day = red.get(spend.local_day(pr.observed[i]))
         if day is None:
             continue
-        index = series.index(run.name) if run.name in series else other
+        name = pr.names[i]
+        index = series.index(name) if name in series else other
         if index is not None:
             day[index] += 1
     return [
@@ -653,66 +843,14 @@ def _per_day(
     ]
 
 
-# A PR's spells of red, oldest first, as the module's docstring says: when each began, and when it ended, None for one
-# that lasts, which is the last.
-def _red_spells(runs: Sequence[_Run]) -> list[Spell]:
-    by_head: dict[str, list[_Run]] = {}
-    for run in runs:
-        by_head.setdefault(run.head_sha, []).append(run)
-    order = {head: i for i, head in enumerate(by_head)}
-    green = {head: _green_at(head_runs) for head, head_runs in by_head.items()}
-    found: list[Spell] = []
-    after, floor = "", 0
-    while True:
-        red = next(
-            (
-                r
-                for r in runs
-                if _verdict(r.conclusion) == "red" and r.observed_at > after and order[r.head_sha] >= floor
-            ),
-            None,
-        )
-        if red is None:
-            return found
-        ended = next(
-            (
-                (head, at)
-                for head in list(by_head)[order[red.head_sha] :]
-                if (at := green[head]) is not None and at >= red.observed_at
-            ),
-            None,
-        )
-        if ended is None:
-            return [*found, (red.observed_at, None)]
-        head, after = ended
-        found.append((red.observed_at, after))
-        floor = order[head]
-
-
-# When a head's runs, oldest first, went green: no check's last red or green run red and one green, at the latest of
-# those runs' observations; None when they are not green.
-def _green_at(runs: Iterable[_Run]) -> str | None:
-    deciding: dict[str, _Run] = {}
-    for run in runs:
-        if _verdict(run.conclusion) != "neither":
-            deciding[run.name] = run
-    if not deciding or any(_verdict(r.conclusion) == "red" for r in deciding.values()):
-        return None
-    return max(r.observed_at for r in deciding.values())
-
-
-def _pull_requests(
-    urls: Iterable[str],
-    spells: Mapping[str, Sequence[Spell]],
-    named: Mapping[str, tracked_prs.TrackedPr],
-) -> list[PullRequest]:
+def _pull_requests(prs: Iterable[_PrRuns], named: Mapping[str, tracked_prs.TrackedPr]) -> list[PullRequest]:
     found: list[PullRequest] = []
-    for url in urls:
-        pr = named.get(url)
-        red_at, green_at = spells[url][-1] if spells[url] else (None, None)
+    for run in prs:
+        pr = named.get(run.url)
+        red_at, green_at = run.spells[-1] if run.spells else (None, None)
         found.append(
             PullRequest(
-                url=url,
+                url=run.url,
                 ticket=None if pr is None else pr.ticket,
                 phase=None if pr is None else pr.phase,
                 red_at=red_at,
@@ -734,28 +872,22 @@ def _red_order(pr: PullRequest) -> tuple[int, str, float, str]:
 
 # A fix's checks: on each of its PRs, the checks red on the head its PR had when it started, and how each one's first
 # run on the next head, the first one a source observed after it started, ended.
-def _fix(
-    run: records.Run,
-    prs: Collection[str],
-    by_pr: Mapping[str, Sequence[_Run]],
-    spells: Mapping[str, Sequence[Spell]],
-) -> Fix:
+def _fix(run: records.Run, prs: Collection[str], read: Mapping[str, _PrRuns]) -> Fix:
     checks: list[FixedCheck] = []
     for url in prs:
-        runs = by_pr.get(url, ())
-        before = [r for r in runs if r.observed_at <= run.started_at]
-        if not before:
+        pr = read.get(url)
+        # The runs observed by the time it started.
+        before = 0 if pr is None else bisect.bisect_right(pr.observed, run.started_at)
+        if pr is None or not before:
             continue
-        head = before[-1].head_sha
-        latest = {r.name: r for r in before if r.head_sha == head}
-        next_head = next((r.head_sha for r in runs if r.observed_at > run.started_at and r.head_sha != head), None)
+        head = pr.heads[before - 1]
+        latest = {pr.names[i]: i for i in range(before) if pr.heads[i] == head}
+        next_head = next((h for h in pr.heads[before:] if h != head), None)
         for name, last in latest.items():
-            if _verdict(last.conclusion) != "red":
+            if pr.verdicts[last] != "red":
                 continue
-            after = next((r for r in runs if r.head_sha == next_head and r.name == name), None)
-            checks.append(
-                FixedCheck(pr_url=url, name=name, next=None if after is None else _verdict(after.conclusion)),
-            )
+            after = next((i for i, h in enumerate(pr.heads) if h == next_head and pr.names[i] == name), None)
+            checks.append(FixedCheck(pr_url=url, name=name, next=None if after is None else pr.verdicts[after]))
     return Fix(
         run_id=run.id,
         ticket=run.ticket_key,
@@ -764,7 +896,7 @@ def _fix(
         started_at=run.started_at,
         cost_usd=run.cost_usd,
         checks=checks,
-        to_green=_longest_to_green(run.started_at, (spells.get(url, ()) for url in prs)),
+        to_green=_longest_to_green(run.started_at, (pr.spells for url in prs if (pr := read.get(url)) is not None)),
     )
 
 
