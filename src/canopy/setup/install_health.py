@@ -86,7 +86,7 @@ def installed(dist: metadata.Distribution) -> Standing | None:
     except (ValueError, ValidationError):
         return None
     vcs = found.vcs_info
-    if vcs is None or vcs.vcs != "git" or not vcs.commit_id:
+    if vcs is None or vcs.vcs != hostgit.PROGRAM or not vcs.commit_id:  # PEP 610 names git as its program is
         return None
     return Standing(found.url, vcs.requested_revision, vcs.commit_id)
 
