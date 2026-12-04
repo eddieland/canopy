@@ -484,7 +484,8 @@ def plans_report(backend: Backend, ctx: Context, days: int) -> PlansReport:
     Returns:
         The report, with the level `policy.planner_may_approve` is at now.
     """
-    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days)
+    repliers = ctx.config.trust.authorized_repliers
+    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days, repliers=repliers)
     return PlansReport(
         days=found.days,
         since=db.parse_time(found.since),
@@ -1101,6 +1102,7 @@ def _turnaround(found: review_report.Turnaround | None) -> ReviewsTurnaround | N
 def _plans_group(found: plan_report.Group) -> PlansGroup:
     return PlansGroup(
         level=_level(found.level),
+        replan=found.replan,
         outcome=_approved(found.outcome),
         plans=found.plans,
         median_hours_to_approve=_hours(found.median_to_approve),

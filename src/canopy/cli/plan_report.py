@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
     from datetime import timedelta
 
-    from canopy.core.plan_report import Group, Length, Plans
+    from canopy.core.plan_report import Effort, Group, Length, Plans
     from canopy.core.vocab import PlannerApproval
 
 #: How many days the report reads unless told otherwise: the Plans page's shorter window, since a week holds few plans.
@@ -28,15 +28,17 @@ _GROUP_COLUMNS: Final = (
     "plans",
     "edited",
     "commented",
-    "replanned",
+    "replied",
     "to approve",
     "lines",
     "words",
     "built",
+    "done",
     "resumed",
     "resumes",
-    "done",
 )
+#: The effort table's columns after the level, the effort, and who approved.
+_EFFORT_COLUMNS: Final = ("plans", "done", "resumed", "resumes", "per plan")
 #: The length table's columns after the length.
 _LENGTH_COLUMNS: Final = ("plans", "to approve", "as written")
 #: How the tables name each way a plan went.
@@ -50,6 +52,8 @@ _HOW: Final = {
 }
 #: How the table names the level of a plan run from before canopy kept it.
 _UNRECORDED: Final = "unrecorded"
+#: How the effort table names a plan whose planner gave no estimate.
+_NO_ESTIMATE: Final = "none"
 
 
 @click.command("plans")
@@ -70,14 +74,17 @@ def cmd_plans(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     ticket's first plan with no edit and no comment; revised, approved after you edited it, commented on it, or sent
     an earlier plan back; sent back, replaced by a newer plan; dropped, superseded with nothing after; or still waiting
     on you. The approved ones are grouped by the level of `policy.planner_may_approve` their plan run was offered, which
-    the run records, and by how they went: how many were edited, commented on, or replaced a plan sent back, the median
-    time from written to approved, their median length in the plan editor's lines and words, measured from the file as
-    the planner wrote it, how many an implement followed (built), how many of those needed a resume, and every resume
-    their tickets started after the approval. Then the plans you approved by length, with the median time you took.
-    Feedback plans are not counted.
+    the run records, a ticket's first plans apart from its replans, which are offered `off` while its plan is current,
+    and by how they went: how many were edited, commented on in their plan threads, or had your reply or an authorized
+    replier's comment on their ticket while they waited, the median time from written to approved, their median length
+    in the plan editor's lines and words, measured from the file as the planner wrote it, how many an implement
+    followed (built), how many are done, and of those, how many needed a resume and every resume after the approval.
+    Where the planner approved a first plan, the first plans again by the planner's effort estimate and who approved
+    them. Then the plans you approved by length, with the median time you took. Feedback plans are not counted.
     """
     ctx = open_context(click_ctx)
-    found = plan_report.report(ctx.conn, ctx.state_dir, datetime.now(UTC), days)
+    repliers = ctx.config.trust.authorized_repliers
+    found = plan_report.report(ctx.conn, ctx.state_dir, datetime.now(UTC), days, repliers=repliers)
     level = ctx.config.policy.planner_may_approve
     if as_json:
         click.echo(json.dumps({**found.as_json(), "planner_may_approve": level}, indent=2))
@@ -98,12 +105,17 @@ def render(found: Plans, level: PlannerApproval) -> list[str]:
     head = f"Plans written over {days}, since {since}: how they were approved, and what their PRs needed after."
     if not found.plans:
         return [head, "", "No plan was written in the window."]
-    lines = [head, f"{_counts(found)}.", "", "Approved, by the level their planner was offered and how they went:"]
+    lines = [head, f"{_counts(found)}.", *_sent_back(found)]
+    lines += ["", "Approved, by the level their planner was offered and how they went, replans apart:"]
     if found.groups:
-        rows = [(_level(g.level), _HOW[g.outcome], *_group_cells(g)) for g in found.groups]
+        rows = [(_level(g.level, replan=g.replan), _HOW[g.outcome], *_group_cells(g)) for g in found.groups]
         lines += _table(("level", "how", *_GROUP_COLUMNS), rows, left=2)
     else:
         lines.append("None was approved.")
+    if found.efforts:
+        lines += ["", "First plans, where the planner approved any, by its effort estimate and who approved them:"]
+        rows = [(_level(e.level), e.effort or _NO_ESTIMATE, _by(e), *_effort_cells(e)) for e in found.efforts]
+        lines += _table(("level", "effort", "by", *_EFFORT_COLUMNS), rows, left=3)
     lines += ["", f"Approved by you, by length in the plan editor's lines ({plan_report.PAGE_LINES} a page):"]
     if found.lengths:
         lines += _table(("lines", *_LENGTH_COLUMNS), [(_bounds(n), *_length_cells(n)) for n in found.lengths], left=1)
@@ -112,8 +124,10 @@ def render(found: Plans, level: PlannerApproval) -> list[str]:
     return [
         *lines,
         "",
-        "Built counts the plans an implement followed; resumed, those of them whose ticket then needed a resume. A",
-        "ticket's resumes keep coming until it is done: done counts the plans whose resumes are final.",
+        "A replan was written after an earlier plan of its ticket. Commented counts the plans with a comment in",
+        "their plan threads; replied, those with your message on their ticket or an authorized replier's comment on",
+        "it, while they waited. Built counts the plans an implement followed. A ticket's resumes keep coming until it",
+        "is done, so resumed and resumes count only the done: those whose ticket then needed a resume, and every one.",
         f"policy.planner_may_approve is {level} now.",
     ]
 
@@ -132,6 +146,23 @@ def _counts(found: Plans) -> str:
     return f"{text}; {', '.join(rest)}" if rest else text
 
 
+def _sent_back(found: Plans) -> list[str]:
+    """How the window's plans sent back or dropped had been answered while they waited, a reply counted first.
+
+    Returns:
+        One line, `Of the 3 sent back or dropped, 2 had a reply on their ticket, 1 only a plan comment, 0 neither.`;
+        none when no plan was sent back or dropped.
+    """
+    back = [p for p in found.plans if p.outcome in (Outcome.REPLACED, Outcome.DROPPED)]
+    if not back:
+        return []
+    replied = sum(1 for p in back if p.replies)
+    commented = sum(1 for p in back if p.comments and not p.replies)
+    neither = len(back) - replied - commented
+    text = f"Of the {len(back)} sent back or dropped, {replied} had a reply on their ticket, {commented} only a plan "
+    return [f"{text}comment, {neither} neither."]
+
+
 def _group_cells(g: Group) -> tuple[str, ...]:
     """A group's counts and medians as the table prints them, a missing median as `-`.
 
@@ -142,16 +173,26 @@ def _group_cells(g: Group) -> tuple[str, ...]:
         str(g.plans),
         str(g.edited),
         str(g.commented),
-        str(g.replanned),
+        str(g.replied),
         # The planner approves a plan as it is recorded, so its time says nothing.
         _wait(None if g.outcome is Outcome.PLANNER else g.median_to_approve),
         _number(g.median_lines),
         _number(g.median_words),
         str(g.implemented),
-        str(g.with_resume),
-        str(g.resumes),
         str(g.done),
+        str(g.done_with_resume),
+        str(g.done_resumes),
     )
+
+
+def _effort_cells(e: Effort) -> tuple[str, ...]:
+    """An effort split's counts as the table prints them, its resumes per done plan to a hundredth, `-` with none done.
+
+    Returns:
+        Each cell after the level, the effort, and who approved.
+    """
+    per_plan = "-" if not e.done else f"{e.done_resumes / e.done:.2f}"
+    return (str(e.plans), str(e.done), str(e.done_with_resume), str(e.done_resumes), per_plan)
 
 
 def _length_cells(n: Length) -> tuple[str, ...]:
@@ -178,13 +219,23 @@ def _table(heads: tuple[str, ...], rows: Collection[tuple[str, ...]], *, left: i
     return [line(heads), *(line(row) for row in rows)]
 
 
-def _level(level: PlannerApproval | None) -> str:
+def _level(level: PlannerApproval | None, *, replan: bool = False) -> str:
     """A level as the table names it: its value, or `unrecorded` for a run from before canopy kept it.
 
     Returns:
-        The text.
+        The text, `, replan` after it for the replans' row: `off, replan`.
     """
-    return _UNRECORDED if level is None else str(level)
+    text = _UNRECORDED if level is None else str(level)
+    return f"{text}, replan" if replan else text
+
+
+def _by(e: Effort) -> str:
+    """Who approved an effort split's plans, as the table names them.
+
+    Returns:
+        `planner`, or `you` for the operator.
+    """
+    return "planner" if e.by_planner else "you"
 
 
 def _bounds(n: Length) -> str:

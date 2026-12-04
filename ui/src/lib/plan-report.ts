@@ -57,6 +57,11 @@ export const LEVEL_HINT: Record<PlanLevel | '', string> = {
     '': 'Written before canopy kept the level a plan run was offered',
 }
 
+/** What a row of replans holds, on its level's hover. */
+export const REPLAN_HINT =
+    'Plans written after an earlier plan of their ticket, apart from first plans: while that plan is current, the ' +
+    'planner is asked nothing'
+
 /** The window the search params name, if the page offers it; undefined for one it does not. */
 export function plansWindow(search: { days?: unknown }): ReportWindow | undefined {
     return pickWindow(PLANS_WINDOWS, search)
@@ -65,6 +70,11 @@ export function plansWindow(search: { days?: unknown }): ReportWindow | undefine
 /** A level as the tables name it: its own word, or `not recorded` for a run that kept none. */
 export function levelText(level: PlanLevel | null): string {
     return level ?? 'not recorded'
+}
+
+/** A group's level as the approvals table names it: `off, replan` for a row of replans. */
+export function groupLevelText(group: Pick<PlansGroup, 'level' | 'replan'>): string {
+    return group.replan ? `${levelText(group.level)}, replan` : levelText(group.level)
 }
 
 /**

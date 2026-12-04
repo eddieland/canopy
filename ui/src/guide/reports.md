@@ -482,7 +482,11 @@ or **90 days** were approved, and whether the PR that followed each one needed a
 without a word says little about the plan, and a lot about your Tuesday. Whether its PR then needed three resumes says
 more. The line under the title is the window at a glance, `9 plans · 5 approved, 2
 by the planner · 2 of 5 PRs needed a resume over 30 days`. `canopy plans` prints the same tables in the terminal, and
-`canopy plans --json` every plan as data, for when the numbers are going into a write-up rather than a glance.
+`canopy plans --json` every plan as data, for when the numbers are going into a write-up rather than a glance. The
+terminal goes further than the page: it counts resumes over done tickets alone, so an open ticket's still-growing count
+doesn't flatter its row; it counts a plan you sent back by a reply on its ticket, not only by a comment on the plan;
+and, at a level where the planner approved any, it splits the first plans by the planner's effort estimate. The planner
+mostly approves small plans, and small plans need fewer resumes whoever approves them, so compare at equal effort.
 
 Each plan went one of six ways: approved **by the planner**, on its word that it needs no review; approved by you
 **as written**, the ticket's first plan with no edit and no comment; **revised**, approved after you edited it,
@@ -492,8 +496,10 @@ commented on it, or sent an earlier plan back; **sent back**, replaced by a newe
 - **Approvals by level**: the approved plans, by the level of `policy.planner_may_approve` their plan run was offered
   and how each went ahead, with the median time from written to approved, the median length and words, how many of the
   PRs that followed needed at least one resume, every resume after them, and how many of their tickets are done. A
-  planner's approval takes no time, so it shows a dash. The level is the one the planner was actually asked at: a plan
-  that replaced one you had a word on was asked nothing, so it counts as `off` whatever the key said. Under the table,
+  planner's approval takes no time, so it shows a dash. The level is the one the planner was actually asked at. A
+  replan, written after an earlier plan of its ticket, was asked nothing while that plan was current, so replans get
+  rows of their own, `off, replan`, after the first plans: otherwise they would pad out `off` and make it look like the
+  days before you set the key. Under the table,
   the level the key is at now, and how many plans were sent back or wait on you.
 - **Time to approve by length**: the plans you approved, by length (under a page, one to two, two to four, four to
   six, six to eight, eight to ten, and ten and up), with the median time you took and how many went as written. If the

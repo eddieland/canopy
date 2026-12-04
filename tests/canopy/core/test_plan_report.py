@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.cli import plan_report as plan_report_cli
 from canopy.cli.main import main
-from canopy.core import db, plan_report, plans, records
+from canopy.core import conversation, db, plan_report, plans, records
 from canopy.core.plan_metrics import Metrics
 from canopy.core.plan_report import Outcome
 from canopy.core.vocab import PlanEffort, PlannerApproval, PlanStatus, ResumeReason, RunKind
@@ -84,8 +84,13 @@ def test_each_plan_goes_one_way_and_its_ticket_counts_the_resumes_after_its_appr
         (PlannerApproval.STRICT, Outcome.PLANNER, 1, 1, 1, 2, 0),
         (None, Outcome.REVISED, 1, 0, 0, 0, 0),
     ]
-    # The revised plan was edited, and replaced one sent back; the comment was on the plan it replaced.
-    assert [(g.edited, g.commented, g.replanned) for g in found.groups] == [(0, 0, 0), (0, 0, 0), (1, 0, 1)]
+    # The revised plan was edited, and replaced one sent back, so it is a replan; the comment was on the plan it
+    # replaced.
+    assert [(g.edited, g.commented, g.replied, g.replan) for g in found.groups] == [
+        (0, 0, 0, False),
+        (0, 0, 0, False),
+        (1, 0, 0, True),
+    ]
     # Each plan is measured from its original; one with no file is not measured, and is left out of the lengths.
     assert rows[as_written].metrics == Metrics(
         words=121,
@@ -169,7 +174,7 @@ def test_canopy_plans_reads_the_last_thirty_days(
     # PROJ-6's plan, written ten days ago and approved as written with no file to measure, is in the 30 days alone.
     assert main(["plans"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[5].split() == ["off", "as", "written", "2", "0", "0", "0", "1h00m", "71", "121", "1", "0", "0", "1"]
+    assert out[6].split() == ["off", "as", "written", "2", "0", "0", "0", "1h00m", "71", "121", "1", "1", "0", "0"]
     assert out[-1] == "policy.planner_may_approve is off now."
     assert main(["plans", "--days", "7", "--json"]) == 0
     found = json.loads(capsys.readouterr().out)
@@ -184,11 +189,12 @@ def test_canopy_plans_reads_the_last_thirty_days(
     }
     assert found["groups"][2] == {
         "level": None,
+        "replan": True,
         "outcome": "revised",
         "plans": 1,
         "edited": 1,
         "commented": 0,
-        "replanned": 1,
+        "replied": 0,
         "median_hours_to_approve": 3.0,
         "median_lines": 232,
         "median_words": 4_005,
@@ -196,7 +202,20 @@ def test_canopy_plans_reads_the_last_thirty_days(
         "with_resume": 0,
         "resumes": 0,
         "done": 0,
+        "done_with_resume": 0,
+        "done_resumes": 0,
     }
+    assert found["efforts"] == [
+        {
+            "level": "strict",
+            "effort": "small",
+            "by_planner": True,
+            "plans": 1,
+            "done": 0,
+            "done_with_resume": 0,
+            "done_resumes": 0,
+        },
+    ]
     assert found["lengths"][0] == {"low": 50, "high": 100, "plans": 1, "median_hours_to_approve": 1.0, "as_written": 1}
     by_planner = next(p for p in found["plans"] if p["plan_id"] == ids["planner"])
     assert {k: by_planner[k] for k in ("ticket_key", "level", "outcome", "hours_to_approve", "resumes", "reasons")} == {
@@ -217,6 +236,88 @@ def test_canopy_plans_reads_the_last_thirty_days(
         "decisions": 0,
     }
     assert main(["plans", "--days", "0"]) == 2
+
+
+def test_replans_replies_efforts_and_final_resumes_are_counted_apart(
+    conn: sqlite3.Connection,
+    canopy_env: CanopyEnv,
+) -> None:
+    """A replan is not an `off` first plan, a reply sends a plan back, effort splits the approvers, done is final."""
+    now = datetime.now(UTC)
+    state = canopy_env.state_dir
+    # PROJ-1: a first plan at off, sent back by the operator's reply on the ticket; its replan approved by the operator.
+    first = plan(conn, "PROJ-1", earlier(now, 4), level=PlannerApproval.OFF)
+    message(conn, "PROJ-1", earlier(now, 3, 23), source="operator", kind="reply", channel="cli")
+    # The operator's instruction, such as a feedback plan's approval, is no reply.
+    message(conn, "PROJ-1", earlier(now, 3, 23), source="operator", kind="reply", channel="web", instruction=True)
+    replan = plan(conn, "PROJ-1", earlier(now, 3, 22), level=PlannerApproval.OFF, channel="web", wait=1)
+    # PROJ-2: a first plan at normal sent back by an authorized replier's comment on the ticket, and one by another
+    # account that counts for nothing; its replan is waiting.
+    by_comment = plan(conn, "PROJ-2", earlier(now, 4), level=PlannerApproval.NORMAL)
+    message(conn, "PROJ-2", earlier(now, 3, 23), source="tracker", kind="comment", channel="tracker", author="ops")
+    message(conn, "PROJ-2", earlier(now, 3, 22), source="tracker", kind="comment", channel="tracker", author="bot")
+    plan(conn, "PROJ-2", earlier(now, 3, 20), level=PlannerApproval.OFF, current=True)
+    # PROJ-3: dropped with neither.
+    plan(conn, "PROJ-3", earlier(now, 3), level=PlannerApproval.NORMAL)
+    # At normal: a small plan the planner approved, done after one resume; a small one the operator approved, done
+    # with none; a medium one the operator approved, not done after two resumes, whose count is not yet final.
+    for key, channel, effort, resumes, done in (
+        ("PROJ-4", "planner", PlanEffort.SMALL, 1, True),
+        ("PROJ-5", "web", PlanEffort.SMALL, 0, True),
+        ("PROJ-6", "web", PlanEffort.MEDIUM, 2, False),
+    ):
+        approved = plan(conn, key, earlier(now, 3), level=PlannerApproval.NORMAL, channel=channel, effort=effort)
+        worker_ran(conn, RunKind.IMPLEMENT, earlier(now, 2), key=key, plan_id=approved)
+        for _ in range(resumes):
+            worker_ran(conn, RunKind.RESUME, earlier(now, 1), key=key, reasons=[ResumeReason.REVIEW])
+        records.update(records.Ticket).set(done=done).where("key = ?", key).run(conn)
+
+    found = plan_report.report(conn, state, now, 7, repliers=("ops",))
+
+    rows = {r.plan_id: r for r in found.plans}
+    assert [(rows[i].replies, rows[i].comments, rows[i].replan) for i in (first, by_comment, replan)] == [
+        (1, 0, False),
+        (1, 0, False),
+        (0, 0, True),
+    ]
+    assert [(g.level, g.replan, g.outcome, g.plans) for g in found.groups] == [
+        (PlannerApproval.NORMAL, False, Outcome.PLANNER, 1),
+        (PlannerApproval.NORMAL, False, Outcome.AS_WRITTEN, 2),
+        (PlannerApproval.OFF, True, Outcome.REVISED, 1),
+    ]
+    operator = found.groups[1]
+    assert (
+        operator.with_resume,
+        operator.resumes,
+        operator.done,
+        operator.done_with_resume,
+        operator.done_resumes,
+    ) == (
+        1,
+        2,
+        1,
+        0,
+        0,
+    )
+    assert [
+        (e.level, e.effort, e.by_planner, e.plans, e.done, e.done_with_resume, e.done_resumes) for e in found.efforts
+    ] == [
+        (PlannerApproval.NORMAL, PlanEffort.SMALL, False, 1, 1, 0, 0),
+        (PlannerApproval.NORMAL, PlanEffort.SMALL, True, 1, 1, 1, 1),
+        (PlannerApproval.NORMAL, PlanEffort.MEDIUM, False, 1, 0, 0, 0),
+    ]
+    lines = plan_report_cli.render(found, PlannerApproval.NORMAL)
+    assert "Of the 3 sent back or dropped, 2 had a reply on their ticket, 0 only a plan comment, 1 neither." in lines
+    assert any(line.startswith("off, replan  revised") for line in lines)
+    by_effort = lines.index(
+        "First plans, where the planner approved any, by its effort estimate and who approved them:",
+    )
+    assert [line.split() for line in lines[by_effort + 1 : by_effort + 5]] == [
+        ["level", "effort", "by", "plans", "done", "resumed", "resumes", "per", "plan"],
+        ["normal", "small", "you", "1", "1", "0", "0", "0.00"],
+        ["normal", "small", "planner", "1", "1", "1", "1", "1.00"],
+        ["normal", "medium", "you", "1", "0", "0", "0", "-"],
+    ]
 
 
 def journal_of_plans(conn: sqlite3.Connection, state: Path, now: datetime) -> dict[str, int]:
@@ -280,8 +381,9 @@ def plan(
     text: tuple[Path, str] | None = None,
     edit: bool = False,
     current: bool = False,
+    effort: PlanEffort = PlanEffort.SMALL,
 ) -> int:
-    """A plan for `key` written at `at` by a run offered `level`; its id.
+    """A plan for `key` written at `at` by a run offered `level`, its planner's estimate `effort`; its id.
 
     Approved through `channel` `wait` hours after it was written where one is given, its file edited first with
     `edit`; else superseded unless `current`. Supersedes the ticket's plan before it, as a new plan does. With `text`,
@@ -307,7 +409,7 @@ def plan(
             approved_at=approved,
             approved_channel=channel,
             approved_reason="a one-line fix" if channel == "planner" else None,
-            effort=PlanEffort.SMALL,
+            effort=effort,
         )
         .run(conn)
         .lastrowid,
@@ -324,4 +426,32 @@ def commented(conn: sqlite3.Connection, key: str, at: str) -> None:
         suffix="",
         body="Why this file?",
         created_at=at,
+    ).run(conn)
+
+
+def message(
+    conn: sqlite3.Connection,
+    key: str,
+    at: str,
+    *,
+    source: str,
+    kind: str,
+    channel: str,
+    author: str | None = None,
+    instruction: bool = False,
+) -> None:
+    """A message on ticket `key` at `at`: the operator's, an instruction with `instruction`, or a tracker comment."""
+    records.insert(
+        records.Message,
+        subject_kind=conversation.TICKET,
+        subject_id=key,
+        at=at,
+        source=source,
+        kind=kind,
+        channel=channel,
+        body="Not this way.",
+        submission=f"{conversation.INSTRUCTION}{at}" if instruction else None,
+        comment_id=None if author is None else f"c-{at}",
+        author=author,
+        commented_at=None if author is None else at,
     ).run(conn)

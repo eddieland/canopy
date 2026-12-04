@@ -4,6 +4,7 @@ import type { PlansGroup } from '@/api/types'
 
 import {
     changesText,
+    groupLevelText,
     lengthLinesText,
     lengthText,
     levelText,
@@ -22,6 +23,7 @@ const OUTCOMES = { planner: 2, as_written: 1, revised: 2, replaced: 2, dropped: 
 function group(implemented: number, withResume: number): PlansGroup {
     return {
         level: 'strict',
+        replan: false,
         outcome: 'planner',
         plans: implemented,
         median_hours_to_approve: 0,
@@ -67,6 +69,10 @@ describe('plan report', () => {
 
     it('names a level, a share of PRs resumed, and a length bucket in pages, its lines for the hover', () => {
         expect([levelText('strict'), levelText(null)]).toEqual(['strict', 'not recorded'])
+        expect([groupLevelText(group(1, 0)), groupLevelText({ level: 'off', replan: true })]).toEqual([
+            'strict',
+            'off, replan',
+        ])
         expect([resumedText(group(2, 1)), resumedText(group(0, 0))]).toEqual(['1 of 2', '–'])
         const buckets = [
             { low: 0, high: 50 },
