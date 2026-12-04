@@ -358,14 +358,25 @@ def rowid(cur: sqlite3.Cursor) -> int:
 # Ticks
 
 
-def start_tick(conn: sqlite3.Connection, *, dry_run: bool) -> int:
+def start_tick(conn: sqlite3.Connection, *, dry_run: bool, config_digest: str | None = None) -> int:
     """Insert a `running` tick row, with the version of canopy running it, and return its id.
+
+    Args:
+        conn: The journal.
+        dry_run: Whether the tick is a dry run.
+        config_digest: The digest of the settings it runs under, as `effective_config.record` kept them; None for none.
 
     Returns:
         The new tick's id.
     """
-    cur = records.insert(records.Tick, started_at=now(), dry_run=int(dry_run), canopy_version=CANOPY_VERSION).run(conn)
-    return rowid(cur)
+    tick = records.insert(
+        records.Tick,
+        started_at=now(),
+        dry_run=int(dry_run),
+        canopy_version=CANOPY_VERSION,
+        config_digest=config_digest,
+    )
+    return rowid(tick.run(conn))
 
 
 def set_tick_model(conn: sqlite3.Connection, tick_id: int, model: str | None) -> None:

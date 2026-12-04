@@ -73,20 +73,33 @@ def settings(cfg: Config, origin: Mapping[str, Path], files: tuple[Path, Path, P
         `TEXT_LISTS`.
     """
     layers = dict(zip(files, Layer, strict=True))
+    return _settings(cfg, {name: layers[path] for name, path in origin.items()})
+
+
+def values(cfg: Config) -> dict[str, Value]:
+    """Return the value of each key `settings` shows, without the file that set it.
+
+    Returns:
+        Each value by its key, in the order `settings` lists them.
+    """
+    return {s.key: s.value for s in _settings(cfg, {})}
+
+
+# The keys shown, each with the layer `set_in` names for it, or its default's None.
+def _settings(cfg: Config, set_in: Mapping[str, Layer]) -> list[Setting]:
     found: list[Setting] = []
     for name, spec in config.SPECS.items():
         if name in config.TABLE_SECTIONS:
             continue
         section, key = name.split(".", 1)
-        set_in = layers[origin[name]] if name in origin else None
-        shown = _setting(name, spec.field, getattr(getattr(cfg, section), key), set_in)
+        shown = _setting(name, spec.field, getattr(getattr(cfg, section), key), set_in.get(name))
         if shown is not None:
             found.append(shown)
-    chores_from = layers[origin["chores"]] if "chores" in origin else None
+    chores_from = set_in.get("chores")
     for chore, table in sorted(cfg.chores.items()):
         for key, field in config.Chore.model_fields.items():
-            set_in = chores_from if key in table.model_fields_set else None
-            shown = _setting(f"chores.{chore}.{key}", field, getattr(table, key), set_in)
+            layer = chores_from if key in table.model_fields_set else None
+            shown = _setting(f"chores.{chore}.{key}", field, getattr(table, key), layer)
             if shown is not None:
                 found.append(shown)
     return found

@@ -20,8 +20,9 @@ back. The schema is in `migrations/`. A journal at the last migration squashed i
 What it records, and why:
 
 - **Ticks**: each tick's status, summary, what it read up to (§6 step 3), whether it ran the overseer (step 5), and,
-  for a tick `canopy loop` ran, what woke it (§6), so spend can be split by what it bought. A tick that cannot take the
-  lock writes nothing.
+  for a tick `canopy loop` ran, what woke it (§6), so spend can be split by what it bought. Each names the settings it
+  ran under, kept once per digest: what `canopy config show` lists, and each role's and chore's model, so a query
+  dates a setting's change. A tick that cannot take the lock writes nothing.
 - **Tickets and units**: each ticket seen, with its derived phase, its branch, whether it is done or forgotten (§22),
   and its cursors; each unit, a ticket's work in one repository (§18), with its branch, PR, phase, and cursors (§7).
 - **Runs**: every worker, plan, review, and chore run (§19, §21), with its status, a summary of its result, and
