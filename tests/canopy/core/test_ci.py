@@ -1,7 +1,9 @@
 """What CI did on the PRs canopy observed (DESIGN §11): the CI page's report, over a journal of check runs by hand."""
 
 import fnmatch
+import json
 import sqlite3
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -108,6 +110,76 @@ def test_a_rerun_on_a_head_its_check_was_red_on_is_counted_with_whether_it_passe
     assert [(c.name, c.runs, c.reruns, c.reruns_green) for c in found.checks] == [("e2e", 4, 2, 1), ("unit", 3, 1, 1)]
 
 
+def test_a_red_runs_next_run_on_a_new_head_is_its_checks_first_on_any_other_head(
+    tmp_path: Path,
+    journals: Journals,
+) -> None:
+    """Every red run of a check waits for its next run on another head, whatever that run's conclusion."""
+    conn = journals.open(tmp_path / "canopy.db")
+    # Red, and red again on a rerun: both are followed by h2's cancelled run, which passed neither.
+    check_ran(conn, PR_1, "h1", "e2e", F, earlier(NOW, 3))
+    check_ran(conn, PR_1, "h1", "e2e", F, earlier(NOW, 3, -1))
+    check_ran(conn, PR_1, "h2", "e2e", C, earlier(NOW, 2))
+    # Red after a cancelled run on its head, which is no rerun, then green on the next head.
+    check_ran(conn, PR_1, "h2", "e2e", F, earlier(NOW, 2, -1))
+    check_ran(conn, PR_1, "h3", "e2e", S, earlier(NOW, 1))
+    # A rerun on h1, red again, which no run followed.
+    check_ran(conn, PR_1, "h1", "e2e", F, earlier(NOW, 0, 2))
+    found = ci.report(conn, NOW, 7, no_roles)
+    assert [(c.runs, c.red, c.green, c.followed, c.passed, c.reruns, c.reruns_green) for c in found.checks] == [
+        (6, 4, 1, 3, 1, 2, 0),
+    ]
+
+
+def test_runs_observed_at_once_are_in_the_order_of_their_ids(tmp_path: Path, journals: Journals) -> None:
+    """Two runs a source observed at the same time are told apart by their ids, the lower first, not as written."""
+    conn = journals.open(tmp_path / "canopy.db")
+    for run_id, conclusion in ((7, F), (3, S)):
+        records.insert(
+            records.ObservedCheckRun,
+            pr_url=PR_1,
+            run_id=run_id,
+            name="unit",
+            head_sha="h1",
+            conclusion=conclusion,
+            observed_at=earlier(NOW, 1),
+        ).run(conn)
+    found = ci.report(conn, NOW, 7, no_roles)
+    # Green first, then red: the head was green first time, and the red run is no rerun.
+    assert (found.heads, found.green_first) == (1, 1)
+    assert [(c.red, c.green, c.reruns) for c in found.checks] == [(1, 1, 0)]
+    assert [(p.red_at, p.green_at) for p in found.pull_requests] == [(earlier(NOW, 1), None)]
+
+
+def test_a_prs_runs_read_out_of_order_are_walked_in_order() -> None:
+    """A PR's runs the grouped read gives back out of order are sorted by when each was observed, then its key."""
+    # SQLite gives them back in order today, so the read is built by hand, in the order of its rows.
+    pr_read = ci._PrRead  # noqa: SLF001  (one PR's read, as `_check_runs` gives it)
+    walk = ci._PrRuns.of  # noqa: SLF001  (what the report makes of one PR's read)
+    runs = [  # observed, key, name, head, conclusion: in the order the walk needs
+        (earlier(NOW, 3), 1, "unit", "h1", F),
+        (earlier(NOW, 3), 2, "lint", "h1", S),
+        (earlier(NOW, 2), 3, "unit", "h1", F),
+        (earlier(NOW, 1), 4, "unit", "h2", S),
+    ]
+
+    def read(order: Iterable[int]) -> ci._PrRead:
+        picked = [runs[i] for i in order]
+        return pr_read(
+            pr_url=PR_1,
+            names=json.dumps([r[2] for r in picked]),
+            heads=json.dumps([r[3] for r in picked]),
+            conclusions=json.dumps([str(r[4]) for r in picked]),
+            observed=json.dumps([r[0] for r in picked]),
+            keys=json.dumps([r[1] for r in picked]),
+        )
+
+    assert walk(read([3, 1, 0, 2]), ()) == walk(read([0, 1, 2, 3]), ())
+    walked = walk(read([2, 0, 3, 1]), ())
+    assert list(walked.observed) == [r[0] for r in runs]
+    assert walked.reruns == {2}  # the second red `unit` on h1
+
+
 @pytest.mark.parametrize("role", [CheckRole.HUMAN, CheckRole.MERGE, CheckRole.IGNORE, CheckRole.ROLLUP])
 def test_a_check_its_repository_says_is_not_ci_counts_no_run(
     role: CheckRole,
@@ -131,6 +203,24 @@ def test_a_check_its_repository_says_is_not_ci_counts_no_run(
     ]
     assert found.series == ["e2e", "build", "docs", "unit"]
     assert [list(d.red) for d in found.per_day[-3:]] == [[0, 0, 0, 0], [1, 1, 1, 0], [1, 0, 0, 0]]
+
+
+def test_a_check_that_is_not_ci_is_in_no_spell_fix_or_kick(tmp_path: Path, journals: Journals) -> None:
+    """A sign-off red on every head neither keeps its PR red nor is a check a fix or a kick found red."""
+    conn = journals.open(tmp_path / "canopy.db")
+    run = worker_ran(conn, RunKind.IMPLEMENT, earlier(NOW, 4), prs={"web": PR_1})
+    records.insert(records.TicketUnit, ticket_key="PROJ-1", repo="web", pr_url=PR_1).run(conn)
+    check_ran(conn, PR_1, "h1", "sign-off", F, earlier(NOW, 3))
+    check_ran(conn, PR_1, "h1", "e2e", F, earlier(NOW, 3))
+    fix = worker_ran(conn, RunKind.RESUME, earlier(NOW, 2, 2), prs={"web": PR_1}, reasons=(ResumeReason.CI,))
+    kicked(conn, run, "h1", "h2", earlier(NOW, 2, 1))
+    check_ran(conn, PR_1, "h2", "sign-off", F, earlier(NOW, 2))
+    check_ran(conn, PR_1, "h2", "e2e", S, earlier(NOW, 2))
+    roles = {"web": CheckRules(roles={"sign-off": CheckRole.HUMAN})}
+    found = ci.report(conn, NOW, 7, lambda repo: roles.get(repo or "", CheckRules()))
+    assert [(p.red_at, p.green_at) for p in found.pull_requests] == [(earlier(NOW, 3), earlier(NOW, 2))]
+    assert [(f.run_id, [(c.name, c.next) for c in f.checks]) for f in found.fixes] == [(fix, [("e2e", "green")])]
+    assert [(list(k.red_before), list(k.still_red)) for k in found.kicks] == [(["e2e"], [])]
 
 
 def test_a_check_is_matched_against_its_repositorys_patterns_once_a_read(tmp_path: Path, journals: Journals) -> None:
