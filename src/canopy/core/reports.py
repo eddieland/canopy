@@ -171,8 +171,14 @@ class Agents(Request):
     """`agents`: the MCP servers, skills, and tools each of canopy's agents is offered, after the operator's config."""
 
 
-def read_health(ctx: Context, request: Health) -> str:
+def read_health(ctx: Context, request: Health, *, operator: Mapping[str, object] | None = None) -> str:
     """Report how the last `request.days` days' ticks and runs ended, as `canopy health --json` prints it.
+
+    Args:
+        ctx: The workspace's context.
+        request: What to report.
+        operator: Keys only the operator's command adds, such as where a git install stands, which no run's report
+            holds.
 
     Returns:
         The report's JSON, with how long each sort of run took against its timeout.
@@ -181,7 +187,7 @@ def read_health(ctx: Context, request: Health) -> str:
     with db.read_snapshot(ctx.conn):
         found = dataclasses.asdict(health.report(ctx.conn, now, request.days))
         durations = health.durations(ctx.conn, now, request.days, ctx.config)
-    return report_json({**found, "durations": [dataclasses.asdict(d) for d in durations]})
+    return report_json({**found, "durations": [dataclasses.asdict(d) for d in durations], **(operator or {})})
 
 
 def read_spend(ctx: Context, request: Spend) -> str:
