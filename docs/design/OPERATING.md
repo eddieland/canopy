@@ -104,7 +104,10 @@ failure is a run that did not do what it was started for: a tick not closed `ok`
 `unpushed`, `crashed`, or `timeout`. With `canopy spend --json`, it is what a chore that looks at canopy itself reads
 (`examples/chores/`). Its text ends, for the operator alone, with where the sandbox stands (§24): each command in it
 or not, and, when any is, whether `srt` is the pinned one and the templates load. It flags nothing when none is, since
-the sandbox is opt-in.
+the sandbox is opt-in. When canopy was installed from git, it then asks the install source with `git ls-remote` which
+commit the branch installed from is at, and flags another than the one installed, with the command that reinstalls;
+without a fetch it cannot tell newer from older, so it says only that they differ. It is the operator's alone, as the
+sandbox's is, so no run's report reaches the network.
 
 Two more read-only commands serve those chores. `canopy config show` lists each number, switch, and choice in the
 merged config with its default, bounds, and the file that set it, and the list of trusted reviewers; other text,

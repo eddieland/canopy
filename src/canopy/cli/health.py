@@ -1,11 +1,13 @@
 """`canopy health`: how the agent runs of the last days ended, the newest failures and their causes, and refusals.
 
-Then, for the operator alone, where the sandbox stands: an agent that read it from inside one of canopy's own runs
-would see the machine as its sandbox shows it.
+Then, for the operator alone, where the sandbox stands, and, when canopy was installed from git, whether its source's
+branch is at another commit now: an agent that read the first from inside one of canopy's own runs would see the
+machine as its sandbox shows it, and the second asks the source over the network, which no run's report does.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, assert_never
 
@@ -14,12 +16,13 @@ import click
 from canopy.cli.common import open_context
 from canopy.cli.spend import cost_text, since_text
 from canopy.core import conversation, db, health, reports, spend
-from canopy.setup import sandbox_health
+from canopy.setup import install_health, sandbox_health
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from canopy.core.health import Cause, Duration, Failure, Health
+    from canopy.setup.install_health import Standing as Install
     from canopy.setup.sandbox_health import Standing
 
 #: Where the sandbox stands when no command starts in it: said, never flagged, since the sandbox is opt-in (M26).
@@ -30,6 +33,8 @@ _STATUS_WIDTH: Final = 20
 _COUNT_WIDTH: Final = 7
 _COST_WIDTH: Final = 9
 _LENGTH_WIDTH: Final = 9
+#: How much of a commit's hash the install's line shows.
+_SHORT_SHA: Final = 12
 #: The newest failures the text lists; `--json` lists `health.FAILURES`.
 _FAILURES: Final = 10
 #: What the failures an agent's own words explained are counted as.
@@ -54,12 +59,16 @@ def cmd_health(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     name, and reviews. Then the newest ticks and runs that failed, each with its id for `canopy decisions` or
     `canopy show`, every failure by the harness's note on it, and the overseer's asks a guard refused, by guard, the
     most asks first. Between them, how long each sort of run took against its timeout. Last, whether each command
-    starts in canopy-sandbox, and, when any does, whether srt is the pinned one and each template in use loads; left
-    out inside canopy's runs.
+    starts in canopy-sandbox, and, when any does, whether srt is the pinned one and each template in use loads; and,
+    when canopy was installed from git, whether the branch it came from is at another commit now. Both are left out
+    inside canopy's runs.
     """
     ctx = open_context(click_ctx)
+    operator = _operator()
     if as_json:
-        click.echo(reports.read_health(ctx, reports.Health(days=days)))
+        # `install` is null when canopy was not installed from git, and missing inside canopy's runs.
+        install = {"install": _install_json(install_health.standing(ctx.runner))} if operator else None
+        click.echo(reports.read_health(ctx, reports.Health(days=days), operator=install))
         return 0
     now = datetime.now(UTC)
     # One snapshot, so a run ending between the two reads is in both tables or neither.
@@ -68,10 +77,13 @@ def cmd_health(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
         durations = health.durations(ctx.conn, now, days, ctx.config)
     for line in render(found, durations):
         click.echo(line)
-    if _operator():
+    if operator:
         click.echo()
         for line in render_sandbox(sandbox_health.standing(ctx.config, ctx.runner)):
             click.echo(line)
+        if (install := install_health.standing(ctx.runner)) is not None:
+            for line in render_install(install):
+                click.echo(line)
     return 0
 
 
@@ -126,6 +138,35 @@ def render_sandbox(found: Standing) -> list[str]:
         lines.append(f"  {', '.join(loading)} load{'s' if len(loading) == 1 else ''}")
     lines.extend(f"  {role}.json: {problem} !" for role, problem in found.templates.items() if problem is not None)
     return lines
+
+
+def render_install(found: Install) -> list[str]:
+    """Where a git install stands as `canopy health` prints it: flagged when its source's branch is elsewhere now.
+
+    The source is not fetched, so a commit other than the one installed is said to differ, not counted as newer. A
+    source that did not answer is said without a flag: the network, not the install, may be at fault.
+
+    Returns:
+        Its lines, without line ends.
+    """
+    at = f"Install: from {found.url} at {found.installed[:_SHORT_SHA]}"
+    branch = "its default branch" if found.branch is None else f"its branch {found.branch}"
+    if found.remote is None:
+        return [f"{at}; {branch} could not be read: {found.problem}"]
+    if not found.behind:
+        return [f"{at}, where {branch} is."]
+    return [f"{at}, but {branch} is at {found.remote[:_SHORT_SHA]} now !", f"  to install it: {found.reinstall}"]
+
+
+def _install_json(found: Install | None) -> dict[str, object] | None:
+    """Where a git install stands as `canopy health --json` gives it, or None when canopy was not installed from git.
+
+    Returns:
+        Its fields, with whether the branch is at another commit and the command that installs that one.
+    """
+    if found is None:
+        return None
+    return {**dataclasses.asdict(found), "behind": found.behind, "reinstall": found.reinstall}
 
 
 def _operator() -> bool:
