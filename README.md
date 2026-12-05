@@ -16,7 +16,8 @@ it is right, before any worker spends a run on code. Then it implements the plan
 moving: it fixes red CI, brings in a base that moved, and answers review comments, each in a fresh run on the same
 branch. You step in only where judgment is needed: shaping and approving the plan, answering a worker's question,
 deciding what to do with a comment from someone you have not trusted, and approving and merging. A running attention
-list tells you which of those is waiting on you.
+list tells you which of those is waiting on you. Work that spans several tickets can be an epic: canopy plans the whole
+once, and each ticket in it is planned against that plan, so you settle the shared questions only once.
 
 canopy reviews other people's PRs the same way, on request: its reviewer reads the PR, you revise the review with an
 agent until it says what you mean, and only then is it posted, as your own. Beside the loop, it runs one-off tasks in
@@ -143,6 +144,7 @@ and how to act on it.
 | Work a ticket privately, with no label and nothing written to it | `canopy start KEY`, then `canopy stop KEY` |
 | Check a ticket's branch out for yourself, a slot per repository, and open it in VS Code | `canopy desk KEY`, then `canopy desk KEY --close` |
 | Hand canopy one-off work in your own words | `canopy task submit 'TEXT'` |
+| Plan work that spans several tickets once, as an epic | `canopy epic submit 'GOAL'`, then `canopy epic add epic:N KEY...` |
 | Have canopy review a coworker's PR | `canopy start PR_URL --review` |
 | Pause and resume the loop | `canopy pause`, `canopy resume` |
 
