@@ -221,8 +221,9 @@ counts what became of them.
 Count what became of the follow-up tickets canopy's workers filed in the last 60 days, and advise me on them.
 
 1. Gather. Run `canopy config show` and note `policy.max_follow_ups`, `paths.worker_instructions`, and
-   `tracker.labels`, the queue labels. If the cap may have changed in the window, read the one each tick ran under:
-   `json_extract(c.settings, '$.policy.max_follow_ups')` from `effective_configs c` joined on `ticks.config_digest`.
+   `tracker.labels`, the queue labels. If the cap may have changed in the window, read the one each run ran under:
+   `json_extract(c.settings, '$.policy.max_follow_ups')` from `runs r` joined to `ticks t on t.id = r.tick_id`, then
+   to `effective_configs c on c.digest = t.config_digest`.
    These are the follow-ups canopy recorded. An entry a run reported past the cap, or that failed a check, was
    refused and never recorded; each run keeps up to 20 refused keys, and a count of the rest, in `runs.result_json`
    under `follow_ups_unrecorded`. Draw no conclusion about the ones it only counts.
