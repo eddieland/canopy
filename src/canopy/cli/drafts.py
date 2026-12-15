@@ -145,14 +145,17 @@ def cmd_edit(  # noqa: PLR0917  (click passes each option)
 ) -> int:
     """Make the words of draft N of run:ID yours: its text, its reaction, or both. The run's own are kept beside them.
 
-    What you leave out stays as it stands. `--to ticket` points a ticket's draft whose URL is wrong, as a worker's typo
-    leaves one, at its run's own ticket, so a send can post it.
+    What you leave out stays as it stands. `--to ticket`, alone, points a ticket's draft whose URL is wrong, as a
+    worker's typo leaves one, at its run's own ticket, so a send can post it.
     """
     if text is not None and path is not None:
         raise click.UsageError("give the new text with --text or --file, not both")
     if reaction is not None and unreact:
         raise click.UsageError("give --react or --no-react, not both")
     words_given = text is not None or path is not None or reaction is not None or unreact
+    if words_given and target is not None:
+        # One change an edit: a second, refused after the first, would leave the draft half changed.
+        raise click.UsageError("give --to ticket alone; change the words in an edit of their own")
     if not words_given and target is None:
         raise click.UsageError(
             "give the new text with --text or --file, a reaction with --react or --no-react, or --to ticket",
@@ -166,7 +169,6 @@ def cmd_edit(  # noqa: PLR0917  (click passes each option)
         if target is not None:
             pointed = drafts_manage.to_ticket(ctx.conn, ctx.config, run_id, number)
             click.echo(f"Run {run_id}'s draft {number} goes to {pointed.ticket_key}'s ticket now, {pointed.issue_url}.")
-        if not words_given:
             return 0
         current = drafts.text_of(ctx.conn, drafts_manage.find(ctx.conn, run_id, number).id)
         react = None if unreact else Reaction(reaction) if reaction is not None else current.reaction

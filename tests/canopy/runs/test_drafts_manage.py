@@ -38,7 +38,7 @@ from tests.conftest import executable
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
-    from canopy.core.config import Config
+    from canopy.core.config import Config, Source
     from canopy.core.context import Context
     from tests.canopy.scenario_helpers import Scenario
 
@@ -406,7 +406,8 @@ def test_a_ticket_draft_with_a_mistyped_url_is_pointed_at_its_ticket_and_sent(
     assert f"Run {run_id}'s draft 1 goes to PROJ-1's ticket now, {page}." in out
     draft = drafts_manage.find(conn, run_id, 1)
     assert (draft.status, draft.issue_url) == (DraftStatus.WAITING, page)
-    assert typo in present(draft.why)
+    # The refusal it met was about the page it no longer names.
+    assert draft.why is None
     # The words are as they were, so the hash the operator read still sends them.
     assert hashed(conn, run_id, 1) == before
     assert "--to ticket" not in scenario.operator("draft", "list").out
@@ -418,21 +419,46 @@ def test_a_ticket_draft_with_a_mistyped_url_is_pointed_at_its_ticket_and_sent(
 
 
 @pytest.mark.usefixtures("git_pool")
-def test_only_a_tickets_draft_is_pointed_at_the_ticket_and_its_words_can_change_with_it(
+def test_only_a_tickets_draft_is_pointed_at_the_ticket_and_alone(
     scenario: Scenario,
     github_state: Path,
 ) -> None:
-    """A PR's draft is refused `--to ticket`; a ticket's takes it beside new words, in one edit."""
+    """A PR's draft is refused `--to ticket`, and `--to ticket` takes no new words beside it."""
     conn = scenario.conn
     ticket = {"on": "ticket", "url": "https://jira.exmaple/browse/PROJ-1", "text": "Which base?"}
     run_id = drafted_run(scenario, github_state, [thread(501), ticket], TRACKER_POSTS, post="refused")
     scenario.configures("workspace", tracker={"ticket_url": "https://jira.example/browse/{key}"})
     refused = scenario.operator("draft", "edit", f"run:{run_id}", "1", "--to", "ticket", code=1)
     assert f"edit refused (not_ticket): run {run_id}'s draft 1 is not a ticket's; it goes to {PR}" in refused.err
-    scenario.operator("draft", "edit", f"run:{run_id}", "2", "--to", "ticket", "--text", "Which base, main?")
+    both = scenario.operator("draft", "edit", f"run:{run_id}", "2", "--to", "ticket", "--text", "Which?", code=2)
+    assert "give --to ticket alone" in both.err
     draft = drafts_manage.find(conn, run_id, 2)
-    assert draft.issue_url == "https://jira.example/browse/PROJ-1"
-    assert drafts.text_of(conn, draft.id).body == "Which base, main?"
+    assert draft.issue_url == "https://jira.exmaple/browse/PROJ-1"
+    assert drafts.text_of(conn, draft.id).body == "Which base?"
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_send_that_read_a_ticket_draft_before_it_was_pointed_elsewhere_posts_nothing(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """A send claims a ticket's draft only at the page it read, so it never posts where the draft no longer goes."""
+    ticket = {"on": "ticket", "url": "https://jira.exmaple/browse/PROJ-1", "text": "Which base?"}
+    run_id = drafted_run(scenario, github_state, [ticket], TRACKER_POSTS, post="refused")
+    scenario.configures("workspace", tracker={"ticket_url": "https://jira.example/browse/{key}"})
+    seen = hashed(scenario.conn, run_id, 1)
+    poster = drafts_manage._poster  # noqa: SLF001  (the step between a send's read of its drafts and its claim)
+
+    def pointed_meanwhile(config: Config, key: drafts_manage._Key) -> Source:
+        # The operator points the draft at its ticket in another shell while this send is under way.
+        scenario.operator("draft", "edit", f"run:{run_id}", "1", "--to", "ticket")
+        return poster(config, key)
+
+    with mock.patch.object(drafts_manage, "_poster", autospec=True, side_effect=pointed_meanwhile):
+        refused = scenario.operator("draft", "send", f"run:{run_id}", seen, code=1)
+    assert "send refused (moved)" in refused.err
+    assert len(reads(github_state, "post")) == 1
+    assert drafts_manage.find(scenario.conn, run_id, 1).status is DraftStatus.WAITING
 
 
 @pytest.mark.usefixtures("git_pool")

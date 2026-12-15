@@ -172,12 +172,12 @@ def to_ticket(conn: sqlite3.Connection, config: Config, run_id: int, number: int
         )
     if page == draft.issue_url:
         return draft
-    why = f"you pointed it at {draft.ticket_key}'s page; it named {draft.issue_url}"
     with db.transaction(conn):
-        # Only while it still waits: a send that claimed it since names the page it had.
+        # Only while it still waits: a send that claimed it since names the page it had. The refusal its last send met
+        # was about the page it no longer names, so it goes too.
         changed = (
             records.update(records.Draft)
-            .set(issue_url=page, why=why)
+            .set(issue_url=page, why=None)
             .where("id = ?", draft.id)
             .where("status = ?", DraftStatus.WAITING)
             .run(conn)
@@ -661,8 +661,9 @@ def _claim(conn: sqlite3.Connection, chosen: Iterable[records.Draft], seen: Mapp
     come in meanwhile; once claimed, a draft takes no edit, so what posts is the version claimed.
 
     Raises:
-        Refused: (`stale`) a text changed since the operator saw it; (`sending`, or the status it now has) another send
-            claimed one first, or it changed since it was read.
+        Refused: (`stale`) a text changed since the operator saw it; (`moved`) a ticket's draft was pointed at another
+            page since it was read; (`sending`, or the status it now has) another send claimed one first, or it changed
+            since it was read.
     """
     now = db.now()
     with db.transaction(conn):
@@ -677,12 +678,19 @@ def _claim(conn: sqlite3.Connection, chosen: Iterable[records.Draft], seen: Mapp
                 .set(status=DraftStatus.SENDING, send_started_at=now, send_version=version, sent_channel=channel)
                 .where("id = ?", draft.id)
                 .where("status = ?", DraftStatus.WAITING)
+                # A ticket's draft pointed elsewhere since it was read (`to_ticket`) would post where it no longer goes.
+                .where("issue_url IS ?", draft.issue_url)
                 .run(conn)
             ).rowcount
             if not claimed:
                 now_is = drafts.get(conn, draft.id)
-                status = now_is.status if now_is is not None else "unknown"
                 where = f"run {draft.run_id}'s draft {draft.number}"
+                if now_is is not None and now_is.issue_url != draft.issue_url:
+                    raise conversation.Refused(
+                        "moved",
+                        f"{where} was pointed at {now_is.issue_url} as this send checked it",
+                    )
+                status = now_is.status if now_is is not None else "unknown"
                 raise conversation.Refused(status, f"{where} became {status} while this send checked it")
 
 
