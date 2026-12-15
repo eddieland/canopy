@@ -390,8 +390,8 @@ put right. The overseer's done token is a plain line anywhere in its final messa
 From the events the harness also reads, each validated (D026), the session id, the cost, the context used, and the
 tool calls by tool, a skill's by the skill it loaded, and records them on the tick or run (§11) with the digest of the
 definitions it loaded, so a prompt or definition change splits runs into before and after. Each call is also recorded
-in the order it ended, with whether it failed and the permission that refused it, where the runtime names one, so what
-followed a failed call is a query rather than a read of a log retention deletes. Figures that do not
+in the order it ended, so what followed a failed or refused call is a query rather than a read of a log retention
+deletes. Figures that do not
 validate make the run report no cost rather than too little, and a template that asks for no events records no cost.
 Either takes the cost its session's record gives once that is read (Each agent's model), as every OpenCode 2 run does,
 since 2 never prints its last call's.

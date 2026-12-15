@@ -697,7 +697,7 @@ class Tools:
 
     @property
     def ordered(self) -> tuple[CallEnded, ...]:
-        """The calls so far, each in the order it ended, within `MAX_ORDERED_CALLS`."""
+        """Return the calls so far, each in the order it ended, within `MAX_ORDERED_CALLS`."""
         return tuple(self._calls)
 
 

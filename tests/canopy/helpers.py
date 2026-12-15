@@ -708,7 +708,7 @@ def calls_of(
     table: db.RunTable | Literal["ticks"],
     run_id: int,
 ) -> list[tuple[str, bool, str | None]]:
-    """A run's tool calls in the order they ended, as (tool, failed, the permission that refused it)."""
+    """Return a run's tool calls in the order they ended, as (tool, failed, the permission that refused it)."""
     called = (
         records.select(records.RunToolCall)
         .where("run_table = ? AND run_id = ?", table, run_id)
