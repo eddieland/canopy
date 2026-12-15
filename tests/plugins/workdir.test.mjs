@@ -4,6 +4,9 @@
 // input the hook changes in place, since the runtime runs the tool with the input it handed the hook.
 
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
 import { call, plugin } from "./runtime.mjs";
@@ -66,4 +69,66 @@ test("a call of another tool, or with no command it can read, is left as it is",
     await assert.doesNotReject(hooks.before(undefined));
     await assert.doesNotReject(hooks.before(call("shell", { input: null })));
     await assert.doesNotReject(hooks.before({ ...call("shell"), input: undefined }));
+});
+
+/** Run `body` with a new empty directory, removed after it. */
+async function inTemp(body) {
+    const dir = await mkdtemp(path.join(tmpdir(), "canopy-workdir-"));
+    try {
+        await body(dir);
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+
+test("a mkdir -p of a directory already there is dropped, so the cd after it moves", async () => {
+    await inTemp(async (repo) => {
+        await mkdir(path.join(repo, "d", "e"), { recursive: true });
+        assert.deepEqual(await before({ command: "mkdir -p d && cd d && true; cd ..", workdir: repo }), {
+            command: "true; cd ..",
+            workdir: `${repo}/d`,
+        });
+        assert.deepEqual(await before({ command: "mkdir -p 'd' &&\ncd d && cd e && ls", workdir: `${repo}/` }), {
+            command: "ls",
+            workdir: `${repo}/d/e`,
+        });
+        assert.deepEqual(await before({ command: `mkdir -p ${repo}/d && cd ${repo}/d && ls` }), {
+            command: "ls",
+            workdir: `${repo}/d`,
+        });
+    });
+});
+
+test("a mkdir -p is looked up from where the agent runs when the call names no working directory", async () => {
+    await inTemp(async (repo) => {
+        await mkdir(path.join(repo, "d"));
+        const was = process.cwd();
+        process.chdir(repo);
+        try {
+            assert.deepEqual(await before({ command: "mkdir -p d && cd d && ls" }), { command: "ls", workdir: "d" });
+        } finally {
+            process.chdir(was);
+        }
+    });
+});
+
+test("a mkdir -p the call needs, or that the cd does not follow, stays in the command", async () => {
+    await inTemp(async (repo) => {
+        await mkdir(path.join(repo, "d"));
+        await writeFile(path.join(repo, "f"), "");
+        const kept = [
+            "mkdir -p new && cd new && ls",
+            "mkdir -p f && cd f && ls",
+            "mkdir -p d && cd other && ls",
+            "mkdir -p d && cd d",
+            "mkdir -p d && ls && cd d && ls",
+            "mkdir -p d; cd d && ls",
+            "mkdir d && cd d && ls",
+            "mkdir -p d e && cd d && ls",
+            "mkdir -p $DIR && cd d && ls",
+        ];
+        for (const command of kept) {
+            assert.deepEqual(await before({ command, workdir: repo }), { command, workdir: repo }, command);
+        }
+    });
 });

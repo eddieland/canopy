@@ -84,12 +84,13 @@ a call changes the input the tool runs with (read 2026-11-02).
 
 ### A shell command's leading `cd`
 
-OpenCode refuses a shell command that leads out of the agent's directory, and checks each `cd` and path in it from
-where the command starts, not from where an earlier `cd` in it went: `cd app && cat ../README.md`, which stays inside,
-is refused, and the refusal does not say why. Before each shell call, the plugin moves the command's leading
-`cd <dir> &&` into the call's working directory, where the shell would have run the rest. The runtime checks that
-directory, and the rest from it, as it checks any call's, so the job reaches nothing the `cd` could not, and a `cd` out
-is refused as before. A directory the shell would expand is left in the command.
+OpenCode checks each `cd` and path in a shell command from where the command starts, not from where an earlier `cd`
+in it went, so `cd app && cat ../README.md`, which stays inside, is refused as leaving the agent's directory. Before
+each shell call, the plugin moves the command's leading `cd <dir> &&` into the call's working directory, where the
+shell would have run the rest. The runtime checks that directory, and the rest from it, as it checks any call's, so
+the job reaches nothing the `cd` could not. A directory the shell would expand is left in the command. A
+`mkdir -p <dir> &&` before a `cd` into it is dropped only when the directory is already there; one it would make
+stays, since a call cannot start in a directory not yet made, and the plugin writes no file.
 
 ### A refusal, explained
 
