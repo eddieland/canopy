@@ -680,15 +680,17 @@ Controls now:
   session, the step titles of a `status` call in a run that follows a plan, which the nudge restates with the plan's
   path, so its line carries only canopy's words and the worker's own, three files, the answer, the ask to wrap up, and
   the mark of the newest message, an id and nothing of its text, canopy writes in the run's answers directory, through
-  the runtime's own `node:fs`, the runtime's MCP servers' states and its tools' names, and a refused call's permission
-  and resources, whose reason, what the agent is told of the refusal, it sets; it writes no file, refuses no call,
-  grants no tool, and catches its own errors. The one call it changes is a shell call, in two ways. One whose command
-  opens with `cd <dir> &&` has that directory made the call's working directory, which the runtime's
-  `external_directory` rule then checks, with the rest of the command from it, as it checks any call's: so the plugin
-  reaches nothing the `cd` could not. And one that names a timeout its command would outlast the run by has that timeout
-  cut, so that the runtime ends the command before canopy's kill would: the plugin only ever shortens a timeout the call
-  names, so the command runs no longer than it would have and reaches nothing more (T3). A repository's own plugins
-  already load in the same process (T7). The answers directory is the run's own, in the state directory beside its other
+  the runtime's own `node:fs`, whether a directory a shell command's leading `mkdir -p` names, inside the agent's
+  directory, is there, the runtime's MCP servers' states and its tools' names, and a refused call's permission and
+  resources, whose reason, what the agent is told of the refusal, it sets; it writes no file, refuses no call, grants no
+  tool, and catches its own errors. The one call it changes is a shell call, in two ways. One whose command opens with
+  `cd <dir> &&` has that directory made the call's working directory, which the runtime's `external_directory` rule then
+  checks, with the rest of the command from it, as it checks any call's: so the plugin reaches nothing the `cd` could
+  not. A `mkdir -p <dir> &&` before that `cd` is dropped only when the directory is already there, so the command does
+  what it did. And one that names a timeout its command would outlast the run by has that timeout cut, so that the
+  runtime ends the command before canopy's kill would: the plugin only ever shortens a timeout the call names, so the
+  command runs no longer than it would have and reaches nothing more (T3). A repository's own plugins already load in
+  the same process (T7). The answers directory is the run's own, in the state directory beside its other
   files, made before the agent starts and removed once it ends; a sandboxed run may read it and nothing else of the
   state directory, and write none of it (§24); a one-off task's run has one too, for the operator's messages to it. An
   unsandboxed run could write the ask to wrap up, as it could any of the operator's files; it could only tell itself to

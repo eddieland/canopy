@@ -687,7 +687,8 @@ function workdir() {
  * Such a `mkdir` does nothing, so the command runs the same without it, and the `cd` after it can move; a directory the
  * `mkdir` would make stays in the command, since a call cannot start in a directory that is not there yet, and the job
  * writes no file to make it. The directory is looked up from `workdir`, the working directory the call names, or from
- * where the agent runs when it names none, as the shell would make it.
+ * where the agent runs when it names none, as the shell would make it, and only when it is inside where the agent runs
+ * (`inside`); a name that opens with `-`, which `mkdir` would read as an option, stays too.
  *
  * @param {string} command
  * @param {string | null} workdir
@@ -702,10 +703,29 @@ async function withoutMade(command, workdir) {
     const made = plain ?? single ?? double ?? "";
     const rest = command.slice(whole.length);
     const cd = leadingCds(rest).dirs[0];
-    if (made === "" || cd !== made || !(await isDirectory(joined(workdir, made)))) {
+    const target = joined(workdir, made);
+    if (made === "" || made.startsWith("-") || cd !== made || !inside(target) || !(await isDirectory(target))) {
         return command;
     }
     return rest;
+}
+
+/**
+ * Whether `path` is in the agent's directory as written, with no `..` in it: relative, or under where the agent runs.
+ * The job looks up no other path, so whether a directory outside is there never changes what the agent is told.
+ *
+ * @param {string} path
+ * @returns {boolean}
+ */
+function inside(path) {
+    if (path.split("/").includes("..")) {
+        return false;
+    }
+    if (!path.startsWith("/")) {
+        return true;
+    }
+    const here = process.cwd().replace(/\/+$/, "");
+    return path === here || path.startsWith(`${here}/`);
 }
 
 /**
