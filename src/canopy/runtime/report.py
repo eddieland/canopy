@@ -36,6 +36,9 @@ SESSION_ID_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,100}")
 MAX_TOOLS: Final = 200
 MAX_TOOL_NAME: Final = 200
 OTHER_TOOLS: Final = "(other tools)"
+#: How many of one run's tool calls are kept in the order they ended: far more than a run makes, and few enough that
+#: output no runtime printed cannot fill the journal. A call past them still counts in its tool's rollup.
+MAX_ORDERED_CALLS: Final = 10_000
 #: What a call that loaded a skill is counted under, before the skill's name: `skill:tracker-jira`.
 SKILL_PREFIX: Final = "skill:"
 #: How many models one session's record keeps, and how long a model's name may be: far more than a run uses, and few
@@ -70,6 +73,20 @@ class ToolUse:
     calls: int
     errors: int
     result_chars: int
+
+
+@dataclass(frozen=True)
+class CallEnded:
+    """One tool call of a run as it ended, in its place among the run's calls: its tool, and whether it failed.
+
+    `tool` is named as its `ToolUse` is, so a call joins its tool's rollup.
+    """
+
+    tool: str
+    failed: bool
+    #: The permission the run's rules refused it under, as the runtime's error names it; None for a call they did not
+    #: refuse, or a runtime whose error does not name it. A refused call failed.
+    refused: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +151,8 @@ class AgentOutput:
     tools: tuple[ToolUse, ...] = ()
     #: Each distinct error the runtime reported in the session, on one line, in the order it reported them.
     errors: tuple[str, ...] = ()
+    #: Each tool call in the order it ended, within `MAX_ORDERED_CALLS`; empty when no tool call was printed.
+    calls: tuple[CallEnded, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -639,17 +658,23 @@ def kept_name(tool: str) -> str:
 
 
 class Tools:
-    """A run's tool calls rolled up by tool as they end, within `MAX_TOOLS` tools whose names are `MAX_TOOL_NAME`."""
+    """A run's tool calls rolled up by tool as they end, within `MAX_TOOLS` tools whose names are `MAX_TOOL_NAME`.
+
+    And each call in the order it ended, within `MAX_ORDERED_CALLS`.
+    """
 
     def __init__(self) -> None:
         """Start with no tool called."""
         self._tools: dict[str, ToolUse] = {}
+        self._calls: list[CallEnded] = []
 
-    def add(self, tool: str, *, error: bool, said: str | None) -> None:
+    def add(self, tool: str, *, error: bool, said: str | None, refused: str | None = None) -> None:
         """Count one call of `tool` that ended, in an error if `error`, having returned `said`, its output or error.
 
         The tool's name is kept as the runtime gave it but for control characters, on one line and cut to
         `MAX_TOOL_NAME`, or `?` when nothing is left; past `MAX_TOOLS` tools, a new one counts under `OTHER_TOOLS`.
+        `refused` is the permission the run's rules refused it under, kept as a tool's name is; it counts only for a
+        call that ended in an error.
         """
         name = kept_name(tool)
         if name not in self._tools and len(self._tools) >= MAX_TOOLS:
@@ -661,11 +686,19 @@ class Tools:
             errors=was.errors + int(error),
             result_chars=was.result_chars + len(said or ""),
         )
+        if len(self._calls) < MAX_ORDERED_CALLS:
+            permission = kept_name(refused) if error and refused is not None else None
+            self._calls.append(CallEnded(name, failed=error, refused=permission))
 
     @property
     def rolled_up(self) -> tuple[ToolUse, ...]:
         """The calls so far by tool, in the order each tool was first called."""
         return tuple(self._tools.values())
+
+    @property
+    def ordered(self) -> tuple[CallEnded, ...]:
+        """The calls so far, each in the order it ended, within `MAX_ORDERED_CALLS`."""
+        return tuple(self._calls)
 
 
 def count_text(n: int) -> str:

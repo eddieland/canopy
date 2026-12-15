@@ -60,6 +60,7 @@ from canopy.core.records.agents import (
     RuntimeSessionModel,
     RuntimeSessionRead,
     RunTool,
+    RunToolCall,
     TicketOverride,
 )
 from canopy.core.records.chores import (
@@ -288,6 +289,7 @@ __all__ = [
     "RunReplyModel",
     "RunSlot",
     "RunTool",
+    "RunToolCall",
     "RuntimeSession",
     "RuntimeSessionModel",
     "RuntimeSessionRead",

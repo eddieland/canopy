@@ -1313,6 +1313,7 @@ def _run_overseer(
         output.usage,
         digest=definitions_dir.name,
         tools=output.tools,
+        calls=output.calls,
     )
     overseer_runs.report(ctx.conn, run_id, output.session_id, output.usage)
     if result.timed_out:

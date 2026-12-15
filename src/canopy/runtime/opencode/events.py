@@ -34,7 +34,17 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, Stric
 
 from canopy.runtime import entries, report
 from canopy.runtime.opencode.definitions import MAX_SKILL_NAME, SKILL_NAME_RE
-from canopy.runtime.report import MAX_COST_USD, SKILL_PREFIX, AgentOutput, Call, Count, ToolEnded, ToolUse, Usage
+from canopy.runtime.report import (
+    MAX_COST_USD,
+    SKILL_PREFIX,
+    AgentOutput,
+    Call,
+    CallEnded,
+    Count,
+    ToolEnded,
+    ToolUse,
+    Usage,
+)
 
 #: The event that starts a model call, the one that ends it, and the one that ends a tool call.
 STEP_START: Final = "step_start"
@@ -162,7 +172,7 @@ def read(stdout: str) -> AgentOutput:
     if not events:
         return AgentOutput(stdout, stdout)
     last = texts[-1] if texts else ""
-    return AgentOutput("\n".join(texts), last, tally.session_id, tally.usage, tally.tools, tally.errors)
+    return AgentOutput("\n".join(texts), last, tally.session_id, tally.usage, tally.tools, tally.errors, tally.calls)
 
 
 class Tally:
@@ -228,6 +238,11 @@ class Tally:
     def tools(self) -> tuple[ToolUse, ...]:
         """The tool calls so far, rolled up by tool, in the order each tool was first called."""
         return self._tools.rolled_up
+
+    @property
+    def calls(self) -> tuple[CallEnded, ...]:
+        """The tool calls so far, each in the order it ended (`report.Tools.ordered`)."""
+        return self._tools.ordered
 
     # A call canopy cannot read is left out: it says nothing of which tool it was, or what it returned.
     def _add_tool(self, event: Mapping[str, object]) -> None:
