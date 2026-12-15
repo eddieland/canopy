@@ -154,7 +154,8 @@ def read(stdout: str) -> AgentOutput:
     Returns:
         `stdout` as it is, as both the text and the final message, when it holds no event. Otherwise the events' text
         parts joined by newlines, the last of them, the first valid session id, the steps' total usage, or None for
-        usage when a step could not be read, the tool calls rolled up by tool, and the errors the runtime reported.
+        usage when a step could not be read, the tool calls rolled up by tool, the errors the runtime reported, and
+        the tool calls in the order they ended.
     """
     texts: list[str] = []
     tally = Tally()
@@ -241,7 +242,7 @@ class Tally:
 
     @property
     def calls(self) -> tuple[CallEnded, ...]:
-        """The tool calls so far, each in the order it ended (`report.Tools.ordered`)."""
+        """Return the tool calls so far, each in the order it ended (`report.Tools.ordered`)."""
         return self._tools.ordered
 
     # A call canopy cannot read is left out: it says nothing of which tool it was, or what it returned.
