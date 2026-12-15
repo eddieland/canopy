@@ -260,8 +260,9 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
 3. Measure, from the first query's rows, for the whole window and for each filing run: filed; labeled or started;
    closed without work, by closed_as; unread; untouched. Then the median time from filed to labeled and to first run,
    for those that were, and how many untouched ones are older than 7, 14, and 30 days. For each run that filed three
-   or more, a split's pieces as a rule, say how many were picked up and how long the first waited. Name first a run that filed at least 14 days
-   ago and none of whose follow-ups was labeled or started within two weeks; a newer run has not had the time.
+   or more, a split's pieces as a rule, say how many were picked up and how long the first waited. Name first a run
+   that filed at least 14 days ago and none of whose follow-ups was labeled or started within two weeks; a newer run
+   has not had the time.
 
 4. Read a sample, read only: a few declined, a few closed without work as `done`, and a few untouched older than 14
    days. Read each in the tracker, and its parent with `canopy show PARENT`. Say why each was not picked up: a
