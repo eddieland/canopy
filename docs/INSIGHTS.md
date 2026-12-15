@@ -221,7 +221,11 @@ counts what became of them.
 Count what became of the follow-up tickets canopy's workers filed in the last 60 days, and advise me on them.
 
 1. Gather. Run `canopy config show` and note `policy.max_follow_ups`, `paths.worker_instructions`, and
-   `tracker.labels`, the queue labels. Then query:
+   `tracker.labels`, the queue labels. If the cap may have changed in the window, read the one each tick ran under:
+   `json_extract(c.settings, '$.policy.max_follow_ups')` from `effective_configs c` joined on `ticks.config_digest`.
+   These are the follow-ups canopy recorded. An entry a run reported past the cap, or that failed a check, was
+   refused and never recorded; each run keeps its refused ones in `runs.result_json` under `follow_ups_unrecorded`.
+   Then query:
 
    -- Each follow-up as the tracker source last read it: labeled_at is when it first carried a queue label;
    -- first_run its first run of any kind; closed_as is done or declined where the tracker says, NULL where it does
@@ -232,7 +236,7 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
           f.closed_at, f.closed_as, o.observed_at as read_at, f.misses
    from follow_ups f
    left join runs r on r.id = (select min(id) from runs where ticket_key = f.key)
-   left join observed_tickets o on o.key = f.key
+   left join observed_tickets o on o.key = f.key and o.observed_at >= f.at
    where f.at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days')
    order by f.at, f.key;
 
@@ -246,18 +250,18 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
 
 2. Sort each follow-up into the first of these that fits:
    - started: it has a first run;
-   - labeled: labeled_at is set, and no run yet;
+   - labeled: labeled_at is set, and no run yet; say how many of these then closed without a run;
    - closed without work: closed_at is set, never labeled, no run; by closed_as, `done` (finished outside canopy),
      `declined` (not planned or a duplicate), and NULL (the tracker did not say);
    - unread: read_at is NULL, or misses is 3 or more. One filed before canopy kept these fates fills in on its first
      read; one with 3 misses was deleted, moved, or is out of canopy's reach. Count these apart, never as untouched;
    - untouched: open, read, never labeled, no run.
 
-3. Measure, for the whole window and for each filing run: filed; labeled or started; closed without work, by
-   closed_as; unread; untouched. Then the median time from filed to labeled and to first run, for those that were, and
-   how many untouched ones are older than 7, 14, and 30 days. For each run that filed three or more, a split's pieces
-   as a rule, say how many were picked up and how long the first waited; name first a run none of whose follow-ups was
-   labeled or started within two weeks.
+3. Measure, from the first query's rows, for the whole window and for each filing run: filed; labeled or started;
+   closed without work, by closed_as; unread; untouched. Then the median time from filed to labeled and to first run,
+   for those that were, and how many untouched ones are older than 7, 14, and 30 days. For each run that filed three
+   or more, a split's pieces as a rule, say how many were picked up and how long the first waited. Name first a run that filed at least 14 days
+   ago and none of whose follow-ups was labeled or started within two weeks; a newer run has not had the time.
 
 4. Read a sample, read only: a few declined, a few closed without work as `done`, and a few untouched older than 14
    days. Read each in the tracker, and its parent with `canopy show PARENT`. Say why each was not picked up: a
@@ -265,9 +269,11 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
    were started, say whether the work matched what the worker described.
 
 5. Recommend, with the rules from the preamble:
-   - Filing: when most are declined or closed without work, draft lines for `paths.worker_instructions` that would cut
-     the kinds I decline, phrased "When you file a follow-up, ...", or a lower `policy.max_follow_ups` (0 stops filing).
-     When most are started, say whether runs that filed as many as the cap allows suggest it held useful ones back.
+   - Filing: when most are declined, draft lines for `paths.worker_instructions` that would cut the kinds I decline,
+     phrased "When you file a follow-up, ...", or a lower `policy.max_follow_ups` (0 stops filing). One closed as
+     `done` outside canopy was wanted, and one closed with no reason says nothing either way: count neither as a
+     reason to file fewer. When most are started, say whether runs that filed as many as the cap they ran under
+     allows, or had entries refused past it, suggest it held useful ones back.
    - Untouched: list those older than 14 days, grouped by parent, each with one line on what it asks, for me to label,
      start, or close. Label, start, or close none yourself.
    - What to measure next time: the date of any change, and the step 3 counts to compare against.
