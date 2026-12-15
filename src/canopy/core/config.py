@@ -617,6 +617,10 @@ class Tracker(Section):
     # must not.
     private: Annotated[StrictBool, Scope.PRIVATE] = False
 
+    def page_of(self, key: str) -> str | None:
+        """Return ticket `key`'s page as `ticket_url` names it, or None when that is unset."""
+        return self.ticket_url.replace(TICKET_KEY, key, 1) if self.ticket_url else None
+
     def tools(self) -> McpTools | None:
         """The server and tools a private worker gets, or None if neither config nor a default names any.
 
@@ -741,8 +745,10 @@ class Trust(Section):
     #: rebasing the branch onto its base and pushing it with a lease (DESIGN §23, TRUST_MODEL T1); 0 leaves every
     #: rerun to the operator. Private: a shared file must not let canopy replace a branch's history.
     max_flaky_kicks: Annotated[Count, Scope.PRIVATE] = 0
-    # Whether workers draft the comments they would post, for the operator to send, or post them, marked (DESIGN
-    # §29). Private: a shared file must not decide what is said in the operator's name.
+    # Whether workers draft the comments they would post on a PR, for the operator to send, or post them, marked
+    # (DESIGN §29). It holds no ticket comment: under `approve`, canopy posts a run's report or question on its ticket
+    # itself, marked, through the `tracker` source's `post_cmd`. Private: a shared file must not decide what is said
+    # in the operator's name.
     review_replies: Annotated[ReplyMode, Scope.PRIVATE] = ReplyMode.APPROVE
     #: Whether canopy comments once on a public ticket it marks done, when it saw each of the ticket's PRs merged
     #: (DESIGN §46, TRUST_MODEL T1): its own fixed words, carrying the workers' marks, posted through the `tracker`

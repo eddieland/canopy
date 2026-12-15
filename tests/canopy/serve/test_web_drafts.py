@@ -239,9 +239,11 @@ def test_a_pr_the_journal_knows_nothing_of_is_not_found_and_a_bad_url_refused(ca
 def test_a_tickets_own_draft_is_on_its_page_and_sent_from_there(scenario: Scenario, github_state: Path) -> None:
     issue = "https://github.com/acme/api/issues/1"
     scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
-    github_has(github_state)
+    # The tracker refuses canopy's own post at the run's end, so the comment waits for the operator to send.
+    github_has(github_state, post="refused")
     ticket = {"on": "ticket", "url": issue, "text": "Which base should this target?"}
     run = scenario.run(dispatches(slug="work"), worker=sends_drafts([ticket]))
+    github_has(github_state)
     c, write = signed_in_client(migrated(scenario.env))
     [draft] = c.get("/api/tickets/PROJ-1").json()["drafts"]
     assert (draft["run"], draft["kind"], draft["status"], draft["issue_url"]) == (run.id, "ticket", "waiting", issue)
@@ -249,6 +251,7 @@ def test_a_tickets_own_draft_is_on_its_page_and_sent_from_there(scenario: Scenar
     sent = c.post("/api/drafts/send", json={"drafts": wanted}, headers=write)
     assert [d["status"] for d in sent.json()["posted"]] == ["sent"]
     assert reads(github_state, "post") == [
+        {"ticket": "PROJ-1", "body": "CANOPY: Which base should this target?"},
         {"issue": issue, "ticket": "PROJ-1", "body": "Which base should this target?"},
     ]
     assert c.get("/api/tickets/PROJ-1").json()["drafts"][0]["status"] == "sent"
@@ -273,7 +276,7 @@ def test_the_unsent_drafts_are_listed_by_their_pr_until_they_are_sent(scenario: 
 @pytest.mark.usefixtures("git_pool")
 def test_a_tickets_own_unsent_draft_is_a_group_with_no_pr(scenario: Scenario, github_state: Path) -> None:
     scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
-    github_has(github_state)
+    github_has(github_state, post="refused")
     ticket = {"on": "ticket", "url": "https://github.com/acme/api/issues/1", "text": "Which base?"}
     scenario.run(dispatches(slug="work"), worker=sends_drafts([ticket]))
     c, _ = signed_in_client(migrated(scenario.env))

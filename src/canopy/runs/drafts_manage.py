@@ -9,6 +9,10 @@ before it; a ticket's, through the `tracker` source's. Each is posted at most on
 posts, and one whose post ends without saying whether it submitted is `unconfirmed`, never posted again by canopy until
 a whole read of its PR, or the operator for a ticket's, settles it.
 
+A run's comment on its ticket is not held for the operator: the harness posts it itself once the run closes
+(`post_ticket`), with the workers' marks, through the same claim and the same post. One it cannot post waits for the
+operator as any draft does, so nothing the run said is lost.
+
 Staging is sending without the submit: one PR's drafts go into a pending review, left on GitHub for the operator to
 finish there, and stay `staged` until a whole read finds that review submitted, when they are sent, or gone, when they
 wait again. GitHub has no pending reaction, so a stage adds its reactions at once, as a send does, and a draft that is a
@@ -30,6 +34,7 @@ from typing import TYPE_CHECKING, Final, assert_never
 from canopy.core import conversation, db, observe, records, sql
 from canopy.core.config import notify_words
 from canopy.core.memory_text import TextRefused
+from canopy.core.replies import run_replies
 from canopy.core.vocab import (
     DraftAuthor,
     DraftKind,
@@ -47,6 +52,8 @@ if TYPE_CHECKING:
 
 #: How many hex characters of a text's SHA-256 name it, in the CLI and the web UI alike.
 HASH_CHARS: Final = 12
+#: The channel a run's ticket comment the harness posts itself is recorded with, beside the operator's `cli` and `web`.
+HARNESS: Final = "harness"
 #: How much of a comment a `thread_changed` refusal quotes, and of the poster's stderr a failure says.
 _MAX_QUOTED: Final = 100
 _MAX_STDERR: Final = 300
@@ -272,6 +279,92 @@ def stage(
         Refused: As `send` does; (`not_pr`) a ticket's draft, which has no review.
     """
     return _deliver(conn, config, runner, wanted, channel=channel, log=log, submit=False)
+
+
+def post_ticket(
+    conn: sqlite3.Connection,
+    config: Config,
+    runner: procs.Runner,
+    run_id: int,
+    *,
+    log: logs.TickAdapter,
+) -> Sent:
+    """Post run `run_id`'s comment on its ticket, its report or its question, as the harness, not the operator (§29).
+
+    Call once the run is closed. Only a run whose prompt asked for its ticket's comment in its drafts has one, and only
+    on a public ticket with a `tracker` source that posts. It goes through that source's `post_cmd`, with the workers'
+    marks added (D069), since it is the run's word, not the operator's. It names the ticket by its key alone, so the
+    poster puts it on that ticket at the site the operator named, and never where a worker's URL points. It is claimed
+    as a send is, so it is posted at most once. A comment the post refused, or that cannot be posted now, waits for the
+    operator to send, edit, or drop, as any draft does; one whose post ended without saying is `unconfirmed`.
+
+    Returns:
+        What was posted, failed, or left unconfirmed; nothing for a run with no ticket comment waiting.
+    """
+    outcome = Sent()
+    rendered = run_replies(conn, run_id)
+    found = (
+        records.select(records.Draft)
+        .where("run_id = ?", run_id)
+        .where("kind = ?", DraftKind.TICKET)
+        .where("status = ?", DraftStatus.WAITING)
+        .one(conn)
+    )
+    if rendered is None or not rendered.ticket_drafts or found is None:
+        return outcome
+    trust = config.trust
+    version = drafts.text_of(conn, found.id)
+    body = conversation.mark(version.body, trust.comment_prefix, trust.comment_suffix)
+    key = _Key(pr=None, issue=None, ticket=found.ticket_key)
+    said = {"run_id": run_id, "draft": found.number, "ticket": found.ticket_key}
+    left = _not_postable(conn, config, found, body)
+    if left is not None:
+        _unclaim(conn, [found.id], why=f"canopy did not post it: {left}; send it yourself, or drop it")
+        log.warning("ticket comment left for the operator", extra={**said, "why": left})
+        return outcome
+    with db.transaction(conn):
+        claimed = (
+            records.update(records.Draft)
+            .set(
+                status=DraftStatus.SENDING,
+                send_started_at=db.now(),
+                send_version=version.version,
+                sent_channel=HARNESS,
+            )
+            .where("id = ?", found.id)
+            .where("status = ?", DraftStatus.WAITING)
+            .run(conn)
+        ).rowcount
+    if not claimed:
+        return outcome
+    source = _poster(config, key)
+    try:
+        _post(conn, source, runner, key=key, group=[found], outcome=outcome, log=log, submit=True, body=body)
+    except BaseException:
+        # Cut short, by a stop signal or anything else, after the claim: the post may have reached the tracker.
+        _unconfirmed(conn, [found], None, outcome)
+        raise
+    if outcome.failed:
+        log.warning("ticket comment left for the operator", extra={**said, "why": outcome.failed[0][1]})
+    return outcome
+
+
+def _not_postable(conn: sqlite3.Connection, config: Config, draft: records.Draft, body: str) -> str | None:
+    """Why the harness does not post a run's ticket comment now, or None when it may.
+
+    Returns:
+        The reason, in the harness's words: the ticket became private, no `tracker` source posts any more, or the
+        marks are not ones a reader would know the comment by.
+    """
+    trust = config.trust
+    if conversation.start_of(conn, draft.ticket_key) is not None:
+        return "the ticket is private now, and a private ticket's work never reaches the tracker"
+    if not notify_words(config.connect.tracker().post_cmd):
+        return "no [connect.sources] post_cmd posts to the ticket now"
+    if not conversation.worker_marked(body, trust.comment_prefix, trust.comment_suffix):
+        # Unmarked, it would read as the operator's own words, as `done_comments.note` refuses one too.
+        return "the workers' marks would not mark it, so it would read as your own"
+    return None
 
 
 def _deliver(
@@ -530,8 +623,12 @@ def _post(
     outcome: Sent,
     log: logs.TickAdapter,
     submit: bool,
+    body: str | None = None,
 ) -> None:
-    """Post one PR's drafts as one review, or stage them, or a ticket's draft as one comment, and record each's fate."""
+    """Post one PR's drafts as one review, or stage them, or a ticket's draft as one comment, and record each's fate.
+
+    `body`, for a ticket's draft, is the text to post in place of the draft's own: the harness's, marked.
+    """
     versions = {d.id: drafts.text_of(conn, d.id) for d in group}
     texts = {i: v.body for i, v in versions.items()}
     if key.pr is not None:
@@ -547,7 +644,9 @@ def _post(
             request["submit"] = False
     else:
         [draft] = group
-        request = {"issue": key.issue, "ticket": key.ticket, "body": texts[draft.id]}
+        # A ticket named by its key alone goes where the poster's own site names: the harness's ticket comments do.
+        named = {"issue": key.issue} if key.issue is not None else {}
+        request = {**named, "ticket": key.ticket, "body": texts[draft.id] if body is None else body}
     try:
         result = runner.run(
             notify_words(source.post_cmd),

@@ -176,7 +176,8 @@ def test_a_run_drafts_once_for_a_thread(scenario: Scenario, github_state: Path) 
 def test_a_ticket_draft_supersedes_the_ticket_draft_before_it(scenario: Scenario, github_state: Path) -> None:
     conn = scenario.conn
     scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
-    github_has(github_state)
+    # The tracker refuses canopy's own posts, so each comment waits for the operator.
+    github_has(github_state, post="refused")
     ticket = {"on": "ticket", "url": "https://github.com/acme/api/issues/1", "text": "Which base?"}
     scenario.run(WORK, worker=sends_drafts([ticket]))
     scenario.polls()
