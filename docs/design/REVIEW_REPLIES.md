@@ -20,7 +20,7 @@ post it (REQUIREMENTS R20, C7, D003).
 (TRUST_MODEL T7). `post` keeps workers posting their own comments, marked. A run keeps the setting its prompt was
 rendered under (§8 step 3). The `vcs` source (§30) reads the threads and sends; unset, it is canopy's own programs, so
 `approve` needs nothing configured. canopy posts a run's ticket comment through a `tracker` source that can post, which
-the operator names, since the harness never branches on `tracker.provider` (§17). The setting holds no ticket comment.
+the operator names, since the harness never branches on `tracker.provider` (§17).
 
 ### The drafts
 
@@ -31,8 +31,10 @@ never waits on the drafts. Its result carries the drafts, checked apart from the
   a draft too, and the run still reports `blocked`;
 - at most one comment a PR;
 - at most one comment a run on its ticket, its report or its question, only where a `tracker` source can post and never
-  on a private ticket (§22). It is checked as a draft, but not held: canopy posts it itself (below). Without such a
-  source, the worker posts it itself, marked;
+  on a private ticket (§22). It is a report to the ticket's followers, not a reply to a coworker, so it is not held: once
+  the run closes (§8 step 7), the harness posts it at most once, marked, as §46's comment posts, by the ticket's key
+  alone, never where a worker's URL points. One the post refuses waits for the operator. Without such a source, the
+  worker posts it itself, marked;
 - a PR's title and body are not drafts: they describe the change, not the operator's words.
 
 Each draft is refused alone, never cut or cleaned: past a count or a length, with text §28's bounds refuse or a
@@ -53,15 +55,6 @@ PR; a read that is not whole refuses nothing, and each tick's reconcile (§6 ste
 the replies and never drops them. A draft answering a thread that read did not return is refused, as is a run's second
 draft for one thread. A checked draft supersedes an unsent draft of an earlier run for the same thread, PR comment, or
 ticket, with a warning when that one carried the operator's edits.
-
-### The ticket's comment
-
-A run's comment on its ticket is its report to whoever follows the ticket, not a reply to a coworker, and holding it left
-the ticket silent until the operator came by. So once the run closes (§8 step 7), the harness posts it through the
-source's `post_cmd`, with the workers' marks, as §46's comment posts: by the ticket's key alone, so it lands where the
-operator's poster names, never where a worker's URL points. Where `tracker.ticket_url` is set, the journal keeps that
-page, not the worker's URL. It is claimed as a send is, so it posts at most once; one the post refuses, or that cannot
-be posted now, waits for the operator as any draft does, and one whose post ended without saying is of unknown outcome.
 
 ### Sending
 

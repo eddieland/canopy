@@ -404,10 +404,10 @@ def _issue(writing: _Writing, value: object) -> str:
     if page is None:
         return _url(value)
     if value != page:
-        shown = value[:MAX_URL] if isinstance(value, str) else type(value).__name__
+        # The worker's URL is not logged: it is the worker's text, and could carry a token.
         logs.for_tick(writing.tick_id).warning(
             "ticket draft's url ignored",
-            extra={"run_id": writing.run_id, "ticket": writing.ticket_key, "url": shown, "page": page},
+            extra={"run_id": writing.run_id, "ticket": writing.ticket_key, "page": page},
         )
     return page
 

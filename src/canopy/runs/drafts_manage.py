@@ -303,40 +303,43 @@ def post_ticket(
     """
     outcome = Sent()
     rendered = run_replies(conn, run_id)
-    found = (
-        records.select(records.Draft)
-        .where("run_id = ?", run_id)
-        .where("kind = ?", DraftKind.TICKET)
-        .where("status = ?", DraftStatus.WAITING)
-        .one(conn)
-    )
-    if rendered is None or not rendered.ticket_drafts or found is None:
+    if rendered is None or not rendered.ticket_drafts:
         return outcome
     trust = config.trust
-    version = drafts.text_of(conn, found.id)
-    body = conversation.mark(version.body, trust.comment_prefix, trust.comment_suffix)
-    key = _Key(pr=None, issue=None, ticket=found.ticket_key)
-    said = {"run_id": run_id, "draft": found.number, "ticket": found.ticket_key}
-    left = _not_postable(conn, config, found, body)
+    # One transaction reads the draft, its text, and the ticket's privacy, and claims it, so an edit, a drop, or a
+    # private start lands wholly before the claim, and is seen, or after it.
+    with db.transaction(conn):
+        found = (
+            records.select(records.Draft)
+            .where("run_id = ?", run_id)
+            .where("kind = ?", DraftKind.TICKET)
+            .where("status = ?", DraftStatus.WAITING)
+            .one(conn)
+        )
+        if found is None:
+            return outcome
+        version = drafts.text_of(conn, found.id)
+        body = conversation.mark(version.body, trust.comment_prefix, trust.comment_suffix)
+        said = {"run_id": run_id, "draft": found.number, "ticket": found.ticket_key}
+        left = _not_postable(conn, config, found, body)
+        if left is not None:
+            _unclaim(conn, [found.id], why=f"canopy did not post it: {left}; send it yourself, or drop it")
+        else:
+            (
+                records.update(records.Draft)
+                .set(
+                    status=DraftStatus.SENDING,
+                    send_started_at=db.now(),
+                    send_version=version.version,
+                    sent_channel=HARNESS,
+                )
+                .where("id = ?", found.id)
+                .run(conn)
+            )
     if left is not None:
-        _unclaim(conn, [found.id], why=f"canopy did not post it: {left}; send it yourself, or drop it")
         log.warning("ticket comment left for the operator", extra={**said, "why": left})
         return outcome
-    with db.transaction(conn):
-        claimed = (
-            records.update(records.Draft)
-            .set(
-                status=DraftStatus.SENDING,
-                send_started_at=db.now(),
-                send_version=version.version,
-                sent_channel=HARNESS,
-            )
-            .where("id = ?", found.id)
-            .where("status = ?", DraftStatus.WAITING)
-            .run(conn)
-        ).rowcount
-    if not claimed:
-        return outcome
+    key = _Key(pr=None, issue=None, ticket=found.ticket_key)
     source = _poster(config, key)
     try:
         _post(conn, source, runner, key=key, group=[found], outcome=outcome, log=log, submit=True, body=body)
