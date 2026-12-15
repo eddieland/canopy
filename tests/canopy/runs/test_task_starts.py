@@ -454,6 +454,12 @@ def test_a_task_run_s_models_and_tool_calls_are_recorded_as_it_ends(
     [reporting, *ran] = tools_of(inline.conn, "task_runs", run.id)
     assert reporting[:3] == ("canopy_run_result", 1, 0)
     assert ran == [("bash", 1, 0, len("read it\n"))]
+    # And what its log and prompt held as it closed (DESIGN §26).
+    [files] = records.select(records.RunFiles).where("run_table = 'task_runs' AND run_id = ?", run.id).all(inline.conn)
+    prompt = Path(run.log_path).with_suffix(".prompt")
+    # Run in this process, it wrote no log: its detached process's output is what fills one.
+    assert (files.log_bytes, files.prompt_bytes) == (None, prompt.stat().st_size)
+    assert present(files.prompt_bytes) > 0
     spent = spend.breakdown(inline.conn, datetime.now(UTC), 1, state_dir=inline.state_dir)
     assert [(m.model, m.runs, m.cost_usd) for m in spent.models if m.kind == "tasks"] == [
         ("anthropic/claude-x", 1, 0.25),
