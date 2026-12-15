@@ -209,6 +209,76 @@ waited longest on me? Recommend changes that would remove whole groups of items:
 would cost me in oversight, and leave alone anything that asks me because the trust model requires it.
 ```
 
+## Do the follow-ups workers file get picked up?
+
+A worker that finds work outside its ticket may file it as a follow-up, with no label: it waits until you label it or
+`canopy start` it (DESIGN §18). A follow-up nobody picks up cost a worker's time to write and sits in your tracker, and
+a split whose pieces sit unstarted stalled the work it meant to make smaller. canopy reads each follow-up from the
+tracker about hourly until it closes, and keeps when it was first labeled and when and how it closed. This prompt
+counts what became of them.
+
+```text
+Count what became of the follow-up tickets canopy's workers filed in the last 60 days, and advise me on them.
+
+1. Gather. Run `canopy config show` and note `policy.max_follow_ups`, `paths.worker_instructions`, and
+   `tracker.labels`, the queue labels. Then query:
+
+   -- Each follow-up as the tracker source last read it: labeled_at is when it first carried a queue label;
+   -- first_run its first run of any kind; closed_as is done or declined where the tracker says, NULL where it does
+   -- not (Jira does not); read_at is the last whole read, NULL if none; past 3 misses canopy stops asking for it.
+   select f.key, f.parent_key, f.run_id, f.repo, f.at,
+          round(julianday('now') - julianday(f.at), 1) as age_days,
+          f.labeled_at, r.id as first_run, r.kind as first_kind, r.started_at as first_run_at,
+          f.closed_at, f.closed_as, o.observed_at as read_at, f.misses
+   from follow_ups f
+   left join runs r on r.id = (select min(id) from runs where ticket_key = f.key)
+   left join observed_tickets o on o.key = f.key
+   where f.at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days')
+   order by f.at, f.key;
+
+   -- The runs that filed them, and why each ran: a `reply` resume that filed several is usually a split I asked for.
+   select r.id, r.ticket_key, r.kind, r.started_at, count(f.key) as filed,
+          (select group_concat(reason, ',') from run_reasons rr where rr.run_id = r.id) as reasons
+   from runs r join follow_ups f on f.run_id = r.id
+   where f.at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 days')
+   group by r.id
+   order by r.id;
+
+2. Sort each follow-up into the first of these that fits:
+   - started: it has a first run;
+   - labeled: labeled_at is set, and no run yet;
+   - closed without work: closed_at is set, never labeled, no run; by closed_as, `done` (finished outside canopy),
+     `declined` (not planned or a duplicate), and NULL (the tracker did not say);
+   - unread: read_at is NULL, or misses is 3 or more. One filed before canopy kept these fates fills in on its first
+     read; one with 3 misses was deleted, moved, or is out of canopy's reach. Count these apart, never as untouched;
+   - untouched: open, read, never labeled, no run.
+
+3. Measure, for the whole window and for each filing run: filed; labeled or started; closed without work, by
+   closed_as; unread; untouched. Then the median time from filed to labeled and to first run, for those that were, and
+   how many untouched ones are older than 7, 14, and 30 days. For each run that filed three or more, a split's pieces
+   as a rule, say how many were picked up and how long the first waited; name first a run none of whose follow-ups was
+   labeled or started within two weeks.
+
+4. Read a sample, read only: a few declined, a few closed without work as `done`, and a few untouched older than 14
+   days. Read each in the tracker, and its parent with `canopy show PARENT`. Say why each was not picked up: a
+   duplicate, out of scope, too vague to act on, worth doing but not yet, done by hand, or forgotten. For a few that
+   were started, say whether the work matched what the worker described.
+
+5. Recommend, with the rules from the preamble:
+   - Filing: when most are declined or closed without work, draft lines for `paths.worker_instructions` that would cut
+     the kinds I decline, phrased "When you file a follow-up, ...", or a lower `policy.max_follow_ups` (0 stops filing).
+     When most are started, say whether runs that filed as many as the cap allows suggest it held useful ones back.
+   - Untouched: list those older than 14 days, grouped by parent, each with one line on what it asks, for me to label,
+     start, or close. Label, start, or close none yourself.
+   - What to measure next time: the date of any change, and the step 3 counts to compare against.
+
+Report: a verdict in one or two sentences first; then the step 3 counts, overall and by filing run; the splits whose
+pieces sat; then the recommendations, most valuable first.
+```
+
+`canopy show PARENT` lists each of a ticket's follow-ups with the same fates, for a look at one ticket rather than the
+window.
+
 ## Asking your own questions
 
 The prompts above are starting points. A good insights prompt names the period, the commands or tables to read, the
