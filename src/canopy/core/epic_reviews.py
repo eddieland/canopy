@@ -157,6 +157,28 @@ def merged_prs(conn: sqlite3.Connection, epic_id: int) -> Merged:
     return Merged(prs=tuple(prs), unmerged=tuple(unmerged))
 
 
+def due(conn: sqlite3.Connection) -> list[records.EpicReviewRequest]:
+    """Return the open asks for a close-out review a tick may start now, the oldest first (DESIGN §43).
+
+    One waits while any run of its epic works, since every run of an epic works in its desk, and none of a stopped
+    epic starts. Whether its members' work is still all merged is the start's to check.
+
+    Returns:
+        The requests, by when they were asked.
+    """
+    query = (
+        records.select(records.EpicReviewRequest, "q")
+        .join("epics e ON e.id = q.epic_id")
+        .where("q.run_id IS NULL AND q.withdrawn_at IS NULL AND e.stopped_at IS NULL")
+        .where(
+            "NOT EXISTS (SELECT 1 FROM epic_runs r WHERE r.epic_id = q.epic_id AND r.status = ?)",
+            RunStatus.RUNNING,
+        )
+        .order_by("q.id")
+    )
+    return query.all(conn)
+
+
 def open_request(conn: sqlite3.Connection, epic_id: int) -> records.EpicReviewRequest | None:
     """Return epic `epic_id`'s ask for a close-out review that no run has taken up and no one withdrew, if any."""
     query = records.select(records.EpicReviewRequest).where(

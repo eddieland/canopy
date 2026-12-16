@@ -1,4 +1,7 @@
-"""`canopy _epic <run_id>`: one plan run of an epic, in the slots the tick leased for it (DESIGN §43).
+"""`canopy _epic <run_id>`: one run of an epic, in the slots the tick leased for it (DESIGN §43).
+
+A plan run unless it is the epic's close-out review, which `epic_review_run.py` holds the rest of: it runs as the
+reviewer, with the approved plan's copy in its desk, and keeps its findings on its row.
 
 Checks each slot out at its repository's base, detached, makes the run's desk of links to them, and runs the planner,
 `runtime.plan_cmd`, with the epic's prompt: the planner reads, and writes only its plan, `.canopy-new-plan.md` in
@@ -40,10 +43,10 @@ from canopy.core import (
     sandboxing,
 )
 from canopy.core.config import render_command
-from canopy.core.vocab import PoolKind, RunStatus
+from canopy.core.vocab import EpicRunKind, PoolKind, RunStatus
 from canopy.core.workspace import DESKS_DIR
 from canopy.infra import logs, procs, stopping
-from canopy.runs import attachments, checkpoint, desks, epic_runs, epic_starts, tidy
+from canopy.runs import attachments, checkpoint, desks, epic_review_run, epic_runs, epic_starts, tidy
 from canopy.runs.checkpoint import SetupError
 from canopy.runtime import project_config, servers, stdout
 
@@ -111,7 +114,8 @@ class Outcome:
     """How a plan run ended: its status, its validated result, the harness's note, and the plan it recorded."""
 
     status: RunStatus
-    result: EpicPlanResult | None
+    #: A planner's result, or a close-out reviewer's.
+    result: BaseModel | None
     note: str = ""
     #: The plan the run recorded; None when it recorded none.
     plan_id: int | None = None
@@ -188,9 +192,11 @@ def _work(ctx: Context, run: records.EpicRun, out: TextIO, log: logs.TickAdapter
     for slot in slots:
         git = checkpoint.Git(ctx.runner, Path(slot.slot_path), slot.repo)
         checkpoint.check_out(git, slot.base_branch, fetched=slot.pool is PoolKind.CANOPY)
+    if run.kind is EpicRunKind.REVIEW:
+        return _review(ctx, run, trees, out, log)
     replaced = epics.current_plan(ctx.conn, run.epic_id)
     desk_files = _desk_files(ctx, run, replaced)
-    result, text = _run_agent(ctx, run, trees, out, log, desk_files=desk_files)
+    result, text = _run_agent(ctx, run, trees, out, log, desk_files=desk_files, agent=_planner(ctx))
     parsed = contract.last_line(EpicPlanResult, text)
     if result.timed_out:
         return Outcome(RunStatus.TIMEOUT, parsed, "the planner ran out of time")
@@ -200,6 +206,33 @@ def _work(ctx: Context, run: records.EpicRun, out: TextIO, log: logs.TickAdapter
         return Outcome(RunStatus(parsed.status), parsed)
     seed = desk_files.get(plans.WRITTEN)
     return _keep(ctx, run, parsed, frozenset(trees), log, replaced=replaced if seed is not None else None, seed=seed)
+
+
+def _review(
+    ctx: Context,
+    run: records.EpicRun,
+    trees: Mapping[str, Path],
+    out: TextIO,
+    log: logs.TickAdapter,
+) -> Outcome:
+    """Fetch the members' PRs, copy the approved plan into the desk, and run the close-out reviewer (DESIGN §43).
+
+    Returns:
+        How the review ended: `done` or `failed` as the reviewer reported, its result kept on the row.
+    """
+    epic_review_run.fetch(ctx, run.epic_id, trees, log, {"epic_run_id": run.id, "epic": run.epic_id})
+    plan = epics.approved_plan(ctx.conn, run.epic_id)
+    text = epics.approved_text(ctx.state_dir, plan) if plan is not None else None
+    if text is None:
+        return Outcome(RunStatus.CRASHED, None, "the epic's plan is not as the operator approved it; no review ran")
+    desk_files = {epic_review_run.PLAN_COPY: text}
+    result, reported = _run_agent(ctx, run, trees, out, log, desk_files=desk_files, agent=_reviewer(ctx))
+    parsed = epic_review_run.parse(reported)
+    if result.timed_out:
+        return Outcome(RunStatus.TIMEOUT, parsed, "the reviewer ran out of time")
+    if parsed is None:
+        return Outcome(RunStatus.UNKNOWN, None, f"the reviewer {run_result.MISSING}")
+    return Outcome(RunStatus(parsed.status), parsed)
 
 
 def _keep(
@@ -270,6 +303,31 @@ def _desk_files(ctx: Context, run: records.EpicRun, current: records.EpicPlan | 
     return found | {f"{attachments.RUN_DIR}/{c.name}": c.text for c in attached}
 
 
+@dataclass(frozen=True)
+class _Agent:
+    """Who an epic's run runs: its planner, or its close-out reviewer."""
+
+    #: What the run's log and the servers' settings call it.
+    role: Literal["planner", "reviewer"]
+    #: Its command, from the runtime's config.
+    template: str
+    #: What it reports with its `result` call.
+    contract: run_result.Contract
+    sandbox: sandboxing.Role
+    timeout_minutes: int
+
+
+def _planner(ctx: Context) -> _Agent:
+    runtime = ctx.config.runtime
+    template = runtime.worker_template(runtime.plan_cmd)
+    return _Agent("planner", template, CONTRACT, "worker", runtime.worker_timeout_minutes)
+
+
+def _reviewer(ctx: Context) -> _Agent:
+    runtime = ctx.config.runtime
+    return _Agent("reviewer", runtime.review_cmd, epic_review_run.CONTRACT, "review", runtime.review_timeout_minutes)
+
+
 def _run_agent(
     ctx: Context,
     run: records.EpicRun,
@@ -278,14 +336,15 @@ def _run_agent(
     log: logs.TickAdapter,
     *,
     desk_files: Mapping[str, str],
+    agent: _Agent,
 ) -> tuple[procs.Result, str]:
-    """Run the planner's command in the run's desk with the epic's prompt, for the worker's timeout.
+    """Run `agent`'s command in the run's desk with the epic's prompt, for its timeout.
 
     The desk starts with `desk_files`, by name, readable only by the operator.
 
-    A planner reads and writes only its plan, so the places it reads config from must name none of the tracker
-    server's tools (DESIGN §25). It reads its worktrees' history through canopy's read-only git tools. The session,
-    cost, and tool calls the runtime reported are recorded at once.
+    A planner reads and writes only its plan, and a reviewer nothing, so the places it reads config from must name
+    none of the tracker server's tools (DESIGN §25). It reads its worktrees' history through canopy's read-only git
+    tools. The session, cost, and tool calls the runtime reported are recorded at once.
 
     Returns:
         The agent's process and the result it reported, as one line of JSON; "" when it reported none.
@@ -306,13 +365,13 @@ def _run_agent(
     if refused is not None:
         raise SetupError(refused)
     prompt = epic_starts.prompt_file(Path(run.log_path)).read_text(encoding="utf-8")
-    models = agent_models.of_run(ctx.config, runtime.plan_cmd, run.model)
-    # The prompt's fixed instructions are its agent's body, in a snapshot every epic's plan run shares (§13).
-    bodies, message = definitions.run_prompt(prompt, runtime.plan_cmd)
+    models = agent_models.of_run(ctx.config, agent.template, run.model)
+    # The prompt's fixed instructions are its agent's body, in a snapshot every epic's run of its kind shares (§13).
+    bodies, message = definitions.run_prompt(prompt, agent.template)
     snapshot = definitions.ensure(ctx.state_dir, ctx.config, models, bodies)
-    template, title = runtime.worker_template(runtime.plan_cmd), f"epic:{run.epic_id}"
+    template, title = agent.template, f"epic:{run.epic_id}"
     command = render_command(template, message, snapshot, title)
-    argv = sandboxing.wrap(runtime, list(trees), "worker", command.argv, snapshot)
+    argv = sandboxing.wrap(runtime, list(trees), agent.sandbox, command.argv, snapshot)
     try:
         desk = desks.make(ctx.workspace.root, epic_runs.desk_key(run.epic_id), trees.items())
         for name, text in desk_files.items():
@@ -321,12 +380,18 @@ def _run_agent(
             logs.write_private(desk / name, text)
     except (desks.DeskError, OSError) as e:
         raise SetupError(str(e)) from e
-    timeout_minutes = runtime.worker_timeout_minutes
+    timeout_minutes = agent.timeout_minutes
     log.info(
-        "running the epic's planner",
-        extra={"epic_run_id": run.id, "cmd": argv[0], "cwd": str(desk), "timeout_minutes": timeout_minutes},
+        "running the epic's agent",
+        extra={
+            "role": agent.role,
+            "epic_run_id": run.id,
+            "cmd": argv[0],
+            "cwd": str(desk),
+            "timeout_minutes": timeout_minutes,
+        },
     )
-    out.write("--- planner stdout ---\n")
+    out.write(f"--- {agent.role} stdout ---\n")
     out.flush()
     # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
     env = {
@@ -339,18 +404,18 @@ def _run_agent(
         served,
         version=runtime.version,
         cwd=ctx.workspace.root.absolute(),
-        disabled=runtime.mcp_servers.disabled_for("planner"),
+        disabled=runtime.mcp_servers.disabled_for(agent.role),
         cache_ttl=runtime.cache_ttl,
     )
-    reports = CONTRACT.asked()
+    reports = agent.contract.asked()
     env |= reports.env()
 
     def start(again: ask_again.Again | None) -> procs.Result:
         words, stdin = argv, command.stdin
         if again is not None:
-            out.write("--- planner asked again for its result ---\n")
+            out.write(f"--- {agent.role} asked again for its result ---\n")
             resent = again.render(template, snapshot, title)
-            words, stdin = sandboxing.wrap(runtime, list(trees), "worker", resent.argv, snapshot), resent.stdin
+            words, stdin = sandboxing.wrap(runtime, list(trees), agent.sandbox, resent.argv, snapshot), resent.stdin
         ran = ctx.runner.run(
             words,
             cwd=desk,
@@ -361,8 +426,8 @@ def _run_agent(
             on_start=lambda pid: db.set_agent_pid(ctx.conn, "epic_runs", run.id, pid),
             on_line=lambda line: _echo(out, line),
         )
-        out.write(f"\n--- planner stderr ---\n{ran.stderr}\n")
-        out.write(f"--- planner exit {ran.returncode}{' (timed out)' if ran.timed_out else ''} ---\n")
+        out.write(f"\n--- {agent.role} stderr ---\n{ran.stderr}\n")
+        out.write(f"--- {agent.role} exit {ran.returncode}{' (timed out)' if ran.timed_out else ''} ---\n")
         out.flush()
         return ran
 
@@ -385,5 +450,5 @@ def _run_agent(
 
 
 def _echo(out: TextIO, line: str) -> None:
-    """Write a line the planner printed to the run's log as it prints it."""
+    """Write a line the agent printed to the run's log as it prints it."""
     out.write(f"{line}\n")

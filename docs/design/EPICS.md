@@ -99,8 +99,8 @@ The operator hears once, an `epic.changed` event (§20) naming the reached membe
 ### Close-out
 
 Once every member's PRs have merged, the operator may ask for one review over them together, for defects at the seams:
-a review request (§21) reading every member's merged diff with the epic plan. Never automatic, and never posted: its
-findings stay in canopy, on the epic.
+a run of the epic as §21's reviewer, in its desk, reading every member's merged diff with the epic plan, and one run of
+the epic at a time, plan or review. Never automatic, and never posted: its findings stay in canopy, on the epic.
 
 ### Guards in code
 

@@ -16,12 +16,12 @@ import click
 from canopy.cli import attachments as attachments_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
-from canopy.core import conversation, epic_outline, epic_reviews, epics, outbox, plans
+from canopy.core import contract, conversation, epic_outline, epic_reviews, epics, outbox, plans
 from canopy.core.items import age
 from canopy.core.vocab import PlanStatus, RunStatus
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
-from canopy.runs import ending, epic_runs
+from canopy.runs import ending, epic_review_run, epic_runs
 
 if TYPE_CHECKING:
     from canopy.core import epic_changes, records
@@ -301,12 +301,34 @@ def _show_close_out(ctx: Context, epic_id: int) -> None:
         click.echo(f"  withdrawn {age(latest.withdrawn_at)} ago")
     elif latest.run_id is None:
         click.echo(f"  waiting for the next tick; `canopy epic review epic:{epic_id} --withdraw` withdraws it")
-    else:
-        click.echo(f"  run {latest.run_id}")
     if latest.notes:
         click.echo("  Notes:")
         for line in printable(latest.notes).splitlines():
             click.echo(f"    {line}")
+    run = epic_runs.get_run(ctx.conn, latest.run_id) if latest.run_id is not None else None
+    if run is not None:
+        _show_review_run(run)
+
+
+def _show_review_run(run: records.EpicRun) -> None:
+    """Print how the close-out review's run ended, and its verdict and findings when it read the work through."""
+    click.echo(f"  run {run.id}  {run.status}  {age(run.started_at)} ago")
+    result = epic_review_run.stored(run.result_json)
+    harness = contract.stored_object(run.result_json).get("harness")
+    if harness:
+        click.echo(f"  {printable(one_line(str(harness)))}")
+    if result is None:
+        return
+    if result.verdict is not None:
+        click.echo(f"  Verdict: {result.verdict}")
+    if result.summary:
+        for line in printable(result.summary).splitlines():
+            click.echo(f"    {line}")
+    for finding in result.findings:
+        where = f" ({printable(finding.location)})" if finding.location else ""
+        click.echo(f"  - {finding.severity}: {printable(finding.title)}{where}")
+        for line in printable(finding.detail).splitlines():
+            click.echo(f"      {line}")
 
 
 def _show_breakdown(ctx: Context, epic_id: int) -> None:

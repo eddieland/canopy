@@ -26,6 +26,7 @@ HELD_BY: Final[dict[str, str]] = {
     "prompts/reviewer.md": "reviews/__snapshots__/test_reviews/test_the_reviewer_prompt[defaults].md",
     "prompts/task.md": "runs/__snapshots__/test_task_starts/test_the_task_prompt.md",
     "prompts/epic-plan.md": ("runs/__snapshots__/test_epic_starts/test_the_epic_planner_prompt.md"),
+    "prompts/epic-review.md": "runs/__snapshots__/test_epic_review_run/test_the_epic_close_out_prompt.md",
     "prompts/reviser.md": "core/__snapshots__/test_review_drafts/test_the_reviser_prompt.md",
     **{
         f"prompts/worker-{kind}.md": (

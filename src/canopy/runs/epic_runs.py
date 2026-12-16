@@ -1,10 +1,11 @@
-"""An epic's plan runs (DESIGN §43): each run's row and its slots, its close, and its end when its process dies.
+"""An epic's runs (DESIGN §43): each run's row and its slots, its close, and its end when its process dies.
 
-A plan run holds a slot in the pool of each repository the epic names, leased as `canopy:epic:<id>`, and runs in
-a desk of links to them, `<workspace>/desks/epic:<id>/`, a name no ticket's desk can take: a ticket key holds no `:`.
-Its runs count toward `capacity.max_workers` with every other run that holds a slot, and reconcile closes one whose
-process is gone as it closes a task's, its slots tidied and returned and its desk removed. Its rows name the
-epic, never a ticket: the overseer never reads them.
+A run writes the epic's plan or, once the operator asks, reviews its members' merged PRs together, its close-out; only
+one of either works at a time, since both work in the epic's desk. A run holds a slot in the pool of each repository it
+reads, leased as `canopy:epic:<id>`, and runs in a desk of links to them, `<workspace>/desks/epic:<id>/`, a name no
+ticket's desk can take: a ticket key holds no `:`. Its runs count toward `capacity.max_workers` with every other run
+that holds a slot, and reconcile closes one whose process is gone as it closes a task's, its slots tidied and returned
+and its desk removed. Its rows name the epic, never a ticket: the overseer never reads them.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, pools, records, sql
 from canopy.core.items import Item
-from canopy.core.vocab import PlanStatus, RunStatus
+from canopy.core.vocab import EpicRunKind, PlanStatus, RunStatus
 from canopy.infra import procs
 from canopy.runs import desks, ending, tidy
 
@@ -73,20 +74,30 @@ def insert_run(
     pool: PoolKind,
     logs_dir: Path,
     model: str | None = None,
+    review: int | None = None,
 ) -> int | None:
-    """Record a plan run of epic `epic_id` in the slots `leases` hold, one per repository, in one go, if not stopped.
+    """Record a run of epic `epic_id` in the slots `leases` hold, one per repository, in one go, if not stopped.
 
-    Its log is `<logs_dir>/<id>.log`; `model` is the one its planner asks for (DESIGN §13), None for the runtime's
+    Its log is `<logs_dir>/<id>.log`; `model` is the one its agent asks for (DESIGN §13), None for the runtime's
     default. The run carries the newest message about the epic, so a reply after it asks for the next plan. Checked in
-    the transaction that inserts it, so a `stop` that commits first starts nothing.
+    the transaction that inserts it, so a `stop` that commits first starts nothing. A plan run unless `review` names
+    the operator's request for a close-out review it answers, which is then marked taken up by it, in the same
+    transaction, if it is still open.
 
     Returns:
-        The new run's id, or None when the operator stopped the epic.
+        The new run's id, or None when the operator stopped the epic, or withdrew the request.
     """
     with db.transaction(conn):
         epic = records.select(records.Epic).where("id = ?", epic_id).one(conn)
         if epic is None or epic.stopped_at is not None:
             return None
+        if review is not None:
+            asked = records.select(records.EpicReviewRequest).where(
+                "id = ? AND run_id IS NULL AND withdrawn_at IS NULL",
+                review,
+            )
+            if not asked.exists(conn):
+                return None
         newest = (
             sql.select("max(id)")
             .from_("messages")
@@ -101,8 +112,11 @@ def insert_run(
             log_path="",
             message_id=records.fetch_value(conn, int, newest),
             model=model,
+            kind=EpicRunKind.PLAN if review is None else EpicRunKind.REVIEW,
         )
         run_id = int(insert.run(conn).lastrowid or 0)
+        if review is not None:
+            records.update(records.EpicReviewRequest).set(run_id=run_id).where("id = ?", review).run(conn)
         log_path = str(logs_dir / f"{run_id}.log")
         records.update(records.EpicRun).set(log_path=log_path).where("id = ?", run_id).run(conn)
         rows = records.insert_rows(
@@ -122,20 +136,25 @@ def insert_run(
 def due(conn: sqlite3.Connection, max_attempts: int) -> list[records.Epic]:
     """Return the epics a tick starts a plan run for now, the oldest first (DESIGN §43).
 
-    One is due once after its submission, and once after each reply of the operator's newer than its latest run: each
-    run follows an operator's word, so one that failed waits for the next. None is due while a run of it runs, once
-    it has had `max_attempts` runs, a bound never reset (D030), or once the operator stopped it.
+    One is due once after its submission, and once after each reply of the operator's newer than its latest plan run:
+    each run follows an operator's word, so one that failed waits for the next. None is due while a run of it runs, its
+    close-out review included, since both work in its desk, once it has had `max_attempts` plan runs, a bound never
+    reset (D030), or once the operator stopped it.
 
     Returns:
         The epics, by when they were submitted.
     """
-    never_run = sql.frag("NOT EXISTS (SELECT 1 FROM epic_runs r WHERE r.epic_id = epics.id)")
-    # Past the newest message the latest run's prompt carried: a reply no run has taken yet.
+    never_run = sql.frag(
+        "NOT EXISTS (SELECT 1 FROM epic_runs r WHERE r.epic_id = epics.id AND r.kind = ?)",
+        EpicRunKind.PLAN,
+    )
+    # Past the newest message the latest plan run's prompt carried: a reply no run has taken yet.
     replied = sql.frag(
         "EXISTS (SELECT 1 FROM messages m WHERE m.subject_kind = ? AND m.subject_id = CAST(epics.id AS TEXT)"
         " AND m.source = 'operator' AND m.id > coalesce((SELECT r.message_id FROM epic_runs r"
-        " WHERE r.epic_id = epics.id ORDER BY r.id DESC LIMIT 1), 0))",
+        " WHERE r.epic_id = epics.id AND r.kind = ? ORDER BY r.id DESC LIMIT 1), 0))",
         conversation.EPIC,
+        EpicRunKind.PLAN,
     )
     query = (
         records.select(records.Epic)
@@ -144,7 +163,11 @@ def due(conn: sqlite3.Connection, max_attempts: int) -> list[records.Epic]:
             "NOT EXISTS (SELECT 1 FROM epic_runs r WHERE r.epic_id = epics.id AND r.status = ?)",
             RunStatus.RUNNING,
         )
-        .where("(SELECT count(*) FROM epic_runs r WHERE r.epic_id = epics.id) < ?", max_attempts)
+        .where(
+            "(SELECT count(*) FROM epic_runs r WHERE r.epic_id = epics.id AND r.kind = ?) < ?",
+            EpicRunKind.PLAN,
+            max_attempts,
+        )
         .where("{} OR {}", never_run, replied)
         .order_by("id")
     )
@@ -224,9 +247,14 @@ def _review_item(waiting: WaitingPlan) -> Item:
     return Item(ref, REASON, detail, waiting.at)
 
 
-def runs_of(conn: sqlite3.Connection, epic_id: int) -> list[records.EpicRun]:
-    """Return every plan run of epic `epic_id`, the oldest first."""
-    return records.select(records.EpicRun).where("epic_id = ?", epic_id).order_by("id").all(conn)
+def runs_of(
+    conn: sqlite3.Connection,
+    epic_id: int,
+    kind: EpicRunKind = EpicRunKind.PLAN,
+) -> list[records.EpicRun]:
+    """Return every run of epic `epic_id` of `kind`, its plan runs unless it names another, the oldest first."""
+    query = records.select(records.EpicRun).where("epic_id = ? AND kind = ?", epic_id, kind)
+    return query.order_by("id").all(conn)
 
 
 def get_run(conn: sqlite3.Connection, run_id: int) -> records.EpicRun | None:

@@ -58,7 +58,7 @@ from canopy.core import (
 )
 from canopy.infra import logs, tracing
 from canopy.loop import chore_tools, observation_tools, readback, review_tools, tools, waiting
-from canopy.runs import epic_run, task_run, worker
+from canopy.runs import epic_review_run, epic_run, task_run, worker
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -526,7 +526,7 @@ def run_stdio(
 CONTRACTS: Final[Mapping[str, run_result.Contract]] = {
     **worker.CONTRACTS,
     **review_result.CONTRACTS,
-    **{c.name: c for c in (task_run.CONTRACT, epic_run.CONTRACT, chore_result.CHORE)},
+    **{c.name: c for c in (task_run.CONTRACT, epic_run.CONTRACT, epic_review_run.CONTRACT, chore_result.CHORE)},
 }
 #: What the tool answers a result it takes.
 _TAKEN: Final = "Taken as your result when your run ends; a later call replaces it. End your run now."

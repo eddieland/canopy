@@ -112,4 +112,9 @@ Built 2026-12-16, the close-out's ask: `canopy epic review epic:N [--notes]` rec
 inside a run, for an epic not stopped, with an approved plan, members, and every member's PRs merged as the harness
 counted them, at most one open; `--withdraw` ends it before a tick starts it. Chosen conservatively, for the operator to
 change: a member with no PR, or one closed unmerged, holds it until the operator removes the member, and a stopped epic
-refuses it. The review run itself is next.
+refuses it. Built 2026-12-16, the close-out's run: the tick starts the asked review as an epic run of kind `review`, in
+a slot of each repository a member's PR merged into, at its base, after the epic's plan runs and within
+`capacity.max_workers`; it runs `runtime.review_cmd` with the approved plan's copy in its desk and each PR's commits
+fetched where origin still has them, and keeps its verdict and findings on its row, which `canopy show epic:N` prints. A
+review counts toward no plan attempt. Chosen conservatively, for the operator to change: findings are posted nowhere,
+raise no notification, and the web UI does not show them yet.

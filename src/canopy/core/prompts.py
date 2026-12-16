@@ -203,6 +203,10 @@ REQUIRED_TASK: Final = ("TASK", "BRANCH")
 #: it covers, and the file it writes, without which canopy finds no plan.
 EPIC_PLAN: Final = "epic-plan.md"
 REQUIRED_EPIC_PLAN: Final = ("GOAL", "REPOSITORIES", "PLAN_OUT")
+#: An epic's close-out review's prompt (DESIGN §43), and the placeholders it must use: the merged PRs it reads, and the
+#: plan's copy they are read against.
+EPIC_REVIEW: Final = "epic-review.md"
+REQUIRED_EPIC_REVIEW: Final = ("PRS", "PLAN_COPY")
 #: The reviser's prompt (DESIGN §34): a revision of a review's draft on the operator's notes. An override must still
 #: name the PR, the commit, and the checkout, and carry the draft it revises and the notes, its only instructions.
 REVISER: Final = "reviser.md"
@@ -627,6 +631,18 @@ def render_epic_plan(config: Config, values: Mapping[str, str | None]) -> str:
     # An epic with none leaves the section out.
     values = {"ATTACHMENTS": None, **values, "TRIVIAL": trivial}
     return render(config, EPIC_PLAN, values, required=(*REQUIRED_EPIC_PLAN, *attached))
+
+
+def render_epic_review(config: Config, values: Mapping[str, str | None]) -> str:
+    """Return an epic's close-out reviewer's prompt (DESIGN §43) with every `{{NAME}}` replaced from `values`.
+
+    It must carry `REQUIRED_EPIC_REVIEW`, and `{{NOTES}}` when `values` holds the operator's notes, their instruction.
+
+    Returns:
+        The rendered prompt.
+    """
+    noted = REQUIRED_NOTES if values.get("NOTES") else ()
+    return render(config, EPIC_REVIEW, {"NOTES": None, **values}, required=(*REQUIRED_EPIC_REVIEW, *noted))
 
 
 def reasons_note(reasons: Sequence[str], *, private: bool) -> str:

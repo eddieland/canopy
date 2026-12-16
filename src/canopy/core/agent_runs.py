@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final, LiteralString
 
 from canopy.core import sql
-from canopy.core.vocab import RunKind
+from canopy.core.vocab import EpicRunKind, RunKind
 from canopy.runtime import agents as names
 
 if TYPE_CHECKING:
@@ -48,7 +48,8 @@ SHIPPED: Final[Mapping[RunTable, sql.Fragment]] = {
     "chore_runs": sql.frag("?", names.CHORE),
     "review_runs": sql.frag("?", names.REVIEWER),
     "task_runs": sql.frag("?", names.PRIVATE_WORKER),
-    "epic_runs": sql.frag("?", names.PLANNER),
+    # An epic's close-out is the reviewer's (DESIGN §43).
+    "epic_runs": sql.frag("CASE WHEN r.kind = ? THEN ? ELSE ? END", EpicRunKind.REVIEW, names.REVIEWER, names.PLANNER),
 }
 #: Which of a table's rows are an agent's runs: every one, but a tick that ran no overseer.
 _EVERY: Final = sql.frag("1")
