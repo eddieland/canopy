@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -15,21 +15,30 @@ from canopy.runtime.opencode import offerings
 from canopy.runtime.opencode.offerings import matches
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 #: `opencode debug config` with two servers, one turned off, and a secret OpenCode redacts.
-CONFIG = {
+CONFIG: Final = {
     "mcp": {
         "github": {"type": "remote", "url": "https://api.example.test/mcp/", "headers": {"Authorization": "***"}},
         "sentry.io": {"type": "local", "command": ["sentry-mcp"], "enabled": False},
     },
 }
 #: `opencode debug skill`: one built in, two of canopy's.
-SKILLS = [
+SKILLS: Final = [
     {"name": "customize-opencode", "description": "d", "location": "<built-in>", "content": "x"},
     {"name": "tracker-jira", "description": "d", "location": "/defs/skills/tracker-jira/SKILL.md", "content": "x"},
     {"name": "tracker-github", "description": "d", "location": "/defs/skills/tracker-github/SKILL.md", "content": "x"},
 ]
+
+
+def listed(name: str, location: str | None = None, description: str = "d") -> int:
+    """How long OpenCode 1's list of skills makes the entry of the skill `name`, found at `location`."""
+    location = location or f"file:///defs/skills/{name}/SKILL.md"
+    return len(
+        f"  <skill>\n    <name>{name}</name>\n    <description>{description}</description>\n"
+        f"    <location>{location}</location>\n  </skill>\n",
+    )
 
 
 def rule(permission: str, action: str = "deny", pattern: str = "*") -> dict[str, str]:
@@ -37,9 +46,9 @@ def rule(permission: str, action: str = "deny", pattern: str = "*") -> dict[str,
 
 
 #: The rules OpenCode starts every agent from, as `opencode debug agent` prints them first.
-DEFAULTS = [rule("*", "allow"), rule("doom_loop", "ask"), rule("external_directory", "ask")]
+DEFAULTS: Final = [rule("*", "allow"), rule("doom_loop", "ask"), rule("external_directory", "ask")]
 #: What OpenCode writes of its stdout to a pipe before it exits: what the pipe's buffer holds.
-PIPE_BUFFER = 64 * 1024
+PIPE_BUFFER: Final = 64 * 1024
 
 
 @dataclass
@@ -66,8 +75,10 @@ class Debug:
         timeout: float | None = None,  # noqa: ARG002
         on_start: Callable[[int], None] | None = None,  # noqa: ARG002
         on_line: Callable[[str], None] | None = None,  # noqa: ARG002
+        on_err_line: Callable[[str], None] | None = None,  # noqa: ARG002
         stdout_to_file: bool = False,
         max_stdout: int | None = None,  # noqa: ARG002
+        unset: Iterable[str] = (),  # noqa: ARG002
     ) -> procs.Result:
         self.ran.append((tuple(args), cwd, env))
         failed = self.fail(args)
@@ -118,6 +129,7 @@ def test_each_agent_is_offered_what_its_merged_rules_leave_it() -> None:
         servers=(ServerOffer("github", "none"), ServerOffer("sentry.io", "some", ("deny *create*",))),
         skills=("tracker-github", "tracker-jira"),
         denied_skills=("customize-opencode",),
+        listing_chars={"tracker-github": listed("tracker-github"), "tracker-jira": listed("tracker-jira")},
     )
     assert planner.servers[0] == ServerOffer("github", "some", ("offer github_issue_read",))
     # The skill tool denied whole: no skill reaches the agent.
@@ -165,6 +177,19 @@ def test_the_skills_are_listed_as_opencode_read_them_by_one_debug_command() -> N
     assert found.files[1] == SkillFile("terse", None, "/home/me/.config/opencode/skills/terse/SKILL.md", "Be brief.\n")
     # OpenCode started once, with canopy's definitions, and no agent's rules read.
     assert debug.ran == [(("opencode", "debug", "skill"), Path("/ws"), {"OPENCODE_CONFIG_DIR": "/defs"})]
+
+
+def test_an_offer_counts_each_offered_skill_s_entry_in_the_list_of_skills() -> None:
+    """What rides in every model call: not a denied skill's, nor one with no description, which the list leaves out."""
+    files = [
+        {"name": "audit", "description": "Check the books.", "location": "/defs/skills/audit/SKILL.md"},
+        {"name": "terse", "location": "/defs/skills/terse/SKILL.md"},
+        {"name": "report", "description": "Write it up.", "location": "/defs/skills/report/SKILL.md"},
+    ]
+    debug = Debug({"canopy-worker": [rule("skill", pattern="report")]}, skills=files)
+    [worker] = offered(debug, "canopy-worker").agents
+    assert (worker.skills, worker.denied_skills) == (("audit", "terse"), ("report",))
+    assert worker.listing_chars == {"audit": listed("audit", description="Check the books."), "terse": 0}
 
 
 def test_skills_opencode_cannot_list_are_the_error() -> None:
@@ -265,6 +290,7 @@ def test_a_run_is_asked_about_as_its_own_command_starts_opencode() -> None:
         servers=(ServerOffer("github", "some", ("offer github_issue_read",)),),
         skills=("customize-opencode",),
         denied_skills=("tracker-github", "tracker-jira"),
+        listing_chars={"customize-opencode": listed("customize-opencode", "<built-in>")},
     )
     # `opencode run` and what follows it swapped for each debug command, inside what wraps it, where the run starts.
     assert debug.ran == [

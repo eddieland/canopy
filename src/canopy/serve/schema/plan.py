@@ -50,6 +50,16 @@ class PlanSummary(Model):
     """Why the planner said the plan needs no review, when the harness approved it so; none otherwise."""
     effort: Literal["small", "medium", "large"] | None = None
     """How much work the plan is for its worker, as its planner judged; none when it gave no estimate."""
+    split: Literal["none", "recommended"] | None = None
+    """Whether its planner recommends splitting the work into pieces, each its own PR, as its `## Split` lists them;
+    none when it said neither. A plan that recommends one, or says neither, waits on the operator."""
+    split_reason: str | None = None
+    """Its planner's one line on why, given with `split`."""
+    steps: int | None = None
+    """Its `### Step` headings as its planner wrote it, which canopy counts; none when it could not be measured."""
+    large: bool = False
+    """Whether canopy counts it large, by its steps, whatever its planner said: a note for whoever reviews it, which
+    refuses nothing, and a plan never approved on its planner's word alone."""
     epic_plan: FollowedEpicPlan | None = None
     """The epic plan it was written against, when its ticket was a member of an epic with an approved plan then."""
 
@@ -63,6 +73,9 @@ class PlanFile(Model):
     """The persona its planner wrote in, and its instructions; none for a run from before canopy recorded one."""
     path: str
     """The file, under the state directory: the operator reads and edits it with their own tools too."""
+    archive_name: str
+    """Its name as `canopy archive` exports it, `412-APPROVED-export-reports-as-csv.md`: what a copy saved from the page
+    is named, so one plan has one name whichever way it left."""
     text: str | None = None
     """Its Markdown, or none when the file is not a plan any more: `problem` says why."""
     problem: str | None = None

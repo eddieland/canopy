@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from unittest import mock
 
-from canopy.core import observe, records, sql
+import pytest
+
+from canopy.core import db, item_numbers, observe, records, sql
 from canopy.core.config import Source
-from canopy.core.vocab import ConnectorRunStatus
-from canopy.infra import logs
+from canopy.core.vocab import ConnectorRunStatus, NumberedItem
+from canopy.infra import logs, resources
+from tests.canopy.helpers import context
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from canopy.core.context import Context
+    from tests.conftest import CanopyEnv
 
-PR = "https://github.com/acme/api/pull/7"
-VCS = Source(kind="vcs", cmd="connector github")
-ASKED = observe.Request(prs=[PR], repositories=[observe.Repository("repo")], branch_prefix="agent/")
+PR: Final = "https://github.com/acme/api/pull/7"
+VCS: Final = Source(kind="vcs", cmd="connector github")
+ASKED: Final = observe.Request(prs=[PR], repositories=[observe.Repository("repo")], branch_prefix="agent/")
 #: Every observed review item.
-REVIEWS = "SELECT * FROM observed_reviews"
+REVIEWS: Final = "SELECT * FROM observed_reviews"
 
 
 def prints(state: Path, *lines: dict[str, Any] | str, **more: object) -> None:
@@ -100,6 +105,85 @@ def test_a_review_comment_without_its_thread_is_refused(ctx: Context, connector_
     assert (found.refused, found.whole.prs) == ({"review": 1}, frozenset())
 
 
+def test_a_comment_on_the_prs_conversation_is_numbered_as_its_own_kind_and_on_no_thread(
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """GitHub numbers a PR's conversation comments apart from its review comments, so the same id is two items."""
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    said = {"kind": "review", "pr": PR, "item": "pr_comment", "id": 5, "author": "carol", "body": "Why a retry?"}
+    thread = {"id": "PRRT_1", "path": "a.py", "line": 1}
+    on_a_line = {"kind": "review", "pr": PR, "item": "comment", "id": 5, "body": "Rename this.", "thread": thread}
+    prints(connector_state, pr, said, on_a_line)
+    assert run(ctx).status is ConnectorRunStatus.OK
+    found = records.fetch_all(ctx.conn, records.ObservedReview, sql.frag(REVIEWS + " ORDER BY item"))
+    assert [(r.item, r.id, r.thread_id) for r in found] == [("comment", 5, "PRRT_1"), ("pr_comment", 5, None)]
+    numbered = records.select(records.ItemNumber).order_by("number").all(ctx.conn)
+    assert [(n.kind, n.id) for n in numbered] == [("pr_comment", "5"), ("review_comment", "5")]
+
+
+def ignoring(env: CanopyEnv, *patterns: str) -> Context:
+    """The workspace's context, migrated, with `connect.ignore_comments` set to `patterns` in the user file."""
+    before = env.user_file.read_text().split("\n[connect]\n")[0]
+    env.write_user(f"{before}\n[connect]\nignore_comments = {json.dumps(patterns)}\n")
+    ctx = context(env)
+    db.migrate(ctx.conn, resources.migrations_dir())
+    return ctx
+
+
+def test_a_comment_the_operator_ignores_is_recorded_marked_and_unnumbered_and_heeded_leaves_it_out(
+    canopy_env: CanopyEnv,
+    connector_state: Path,
+) -> None:
+    ctx = ignoring(canopy_env, "I looked at this\\.?")
+    thread = {"id": "PRRT_1", "path": "a.py", "line": 1}
+    signed = {"kind": "review", "pr": PR, "author": "carol", "body": "I looked at this."}
+    prints(
+        connector_state,
+        {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7},
+        signed | {"item": "pr_comment", "id": 5},
+        signed | {"item": "comment", "id": 6, "thread": thread},
+        signed | {"item": "review", "id": 7, "state": "approved"},
+        signed | {"item": "pr_comment", "id": 8, "body": "I looked at this. Why a retry?"},
+    )
+    ran = run(ctx)
+    assert (ran.status, ran.ignored, ran.recorded) == (ConnectorRunStatus.OK, 3, {"pr": 1, "review": 4})
+    found = records.fetch_all(ctx.conn, records.ObservedReview, sql.frag(REVIEWS + " ORDER BY id"))
+    assert [(r.id, r.ignored, r.number is not None, r.body) for r in found] == [
+        (5, True, False, "I looked at this."),
+        (6, True, False, "I looked at this."),
+        # A review is numbered for its state, which it keeps.
+        (7, True, True, "I looked at this."),
+        (8, False, True, "I looked at this. Why a retry?"),
+    ]
+    assert [(r.id, r.state, r.body) for r in observe.heeded(found)] == [
+        (7, "approved", ""),
+        (8, None, "I looked at this. Why a retry?"),
+    ]
+
+    # Once no pattern names them, the next read takes them up, numbered after what any cursor has passed.
+    ctx = ignoring(canopy_env)
+    run(ctx)
+    found = records.fetch_all(ctx.conn, records.ObservedReview, sql.frag(REVIEWS + " ORDER BY id"))
+    assert [r.ignored for r in found] == [False] * 4
+    assert sorted(r.number or 0 for r in found if r.id in (5, 6)) > sorted(r.number or 0 for r in found if r.id == 8)
+
+
+@pytest.mark.parametrize(
+    "where",
+    [{"thread": {"id": "PRRT_1", "path": "a.py", "line": 1}}, {"review": 101}],
+    ids=["thread", "review"],
+)
+def test_a_comment_on_the_prs_conversation_on_a_thread_or_in_a_review_is_refused(
+    ctx: Context,
+    connector_state: Path,
+    where: Mapping[str, Any],
+) -> None:
+    prints(connector_state, {"kind": "review", "pr": PR, "item": "pr_comment", "id": 5, "body": "x", **where})
+    found = run(ctx)
+    assert (found.refused, found.whole.prs) == ({"review": 1}, frozenset())
+
+
 def test_a_time_without_an_offset_is_the_sources_utc(ctx: Context, connector_state: Path) -> None:
     pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
     check = {"kind": "check", "pr": PR, "head_sha": "abc1234", "name": "build", "status": "queued"}
@@ -136,14 +220,39 @@ def test_a_held_checks_re_run_is_observed_at_the_same_head_and_the_run_it_repeat
     ], "a commit status has no run to keep"
 
 
+def test_a_checks_description_is_kept_on_one_line_cut_and_none_when_blank(ctx: Context, connector_state: Path) -> None:
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    check = {"kind": "check", "pr": PR, "head_sha": "abc1234", "status": "pending"}
+    prints(
+        connector_state,
+        pr,
+        {**check, "name": "owners", "description": "Waiting on\n1 approval  from the owners"},
+        {**check, "name": "merge-queue", "description": "q" * (observe.MAX_TITLE + 10)},
+        {**check, "name": "blank", "description": "  \n "},
+        {**check, "name": "build"},
+    )
+    assert run(ctx).status is ConnectorRunStatus.OK
+    checks = records.select(records.ObservedCheck).order_by("name").all(ctx.conn)
+    assert [(c.name, c.description) for c in checks] == [
+        ("blank", None),
+        ("build", None),
+        ("merge-queue", "q" * (observe.MAX_TITLE - 3) + "..."),
+        ("owners", "Waiting on 1 approval from the owners"),
+    ]
+
+
 def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_ending_another_way(
     ctx: Context,
     connector_state: Path,
 ) -> None:
-    """A status has no run id: a run is a start seen and the end after it, or an end with another conclusion."""
+    """A status has no run id: a run is a start seen and the end after it, or an end with another conclusion.
+
+    Each run takes a journal number when first seen ended, which the check holds while its status shows that run.
+    """
     pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
     status = {"kind": "check", "pr": PR, "head_sha": "abc1234", "name": "jenkins", "status": "completed"}
     pending = {**status, "status": "pending"}
+    numbers: list[int | None] = []
     for read in (
         pending,
         {**status, "conclusion": "failure"},
@@ -156,6 +265,8 @@ def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_endin
     ):
         prints(connector_state, pr, read)
         run(ctx)
+        [check] = records.select(records.ObservedCheck).all(ctx.conn)
+        numbers.append(check.number)
     kept = records.select(records.ObservedStatusRun).order_by("id").all(ctx.conn)
     assert [(r.head_sha, r.conclusion) for r in kept] == [
         ("abc1234", "failure"),
@@ -163,6 +274,34 @@ def test_a_commit_status_keeps_a_run_each_time_it_is_seen_running_again_or_endin
         ("abc1234", "success"),
         ("def5678", None),
     ], "a failure read twice is one run; one seen pending between is two; a new head's pending is open"
+    first, again, green = (r.number for r in kept[:3])
+    assert first is not None
+    assert again is not None
+    assert green is not None
+    assert first < again < green
+    assert numbers == [None, first, first, None, None, again, green, None], "a run keeps its number across reads"
+    named = item_numbers.named(ctx.conn, [first])[first]
+    assert (named.kind, named.subject, named.id) == (NumberedItem.STATUS_RUN, PR, str(kept[0].id))
+
+
+def test_a_status_run_after_the_newest_one_is_removed_takes_a_number_of_its_own(
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """A run's row id names its number, so the upkeep removing the newest row leaves its id to no later run."""
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    status = {"kind": "check", "pr": PR, "head_sha": "abc1234", "name": "jenkins", "status": "completed"}
+    prints(connector_state, pr, {**status, "conclusion": "failure"})
+    run(ctx)
+    [removed] = records.select(records.ObservedStatusRun).all(ctx.conn)
+    records.delete(records.ObservedStatusRun).where("id = ?", removed.id).run(ctx.conn)
+    prints(connector_state, pr, {**status, "head_sha": "def5678", "conclusion": "failure"})
+    run(ctx)
+    [later] = records.select(records.ObservedStatusRun).all(ctx.conn)
+    assert later.id != removed.id
+    assert later.number is not None
+    assert removed.number is not None
+    assert later.number > removed.number
 
 
 def test_a_prs_title_is_kept_to_one_line_cut_and_marked_and_none_when_not_printed(

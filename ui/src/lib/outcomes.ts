@@ -9,6 +9,7 @@ import type {
     AgentPersona,
     ChoreTried,
     ConfigReload,
+    ConfiguredModel,
     Dismissed,
     EpicMemberAdded,
     EpicMemberRemoved,
@@ -48,7 +49,7 @@ import type {
 } from '@/api/types'
 import { currentClock } from '@/lib/clock'
 import { REACTION_LOOKS } from '@/lib/drafts'
-import { RUNTIME_DEFAULT } from '@/lib/models'
+import { RUNTIME_DEFAULT, withVariant } from '@/lib/models'
 import { epicRef, runRef, taskRef } from '@/lib/refs'
 import { localTime } from '@/lib/time'
 import type { NewToast } from '@/lib/toasts'
@@ -225,6 +226,17 @@ export function modelText(ticketKey: string, now: AgentModel): string {
 }
 
 /**
+ * What choosing an agent's model on the settings page did, as `modelText` says a ticket's: the model its runs use from
+ * their next, and where that now comes from. A run already going keeps its model, and a ticket's override still wins.
+ */
+export function configModelText(now: ConfiguredModel): string {
+    if (now.model === null) {
+        return `${now.agent} runs use the runtime's default from their next run: nothing sets one.`
+    }
+    return `${now.agent} runs use ${withVariant(now.model, now.variant)} from their next run: ${MODEL_SOURCES.config}.`
+}
+
+/**
  * What a grant did, as `canopy grant` says it: the runs so far, which still count, and the limit now. `subject` is the
  * ticket's key, or the PR's URL for its reviews.
  */
@@ -385,8 +397,8 @@ export function reviewDraftPublishedText(run: number, published: ReviewDraftPubl
 
 /**
  * The toast a publish shows, in the words `canopy review publish` starts with: published, with where it is; staged,
- * with the PR's files page, where GitHub's own submit is; perhaps posted; or not published. A check only for the
- * first two.
+ * with the PR's files page, where GitHub's own submit is, and whether it went into the operator's own pending review
+ * there; perhaps posted; or not published. A check only for the first two.
  */
 export function reviewDraftPublishedToast(run: number, prUrl: string, published: ReviewDraftPublished): NewToast {
     const { draft } = published
@@ -396,7 +408,10 @@ export function reviewDraftPublishedToast(run: number, prUrl: string, published:
             return { title: `Published ${version}`, detail: draft.published_url ?? prUrl, tone: 'done' }
         }
         case 'staged': {
-            return { title: `Staged ${version} in a review on GitHub`, detail: `${prUrl}/files`, tone: 'done' }
+            const title = published.joined
+                ? `Added ${version} to your pending review on GitHub, keeping what it held`
+                : `Staged ${version} in a review on GitHub`
+            return { title, detail: `${prUrl}/files`, tone: 'done' }
         }
         case 'unconfirmed': {
             return { title: `${capitalized(version)} may have been posted`, tone: 'failed' }
@@ -447,13 +462,18 @@ export function draftsSentText(sent: DraftsSent): string {
 }
 
 /**
- * What a stage did, as `canopy draft stage` says it: each draft in the review, each reaction that went on its comment
- * at once, since GitHub can't keep one pending, and whatever a send would say of the rest.
+ * What a stage did, as `canopy draft stage` says it: each draft in the review, the operator's own where it joined
+ * theirs, each reaction that went on its comment at once, since GitHub can't keep one pending, and whatever a send
+ * would say of the rest.
  */
 export function draftsStagedText(sent: DraftsSent): string {
     const reacted = [...sent.posted, ...sent.staged].flatMap((d) => (d.reacted === null ? [] : [{ d, r: d.reacted }]))
     return [
-        ...sent.staged.map((d) => `Staged run ${d.run}'s draft ${d.number} in a review for you to submit on GitHub.`),
+        ...sent.staged.map((d) =>
+            sent.joined.length > 0
+                ? `Added run ${d.run}'s draft ${d.number} to your pending review on GitHub, for you to submit there.`
+                : `Staged run ${d.run}'s draft ${d.number} in a review for you to submit on GitHub.`,
+        ),
         ...reacted.map(
             ({ d, r }) =>
                 `Run ${d.run}'s draft ${d.number} put ${REACTION_LOOKS[r].label.toLowerCase()} on its comment now, ` +
@@ -466,16 +486,21 @@ export function draftsStagedText(sent: DraftsSent): string {
 }
 
 /**
- * The toast a stage shows: how many drafts wait in the pending review, with where to finish it, `url`'s files page,
- * where GitHub's own submit is, and how many reactions went on GitHub at once. A check only when every draft is in
- * the review or, a reaction alone, on its comment.
+ * The toast a stage shows: how many drafts wait in the pending review, and whether it is the operator's own, with
+ * where to finish it, `url`'s files page, where GitHub's own submit is, and how many reactions went on GitHub at once.
+ * A check only when every draft is in the review or, a reaction alone, on its comment.
  */
 export function draftsStagedToast(sent: DraftsSent, url: string): NewToast {
     const total =
         sent.staged.length + sent.posted.length + sent.already.length + sent.failed.length + sent.unconfirmed.length
     const n = sent.staged.length
     const k = [...sent.posted, ...sent.staged].filter((d) => d.reacted !== null).length
-    const staged = n === 1 ? 'Staged 1 draft in a review on GitHub' : `Staged ${n} drafts in a review on GitHub`
+    const drafts = n === 1 ? '1 draft' : `${n} drafts`
+    // A stage into the operator's own pending review says so: it holds their words as well as these.
+    const staged =
+        sent.joined.length > 0
+            ? `Added ${drafts} to your pending review on GitHub`
+            : `Staged ${drafts} in a review on GitHub`
     const reactions = k === 1 ? '1 reaction' : `${k} reactions`
     let title = 'Staged nothing'
     if (n > 0) {
@@ -681,16 +706,64 @@ export function epicApprovedText(id: number, approved: EpicPlanApproved): string
     return listed.length === 0 ? head : `${head} ${listed.join('; ')}.`
 }
 
+/** A file a form held that the server refused to attach once the epic was recorded, and why. */
+export interface Missed {
+    /** The name it was to be attached as. */
+    name: string
+    /** What the server answered, or why no answer came. */
+    error: unknown
+}
+
 /**
  * The toast a submission shows as its form opens the epic's page, in the words `canopy epic submit` says it: the epic,
- * whose plan run the next tick starts, as its title; the repositories its plan reads under it.
+ * whose plan run the next tick starts, as its title, with the files `canopy attach epic:N` attached to it after; the
+ * repositories its plan reads under it. Files that failed (`missed`) fail the toast: the epic is recorded and the rest
+ * attached, the title says to attach those on its page before its plan run starts, or, for a failure that is not a
+ * refusal, which may have come after the file was kept, to check its page; the first one's failure is under it.
  */
-export function epicSubmittedToast(submitted: EpicSubmitted): NewToast {
-    return {
-        title: `Submitted ${epicRef(submitted.id)}; the next tick starts its plan run.`,
-        detail: `over ${submitted.repos.join(', ')}`,
-        tone: 'done',
+export function epicSubmittedToast(
+    submitted: EpicSubmitted,
+    attached: readonly Attached[] = [],
+    missed: readonly Missed[] = [],
+): NewToast {
+    const kept = attached.map((a) => a.attachment.name)
+    const head = `Submitted ${epicRef(submitted.id)}${kept.length === 0 ? '' : ` with ${filesText(kept)}`}`
+    const [first] = missed
+    if (first === undefined) {
+        return {
+            title: `${head}; the next tick starts its plan run.`,
+            detail: `over ${submitted.repos.join(', ')}`,
+            tone: 'done',
+        }
     }
+    const one = missed.length === 1
+    const guard = first.error instanceof ApiError ? first.error.guard : null
+    const names = filesText(missed.map((m) => m.name))
+    // A refusal is certain; any other failure may have come after the server attached it, which its page says.
+    const refused = missed.every((m) => m.error instanceof ApiError && m.error.guard !== null)
+    return {
+        title: refused ? `${head}, but ${names} ${notAttached(one)}` : `${head}, but ${names} ${mayNotBe}`,
+        detail: `${one ? '' : `${first.name}: `}${refusedText(guard)}${failedText(first.error)}`,
+        tone: 'failed',
+    }
+}
+
+// What a toast says of files the server refused, `one` or several: to attach them on the epic's page.
+function notAttached(one: boolean): string {
+    return `${one ? 'was' : 'were'} not attached: attach ${one ? 'it' : 'them'} on its page before the next tick.`
+}
+
+// What a toast says of files that failed some other way, which the server may have kept before it failed.
+const mayNotBe = 'may not have been attached: check its page before the next tick.'
+
+// How a refusal's words start, naming its guard as `Notice` does; nothing for any other failure.
+function refusedText(guard: string | null): string {
+    return guard === null ? '' : `refused (${guard}): `
+}
+
+// A form's files, the one by its name, several by how many.
+function filesText(names: readonly string[]): string {
+    return names.length === 1 ? (names[0] ?? '') : `${names.length} files`
 }
 
 /**
@@ -903,10 +976,18 @@ export function memoryForgottenText(forgot: MemoryForgotten): string {
     )
 }
 
-/** What an upload did, as `canopy attach` says it (canopy/cli/attachments.py): the name, its size, and the subject. */
-export function attachedText(ref: string, attached: Attached): string {
-    const { name, size } = attached.attachment
-    return `Attached ${name} (${size} bytes) to ${ref}; its next run reads it.`
+/**
+ * What an upload did, as `canopy attach` says it (canopy/cli/attachments.py): the name, its size, and the subject. Of
+ * several files at once, how many and what they hold together.
+ */
+export function attachedText(ref: string, attached: readonly Attached[]): string {
+    const [first] = attached
+    if (first !== undefined && attached.length === 1) {
+        const { name, size } = first.attachment
+        return `Attached ${name} (${size} bytes) to ${ref}; its next run reads it.`
+    }
+    const total = attached.reduce((sum, a) => sum + a.attachment.size, 0)
+    return `Attached ${attached.length} files (${total} bytes) to ${ref}; its next run reads them.`
 }
 
 /** What a removal did, as `canopy detach` says it. */

@@ -30,14 +30,20 @@ prompt file, and these keys turn behavior on:
   `workspaces` (§18) limits where a chore runs.
 - `model` runs the chore on a model of its own rather than `runtime.models.chore` (§13, Each agent's model), through
   a copy of `canopy-chore` made for it, `canopy-chore-<name>`, since one definition holds one model. Its command must
-  run `canopy-chore`; a chore with an agent of the operator's own sets the model in that agent's definition.
+  run `canopy-chore`, or the agent installed with the chore (below), into which canopy writes the chore's model, its
+  own or `runtime.models.chore`, each time it runs; a chore with an agent of the operator's own sets the model in
+  that agent's definition.
 
 `capacity.max_chores` caps chore runs at once, apart from `max_workers`.
 
 `canopy chore install NAME` sets up one of the example chores canopy ships in a workspace: its prompt, and the agent it
 comes with if any, in the state directory, which its table in the private file names. They stay as installed when
-canopy is upgraded. The command owns them, so installing again replaces them whole with the shipped ones, and leaves
-every other line of the file as it was or writes nothing.
+canopy is upgraded, but for the agent's model. The command owns them, so installing again replaces them whole with the
+shipped ones, and leaves
+every other line of the file as it was or writes nothing. Beside them it keeps what canopy shipped then, so the
+examples' list, `canopy status`, and the chore's page can say when canopy ships a newer one, and `canopy chore diff` can
+show what canopy changed since and what the operator changed: the two sides a merge by hand needs. `--merge` carries
+canopy's change into the copies, keeping the operator's edits and the table, and writes nothing on a conflict.
 
 canopy ships `canopy-chore` (§13): no edits, no subagents, no bash, one tool of canopy's, which reads its own chore's
 history, and no MCP write tools where the runtime can deny them by name. A chore using the operator's own read-only
@@ -133,7 +139,7 @@ operator's programs. This generalizes `notify.cmd` (§14), which stays and behav
 - Sinks are private (§12), like every `notify.*` key (TRUST_MODEL T7). At most 5, since each can hold the tick lock.
 - `cmd` follows `notify.cmd`'s rules (§12): argv, no shell. Exit 0 means delivered; anything else, timeout included,
   means retry next tick.
-- Each sink sets its `format` (`json` or `text`), the event groups it takes, and optional batching and digest (below).
+- Each sink sets its `format` (`json` or `text`), the events it takes, and optional batching and digest (below).
 - `canopy notify test [SINK]` sends a test message and changes no delivery state. It refuses when `CANOPY_TICK_ID` or
   `CANOPY_RUN_ID` is set, so no agent can page.
 - `notify.cmd` is shorthand for a `text` sink taking attention alone, so switching re-notifies nothing. Setting both
@@ -143,16 +149,19 @@ operator's programs. This generalizes `notify.cmd` (§14), which stays and behav
 
 A closed set, written by the harness from the journal, in groups: `attention` (an item opened or resolved), `runs` (a
 worker started or ended, a plan proposed or approved by its planner, §25, an epic's plan changed under its members,
-§43, follow-ups filed, §18, a check left as flaky, §23), `chores` (§19),
-`reviews` (§21), `tasks` (a task's run ended, §36), `replies` (a reply read from Slack recorded or refused, below),
-and `loop` (ticks failing and recovering, a sink failing, the month's spend reaching its budget or one of its alerts,
-and each forced push canopy makes to kick a flaky check, §23). Each carries only bounded fields, its text on one
-line. No plan event carries the plan's text. `run.ended` carries a `blocked` run's question, since the needs-human
-label is not an attention item.
+§43, follow-ups filed, §18, a check left as flaky, §23), `chores` (§19), `reviews` (§21), `tasks` (§36), `replies`
+(below), and `loop` (ticks failing and recovering, a sink failing, the month's spend reaching a budget alert, and each
+forced push kicking a flaky check, §23). Each carries only bounded fields, its text on one line, but a chore's summary
+its table sends whole (`whole_summary`), an event of its own beside the run's status. No plan event carries the plan's
+text. `run.ended` carries a `blocked` run's question, since the needs-human label is not an attention item.
+
+Each is named `<group>.<subject>.<kind>` (`runs.PROJ-1.started`; no subject for `loop` and `attention`), and a sink's
+`events` are patterns over names: `*` one segment, `**` any, a bare group all of it, `!` excludes, the last match
+decides; one matching no name is a config error. Names are config surface: a rename keeps an alias.
 
 Attention is a diff of state per sink (§14): each sink hears of each open item once, and a sink that was down gets the
-net change. The other kinds are point events in an outbox, written in the same transaction as the fact they report,
-with a cursor per sink. A failing streak is reported once.
+net change. The other kinds are point events in an outbox, written in the same transaction as the fact they report, with
+a cursor per sink. An event no sink takes is not recorded, but a failing streak, reported once, keeps both ends.
 
 ### Delivery
 
@@ -160,6 +169,12 @@ with a cursor per sink. A failing streak is reported once.
 a digest if one is due. Only exit 0 records what the sink was told; the third failure in a row records
 `loop.sink_failing`. A message is bounded, the rest counted with a pointer to `attention.md` and `canopy status`. A new
 sink starts with no backlog. Sinks run under the tick lock, so a hung sink delays the next tick by its timeout.
+
+A tick's pace is the overseer's cost, and a delivery costs no model run, so the loop also delivers during each wait,
+every half minute, paused or not: an event a run records while the loop idles reaches its sinks within a minute, and no
+tick is started for it. A sink whose last delivery failed waits for the next tick, so a hung one never holds the wait.
+Nothing delivers between ticks without the loop: a `canopy chore try` run's events then wait for the next `canopy tick`.
+Rejected: waking the loop for an event, which spends an overseer run to send a message.
 
 ### Batching
 
@@ -172,9 +187,10 @@ the loop, and a failed delivery starts no window.
 
 A sink with `digest_every_minutes` gets a summary every interval: ticks, runs, what the runs that started in it cost by
 kind (§11), the open attention list, and the workers running. It is sent even when nothing happened: a missing digest
-shows ticks stopped, which canopy cannot report itself. No model writes it; a report needing judgment is a chore (§19).
-With `digest_min_usd`, a due digest waits until the runs since the last one cost at least that much: the sink hears of
-spend, at most once an interval, and gives up the heartbeat.
+shows ticks stopped, which canopy cannot report itself. No model writes it, so it comes when no model can; a report
+needing judgment is a chore (§19), such as the shipped briefing, from the `waiting` report (§27). With
+`digest_min_usd`, a due digest waits until the runs since the last one cost that much: the sink hears of spend, at most
+once an interval, and gives up the heartbeat.
 
 ### Formats
 
@@ -190,8 +206,7 @@ string. So the harness never learns a channel's markup, and a new event kind nee
 ### The desktop sink
 
 `canopy-notify-desktop` ships inside canopy (D035) and runs only as a configured sink. It passes title and body to
-`notify-send` or a fixed `osascript` script as arguments, never as a shell command or script, so agent or org-member
-text runs nothing.
+`notify-send` or a fixed `osascript` script as arguments, never as a shell or script, so their text runs nothing.
 
 ### The Slack sink
 
@@ -226,17 +241,18 @@ stay in canopy.
 ### Trust model changes
 
 - T2: the harness makes no outbound call except through configured commands, and its opt-in OTLP export of spans
-  and metrics (D132), and reads no token. The Slack sink does
-  both, but runs only as a configured sink, and lint keeps network modules and the sink out of the harness.
+  and metrics (D132), and reads no token. The Slack sink does both, but runs only as a configured sink, and lint
+  keeps network modules and the sink out of the harness.
 - T6: notifications carry agent- and org-member-written text off the machine. Controls: only bounded fields; Slack
-  escaping. Residual: a steered agent picks text shown in the channel, and a link can carry data.
+  escaping. Residual: a steered agent picks text shown in the channel, and a link can carry data; a chore's summary
+  sent whole is up to 2,000 characters of it.
 - §7: point a sink only where the audience may read what it quotes; keep the secret file the operator's alone, and
   give a bot token only `chat:write`, and a `slack` source's one history scope. Channel readers see what the loop
   does; only the Slack ids a `slack` source lists steer it, by replying (T1).
 
 ### Open
 
-- Routing finer than groups; digests at fixed times of day; reminders for items open long.
+- Digests at fixed times of day; reminders for items open long.
 - A sink secret read from a command (a password manager's CLI) instead of a file.
 
 ## 21. Reviews
@@ -309,15 +325,18 @@ A `resume` handed findings answers each in its result's `review_answers`, `fixed
 only for a `done` review of its own ticket. A declined finding comes back only as a rebuttal naming it in `rebuts`,
 which the harness holds for the operator under `review_rebuttal`: it reaches no worker until the operator sends it. A
 later review's finding that is not `blocking`, on lines no change since the PR's first reviewed commit touched, is late,
-held the same way under `review_late`. So an author and a reviewer that disagree, or a reviewer finding more of code
-already read each round, reach a person instead of the per-PR limit.
+held the same way under `review_late`. A finding less severe than `review.min_severity`, `minor` by default, which
+holds none, is held too, and raises no item: the operator reads it with the PR, and sends it if it matters. So an
+author and a reviewer that disagree, or a reviewer finding more of code already read each round, reach a person
+instead of the per-PR limit.
 
 ### Review requests
 
 The operator asks for one review of a coworker's PR at its head, and again after a push for the new head. A request is
 a journal fact, at most one open per PR, ended by a `done` review in each persona it names (§31), the PR closing, or
 the operator. Its notes and model reach its reviewer, and an override that drops the notes fails to render; it starts
-first in a tick and never waits to settle, since the operator asked by hand. Work on a coworker's PR is refused, so a
+first in a tick and never waits to settle, since the operator asked by hand. The harness answers one on a PR that is
+no ticket's in code (§37); one on the loop's own PR is the overseer's. Work on a coworker's PR is refused, so a
 review never turns into work on someone else's branch, and so is a request inside a run: it authorizes a review as
 `review.query` does, so an agent steered by a PR's text could otherwise aim the operator's spend at any PR (T1).
 

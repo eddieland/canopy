@@ -1,16 +1,12 @@
 """Paths and patterns from a repository's root, as config names them, and whether one covers a path git names.
 
-`high_impact_paths` (DESIGN §21), a checklist's paths (§42), and `index.exclude` (§46) are each a list of these, checked
-by `impact_path` when the config is read and compared by `covers`.
+`high_impact_paths` (DESIGN §21), `generated_paths`, a checklist's paths (§42), and `index.exclude` (§47) are each a
+list of these, checked by `impact_path` when the config is read and compared by `covers`.
 """
 
 from __future__ import annotations
 
 import fnmatch
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 
 def impact_path(value: str) -> str:
@@ -40,21 +36,23 @@ def impact_path(value: str) -> str:
     return value
 
 
-def covers(parts: Sequence[str], components: Sequence[str]) -> bool:
-    """Whether the pattern `parts`, an entry split at its `/`, covers the path `components`, split the same way.
+def covers(entry: str, path: str) -> bool:
+    """Return whether `entry`, a path or pattern `impact_path` takes, covers `path`, from the root as git names it.
 
     An entry covers the paths it matches and everything under them, compared by whole components: `.agents/` and
     `.agents` both cover `.agents/x.md`, and neither `.agentsrc`. Within a component `*` matches any run of characters
-    and `?` one; a component `**` matches any number of components, none included.
+    and `?` one; a component `**` matches any number of components, none included, so `**/OWNERS` covers `OWNERS` and
+    `services/billing/OWNERS`, and `services/*/migrations/` covers `services/billing/migrations/0001.py`.
 
     Returns:
-        True when some prefix of `components` matches every part.
+        True when it does.
     """
+    components = path.split("/")
     # Walks the parts once, keeping every count of components they can have matched so far, so a pattern with many
     # wildcards costs parts times components, never the backtracking of one regular expression over the whole path.
     # Any count left at the end is a prefix the pattern matches, and an entry covers everything under what it matches.
     reached = {0}
-    for part in parts:
+    for part in entry.removesuffix("/").split("/"):
         if part == "**":
             reached = set(range(min(reached), len(components) + 1))
         else:

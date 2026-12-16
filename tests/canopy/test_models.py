@@ -1,6 +1,7 @@
 import importlib
 import pkgutil
 import sys
+from typing import Final
 
 import pydantic
 import pytest
@@ -8,9 +9,9 @@ import pytest
 import canopy
 from canopy.infra import procs
 
-# The web server's models stay eager: FastAPI builds every one when it creates the app, so deferring them saves
-# nothing, and only a serving `canopy loop` imports them.
-EAGER = "canopy.serve."
+#: The web server's models stay eager: FastAPI builds every one when it creates the app, so deferring them saves
+#: nothing, and only a serving `canopy loop` imports them.
+EAGER: Final = "canopy.serve."
 
 
 def canopy_models() -> list[type[pydantic.BaseModel]]:

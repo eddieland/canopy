@@ -8,7 +8,7 @@ beside its `review_runs`. Only the operator grants (TRUST_MODEL T3).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, records, review_runs, sql
 
@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
     from canopy.core.config import Config
 
-# The KIND `canopy grant` takes for a PR.
-KIND = "review"
+#: The KIND `canopy grant` takes for a PR.
+KIND: Final = "review"
 
 
 def limit(conn: sqlite3.Connection, config: Config, pr_url: str) -> int:
@@ -28,11 +28,9 @@ def limit(conn: sqlite3.Connection, config: Config, pr_url: str) -> int:
 
 def granted(conn: sqlite3.Connection, pr_url: str) -> int:
     """Return the review runs the operator granted the PR at `pr_url` past the policy's limit, 0 for none."""
-    row = sql.execute(
-        conn,
-        sql.select("coalesce(sum(runs), 0)").from_("review_grants").where("pr_url = ?", pr_url),
-    ).fetchone()
-    return int(row[0])
+    return (
+        records.fetch_value(conn, int, sql.select("sum(runs)").from_("review_grants").where("pr_url = ?", pr_url)) or 0
+    )
 
 
 def hint(pr_url: str) -> str:

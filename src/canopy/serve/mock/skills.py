@@ -8,16 +8,29 @@ itself.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.runtime.agents import SkillFile, Skills
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from canopy.core.context import Context
 
+#: What each skill's front matter says it is for, by the skill's name; None for the one that says nothing. The runs'
+#: offers record these lengths (`skill_use`), so the Skills report costs the skills this page lists.
+DESCRIPTIONS: Final[Mapping[str, str | None]] = {
+    "canopy-artifacts": (
+        "How canopy workers publish artifacts people comment on, and answer comments. Load before any artifact tool."
+    ),
+    "release-notes": "When and how to add a line to the changelog. Load before opening a PR.",
+    "terse": None,
+    "tracker-jira": "How canopy agents use Jira as the tracker via its MCP server. Load when the provider is jira.",
+    "write-a-skill": "How to write a skill of your own.",
+}
 #: The made-up digest the mock's definitions snapshot is named for.
-_SNAPSHOT = "definitions-3f9c2a71"
-_TRACKER = """# Jira for canopy agents
+_SNAPSHOT: Final = "definitions-3f9c2a71"
+_TRACKER: Final = """# Jira for canopy agents
 
 What is specific to Jira as canopy's tracker, through its MCP server.
 
@@ -33,7 +46,7 @@ Write a comment in Jira's own markup, not Markdown:
 - `{code}` around code, not backticks.
 - `[text|url]` for a link.
 """
-_ARTIFACTS = """# Artifacts for canopy workers
+_ARTIFACTS: Final = """# Artifacts for canopy workers
 
 An artifact is a page you publish for people to read and comment on: a report, a design, an HTML mock-up.
 
@@ -41,18 +54,18 @@ An artifact is a page you publish for people to read and comment on: a report, a
 2. Name it in your report, so the operator finds it.
 3. Answer its comments as you would a reviewer's.
 """
-_RELEASE_NOTES = """# Release notes
+_RELEASE_NOTES: Final = """# Release notes
 
 When a change is one a user would notice, add a line to `CHANGELOG.md` under `Unreleased`, in the past tense, naming
 the ticket: `Fixed the export's dates (ABC-102).`
 
 Leave the changelog alone for a refactor, a test, or a build change.
 """
-_TERSE = """# Terse
+_TERSE: Final = """# Terse
 
 Say what you did and what is left, in that order, and stop. No preamble, no recap of the ticket, no closing offer.
 """
-_WRITE_A_SKILL = """# Writing a skill
+_WRITE_A_SKILL: Final = """# Writing a skill
 
 Where a skill of your own goes, what its front matter holds, and how to keep its description short enough to be read.
 """
@@ -65,27 +78,11 @@ def listed(ctx: Context) -> Skills:
         Its skills, sorted by name.
     """
     root, snapshot = ctx.ws.root, ctx.ws.state_dir / _SNAPSHOT
-    files = (
-        SkillFile(
-            "canopy-artifacts",
-            "How canopy workers publish artifacts people comment on, and answer comments. Load before any artifact "
-            "tool.",
-            str(snapshot / "skills" / "canopy-artifacts" / "SKILL.md"),
-            _ARTIFACTS,
-        ),
-        SkillFile(
-            "release-notes",
-            "When and how to add a line to the changelog. Load before opening a PR.",
-            str(root / ".agents" / "skills" / "release-notes" / "SKILL.md"),
-            _RELEASE_NOTES,
-        ),
-        SkillFile("terse", None, str(Path.home() / ".agents" / "skills" / "terse" / "SKILL.md"), _TERSE),
-        SkillFile(
-            "tracker-jira",
-            "How canopy agents use Jira as the tracker via its MCP server. Load when the provider is jira.",
-            str(snapshot / "skills" / "tracker-jira" / "SKILL.md"),
-            _TRACKER,
-        ),
-        SkillFile("write-a-skill", "How to write a skill of your own.", "<built-in>", _WRITE_A_SKILL),
-    )
-    return Skills(files)
+    where = {
+        "canopy-artifacts": (str(snapshot / "skills" / "canopy-artifacts" / "SKILL.md"), _ARTIFACTS),
+        "release-notes": (str(root / ".agents" / "skills" / "release-notes" / "SKILL.md"), _RELEASE_NOTES),
+        "terse": (str(Path.home() / ".agents" / "skills" / "terse" / "SKILL.md"), _TERSE),
+        "tracker-jira": (str(snapshot / "skills" / "tracker-jira" / "SKILL.md"), _TRACKER),
+        "write-a-skill": ("<built-in>", _WRITE_A_SKILL),
+    }
+    return Skills(tuple(SkillFile(name, DESCRIPTIONS[name], *where[name]) for name in sorted(where)))

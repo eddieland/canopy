@@ -16,18 +16,20 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict, StrictStr, TypeAdapter, ValidationError
 
 from canopy.core import pools
 from canopy.core.pools import Lease, ReturnOutcome, Slot
+from canopy.core.vocab import PoolKind
 from canopy.infra import procs
 
-ROOT_ENV = "TREEHOUSE_ROOT"
-# treehouse's own default layout, pinned: a repository's `treehouse.toml` cannot move a workspace's slots, and `return`
-# finds a slot's pool two levels above it even when the repository's clone is gone.
-WORKTREE_PATH = "{pool}/{slot}/{repo}"
-_TIMEOUT_SECONDS = 120
+ROOT_ENV: Final = "TREEHOUSE_ROOT"
+#: treehouse's own default layout, pinned: a repository's `treehouse.toml` cannot move a workspace's slots, and `return`
+#: finds a slot's pool two levels above it even when the repository's clone is gone.
+WORKTREE_PATH: Final = "{pool}/{slot}/{repo}"
+_TIMEOUT_SECONDS: Final = 120
 
 
 class TreehouseError(pools.PoolError):
@@ -44,7 +46,7 @@ class _Held(BaseModel):
     lease_holder: StrictStr
 
 
-_SLOTS = TypeAdapter(list[Slot], config=ConfigDict(defer_build=True))
+_SLOTS: Final = TypeAdapter(list[Slot], config=ConfigDict(defer_build=True))
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,7 @@ class Pool:
     include_file: Path | None = None
 
 
-DEFAULT_POOL = Pool()
+DEFAULT_POOL: Final = Pool()
 
 
 @dataclass(frozen=True)
@@ -206,7 +208,7 @@ def lease_as(
     if not result.ok:
         raise TreehouseError(_failure(result))
     try:
-        return Lease.model_validate_json(result.stdout)
+        return pools.taken(PoolKind.TREEHOUSE, Lease.model_validate_json(result.stdout))
     except ValidationError as e:
         returned = _return_unparsed(runner, result.stdout, pool)
         raise TreehouseError(f"treehouse get: unexpected output: {e}; {returned}") from e
@@ -231,7 +233,7 @@ def return_slot(
         TreehouseError: treehouse could not be run, timed out, or exited with any other code.
     """
     args = ["return", "--force", "--if-lease-id", lease_id, "--if-lease-holder", lease_holder, str(path)]
-    return _returned(_run(runner, args, pool))
+    return pools.given_back(PoolKind.TREEHOUSE, _returned(_run(runner, args, pool)))
 
 
 def release(runner: procs.Runner, path: Path, *, pool: Pool = DEFAULT_POOL) -> ReturnOutcome:
@@ -245,7 +247,8 @@ def release(runner: procs.Runner, path: Path, *, pool: Pool = DEFAULT_POOL) -> R
     Raises:
         TreehouseError: treehouse could not be run, timed out, or exited with any other code.
     """
-    return _returned(_run(runner, ["return", "--force", "--if-lease-holder", pools.QUARANTINED, str(path)], pool))
+    returned = _returned(_run(runner, ["return", "--force", "--if-lease-holder", pools.QUARANTINED, str(path)], pool))
+    return pools.given_back(PoolKind.TREEHOUSE, returned)
 
 
 def destroy(runner: procs.Runner, path: Path, *, pool: Pool = DEFAULT_POOL) -> str | None:

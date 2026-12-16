@@ -1,4 +1,4 @@
-"""The outline of a repository's code a run's prompt starts with: a directory tree (DESIGN §46, ROADMAP M70 stage 1).
+"""The outline of a repository's code a run's prompt starts with: a directory tree (DESIGN §47, ROADMAP M70 stage 1).
 
 An agent starts a run knowing nothing of its repository but where it is. The outline is the tree git holds for it, from
 `git ls-tree -r` and nothing else: no parser, no index, and no read of a working tree a run can write. The directories
@@ -108,13 +108,12 @@ def render(listing: Listing, about: About, *, bound: int, exclude: Collection[st
         The tree, each line quoted, then a line of the harness's own counting its files; None for a tree with no file
         to show.
     """
-    patterns = [entry.removesuffix("/").split("/") for entry in exclude]
     root = _Dir("", None)
     index = {"": root}
     dropped = 0
     for path in listing.paths:
         parts = path.split("/")
-        if any(path_patterns.covers(pattern, parts) for pattern in patterns):
+        if any(path_patterns.covers(entry, path) for entry in exclude):
             continue
         if not _shown(path):
             dropped += 1

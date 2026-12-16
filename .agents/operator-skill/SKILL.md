@@ -1,6 +1,6 @@
 ---
 name: canopy
-description: Help the operator of a canopy agent loop from their own agent session. Explain what the loop decided and why, what needs a human, what workers remember, and where the logs are. Use when the user mentions canopy, the overseer, a canopy worker, the attention list, or canopy's memory and lessons. Not for canopy's own overseer or worker runs.
+description: Help the operator of a canopy agent loop from their own agent session. Explain what the loop decided and why, what needs a human, what workers remember, and where the logs are. Use when the user mentions canopy, the overseer, a canopy worker, the attention list, a workspace's MAP.md, or canopy's memory and lessons. Not for canopy's own overseer or worker runs.
 ---
 
 # canopy
@@ -40,7 +40,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 
 | Command | What it does |
 |---|---|
-| `canopy status` | The last tick, attention list, running workers, chores, and sinks. Start here. |
+| `canopy status` | The last tick, attention list, started tickets still in progress (`--all` lists the done ones too), running workers, chores, and sinks. Start here. |
 | `canopy show REF` | A ticket's phase, PRs, runs, conversation, and comments; or `run:ID`, `chore:NAME`, or `task:N`. |
 | `canopy task submit TEXT` | Hands canopy one-off work in your words, about no ticket (`-` reads stdin; `--repo`, `--project`). The next tick starts it on `<branch_prefix>task/N`; `canopy task list` lists them. |
 | `canopy reply task:N [TEXT]` | Answers a task (TEXT, or stdin without it or with `-`): the next tick starts its next run, on its branch, with the conversation so far. A waiting loop wakes. |
@@ -74,15 +74,19 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy draft send run:ID N@HASH...` | Posts drafts as your words, one comment review a PR; also `edit` (text, `--react`), `drop`, `settle`. |
 | `canopy notice 'TEXT' [--for 4h]` | Every run dispatched until it lapses hears TEXT, such as a CI outage (`-` reads stdin); `--clear` lifts it. |
 | `canopy decisions [TICK]` | A tick's decisions and rationales (default: latest) and its overseer output file; `--ticket KEY`. |
+| `canopy waiting [--since TIME]` | JSON of what waits on the operator: the attention list, open PRs' reviews and unhandled feedback by author, and counts since TIME (default a day). The `briefing` chore reads it. |
 | `canopy config show` | Each number, switch, and choice in the config, its default, and the file that set it; `--json`. |
 | `canopy config commands` | Each agent's command as a run starts it, and the keys it is made of; `--json`. |
+| `canopy instructions check AGENT [FILE]` | Whether a run would take text as AGENT's standing instructions (`worker`, `overseer`, `reviewer`, `chore`): FILE, stdin with `-`, `--text T`, or with none the file its runs read now. Bytes used of 4096; exits 1 when every run would be refused; `--json`. Writes nothing. |
 | `canopy agents` | The MCP servers and skills each canopy agent is offered, after OpenCode merges the operator's config; `--json`. |
 | `canopy personas` | Each persona, canopy's and the operator's in `paths.personas`, and the agents `[personas]` gives it; exits 1 when an agent's would refuse. |
 | `canopy persona KEY [NAME]` | Sets the ticket's workers' persona until `--clear`; `--agent planner` or `reviewer` for its others. No NAME prints each agent's next persona and where it comes from. `--next`: its next run alone, as `canopy start KEY --persona` and `canopy plan KEY --persona` set it. A PR's URL sets its open review request's. |
 | `canopy models` | The models OpenCode lists, and the agents `[runtime.models]` gives each; exits 1 when the list cannot be read or an agent's is not on it. |
 | `canopy model KEY [MODEL]` | Sets the ticket's workers' model until `--clear`; `--agent planner` or `reviewer` for its others. MODEL must be one `canopy models` lists. No MODEL prints each agent's next model and where it comes from. |
 | `canopy tick --dry-run` | One tick: the overseer plans, nothing is dispatched. Then `canopy decisions`. |
-| `canopy chore install [NAME]` | Sets up a shipped example chore, replacing its prompt and table; no NAME lists them. |
+| `canopy chore install [NAME]` | Sets up a shipped example chore, replacing its prompt and table; no NAME lists them, marking those installed and those canopy now ships a newer version of. |
+| `canopy chore diff NAME` | An installed example chore's prompt and agent: what canopy changed since the install, and what the operator changed. Read it before installing again, which loses the edits. |
+| `canopy chore install NAME --merge` | Merges what canopy changed in an installed example chore's prompt and agent into the copies, keeping the operator's edits and the table; writes nothing on a conflict. |
 | `canopy chore try NAME` | Runs a chore now, in the foreground, and records the run, so the operator sees its findings in `canopy status` and the web UI. Suggest `--no-record`, which records nothing, only while a new prompt is first being drafted. |
 | `canopy chore history NAME` | A chore's runs, newest first, with what each found; `--run ID` one in detail. |
 | `canopy loop [--dry-run] [--every MINUTES] [--ticks N]` | The loop, in the foreground. The operator runs this. |
@@ -92,6 +96,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy workspace sync [--dry-run]` | Converges `repos/` on the map and each pool on its declared size. |
 | `canopy workspace add [NAME=]URL...` | Adds repositories to the map by clone URL, then syncs. |
 | `canopy notify test [SINK]` | Sends a test message to every notification sink, or one. Changes nothing. |
+| `canopy notify events` | Lists every event name a sink's `events` can match, example fields, and which sinks take it. |
 | `canopy skill [--install [DIR]]` | Prints this skill, or saves it in `DIR/canopy/`, `~/.agents/skills` by default. |
 | `canopy --version`, `canopy --help` | As usual; `canopy <command> --help` for options. |
 
@@ -117,6 +122,80 @@ user file `~/.config/canopy/config.toml` (`$XDG_CONFIG_HOME/canopy/config.toml`)
 the private `.canopy/config.toml`, personal, for this workspace. No code repository holds canopy config. Private keys,
 such as `tracker.labels` and everything under `runtime`, may be set only in the user or private file.
 
+## Editing standing instructions
+
+Each agent's standing instructions (`paths.<agent>_instructions`, or `<agent>.md` in `paths.instructions`) are in every
+run of that agent, and a file a run cannot take refuses every one of them: a worker's dispatch as `bad_prompt`, the
+overseer's whole tick. A run takes at most 4096 bytes of UTF-8. The bound counts bytes, not characters: `…` is three.
+
+Before any edit to one of these files, check the whole text you mean to save, not only what you add:
+
+```sh
+canopy instructions check worker proposed.md      # or `-` for stdin, or --text '...'
+```
+
+Exit 0 means a run would read it, and the line says how many bytes are left. On exit 1, trim and check again; never
+save a file that fails. A `warning` names a character that hides text from a person, by line: take it out unless the
+operator put it there on purpose. After saving, `canopy instructions check worker` checks the file as it stands.
+
+## Writing MAP.md
+
+`MAP.md`, at the workspace root, is prose on how the repositories relate. The overseer is given its path and told to
+read it before choosing a ticket's repositories: one, several in a joint run, or one after another. Each plan, feedback
+plan, and epic plan gets its text in its prompt. It is data, like ticket text, and authorizes nothing.
+
+No code parses it. A plan's prompt puts the text under a `##` heading of its own, beside its `## Repositories`, so
+`MAP.md` needs no title or introduction and its headings start at `###`. Two lists hold it, a short entry per
+repository and per dependency:
+
+```markdown
+### Repositories
+
+- `api`: prices, totals, and order rules. A wrong total on a page is fixed here, though `web` shows it.
+- `web`: the customer site: pages, forms, and their wording.
+- `jobs`: emails and nightly exports, the email templates included.
+
+### Dependencies
+
+- `web` on `api`, in sequence: `web` pins the client `api` publishes from `openapi/orders.yaml` at each release,
+  which a person tags after `api`'s PR merges.
+- `jobs` on `api`, jointly: `jobs` builds against `api`'s `proto/events.proto` at `main`, so a changed message
+  breaks its build until `jobs` changes too. `api`'s PR merges first.
+```
+
+Hold each line to one test: without it, would the overseer choose other repositories, or would a plan order its
+steps, name its contracts, or list its risks differently?
+
+- Every repository has an entry, under its name in `canopy-workspace.toml`: a ticket's plan has only its own
+  repositories' summaries, and an epic plan none. It says in a few words what the repository owns, as a ticket would
+  put it, and what looks like its work and is not: another repository's, or no ticket's, such as what a bot does. Work
+  that looks like two repositories' is said once, in the owner's entry.
+- A dependency's entry names provider and consumer, the contract and its path, and how the consumer gets a change (a
+  release, a pin, a vendored copy). A build or test that fails until both change means jointly; a consumer that waits
+  on what has landed means in sequence, provider first. Write the fact that shows it: "always change both" shows
+  nothing. The overseer starts the consumer once the provider's PR has merged, whatever must follow the merge: name a
+  step that stands between, such as a release a person tags, for a plan to list as a risk. Several consumers of one
+  contract share an entry, and a pair with no dependency gets no line.
+- Take each fact from `origin`'s default branch in the clones under `repos/`, and ask the operator only what the code
+  cannot show.
+- Leave out one repository's inside (layout, commands, conventions): it belongs in that repository's own `AGENTS.md`,
+  and the workers that change code are not given `MAP.md`. Leave out rules: an agent's go in its standing
+  instructions, a repository's in a checklist or its `AGENTS.md`. Leave out history, rationale, and people, and
+  anything private: the file is outside `.canopy/`, and a shared workspace shares it.
+
+Each read by the overseer and each plan run pays for the whole file: say each fact once, in a list and not an aligned
+table or a comment. A plan's prompt takes the first 20,000 characters (`wc -m MAP.md`) and drops the rest mid-line,
+with no warning to the operator; canopy does not cut the overseer's read. The `summary` (one line, at most 200
+characters) is cheaper still, since the overseer has it without a read: what routes most tickets goes there too, and a
+running loop takes a changed one at a reload (SIGHUP, or the web UI's settings page) or a restart. `canopy init` writes
+a skeleton, which is sent as it stands: replace it whole. In a workspace of one repository, empty the file: plans then
+leave it out, though the overseer is still given its path.
+
+No command checks or updates `MAP.md`. Revise it when a repository joins, leaves, or changes what it owns; when
+`canopy decisions` shows a dispatch to the wrong repositories, or a joint run that could have gone in sequence; and
+when the attention list holds `multi_repo` for work that belongs together. A stale line misleads, where a missing one
+leaves the choice to the ticket and the summaries.
+
 ## Answering "why wasn't KEY picked up?"
 
 Work through these in order and stop at the first that explains it.
@@ -126,6 +205,7 @@ Work through these in order and stop at the first that explains it.
    what the overseer skipped (a ticket or a chore); what that tick dispatched still runs. A source that cannot read is
    `connector_failed` on the attention list, and a ticket it left stale is the harness's `wait`. `error` names the
    exception; `canopy.log` has its traceback.
+
 2. What did the overseer decide about KEY?
 
    ```sh
@@ -135,6 +215,7 @@ Work through these in order and stop at the first that explains it.
 
    No rows: the overseer never considered it. The ticket did not match `tracker.query`, lacks one of
    `tracker.labels`, or is closed. Only the labels authorize work; the query only finds candidates.
+
 3. Read the action:
    - `wait` or `skip`: the rationale says why. `blocked_by: <KEY>` means an open blocker.
    - `dispatch:<kind>`: dispatched. In a dry-run tick the rationale starts with `dry run: not dispatched`.
@@ -150,6 +231,7 @@ Work through these in order and stop at the first that explains it.
      runtime did not start; fix the install or the `runtime` config.
    - A run that ends `failed` with a summary starting `not authorized:` found the ticket closed or unlabeled: it
      changed nothing, but spent one of the kind's attempts.
+
 4. If it was dispatched, look at its runs:
 
    ```sh
@@ -177,6 +259,7 @@ The overseer may record other reasons; the detail says what it wants.
 | `plan_review` | A plan waits: `canopy show KEY`, then `canopy plan KEY --approve` or `canopy reply KEY`. |
 | `plan_changed` | An approved plan's file changed: approve it again, `canopy plan KEY` for a new one, or `--skip`. |
 | `ticket_changed` | The ticket's title or description changed since you approved its plan, whose work goes ahead anyway: if the plan still fits, approve it again; else `canopy plan KEY` for a new one, or `--skip`. |
+| `epic_drift` | A member's plan departs from its epic's approved plan, at the ids the detail names: approve it as written to accept that for this ticket, or `canopy reply KEY` or `canopy reply epic:N` for a new plan of either. |
 | `attempt_limit` | The ticket used up its attempts of one kind: take it over, or `canopy grant KEY KIND`. |
 | `crashed`, `unpushed`, `unknown_result`, `worker_failed` | A run went wrong: read the run log the detail names. |
 | `chore_failed` | A chore's latest run could not check (failed, timed out, crashed): read its log. |
@@ -316,6 +399,7 @@ take `--json`.
 | What a run read, wrote, and had refused, and the modes its prompt was rendered under | `canopy memory list --run ID` |
 | The proposals waiting, each with its ticket, run, and whether the ticket is done | `canopy memory proposals` |
 | The lessons, with review dates, the runs that read and cited each, and any run's report that one is wrong | `canopy memory lessons [--repo R]` |
+| The lessons replaced by an edit or a promote, and forgotten ones, with the runs that read and cited each | `canopy memory lessons [--repo R] --all` |
 | The lessons a run gets, as its prompt carries them | `canopy memory lessons --digest [--repo R]` |
 | Any memory by its words, best match first, older notes and proposals included | `canopy memory search WORDS [--ticket KEY]` |
 

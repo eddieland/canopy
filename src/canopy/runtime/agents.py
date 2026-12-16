@@ -7,26 +7,26 @@ offered once the runtime has merged the operator's own config into canopy's (`ca
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from collections.abc import Set as AbstractSet
 
-WORKER = "canopy-worker"
-PRIVATE_WORKER = "canopy-worker-private"
-PLANNER = "canopy-planner"
-REVIEWER = "canopy-reviewer"
-OVERSEER = "canopy-overseer"
-CHORE = "canopy-chore"
+WORKER: Final = "canopy-worker"
+PRIVATE_WORKER: Final = "canopy-worker-private"
+PLANNER: Final = "canopy-planner"
+REVIEWER: Final = "canopy-reviewer"
+OVERSEER: Final = "canopy-overseer"
+CHORE: Final = "canopy-chore"
 #: The agents whose definition takes, as its body, the fixed instructions of the prompt a run of it is started with,
 #: above the prompt's run marker (DESIGN §13): rendered into a snapshot for the run, so every run of one kind shares the
 #: system prompt the provider caches. Another agent gets the whole prompt as its message.
-BODIED = (WORKER, PRIVATE_WORKER, PLANNER, REVIEWER)
+BODIED: Final = (WORKER, PRIVATE_WORKER, PLANNER, REVIEWER)
 #: What a chore's own copy of `CHORE` is named after: a chore with a model of its own runs `canopy-chore-<chore>`,
 #: rendered as `CHORE` is but for its model (DESIGN §19, §13). No other agent's name starts so.
-CHORE_COPY_PREFIX = f"{CHORE}-"
+CHORE_COPY_PREFIX: Final = f"{CHORE}-"
 
 
 def chore_agent(chore: str) -> str:
@@ -125,7 +125,7 @@ class Rules:
 
 
 #: How much of an MCP server's tools an agent is offered: every one, only some, or none.
-Reach = Literal["all", "some", "none"]
+type Reach = Literal["all", "some", "none"]
 
 
 @dataclass(frozen=True)
@@ -149,6 +149,10 @@ class AgentOffer:
     #: The skills it is offered, and those it is denied, by name.
     skills: Sequence[str] = ()
     denied_skills: Sequence[str] = ()
+    #: The characters of each offered skill's entry in the list of skills the runtime writes into every model call,
+    #: by the skill's name: its name and description and whatever else the runtime lists it with, in the list's own
+    #: markup. The rest of a skill's front matter is not sent, so not counted. A skill the list leaves out counts 0.
+    listing_chars: Mapping[str, int] = field(default_factory=dict)
     #: The runtime's own tools it is offered, by name: its MCP servers' are in `servers`.
     tools: Sequence[str] = ()
     #: Why the runtime could not say what the agent is offered, or None when it said.

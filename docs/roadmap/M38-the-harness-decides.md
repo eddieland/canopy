@@ -196,9 +196,53 @@ does not show, or with a unit holding a row or stale, stays the overseer's, none
 (2026-11-11): the `none` row, on the same measurement, its six situations with no disagreement. The harness records
 `skip` (`not_labeled`) for an open ticket with no queue label, not one the operator started, that the tracker query last
 returned, with no row holding for it or a unit and none stale; one the query did not return is let go unlisted, as
-before. Chosen conservatively, for the operator to change: a candidate no row holds for stays the overseer's. Left:
-every other row, each on its measurement, `review_request` next, having cleared the bar; the prompt cut to the
-judgment; and the design folded into the sections it names.
+before. Chosen conservatively, for the operator to change: a candidate no row holds for stays the overseer's. Built
+(2026-11-12), so the disagreements can be judged: `canopy agreement` counts each row again over the tickets it alone
+held for, the only ones the harness takes; says of each disagreement whether it is about the phase the overseer left,
+its decision, or both, the decision of a subject left at a phase no row held for now held to what the rows that did
+hold allow; and takes a `wait` beside an item the overseer keeps as agreeing, which closes the gap above. It reads the
+ticks already recorded, so the two weeks are read again by running it. Chosen conservatively, for the operator to
+change: an item the overseer keeps stands, for a past tick, from its record until the overseer's next decision about
+the ticket, outside a dry run, that is not a `wait` or an attention item, what ended it then not being in the journal
+now. Built
+(2026-11-12): the `review_request` row, on the same measurement, its five situations with no disagreement. For the
+operator's request on a PR that is no ticket's, the harness records its `wait` and ends it before the overseer, as
+the derivation reads it, and after the overseer starts its review at an unreviewed head, first in §7's order, in each
+persona still owed one, under every guard and with no context, each recorded as its own about the PR
+(`loop/harness_reviews.py`); the overseer is not shown the request or its PR, the block names the review in
+`dispatches_to_come.reviews`, its review verbs about that PR are refused `decided`, and a poll wakes the loop for a
+review to start or a request to end. TRUST_MODEL T1 and the overseer's prompt say so. Chosen conservatively, for the
+operator to change: a request whose PR a ticket's unit has opened since it was made stays the overseer's, which
+names its ticket, a request on one of the loop's own PRs being refused as it is made; and no `reserved` holds the
+overseer's other reviews, the tick starting the harness's first. Built (2026-11-13), closing #1990, so that choice is
+gone: `reserved` brought to bear on reviews, since the runs the overseer records hold their capacity until the tick
+starts them, so the harness's review, started first, could be refused `capacity` by the overseer's later-ranked runs.
+Each review the
+harness starts after the overseer, one in each persona still owed one, holds a worker and a review run ahead of every
+overseer's dispatch and of its reviews ranked below a requested one (the loop's own and the query's), and the
+harness's runs ranked above those reviews hold a worker each; an overseer's dispatch or review that would leave fewer
+of either free is refused `reserved`, at the ask and in a dry run (`harness_dispatches.reserved_for_review`,
+`reviews.start.Reserved`). `holds_workers` counts the harness's reviews too. TRUST_MODEL T3 and the overseer's prompt
+say so. Chosen conservatively, for the operator to change: a review the overseer asks for of a PR with an open request
+ranks with the harness's, so nothing is held for it; a revision, which the operator's note asks for, is held for
+nothing; and a request whose guard would refuse every persona before it starts, such as `reviewed`, holds nothing.
+Built
+(2026-12-02): the `blocked` row, on MEASUREMENTS "2026-12-02: M38, the blocked row", its 14 situations, every
+disagreement ruled by the operator. The derivation now allows a `plan` dispatch on `blocked`, as on `ready`, the
+operator having ruled the overseer's plans of blocked tickets right; and a disagreement on the phase alone does not
+count against the row. The harness records `wait`, `blocked_by` its open blockers, for a ticket only `blocked` holds
+for when none of those blockers has a PR in the journal, so there is none to stack on, whether or not it needs a plan,
+since its plan too is dispatched only with a blocker to stack on (the operator plans every ticket, and wants a blocked
+one's plan made at its blocker's branch so it stacks); the overseer is no longer owed a decision on it, which ends the
+failed ticks of issue #2572. Chosen conservatively, for the operator to change: one with an open blocker's PR, open or closed,
+stays the overseer's, whether to plan and stack on it, or `needs_author` for one closed unmerged, being judgment.
+Built (2026-12-02), for the operator's proposal below: `canopy agreement` groups each row's disagreements into
+patterns, to be ruled on once each, by what they share: what they are about, the decision the overseer took that the
+rows did not allow, and the phase it left a subject at that no row held for; each with its count, its distinct tickets,
+and up to three of the overseer's rationales, each a different ticket's, those about the phase alone last. The text
+lists only the patterns; `--json` gives them as `patterns`, beside each disagreement.
+Left: every other row, each on its measurement, `green_unreviewed`, `ci_running`, and `approved` next; the prompt cut
+to the judgment; and the design folded into the sections it names.
 Open for the operator: the bar a row clears in the measurement (recommended: at least three distinct situations, each
 disagreement the overseer's mistake), and whether `ci_red`'s `resume` needs a shared list of PR labels that hold a PR
 (recommended: yes).
@@ -208,4 +252,6 @@ that hold a PR. Measured 2026-11-10 (MEASUREMENTS "2026-11-10: M38, the derivati
 weeks"): of 19 rows, `review_request`, `closed`, and `none` clear the bar, with five, five, and six situations and no
 disagreement; every other row has disagreements, 1,090 records in all, and stays undecided. No row is enabled by it;
 each is a PR of its own. Open for the operator: which side was right in each disagreement, not yet judged, there being
-too many to review.
+too many to review. Proposed by the operator (2026-12-02), not yet settled: phase-only disagreements counted apart and
+never against a row, and a ruling made once per pattern of disagreements, kept on record so a later measurement shows
+only new patterns.

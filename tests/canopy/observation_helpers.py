@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 from canopy.core import conversation, db, item_numbers, records, sql
@@ -25,17 +25,17 @@ if TYPE_CHECKING:
     from tests.conftest import CanopyEnv
 
 #: The time the observation tests are read at; an observation at `FRESH` is fresh, one at `OLD` stale.
-NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
+NOW: Final = datetime(2026, 10, 20, 12, tzinfo=UTC)
 #: When canopy first held the tests' tickets: before any was observed.
-FIRST_SEEN = "2026-10-20T09:00:00.000Z"
-FRESH = "2026-10-20T11:59:00.000Z"
-OLD = "2026-10-20T10:00:00.000Z"
-PR = "https://github.com/acme/repo/pull/7"
-HEAD = "abc1234"
+FIRST_SEEN: Final = "2026-10-20T09:00:00.000Z"
+FRESH: Final = "2026-10-20T11:59:00.000Z"
+OLD: Final = "2026-10-20T10:00:00.000Z"
+PR: Final = "https://github.com/acme/repo/pull/7"
+HEAD: Final = "abc1234"
 #: A tracker source, so tickets are observed.
-TRACKER = {"connect": {"sources": {"jira": {"kind": "tracker", "cmd": "connector jira"}}}}
+TRACKER: Final = {"connect": {"sources": {"jira": {"kind": "tracker", "cmd": "connector jira"}}}}
 #: Who the tests trust: `acc-1` replies, `octocat` reviews.
-TRUST = {"trust": {"authorized_repliers": ["acc-1"], "trusted_reviewers": ["Octocat"]}}
+TRUST: Final = {"trust": {"authorized_repliers": ["acc-1"], "trusted_reviewers": ["Octocat"]}}
 
 
 @contextmanager
@@ -90,6 +90,15 @@ def comment(
         (KEY, ident, author, at, body, source, FRESH, number),
     )
     return number
+
+
+def ignored_comment(conn: sqlite3.Connection, ident: str, author: str, at: str, body: str) -> None:
+    """Record a tracker comment on KEY that `connect.ignore_comments` names: marked ignored, with no journal number."""
+    conn.execute(
+        "INSERT INTO observed_comments (ticket, id, author, commented_at, body, truncated, source, observed_at, "
+        "ignored) VALUES (?, ?, ?, ?, ?, 0, 'tracker', ?, 1)",
+        (KEY, ident, author, at, body, FRESH),
+    )
 
 
 def number_of(conn: sqlite3.Connection, kind: NumberedItem, ident: str | int, *, subject: str | None = None) -> int:
@@ -160,16 +169,18 @@ def check(
     *,
     run_id: int = 11,
     head: str = HEAD,
+    description: str | None = None,
 ) -> None:
     """Record a check of PR at `head` as a read does: the newest run of its context, and the run kept once it ends.
 
-    A completed run takes its journal number, what a `ci` cursor names; see `number_of`.
+    A completed run takes its journal number, what a `ci` cursor names; see `number_of`. `description` is what the
+    check says of itself.
     """
     done = status == "completed" and conclusion is not None
     number = item_numbers.take(conn, NumberedItem.CHECK_RUN, PR, run_id, at=FRESH) if done else None
     conn.execute(
         "INSERT OR REPLACE INTO observed_checks (pr_url, name, head_sha, status, conclusion, run_id, url, observed_at, "
-        "number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "number, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             PR,
             name,
@@ -180,6 +191,7 @@ def check(
             f"https://github.com/acme/repo/actions/runs/{run_id}",
             FRESH,
             number,
+            description,
         ),
     )
     if done:
@@ -188,6 +200,26 @@ def check(
             "number) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (PR, run_id, name, head, conclusion, FRESH, number),
         )
+
+
+def status_run(conn: sqlite3.Connection, name: str, conclusion: str, *, head: str = HEAD) -> int:
+    """Record a commit status of PR at `head` that ended as a read does: a new run of its context, numbered as it ends.
+
+    Returns:
+        The run's journal number, what a `ci` cursor names.
+    """
+    cur = conn.execute(
+        "INSERT INTO observed_status_runs (pr_url, name, head_sha, conclusion, observed_at) VALUES (?, ?, ?, ?, ?)",
+        (PR, name, head, conclusion, FRESH),
+    )
+    number = item_numbers.take(conn, NumberedItem.STATUS_RUN, PR, int(cur.lastrowid or 0), at=FRESH)
+    conn.execute("UPDATE observed_status_runs SET number = ? WHERE id = ?", (number, cur.lastrowid))
+    conn.execute(
+        "INSERT OR REPLACE INTO observed_checks (pr_url, name, head_sha, status, conclusion, run_id, url, observed_at, "
+        "number) VALUES (?, ?, ?, 'completed', ?, NULL, NULL, ?, ?)",
+        (PR, name, head, conclusion, FRESH, number),
+    )
+    return number
 
 
 def review(
@@ -204,13 +236,13 @@ def review(
     resolved: bool | None = None,
     pr: str = PR,
 ) -> int:
-    """Record a review, or with `item` a comment, of `pr` by `author`, a comment's on `thread`, `resolved` or not.
+    """Record a review, or with `item` a comment or a `pr_comment`, of `pr` by `author`, a review comment's on `thread`.
 
     Returns:
         Its journal number, what a `review` cursor names.
     """
     on = thread if item == "comment" else None
-    kind = NumberedItem.REVIEW if item == "review" else NumberedItem.REVIEW_COMMENT
+    kind = item_numbers.of_review(ReviewItem(item))
     number = item_numbers.take(conn, kind, pr, ident, at=FRESH)
     conn.execute(
         "INSERT INTO observed_reviews (pr_url, item, id, author, bot, state, created_at, body, url, thread_id, "
@@ -263,7 +295,7 @@ def sent_draft(env: CanopyEnv, conn: sqlite3.Connection, *, comment_id: int, rev
 
 
 #: Who comments on an artifact in the helpers' changes: a person the store signed in.
-ANA = {"id": "u_ana", "display_name": "Ana", "kind": "person"}
+ANA: Final = {"id": "u_ana", "display_name": "Ana", "kind": "person"}
 
 
 def artifact_comment(

@@ -54,8 +54,13 @@ def test_the_monthly_report_reads_local_months_oldest_first(backend: Backend) ->
     spent = c.get("/api/spend/breakdown", params={"days": 30}).json()["month"]["spent_usd"]
     assert october["cost_usd"] == pytest.approx(spent)
     assert [k["kind"] for k in october["kinds"]] == ["overseer", "workers", "plans", "chores", "reviews", "tasks"]
-    assert sum(k["cost_usd"] or 0 for k in october["kinds"]) == pytest.approx(october["cost_usd"])
-    assert october["tokens"]["cache_read"] == sum(k["tokens"]["cache_read"] for k in october["kinds"])
+    # Beside them the sessions outside canopy, which the mock's loop read (mock/sessions.py).
+    outside = october["outside"]
+    assert outside["sessions"] > 0
+    kinds = sum(k["cost_usd"] or 0 for k in october["kinds"])
+    assert kinds + outside["cost_usd"] == pytest.approx(october["cost_usd"])
+    cache_read = sum(k["tokens"]["cache_read"] for k in october["kinds"])
+    assert october["tokens"]["cache_read"] == cache_read + outside["tokens"]["cache_read"]
     assert 0 < october["tokens"]["cache_hit"] < 1
     assert october["models"]
     # The months before hold the history's worker runs and the tickets they landed, the latest first.
@@ -76,8 +81,9 @@ def test_the_monthly_report_reads_local_months_oldest_first(backend: Backend) ->
 def test_each_month_counts_the_sessions_outside_canopy_as_the_budget_does(backend: Backend) -> None:
     c = client(None, backend)
     before = c.get("/api/reports/monthly", params={"months": 1}).json()
-    assert before["sessions_read_at"] is None
-    assert before["months"][0]["outside"]["sessions"] == 0
+    # The mock's loop read the runtime's sessions after T0 (mock/sessions.py).
+    assert before["sessions_read_at"] == "2026-10-08T12:08:00Z"
+    was = before["months"][0]["outside"]
     ms = int(T0.timestamp() * 1000)
     mine = SessionSpend("ses_mine", None, "/home/me/notes", ms, ms, 1.5, 100, 20, 5, 300, 40)
     with backend.open() as ctx:
@@ -88,7 +94,8 @@ def test_each_month_counts_the_sessions_outside_canopy_as_the_budget_does(backen
         )
     after = c.get("/api/reports/monthly", params={"months": 1}).json()
     [october] = after["months"]
-    assert (october["outside"]["sessions"], october["outside"]["cost_usd"]) == (1, 1.5)
+    assert october["outside"]["sessions"] == was["sessions"] + 1
+    assert october["outside"]["cost_usd"] == pytest.approx(was["cost_usd"] + 1.5)
     assert october["cost_usd"] - before["months"][0]["cost_usd"] == pytest.approx(1.5)
     assert october["tokens"]["input"] - before["months"][0]["tokens"]["input"] == 100
     assert october["per_landed_usd"] == before["months"][0]["per_landed_usd"]
@@ -187,22 +194,23 @@ def test_the_checklist_counts_each_repositorys_items_as_the_cli_does(ctx: Contex
     found = c.get("/api/reports/checklist").json()
     assert (found["days"], found["repo"]) == (spend.DEFAULT_DAYS, None)
     assert found["since"] < found["until"]
-    columns = ("repo", "item", "reminded", "passed", "fixed", "held", "not_applicable", "unanswered")
+    columns = ("repo", "item", "reminded", "passed", "fixed", "held", "not_applicable", "unanswered", "unasked")
+    # An item no push asked is counted apart, and not among the runs reminded of it.
     assert [tuple(row[k] for k in columns) for row in found["items"]] == [
-        ("api", "general-types", 3, 2, 1, 0, 0, 0),
-        ("api", "newspaper", 3, 0, 1, 1, 1, 0),
-        ("api", "doc-comments", 3, 1, 0, 0, 0, 2),
-        ("web", "no-any", 1, 0, 0, 1, 0, 0),
+        ("api", "general-types", 3, 2, 1, 0, 0, 0, 0),
+        ("api", "newspaper", 3, 0, 1, 1, 1, 0, 0),
+        ("api", "doc-comments", 2, 1, 0, 0, 0, 1, 1),
+        ("web", "no-any", 1, 0, 0, 1, 0, 0, 0),
     ]
     # A held item's reason is sent beside the run that gave it, never counted.
     month = c.get("/api/reports/checklist", params={"days": 30}).json()
     assert [r["reason"] for r in month["items"][0]["held_runs"]] == ["Its reason."]
     today = c.get("/api/reports/checklist", params={"days": 1}).json()
-    assert [(row["item"], row["reminded"]) for row in today["items"]] == [
-        ("general-types", 1),
-        ("newspaper", 1),
-        ("doc-comments", 1),
-        ("no-any", 1),
+    assert [(row["item"], row["reminded"], row["unasked"]) for row in today["items"]] == [
+        ("general-types", 1, 0),
+        ("newspaper", 1, 0),
+        ("doc-comments", 0, 1),
+        ("no-any", 1, 0),
     ]
     web = c.get("/api/reports/checklist", params={"repo": "web"}).json()
     assert (web["repo"], [row["item"] for row in web["items"]]) == ("web", ["no-any"])
@@ -384,8 +392,17 @@ def test_the_health_report_groups_failures_by_cause_and_refusals_by_ask(canopy_e
     [refused] = found["refusals"]
     assert (refused["guard"], refused["decisions"], refused["ticks"]) == ("running", 2, 2)
     assert refused["asks"] == [
-        {"ticket": "PROJ-1", "chore": None, "pr": None, "kind": "resume", "decisions": 2, "last_tick": ticks[1]},
+        {
+            "ticket": "PROJ-1",
+            "chore": None,
+            "pr": None,
+            "kind": "resume",
+            "decisions": 2,
+            "ticks": 2,
+            "last_tick": ticks[1],
+        },
     ]
+    assert refused["subjects"] == 1
 
 
 def test_the_health_report_holds_each_sorts_durations_against_its_timeout(canopy_env: CanopyEnv) -> None:
@@ -509,8 +526,15 @@ def test_the_ci_report_reads_kicks_fixes_and_the_cooldown_from_the_journal(canop
         {"url": pr, "ticket_key": "PROJ-1", "phase": None, "kicks": 1, "most": 1, "still_red": 1},
     ]
     assert found["max_flaky_kicks"] == 2
-    asked = {"ticket": "PROJ-1", "chore": None, "pr": None, "kind": None, "decisions": 2, "last_tick": tick}
-    assert found["cooldown"] == {"guard": "cooldown", "decisions": 2, "ticks": 1, "last_tick": tick, "asks": [asked]}
+    asked = {"ticket": "PROJ-1", "chore": None, "pr": None, "kind": None, "decisions": 2, "ticks": 1, "last_tick": tick}
+    assert found["cooldown"] == {
+        "guard": "cooldown",
+        "subjects": 1,
+        "decisions": 2,
+        "ticks": 1,
+        "last_tick": tick,
+        "asks": [asked],
+    }
 
 
 def test_the_ci_report_reads_reruns_heads_by_day_and_time_to_green(canopy_env: CanopyEnv) -> None:

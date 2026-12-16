@@ -17,6 +17,7 @@ import { grouped } from '@/lib/fold'
 import {
     changesText,
     DEFAULT_PLANS_WINDOW,
+    groupLevelText,
     LEVEL_HINT,
     LIMITS_TEXT,
     measuredText,
@@ -28,9 +29,11 @@ import {
     OUTCOME_WORD,
     pagesText,
     PLANS_WINDOWS,
+    plansCounts,
     plansLine,
     plansWindow,
     reasonsText,
+    REPLAN_HINT,
     resumedText,
 } from '@/lib/plan-report'
 import { windowName } from '@/lib/report-window'
@@ -96,7 +99,7 @@ function PlansPage() {
                     />
                 }
             >
-                {data === undefined ? (query.isPending ? 'reading the plans' : null) : plansLine(data)}
+                {data === undefined ? (query.isPending ? 'reading the plans' : null) : plansLine(plansCounts(data))}
             </PageHeader>
             <Panel data-testid="plans-levels">
                 <PanelHeader label="Approvals by level" />
@@ -146,7 +149,7 @@ function Levels({ found, span }: { found: PlansReport; span: string }) {
                 <ReportTable
                     rows={found.groups}
                     columns={groupColumns(found.page_lines)}
-                    rowKey={(g) => `${g.level ?? ''}:${g.outcome}`}
+                    rowKey={(g) => `${g.replan ? 'replan:' : ''}${g.level ?? ''}:${g.outcome}`}
                     label="Approvals by level"
                     className="max-h-96"
                     testId="plans-group-table"
@@ -180,7 +183,7 @@ function groupColumns(pageLines: number): ReportColumn<PlansGroup>[] {
             label: 'level',
             cell: (g) => (
                 <span className="font-mono">
-                    <Hinted hint={LEVEL_HINT[g.level ?? '']}>{levelText(g.level)}</Hinted>
+                    <Hinted hint={g.replan ? REPLAN_HINT : LEVEL_HINT[g.level ?? '']}>{groupLevelText(g)}</Hinted>
                 </span>
             ),
         },

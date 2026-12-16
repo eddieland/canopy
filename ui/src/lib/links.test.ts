@@ -43,6 +43,11 @@ describe('splitLinks', () => {
             { text: '>"' },
         ])
     })
+
+    it('trims a long run of closing brackets in one pass, within the test timeout a rescan for each would pass', () => {
+        const url = `https://x.test/a${')'.repeat(200_000)}`
+        expect(splitLinks(url)[0]).toEqual({ text: 'https://x.test/a', href: 'https://x.test/a' })
+    })
 })
 
 describe('onGitHub', () => {

@@ -29,12 +29,13 @@ workspace members importing nothing from canopy (§5), each holding its own cred
 
 ### The contract
 
-On stdin, one JSON object naming what to observe, and a connector reads only what it is given: the tracker query and
-the tickets the state block lists (§6 step 4); the PRs the loop follows (§21, §29) and any last observed open, so none
-stays open unread; a feed's cursor; or the sink's threads and the `operators` whose replies alone it prints. On stdout,
-one JSON line per observation, naming its kind, and last an `end` line naming what the run read whole, every page of
-it (REQUIREMENTS R1), or for a feed the cursor its next run reads from; the exit code is not read. A connector of the
-operator's own speaks this contract and nothing else: it is all the harness knows of any of them.
+On stdin, one JSON object naming what to observe, and a connector reads only what it is given: the tracker query, the
+tickets the state block lists (§6 step 4), and the follow-ups not yet seen closed (§18); the PRs the loop follows (§21,
+§29) and any last observed open, so none stays open unread; a feed's cursor; or the sink's threads and the `operators`
+whose replies alone it prints. On stdout, one JSON line per observation, naming its kind, and last an `end` line naming
+what the run read whole, every page of it (REQUIREMENTS R1), or for a feed the cursor its next run reads from; the exit
+code is not read. A connector of the operator's own speaks this contract and nothing else: it is all the harness knows
+of any of them.
 
 - Ids, states, times, and bounded text; never logs, diffs, PR descriptions, or a credential.
 - CI is observed by named context, never the combined status, which read green PRs as pending (MEASUREMENTS 2026-10-15).
@@ -58,6 +59,11 @@ Slack message (§22, TRUST_MODEL T1); the harness checks the id against config i
 and a dry run records none (D036). A `tracker` source's `operators` are tracker account ids: a comment one of them
 wrote on a private ticket since its latest start, without the workers' marks, is recorded the same way when the source
 first observes it (§22), in a dry run too, since the source reads each comment once.
+
+A comment whose whole text a pattern of `connect.ignore_comments` matches, such as a sign-off required of every
+reviewer, is observed and marked ignored, on a ticket or a PR: no feedback, in no conversation, and shown to no agent,
+until no pattern names it; a review so marked still holds its state. The key is private, as the workers' marks are
+(§8): a shared file must not pick whose words go unread.
 
 In §6 step 3, after the reconciles, the tick runs each source once, the `vcs` source's run being §29's reconcile read;
 a tick whose reconcile failed runs none, and a dry run observes as a live tick does. A source that fails, or reads less
@@ -92,21 +98,29 @@ ticket's and unit's phase, its next action and the actions a choice allows, and 
 the operator's review requests (§21), whether §37 would start its review, wait, or end it. A subject that depends on a
 stale or missing observation is derived as stale and counted apart, never as a disagreement. It records every row of
 §7 that held, as §7 has no order yet, beside the phase the overseer left each subject at, and agrees when that phase is
-one of the rows and the overseer's decision one that row allows; a request agrees when the overseer started, waited
-on, or ended it as derived. The overseer is shown a ticket's (above), not a request's; by itself it changes no
-attention item, cursor, phase, or guard.
+one of the rows and the overseer's decision one that row allows, or a `wait` beside an attention item that stands on
+the ticket (§14); a request agrees when the overseer started, waited on, or ended it as derived. The overseer is shown
+a ticket's (above), not a request's; by itself it changes no attention item, cursor, phase, or guard.
 
 ### Checks that are not CI
 
 Some contexts are not CI: a deploy approval or an ownership sign-off stays pending until a person acts, and a merge
 queue's is never green on an open PR. Counted as CI, one holds a green PR at `ci_running` and never raises
-`needs_reviewer`. So each repository gives such a check, by exact name, a role in the map (§18), which is shared, a
-fact about the repository that runs, spends, and authorizes nothing (TRUST_MODEL T7): `human`, `merge`, `rollup` for
-a job that only fans the others in, or `ignore`; every other is `ci`. A non-CI check never holds a unit at
+`needs_reviewer`. So each repository gives such a check a role in the map (§18), which is shared, a fact about the
+repository that runs, spends, and authorizes nothing (TRUST_MODEL T7): `human`, `merge`, `rollup` for a job that only
+fans the others in, `advisory` for one that only recommends, such as an optional test pending until someone runs it,
+or `ignore`; every other is `ci`. It names a check exactly or by a pattern, an exact name first, then the most
+specific pattern, though one that catches a CI job hides it red. A non-CI check never holds a unit at
 `ci_running`, makes it `ci_red`, has to pass, becomes a feedback plan's item, makes a waiting one stale, or counts a run
-on the CI report (§11); the overseer is shown a `human` one, as waiting on a person, and not the others. One left
-unnamed that stalls a PR long after its other checks finished raises `check_stuck` (§14): it only asks, and the role
-stays the operator's. The map names the exceptions, not the CI: a job left off a list of CI would hide a red build,
-while a check left off this one holds a PR where the operator sees it waiting. Rejected: branch protection's required
-checks (reading them needs admin, and one can be the human check); a time past which a pending check counts as human
-(a slow build crosses any threshold); patterns of names (one can catch a CI job and hide it red).
+on the CI report (§11). A `human` or `merge` one is a gate: the overseer is shown it apart from CI, and
+`needs_reviewer` and `ready_to_merge` name one pending or failed, so the operator, not a worker, sees to it; what a
+gate says of itself, its writer's text, is shown to the operator alone and read by no agent. An `advisory` one is
+shown apart from CI too, pending, passed, or failed; pending it asks nothing, and failed it is named as a gate's
+failure is, unless the map counts its failure as CI's: then it fails as CI does, though pending it still holds
+nothing. A failure is the operator's by default, as a recommended test may fail for reasons no code fix answers. A CI
+check the map requires holds a unit at `ci_running` until it reports at the head, so CI not yet started is not green.
+One unnamed that stalls a PR long after the rest finished, or one required that never reports, raises `check_stuck`
+(§14): it only asks, and the role stays the operator's. The map names the exceptions, not the CI: a job left off a list
+of CI would hide a red build, while a check left off this one holds a PR where the operator sees it waiting. Rejected:
+branch protection's required checks (reading them needs admin, and one can be the human check); a time past which a
+pending check counts as human (a slow build crosses any threshold).

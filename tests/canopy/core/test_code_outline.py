@@ -1,4 +1,4 @@
-"""The outline of a repository's code (DESIGN §46, ROADMAP M70 stage 1): its tree, opened where the work is.
+"""The outline of a repository's code (DESIGN §47, ROADMAP M70 stage 1): its tree, opened where the work is.
 
 The renderer is given a tree's paths and what the work is about, and reads nothing itself; `listed` and `changed` read
 git's objects, here a repository made by hand.

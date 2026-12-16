@@ -1,4 +1,4 @@
-"""The outline of its repositories' code in a worker's prompt (DESIGN §46, ROADMAP M70 stage 1).
+"""The outline of its repositories' code in a worker's prompt (DESIGN §47, ROADMAP M70 stage 1).
 
 At `index.outline = "tree"` an `implement`'s and a `resume`'s prompt holds a directory tree of each repository the run
 works in, opened by the ticket's words or by what the branch changed; at `off`, the default, it holds none.

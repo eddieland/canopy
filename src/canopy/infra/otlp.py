@@ -5,6 +5,9 @@ a request per line, and what an OTLP/HTTP endpoint takes as `application/json`. 
 way, through `append_line` and `Poster`. Only `tracing` and `metrics` import these modules, and only once their signal
 is on, since importing them loads OpenTelemetry's SDK.
 
+Each exporter tells its `exports.Ledger` how each export went, and `SpanBatcher` each span its queue had no room for,
+so what was lost is counted and `canopy status` can say whether each signal is taken.
+
 `Poster` is the harness's one network call (TRUST_MODEL T2): made only to the endpoint the operator names in their own
 config, carrying canopy's spans and metrics and nothing else, through no proxy and following no redirect, so they reach
 that endpoint or none.
@@ -12,38 +15,53 @@ that endpoint or none.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
+import tempfile
+import uuid
 from collections.abc import Mapping, Sequence
-from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
+from urllib.error import HTTPError
 
 # The harness's one network call: this module alone may make it (TRUST_MODEL T2).
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener  # noqa: TID251
 
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+
+from canopy.infra import distribution
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.trace import ReadableSpan
     from opentelemetry.util.types import AttributeValue
 
+    from canopy.infra import exports
+
 #: Who may read a telemetry file: the operator alone, as the log (TRUST_MODEL T2).
-FILE_MODE = 0o600
+FILE_MODE: Final = 0o600
 #: The service every signal's resource names.
-SERVICE = "canopy"
+SERVICE: Final = "canopy"
+#: The file in the state directory that keeps the workspace's `service.instance.id`: a random id, made once.
+INSTANCE_FILE_NAME: Final = "instance-id"
+#: This process's `service.instance.id` when the workspace's can be neither made nor read: one id, so its spans and
+#: its metrics still name the same instance.
+_PROCESS_INSTANCE: Final = str(uuid.uuid4())
+#: Why a file export failed, for the state file: the line was not written whole.
+UNWRITTEN: Final = "not written"
 #: How long a post may take: the longest an endpoint that is down delays a process's exit, which sends what is left.
-TIMEOUT_SECONDS = 5
+TIMEOUT_SECONDS: Final = 5
 
 
 class FileExporter(SpanExporter):
     """Appends each batch of spans to a file, as one line of OTLP JSON."""
 
-    def __init__(self, path: Path) -> None:
-        """Append to `path`, which is made, readable by the operator alone, if it is not there."""
+    def __init__(self, path: Path, ledger: exports.Ledger) -> None:
+        """Append to `path`, which is made, readable by the operator alone, if it is not there, and tell `ledger`."""
         self.path = path
+        self.ledger = ledger
 
     @override
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
@@ -52,7 +70,9 @@ class FileExporter(SpanExporter):
         Returns:
             Whether the whole line was written.
         """
-        return SpanExportResult.SUCCESS if append_line(self.path, encoded(spans)) else SpanExportResult.FAILURE
+        written = append_line(self.path, encoded(spans))
+        self.ledger.noted(took=written, why=UNWRITTEN)
+        return SpanExportResult.SUCCESS if written else SpanExportResult.FAILURE
 
     @override
     def shutdown(self) -> None:
@@ -62,9 +82,9 @@ class FileExporter(SpanExporter):
 class HttpExporter(SpanExporter):
     """Posts each batch of spans, as OTLP JSON, to an OTLP/HTTP endpoint's spans URL."""
 
-    def __init__(self, url: str) -> None:
-        """Post to `url`, `<endpoint>/v1/traces`, which config held to `http` or `https`."""
-        self.poster = Poster(url, "traces")
+    def __init__(self, url: str, ledger: exports.Ledger) -> None:
+        """Post to `url`, `<endpoint>/v1/traces`, which config held to `http` or `https`, and tell `ledger`."""
+        self.poster = Poster(url, ledger)
 
     @override
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
@@ -80,13 +100,77 @@ class HttpExporter(SpanExporter):
         """Nothing to close: each post opens and closes its own connection."""
 
 
-def resource() -> Resource:
-    """What every signal canopy sends says it came from: canopy, at the version installed.
+class SpanBatcher(BatchSpanProcessor):
+    """Sends spans in batches, as OpenTelemetry's processor does, counting each its full queue drops (`exports`)."""
+
+    def __init__(self, exporter: HttpExporter) -> None:
+        """Send through `exporter`, telling its ledger of each span dropped."""
+        super().__init__(exporter)
+        self.ledger = exporter.poster.ledger
+
+    @override
+    def on_end(self, span: ReadableSpan) -> None:
+        """Queue `span` to be sent, as the SDK does, which drops one, saying nothing, when the queue is full."""
+        # The SDK keeps the queue to itself, and counts what it drops only in its own metrics, which canopy does not
+        # read: so the queue is checked as the SDK checks it, before the span goes in.
+        queue = self._batch_processor._queue  # noqa: SLF001
+        if queue.maxlen is not None and len(queue) >= queue.maxlen:
+            self.ledger.dropped()
+        super().on_end(span)
+
+
+def resource(state_dir: Path, extra: Mapping[str, str]) -> Resource:
+    """What every signal canopy sends says it came from: canopy, at the version installed, in this workspace.
+
+    `service.instance.id` tells one workspace from another, on one machine or many, without naming its path. `extra`
+    holds the operator's own attributes (`telemetry.resource`), which never replace canopy's.
 
     Returns:
         The resource, for a provider of spans or of metrics.
     """
-    return Resource.create({"service.name": SERVICE, "service.version": version("canopy")})
+    own = {
+        "service.name": SERVICE,
+        "service.version": distribution.version(),
+        "service.instance.id": instance_id(state_dir) or _PROCESS_INSTANCE,
+    }
+    return Resource.create({**extra, **own})
+
+
+def instance_id(state_dir: Path) -> str | None:
+    """The workspace's instance id, kept in `INSTANCE_FILE_NAME` in `state_dir`, made by the first process to need it.
+
+    Returns:
+        The id, or None, logged, when it can be neither made nor read: telemetry never fails what canopy was doing,
+        and `resource` then names this process alone, the same for its spans and its metrics.
+    """
+    path = state_dir / INSTANCE_FILE_NAME
+    try:
+        if not path.exists():
+            _make_instance_id(path)
+        return str(uuid.UUID(path.read_text(encoding="utf-8").strip()))
+    except (OSError, ValueError) as e:
+        _LOG.warning(
+            "telemetry sent without service.instance.id",
+            extra={"file": str(path), "error": type(e).__name__},
+        )
+        return None
+
+
+def _make_instance_id(path: Path) -> None:
+    """Write a random id at `path`, readable by the operator alone, unless another process wrote one first.
+
+    It is written whole to a file of its own and linked into place, so no process reads half an id, and of two that
+    race, the one linked first is kept, and each reads it back.
+    """
+    fd, made = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        # Written whole or raised: a short write never leaves part of an id to link into place.
+        with os.fdopen(fd, "w", encoding="utf-8") as made_file:
+            made_file.write(f"{uuid.uuid4()}\n")
+        with contextlib.suppress(FileExistsError):
+            os.link(made, path)
+    finally:
+        Path(made).unlink()
 
 
 def append_line(path: Path, request: Mapping[str, object]) -> bool:
@@ -115,10 +199,10 @@ def append_line(path: Path, request: Mapping[str, object]) -> bool:
 class Poster:
     """Posts OTLP/JSON export requests to one of an endpoint's URLs: the harness's one network call (TRUST_MODEL T2)."""
 
-    def __init__(self, url: str, signal: str) -> None:
-        """Post to `url`, which config held to `http` or `https`; `signal`, `traces` or `metrics`, names it in logs."""
+    def __init__(self, url: str, ledger: exports.Ledger) -> None:
+        """Post to `url`, which config held to `http` or `https`, telling `ledger`, whose signal names it in logs."""
         self.url = url
-        self.signal = signal
+        self.ledger = ledger
         self._failing = False
 
     def post(self, request: Mapping[str, object]) -> bool:
@@ -137,10 +221,14 @@ class Poster:
             with _OPENER.open(posted, timeout=TIMEOUT_SECONDS) as response:
                 took = 200 <= response.status < 300  # noqa: PLR2004  (HTTP's success range)
                 why = f"HTTP {response.status}"
+        # An answer outside the 2xx range is raised: its status, a number, says why, where the error's type would not.
+        except HTTPError as e:
+            took, why = False, f"HTTP {e.code}"
         # Whatever the network or the endpoint does, telemetry never fails what canopy was doing.
         except Exception as e:  # noqa: BLE001
             took, why = False, type(e).__name__
         self._note(took=took, why=why)
+        self.ledger.noted(took=took, why=why)
         return took
 
     def _note(self, *, took: bool, why: str) -> None:
@@ -149,10 +237,10 @@ class Poster:
             return
         self._failing = not took
         if took:
-            _LOG.info(f"{self.signal} sent again", extra={"endpoint": self.url})
+            _LOG.info(f"{self.ledger.signal} sent again", extra={"endpoint": self.url})
         else:
             _LOG.warning(
-                f"{self.signal} not sent; they are dropped until the endpoint takes them",
+                f"{self.ledger.signal} not sent; they are dropped until the endpoint takes them",
                 extra={"endpoint": self.url, "error": why},
             )
 
@@ -165,9 +253,9 @@ class _NoRedirect(HTTPRedirectHandler):
         """Follow none: returning nothing makes urllib raise the redirect as an error."""
 
 
-# No proxy, whatever the environment names: a post reaches the endpoint the operator named, a collector on this machine
-# included, or fails.
-_OPENER = build_opener(ProxyHandler({}), _NoRedirect())
+#: No proxy, whatever the environment names: a post reaches the endpoint the operator named, a collector on this machine
+#: included, or fails.
+_OPENER: Final = build_opener(ProxyHandler({}), _NoRedirect())
 _LOG = logging.getLogger("canopy")
 
 
@@ -197,8 +285,8 @@ def encoded(spans: Sequence[ReadableSpan]) -> dict[str, object]:
     }
 
 
-# OTLP numbers span kinds from 1, where OpenTelemetry's Python `SpanKind` numbers them from 0.
-_KIND_OFFSET = 1
+#: OTLP numbers span kinds from 1, where OpenTelemetry's Python `SpanKind` numbers them from 0.
+_KIND_OFFSET: Final = 1
 
 
 def _span(span: ReadableSpan) -> dict[str, object]:

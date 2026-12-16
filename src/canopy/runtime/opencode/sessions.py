@@ -30,7 +30,7 @@ import shlex
 import sqlite3
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Final, NamedTuple
 
 import canopy_sandbox
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
@@ -42,6 +42,7 @@ from canopy.runtime.report import (
     Count,
     SessionPage,
     SessionSpend,
+    model_name,
     model_uses,
     session_id,
     session_title,
@@ -53,17 +54,17 @@ if TYPE_CHECKING:
     from canopy.runtime.report import SessionCursor
 
 #: How long a read waits for OpenCode to let go of the database, in seconds.
-TIMEOUT_SECONDS = 5.0
+TIMEOUT_SECONDS: Final = 5.0
 #: How long a database may take to answer, in seconds, before canopy stops it: a run can write one that never would.
-READ_SECONDS = 60.0
+READ_SECONDS: Final = 60.0
 #: How many of a session's messages `sandbox_session` reads: more than any run writes, and few enough to hold.
-MAX_MESSAGES = 100_000
+MAX_MESSAGES: Final = 100_000
 #: How many of SQLite's steps go between two looks at the time.
-_STEPS = 10_000
+_STEPS: Final = 10_000
 #: A page of sessions updated after a cursor, the least recently updated first: the cursor's update, twice, its id, and
 #: the page's size. The columns are `_Session`'s, in its order. A row whose update or id is not of its column's type is
 #: never read, since the cursor could not pass it: SQLite stores any type in any column, and a run can write the file.
-SESSIONS_SQL = """
+SESSIONS_SQL: Final = """
 SELECT id, parent_id, directory, time_created, time_updated,
        cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write
 FROM session
@@ -74,7 +75,7 @@ LIMIT ?
 """
 #: Each model's replies in the sessions a JSON array of ids names, and their cost: each assistant message whose JSON
 #: names a provider and a model, by its session, provider, model, and variant.
-MODELS_SQL = """
+MODELS_SQL: Final = """
 SELECT session_id, json_extract(data, '$.providerID'), json_extract(data, '$.modelID'),
        json_extract(data, '$.variant'), count(*), total(json_extract(data, '$.cost'))
 FROM message
@@ -87,18 +88,18 @@ WHERE session_id IN (SELECT value FROM json_each(?))
 GROUP BY 1, 2, 3, 4
 """
 #: The title of each session a JSON array of ids names, and when it was archived, where the table says (`TitleQueries`).
-TITLES_SQL = "SELECT id, title, time_archived FROM session WHERE id IN (SELECT value FROM json_each(?))"
+TITLES_SQL: Final = "SELECT id, title, time_archived FROM session WHERE id IN (SELECT value FROM json_each(?))"
 #: The same, of a table with no column for the archive.
-UNARCHIVED_SQL = "SELECT id, title, NULL FROM session WHERE id IN (SELECT value FROM json_each(?))"
+UNARCHIVED_SQL: Final = "SELECT id, title, NULL FROM session WHERE id IN (SELECT value FROM json_each(?))"
 #: The columns of a table, by its name.
-COLUMNS_SQL = "SELECT name FROM pragma_table_info(?)"
+COLUMNS_SQL: Final = "SELECT name FROM pragma_table_info(?)"
 #: Between a model and its variant, as `canopy.runtime.opencode.session_models` names a model run at one.
-VARIANT_MARK = "@"
+VARIANT_MARK: Final = "@"
 #: Where the read starts when no cursor is given: before every session.
-_FIRST: SessionCursor = (-1, "")
+_FIRST: Final[SessionCursor] = (-1, "")
 
-# Milliseconds since the epoch, as OpenCode stamps a session: up to the year 9999.
-_MAX_MILLIS = 253_402_300_799_999
+#: Milliseconds since the epoch, as OpenCode stamps a session: up to the year 9999.
+_MAX_MILLIS: Final = 253_402_300_799_999
 _Millis = Annotated[StrictInt, Field(ge=0, le=_MAX_MILLIS)]
 _Cost = Annotated[StrictFloat | StrictInt, Field(ge=0, le=MAX_COST_USD, allow_inf_nan=False)]
 
@@ -115,7 +116,17 @@ class TitleQueries(NamedTuple):
 
 
 #: How OpenCode 1's record is asked for its sessions' titles.
-TITLES = TitleQueries("session", TITLES_SQL, UNARCHIVED_SQL)
+TITLES: Final = TitleQueries("session", TITLES_SQL, UNARCHIVED_SQL)
+
+
+class AskedQuery(NamedTuple):
+    """How a version's record is asked which model each session was set to run on, where it keeps one."""
+
+    #: The table of sessions, and its column that holds the model: a record made before the column has none.
+    table: str
+    column: str
+    #: Each session a JSON array of ids names, with its model's provider, id, and variant.
+    asked: str
 
 
 class _Session(BaseModel):
@@ -290,6 +301,7 @@ def read(
     limit: int,
     variant_mark: str,
     titles: TitleQueries | None = None,
+    asked: AskedQuery | None = None,
 ) -> SessionPage:
     """Read a page of sessions from the databases at `paths`, with queries shaped as `SESSIONS_SQL` and `MODELS_SQL`.
 
@@ -298,7 +310,8 @@ def read(
     can keep only its own role's sessions from being read. Each is read from the cursor, and their sessions merged in
     the order of their update, so the page's last is where every one of them is read from next.
     `variant_mark` goes between a model and the variant it ran at, as the version's export names it. With `titles`,
-    each session's title and archive are read with it, as `TITLES` reads OpenCode 1's.
+    each session's title and archive are read with it, as `TITLES` reads OpenCode 1's; with `asked`, the model each was
+    set to run on, from a record that keeps one.
 
     Returns:
         The page, as `updated_after` gives it.
@@ -310,9 +323,8 @@ def read(
         if not path.is_file():
             continue
         try:
-            rows.extend(
-                _rows(path, sessions_sql, models_sql, after, limit=limit, variant_mark=variant_mark, titles=titles),
-            )
+            queries = _Queries(sessions_sql, models_sql, variant_mark, titles, asked)
+            rows.extend(_rows(path, queries, after, limit=limit))
         except _UnreadableError as e:
             if n == 0:
                 return SessionPage("failed", error=str(e))
@@ -339,24 +351,27 @@ class _UnreadableError(Exception):
     """A database canopy cannot read, or cannot read past."""
 
 
+class _Queries(NamedTuple):
+    """How one version's record is read, as `read` is given it."""
+
+    sessions: str
+    models: str
+    variant_mark: str
+    titles: TitleQueries | None
+    asked: AskedQuery | None
+
+
 # The database's sessions updated after the cursor, at most `limit` of them, in the order of their update.
-def _rows(
-    path: Path,
-    sessions_sql: str,
-    models_sql: str,
-    after: SessionCursor,
-    *,
-    limit: int,
-    variant_mark: str,
-    titles: TitleQueries | None,
-) -> list[_Row]:
+def _rows(path: Path, queries: _Queries, after: SessionCursor, *, limit: int) -> list[_Row]:
+    variant_mark, titles = queries.variant_mark, queries.titles
     try:
         with opened(path) as conn:
-            rows = query(conn, sessions_sql, after[0], after[0], after[1], limit)
+            rows = query(conn, queries.sessions, after[0], after[0], after[1], limit)
             sessions = [_session(row) for row in rows]
             ids = json.dumps([s.id for s in sessions if s is not None])
-            replies = _replies(query(conn, models_sql, ids)) if any(sessions) else []
+            replies = _replies(query(conn, queries.models, ids)) if any(sessions) else []
             named = _titles(conn, titles, ids) if titles is not None and any(sessions) else {}
+            set_to = _asked(conn, queries.asked, ids, variant_mark) if queries.asked and any(sessions) else {}
     except sqlite3.Error as e:
         raise _UnreadableError(f"OpenCode's database could not be read: {str(e)[:200]}") from None
     found: list[_Row] = []
@@ -365,11 +380,30 @@ def _rows(
         if not isinstance(updated, int) or not isinstance(row_id, str):
             raise _UnreadableError("OpenCode's database holds a session canopy cannot read past")
         spend = (
-            _spend(session, [r for r in replies if r.session_id == session.id], variant_mark, named.get(session.id))
+            _spend(
+                session,
+                [r for r in replies if r.session_id == session.id],
+                variant_mark,
+                named.get(session.id),
+                set_to.get(session.id),
+            )
             if session
             else None
         )
         found.append(_Row(updated, row_id, spend))
+    return found
+
+
+# The model each session of those `ids`, a JSON array, names was set to run on, by its id, as a reply's model is named;
+# none from a record whose table has no such column, and a session whose model is not text has none.
+def _asked(conn: sqlite3.Connection, asked: AskedQuery, ids: str, variant_mark: str) -> dict[str, str]:
+    if asked.column not in {row[0] for row in query(conn, COLUMNS_SQL, asked.table)}:
+        return {}
+    found: dict[str, str] = {}
+    for found_id, provider, model, variant in query(conn, asked.asked, ids):
+        if isinstance(found_id, str) and isinstance(provider, str) and isinstance(model, str):
+            at = f"{variant_mark}{variant}" if isinstance(variant, str) and variant else ""
+            found[found_id] = model_name(f"{provider}/{model}{at}")
     return found
 
 
@@ -415,6 +449,7 @@ def _spend(
     replies: Iterable[_Replies],
     variant_mark: str,
     titled: tuple[str | None, int | None] | None,
+    asked: str | None,
 ) -> SessionSpend:
     named = (
         (f"{r.provider}/{r.model}{f'{variant_mark}{r.variant}' if r.variant else ''}", r.replies, float(r.cost))
@@ -435,4 +470,5 @@ def _spend(
         models=model_uses(named),
         title=titled[0] if titled is not None else None,
         archived_ms=titled[1] if titled is not None else None,
+        asked=asked,
     )

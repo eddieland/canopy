@@ -3,11 +3,12 @@ import { useId } from 'react'
 import type { Ref } from 'react'
 
 import { LetteredOption } from '@/components/lettered-option'
-import { InlineCode } from '@/components/rich-text'
+import { InlineText } from '@/components/rich-text'
 import { RadioGroup, RadioGroupRow } from '@/components/ui/radio-group'
 import { OPTION_HOVER, OPTION_ROW } from '@/lib/lettered-options'
 import { decisionAnswers, decisionsTold } from '@/lib/plan-decisions'
 import type { PlanDecision } from '@/lib/plan-decisions'
+import { plainText } from '@/lib/rich-text'
 import { cn } from '@/lib/utils'
 
 /**
@@ -19,7 +20,7 @@ import { cn } from '@/lib/utils'
  * planner's choice sends nothing. The picks are the caller's, by decision number, kept in this browser until they are
  * sent (`src/lib/plan-picks.ts`), so the card and the page show the same. `told` says, under the heading, what an
  * answer goes with there; without it, with either, as on a ticket's plan's page. The plan's words are the planner's, so
- * they stay text, their code spans set as code (`InlineCode`).
+ * they stay text, their code spans and **strong**, *emphasis*, and ~~struck~~ runs set as written (`InlineText`).
  */
 export function PlanDecisions({
     decisions,
@@ -154,21 +155,22 @@ function DecisionChoice({
                 Decision {decision.number} · {answered ? `answered ${picked}` : "the planner's choice"}
             </p>
             <p className="text-sm font-medium text-pretty">
-                <InlineCode text={decision.question} links={false} />
+                <InlineText text={decision.question} links={false} />
             </p>
             <RadioGroup
                 value={picked}
                 onValueChange={onPick}
-                aria-label={`Decision ${decision.number}: ${decision.question}`}
+                aria-label={`Decision ${decision.number}: ${plainText(decision.question)}`}
             >
                 {decision.options.map((option) => {
                     const recommended = option.letter === decision.chosen
+                    const named = `${option.letter}: ${plainText(option.text)}${recommended ? ', recommended' : ''}`
                     return (
                         <RadioGroupRow
                             key={option.letter}
                             value={option.letter}
                             className={cn(OPTION_ROW, OPTION_HOVER)}
-                            aria-label={`${option.letter}: ${option.text}${recommended ? ', recommended' : ''}`}
+                            aria-label={named}
                         >
                             <LetteredOption
                                 letter={option.letter}
@@ -176,7 +178,7 @@ function DecisionChoice({
                                 recommended={recommended}
                                 answered={answered && option.letter === picked}
                             >
-                                <InlineCode text={option.text} links={false} />
+                                <InlineText text={option.text} links={false} />
                             </LetteredOption>
                         </RadioGroupRow>
                     )

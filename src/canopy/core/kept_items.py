@@ -9,7 +9,8 @@ ticks record or leave out, until what it names ends it:
 - a `needs_author` naming an item: its ticket's comment cursor, or the review cursor of the unit whose PR it is on,
   passes that item, so the overseer has handled it;
 - a `needs_author` and a `multi_repo`: the operator answers on the ticket after it, a message that answers questions;
-- a `notice_rerun`: a newer run of the check run it names is observed on its PR;
+- a `notice_rerun`: a newer run of the check it names, by a check run's or a commit status's run's number, is
+  observed on its PR;
 - any of them: its ticket is done, or the operator stopped it.
 
 The overseer cannot end one itself, but by moving a cursor past the item it names (TRUST_MODEL T1). A record that names
@@ -25,7 +26,7 @@ tick reads (D036). Before these were kept, the overseer recorded each every tick
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import conversation, db, item_numbers, records, sql
 from canopy.core.items import ACTION_PREFIX
@@ -33,19 +34,27 @@ from canopy.core.vocab import NumberedItem
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Collection, Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping
 
-NEEDS_AUTHOR = "needs_author"
-MULTI_REPO = "multi_repo"
-NOTICE_RERUN = "notice_rerun"
+NEEDS_AUTHOR: Final = "needs_author"
+MULTI_REPO: Final = "multi_repo"
+NOTICE_RERUN: Final = "notice_rerun"
 #: The reasons the overseer keeps.
-KEPT: frozenset[str] = frozenset({NEEDS_AUTHOR, MULTI_REPO, NOTICE_RERUN})
+KEPT: Final[frozenset[str]] = frozenset({NEEDS_AUTHOR, MULTI_REPO, NOTICE_RERUN})
 #: The reasons whose record may name an item: what a `needs_author` waits on, and the check a `notice_rerun` holds.
-NAMING: frozenset[str] = frozenset({NEEDS_AUTHOR, NOTICE_RERUN})
+NAMING: Final[frozenset[str]] = frozenset({NEEDS_AUTHOR, NOTICE_RERUN})
 #: What a `needs_author` may wait on: a comment on its ticket, or a review item or review run on one of its PRs.
-_AUTHOR_ITEMS: frozenset[NumberedItem] = frozenset(
-    {NumberedItem.COMMENT, NumberedItem.REVIEW, NumberedItem.REVIEW_COMMENT, NumberedItem.REVIEW_RUN},
+_AUTHOR_ITEMS: Final[frozenset[NumberedItem]] = frozenset(
+    {
+        NumberedItem.COMMENT,
+        NumberedItem.REVIEW,
+        NumberedItem.REVIEW_COMMENT,
+        NumberedItem.PR_COMMENT,
+        NumberedItem.REVIEW_RUN,
+    },
 )
+#: What a `notice_rerun` may name: a check's run, a check run or a commit status's run.
+_RUN_ITEMS: Final[frozenset[NumberedItem]] = frozenset({NumberedItem.CHECK_RUN, NumberedItem.STATUS_RUN})
 
 
 @dataclass(frozen=True)
@@ -106,7 +115,7 @@ def _foreign(
     Returns:
         What is wrong with it; None when it is a comment on the ticket, or an item of its kind on one of its units' PRs.
     """
-    wanted = _AUTHOR_ITEMS if reason == NEEDS_AUTHOR else frozenset({NumberedItem.CHECK_RUN})
+    wanted = _AUTHOR_ITEMS if reason == NEEDS_AUTHOR else _RUN_ITEMS
     if item.kind not in wanted:
         return f"item {item.number} is a {item.kind}, which no {reason} names"
     if item.kind is NumberedItem.COMMENT:
@@ -164,7 +173,7 @@ def ended_tickets(conn: sqlite3.Connection, keys: Collection[str]) -> set[str]:
         .where("subject_kind = ? AND status = 'stopped'", conversation.TICKET)
         .where_in("subject_id", keys)
     )
-    return {str(r[0]) for r in sql.execute(conn, done)} | {str(r[0]) for r in sql.execute(conn, stopped)}
+    return {*records.fetch_values(conn, str, done), *records.fetch_values(conn, str, stopped)}
 
 
 def _answers(conn: sqlite3.Connection, keys: Collection[str]) -> dict[str, list[str]]:
@@ -206,7 +215,7 @@ def _ended(
     if reason == MULTI_REPO:
         return answered
     if reason == NOTICE_RERUN:
-        # A check run the journal no longer holds names no check: it stays, until its ticket is done or stopped.
+        # A run the journal no longer holds names no check: it stays, until its ticket is done or stopped.
         return item is not None and _rerun(conn, item)
     return False
 
@@ -219,32 +228,56 @@ def _passed(conn: sqlite3.Connection, key: str, item: records.ItemNumber) -> boo
     """
     match item.kind:
         case NumberedItem.COMMENT:
-            query = sql.select("comment_cursor").from_("tickets").where("key = ?", key)
-        case NumberedItem.REVIEW | NumberedItem.REVIEW_COMMENT | NumberedItem.REVIEW_RUN:
-            units = sql.select("review_cursor").from_("ticket_units")
+            query = records.view(_Cursor, "comment_cursor AS cursor").from_("tickets").where("key = ?", key)
+        case NumberedItem.REVIEW | NumberedItem.REVIEW_COMMENT | NumberedItem.PR_COMMENT | NumberedItem.REVIEW_RUN:
+            units = records.view(_Cursor, "review_cursor AS cursor").from_("ticket_units")
             query = units.where("ticket_key = ? AND pr_url = ?", key, item.subject)
-        case NumberedItem.CHECK_RUN:
+        case NumberedItem.CHECK_RUN | NumberedItem.STATUS_RUN:
             return False
         case _:
             assert_never(item.kind)
-    return any(r[0] is not None and int(r[0]) >= item.number for r in sql.execute(conn, query))
+    return any(read.cursor is not None and read.cursor >= item.number for read in query.all(conn))
+
+
+@dataclass(frozen=True)
+class _Cursor(records.View):
+    """How far a ticket's comments, or one of its PRs' reviews, were read: None before any was."""
+
+    cursor: int | None
 
 
 def _rerun(conn: sqlite3.Connection, item: records.ItemNumber) -> bool:
-    """Whether a newer run of the check run `item` names is observed on its PR: a run of its name, numbered after it.
+    """Whether a newer run of the check whose run `item` names is observed on its PR: a run of its name, numbered after.
 
     Returns:
         True once one is.
     """
-    if item.kind is not NumberedItem.CHECK_RUN:
+    if item.kind not in _RUN_ITEMS:
         return False
-    runs: Sequence[tuple[str, int | None, int | None]] = [
-        (str(r[0]), r[1], r[2])
+    runs = [
+        run
         for table in (
-            sql.select("name, run_id, number").from_("observed_check_runs").where("pr_url = ?", item.subject),
-            sql.select("name, run_id, number").from_("observed_checks").where("pr_url = ?", item.subject),
+            records.view(_CheckRun).from_("observed_check_runs").where("pr_url = ?", item.subject),
+            records.view(_CheckRun).from_("observed_checks").where("pr_url = ?", item.subject),
+            # A status has no run id; its runs are kept apart, each by its row.
+            records.view(_CheckRun, "name, NULL AS run_id, number")
+            .from_("observed_status_runs")
+            .where("pr_url = ? AND number IS NOT NULL", item.subject),
         )
-        for r in sql.execute(conn, table)
+        for run in table.all(conn)
     ]
-    names = {name for name, run_id, _ in runs if str(run_id) == item.id}
-    return any(name in names and number is not None and number > item.number for name, _, number in runs)
+    if item.kind is NumberedItem.STATUS_RUN:
+        # A status's run is named by its row, which has no run id: its number tells it.
+        names = {run.name for run in runs if run.run_id is None and run.number == item.number}
+    else:
+        names = {run.name for run in runs if str(run.run_id) == item.id}
+    return any(run.name in names and run.number is not None and run.number > item.number for run in runs)
+
+
+@dataclass(frozen=True)
+class _CheckRun(records.View):
+    """A run of a check observed on a PR, from any table that holds one: its check's name, its id, and its number."""
+
+    name: str
+    run_id: int | None
+    number: int | None

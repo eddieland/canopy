@@ -6,7 +6,7 @@ hand: the overseer's record made through its tool, the ticks around it closed as
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 import pytest
@@ -15,7 +15,7 @@ from canopy.core import conversation, db, kept_items
 from canopy.core.vocab import Phase, TickStatus
 from canopy.loop import attention, harness, phases
 from tests.canopy.helpers import KEY, calls, decisions, in_tick, operator, overseer_calls, raises, waits
-from tests.canopy.observation_helpers import PR, check, comment, held, review
+from tests.canopy.observation_helpers import PR, check, comment, held, review, status_run
 
 if TYPE_CHECKING:
     import sqlite3
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from tests.conftest import CanopyEnv
 
 #: KEY's unit, whose PR is the helpers' PR.
-REPO = "repo"
+REPO: Final = "repo"
 
 
 def records_item(conn: sqlite3.Connection, reason: str, *, key: str = KEY, **more: object) -> int:
@@ -145,6 +145,31 @@ def test_a_notice_rerun_is_held_until_a_newer_run_of_its_check_is_observed(conn:
 
 
 @pytest.mark.usefixtures("unit")
+def test_a_notice_rerun_may_name_a_commit_statuss_run(conn: sqlite3.Connection) -> None:
+    """A status has no run id: the record names its run's number, and a newer run of that status ends it."""
+    held_run = status_run(conn, "jenkins", "failure")
+    status_run(conn, "deploy", "success")  # another status's newer run
+    records_item(conn, "notice_rerun", repo=REPO, item=held_run)
+    assert open_items(conn) == [(KEY, "notice_rerun", REPO)]
+    status_run(conn, "jenkins", "success")
+    assert open_items(conn) == []
+
+
+@pytest.mark.usefixtures("unit")
+def test_a_notice_rerun_ends_on_a_newer_status_run_the_latest_read_shows_running_again(
+    conn: sqlite3.Connection,
+) -> None:
+    """A newer run of the status ends the record though the PR's latest read shows a run after it still going."""
+    held_run = status_run(conn, "jenkins", "failure")
+    records_item(conn, "notice_rerun", repo=REPO, item=held_run)
+    status_run(conn, "jenkins", "success")
+    conn.execute(
+        "UPDATE observed_checks SET status = 'in_progress', conclusion = NULL, number = NULL WHERE name = 'jenkins'",
+    )
+    assert open_items(conn) == []
+
+
+@pytest.mark.usefixtures("unit")
 @pytest.mark.parametrize("how", ["done", "stopped"])
 def test_each_kept_item_goes_once_its_ticket_is_done_or_stopped(conn: sqlite3.Connection, how: str) -> None:
     check(conn, "build", "completed", "failure", run_id=11)
@@ -204,7 +229,7 @@ def test_an_item_recorded_every_tick_before_it_was_kept_is_read_as_then_and_not_
 
 
 #: A record of each kept reason that names nothing that could end it, as its tool takes it, and why.
-UNNAMED = {
+UNNAMED: Final = {
     "no ticket": (
         raises(None, "needs_author", "d", pr=PR),
         "needs_author is held until something about its ticket ends it: name the ticket",

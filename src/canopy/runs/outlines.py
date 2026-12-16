@@ -1,4 +1,4 @@
-"""The outline of its repositories' code a worker's prompt starts with (DESIGN §46, ROADMAP M70 stage 1).
+"""The outline of its repositories' code a worker's prompt starts with (DESIGN §47, ROADMAP M70 stage 1).
 
 At `index.outline = "tree"`, a dispatch renders each repository an `implement` or a `resume` works in as a directory
 tree (`core.code_outline`), read from git's objects in the slot it leased. An `implement`'s tree is its base's, opened

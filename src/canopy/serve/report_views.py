@@ -1,17 +1,31 @@
 """The reports, as the API sends them (DESIGN §11), by the backend's clock.
 
 What each local calendar month cost and got done, how the last days' runs ended, as `canopy health` reads them, what
-CI did on the PRs canopy observed, where their review feedback came from, and how plans were approved.
+CI did on the PRs canopy observed, where their review feedback came from, how plans were approved, how each
+connector's runs ended, and which skills, MCP servers, and tools the agents were offered and used.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import starmap
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, assert_never, cast
 
-from canopy.core import ci, db, health, plan_metrics, plan_report, review_report, runtime_sessions, spend
+from canopy.core import (
+    ci,
+    connector_runs,
+    db,
+    health,
+    plan_metrics,
+    plan_report,
+    review_report,
+    runtime_sessions,
+    skill_report,
+    spend,
+    tool_report,
+)
 from canopy.core.config import CANOPY_REVIEWER
+from canopy.core.vocab import ConnectorRunStatus, SourceKind
 from canopy.serve import monthly
 from canopy.serve.schema.ci import (
     CiCheck,
@@ -23,6 +37,20 @@ from canopy.serve.schema.ci import (
     CiPrevious,
     CiPullRequest,
     CiReport,
+    CiSummary,
+    CiSummaryDay,
+)
+from canopy.serve.schema.connector_report import (
+    ConnectorKind,
+    ConnectorsDay,
+    ConnectorsPrevious,
+    ConnectorsRefusal,
+    ConnectorsReport,
+    ConnectorsRun,
+    ConnectorsSource,
+    ConnectorsSourceRuns,
+    ConnectorsSummary,
+    ConnectorStatus,
 )
 from canopy.serve.schema.health import (
     HealthAsk,
@@ -36,6 +64,7 @@ from canopy.serve.schema.health import (
     HealthPrevious,
     HealthRefusal,
     HealthReport,
+    HealthSummary,
 )
 from canopy.serve.schema.plan_report import (
     PlanLevel,
@@ -45,6 +74,7 @@ from canopy.serve.schema.plan_report import (
     PlansLength,
     PlansReport,
     PlansRow,
+    PlansSummary,
 )
 from canopy.serve.schema.reports import (
     MonthlyReport,
@@ -56,6 +86,7 @@ from canopy.serve.schema.reports import (
     ReportTokens,
 )
 from canopy.serve.schema.review_report import (
+    ReviewsActivity,
     ReviewsDay,
     ReviewsDismissals,
     ReviewsDrafts,
@@ -66,38 +97,63 @@ from canopy.serve.schema.review_report import (
     ReviewsReviewer,
     ReviewsRound,
     ReviewsRunCount,
+    ReviewsSummary,
     ReviewsTurnaround,
 )
+from canopy.serve.schema.skill_report import (
+    SkillsAgent,
+    SkillsPrevious,
+    SkillsReport,
+    SkillsSkill,
+    SkillsSummary,
+    SkillsUse,
+)
 from canopy.serve.schema.spend import SpendUnpriced
+from canopy.serve.schema.tool_report import ToolsAgent, ToolsPrevious, ToolsReport, ToolsRow, ToolsSummary, ToolsUse
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime, timedelta
 
+    from canopy.core import records
     from canopy.core.context import Context
     from canopy.core.vocab import PlannerApproval
     from canopy.serve.backend import Backend
 
 
-# How `canopy health` names a task's run's subject: its task's id after it.
-_TASK = "task:"
-# The guard whose refusals the CI page shows: a `resume` for `ci` alone held until its checks had time to run again.
-_COOLDOWN = "cooldown"
+#: How `canopy health` names a task's run's subject: its task's id after it.
+_TASK: Final = "task:"
+#: The guard whose refusals the CI page shows: a `resume` for `ci` alone held until its checks had time to run again.
+_COOLDOWN: Final = "cooldown"
 
 
 def monthly_report(backend: Backend, ctx: Context, months: int) -> MonthlyReport:
     """The last `months` local calendar months, the current one so far included, by the backend's clock.
 
+    A month that has ended is served as the backend kept it while nothing it was read from changed
+    (`closed_months`); the rest are read, and those that have ended kept.
+
     Returns:
         Each month, oldest first.
     """
+    now = backend.clock()
+    asked = monthly.spans(now, months)
+    ended = [s for s in asked if db.parse_time(s.until) <= now]
+    kept = backend.closed_months
+    at = backend.monotonic()
     with db.read_snapshot(ctx.conn):
-        found = monthly.months(ctx.conn, backend.clock(), months, state_dir=ctx.state_dir)
+        stamps = monthly.stamps(ctx.conn, ended)
+        served = {s.month: m for s in ended if (m := kept.get(ctx, s, stamps[s.month], at)) is not None}
+        found = monthly.months_of(ctx.conn, [s for s in asked if s.month not in served], state_dir=ctx.state_dir)
         read = runtime_sessions.last_read(ctx.conn)
         # Each month over the day pages' own reads, so a month and its days agree by construction.
-        rows = list(starmap(_month, zip(found, _figures(ctx, found), strict=True)))
+        rows = {m.month: m for m in starmap(_month, zip(found, _figures(ctx, found), strict=True))}
+    for span in ended:
+        if span.month in rows:
+            kept.keep(ctx, span, stamps[span.month], at, rows[span.month])
+    rows.update(served)
     return MonthlyReport(
-        months=rows,
+        months=[rows[s.month] for s in asked],
         sessions_read_at=db.parse_time(read.read_at) if read is not None else None,
     )
 
@@ -142,6 +198,26 @@ def health_report(backend: Backend, ctx: Context, days: int) -> HealthReport:
             failed=before.failed,
             failed_cost_usd=before.failed_cost_usd,
         ),
+    )
+
+
+def health_summary(backend: Backend, ctx: Context, days: int) -> HealthSummary:
+    """How many runs of the last `days` local days ended and failed each day, as `health_report` counts them.
+
+    Returns:
+        The figures alone: none of the report's lists, and nothing of the window before read.
+    """
+    now = backend.clock()
+    # As a journal time and back, so the window reads as the report's does.
+    since, until = (db.parse_time(db.format_time(at)) for at in spend.window(now, days))
+    return HealthSummary(
+        days=days,
+        since=since,
+        until=until,
+        per_day=[
+            HealthDay(day=d.day, start=db.parse_time(d.start), ended=_counts(d.ended), failed=_counts(d.failed))
+            for d in health.by_day(ctx.conn, now, days)
+        ],
     )
 
 
@@ -227,6 +303,88 @@ def ci_report(backend: Backend, ctx: Context, days: int) -> CiReport:
     )
 
 
+def ci_summary(backend: Backend, ctx: Context, days: int) -> CiSummary:
+    """What CI did over the last `days` local days, in `ci_report`'s figures for a card.
+
+    Returns:
+        The heads, their share green first time, how many kicks, and each day's red runs; nothing of the window
+        before read.
+    """
+    [found] = ci.windows(ctx.conn, [spend.window(backend.clock(), days)], ctx.workspace.check_roles)
+    return CiSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        heads=found.heads,
+        green_first=found.green_first,
+        kicks=len(found.kicks),
+        per_day=[CiSummaryDay(day=d.day, start=db.parse_time(d.start), red=sum(d.red)) for d in found.per_day],
+    )
+
+
+def connectors_report(backend: Backend, ctx: Context, days: int) -> ConnectorsReport:
+    """How each source's runs of the last `days` local days ended, by the backend's clock, and each source now.
+
+    Returns:
+        The report, with `connect.max_age_minutes` and `retention.journal_days` beside it.
+    """
+    now = backend.clock()
+    # One snapshot, so a run recorded between the reads is in all of them or none.
+    with db.read_snapshot(ctx.conn):
+        sources = connector_runs.statuses(ctx.conn, ctx.config, now)
+        found = connector_runs.report(ctx.conn, ctx.config, now, days)
+        before = connector_runs.totals(ctx.conn, *spend.window_before(found.since, days))
+    return ConnectorsReport(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        max_age_minutes=ctx.config.connect.max_age_minutes,
+        journal_days=ctx.config.retention.journal_days,
+        sources=[_connector_source(s) for s in sources],
+        runs=[_source_runs(s) for s in found.sources],
+        per_day=[ConnectorsDay(day=d.day, start=db.parse_time(d.start), short=list(d.short)) for d in found.per_day],
+        newest=[_connector_run(r) for r in found.newest],
+        refusals=[
+            ConnectorsRefusal(
+                source=r.source,
+                line=r.line,
+                lines=r.lines,
+                runs=r.runs,
+                last_at=db.parse_time(r.last_at),
+            )
+            for r in found.refusals
+        ],
+        previous=ConnectorsPrevious(
+            since=db.parse_time(before.since),
+            until=db.parse_time(before.until),
+            runs=before.runs,
+            short=before.short,
+            refused=before.refused,
+        ),
+    )
+
+
+def connectors_summary(backend: Backend, ctx: Context, days: int) -> ConnectorsSummary:
+    """How each source's runs of the last `days` local days ended, in `connectors_report`'s figures for a card.
+
+    Returns:
+        Each source now, its runs, and each day's short ones; nothing of the window before read.
+    """
+    now = backend.clock()
+    # One snapshot, as the report reads them.
+    with db.read_snapshot(ctx.conn):
+        sources = connector_runs.statuses(ctx.conn, ctx.config, now)
+        found = connector_runs.report(ctx.conn, ctx.config, now, days)
+    return ConnectorsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        sources=[_connector_source(s) for s in sources],
+        runs=[_source_runs(s) for s in found.sources],
+        per_day=[ConnectorsDay(day=d.day, start=db.parse_time(d.start), short=list(d.short)) for d in found.per_day],
+    )
+
+
 def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
     """Where the last `days` local days' review feedback came from, by the backend's clock, and what answering cost.
 
@@ -252,14 +410,17 @@ def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
         turnarounds=len(found.turnarounds),
         median_turnaround_hours=_hours(found.median_turnaround_whole),
         median_turnaround=_turnaround(found.median_turnaround),
-        per_day=[
-            ReviewsDay(
-                day=d.day,
-                start=db.parse_time(d.start),
-                first_reviews=list(d.first_reviews),
-                median_wait_hours=_hours(d.median_wait),
+        per_day=[_review_day(d) for d in found.per_day],
+        activity=[
+            ReviewsActivity(
+                day=a.day,
+                author=a.author,
+                approved=a.approved,
+                changes_requested=a.changes_requested,
+                commented=a.commented,
+                comments=a.comments,
             )
-            for d in found.per_day
+            for a in found.activity
         ],
         reviewers=[
             ReviewsReviewer(
@@ -299,34 +460,39 @@ def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
     )
 
 
+def reviews_summary(backend: Backend, ctx: Context, days: int) -> ReviewsSummary:
+    """The last `days` local days' reviews and how soon first reviews came, in `reviews_report`'s figures for a card.
+
+    Returns:
+        The figures, and each day's first reviews; nothing of the window before read.
+    """
+    [found] = review_report.windows(ctx.conn, [spend.window(backend.clock(), days)])
+    return ReviewsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        reviews=found.reviews,
+        pull_requests=len(found.prs),
+        median_first_review_hours=_hours(found.median_wait),
+        per_day=[_review_day(d) for d in found.per_day],
+    )
+
+
 def plans_report(backend: Backend, ctx: Context, days: int) -> PlansReport:
     """How the plans written over the last `days` local days were approved, by the backend's clock, and what followed.
 
     Returns:
         The report, with the level `policy.planner_may_approve` is at now.
     """
-    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days)
+    repliers = ctx.config.trust.authorized_repliers
+    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days, repliers=repliers)
     return PlansReport(
         days=found.days,
         since=db.parse_time(found.since),
         until=db.parse_time(found.until),
         level=cast("PlanLevel", str(ctx.config.policy.planner_may_approve)),
         plans=[_plan(p) for p in found.plans],
-        groups=[
-            PlansGroup(
-                level=_level(g.level),
-                outcome=_approved(g.outcome),
-                plans=g.plans,
-                median_hours_to_approve=_hours(g.median_to_approve),
-                median_lines=g.median_lines,
-                median_words=g.median_words,
-                implemented=g.implemented,
-                with_resume=g.with_resume,
-                resumes=g.resumes,
-                done=g.done,
-            )
-            for g in found.groups
-        ],
+        groups=[_plans_group(g) for g in found.groups],
         lengths=[
             PlansLength(
                 low=n.low,
@@ -339,6 +505,144 @@ def plans_report(backend: Backend, ctx: Context, days: int) -> PlansReport:
         ],
         page_lines=plan_report.PAGE_LINES,
         outcomes={o: found.count(o) for o in plan_report.Outcome},
+    )
+
+
+def plans_summary(backend: Backend, ctx: Context, days: int) -> PlansSummary:
+    """How the plans written over the last `days` local days were approved, in `plans_report`'s figures for a card.
+
+    Returns:
+        How many plans, how many an `implement` followed and needed a resume, and the outcomes; none of the plans
+        listed, and none of them measured, as nothing here shows a length.
+    """
+    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days, measure=False)
+    return PlansSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        plans=len(found.plans),
+        implemented=sum(g.implemented for g in found.groups),
+        with_resume=sum(g.with_resume for g in found.groups),
+        outcomes={o: found.count(o) for o in plan_report.Outcome},
+    )
+
+
+def skills_report(backend: Backend, ctx: Context, days: int) -> SkillsReport:
+    """Which skills the agent runs of the last `days` local days were offered and loaded, by the backend's clock.
+
+    Returns:
+        The report, each count of tokens an estimate, with the window before's headline figures beside it.
+    """
+    now = backend.clock()
+    # One snapshot, so a run recorded between the reads is in both windows' or neither's.
+    with db.read_snapshot(ctx.conn):
+        found = skill_report.report(ctx.conn, now, days)
+        before = skill_report.between(ctx.conn, *spend.window_before(found.since, days))
+    return SkillsReport(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        offered=found.offered,
+        unused=found.unused,
+        loads=found.loads,
+        unnamed=found.unnamed,
+        runs=found.runs,
+        unanswered=found.unanswered,
+        unasked=found.unasked,
+        listed=found.listed,
+        unsized=found.unsized,
+        unread=found.unread,
+        counted=found.counted,
+        est_front_matter_tokens=found.sent_tokens,
+        est_call_tokens=found.call_tokens,
+        skills=[_skill(s) for s in found.skills],
+        agents=[_skill_agent(a) for a in found.agents],
+        previous=SkillsPrevious(
+            since=db.parse_time(before.since),
+            until=db.parse_time(before.until),
+            offered=before.offered,
+            unused=before.unused,
+            est_call_tokens=before.call_tokens,
+        ),
+    )
+
+
+def skills_summary(backend: Backend, ctx: Context, days: int) -> SkillsSummary:
+    """Which skills the agent runs of the last `days` local days were offered and loaded, in `skills_report`'s figures.
+
+    Returns:
+        The figures a card shows, each count of tokens an estimate; nothing of the window before read.
+    """
+    found = skill_report.report(ctx.conn, backend.clock(), days)
+    return SkillsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        offered=found.offered,
+        unused=found.unused,
+        uncountable=sum(1 for s in found.skills if not s.countable and s.offered > 0),
+        loads=found.loads,
+        listed=found.listed,
+        counted=found.counted,
+        est_call_tokens=found.call_tokens,
+    )
+
+
+def tools_report(backend: Backend, ctx: Context, days: int) -> ToolsReport:
+    """Which MCP servers and tools the agent runs of the last `days` local days were offered and called.
+
+    By the backend's clock.
+
+    Returns:
+        The report, each count of tokens an estimate, with the window before's headline figures beside it.
+    """
+    now = backend.clock()
+    # One snapshot, so a run recorded between the reads is in both windows' or neither's.
+    with db.read_snapshot(ctx.conn):
+        found = tool_report.report(ctx.conn, now, days)
+        before = tool_report.between(ctx.conn, *spend.window_before(found.since, days))
+    return ToolsReport(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        servers=found.servers,
+        tools=found.tools,
+        unused=found.unused,
+        calls=found.calls,
+        errors=found.errors,
+        runs=found.runs,
+        unanswered=found.unanswered,
+        unasked=found.unasked,
+        rows=[_tool_row(r) for r in found.rows],
+        agents=[_tool_agent(a) for a in found.agents],
+        previous=ToolsPrevious(
+            since=db.parse_time(before.since),
+            until=db.parse_time(before.until),
+            servers=before.servers,
+            tools=before.tools,
+            unused=before.unused,
+            calls=before.calls,
+            errors=before.errors,
+        ),
+    )
+
+
+def tools_summary(backend: Backend, ctx: Context, days: int) -> ToolsSummary:
+    """Which MCP servers and tools the agent runs of the last `days` local days were offered and called, for a card.
+
+    Returns:
+        `tools_report`'s headline figures alone; nothing of the window before read.
+    """
+    found = tool_report.report(ctx.conn, backend.clock(), days)
+    return ToolsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        servers=found.servers,
+        tools=found.tools,
+        unused=found.unused,
+        calls=found.calls,
+        errors=found.errors,
     )
 
 
@@ -460,6 +764,7 @@ def _failure(found: health.Failure) -> HealthFailure:
 def _refusal(found: health.Refusal) -> HealthRefusal:
     return HealthRefusal(
         guard=found.guard,
+        subjects=found.subjects,
         decisions=found.decisions,
         ticks=found.ticks,
         last_tick=found.last_tick,
@@ -470,6 +775,7 @@ def _refusal(found: health.Refusal) -> HealthRefusal:
                 pr=a.pr,
                 kind=a.kind,
                 decisions=a.decisions,
+                ticks=a.ticks,
                 last_tick=a.last_tick,
             )
             for a in found.asks
@@ -511,6 +817,195 @@ def _counts(found: Mapping[spend.Kind, int]) -> HealthCounts:
     )
 
 
+def _connector_source(found: connector_runs.SourceStatus) -> ConnectorsSource:
+    latest = found.latest
+    return ConnectorsSource(
+        name=found.name,
+        kind=_kind(found.kind),
+        run_id=None if latest is None else latest.id,
+        tick_id=None if latest is None else latest.tick_id,
+        status=None if latest is None else _status(latest.status),
+        ended_at=None if latest is None else db.parse_time(latest.ended_at),
+        missed=None if latest is None else latest.missed,
+        oldest_at=_time(found.oldest),
+        never=found.never,
+        stale=found.stale,
+        through=found.through,
+    )
+
+
+def _source_runs(found: connector_runs.SourceRuns) -> ConnectorsSourceRuns:
+    return ConnectorsSourceRuns(
+        source=found.source,
+        kind=_kind(found.kind),
+        runs=found.runs,
+        ticks=found.ticks,
+        polls=found.polls,
+        ok=found.ok,
+        partial=found.partial,
+        failed=found.failed,
+        median_minutes=found.median_minutes,
+        p90_minutes=found.p90_minutes,
+        longest_minutes=found.longest_minutes,
+        limit_minutes=found.limit_minutes,
+        recorded=dict(found.recorded),
+        refused=dict(found.refused),
+    )
+
+
+def _connector_run(found: records.ConnectorRun) -> ConnectorsRun:
+    started = db.parse_time(found.started_at)
+    return ConnectorsRun(
+        id=found.id,
+        source=found.source,
+        kind=_kind(found.kind),
+        tick_id=found.tick_id,
+        started_at=started,
+        minutes=max((db.parse_time(found.ended_at) - started).total_seconds() / 60, 0.0),
+        status=_status(found.status),
+        missed=found.missed or "",
+        stderr=found.stderr,
+    )
+
+
+# A source's kind as the API names it.
+def _kind(kind: SourceKind) -> ConnectorKind:
+    match kind:
+        case SourceKind.TRACKER:
+            return "tracker"
+        case SourceKind.VCS:
+            return "vcs"
+        case SourceKind.ARTIFACTS:
+            return "artifacts"
+        case SourceKind.SLACK:
+            return "slack"
+        case _:
+            assert_never(kind)
+
+
+# How a source's run ended, as the API names it.
+def _status(status: ConnectorRunStatus) -> ConnectorStatus:
+    match status:
+        case ConnectorRunStatus.OK:
+            return "ok"
+        case ConnectorRunStatus.PARTIAL:
+            return "partial"
+        case ConnectorRunStatus.FAILED:
+            return "failed"
+        case _:
+            assert_never(status)
+
+
+# About how many tokens a count of characters is, an estimate; None where there is no count.
+def _est_tokens(chars: int | None) -> int | None:
+    return None if chars is None else chars // spend.CHARS_PER_TOKEN
+
+
+def _skill(found: skill_report.Skill) -> SkillsSkill:
+    return SkillsSkill(
+        name=found.name,
+        countable=found.countable,
+        unused=found.unused,
+        offered=found.offered,
+        loaded=found.loaded,
+        unoffered=found.unoffered,
+        loads=found.loads,
+        failed=found.failed,
+        est_body_tokens=found.result_chars // spend.CHARS_PER_TOKEN,
+        front_matter_chars=found.front_matter_chars,
+        est_call_tokens=_est_tokens(found.front_matter_chars),
+        counted=found.counted,
+        calls=found.calls,
+        est_front_matter_tokens=found.sent_chars // spend.CHARS_PER_TOKEN if found.counted else None,
+        uses=[
+            SkillsUse(
+                agent=u.agent,
+                offered=u.offered,
+                loaded=u.loaded,
+                unoffered=u.unoffered,
+                loads=u.loads,
+                failed=u.failed,
+                est_body_tokens=u.result_tokens,
+                front_matter_chars=u.front_matter_chars,
+                est_call_tokens=_est_tokens(u.front_matter_chars),
+                counted=u.counted,
+                calls=u.calls,
+                est_front_matter_tokens=u.sent_tokens,
+            )
+            for u in found.uses
+        ],
+    )
+
+
+def _skill_agent(found: skill_report.Agent) -> SkillsAgent:
+    # With no run answered for, nothing says what it was offered: not known, where an agent offered none is 0.
+    answered = found.said > 0
+    return SkillsAgent(
+        agent=found.agent,
+        runs=found.runs,
+        unanswered=found.unanswered,
+        unasked=found.unasked,
+        listed=found.listed,
+        unsized=found.unsized,
+        unread=found.unread,
+        counted=found.counted,
+        calls=found.calls,
+        skills=found.skills if answered else None,
+        unused=found.unused if answered else None,
+        loads=found.loads,
+        unnamed=found.unnamed,
+        est_call_tokens=found.call_tokens,
+        est_front_matter_tokens=found.sent_tokens,
+    )
+
+
+def _tool_row(found: tool_report.Row) -> ToolsRow:
+    return ToolsRow(
+        kind=found.kind,
+        name=found.name,
+        server=found.server,
+        listed=found.listed,
+        unused=found.unused,
+        offered=found.offered,
+        partial=found.partial,
+        called=found.called,
+        unoffered=found.runs - found.called,
+        calls=found.calls,
+        errors=found.errors,
+        est_result_tokens=found.result_chars // spend.CHARS_PER_TOKEN,
+        uses=[
+            ToolsUse(
+                agent=u.agent,
+                offered=u.offered,
+                partial=u.partial,
+                called=u.called,
+                unoffered=u.unoffered,
+                calls=u.calls,
+                errors=u.errors,
+                est_result_tokens=u.result_chars // spend.CHARS_PER_TOKEN,
+            )
+            for u in found.uses
+        ],
+    )
+
+
+def _tool_agent(found: tool_report.Agent) -> ToolsAgent:
+    # With no run answered for, nothing says what it was offered: not known, where an agent offered none is 0.
+    answered = found.said > 0
+    return ToolsAgent(
+        agent=found.agent,
+        runs=found.runs,
+        unanswered=found.unanswered,
+        unasked=found.unasked,
+        servers=found.servers if answered else None,
+        tools=found.tools if answered else None,
+        unused=found.unused if answered else None,
+        calls=found.calls,
+        errors=found.errors,
+        est_result_tokens=found.result_chars // spend.CHARS_PER_TOKEN,
+    )
+
+
 def _fix(found: ci.Fix) -> CiFix:
     return CiFix(
         run_id=found.run_id,
@@ -535,6 +1030,15 @@ def _kick(found: ci.Kick) -> CiKick:
         red_before=list(found.red_before),
         still_red=list(found.still_red),
         checked=found.checked,
+    )
+
+
+def _review_day(found: review_report.Day) -> ReviewsDay:
+    return ReviewsDay(
+        day=found.day,
+        start=db.parse_time(found.start),
+        first_reviews=list(found.first_reviews),
+        median_wait_hours=_hours(found.median_wait),
     )
 
 
@@ -588,10 +1092,26 @@ def _turnaround(found: review_report.Turnaround | None) -> ReviewsTurnaround | N
     if found is None:
         return None
     return ReviewsTurnaround(
-        to_plan_hours=found.to_plan.total_seconds() / 3600,
-        to_approval_hours=found.to_approval.total_seconds() / 3600,
+        to_plan_hours=_hours(found.to_plan),
+        to_approval_hours=_hours(found.to_approval),
         to_resume_hours=found.to_resume.total_seconds() / 3600,
         to_push_hours=found.to_push.total_seconds() / 3600,
+    )
+
+
+def _plans_group(found: plan_report.Group) -> PlansGroup:
+    return PlansGroup(
+        level=_level(found.level),
+        replan=found.replan,
+        outcome=_approved(found.outcome),
+        plans=found.plans,
+        median_hours_to_approve=_hours(found.median_to_approve),
+        median_lines=found.median_lines,
+        median_words=found.median_words,
+        implemented=found.implemented,
+        with_resume=found.with_resume,
+        resumes=found.resumes,
+        done=found.done,
     )
 
 

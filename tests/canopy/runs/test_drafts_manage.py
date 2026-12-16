@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from unittest import mock
 
 import pytest
@@ -39,11 +39,11 @@ if TYPE_CHECKING:
     from canopy.infra import logs, procs
     from tests.canopy.scenario_helpers import Scenario
 
-PR = DRAFTS_PR
-OLD = "2020-01-01T00:00:00Z"
-ISSUE = "https://github.com/acme/api/issues/1"
+PR: Final = DRAFTS_PR
+OLD: Final = "2020-01-01T00:00:00Z"
+ISSUE: Final = "https://github.com/acme/api/issues/1"
 #: A resume of KEY for a conflict on its PR: a reason no observation has to authorize, which the drafts do not need.
-RESUME = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
+RESUME: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
 
 
 def drafted_run(scenario: Scenario, state: Path, entries: object, connect: Mapping[str, object] | None = None) -> int:
@@ -152,7 +152,10 @@ def test_a_comment_since_the_draft_refuses_the_send_once_and_names_it(scenario: 
     run_id = drafted_run(scenario, github_state, [thread(501)])
     state = state_of(github_state)
     newer = {**comment(510, author="bob", body="Also the docstring."), "time": "2099-01-01T00:00:00Z"}
-    state["prs"][PR]["reviews"].append(newer)
+    # A sign-off the operator ignores, newer still, is no comment to read before sending (DESIGN §30).
+    scenario.configures("private", connect={"ignore_comments": ["I looked at this"]})
+    signed = {**comment(511, author="bob", body="I looked at this"), "time": "2099-01-02T00:00:00Z"}
+    state["prs"][PR]["reviews"] += [newer, signed]
     github_state.write_text(json.dumps(state))
     wanted = hashed(scenario.conn, run_id, 1)
     err = scenario.operator("draft", "send", f"run:{run_id}", wanted, code=1).err
@@ -520,6 +523,75 @@ def test_a_reply_taken_out_of_the_staged_review_before_it_is_submitted_is_droppe
     assert first.why == "taken out of the review you staged before you submitted it"
     assert second.status is DraftStatus.SENT
     assert drafts.sent_by_pr(conn)[PR]["comments"] == [second.sent_comment_id]
+
+
+def own_pending(state: Path, **keys: object) -> None:
+    """Give the operator a pending review of their own on the PR, opened on GitHub, with `keys` set in the state."""
+    found = state_of(state)
+    found["prs"][PR]["reviews"].append(
+        {
+            "item": "review",
+            "id": 77,
+            "author": "me",
+            "bot": False,
+            "state": "pending",
+            "time": OLD,
+            "body": "Mine.",
+            "url": f"{PR}#pullrequestreview-77",
+        },
+    )
+    state.write_text(json.dumps({**found, **keys}))
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_stage_into_the_operators_review_github_refused_at_once_claims_nothing_of_its_body(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """Counted by its replies, none of which landed: the body GitHub may have taken is not said to be missing."""
+    conn = scenario.conn
+    entries = [thread(501), {"on": "pr", "pr": PR, "text": "Done."}]
+    run_id = drafted_run(scenario, github_state, entries)
+    own_pending(github_state, post="joined_none")
+    wanted = [hashed(conn, run_id, n) for n in (1, 2)]
+    failed = scenario.operator("draft", "stage", f"run:{run_id}", *wanted, code=1).out
+    assert "none of its replies are in your pending review on GitHub" in failed
+    assert "staging again adds only what is missing" in failed
+    assert "nothing was added" not in failed
+    assert {(d.status, d.pending_review) for d in all_drafts(conn)} == {(DraftStatus.WAITING, None)}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_staging_where_the_operator_has_a_pending_review_adds_to_it_and_never_names_it_to_delete(
+    scenario: Scenario,
+    github_state: Path,
+    ctx: Context,
+) -> None:
+    conn = scenario.conn
+    entries = [thread(501), thread(502, "answered", "Because."), {"on": "pr", "pr": PR, "text": "Done."}]
+    run_id = drafted_run(scenario, github_state, entries)
+    own_pending(github_state, post="joined_partial")
+    wanted = [hashed(conn, run_id, n) for n in (1, 2, 3)]
+    failed = scenario.operator("draft", "stage", f"run:{run_id}", *wanted, code=1).out
+    assert "GitHub refused part of it: 1 of its 2 replies are in your pending review on GitHub" in failed
+    assert {(d.status, d.pending_review) for d in all_drafts(conn)} == {(DraftStatus.WAITING, None)}
+    found = state_of(github_state)
+    del found["post"]
+    github_state.write_text(json.dumps(found))
+    staged = scenario.operator("draft", "stage", f"run:{run_id}", *wanted)
+    assert f"Added run {run_id}'s drafts 1, 2, 3 to your pending review on {PR}, keeping what it held" in staged.out
+    assert [r["delete_pending"] for r in reads(github_state, "post")] == [None, None]
+    lines = state_of(github_state)["prs"][PR]["reviews"]
+    assert sorted(line["body"] for line in lines if line.get("review") == 77) == ["Because.", "Renamed."]
+    assert next(line for line in lines if line["id"] == 77)["body"] == "Mine.\n\nDone."
+    first, second, body = all_drafts(conn)
+    assert {d.status for d in (first, second, body)} == {DraftStatus.STAGED}
+    assert {(d.pending_review, d.pending_review_id) for d in (first, second, body)} == {(None, 77)}
+    tick_reads(ctx)
+    assert {d.status for d in all_drafts(conn)} == {DraftStatus.STAGED}
+    on_github(github_state, 77, then="submit")
+    tick_reads(ctx)
+    assert {d.status for d in all_drafts(conn)} == {DraftStatus.SENT}
 
 
 @pytest.mark.usefixtures("git_pool")

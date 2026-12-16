@@ -29,7 +29,8 @@ export default defineConfig({
     // failed, so a flake is told from a break at a glance, and is fixed, never let through.
     retries: process.env.CI ? 1 : 0,
     failOnFlakyTests: Boolean(process.env.CI),
-    reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+    // `github` names each failed test in an annotation on the run's page, so none is looked for in the log.
+    reporter: process.env.CI ? [['list'], ['github'], ['html', { open: 'never' }]] : 'list',
     expect: {
         // Fonts are self-hosted, animations are frozen, and what changes with the run rather than the page (the
         // version, the mock's temporary paths) is hidden by screenshot.css, so two runs on CI's runner draw the same

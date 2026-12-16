@@ -3,20 +3,27 @@
   '''
   Plans written over 7 days, since 2026-10-02 UTC: how they were approved, and what their PRs needed after.
   6 plans: 3 approved, 1 by the planner; 1 sent back, 1 dropped, 1 waiting on you.
+  Of the 2 sent back or dropped, 0 had a reply on their ticket, 1 only a plan comment, 1 neither.
   
-  Approved, by the level their planner was offered and how they went:
-  level       how         plans  edited  commented  replanned  to approve  lines  words  built  resumed  resumes  done
-  off         as written      1       0          0          0       1h00m     71    121      1        0        0     1
-  strict      planner         1       0          0          0           -      3      3      1        1        2     0
-  unrecorded  revised         1       1          0          1       3h00m    232   4005      0        0        0     0
+  Approved, by the level their planner was offered and how they went, replans apart:
+  level               how         plans  edited  commented  replied  to approve  lines  words  built  done  resumed  resumes
+  off                 as written      1       0          0        0       1h00m     71    121      1     1        0        0
+  strict              planner         1       0          0        0           -      3      3      1     0        0        0
+  unrecorded, replan  revised         1       1          0        0       3h00m    232   4005      0     0        0        0
+  
+  First plans, where the planner approved any, by its effort estimate and who approved them:
+  level   effort  by       plans  done  resumed  resumes  per plan
+  strict  small   planner      1     0        0        0         -
   
   Approved by you, by length in the plan editor's lines (50 a page):
   lines    plans  to approve  as written
   50-99        1       1h00m           1
   200-299      1       3h00m           0
   
-  Built counts the plans an implement followed; resumed, those of them whose ticket then needed a resume. A
-  ticket's resumes keep coming until it is done: done counts the plans whose resumes are final.
+  A replan was written after an earlier plan of its ticket. Commented counts the plans with a comment in
+  their plan threads; replied, those with your message on their ticket or an authorized replier's comment on
+  it, while they waited. Built counts the plans an implement followed. A ticket's resumes keep coming until it
+  is done, so resumed and resumes count only the done: those whose ticket then needed a resume, and every one.
   policy.planner_may_approve is strict now.
   '''
 # ---

@@ -9,15 +9,15 @@ operator asked for that tick. Workers already dispatched are not touched.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, records, sql
 
 if TYPE_CHECKING:
     import sqlite3
 
-# The channel of a pause or resume from the loop's own terminal, beside `cli` and `web` (DESIGN §22).
-LOOP = "loop"
+#: The channel of a pause or resume from the loop's own terminal, beside `cli` and `web` (DESIGN §22).
+LOOP: Final = "loop"
 
 
 @dataclass(frozen=True)
@@ -34,8 +34,8 @@ def paused(conn: sqlite3.Connection) -> Paused | None:
     Returns:
         When the loop was paused and through which channel, or None if it is not paused.
     """
-    row = sql.execute(conn, sql.select("paused_at, channel").from_("pause").where("id = 1")).fetchone()
-    return Paused(str(row["paused_at"]), str(row["channel"])) if row is not None else None
+    row = records.select(records.Pause).where("id = 1").one(conn)
+    return Paused(row.paused_at, row.channel) if row is not None else None
 
 
 def pause(conn: sqlite3.Connection, *, channel: str) -> bool:

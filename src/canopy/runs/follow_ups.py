@@ -6,6 +6,8 @@ checks each entry alone, on its text, since the harness reads no tracker (D003),
 run; a refused entry is named in the run's note and stored with its result, and raises `follow_up_unrecorded`
 (`unrecorded`) until the run's ticket is done or forgotten. A recorded follow-up authorizes nothing: the run's close
 tells the sinks once (`follow_ups.filed`, DESIGN §20); a label or the operator's start authorizes it, as any ticket.
+What became of it the tracker source records as it reads it, asked for each one not seen closed (`ask`, `note_read`),
+and `fates` reads back with its first run.
 """
 
 from __future__ import annotations
@@ -14,7 +16,8 @@ import json
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, cast
+from datetime import timedelta
+from typing import TYPE_CHECKING, Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
@@ -22,15 +25,23 @@ from canopy.core import contract, conversation, db, records, sql
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from collections.abc import Set as AbstractSet
+    from datetime import datetime
 
 #: Where a run's stored result keeps the entries `_run` refused: the valid keys, and how many were not valid keys.
-STORED = "follow_ups_unrecorded"
+STORED: Final = "follow_ups_unrecorded"
 #: The attention item a refused entry raises, about the run's ticket (DESIGN §14).
-REASON = "follow_up_unrecorded"
+REASON: Final = "follow_up_unrecorded"
 #: How many refused keys a note or an item names; the rest are counted.
-MAX_NAMED = 20
+MAX_NAMED: Final = 20
 #: How long an attention item's detail may be.
-MAX_DETAIL = 2000
+MAX_DETAIL: Final = 2000
+#: How long after canopy last asked for a follow-up not seen closed, or last read it, it is asked for again.
+READ_EVERY: Final = timedelta(hours=1)
+#: The most follow-ups one read of the tracker source is asked for.
+MAX_READ: Final = 100
+#: How many reads in a row may miss a follow-up, one the tracker cannot read, before it is no longer asked for.
+MAX_MISSES: Final = 3
 
 
 class _Reported(BaseModel):
@@ -122,7 +133,7 @@ class TaskGroup(BaseModel):
 
 
 #: The group's name, a worker's and a task's.
-GROUP = "created"
+GROUP: Final = "created"
 
 
 def may_file(conn: sqlite3.Connection, key: str, *, limit: int) -> bool:
@@ -202,6 +213,83 @@ def record(conn: sqlite3.Connection, checked: Checked, *, parent: str, run_id: i
 
 
 @dataclass(frozen=True)
+class Fate(records.FollowUp):
+    """A follow-up with what became of it (DESIGN §18): a `records.FollowUp`, and read as one, with its first run."""
+
+    #: Its ticket's first run, and when it started; None for a follow-up never worked.
+    first_run_id: int | None = None
+    first_run_at: str | None = None
+    #: When the tracker source last read it; None for one never read.
+    read_at: str | None = None
+
+
+def fates(conn: sqlite3.Connection, parent: str) -> list[Fate]:
+    """Return what became of each follow-up `parent`'s runs filed, as the tracker source last read it (DESIGN §18).
+
+    Returns:
+        Each follow-up, in the order filed.
+    """
+    query = (
+        sql.select("f.*, r.id AS first_run_id, r.started_at AS first_run_at, o.observed_at AS read_at")
+        .from_("follow_ups f")
+        .left_join("runs r ON r.id = (SELECT min(id) FROM runs WHERE ticket_key = f.key)")
+        .left_join("observed_tickets o ON o.key = f.key")
+        .where("f.parent_key = ?", parent)
+        .order_by("f.at, f.key")
+    )
+    return records.fetch_all(conn, Fate, query)
+
+
+def ask(conn: sqlite3.Connection, now: datetime, *, room: int, skip: AbstractSet[str]) -> list[str]:
+    """Choose the follow-ups the tracker source is asked for now, and record that canopy asked (DESIGN §18, §30).
+
+    Each one not seen closed, not missed by `MAX_MISSES` reads in a row, not in `skip`, and neither asked for nor read
+    within `READ_EVERY`; at most `room`, what the request has left, and `MAX_READ`. One never asked for comes first,
+    then the one asked for longest ago, so none waits behind newer ones. One the query finds is read with it, so only
+    the others are asked for, each about once an hour until a read sees it closed.
+
+    Returns:
+        Their keys, in that order.
+    """
+    limit = min(room, MAX_READ)
+    if limit <= 0:
+        return []
+    since = db.format_time(now - READ_EVERY)
+    due = (
+        sql.select("f.key")
+        .from_("follow_ups f")
+        .left_join("observed_tickets o ON o.key = f.key")
+        .where("f.closed_at IS NULL")
+        .where("f.misses < ?", MAX_MISSES)
+        .where_not_in("f.key", skip)
+        .where("(f.asked_at IS NULL OR f.asked_at < ?)", since)
+        .where("(o.observed_at IS NULL OR o.observed_at < ?)", since)
+        .order_by("f.asked_at IS NOT NULL, f.asked_at, f.at, f.key")
+        .limit(limit)
+    )
+    with db.transaction(conn):
+        keys = records.fetch_values(conn, str, due)
+        if keys:
+            records.update(records.FollowUp).set(asked_at=db.format_time(now)).where_in("key", keys).run(conn)
+    return keys
+
+
+def note_read(conn: sqlite3.Connection, asked: Collection[str], whole: AbstractSet[str]) -> None:
+    """Count a miss for each follow-up among `asked`, the keys a read that ended was asked for, it did not read whole.
+
+    One it read whole has its count cleared. A read that ended without its `end` line is no read, and is not noted.
+    """
+    known = records.fetch_values(conn, str, sql.select("key").from_("follow_ups").where_in("key", asked))
+    read = [k for k in known if k in whole]
+    missed = [k for k in known if k not in whole]
+    with db.transaction(conn):
+        if read:
+            records.update(records.FollowUp).set(misses=0).where_in("key", read).run(conn)
+        if missed:
+            records.update(records.FollowUp).set_to("misses = misses + 1").where_in("key", missed).run(conn)
+
+
+@dataclass(frozen=True)
 class Item:
     """The attention item the harness raises about follow-ups a run reported and the journal did not record."""
 
@@ -220,7 +308,7 @@ def unrecorded(conn: sqlite3.Connection) -> list[Item]:
         One item per ticket, by key.
     """
     refused = (
-        sql.select("r.id, r.ticket_key, r.result_json")
+        records.view(_ReportedRun, "r.id, r.ticket_key, r.result_json")
         .from_("runs r")
         .join("tickets t ON t.key = r.ticket_key")
         .where("t.done = 0")
@@ -229,13 +317,12 @@ def unrecorded(conn: sqlite3.Connection) -> list[Item]:
         .where("json_type(r.result_json, ?) = 'object'", f"$.{STORED}")
         .order_by("r.ticket_key, r.id")
     )
-    rows = sql.execute(conn, refused).fetchall()
     by_ticket: dict[str, list[str]] = {}
-    for row in rows:
-        stored = contract.stored_object(row["result_json"]).get(STORED)
+    for row in refused.all(conn):
+        stored = contract.stored_object(row.result_json).get(STORED)
         said = _said(cast("Mapping[str, object]", stored)) if isinstance(stored, dict) else ""
         if said:
-            by_ticket.setdefault(str(row["ticket_key"]), []).append(f"run:{row['id']} reported {said}")
+            by_ticket.setdefault(row.ticket_key, []).append(f"run:{row.id} reported {said}")
     return [
         Item(
             key,
@@ -247,6 +334,15 @@ def unrecorded(conn: sqlite3.Connection) -> list[Item]:
         )
         for key, runs in sorted(by_ticket.items())
     ]
+
+
+@dataclass(frozen=True)
+class _ReportedRun(records.View):
+    """A run whose stored result holds follow-ups canopy did not record."""
+
+    id: int
+    ticket_key: str
+    result_json: str
 
 
 def known_ticket(conn: sqlite3.Connection, key: str) -> bool:
@@ -262,8 +358,7 @@ def known_ticket(conn: sqlite3.Connection, key: str) -> bool:
         sql.select("1").from_("split_children").where("child_key = ?", key),
         every=True,
     )
-    # The LIMIT is the compound's, so it is written whole.
-    return sql.execute(conn, sql.frag("{} LIMIT 1", names)).fetchone() is not None
+    return records.exists(conn, names)
 
 
 def record_follow_up(conn: sqlite3.Connection, key: str, parent: str, run_id: int, repo: str | None) -> bool:
@@ -321,8 +416,8 @@ def _check_entry(conn: sqlite3.Connection, key: str, repo: object, *, parent: st
 
 def _note_late(conn: sqlite3.Connection, run_id: int, late: Iterable[str]) -> None:
     # Name the keys another run recorded first in run `run_id`'s note and stored refusals, as `check` names its own.
-    row = sql.execute(conn, sql.select("result_json").from_("runs").where("id = ?", run_id)).fetchone()
-    result = contract.stored_object(row[0] if row is not None else None)
+    stored = records.fetch_value(conn, str, sql.select("result_json").from_("runs").where("id = ?", run_id))
+    result = contract.stored_object(stored)
     keys = list(late)
     added = "; ".join(f"{key}: another run recorded it first" for key in keys)
     note = str(result.get("harness") or "")

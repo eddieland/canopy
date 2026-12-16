@@ -187,7 +187,7 @@ in this repository names them. They are named if the operator calls stage 2, fro
 files by extension, taken then; a language whose wheel ships no tags query gets a vendored one, as stage 2 says.
 Stage 1 begun 2026-11-11, at the operator's ask, for the
 workers, against the fakes: the three keys, the tree in an `implement`'s and a `resume`'s prompt, a joint run's per
-repository, DESIGN §46, and TRUST_MODEL T1, T3, T6, and T7. Chosen conservatively, for the operator to change. The tree
+repository, DESIGN §47, and TRUST_MODEL T1, T3, T6, and T7. Chosen conservatively, for the operator to change. The tree
 is read in the leased slot at dispatch, before `_run` fetches, so it is as the lease last fetched it, and the outline
 names the ref: an `implement`'s base, a `resume`'s branch. A `resume` whose branch changed nothing yet is opened by the
 ticket's words. Beyond aider's split, the commonest words of English prose rank nothing and a plain plural is its

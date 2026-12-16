@@ -134,9 +134,12 @@ not go in the middle of the sequence.
 - [What a run changed](RUN_CHANGES.md): what a worker's or a task's run leaves of its push, the commits its branch went
   from and to and the diff between them, kept for the operator.
   - [45. What a run changed](RUN_CHANGES.md#45-what-a-run-changed)
+- [The comment on a done ticket](DONE_COMMENTS.md): the one comment canopy posts of its own, on a public ticket it
+  marks done.
+  - [46. The comment on a done ticket](DONE_COMMENTS.md#46-the-comment-on-a-done-ticket)
 - [A code outline for agents](OUTLINE.md): the tree of a repository's code a worker's prompt starts with, opened
   where its work is.
-  - [46. A code outline for agents](OUTLINE.md#46-a-code-outline-for-agents)
+  - [47. A code outline for agents](OUTLINE.md#47-a-code-outline-for-agents)
 
 ## 1. Problem
 
@@ -233,13 +236,15 @@ packages/        uv workspace members: separate programs canopy ships, run only 
                  (§20) and the sandbox wrapper (§24); canopy-http, the HTTP client those programs share (D130);
                  canopy-mcp, the MCP protocol canopy's servers share (D124); and the review bench, a dev tool canopy
                  neither ships nor runs
+codemods/        canopy's own codemods, which the dev tool brash runs with its own; never shipped
 ui/              the web UI (D079): a Vite and React app, its own rules in ui/AGENTS.md and ui/DESIGN.md
 ```
 
 `prompts/`, `personas/`, `agents/`, `skills/`, and `operator-skill/` live under `.agents/` in this repository; the
-wheel bundles them with `migrations/` and the built UI. canopy installs from git with `uv tool install` (D046), which
-puts `canopy` and every shipped workspace member's script on `PATH`. Dispatch, chores, and reviews start their detached
-processes via `sys.executable -m canopy`, so whatever runs canopy must be an interpreter that imports it.
+wheel bundles them with `migrations/` and the built UI. canopy installs from PyPI as `eddieland-canopy` with
+`uv tool install` (D046), which puts `canopy` and every shipped workspace member's script on `PATH`. Dispatch, chores,
+and reviews start their detached processes via `sys.executable -m canopy`, so whatever runs canopy must be an
+interpreter that imports it.
 
 Where later work goes:
 

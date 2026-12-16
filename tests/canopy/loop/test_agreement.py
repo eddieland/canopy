@@ -146,7 +146,40 @@ def test_a_disagreement_is_listed_once_per_ticket_and_reason_with_the_overseers_
         third,
     )
     assert found.why.startswith("decided wait, allowed ")
+    assert (found.decided, found.allowed) == (("wait",), tuple(sorted(phases.ALLOWS[Phase.READY])))
     assert found.rationale == "no capacity"
+
+
+def test_a_row_is_counted_again_over_the_tickets_it_alone_held_for(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """A ticket under two rows counts against each, and under neither alone; one phase-only is counted apart."""
+    db.set_unit(conn, "PROJ-1", str(canopy_env.root), "repo", phase=Phase.CI_RUNNING)
+    db.set_unit(conn, "PROJ-2", str(canopy_env.root), "repo", phase=Phase.CI_RUNNING)
+    both = [
+        phases.Derived("PROJ-1", None, (), candidate=True, closed=False),
+        phases.Derived("PROJ-1", "repo", (Phase.CI_RED, Phase.CHANGES_REQUESTED)),
+    ]
+    red = [
+        phases.Derived("PROJ-2", None, (), candidate=True, closed=False),
+        phases.Derived("PROJ-2", "repo", (Phase.CI_RED,)),
+    ]
+    # Each unit is left at `ci_running`, which no row held: PROJ-1's `done` is allowed by neither row, PROJ-2's `wait`
+    # by `ci_red`, so only its phase is wrong.
+    decided = {"PROJ-1": [("done", "shelved", Decider.OVERSEER)], "PROJ-2": [("wait", "rerun", Decider.OVERSEER)]}
+    ticked(canopy_env, conn, [*both, *red], decided)
+    found = agreement.agreement(conn, datetime.now(UTC), 1)
+
+    def counts(rows: Sequence[agreement.RowCounts]) -> list[tuple[str, int, int, int, int, int]]:
+        return [(r.row, r.decisions, r.disagrees, r.phase_only, r.disagreeing, r.disagreeing_phase_only) for r in rows]
+
+    assert counts(found.rows) == [("ci_red", 2, 2, 1, 2, 1), ("changes_requested", 1, 1, 0, 1, 0)]
+    assert counts(found.alone) == [("ci_red", 1, 1, 1, 1, 1)]
+    as_json = found.as_json()
+    assert as_json["alone"] == [vars(r) for r in found.alone]
+    assert as_json["alone"] != as_json["rows"]
+    assert sorted((d.ticket_key, d.mismatch) for d in found.disagreements) == [("PROJ-1", "both"), ("PROJ-2", "phase")]
 
 
 def test_the_same_disagreement_across_ticks_is_one_entry_with_its_span(
@@ -161,6 +194,96 @@ def test_the_same_disagreement_across_ticks_is_one_entry_with_its_span(
     ]
     [found] = agreement.agreement(conn, datetime.now(UTC), 1).disagreements
     assert (found.ticks, found.first_tick, found.last_tick, found.rationale) == (2, *ticks, "busier")
+
+
+def test_a_rows_disagreements_are_grouped_by_what_they_share(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """One pattern per decision the row did not allow and phase left, with its count, tickets, and a few rationales.
+
+    Those about the decision come first, the most frequent first; a phase's pattern leaves out the decision, which the
+    row allowed. The examples are each a different ticket's latest, newest first, those with a rationale before.
+    """
+    waiting = ("PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4", "PROJ-7", "PROJ-8")
+    keys = (*waiting, "PROJ-5", "PROJ-6")
+    derived = [phases.Derived(key, None, (Phase.READY,), candidate=True, closed=False) for key in keys]
+    overseer = Decider.OVERSEER
+    said = {"PROJ-1": "busy", "PROJ-2": "", "PROJ-3": "full", "PROJ-4": "later", "PROJ-7": "x7", "PROJ-8": "x8"}
+    first = ticked(
+        canopy_env,
+        conn,
+        derived[: len(waiting)],
+        {key: [("wait", said[key], overseer)] for key in waiting},
+        left=dict.fromkeys(waiting, Phase.READY),
+    )
+    # PROJ-5's dispatch is one `ready` allows, but it is left `blocked`, which no row held: the phase alone is wrong.
+    second = ticked(
+        canopy_env,
+        conn,
+        [derived[0], *derived[-2:]],
+        {
+            "PROJ-1": [("wait", "busier", overseer)],
+            "PROJ-5": [("dispatch:implement", "go", overseer)],
+            "PROJ-6": [("done", "shipped", overseer)],
+        },
+        left={"PROJ-1": Phase.READY, "PROJ-5": Phase.BLOCKED, "PROJ-6": Phase.READY},
+    )
+    found = agreement.agreement(conn, datetime.now(UTC), 1)
+    assert [(p.row, p.mismatch, p.decided, p.left, p.decisions, p.tickets) for p in found.patterns] == [
+        ("ready", "action", ("wait",), (), 7, tuple(sorted(waiting))),
+        ("ready", "action", ("done",), (), 1, ("PROJ-6",)),
+        ("ready", "phase", (), ("blocked",), 1, ("PROJ-5",)),
+    ]
+    assert [(e.ticket_key, e.tick, e.rationale) for e in found.patterns[0].examples] == [
+        ("PROJ-1", second, "busier"),
+        ("PROJ-3", first, "full"),
+        ("PROJ-4", first, "later"),
+    ]
+    [ready] = found.rows
+    assert ready.disagrees == sum(p.decisions for p in found.patterns)
+    patterns = agreement_cli.render(found)
+    start = patterns.index(next(line for line in patterns if line.startswith("Disagreements by pattern")))
+    waited = "PROJ-1, PROJ-2, PROJ-3, PROJ-4, PROJ-7 and 1 more"
+    assert patterns[start + 1 : start + 9] == [
+        f"  ready  [action]  decided wait: 7 decisions, 6 situations ({waited})",
+        f"      PROJ-1, tick {second}: busier",
+        f"      PROJ-3, tick {first}: full",
+        f"      PROJ-4, tick {first}: later",
+        "  ready  [action]  decided done: 1 decision, 1 situation (PROJ-6)",
+        f"      PROJ-6, tick {second}: shipped",
+        "  ready  [phase]  left blocked: 1 decision, 1 situation (PROJ-5)",
+        f"      PROJ-5, tick {second}: go",
+    ]
+    as_json = found.as_json()["patterns"]
+    assert isinstance(as_json, list)
+    assert as_json[2] == {
+        "row": "ready",
+        "mismatch": "phase",
+        "decided": [],
+        "left": ["blocked"],
+        "decisions": 1,
+        "tickets": ["PROJ-5"],
+        "examples": [{"ticket_key": "PROJ-5", "tick": second, "rationale": "go"}],
+    }
+
+
+def test_a_ticket_under_two_rows_shares_a_pattern_in_each(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """A disagreement counts against each row that held, so it is in a pattern of each; no decision is `nothing`."""
+    db.set_unit(conn, "PROJ-1", str(canopy_env.root), "repo", phase=Phase.CI_RUNNING)
+    derived = [
+        phases.Derived("PROJ-1", None, (), candidate=True, closed=False),
+        phases.Derived("PROJ-1", "repo", (Phase.CI_RED, Phase.CHANGES_REQUESTED)),
+    ]
+    ticked(canopy_env, conn, derived, {})
+    found = agreement.agreement(conn, datetime.now(UTC), 1)
+    assert [(p.row, p.mismatch, p.decided, p.left, p.tickets) for p in found.patterns] == [
+        ("ci_red", "both", (), ("ci_running",), ("PROJ-1",)),
+        ("changes_requested", "both", (), ("ci_running",), ("PROJ-1",)),
+    ]
+    assert "  ci_red  [both]  decided nothing, left ci_running: 1 decision, 1 situation (PROJ-1)" in (
+        agreement_cli.render(found)
+    )
 
 
 def test_each_source_counts_its_runs_and_seconds(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
@@ -182,7 +305,7 @@ def test_a_window_of_only_stale_tickets_prints_no_row(canopy_env: CanopyEnv, con
     found = agreement.agreement(conn, datetime.now(UTC), 1)
     assert (list(found.rows), found.stale) == ([], 1)
     assert agreement_cli.render(found)[2:4] == [
-        "row  decisions  agree  disagree  situations  disagreeing",
+        "row  decisions  agree  disagree  phase only  situations  disagreeing  phase only",
         "Stale, counted apart: 1 decision on 1 ticket.",
     ]
 
@@ -233,8 +356,21 @@ def test_canopy_agreement_prints_the_last_days(canopy_env: CanopyEnv, capsys: py
         "decisions": 3,
         "agrees": 2,
         "disagrees": 1,
+        "phase_only": 0,
         "situations": 1,
         "disagreeing": 1,
+        "disagreeing_phase_only": 0,
     }
+    assert found["alone"] == found["rows"]
+    assert found["disagreements"][0]["mismatch"] == "action"
     assert found["disagreements"][0]["rows"] == ["ready"]
+    assert found["disagreements"][0]["decided"] == ["wait"]
+    assert found["disagreements"][0]["allowed"] == sorted(phases.ALLOWS[Phase.READY])
+    [pattern] = found["patterns"]
+    assert (pattern["row"], pattern["decided"], pattern["left"], pattern["tickets"]) == (
+        "ready",
+        ["wait"],
+        [],
+        ["PROJ-1"],
+    )
     assert main(["agreement", "--days", "0"]) == 2

@@ -59,8 +59,8 @@ import { useTheme } from '@/theme/use-theme'
 
 /**
  * What this browser keeps (the theme, the clock, a plan's text size, the send key, chores' findings on the attention
- * list, the review personas, the fun, the session), the loop settings of the workspace's config, and
- * reloading the loop's config.
+ * list, the review personas, the fun, the session), the loop settings of the workspace's config and its agents'
+ * models, the standing instructions files it names, and reloading the loop's config.
  */
 export const Route = createFileRoute('/settings')({
     component: SettingsPage,
@@ -111,7 +111,8 @@ function SettingsPage() {
             <PageHeader title="Settings">
                 The theme, the clock, a plan&apos;s text size, the send key, chores&apos; findings on the attention
                 list, your review personas, and the fun are kept in this browser. Everything else canopy reads from its
-                config files, whose loop settings can be changed here.
+                config files, whose loop settings and agents&apos; models, and the standing instructions files they
+                name, can be changed here.
             </PageHeader>
             <ThemePanel />
             <ClockPanel />
@@ -120,6 +121,7 @@ function SettingsPage() {
             <AttentionPanel />
             <ReviewsPanel />
             <NoticePanel />
+            <InstructionsLinkPanel />
             <LimitsPanel />
             <ModelsPanel />
             <SkillsPanel />
@@ -159,18 +161,23 @@ function ThemePanel() {
             </div>
             <PaletteRow theme="light" value={palettes.light} options={paletteOptions('light')}>
                 The light theme&apos;s palette: lavender, which tints the canvas with the accent&apos;s hue, a warm
-                off-white, a soft sage, an editor scheme&apos;s light tones, each with an accent of its own, or Pulp,
-                Gruvbox&apos;s inked as a comic.
+                off-white, a soft sage, sunlight through a canopy of leaves, a pond with a koi in it, an editor
+                scheme&apos;s light tones, each with an accent of its own, or Pulp, Gruvbox&apos;s inked as a comic.
             </PaletteRow>
             <PaletteRow theme="dark" value={palettes.dark} options={paletteOptions('dark')}>
-                The dark theme&apos;s: an indigo slate, a plain grey, a near black, a deep forest green, a plum, or a
-                scheme&apos;s dark tones, each with an accent of its own, or Pulp, Gruvbox&apos;s inked as a comic.
+                The dark theme&apos;s: an indigo slate, a plain grey, a near black, a deep forest green, a plum, a night
+                sky full of stars, or a scheme&apos;s dark tones, each with an accent of its own, or Pulp,
+                Gruvbox&apos;s inked as a comic.
             </PaletteRow>
         </Panel>
     )
 }
 
-/** One theme's palette, beside the line that says what each is, each item described on hover too. */
+/**
+ * One theme's palette, beside the line that says what each is, each item described on hover too. Where the line would
+ * be left less than 22rem beside the picker, the picker drops under it instead, and wraps where it is wider than the
+ * panel.
+ */
 function PaletteRow<T extends ResolvedTheme>({
     theme,
     value,
@@ -183,9 +190,14 @@ function PaletteRow<T extends ResolvedTheme>({
     children: ReactNode
 }) {
     return (
-        <div className="flex items-center justify-between gap-4 border-b p-3 last:border-b-0">
-            <p className="max-w-3xl text-sm text-muted-foreground">{children}</p>
-            <ToggleGroup type="single" value={value} aria-label={theme === 'light' ? 'Light palette' : 'Dark palette'}>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b p-3 last:border-b-0">
+            <p className="max-w-3xl grow basis-88 text-sm text-muted-foreground">{children}</p>
+            <ToggleGroup
+                type="single"
+                value={value}
+                aria-label={theme === 'light' ? 'Light palette' : 'Dark palette'}
+                className="max-w-full flex-wrap"
+            >
                 {options.map((option) => (
                     <ToggleGroupItem
                         key={option.value}
@@ -542,7 +554,7 @@ function ShellShop() {
                     </div>
                 </div>
                 <CollapsibleContent asChild>
-                    <ul className="grid grid-cols-2 gap-2 border-t p-3 sm:grid-cols-5">
+                    <ul className="grid grid-cols-2 gap-2 border-t p-3 sm:grid-cols-3">
                         {SHELLS.map((shell) => (
                             <ShellItem
                                 key={shell.id}
@@ -795,6 +807,27 @@ function AttentionPanel() {
     )
 }
 
+/** Where each agent's standing instructions are read and edited: a page of their own, an editor each. */
+function InstructionsLinkPanel() {
+    return (
+        <Panel>
+            <PanelHeader label="Standing instructions" />
+            <div className="flex items-center justify-between gap-4 p-3">
+                <p className="text-sm text-muted-foreground">
+                    What the worker, overseer, reviewer, and chores hear from you on every run: the files your config
+                    names, read and edited here.
+                </p>
+                <Button asChild variant="outline" data-testid="instructions-open">
+                    <Link to="/settings/instructions">
+                        Open
+                        <ChevronRight />
+                    </Link>
+                </Button>
+            </div>
+        </Panel>
+    )
+}
+
 /** Where the loop settings are changed: a page of their own, as many as they are. */
 function LimitsPanel() {
     return (
@@ -839,8 +872,8 @@ function SkillsPanel() {
 }
 
 /**
- * The model config chooses for each agent and each chore, read only: the operator chooses one in the file alone, and a
- * ticket's override on its own page.
+ * The model config chooses for each agent, picked from a menu and written to the workspace's own config, and each
+ * chore's, read only; a ticket's override is on its own page.
  */
 function ModelsPanel() {
     return (

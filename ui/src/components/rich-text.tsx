@@ -9,9 +9,10 @@ import { PullRequestLink } from '@/components/pull-request-link'
 import { RunLink } from '@/components/run-link'
 import { splitLinks } from '@/lib/links'
 import type { Piece } from '@/lib/links'
+import { markOverflowEdges } from '@/lib/overflow-edges'
 import { isPullRequest, pullRequestLabel } from '@/lib/pull-request-label'
 import { splitRunRefs } from '@/lib/refs'
-import { ALIGN, clamp, codeSpans, parse } from '@/lib/rich-text'
+import { ALIGN, clamp, codeSpans, inline, parse } from '@/lib/rich-text'
 import type { Align, Block, Inline, Line, Run } from '@/lib/rich-text'
 import { cn } from '@/lib/utils'
 
@@ -54,11 +55,20 @@ export function RichText({
     return (
         <div className={cn('flex min-w-0 flex-col gap-1.5 text-sm wrap-break-word', className)}>
             {shown.map((block, i) => (
-                <BlockView key={i} block={block} prose={prose} look={{ pullRequests, raised }} />
+                <BlockView key={i} block={block} prose={prose} look={{ pullRequests, raised, links: true }} />
             ))}
             {cut.hidden > 0 && <MoreLines hidden={cut.hidden} open={open} onToggle={() => setOpen(!open)} />}
         </div>
     )
+}
+
+/**
+ * One line an agent wrote, set as a line of `RichText` is: its code spans as code, its **strong**, *emphasis*, and
+ * ~~struck~~ runs marked, and nothing else read, as for a question's options. It is untrusted, so every piece is React
+ * text; its URLs are links unless `links` is false, as inside a button or an element that is already a link.
+ */
+export function InlineText({ text, links = true }: { text: string; links?: boolean }) {
+    return <LineView line={inline(text)} look={{ pullRequests: false, raised: false, links }} />
 }
 
 /**
@@ -96,10 +106,12 @@ function HarnessText({ part, links }: { part: Piece; links: boolean }) {
     return links ? <LinkedText text={part.text} /> : part.text
 }
 
-// How a piece is drawn where the text sits: its PRs named, and a fenced block on the canvas when the surface is raised.
+// How a piece is drawn where the text sits: its PRs named, a fenced block on the canvas when the surface is raised, and
+// its URLs linked unless it sits inside a control.
 interface Look {
     pullRequests: boolean
     raised: boolean
+    links: boolean
 }
 
 function BlockView({ block, prose, look }: { block: Block; prose: boolean; look: Look }) {
@@ -159,12 +171,12 @@ function BlockView({ block, prose, look }: { block: Block; prose: boolean; look:
         }
         case 'table': {
             return (
-                <div className="overflow-x-auto">
-                    <table className="border-collapse text-left">
+                <div ref={(box) => (box === null ? undefined : markOverflowEdges(box))} className="edge-fade">
+                    <table className="document-table">
                         <thead>
-                            <tr className="border-b">
+                            <tr>
                                 {block.head.map((line, i) => (
-                                    <th key={i} scope="col" className={cn(cellClass(block.align[i]), 'font-medium')}>
+                                    <th key={i} scope="col" className={cellClass(block.align[i])}>
                                         <LineView line={line} look={look} />
                                     </th>
                                 ))}
@@ -172,7 +184,7 @@ function BlockView({ block, prose, look }: { block: Block; prose: boolean; look:
                         </thead>
                         <tbody>
                             {block.rows.map((row, i) => (
-                                <tr key={i} className="border-b last:border-b-0">
+                                <tr key={i}>
                                     {row.map((line, j) => (
                                         <td key={j} className={cellClass(block.align[j])}>
                                             <LineView line={line} look={look} />
@@ -200,9 +212,9 @@ function BlockView({ block, prose, look }: { block: Block; prose: boolean; look:
     }
 }
 
-// A table cell's class, set as its column's delimiter row asks.
-function cellClass(align: Align): string {
-    return cn('px-2 py-1 align-top first:pl-0 last:pr-0', align && ALIGN[align])
+// A table cell's alignment, as its column's delimiter row asks; the rest is the table's (`document-table`).
+function cellClass(align: Align): string | undefined {
+    return align ? ALIGN[align] : undefined
 }
 
 function LineView({ line, look }: { line: Line; look: Look }) {
@@ -212,14 +224,14 @@ function LineView({ line, look }: { line: Line; look: Look }) {
 function InlineView({ piece, look }: { piece: Inline; look: Look }) {
     switch (piece.kind) {
         case 'text': {
-            return <LinkedText text={piece.text} pullRequests={look.pullRequests} />
+            return look.links ? <LinkedText text={piece.text} pullRequests={look.pullRequests} /> : piece.text
         }
         case 'strong':
         case 'em':
         case 'del': {
             return (
                 <Mark run={piece.kind}>
-                    <LinkedText text={piece.text} pullRequests={look.pullRequests} />
+                    {look.links ? <LinkedText text={piece.text} pullRequests={look.pullRequests} /> : piece.text}
                 </Mark>
             )
         }

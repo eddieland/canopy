@@ -4,7 +4,6 @@
 import type { SpendBreakdownRange } from '@/api/queries'
 import { SPEND_KINDS } from '@/api/types'
 import type {
-    SpendBreakdown,
     SpendCosts,
     SpendDay,
     SpendGroup,
@@ -12,6 +11,7 @@ import type {
     SpendModel,
     SpendMonth,
     SpendSessions,
+    SpendSummary,
     SpendTicket,
     SpendTool,
     SpendUnpriced,
@@ -134,9 +134,12 @@ export const GROUP_HINT: Record<SpendGroup, string> = {
 
 /**
  * The spend page's description, the window's state: what it cost and what it got done, as
- * `$10.51 over 7 days · 2 tickets done`. What the page shows on every visit is its title's help.
+ * `$10.51 over 7 days · 2 tickets done`. What the page shows on every visit is its title's help. Its card's summary
+ * says it in days alone.
  */
-export function spendLine(found: Pick<SpendBreakdown, 'days' | 'hours' | 'done' | 'totals'>): string {
+export function spendLine(
+    found: Pick<SpendSummary, 'done' | 'totals'> & { days: number | null; hours?: number | null },
+): string {
     return `${costText(found.totals.total)} over ${windowName(found)} · ${counted(found.done, 'ticket')} done`
 }
 
@@ -347,7 +350,8 @@ export type ToolRow = Omit<SpendTool, 'kind'>
 /**
  * The By model table's rows: one kind's as the server sent them, or with no kind each model summed over every kind,
  * the most costly first and the runs no session named a model for last, those `unread` before those read that named
- * none. A run has one kind, so the runs add up.
+ * none. A run has one kind, so the runs add up. A model's runs that `asked` for another, as a router's did, stay a row
+ * of their own.
  */
 export function modelRows(models: readonly SpendModel[], kind: SpendKind | undefined): ModelRow[] {
     if (kind !== undefined) {
@@ -362,6 +366,8 @@ export function modelRows(models: readonly SpendModel[], kind: SpendKind | undef
         } else {
             seen.runs += m.runs
             seen.replies += m.replies
+            seen.ended += m.ended
+            seen.failed += m.failed
             seen.cost_usd = addCost(seen.cost_usd, m.cost_usd)
             seen.workspace_runs = addCost(seen.workspace_runs, m.workspace_runs)
             seen.workspace_cost_usd = addCost(seen.workspace_cost_usd, m.workspace_cost_usd)
@@ -378,12 +384,12 @@ export function modelRows(models: readonly SpendModel[], kind: SpendKind | undef
 }
 
 /**
- * What tells a By model row from the others of its table: its model, else whether its runs are `unread` or `none`,
- * each its own row.
+ * What tells a By model row from the others of its table: its model, with the other its runs `asked` for when they
+ * did, else whether its runs are `unread` or `none`, each its own row.
  */
-export function modelKey(row: Pick<ModelRow, 'model' | 'unread'>): string {
+export function modelKey(row: Pick<ModelRow, 'model' | 'unread'> & Partial<Pick<ModelRow, 'asked'>>): string {
     if (row.model !== null) {
-        return row.model
+        return typeof row.asked === 'string' ? `${row.model} via ${row.asked}` : row.model
     }
     return row.unread ? UNREAD : 'none'
 }
@@ -404,6 +410,19 @@ export const RUNS_KIND: Record<SpendKind, RunsOf | null> = {
 /** The models the runs page can list runs of: those that served a kind it lists by model (`RUNS_KIND`). */
 export function listedModels(models: readonly SpendModel[]): ReadonlySet<string> {
     return new Set(models.flatMap((m) => (m.model === null || RUNS_KIND[m.kind] === null ? [] : [m.model])))
+}
+
+/** How many of a By model row's ended runs failed, as the Health page counts them; a dash when none ended. */
+export function modelFailedText(row: Pick<ModelRow, 'ended' | 'failed'>): string {
+    return row.ended === 0 ? '–' : String(row.failed)
+}
+
+/** What a By model row's failed cell counts, on its hover: `2 of 14 runs failed, 14%`. Undefined when none ended. */
+export function modelFailedHint(row: Pick<ModelRow, 'ended' | 'failed'>): string | undefined {
+    if (row.ended === 0) {
+        return undefined
+    }
+    return `${row.failed} of ${counted(row.ended, 'run')} failed, ${shareText(row.failed / row.ended)}`
 }
 
 /** What a By model row's runs spent each, on average: its cost over its runs; null when they reported none. */

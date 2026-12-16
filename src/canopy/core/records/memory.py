@@ -62,8 +62,12 @@ class RunMemory(Row):
     run_id: int
     ticket_notes: MemoryMode
     proposals: MemoryMode
-    # A JSON list of the entries refused from the run's result, each the field, the key if valid, and why.
+    #: A JSON list of the entries refused from the run's result, each the field, the key if valid, and why.
     refused: str
+    #: How many of its ticket's notes, and of the lessons for its repositories, the digest's cap left out of its
+    #: prompt; None for a tier it was not served at `use`, and on a run from before canopy kept them.
+    notes_left_out: int | None
+    lessons_left_out: int | None
 
 
 @dataclass(frozen=True)
@@ -74,7 +78,7 @@ class MemoryRead(Row):
 
     run_id: int
     memory_id: int
-    # What the run said of it; None when it cited it in neither list, and for every read from before runs were named.
+    #: What the run said of it; None when it cited it in neither list, and for every read from before runs were named.
     cited: MemoryCited | None
 
 

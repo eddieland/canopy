@@ -18,6 +18,8 @@ import { keys, ticketPlanQuery } from '@/api/queries'
 import type { PlanChanged, PlanFile, PlanSummary, TicketPlans } from '@/api/types'
 import { Age } from '@/components/age'
 import { ApprovedBand } from '@/components/approved-band'
+import { ConfirmLeave } from '@/components/confirm-leave'
+import { CopyablePath } from '@/components/copy-button'
 import { Disclosure } from '@/components/disclosure'
 import { LinkedText } from '@/components/linked-text'
 import { Notice } from '@/components/notice'
@@ -27,15 +29,6 @@ import { PlanChip } from '@/components/plan-card'
 import { PlanEditor } from '@/components/plan-editor'
 import { RunLink } from '@/components/run-link'
 import { Chip } from '@/components/status'
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { PendingWork, usePending, usePendingWork } from '@/hooks/use-pending'
@@ -43,6 +36,7 @@ import { planText } from '@/lib/outcomes'
 import { planDecisions } from '@/lib/plan-decisions'
 import type { PlanDecision } from '@/lib/plan-decisions'
 import { clearPicks, pickOption, usePlanPicks } from '@/lib/plan-picks'
+import { printLine } from '@/lib/plan-print'
 import { approvedChanged, approveLabel, planNeededWhy, planWaits } from '@/lib/plan-state'
 import { fromServer, MAX_NOTES, movedAnchors, threadChanges, unread } from '@/lib/plan-threads'
 import type { PlanThread, ThreadChange } from '@/lib/plan-threads'
@@ -111,8 +105,10 @@ export function TicketPlan({ ticketKey, plans }: { ticketKey: string; plans: Tic
             {earlier.length > 0 && <EarlierPlans ticketKey={ticketKey} plans={earlier} />}
             <ConfirmLeave
                 open={leaving.status === 'blocked'}
-                edits={held.has('edit')}
-                words={held.has('words')}
+                lost={[
+                    ...(held.has('edit') ? ['your edits to the plan are not saved'] : []),
+                    ...(held.has('words') ? ['what you wrote in a comment is not sent'] : []),
+                ]}
                 onStay={() => leaving.reset?.()}
                 onLeave={() => leaving.proceed?.()}
             />
@@ -130,9 +126,9 @@ function emptyText(plans: TicketPlans): string {
 
 /**
  * The plan's state in a sentence or two, its page's description: the run that wrote it, its approval, what changed in
- * its file since, how much work its planner judged it, and what comes next. Its status and age are its panel's header,
- * and changes asked are the band under the page's header (`ChangesAsked`); with no plan, its panel says what comes,
- * and this says nothing.
+ * its file since, how much work its planner judged it, whether canopy counts it large, the split its planner
+ * recommends, what comes next, and where its file is. Its status and age are its panel's header, and changes asked are
+ * the band under the page's header (`ChangesAsked`); with no plan, its panel says what comes, and this says nothing.
  */
 export function PlanState({ plans }: { plans: TicketPlans }) {
     const newest = plans.newest
@@ -147,6 +143,19 @@ export function PlanState({ plans }: { plans: TicketPlans }) {
     const next: [string, ReactNode][] = []
     if (plan.effort !== null) {
         next.push(['effort', `Its planner judged it ${plan.effort} work.`])
+    }
+    if (plan.large && plan.steps !== null) {
+        next.push(['large', `It is large, at ${String(plan.steps)} steps.`])
+    }
+    if (plan.split === 'recommended') {
+        next.push([
+            'split',
+            <span key="split">
+                Its planner recommends a split
+                {plan.split_reason === null ? '.' : ': '}
+                {plan.split_reason !== null && <LinkedText text={plan.split_reason} />}
+            </span>,
+        ])
     }
     if (plans.planning !== null) {
         next.push(['planning', `Run ${plans.planning} is writing a new plan.`])
@@ -190,6 +199,10 @@ export function PlanState({ plans }: { plans: TicketPlans }) {
                     {sentence}
                 </Fragment>
             ))}
+            {/* Where its file is, on a line of its own, for the operator's own tools. */}
+            <span className="block" data-testid="plan-file-path">
+                Its file: <CopyablePath path={newest.path} label="plan path" />
+            </span>
         </>
     )
 }
@@ -353,15 +366,16 @@ function NewestPlan({
         setConfirming(false)
         // The comments the notes carry, resolved once they are sent: the implement has them, so they ask for nothing.
         const sent = notes === '' ? [] : notable.map((thread) => thread.id)
-        // Whether the journal holds the decision: a refused one keeps the picks it would have sent.
-        let made = false
+        // Whether the journal holds the decision: a refused one keeps the picks it would have sent. A field, not a
+        // variable: the compiler refuses a variable the async work reassigns.
+        const decision = { made: false }
         act(
             async () => {
                 if (dirty && action === 'approve') {
                     await save()
                 }
                 const decided = await decidePlan(ticketKey, action, notes === '' ? undefined : notes)
-                made = true
+                decision.made = true
                 await Promise.all(
                     sent.map(async (id) => changePlanThread(ticketKey, await serverId(id), { resolved: true })),
                 )
@@ -377,7 +391,7 @@ function NewestPlan({
             // Sent with the notes, or taken as the planner chose. Dropped once the plan is read again as decided, so
             // an answer just sent never shows as the planner's choice meanwhile.
             () => {
-                if (made) {
+                if (decision.made) {
                     clearPicks(ticketKey)
                 }
             },
@@ -419,6 +433,10 @@ function NewestPlan({
             editable={editable}
             edited={newest.edited}
             marks={ticketKey}
+            name={`${ticketKey}-plan-${newest.plan.id}`}
+            file={newest.archive_name}
+            unsaved={dirty}
+            printLine={printLine(ticketKey, newest.plan.id, newest.plan.status, newest.plan.created_at)}
             // A waiting plan that replaced one is read for what changed, so its changes show first.
             previous={
                 before !== undefined && typeof replaced?.text === 'string'
@@ -579,7 +597,14 @@ function EarlierPlan({ ticketKey, plan }: { ticketKey: string; plan: PlanSummary
                     )}
                     {found !== undefined && found.text !== null && (
                         <div className="flex flex-col gap-3 p-3">
-                            <PlanEditor markdown={found.text} threads={[]} onThreadsChange={ignore} editable={false} />
+                            <PlanEditor
+                                markdown={found.text}
+                                threads={[]}
+                                onThreadsChange={ignore}
+                                editable={false}
+                                name={`${ticketKey}-plan-${plan.id}`}
+                                file={found.archive_name}
+                            />
                             {found.persona !== null && <PersonaPanel persona={found.persona} />}
                         </div>
                     )}
@@ -592,47 +617,4 @@ function EarlierPlan({ ticketKey, plan }: { ticketKey: string; plan: PlanSummary
 // An earlier plan is read only: nothing changes its threads.
 function ignore(): void {
     // Nothing to do.
-}
-
-// Leaving the page with an edit not yet saved, or words in a comment not yet sent, asks first, as a document does:
-// Stay, which takes the focus and which Escape gives too, or Leave, which loses them.
-function ConfirmLeave({
-    open,
-    edits,
-    words,
-    onStay,
-    onLeave,
-}: {
-    open: boolean
-    edits: boolean
-    words: boolean
-    onStay: () => void
-    onLeave: () => void
-}) {
-    const lost = [edits && 'your edits to the plan are not saved', words && 'what you wrote in a comment is not sent']
-    return (
-        <AlertDialog
-            open={open}
-            onOpenChange={(next) => {
-                if (!next) {
-                    onStay()
-                }
-            }}
-        >
-            <AlertDialogContent>
-                <AlertDialogTitle>Leave this page?</AlertDialogTitle>
-                <AlertDialogDescription>{leaveText(lost.filter((part) => part !== false))}</AlertDialogDescription>
-                <AlertDialogFooter>
-                    <AlertDialogCancel>Stay</AlertDialogCancel>
-                    <AlertDialogAction onClick={onLeave}>Leave</AlertDialogAction>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
-    )
-}
-
-// What leaving loses, as a sentence: `Your edits to the plan are not saved, and what you wrote ... is not sent.`
-function leaveText(parts: string[]): string {
-    const said = parts.join(', and ')
-    return `${said.charAt(0).toUpperCase()}${said.slice(1)}.`
 }

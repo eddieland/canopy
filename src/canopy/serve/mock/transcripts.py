@@ -10,8 +10,9 @@ from __future__ import annotations
 import itertools
 import json
 from datetime import timedelta
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
+from canopy.core import git_tools
 from canopy.infra import logs
 from canopy.serve.mock import reviews
 from canopy.serve.mock.chores import LODASH
@@ -22,9 +23,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 #: The running runs, whose logs hold their workers' stdout so far.
-RUNNING_LOGS = ("41", "43")
+RUNNING_LOGS: Final = ("41", "43")
 
-_SEARCH_BOX = """\
+_SEARCH_BOX: Final = """\
 1\timport { useState } from 'react'
 2\t
 3\texport function SearchBox({ onSearch }: { onSearch: (q: string) => void }) {
@@ -33,8 +34,8 @@ _SEARCH_BOX = """\
 6\t}
 """
 
-# Shortened from what canopy renders, keeping its shape.
-_PROMPT_39 = """\
+#: Shortened from what canopy renders, keeping its shape.
+_PROMPT_39: Final = """\
 # canopy worker: implement
 
 You are working ticket ABC-099 in slot 3. Each repository listed below is checked out with a detached HEAD, at
@@ -61,7 +62,7 @@ None.
 
 End with one line of JSON: {"status": "done" | "failed" | "blocked", "summary": "...", "prs": {"<repo>": "<url>"}}
 """
-_PROMPT_TICK_2 = """\
+_PROMPT_TICK_2: Final = """\
 ## State
 
 {
@@ -75,7 +76,7 @@ _PROMPT_TICK_2 = """\
   "attention": []
 }
 """
-_PROMPT_CHORE_2 = """\
+_PROMPT_CHORE_2: Final = """\
 # canopy chore: deps
 
 Audit each repository's dependencies against the published advisories. Report each advisory that touches a lockfile
@@ -90,7 +91,7 @@ as a finding.
 
 None.
 """
-_PROMPT_REVIEW_4 = """\
+_PROMPT_REVIEW_4: Final = """\
 # canopy reviewer
 
 You are reviewing one pull request at one commit. You did not write it and you have no transcript of whoever did.
@@ -105,8 +106,8 @@ This is review 2 of at most 2 of this PR.
 
 The first review found a stale response could replace a newer one; check the abort.
 """
-# Run 40's setup command, as `_run` writes it before the worker starts (DESIGN §8), and its runtime's stderr.
-_SETUP_40 = """\
+#: Run 40's setup command, as `_run` writes it before the worker starts (DESIGN §8), and its runtime's stderr.
+_SETUP_40: Final = """\
 --- setup web stdout ---
 Lockfile is up to date, resolution step is skipped
 Packages: +412
@@ -114,10 +115,10 @@ Done in 6.2s
 --- setup web stderr ---
  WARN  deprecated inflight@1.0.6
 """
-_RUN_STDERR_40 = """\
+_RUN_STDERR_40: Final = """\
 ERROR 2026-10-08T09:41:12 +3m12s service=session error=rate limited: retry after 30s
 """
-_TICK_STDERR = """\
+_TICK_STDERR: Final = """\
 INFO  2026-10-08T11:00:00 +210ms service=default version=1.19.0 args=["run","--format","json"] opencode
 WARN  2026-10-08T11:00:01 +1043ms service=mcp key=jira error=timed out after 1000ms listing prompts
 """
@@ -261,6 +262,37 @@ def write(state_dir: Path, t0: datetime, slot: Callable[[str, int], str]) -> Non
                 "title": "src/login/LoginForm.tsx",
             },
         ),
+        # Its first update of where it stands, canopy's own tool's call (DESIGN §41): the card it posted then.
+        _tool(
+            s41,
+            1.05,
+            "canopy_run_status",
+            {
+                "status": "completed",
+                "input": {
+                    "summary": "Read the login form; adding the SSO callback first, then the button.",
+                    "now": "adding the SSO callback route",
+                    "next": ["wire the login button", "push", "open the PR"],
+                    "steps": [
+                        {"title": "Add the SSO callback route", "status": "working", "stage": "API"},
+                        {"title": "Wire the login button", "status": "not_started", "stage": "Web"},
+                        {"title": "Remember the last provider", "status": "not_started", "stage": "Web"},
+                        {"title": "Push and open the PR", "status": "not_started"},
+                    ],
+                    "question": {
+                        "ask": "Keep the password form beside the SSO button, or hide it behind a link?",
+                        "options": [
+                            "keep both side by side",
+                            "hide the form behind a link",
+                            "drop the password form",
+                        ],
+                        "recommend": "B",
+                    },
+                },
+                "output": "Shown to the operator. Post another update, with your whole progress, when where you "
+                "stand changes.",
+            },
+        ),
         _step(s41, 1.1, 0.2),
         _start(s41, 1.2),
         _done(s41, 27, "Run the login tests", "npm test -- login", "Tests: 4 passed, 4 total\n", seconds=12),
@@ -339,12 +371,16 @@ def write(state_dir: Path, t0: datetime, slot: Callable[[str, int], str]) -> Non
     review_4 = [
         _start(r4, -57.9),
         _text(r4, -57.8, "I'll read the diff against main, then each file it touches in full."),
-        _done(
+        # A reviewer reads its checkout through canopy's own git tools (DESIGN §27): the diff, as git printed it.
+        _tool(
             r4,
             -57.7,
-            "Diff against the base",
-            "git diff --stat main...HEAD",
-            " src/search/SearchBox.tsx |  4 +++-\n src/search/useSearch.ts  | 21 +++++++++++++++++++++\n",
+            "canopy_git_diff",
+            {
+                "status": "completed",
+                "input": {"base": "main", "head": "HEAD", "paths": ["src/search"]},
+                "output": f"{git_tools.DATA_NOTE}\n\n{reviews.DIFF_88}",
+            },
         ),
         _tool(
             r4,
@@ -361,7 +397,35 @@ def write(state_dir: Path, t0: datetime, slot: Callable[[str, int], str]) -> Non
         _step(r4, -57.4, 0.09, sent=18_200),
         _start(r4, -57.3),
         _text(r4, -57, "The abort is right. `setLoading(false)` only runs on success, so an error leaves it on."),
-        _done(r4, -56.6, "Find the other timings", "grep -rn '_MS =' src/config.ts", "export const TOAST_MS = 4000\n"),
+        _tool(
+            r4,
+            -56.6,
+            "canopy_git_grep",
+            {
+                "status": "completed",
+                "input": {"rev": "HEAD", "text": "_MS =", "paths": ["src/config.ts"], "context": 1},
+                "output": f"{git_tools.DATA_NOTE}\n\n"
+                + json.dumps(
+                    {
+                        "files": [
+                            {
+                                "path": "src/config.ts",
+                                "matched_lines": 1,
+                                "lines": [
+                                    {"line": 11, "text": "// How long a toast stays.", "match": False},
+                                    {"line": 12, "text": "export const TOAST_MS = 4000", "match": True},
+                                    {"line": 13, "text": "", "match": False},
+                                ],
+                            },
+                        ],
+                        "matched_lines": 1,
+                        "matched_files": 1,
+                        "more": False,
+                        "cut": None,
+                    },
+                ),
+            },
+        ),
         _step(r4, -56.5, 0.11, sent=21_400),
         _start(r4, -56.4),
         _text(r4, -56.1, reviews.LATEST.model_dump_json()),

@@ -26,8 +26,9 @@ a ticket's. That's deliberate: a chore reads text from people outside your queue
 words shouldn't hold a pen. When you already know what to change, that's a ticket, not a chore.
 
 Some chores canopy ships: `build-health` (red and flaky checks on main), `sentry-triage` (the errors nobody has
-acted on), `canopy-health` (what keeps failing in canopy itself, and the setting to tune), and `memory-tickets` (what
-workers learned that should become a ticket).
+acted on), `canopy-health` (what keeps failing in canopy itself, and the setting to tune), `memory-tickets` (what
+workers learned that should become a ticket), and `briefing`, which reports no findings at all: its summary is a few
+lines on what waits on you and who you're keeping waiting, sent to your sinks whole.
 [examples/chores](https://github.com/eddieland/canopy/tree/main/examples/chores) has those and a few dozen more ideas,
 from review queues to end-of-life runtimes.
 
@@ -41,16 +42,26 @@ when a due chore runs, each tick, within the hours you allowed it. The schedule 
 every 120 minutes" means no sooner, not on the dot.
 
 A chore runs on `runtime.models.chore` unless its table sets a `model` of its own, spelled the same way,
-`provider/model@variant` included; canopy runs it on a copy of its chore agent made for that model. A chore whose
-command runs an agent of your own can't take one: canopy doesn't write that agent's definition, so the model goes
+`provider/model@variant` included; canopy runs it on a copy of its chore agent made for that model. A chore that came
+with its own agent, as some `canopy chore install` sets up do, takes both the same way: canopy writes the model into
+the installed agent each time the chore runs. A chore whose command runs an agent of your own can't take one: canopy
+doesn't write that agent's definition, so the model goes
 there, and config refuses a `model` beside it rather than let two places disagree. [Settings](settings#models) shows
-which model each chore ends up on, and each run's page names the one it asked for, then the one that served it.
+which model each chore ends up on, and each run's page names the one it asked for, then the one that served it, as
+`canopy chore history NAME` and `canopy chore try NAME` do. `canopy models` checks a chore's own `model` against what
+the runtime lists, beside `[runtime.models]`.
 
 You don't have to start from a blank page. `canopy chore install` lists the chores canopy ships, and
 `canopy chore install NAME` copies one's prompt, its table, and the agent it runs if it comes with one into this
 workspace, then says what's left to set up. The copies stay put when canopy is upgraded. The command owns them, though:
 running it again puts the shipped version back over your edits. Steer an installed
-chore with notes instead (below), which it leaves alone.
+chore with notes instead (below), which it leaves alone. The list marks the ones installed here and says when canopy
+ships a newer version than yours, and `canopy chore diff NAME` shows what canopy changed since and what you did, so
+you can carry your edits across by hand instead of finding out which of them mattered the hard way. You needn't go
+looking: `canopy status` says so on the chore's line, and a band at the top of its page names both versions and the
+command. Or let `canopy chore install NAME --merge` carry them: it merges canopy's change into your copies and keeps
+your table as it is. Where its change and yours touch the same lines, it writes nothing and names the file, and the
+diff is yours to merge.
 
 [Chores](/chores) lists each chore: whether it's running, how its latest run ended and when, when it's due, its open
 findings and how many you dismissed, its schedule, and what its runs cost over the last day and month. While
@@ -135,8 +146,9 @@ reads its own chore's history and no other's, and the overseer reads none. You c
 
 A chore with an agent definition of your own needs `"canopy_chore_history": allow` among its permissions to look back.
 A chore's run also gets a second server, of canopy's own reports, for a chore that looks at canopy itself:
-`canopy_reports_health`, `-spend`, `-decisions`, `-show-run`, `-show-chore`, `-config-show`, and `-agents`, and agent
-memory's `canopy_reports_memory-lessons`, `-proposals`, and `-list`. Each says what its command prints, the JSON where
-the command has `--json`; there's no page of a ticket, which holds its conversation. The agent canopy ships reads none
-of them; yours allows the ones it needs, each by name, and needs no shell for them.
+`canopy_reports_health`, `-spend`, `-decisions`, `-show-run`, `-show-chore`, `-config-show`, and `-agents`, agent
+memory's `canopy_reports_memory-lessons`, `-proposals`, and `-list`, and `canopy_reports_waiting`, what waits on you.
+Each says what its command prints, the JSON where the command has `--json`; there's no page of a ticket, which holds
+its conversation. The agent canopy ships reads none of them; yours allows the ones it needs, each by name, and needs no
+shell for them.
 A sandboxed chore can't: the journal sits in the part of `.canopy/` its sandbox hides, so it makes do with its prompt.

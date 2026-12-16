@@ -200,11 +200,16 @@ describe('ticketDescription', () => {
             approved_channel: null,
             approved_reason: null,
             effort: null,
+            split: null,
+            split_reason: null,
+            steps: 2,
+            large: false,
             epic_plan: null,
         } as const
         const file = {
             plan,
             path: '/state/plans/ABC-1/41.md',
+            archive_name: '41-PROPOSED-plan.md',
             text: '# Plan\n',
             problem: null,
             sha256: 'abc',

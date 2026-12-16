@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal, assert_never
 
 from canopy.core import (
     connector_runs,
@@ -48,6 +48,7 @@ from canopy.core.vocab import (
     RunStatus,
     SourceKind,
     TicketState,
+    TickStatus,
 )
 from canopy.core.workspace import CheckRole
 from canopy.loop import attention, harness
@@ -61,18 +62,19 @@ if TYPE_CHECKING:
 
     from canopy.core.context import Context
 
-_DISPATCH = "dispatch:"
-_ATTENTION = attention.ACTION_PREFIX
-_RESUME = f"{_DISPATCH}resume"
-_FEEDBACK_PLAN = f"{_DISPATCH}feedback-plan"
-_ATTEMPT_LIMIT = f"{_ATTENTION}attempt_limit"
-_NEEDS_AUTHOR = f"{_ATTENTION}needs_author"
+_DISPATCH: Final = "dispatch:"
+_ATTENTION: Final = attention.ACTION_PREFIX
+_RESUME: Final = f"{_DISPATCH}resume"
+_FEEDBACK_PLAN: Final = f"{_DISPATCH}feedback-plan"
+_ATTEMPT_LIMIT: Final = f"{_ATTENTION}attempt_limit"
+_NEEDS_AUTHOR: Final = f"{_ATTENTION}needs_author"
 #: What the overseer may decide for a subject at each phase: §7's next action, and the attention items it records for
 #: it. A dispatch at its attempt limit is an attention item instead (§8); a resume may wait on a feedback plan (§32).
-ALLOWS: Mapping[Phase, AbstractSet[str]] = {
+#: A `blocked` ticket may be planned, as a `ready` one may: its plan does not wait on the blocker (§10, §25).
+ALLOWS: Final[Mapping[Phase, AbstractSet[str]]] = {
     Phase.READY: frozenset({f"{_DISPATCH}implement", f"{_DISPATCH}plan", _ATTEMPT_LIMIT}),
     Phase.PLAN_PROPOSED: frozenset({f"{_ATTENTION}plan_review", f"{_DISPATCH}plan", _ATTEMPT_LIMIT}),
-    Phase.BLOCKED: frozenset({f"{_DISPATCH}implement", "wait", _ATTEMPT_LIMIT}),
+    Phase.BLOCKED: frozenset({f"{_DISPATCH}implement", f"{_DISPATCH}plan", "wait", _ATTEMPT_LIMIT}),
     Phase.RUNNING: frozenset({"wait"}),
     Phase.PUSHED_NO_PR: frozenset({_RESUME, _ATTEMPT_LIMIT}),
     Phase.CONFLICTED: frozenset({_RESUME, _ATTEMPT_LIMIT}),
@@ -91,20 +93,25 @@ ALLOWS: Mapping[Phase, AbstractSet[str]] = {
 }
 #: The phase a decision moves its ticket to within the tick that made it: a worker it dispatched is running, so the
 #: overseer sets `running` at once, though the derivation, made before it decided, held the row that dispatched it.
-MOVES_TO: Mapping[str, Phase] = {
+MOVES_TO: Final[Mapping[str, Phase]] = {
     f"{_DISPATCH}implement": Phase.RUNNING,
     f"{_DISPATCH}plan": Phase.RUNNING,
     _RESUME: Phase.RUNNING,
     _FEEDBACK_PLAN: Phase.RUNNING,
 }
 #: What the overseer may decide for a ticket the tracker says is closed: mark it done (DESIGN §7).
-CLOSED_ALLOWS: AbstractSet[str] = frozenset({"done"})
+CLOSED_ALLOWS: Final[AbstractSet[str]] = frozenset({"done"})
 #: What it may decide for an open ticket no row holds for, such as one without a queue label.
-NONE_ALLOWS: AbstractSet[str] = frozenset({"skip", "wait"})
+NONE_ALLOWS: Final[AbstractSet[str]] = frozenset({"skip", "wait"})
+#: The phase a comparison says the overseer left a subject at when it set none.
+NO_PHASE: Final = "no phase"
 #: An observed label: its `name`, and `added_at`, None where the tracker does not say.
 type Label = dict[str, str | None]
 #: How a ticket compares with the overseer in one tick.
 type Verdict = Literal["agrees", "disagrees", "stale"]
+#: What a disagreement is about: `phase`, the overseer left a subject at a phase no row held for it, though its decision
+#: is one the rows that held allow; `action`, its decision is one no row allows, each phase one that held; or `both`.
+type Mismatch = Literal["phase", "action", "both"]
 
 
 @dataclass(frozen=True)
@@ -245,6 +252,16 @@ class Compared:
     verdict: Verdict
     #: Why it disagrees, or what is stale; None when it agrees.
     why: str | None = None
+    #: What a disagreement is about; None when it agrees or is stale.
+    mismatch: Mismatch | None = None
+    #: On a disagreement, the overseer's decision, its actions in the order recorded; empty otherwise, or when it
+    #: decided nothing.
+    decided: Sequence[str] = ()
+    #: On a disagreement, the actions the rows that held allow, sorted; empty otherwise, or when they allow none.
+    allowed: Sequence[str] = ()
+    #: On a disagreement about the phase, the phase the overseer left each subject at that no row held for, in the
+    #: subjects' order, `no phase` where it set none; empty otherwise.
+    left: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -254,10 +271,14 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     did, and its decision is one those rows allow. Its decision is its dispatches, waits, skips, and done marks, or,
     with none, the attention items the overseer recorded for it; the harness's items, refusals, and mirrors are not
     the overseer's choice. Where the harness raised an item from its cause on the ticket (`attention.FROM_CAUSES`), a
-    `wait` is allowed too: that item is the action its row names. A phase the ticket's own decision moved it to this
-    tick (`MOVES_TO`), such as `running` after a dispatch, stands for the row that allowed the decision. A subject with
-    no rows held is compared on the decision only, not its phase. A ticket with a stale subject is `stale`, never a
-    disagreement. A ticket the harness decided (DESIGN §37) is not compared: the overseer decided nothing about it.
+    `wait` is allowed too: that item is the action its row names. So it is where an item the overseer keeps stands on
+    the ticket (`core.kept_items`): it records the item once and a `wait` beside it from then on. A phase the ticket's
+    own decision moved it to this tick (`MOVES_TO`), such as `running` after a dispatch, stands for the row that
+    allowed the decision. A subject left at a phase no row held for is a disagreement, and the decision is then held
+    to what the rows that did hold allow, so the comparison says whether it is about the phase alone (`Mismatch`). A
+    subject with no rows held is compared on the decision only, not its phase. A ticket with a stale subject is
+    `stale`, never a disagreement. A ticket the harness decided (DESIGN §37) is not compared: the overseer decided
+    nothing about it.
 
     Returns:
         One comparison per ticket the tick derived, by key.
@@ -283,10 +304,12 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
             raised.add(d.ticket_key)
         elif _overseers(d):
             decided.setdefault(d.ticket_key, []).append(d.action)
+    compared = [key for key, subjects in by_ticket.items() if key in decided or not _unlisted(subjects)]
+    may_wait = raised | _kept(conn, tick_id, [key for key in compared if key not in by_harness])
     return [
-        _compared(key, subjects, decided.get(key, []), raised=key in raised)
-        for key, subjects in by_ticket.items()
-        if key not in by_harness and (key in decided or not _unlisted(subjects))
+        _compared(key, by_ticket[key], decided.get(key, []), may_wait=key in may_wait)
+        for key in compared
+        if key not in by_harness
     ]
 
 
@@ -352,15 +375,6 @@ def labels_of(seen: records.ObservedTicket) -> list[Label]:
     return [x for x in found if isinstance(x, dict) and isinstance(x.get("name"), str)]
 
 
-def blockers_of(seen: records.ObservedTicket) -> list[str]:
-    """The keys an observed ticket names as blocking it.
-
-    Returns:
-        The keys, in the tracker's order.
-    """
-    return [str(b) for b in json.loads(seen.blockers)]
-
-
 def branch_of(branches: Iterable[records.ObservedBranch], prefix: str, key: str, branch: str | None) -> str | None:
     """A ticket's branch among a repository's observed `branches`: `branch`, as recorded, or one named for it.
 
@@ -377,17 +391,26 @@ def branch_of(branches: Iterable[records.ObservedBranch], prefix: str, key: str,
 
 
 def is_feedback(review: records.ObservedReview) -> bool:
-    """Whether an observed review or review comment is feedback (DESIGN §7).
+    """Whether an observed review item is feedback (DESIGN §7).
+
+    A bot's comment on the PR's conversation is not: bots write and rewrite their summaries there (MEASUREMENTS
+    2026-10-15), while a bot's comment on a line of the diff says something of that line.
 
     Returns:
-        True for a review comment, a change request, and a review with something to say; False for an approval, a
-        dismissal, and an empty review.
+        True for a review comment, a person's comment on the PR's conversation, a change request, and a review with
+        something to say; False for an approval, a dismissal, an empty review, and a bot's comment on the conversation.
     """
-    if review.item is ReviewItem.COMMENT:
-        return True
-    return review.state is ReviewState.CHANGES_REQUESTED or (
-        review.state is ReviewState.COMMENTED and bool(review.body.strip())
-    )
+    match review.item:
+        case ReviewItem.COMMENT:
+            return True
+        case ReviewItem.PR_COMMENT:
+            return not review.bot
+        case ReviewItem.REVIEW:
+            return review.state is ReviewState.CHANGES_REQUESTED or (
+                review.state is ReviewState.COMMENTED and bool(review.body.strip())
+            )
+        case _:
+            assert_never(review.item)
 
 
 def _overseers(decision: records.Decision) -> bool:
@@ -401,6 +424,69 @@ def _overseers(decision: records.Decision) -> bool:
     if decision.decider is Decider.HARNESS or action.startswith("refused:") or action == conversation.MIRROR_ACTION:
         return False
     return not (action.startswith(_ATTENTION) and action.removeprefix(_ATTENTION) in attention.ALWAYS_HARNESS)
+
+
+def _kept(conn: sqlite3.Connection, tick_id: int, keys: Collection[str]) -> set[str]:
+    """The tickets among `keys` on which an item the overseer keeps stood in tick `tick_id` (`core.kept_items`).
+
+    One it recorded in that tick, or in an earlier live `ok` tick with no decision of its own about the ticket since,
+    outside a dry run, but a `wait` or an attention item. What ended an item then is not in the journal as it stands
+    now, a cursor having moved on, so it is read from what the overseer did: whatever ends one gives it something to
+    decide, and a dispatch or a `done` after the record is taken as its end.
+
+    Returns:
+        Their keys.
+    """
+    if not keys:
+        return set()
+    recorded = (
+        records.select(records.Decision)
+        .where("kept = 1 AND tick_id <= ?", tick_id)
+        .where_in("ticket_key", keys)
+        .order_by("id")
+        .all(conn)
+    )
+    earlier = {r.tick_id for r in recorded if r.tick_id != tick_id}
+    live = (
+        {
+            t.id
+            for t in records.select(records.Tick)
+            .where("status = ? AND NOT dry_run", TickStatus.OK)
+            .where_in("id", earlier)
+            .all(conn)
+        }
+        if earlier
+        else set[int]()
+    )
+    # The newest record of each ticket, read last, is the one that stands or not.
+    latest = {str(r.ticket_key): r.tick_id for r in recorded if r.tick_id == tick_id or r.tick_id in live}
+    stood = {key for key, tick in latest.items() if tick == tick_id}
+    before = {key: tick for key, tick in latest.items() if tick != tick_id}
+    if not before:
+        return stood
+    since = (
+        records.select(records.Decision)
+        .where("tick_id > ? AND tick_id < ?", min(before.values()), tick_id)
+        .where_in("ticket_key", before)
+        .all(conn)
+    )
+    # A dry run starts nothing, so what it decided ends nothing (D036).
+    ticks = {d.tick_id for d in since}
+    dry = (
+        {t.id for t in records.select(records.Tick).where("dry_run").where_in("id", ticks).all(conn)}
+        if ticks
+        else set[int]()
+    )
+    acted = {
+        str(d.ticket_key)
+        for d in since
+        if d.tick_id > before[str(d.ticket_key)]
+        and d.tick_id not in dry
+        and _overseers(d)
+        and d.action != "wait"
+        and not d.action.startswith(_ATTENTION)
+    }
+    return stood | (before.keys() - acted)
 
 
 def _unlisted(subjects: Sequence[records.Derivation]) -> bool:
@@ -422,14 +508,46 @@ def _compared(
     subjects: Sequence[records.Derivation],
     actions: Sequence[str],
     *,
-    raised: bool,
+    may_wait: bool,
 ) -> Compared:
     stale = [f"{_subject(s)}: {s.stale}" for s in subjects if s.stale is not None]
     if stale:
         return Compared(key, "stale", "; ".join(stale))
     chosen = [a for a in actions if not a.startswith(_ATTENTION)] or list(actions)
+    allowed, phase_wrong, left = _allowed(subjects, chosen)
+    if may_wait:
+        allowed.add("wait")
+    action_wrong = not any(a in allowed for a in chosen)
+    if not phase_wrong and not action_wrong:
+        return Compared(key, "agrees")
+    allows = tuple(sorted(allowed))
+    wrong = list(phase_wrong)
+    if action_wrong:
+        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(allows) or 'nothing'}")
+    mismatch: Mismatch = "both" if phase_wrong and action_wrong else "phase" if phase_wrong else "action"
+    return Compared(
+        key,
+        "disagrees",
+        "; ".join(wrong),
+        mismatch,
+        decided=tuple(chosen),
+        allowed=allows,
+        left=tuple(left),
+    )
+
+
+def _allowed(
+    subjects: Sequence[records.Derivation],
+    chosen: Sequence[str],
+) -> tuple[set[str], list[str], list[str]]:
+    """What a ticket's rows allow the overseer to decide, and each subject it left at a phase no row held for.
+
+    Returns:
+        The actions allowed, a sentence per subject whose phase is wrong, and the phase it left each such subject at.
+    """
     allowed: set[str] = set()
-    wrong: list[str] = []
+    phase_wrong: list[str] = []
+    left: list[str] = []
     for s in subjects:
         held = [Phase(p) for p in json.loads(s.phases)]
         if s.closed:
@@ -444,14 +562,14 @@ def _compared(
         elif led:
             allowed.update(*(ALLOWS[p] for p in led))
         else:
-            wrong.append(f"{_subject(s)} set {s.overseer_phase or 'no phase'}, held {', '.join(held)}")
-    if not allowed and not wrong:
+            # Left at a phase no row held for: the decision is held to what the rows that did hold allow, so a
+            # disagreement about the phase alone is told from one about what the overseer did.
+            allowed.update(*(ALLOWS[p] for p in held))
+            left.append(str(s.overseer_phase or NO_PHASE))
+            phase_wrong.append(f"{_subject(s)} set {left[-1]}, held {', '.join(held)}")
+    if not allowed and not phase_wrong:
         allowed |= NONE_ALLOWS
-    if raised:
-        allowed.add("wait")
-    if not any(a in allowed for a in chosen):
-        wrong.append(f"decided {', '.join(chosen) or 'nothing'}, allowed {', '.join(sorted(allowed)) or 'nothing'}")
-    return Compared(key, "disagrees", "; ".join(wrong)) if wrong else Compared(key, "agrees")
+    return allowed, phase_wrong, left
 
 
 def _subject(row: records.Derivation) -> str:
@@ -500,7 +618,13 @@ class _World:
         done = _done(conn)
         keys = sorted(set(tickets) | (set(connector_runs.query_result(conn)) - stopped - done))
         comments: dict[str, list[records.ObservedComment]] = {}
-        query = sql.select("*").from_("observed_comments").where_in("ticket", keys).order_by("commented_at, id")
+        query = (
+            sql.select("*")
+            .from_("observed_comments")
+            .where_in("ticket", keys)
+            .where("ignored = 0")
+            .order_by("commented_at, id")
+        )
         for c in records.fetch_all(conn, records.ObservedComment, query):
             comments.setdefault(c.ticket, []).append(c)
         checks: dict[str, list[records.ObservedCheck]] = {}
@@ -508,12 +632,12 @@ class _World:
             checks.setdefault(c.pr_url, []).append(c)
         reviews: dict[str, list[records.ObservedReview]] = {}
         query = sql.select("*").from_("observed_reviews").order_by("pr_url, created_at, id")
-        for r in records.fetch_all(conn, records.ObservedReview, query):
+        for r in observe.heeded(records.fetch_all(conn, records.ObservedReview, query)):
             reviews.setdefault(r.pr_url, []).append(r)
         branches: dict[str, list[records.ObservedBranch]] = {}
         for b in records.select(records.ObservedBranch).all(conn):
             branches.setdefault(b.repository, []).append(b)
-        running = {str(r["ticket_key"]) for r in db.running_runs(conn, "runs")}
+        running = {str(r.ticket_key) for r in db.running_runs(conn, "runs")}
         return cls(
             ctx=ctx,
             now=now,
@@ -554,7 +678,7 @@ class _World:
             seen = self.observed[key]
             closed = seen.state is TicketState.CLOSED
             candidate = self._queued(seen)
-            blockers_open = any(self.observed[b].state is TicketState.OPEN for b in blockers_of(seen))
+            blockers_open = any(self.observed[b].state is TicketState.OPEN for b in observe.blockers_of(seen))
         if closed:
             return Derived(key, None, candidate=False, closed=True)
         phases: list[Phase] = []
@@ -588,7 +712,7 @@ class _World:
         stale = self._age(key, seen)
         if stale is not None or seen is None:
             return stale
-        for blocker in blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             stale = self._age(f"blocker {blocker}", self.observed.get(blocker))
             if stale is not None:
                 return stale
@@ -622,7 +746,7 @@ class _World:
         Returns:
             What, or None when each such PR is fresh.
         """
-        for blocker in blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             if self.observed[blocker].state is not TicketState.OPEN or blocker in self.done:
                 continue
             for unit in self.units_of.get(blocker, []):
@@ -765,25 +889,29 @@ class _World:
     def _ci(self, repo: str, pr: records.ObservedPr, unit: records.TicketUnit) -> tuple[list[Phase], bool]:
         """Derive the CI rows from the PR's checks at its head, those its repository gives no other role (§30).
 
-        A failure is new when its check run was first observed after the unit's `ci` cursor, a journal number (§35); a
-        commit status, which has no run, only while the cursor is empty.
+        A failure is new when its run, a check run or a commit status's, was first observed ended after the unit's `ci`
+        cursor, a journal number (§35); one with no number, a status run that ended before runs were numbered, only
+        while the cursor is empty. A check the repository requires that has not reported at the head is pending.
 
         Returns:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.
         """
         roles = self.ctx.workspace.check_roles(repo)
-        ci = [
+        head = [c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha]
+        ci = [c for c in head if roles.role(c.name) is CheckRole.CI]
+        missing = roles.required - {c.name for c in ci}
+        pending = bool(missing) or any(c.status is not CheckStatus.COMPLETED for c in ci)
+        # An advisory check whose map counts its failure as CI's fails as CI does, though pending it holds nothing.
+        failed = [
             c
-            for c in self.checks.get(pr.url, [])
-            if c.head_sha == pr.head_sha and roles.get(c.name, CheckRole.CI) is CheckRole.CI
+            for c in head
+            if roles.fails_ci(c.name) and c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED
         ]
-        pending = any(c.status is not CheckStatus.COMPLETED for c in ci)
-        failed = [c for c in ci if c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED]
         phases = [Phase.CI_RUNNING] if pending else []
         cursor = unit.ci_cursor
         if any(cursor is None or (c.number is not None and c.number > cursor) for c in failed):
             phases.append(Phase.CI_RED)
-        return phases, not pending and all(c.conclusion in observe.PASSED for c in ci)
+        return phases, not pending and not failed and all(c.conclusion in observe.PASSED for c in ci)
 
     def _feedback(
         self,
@@ -793,9 +921,10 @@ class _World:
     ) -> tuple[list[Phase], list[int]]:
         """Derive the review rows (DESIGN §7, D089): feedback past the unit's `review` cursor, by whom it is from.
 
-        Feedback is a review that says something, or a review comment; an approval is not feedback. What the PR's own
-        author writes is not either: canopy's workers post as the operator, who opens the PR. Nor is what the operator
-        sent through canopy, known by its id whoever opened the PR.
+        Feedback is a review that says something, a review comment, or a person's comment on the PR's conversation
+        (`is_feedback`); an approval is not feedback. What the PR's own author writes is not either: canopy's workers
+        post as the operator, who opens the PR. Nor is what the operator sent through canopy, known by its id whoever
+        opened the PR.
 
         Returns:
             The rows that hold of `review_findings`, `changes_requested`, and `untrusted_review`, and the journal
@@ -862,11 +991,8 @@ class _World:
     # Whether canopy's reviewer reviewed the PR's head commit: a run on it that ended `done` (DESIGN §21), in each
     # persona of `[personas] reviewers` when it names any (§31).
     def _reviewed(self, key: str, url: str, sha: str | None) -> bool:
-        runs = self._runs_of(url)
         chosen = personas.reviewers_of(self.ctx.conn, self.ctx.config, key)
-        if chosen:
-            return sha is not None and not review_start.owed_by(runs, sha, chosen)
-        return any(r.sha == sha and r.status is ReviewRunStatus.DONE for r in runs)
+        return sha is not None and review_start.reviewed_at(self._runs_of(url), sha, chosen)
 
     # The reviews of the head with findings the operator did not dismiss, which ended after the `review` cursor: its
     # latest, or each persona's when several review it (§31).
@@ -884,7 +1010,7 @@ class _World:
 
 
 def _done(conn: sqlite3.Connection) -> set[str]:
-    return {str(r[0]) for r in sql.execute(conn, sql.select("key").from_("tickets").where("done = 1"))}
+    return set(records.fetch_values(conn, str, sql.select("key").from_("tickets").where("done = 1")))
 
 
 def _approved(reviews: Collection[records.ObservedReview]) -> bool:

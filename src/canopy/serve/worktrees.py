@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, records
 from canopy.core.pools import AVAILABLE, HOLDER_PREFIX, QUARANTINED, SYNC_HOLDER, PoolError, Slot
@@ -24,40 +24,39 @@ from canopy.serve import views
 from canopy.serve.schema.worktree import Pool, Process, ReviewHold, TaskHold, Worktree, WorktreeState
 
 if TYPE_CHECKING:
-    import sqlite3
     from collections.abc import Sequence
     from pathlib import Path
 
     from canopy.core.context import Context
     from canopy.serve.backend import Backend
 
-# At most this many pools are read at once.
-READERS = 8
-# How many of a slot's processes the page lists; a build can start hundreds.
-PROCESSES = 20
-_STATES: dict[str, WorktreeState] = {
+#: At most this many pools are read at once.
+READERS: Final = 8
+#: How many of a slot's processes the page lists; a build can start hundreds.
+PROCESSES: Final = 20
+_STATES: Final[dict[str, WorktreeState]] = {
     AVAILABLE: "idle",
     "you're here": "idle",
     "leased": "held",
     "in-use": "held",
     "dirty": "dirty",
 }
-_NO_CLONE = "no clone; run `canopy workspace sync`"
-_STALE = (
+_NO_CLONE: Final = "no clone; run `canopy workspace sync`"
+_STALE: Final = (
     "no running run holds this lease; the next tick's reconcile returns it, or `canopy workspace release {repo} "
     "{name}` now"
 )
-_SYNC = "held while `canopy workspace sync` makes this pool's slots"
-# The operator's own checkout of a ticket's branch (DESIGN §18): only they close it.
-_DESK = "held by your desk for {key}, on its branch; `canopy desk {key} --close` returns it"
-# What a dirty slot blocks and what clears it (DESIGN §18, What a pool guarantees). No canopy command clears one: its
-# changes may be someone's work, so the operator keeps or discards them.
-_DIRTY = (
+_SYNC: Final = "held while `canopy workspace sync` makes this pool's slots"
+#: The operator's own checkout of a ticket's branch (DESIGN §18): only they close it.
+_DESK: Final = "held by your desk for {key}, on its branch; `canopy desk {key} --close` returns it"
+#: What a dirty slot blocks and what clears it (DESIGN §18, What a pool guarantees). No canopy command clears one: its
+#: changes may be someone's work, so the operator keeps or discards them.
+_DIRTY: Final = (
     "never reused while it has changes, and counts as busy, so a full pool refuses a lease: keep what you need of "
     "them, then discard them in the slot"
 )
-# What holds a slot a failed seeding left, and what frees it (DESIGN §18): only the operator, once they have looked.
-_QUARANTINED = (
+#: What holds a slot a failed seeding left, and what frees it (DESIGN §18): only the operator, once they have looked.
+_QUARANTINED: Final = (
     "seeding found a file already in this slot, so the pool holds it and counts it as busy: remove the file it "
     "collided with, then run `canopy workspace release {repo} {name}`"
 )
@@ -71,11 +70,11 @@ def pools(backend: Backend, ctx: Context) -> list[Pool]:
         instead of worktrees.
     """
     running = db.running_runs(ctx.conn, "runs")
-    by_lease: dict[str, sqlite3.Row] = {}
-    for run_id, slots in db.all_run_slots(ctx.conn, [int(r["id"]) for r in running]).items():
-        row = next(r for r in running if int(r["id"]) == run_id)
+    by_lease: dict[str, db.ShownRun] = {}
+    for run_id, slots in db.all_run_slots(ctx.conn, [int(r.id) for r in running]).items():
+        row = next(r for r in running if int(r.id) == run_id)
         by_lease |= {str(s.lease_id): row for s in slots}
-    reviews = {str(r["lease_id"]): r for r in db.running_runs(ctx.conn, "review_runs") if r["lease_id"]}
+    reviews = {str(r.lease_id): r for r in db.running_runs(ctx.conn, "review_runs") if r.lease_id}
     # A task's run holds a slot too (DESIGN §36), matched by lease id as a ticket's run is.
     for_tasks = {r.lease_id: r for r in tasks.running(ctx.conn)}
     root = ctx.workspace.root
@@ -112,8 +111,8 @@ def pools(backend: Backend, ctx: Context) -> list[Pool]:
 
 def worktree(
     slot: Slot,
-    run: sqlite3.Row | None,
-    review: sqlite3.Row | None,
+    run: db.ShownRun | None,
+    review: records.ReviewRun | None,
     *,
     root: Path,
     repo: str,
@@ -157,9 +156,9 @@ def worktree(
         run=views.run(run, root) if run is not None else None,
         review=(
             ReviewHold(
-                id=int(review["id"]),
-                pr_url=str(review["pr_url"]),
-                started_at=db.parse_time(str(review["started_at"])),
+                id=int(review.id),
+                pr_url=str(review.pr_url),
+                started_at=db.parse_time(str(review.started_at)),
             )
             if review is not None
             else None
@@ -174,14 +173,14 @@ def worktree(
     )
 
 
-def _run_branch(run: sqlite3.Row | None, task: records.TaskRun | None) -> str | None:
+def _run_branch(run: records.Run | None, task: records.TaskRun | None) -> str | None:
     """The branch a run or task's run that holds a detached slot works on, or None when neither holds it.
 
     Returns:
         The branch on one line, or None.
     """
     if run is not None:
-        return _text(str(run["branch"]))
+        return _text(str(run.branch))
     return _text(task.branch) if task is not None else None
 
 

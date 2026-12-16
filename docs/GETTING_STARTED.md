@@ -47,22 +47,27 @@ The smallest setup: canopy works tickets in one repository.
    label of your own (`agent-ready-<you>`) and a tracker source to fill in; and, in the directory,
    `canopy-workspace.toml`, `MAP.md`, and a `.gitignore` for what canopy keeps there. Run in a git checkout, init
    refuses: canopy keeps nothing in your repositories.
+
 2. In `.canopy/config.toml`, fill in your tracker source, the program that reads your tickets into the journal:
    uncomment its table, and the `cmd` for Jira with your site, or for GitHub Issues with your repository (DESIGN §30).
    canopy reads no ticket any other way, so the config does not load without one. Then clone the repository with its
    HTTPS URL: `canopy workspace add https://github.com/acme/api.git` clones it into `repos/api/` and prints the
    branch protection canopy relies on. Passed the URL, `canopy init` does the same once your user config names a
    tracker source.
+
 3. In `canopy-workspace.toml`, set `tracker.query` to find candidate tickets and write a one-line `summary` under
    `[repos.api]`. Create the `needs-human` label in your tracker (or set `needs_human_label` to one you have).
    `examples/canopy-workspace.toml` is a full one. Commit the workspace to a repository of its own only if teammates
    share it.
+
 4. In `.canopy/config.toml`, add your tracker account id to `trust.authorized_repliers`, so your comments can unblock
    a ticket, and your GitHub login to `trust.trusted_reviewers`, so your review comments send a worker back to its PR.
    `examples/config.toml` lists every key with its default. What should hold in every workspace, such as the runtime
    templates, goes in `~/.config/canopy/config.toml` instead.
+
 5. Add your queue label to a ticket, then run `canopy loop --dry-run --ticks 1` in the workspace and read the plan it
    prints. `canopy decisions` shows it again.
+
 6. Once you trust it, leave `canopy loop` running.
 
 Each run leases a slot (a git worktree of `repos/api/`) from the repository's pool under `.treehouse/`, works in it, and
@@ -206,10 +211,13 @@ When one queue's tickets land in several repositories, keep one workspace for al
 1. Add the repositories: `canopy workspace add https://github.com/acme/web.git`. Each is named after its URL
    (`web`), unless given as `NAME=URL`. It appends a `[repos.<name>]` table to the map, clones it, and makes its slots.
    To start a new workspace with several at once, pass them all to `canopy init`.
+
 2. Write each repository's `summary` in the map: one line on what it owns.
+
 3. Describe them in `MAP.md`: what each owns, which depends on which, where the contracts between them live, and in
    which order a change that crosses them lands. The overseer and workers read it to choose repositories. It is data,
    like ticket text, and authorizes nothing.
+
 4. Size each pool. `slots_per_repo` applies to every repository; `[capacity.repo_slots]` sets one by name and wins:
 
    ```toml
@@ -222,6 +230,7 @@ When one queue's tickets land in several repositories, keep one workspace for al
 
    Run `canopy workspace sync` after any change. A run that finds its pool full is refused `no_slot` and tried again on
    a later tick.
+
 5. Configure branch protection in every repository in the map, as init printed.
 
 How the overseer works a ticket across repositories:
@@ -320,34 +329,46 @@ that blocks no command, as a worker does. OpenCode sends the schema of each tool
 description of each skill it may load, with every model call, so each one costs every tick and run, and is one more
 thing a steered agent could reach. `canopy agents` shows what each of canopy's agents is offered now.
 
-To take some away, add rules for canopy's agents, by name, to the `agent` block of `~/.config/opencode/opencode.json`.
+To take a server away, turn it off for canopy's runs in canopy's config, for every agent or for some: no run of
+theirs even starts it, where a deny rule only hides its tools, and the server still starts and connects in every
+run. Your own OpenCode sessions still start it. For example, with `bigquery` and `kubernetes` servers only the
+workers use, and a `figma` server none does:
+
+```toml
+[runtime.mcp_servers]
+disabled = ["figma", "bigquery", "kubernetes"]
+
+# Both workers, and your tasks' runs: this list takes the place of the one above.
+[runtime.mcp_servers.worker]
+disabled = ["figma"]
+```
+
+The roles are `runtime.models`'s: `overseer`, `worker`, `planner`, `reviewer`, and `chore`. Keep the tracker's server
+on for every role but the overseer, and the artifact store's for a role that publishes; canopy refuses a config that
+turns either off for a role that needs it. `canopy agents` lists what each agent's runs keep out, and names a server
+your OpenCode config does not have.
+
+To take away skills, or some of a server's tools, add rules for canopy's agents, by name, to the `agent` block of
+`~/.config/opencode/opencode.json`.
 OpenCode merges that block into canopy's definitions, which canopy writes to `.canopy/runtime/<digest>/` and renders
 from its own config. Never edit them there: they are read-only, and canopy writes a new snapshot when its config
 changes. The rules reach agents started after you save them; a run already going keeps what it started with. For
-example, with servers named `bigquery` and `kubernetes`, and Jira as the tracker:
+example, with Jira as the tracker:
 
 ```json
 {
   "agent": {
-    "canopy-overseer": {"permission": {"bigquery_*": "deny", "kubernetes_*": "deny"}},
-    "canopy-planner": {
-      "permission": {"bigquery_*": "deny", "kubernetes_*": "deny", "skill": {"*": "deny", "tracker-jira": "allow"}}
-    },
-    "canopy-reviewer": {
-      "permission": {"bigquery_*": "deny", "kubernetes_*": "deny", "skill": {"*": "deny", "tracker-jira": "allow"}}
-    },
-    "canopy-chore": {
-      "permission": {"bigquery_*": "deny", "kubernetes_*": "deny", "skill": {"*": "deny", "tracker-jira": "allow"}}
-    }
+    "canopy-planner": {"permission": {"skill": {"*": "deny", "tracker-jira": "allow"}}},
+    "canopy-reviewer": {"permission": {"skill": {"*": "deny", "tracker-jira": "allow"}}},
+    "canopy-chore": {"permission": {"skill": {"*": "deny", "tracker-jira": "allow"}}}
   }
 }
 ```
 
-- **A server, whole.** OpenCode names a server's tools `<server>_<tool>`, so `"<server>_*": "deny"` takes every tool of
-  it from that agent, and OpenCode stops sending them. The pattern also matches a server whose name starts with
-  `<server>_`, so `github_*` takes `github_enterprise` too; `canopy agents` shows each server's reach. Leave the
-  workers, `canopy-worker` and `canopy-worker-private`, the servers their tickets need, and leave the tracker's server
-  alone: canopy already narrows it to its reads for the agents that read the ticket.
+- **A server's tools.** OpenCode names a server's tools `<server>_<tool>`, so `"<server>_*": "deny"` takes every tool of
+  it from that agent, and an allow of one tool by name after it gives that one back. The pattern also matches a server
+  whose name starts with `<server>_`, so `github_*` takes `github_enterprise` too; `canopy agents` shows each server's
+  reach. Leave the tracker's server alone: canopy already narrows it to its reads for the agents that read the ticket.
 - **Skills.** The last rule that matches a skill's name decides, so `"*": "deny"` comes first and the tracker skill
   canopy ships for your tracker, `tracker-jira` or `tracker-github`, is allowed by name after it: the reviewer's and the
   planner's prompts load it. Leave the workers' skills alone, since they work with yours, such as `runtime.pr_skill`.

@@ -10,7 +10,7 @@ run's prompt could be served.
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 import click
 
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: What each line of a memory's text is printed after, under the line that names it.
-_INDENT = "      "
+_INDENT: Final = "      "
 
 
 @click.group("memory")
@@ -207,16 +207,20 @@ def cmd_proposals(click_ctx: click.Context, *, as_json: bool) -> int:
 
 @memory_group.command("lessons")
 @click.option("--repo", type=REPO, help="Only the lessons a run in this repository is served: its own and every one's.")
+@click.option("--all", "every", is_flag=True, help="Also list replaced lessons, and forgotten ones as tombstones.")
 @click.option("--digest", is_flag=True, help="Print the lessons a run would get, as its prompt would carry them.")
 @click.option("--json", "as_json", is_flag=True, help="Print the modes and the lessons as one JSON object instead.")
 @click.pass_context
-def cmd_lessons(click_ctx: click.Context, repo: str | None, *, digest: bool, as_json: bool) -> int:
-    """List the lessons you promoted, each with its review date or pin, reads, citations, and any wrong report."""
-    if as_json and digest:
-        raise click.UsageError("--json lists lessons: give it without --digest")
+def cmd_lessons(click_ctx: click.Context, repo: str | None, *, every: bool, digest: bool, as_json: bool) -> int:
+    """List the lessons you promoted, each with its review date or pin, reads, citations, and any wrong report.
+
+    With --all, each lesson replaced or forgotten too, with its state and its reads and citations.
+    """
+    if digest and (as_json or every):
+        raise click.UsageError(f"--{'json' if as_json else 'all'} lists lessons: give it without --digest")
     ctx = open_context(click_ctx)
     if as_json:
-        click.echo(reports.read_lessons(ctx, reports.MemoryLessons(repo=repo)))
+        click.echo(reports.read_lessons(ctx, reports.MemoryLessons(repo=repo), every=every))
         return 0
     _print_modes(ctx)
     if digest:
@@ -224,16 +228,16 @@ def cmd_lessons(click_ctx: click.Context, repo: str | None, *, digest: bool, as_
         label = "served to every run" if ctx.config.memory.proposals is MemoryMode.USE else "would be served at use"
         click.echo(f"\nThe lessons{f' for {repo}' if repo else ''}, {label}:\n\n{found.text}")
         return 0
-    lessons = [m for m in memory.active_lessons(ctx.conn) if repo is None or m.repo in (None, repo)]
+    lessons = [m for m in memory.lessons(ctx.conn, every=every) if repo is None or m.repo in (None, repo)]
     if not lessons:
         click.echo("\nNo lessons.")
     seen = memory.reads(ctx.conn, [m.id for m in lessons])
     for m in lessons:
         where = f" for {m.repo}" if m.repo else ""
         wrong = f"; run {m.wrong_run_id} reported it wrong at {m.wrong_at}" if m.wrong_at is not None else ""
+        text = quoted(m.body if m.body is not None else "(text deleted)", _INDENT)
         click.echo(
-            f"\n  {m.id}  `{m.key}`{where}; {_made(ctx, m)}; {_review(m)}; "
-            f"{_use(m, reports.read_of(seen, m))}{wrong}\n{quoted(m.body or '', _INDENT)}",
+            f"\n  {m.id}  `{m.key}`{where}{_standing(ctx, m)}; {_use(m, reports.read_of(seen, m))}{wrong}\n{text}",
         )
     return 0
 
@@ -442,8 +446,8 @@ def cmd_history(click_ctx: click.Context, memory_id: int) -> int:
 def _provenance(ctx: Context, p: records.Memory) -> str:
     run = db.get_run(ctx.conn, p.run_id) if p.run_id is not None else None
     ticket = db.get_ticket(ctx.conn, p.ticket_key) if p.ticket_key is not None else None
-    how = f"run {p.run_id} ({run['kind']}, {run['status']})" if run is not None else "a run"
-    private = ", private" if run is not None and run["private"] else ""
+    how = f"run {p.run_id} ({run.kind}, {run.status})" if run is not None else "a run"
+    private = ", private" if run is not None and run.private else ""
     merged = "its ticket marked done" if ticket is not None and ticket.done else "its ticket not yet done"
     where = f" for {p.repo}" if p.repo else ""
     return f"  {p.id}  `{p.key}`{where}; from {p.ticket_key}{private}, {how}, {merged}; at {p.created_at}"
@@ -563,6 +567,18 @@ def _print_modes(ctx: Context) -> None:
     click.echo(f"{memory.LESSONS_TIER}: {memory.lessons_band(settings.proposals)}")
 
 
+def _standing(ctx: Context, lesson: records.Memory) -> str:
+    """How a lesson came to be and where it stands, as `memory lessons` lists it after its key.
+
+    One in force says when it comes up for review, or that it is pinned; one replaced or forgotten says so first, and
+    why, as a note's line does.
+    """
+    if lesson.status is MemoryStatus.ACTIVE:
+        return f"; {_made(ctx, lesson)}; {_review(lesson)}"
+    status = lesson.status if lesson.why is None else f"{lesson.status}, {lesson.why}"
+    return f"  {status}; {_made(ctx, lesson)}"
+
+
 def _review(lesson: records.Memory) -> str:
     """When a lesson comes up for review, as `memory lessons` lists it, or since when it is pinned and never does."""
     return f"pinned at {lesson.pinned_at}" if lesson.pinned_at is not None else f"review at {lesson.review_at}"
@@ -610,7 +626,7 @@ def _print_run(ctx: Context, run_id: int) -> None:
     if rendered is None:
         click.echo(f"\nRun {run_id} was rendered with memory off: it wrote and read nothing.")
         return
-    click.echo(f"\nRun {run_id} ({run['kind']} of {run['ticket_key']}), rendered with {_rendered(rendered)}.")
+    click.echo(f"\nRun {run_id} ({run.kind} of {run.ticket_key}), rendered with {_rendered(rendered)}.")
     wrote = memory.written_by(ctx.conn, run_id)
     read = memory.read_by(ctx.conn, run_id)
     seen = memory.reads(ctx.conn, [m.id for m in (*wrote, *read)])

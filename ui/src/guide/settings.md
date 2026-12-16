@@ -1,10 +1,10 @@
 # Settings
 
-A handful of things you set from the browser: how the UI looks and sends, a notice for every worker, your loop
-settings, reloading your config, and the fun. It also shows, read only, which model each agent runs on and the
-skills the runtime finds. It opens from the rail's foot, beside the guide. The theme, the clock, a plan's text size,
-the send key, whether attention lists chore findings, your review personas, and the fun are kept in this browser;
-everything else canopy reads from its config files, as it always did.
+A handful of things you set from the browser: how the UI looks and sends, a notice for every worker, each agent's
+standing instructions, your loop settings, which model each agent runs on, reloading your config, and the fun. It also
+shows, read only, the skills the runtime finds. It opens from the rail's foot, beside the guide. The theme, the
+clock, a plan's text size, the send key, whether attention lists chore findings, your review personas, and the fun are
+kept in this browser; everything else canopy reads from its config files, as it always did.
 
 ## Theme
 
@@ -14,16 +14,18 @@ without leaving the page. The card stays put while you click through them; the o
 
 Each theme also has a palette, picked apart; hover one, here or in the header's card, for a line on what it looks
 like before you commit to it. The defaults tint the canvas with the accent's hue: **Lavender** in light,
-**Indigo** in dark. Light can also be **Off-white**, a warm paper, a soft green **Sage**, or the light side of
+**Indigo** in dark. Light can also be **Off-white**, a warm paper, a soft green **Sage**, **Komorebi**, a wall in
+the sun that gets through a tree, **Koi Pond**, a pond on a clear day, or the light side of
 **Solarized**, **Nord**, **Gruvbox**, **Rosé Pine** (its Dawn variant), or **Acme**, in the two tones of Plan 9's
 editor. **Pulp**, on either side, is a comic printed in four colors: newsprint cream in light, a night blue in dark,
 loud flat section colors on both, and process magenta for the button you actually came to press. Dark can be a plain
 **Grey**, a near **Black** for an OLED screen, a deep green **Forest**, a wine-dark
-**Plum**, or the dark side of **Solarized**, **Gruvbox**, or **Monokai**. The background, surfaces, text, and accent
-change. Schemes with an accent bring it: Nord and Solarized their blues, Monokai its hot pink, Rosé Pine its dusty one,
-Acme its dark blue, Gruvbox its purple, since its orange looked like every run was blocked. The rest get one that suits
-them: ink blue on Off-white, heather on Sage and in the Forest alike, steel blue on Grey, ultraviolet on Black, and
-orchid on Plum.
+**Plum**, **Starry Skies**, a night blue with stars between the panels, or the dark side of **Solarized**, **Gruvbox**,
+or **Monokai**. The background, surfaces, text, and accent change. Schemes with an accent bring it: Nord and Solarized
+their blues, Monokai its hot pink, Rosé Pine its dusty one, Acme its dark blue, Gruvbox its purple, since its orange
+looked like every run was blocked. The rest get one that suits them: ink blue on Off-white, heather on Sage and in the
+Forest alike, wisteria on Komorebi, a water iris's violet on Koi Pond, steel blue on Grey, ultraviolet on Black,
+orchid on Plum, and starlight on Starry Skies, since gold stars looked a lot like every run was waiting on you.
 Neither green one gets a green accent, for the same reason Gruvbox lost its orange, and the Forest gave up its lake
 blue, which kept passing for a ticket. Every status color stays where you learned it. Scheme purists
 will notice the bases and accents sit a shade off the spec, so everything stays readable on them.
@@ -52,12 +54,32 @@ have a little of the same: Gruvbox's light side matches its dark one, monospace 
 Monokai crisp and monospaced with a neon glow, Acme square-cornered and monospaced, pale yellow panels on a pale cyan
 page under one olive rule, the way Plan 9's editor drew them, before anyone thought to ask for a dark mode, Nord's light
 side a calm fade through its blues, Grey one steel-blue rule, Off-white panels lying on the page like paper, and Sage,
-Rosé Pine, Forest, and Plum round their corners, Plum most of all. Layout and sizes never change with a palette, so
-nothing moves when you switch, except under Gruvbox, Pulp, Monokai, and Acme, where monospace runs wider and a long
-line wraps
-a little sooner. Their text is drawn a step smaller to make up some of the width; every line keeps its height, so
-nothing shifts up or down. This guide stays in its usual sans under all four: monospace suits a readout, and a manual
-set in it reads like one long log line.
+Rosé Pine, Forest, and Plum round their corners, Plum most of all. **Starry Skies** rounds its corners too, puts a
+field of stars in the gaps between panels, never behind anything you have to read, lets them twinkle, the brightest
+with a glint, leaves a little nebula low in the sky, hangs a crescent moon in the lower right corner, and sends a
+meteor across the open sky every twenty seconds or so. The moon is usually behind a panel, as moons are behind
+clouds; a tall window on a short page has the best view. Make a wish; it won't merge your PR, but nothing else will
+either. If your system asks for reduced motion, the sky holds still and the meteors stay home. **Komorebi** is the
+daytime answer, named for the Japanese word for sunlight coming through leaves: flecks of sun and the soft shadows of
+leaves lie on the page between the panels, a bough's shadow sways in the lower right corner, and every so often a
+leaf's shadow drifts down the open page. The rail, the header, and a page's title stay clear of all of it. Where
+words sit straight on the page rather than in a panel, as this guide's do, a shadow will cross something you read, so
+the shadows are faint enough to read through, two of them never add up to a darker one, and muted text and links are
+a shade deeper than they would otherwise be. It is also the only palette under which a console called canopy looks
+like it is under one. Reduced motion stops the breeze, and the leaves stay on the tree. **Koi Pond** looks down into
+a pond: the page is pale water, deeper toward the lower right corner, where lily pads float around an open lily and
+a koi lies with its tail under one. The panels float too, each in a ring of light, and the strip under the header is
+the waterline. Nets of sunlight lie on the pond's floor and all but hold still. About every two minutes a koi swims
+one slow arc along the foot of the window, under the panels, a large one and a small one taking turns, and now and
+then a ripple opens there; either may pass under words set straight on the page, as this guide's are, for a second
+or two. The rail, the header, and a page's title stay clear of all of it, and the pads keep to the corner this
+guide's text leaves free, so a window too narrow to leave one has no pads. The pads are a pale sage and the koi's
+gold a pale straw, so neither is mistaken for a run that is going or one that is stuck. The koi under the pad never
+moves, which makes it the one thing on the page that is not waiting on you. Reduced motion keeps the visitors away
+and the water still. Layout and sizes never change with a palette, so nothing moves when you switch, except under
+Gruvbox, Pulp, Monokai, and Acme, where monospace runs wider and a long line wraps a little sooner. Their text is drawn
+a step smaller to make up some of the width; every line keeps its height, so nothing shifts up or down. This guide stays
+in its usual sans under all four: monospace suits a readout, and a manual set in it reads like one long log line.
 
 ## Time
 
@@ -113,41 +135,105 @@ setting another replaces it. While it's in force, a banner above every page show
 A run already going keeps the prompt it started with, so a notice reaches only the runs after it. The CLI can set one
 for up to a week, for outages with ambitions.
 
+## Standing instructions
+
+What each agent hears from you on every run. **Open** takes you to a page of its own with all four, one panel each, so
+you can read what every agent is told without clicking through. The worker's file reaches every implement, resume,
+plan, and task run, the overseer's every tick, and the other two every review and every chore run, after the chore's
+own prompt. Each comes after its prompt's own rules, which win where the two disagree. The line under the title says
+how many agents hear anything and whether a file is missing or refused; hover the title for the page's rules.
+
+Each agent's file is the one its key names, `paths.worker_instructions` and friends (see
+[config files](config-files)), or, with no key, `<agent>.md` in your instructions folder, `instructions/` beside your
+`config.toml`: `worker.md`, `overseer.md`, `reviewer.md`, `chore.md`. A run reads that default only while it's there,
+so an agent with neither hears nothing. Its panel says so and offers **Create**, which opens an empty editor; **Save**
+makes the file, readable by you alone, and **Cancel** thinks better of it. A default can be deleted from its panel's
+foot: **Delete** asks once more, then the file goes and the agent's runs hear nothing from then on. A file a key names
+is yours to edit here but not to delete, since a run whose named file is gone is refused outright; empty it, or unset
+the key. If that key's file doesn't exist yet, the panel says every run of that agent is refused until it does, and
+**Save** makes it.
+
+The agents are listed beside the page, or over it in a narrow window, and each is a link to its panel:
+`/settings/instructions#reviewer` opens the page there. An agent with no file says `none` in the list, and one whose
+runs are refused because of its file says `missing` or `refused`, in red, since a worker that won't start is worth a
+glance. A file you've edited and not saved says `unsaved`, and its panel gets a line down its edge.
+
+Each file opens in the same editor you write replies in, toolbar and **Preview** included. The count in the panel's
+foot is in bytes, as a run counts them: past 4,096 a run refuses the file outright rather than read half of it, so
+**Save** waits until you trim. **Revert** puts back what the file holds. If you or your agent edit the file by hand
+instead, `canopy instructions check worker FILE` makes the same count before anything is saved.
+
+Every save and delete keeps the file as it was first: the last 10 versions of each agent's, in this workspace's
+`.canopy/`. **Show versions** under a panel lists them, newest first, each with when and before what. **Show** reads
+one, and **Restore** puts its text in the editor as an ordinary unsaved edit, so you can look before you **Save**. The
+eleventh change drops the oldest, so if a version matters, keep it somewhere a little more permanent than a list of
+ten.
+
+A save writes the file in place, and every run started from then on reads the new text; a run already going keeps the
+prompt it started with. If the file changed since the page read it, say you edited it in your own editor meanwhile,
+the change is refused rather than quietly flattening your other edit. **Read again**, under the title, fetches the file
+as it is now and keeps whatever you haven't saved, but an edit you began before the file changed stays refused, and its
+panel says so: **Revert** shows the file as it is now, and then you redo yours. Choosing which of you was right is a
+job for a person, not a hash. Leave the page with an edit unsaved and it asks first, as
+a plan does.
+
+The page never chooses which file: it won't write a key or aim an agent at some other file of yours. That's on purpose.
+Anyone holding a session here can put words in every later run's mouth, or delete a default to quiet one, and a new
+secret doesn't take either back. If a change shows up that you didn't make, the versions have what was there before.
+
 ## Loop settings
 
 **Open** takes you to a page of its own for the numbers you change most. The line under its title is the state of
 things: how many settings there are, how many this workspace sets, and how many come from your user config. Hover the
 title for the page's rules, and copy the path under it when you'd rather edit the file by hand. The settings come in
-five bands. **Capacity** is how many workers, chores, reviews, and tasks run at once, each pool's slots, and how much
+six bands. **Capacity** is how many workers, chores, reviews, and tasks run at once, each pool's slots, and how much
 you may attach to a ticket. **Attempts** is how many tries a ticket, a plan, or a review's draft gets, and how many
 tickets an epic holds. **Timing** comes in three parts, since every one of them is in minutes and you shouldn't have to
 guess which: **Pace**, how often the loop ticks and asks the tracker and the connectors what's new; **Waits**, how long
 it holds off after a red build, for feedback to go quiet or its checks to finish, and for a PR's head to settle before
 its review; and **Timeouts**, how long a run or a slot's setup may take before canopy stops it.
 
+Two rows in those bands aren't counts. Under Capacity, a switch says whether the loop's own PRs get a review before a
+person is asked; it goes either way, and what it spends stays under your reviews a day. Under Pace, the shortest gap
+between [plan archives](plans) says how often your archive's remote hears from canopy.
+
+**Upkeep** is the housekeeping a tick does in each pool. The first row turns git's own maintenance of a repository's
+clone on or off, and the next three say when it runs: past how many packs or loose objects, and how many hours pass
+between looks. It only ever runs while no run holds a slot of that pool, so it costs you nothing but a quieter disk.
+The last two are for a slot nobody has leased in a while: how many days it sits idle before its idle command runs, and
+how long that command may take. The command itself (`[pools] idle_cmd`) is not here, and won't be: what runs on your
+machine is an edit to the file.
+
 **Retention & budget** says how many days canopy keeps a run's files, a tick's, the journal's old rows, and a retired
 note's text before a tick removes them. Lengthen them as you like, or set 0 to keep that kind forever; shortening stops
 at a floor (a week of run files, a month of journal), since the transcript a shorter one would delete is the one that
-shows what a run did. If you want last Tuesday gone, the file still takes 1. Below them sits the monthly budget the
+shows what a run did. If you want last Tuesday gone, the file still takes 1. The log's rotation sits with them: the
+size `canopy.log` rotates at and how many rotated files stay. The page will keep more log than stock, or all of it at
+0, but never less, since the log is where each save made here is written down. Below them sits the monthly budget the
 [spend page](reports#the-spend-page) tracks, with any alerts short of or past it. You can add and drop alerts freely:
 the 100% one isn't in the list, so dropping everything still leaves it.
 
-**Guardrails** holds the settings that only get stricter from here. You can make tickets wait on a plan you approve, or
-take a planner's say over its own plan away, but not the reverse. You can drop a trusted reviewer or an authorized
-replier, never add one, have workers draft their review replies for you instead of posting them, turn `trust.rebase` off
-but not on, and cut the reruns of flaky checks but not raise them. A stolen session that could add a replier would keep
-steering your workers after you changed the secret, so adding one stays an edit to the file. The band says that once,
-with a lock, and a setting already as strict as it goes shows its value beside a lock rather than a row of greyed-out
-buttons, which looked broken and wasn't. Unchecking an authorized replier, or a list's last name, asks first: if that
-name is yours, your replies on the ticket stop reaching workers, and the page can't put it back.
+**Guardrails** holds the settings that decide what waits on you and whose words count. You can make tickets wait on
+a plan you approve, or stop; give a planner more or less say over its own plan; have workers draft their review
+replies for you or post them; turn `trust.rebase` and the commit trailer on or off; and set how many times a flaky
+check is rerun. The same band holds what canopy remembers and sends: the memory tiers, session search, and whether the
+plan archive takes prompts, conversations, and your comments. All of it goes both ways. The page used to let these
+only tighten, on the theory that anything looser deserved a trip to the file; in practice it meant a trip to the file.
+
+Four rows are lists of names: who may answer a worker, whose review a worker acts on unasked, whose comments on an
+artifact count, and which agents may publish. Uncheck a name to drop it, or type one into **add a name** and press
+Enter to add it. The config loader still has opinions, so a publishing agent it has never heard of is refused on save.
+One caution survives from the old rule, as advice rather than a lock: a name on these lists steers your workers, and a
+save outlives the sign-in secret. If a name shows up that you didn't add, the log has who changed what, old value and
+new.
 
 Each row's chip says where its value comes from, `this workspace`, `user`, `workspace`, or `default` (hover it, or
 the page's title, for what each means), and the line beside it says how far the page will take it. Units sit after the
-field, as on the rest of Settings, so a label says what a value is and the field says in what. Counts stop at a
-ceiling (32 workers, 10 attempts, a $10,000 budget) and paces and retentions at a floor (a tick every 2 minutes, a week
-of run files); the file can still set anything, so the page is for the changes you actually make, not for setting a
-record. Type past one, or something that isn't a whole number, and the field turns red and says why under it as you
-type, and **Save** waits until you fix it.
+field, as on the rest of Settings, so a label says what a value is and the field says in what. Counts, paces,
+timeouts, and the budget take whatever the config file would: the page used to stop them at ceilings of its own,
+which mostly stopped you. Only retentions stop at a floor (a week of run files), since a deleted transcript doesn't
+come back. Type under one, or something that isn't a whole number, and the field turns red and says why under it as
+you type, and **Save** waits until you fix it.
 Repositories get a count of their own only when you pick one, so a workspace of fifty repositories shows the two that
 differ.
 
@@ -163,12 +249,9 @@ that row and lights it for a moment, which is handy for a note to your future se
 
 A setting you've moved off its default says what the default is, so you can tell how far from stock you've wandered,
 and **reset** puts the field back. It's an ordinary change: it shows in the bar and waits for **Save** like any other.
-On a setting that only gets stricter, reset shows up only when the default isn't looser than what you have, since the
-page won't loosen anything for you, reset or not, and it never drops a name the page would ask you about first.
 
 Change something and its row gets a line down its edge and says what it was, and a bar appears at the foot listing
-each change as `key: old → new`. When one of them only gets stricter from here, the bar says so before you save, since
-the page can't take it back: only an edit to the file can.
+each change as `key: old → new`.
 
 **Save** writes `.canopy/config.toml`, this workspace's own file, editing it in place so your comments and layout stay,
 then reloads the loop as **Reload** below does. It never touches `canopy-workspace.toml` or
@@ -180,10 +263,14 @@ Reload. If the file changed since the page read it, the save is refused rather t
 
 Which model each agent runs on, as `[runtime.models]` chooses it: a row each for the worker (both workers, and a
 task's runs), the planner, the reviewer, the overseer, and `chore`, which covers every chore without a model of its
-own, then a row for each chore. Each row names the model at the variant it runs at, `provider/model@high`, as the file
-spells it, or says `runtime default` when nothing sets one and the runtime picks, which is a choice, just not yours.
-A chore with a `model` in its own table is marked **own model**; one whose command runs an agent of your own names
-that agent instead, since its own definition chooses (see [chores](chores#setting-one-up)).
+own. Each row is a menu naming the model at the variant it runs at, `provider/model@high`, as the file spells it, or
+`runtime default` when nothing sets one and the runtime picks, which is a choice, just not yours.
+
+Open a menu and pick. It's the same menu a ticket's page has ([choosing a model](tickets#choosing-a-model)): the
+models the runtime lists, less what `[runtime] hide_models` hides, each one's variants under it, and a field to narrow
+them. The row says **saved** once the file holds it. **Use the runtime's default**, at the menu's foot, drops the
+key; the table stays in the workspace's file even when it's empty, so the user file's models don't come back on their
+own. A model the runtime doesn't list is refused, and nothing is written.
 
 ```toml
 [runtime.models]
@@ -192,14 +279,24 @@ reviewer = "openai/gpt-5@high"
 chore = "anthropic/claude-haiku-4-5"
 ```
 
-The panel only reads. The line under it names the file to edit: the user file serves every workspace, and
-`.canopy/config.toml` this one alone; the workspace file can't choose a model, since a model is what your spend buys
-and which provider sees the code. It shows what the loop runs on, so an edit appears after **Reload**, and applies from
-each agent's next run; a run already going keeps its model. One ticket's override is set on
-[its page](tickets#choosing-a-model) and never shows here. **Show the runtime's models** lists what you can name, as
-`canopy models` prints it, less what `[runtime] hide_models` hides (see [choosing a model](tickets#choosing-a-model)),
-read only when you open it, since asking starts the runtime; canopy then keeps that list for five minutes, or until the
-loop reads its config again.
+A pick writes that table in `.canopy/config.toml`, this workspace's own file, the way [Loop settings](#loop-settings)
+saves: in place, your comments kept, the file as it was left beside it as `config.toml.bak`, and the loop reloaded.
+It never touches `~/.config/canopy/config.toml`. If your models live there, the first pick copies the table into the
+workspace's file, where it wins for this workspace alone, so your other workspaces don't change models because you got
+curious in this one. The workspace file can't choose a model at all, since a model is what your spend buys and which
+provider sees the code.
+
+A pick applies from each agent's next run; a run already going keeps its model, and if a tick is running the row says
+the loop takes it up when the tick ends. One ticket's override is set on [its page](tickets#choosing-a-model), wins
+over these, and never shows here.
+
+Under the agents, a row for each chore, read only. One with a `model` in its own table is marked **own model**; one
+whose command runs an agent of your own names that agent instead, since its own definition chooses (see
+[chores](chores#setting-one-up)). The rest follow `chore`, so they change when you pick there. A chore's own `model`
+is still edited in its `[chores.NAME]` table, in the file the line under the rows names, then **Reload**.
+
+**Show the runtime's models** lists what you can name, as `canopy models` prints it, read only when you open it, since
+asking starts the runtime; canopy then keeps that list for five minutes, or until the loop reads its config again.
 
 ## Skills
 
@@ -219,7 +316,9 @@ Where a file is, on its chip:
 The runtime is asked as a run asks it, in the workspace root, so a skill a repository keeps for itself is missing here;
 its runs, started in its worktrees, still get it. Every skill an agent is offered costs each of its model calls,
 loaded or not, so one an agent never uses is cheaper denied to it, by name, in your runtime config. Which agent gets
-which is `canopy agents`, which asks the runtime once for each agent and takes its time about it.
+which is `canopy agents`, which asks the runtime once for each agent and takes its time about it. Which agent was
+offered each skill over the last days, how often it loaded it, and what its front matter cost is the
+[Skills page under Reports](reports#the-skills-page), which reads what the runs recorded and asks nothing.
 
 The page asks the runtime for its skills alone, once, when it opens, not on a timer; **Read again** asks afresh after
 you've added one. The filter narrows the list by name or description. Nothing here changes a skill: add, edit, or deny

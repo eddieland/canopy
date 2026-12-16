@@ -33,9 +33,9 @@ class FeedbackPlanItem(Model):
     """Its number in the plan, from 1: what an approval names it by, as `canopy show` lists it."""
     pr_url: str
     """The PR it is on."""
-    item: Literal["review", "comment", "check", "conflict", "blocker"]
-    """A review, a review thread by the comment the plan covers, a failed check at the PR's head, its conflict, or
-    its merged blocker."""
+    item: Literal["review", "comment", "pr_comment", "check", "conflict", "blocker"]
+    """A review, a review thread by the comment the plan covers, a comment on the PR's conversation, a failed check at
+    the PR's head, its conflict, or its merged blocker."""
     item_id: int
     """The one the plan's `### Item <id>` heading carries: the id the `vcs` source observed, or for a check, a
     conflict, or a merged blocker the one canopy gives it, below zero."""
@@ -95,6 +95,9 @@ class FeedbackPlan(Model):
     """The resume that went ahead on its approval, which it spent."""
     path: str
     """Its file, under the state directory: the operator reads and edits it with their own tools too."""
+    archive_name: str
+    """Its name as `canopy archive` exports it, `415-PROPOSED-feedback-export-reports-as-csv.md`: what a copy saved from
+    the page is named."""
     text: str | None = None
     """Its Markdown as the file stands, plain text here; None when the file is not a plan any more."""
     problem: str | None = None
