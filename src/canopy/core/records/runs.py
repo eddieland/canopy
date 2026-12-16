@@ -148,6 +148,9 @@ class Run(Row):
     #: When the operator asked to end it now (`canopy stop --now`), before its processes were killed: reconcile closes
     #: it `stopped` should it find it gone; None when no one did.
     stop_asked_at: str | None
+    #: The `runtime.worker_model_rules` rule that chose its model, named by what it matches (DESIGN §13); None when a
+    #: ticket's override, `runtime.models`, or the runtime's default chose, and for a run from before canopy kept it.
+    model_rule: str | None
 
 
 @dataclass(frozen=True)

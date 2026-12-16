@@ -124,6 +124,27 @@ worker_timeout_minutes = 45
 # overseer = "provider/model"
 # chore = "provider/model"      # every chore without a model of its own
 
+# Optional: a ticket's workers on a model chosen by the size of its approved plan, in place of runtime.models.worker.
+# The first rule whose every fact holds chooses, once, at the ticket's first implement after its plan is approved; its
+# resumes keep that model, and the run records the rule. A ticket's override comes first. Facts: steps_at_least and
+# steps_at_most, the plan's `### Step` headings as canopy counts them, and effort (small, medium, large), the planner's
+# judgment, which counts only on a plan you approved. A model not listed refuses the run, as runtime.models' does.
+# [[runtime.worker_model_rules]]
+# when = { steps_at_least = 3 }
+# model = "provider/strong-model@high"
+# [[runtime.worker_model_rules]]
+# when = { effort = "small" }
+# model = "provider/cheap-model"
+
+# Optional: a trial of worker models. A share of tickets, drawn at random at their first implement once their plan is
+# approved, run on one of the arms for their life, split evenly; the rest are the control. The draw is balanced within
+# each plan size. After `until` no ticket is drawn, and an attention item asks you to read
+# `canopy trial report worker` and remove the table.
+# [runtime.trials.worker]
+# arms = ["provider/router@standard", "provider/router@high"]
+# share = 0.3
+# until = 2027-01-31
+
 # Optional: MCP servers of your runtime config that canopy's runs never start, such as ones an agent never uses that
 # are slow to start; your own sessions still start them. `disabled` holds for every role; a role's own table, with the
 # roles of [runtime.models], takes its place for that role. Not the tracker's server but for the overseer, nor the
@@ -145,6 +166,9 @@ interval_minutes = 15
 # No tick runs the overseer, so none starts work, while the disk holding .canopy/ or the workspace has less free than
 # this, in MiB; you are told through the attention list. 0 turns the check off.
 # min_free_disk_mib = 2048
+# Run the overseer once for each ticket, PR to review, and the due chores, each run shown that subject alone, rather
+# than once a tick shown everything. Off by default while it is measured (ROADMAP M40).
+# overseer_per_subject = false
 
 [spend]
 # What a calendar month of agent spend should cost, in whole US dollars: canopy's runs and every session of the runtime
