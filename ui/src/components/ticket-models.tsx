@@ -9,7 +9,7 @@ import { Field, Fields } from '@/components/fields'
 import { ModelPicker } from '@/components/model-picker'
 import { Notice } from '@/components/notice'
 import { sameModel } from '@/lib/models'
-import { MODEL_SOURCES, modelText } from '@/lib/outcomes'
+import { modelSource, modelText } from '@/lib/outcomes'
 
 /** A choice the server saved, confirmed in its agent's row until the ticket's models change after it. */
 interface Said {
@@ -109,7 +109,7 @@ export function ModelChoice({
                 <ModelPicker
                     current={row}
                     chosen={row.source === 'ticket'}
-                    source={sourceOf(row.source)}
+                    source={modelSource(row)}
                     label={`${row.agent} model`}
                     agent={row.agent}
                     clear="Clear the override"
@@ -126,7 +126,7 @@ export function ModelChoice({
                 {said === null ? (
                     // The default's button already says where it comes from.
                     row.source !== 'default' && (
-                        <span className="text-xs text-muted-foreground">{MODEL_SOURCES[row.source]}</span>
+                        <span className="text-xs text-muted-foreground">{modelSource(row)}</span>
                     )
                 ) : (
                     // In place of where the model comes from, which the sentence a screen reader is told says.
@@ -152,11 +152,6 @@ export function ModelChoice({
             <Notice error={choose.error} className="pt-1" />
         </>
     )
-}
-
-/** Where the model chosen now comes from, after its id; for the default, the button's own word, so what sets it. */
-function sourceOf(source: AgentModel['source']): string {
-    return source === 'default' ? 'nothing sets one' : MODEL_SOURCES[source]
 }
 
 /** The ticket's models as one string, so a read that changes none of them leaves a row's confirmation standing. */

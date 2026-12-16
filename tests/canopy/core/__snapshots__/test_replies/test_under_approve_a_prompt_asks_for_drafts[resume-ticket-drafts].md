@@ -176,4 +176,4 @@ This ticket is not stacked on another ticket's branch.
 
 Its `branch` is `agent/PROJ-1-work`, and its `prs` and `pr_titles` have a key for each repository listed above.
 
-Each comment you would otherwise have posted on its PRs and its ticket goes in your result's `drafts`, which canopy keeps for the operator to send as their own: post none of them yourself and mark none.
+Each comment you would otherwise have posted on its PRs goes in your result's `drafts`, which canopy keeps for the operator to send as their own, and so does your comment on its ticket, which canopy posts there for you, marked: post none of them yourself and mark none.

@@ -5,7 +5,8 @@ module the run's result to write, in the transaction that closes the run (`recor
 apart from its result (`parse`), never stored in `runs.result_json`: a draft's text lives in its versions alone. Each
 entry is checked as it is written and refused alone, never cut or cleaned, with why recorded in the harness's words on
 the run's `run_replies` row. A draft for a PR waits `unchecked` until a whole read of its PR says its thread exists; a
-ticket's is `waiting` at once.
+ticket's is `waiting` at once, for the harness to post on the run's own ticket once the run closes
+(`drafts_manage.post_ticket`), whatever URL the worker gave it.
 
 A `resume` that follows an approved feedback plan starts each thread's draft from the reply the plan proposed for its
 item (DESIGN §32): `record_run` records the item a draft answers, and `from_plan` compares the run's text with that
@@ -39,7 +40,7 @@ from canopy.core.vocab import (
 )
 from canopy.infra import logs
 
-#: The longest ticket URL a draft may name; the post command checks the rest.
+#: The longest ticket URL a draft may record; the post command checks the rest.
 MAX_URL: Final = 2048
 #: Every draft's whole row, for each reader to finish.
 _DRAFTS: Final = records.select(records.Draft)
@@ -79,13 +80,20 @@ class Refused:
         return {"number": self.number, "why": self.why}
 
 
-def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None) -> list[Refused]:
+def record_run(
+    conn: sqlite3.Connection,
+    run_id: int,
+    fields: Fields | None,
+    *,
+    ticket_page: str | None = None,
+) -> list[Refused]:
     """Write the drafts run `run_id` sent, if its prompt was rendered under `approve` (DESIGN §29).
 
     Call inside the transaction that closes the run. The ticket is the run's own, read from its row, and a draft for a
     PR must name one of the PRs its units hold for the repositories it covered, so no run drafts for another's. A run
     rendered under `post`, or of a kind that comments nowhere, writes nothing, whatever it sent; so does one whose
-    run reported no valid result, which is why `fields` is None.
+    run reported no valid result, which is why `fields` is None. `ticket_page` is the ticket's page as
+    `tracker.ticket_url` names it, if set, which a ticket's draft records in place of the URL its worker gave.
 
     Returns:
         The drafts refused, as recorded in the run's `run_replies.refused`.
@@ -101,6 +109,8 @@ def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None) -> 
         prs=_run_prs(conn, run_id, run.ticket_key),
         ticket_drafts=rendered.ticket_drafts,
         plan_id=run.feedback_plan_id,
+        ticket_page=ticket_page,
+        tick_id=run.tick_id,
     )
     entries: list[JsonValue] = fields.drafts if isinstance(fields.drafts, list) else []
     if not isinstance(fields.drafts, list):
@@ -145,6 +155,9 @@ class _Writing:
     prs: Mapping[str, str]
     ticket_drafts: bool
     plan_id: int | None = None
+    #: The ticket's page, as `tracker.ticket_url` names it; None when that is unset.
+    ticket_page: str | None = None
+    tick_id: int | None = None
     refused: list[Refused] = field(default_factory=list)
     pr_comments: set[str] = field(default_factory=set)
     ticket: bool = False
@@ -355,7 +368,7 @@ def _target(
                 raise TextRefused("no_post: this run was asked for no ticket's draft")
             if writing.ticket:
                 raise TextRefused("a second draft for the ticket; a run takes one")
-            issue = _url(entry.get("url"))
+            issue = _issue(writing, entry.get("url"))
             writing.ticket = True
             return None, None, None, issue
         case _:
@@ -372,6 +385,31 @@ def _comment(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise TextRefused("its `comment` is not a review comment's id")
     return value
+
+
+def _issue(writing: _Writing, value: object) -> str:
+    """The page a ticket's draft records: the ticket's own as `tracker.ticket_url` names it, else the worker's URL.
+
+    Either is a record, shown to the operator and named by a send of theirs, never where the harness posts: its post
+    names the run's ticket by its key alone (`drafts_manage.post_ticket`). A worker's URL other than the ticket's page
+    is logged and passed over, since a typo in one once left a draft no post could send (#2621).
+
+    Returns:
+        The page.
+
+    Raises:
+        TextRefused: `tracker.ticket_url` is unset and the worker's URL is not an https:// URL canopy keeps.
+    """
+    page = writing.ticket_page
+    if page is None:
+        return _url(value)
+    if value != page:
+        # The worker's URL is not logged: it is the worker's text, and could carry a token.
+        logs.for_tick(writing.tick_id).warning(
+            "ticket draft's url ignored",
+            extra={"run_id": writing.run_id, "ticket": writing.ticket_key, "page": page},
+        )
+    return page
 
 
 def _url(value: object) -> str:

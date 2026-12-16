@@ -49,7 +49,7 @@ from pydantic import (
 )
 
 from canopy.core import agent_models, bash_allows, chore_result, contract, event_names, hostgit
-from canopy.core.vocab import MemoryMode, PlannerApproval, PoolKind, ReplyMode
+from canopy.core.vocab import MemoryMode, PlanEffort, PlannerApproval, PoolKind, ReplyMode
 from canopy.infra import procs, tracing
 from canopy.infra.metrics import Metrics  # noqa: TC001  (pydantic reads `Telemetry.metrics` at run time)
 from canopy.runtime import agents, invocation
@@ -617,6 +617,10 @@ class Tracker(Section):
     # must not.
     private: Annotated[StrictBool, Scope.PRIVATE] = False
 
+    def page_of(self, key: str) -> str | None:
+        """Return ticket `key`'s page as `ticket_url` names it, or None when that is unset."""
+        return self.ticket_url.replace(TICKET_KEY, key, 1) if self.ticket_url else None
+
     def tools(self) -> McpTools | None:
         """The server and tools a private worker gets, or None if neither config nor a default names any.
 
@@ -741,8 +745,10 @@ class Trust(Section):
     #: rebasing the branch onto its base and pushing it with a lease (DESIGN §23, TRUST_MODEL T1); 0 leaves every
     #: rerun to the operator. Private: a shared file must not let canopy replace a branch's history.
     max_flaky_kicks: Annotated[Count, Scope.PRIVATE] = 0
-    # Whether workers draft the comments they would post, for the operator to send, or post them, marked (DESIGN
-    # §29). Private: a shared file must not decide what is said in the operator's name.
+    # Whether workers draft the comments they would post on a PR, for the operator to send, or post them, marked
+    # (DESIGN §29). It holds no ticket comment: under `approve`, canopy posts a run's report or question on its ticket
+    # itself, marked, through the `tracker` source's `post_cmd`. Private: a shared file must not decide what is said
+    # in the operator's name.
     review_replies: Annotated[ReplyMode, Scope.PRIVATE] = ReplyMode.APPROVE
     #: Whether canopy comments once on a public ticket it marks done, when it saw each of the ticket's PRs merged
     #: (DESIGN §46, TRUST_MODEL T1): its own fixed words, carrying the workers' marks, posted through the `tracker`
@@ -908,6 +914,55 @@ class McpServers(Section):
         return tuple(dict.fromkeys(s for names in (self.disabled, *own) for s in names))
 
 
+class WorkerModelWhen(Section):
+    """What a `[[runtime.worker_model_rules]]` rule matches: facts of a ticket's approved plan (DESIGN §13).
+
+    Each fact given must hold, and at least one is given. The step counts are the harness's own, measured from the
+    approved plan's file; `effort` is its planner's judgment, which counts only on a plan the operator approved.
+    """
+
+    #: The approved plan has at least this many `### Step` headings, as canopy counts them.
+    steps_at_least: Annotated[StrictInt, Field(ge=1)] | None = None
+    #: The approved plan has at most this many `### Step` headings.
+    steps_at_most: Annotated[StrictInt, Field(ge=0)] | None = None
+    #: Its planner judged the plan this much work. A plan approved on its planner's word alone matches no rule that
+    #: names an effort, so a planner cannot choose its worker's model.
+    effort: PlanEffort | None = None
+
+    @model_validator(mode="after")
+    def _some_fact(self) -> WorkerModelWhen:
+        if self.steps_at_least is None and self.steps_at_most is None and self.effort is None:
+            raise ValueError("names no fact: give steps_at_least, steps_at_most, or effort")
+        if (
+            self.steps_at_least is not None
+            and self.steps_at_most is not None
+            and self.steps_at_least > self.steps_at_most
+        ):
+            raise ValueError("steps_at_least is more than steps_at_most, so it matches no plan")
+        return self
+
+    def label(self) -> str:
+        """Name the rule by what it matches, as a run records which rule chose its model.
+
+        Returns:
+            Its facts as config spells them, such as `steps_at_least=3, effort=large`.
+        """
+        facts = (
+            ("steps_at_least", self.steps_at_least),
+            ("steps_at_most", self.steps_at_most),
+            ("effort", self.effort.value if self.effort is not None else None),
+        )
+        return ", ".join(f"{name}={value}" for name, value in facts if value is not None)
+
+
+class WorkerModelRule(Section):
+    """One `[[runtime.worker_model_rules]]` table: a worker model for the tickets whose approved plan it matches."""
+
+    when: WorkerModelWhen
+    #: The model, spelled as a `runtime.models` value.
+    model: ModelId
+
+
 class Runtime(Section):
     """The `[runtime]` table: agent command templates and timeouts."""
 
@@ -963,6 +1018,10 @@ class Runtime(Section):
     #: `*@xhigh` a variant of every model. It hides, never forbids: `models` or a ticket may still name one (DESIGN
     #: §13). Private, as `models` is.
     hide_models: Annotated[tuple[NonBlank, ...], Scope.PRIVATE] = ()
+    #: Models for a ticket's workers by the size of its approved plan, the first rule that matches choosing, in place of
+    #: `models.worker` (DESIGN §13). Chosen once, at a ticket's first implement after its plan is approved, and kept by
+    #: its resumes; a ticket's override comes first. Private, as `models` is (TRUST_MODEL T7).
+    worker_model_rules: Annotated[tuple[WorkerModelRule, ...], Scope.PRIVATE] = ()
     #: Models, each as `provider/model`, that are routers: a name a provider serves by picking one of its models for
     #: each request, so another model serving its run is its job, and the web UI says the run was sent on, not that
     #: the model missed. A model whose id ends in `/auto` is one already and need not be named. Private, as `models`

@@ -387,11 +387,14 @@ Controls:
   planner, or reviewer an override of the model, at one of its variants or none, set with `canopy model` or the
   ticket's page (T8), or for the reviews of a PR they requested `canopy start URL --review --model` or the web UI
   (T8), each of which refuses inside a tick or a run and refuses a model the runtime does not list, or a variant
-  the model lacks. The overseer, a dispatch, ticket text, and labels choose none, the overseer's own included, and a
-  `runtime` template, prefix, or suffix that passes a model or a variant is a config error, as is a chore's command
-  that does while it runs canopy's chore agent, so no agent's command line overrides it unseen. A worker run whose
-  model or variant the runtime does not list, or whose list cannot be read, is refused with an attention item, never
-  run on config's model or the runtime's default instead.
+  the model lacks. `runtime.worker_model_rules`, private too, choose a worker's model among those the operator listed
+  by facts of the ticket's approved plan: the steps the harness counts, and the planner's effort only on a plan the
+  operator approved, so a planner approving its own plan under `planner_may_approve` cannot raise its effort to get
+  a costlier model or another provider. The overseer, a dispatch, ticket text, and labels choose none, the
+  overseer's own included, and a `runtime` template, prefix, or suffix that passes a model or a variant is a config
+  error, as is a chore's command that does while it runs canopy's chore agent, so no agent's command line overrides
+  it unseen. A worker run whose model or variant the runtime does not list, or whose list cannot be read, is refused
+  with an attention item, never run on config's model or the runtime's default instead.
 - Tracker comments in a ticket's conversation (DESIGN §22, §30) are what the tracker source observed, each recorded
   once in code, as the connector printed it, when first observed, and authorize nothing. They are recorded with source
   `tracker`, or `worker` when the harness finds the workers' marks (D069), never `operator`, and phases,
@@ -918,12 +921,14 @@ Controls:
   anyone who can read that remote reads every plan, prompt, comment, and conversation there, so the operator keeps it
   private; the clone's own git config, such as its remote or `core.sshCommand`, is the operator's to keep, as their
   home directory is.
-- With `trust.review_replies = "approve"`, a worker's comments and reactions leave the machine only as the operator
+- With `trust.review_replies = "approve"`, a worker's PR comments and reactions leave the machine only as the operator
   sent them: its prompt says to post none and to draft each instead (DESIGN §29), and both worker definitions deny the
   GitHub server's reply and review-comment tools and `gh pr comment` by name, as defense in depth; where a tracker
-  source posts the ticket's drafts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied
-  whatever the setting. canopy posts what the operator sent through `canopy-post-github`, and a Jira ticket's drafts
-  through `canopy-post-jira` (T2), never through an agent, and its own comment on a done ticket (T1) the same way.
+  source posts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied whatever the setting.
+  canopy posts what the operator sent through `canopy-post-github`, and a Jira ticket's comments through
+  `canopy-post-jira` (T2), never through an agent, and its own comment on a done ticket (T1) the same way. A run's
+  comment on its public ticket, its report or its question, is not held: once it passes the drafts' bounds and secret
+  checks, the harness posts it that way too, marked (D069), naming the ticket by its key alone.
 - A private ticket's worker (DESIGN §22) runs `canopy-worker-private`, whose definition canopy renders from the user
   config: every tool of the tracker's MCP server (`tracker.mcp_server`) is denied by a wildcard, then only
   `tracker.read_tools`, the provider's tools that create a ticket (`issue_write` on GitHub, `createJiraIssue` on
@@ -1085,8 +1090,8 @@ carries their version. Unlike build scripts a worker runs (T4), this file is rea
 worktree and before any agent starts. If it could set the runtime commands, the overseer's bash allows,
 `notify.cmd`, chores, the review query, the connectors and how old an observation may be before a dispatch on it is
 refused, prompt paths, capacity, queue labels, authorized repliers, agent memory's tiers, the agents' personas or
-models, the checklists, which agents publish artifacts and whose comments on them count, or which of the runtime's
-sessions canopy lists by title, one commit would be enough
+models or the rules that choose a worker's, the checklists, which agents publish artifacts and whose comments on them
+count, or which of the runtime's sessions canopy lists by title, one commit would be enough
 to run commands on operators' machines, raise their spend, send what workers read off the machine, or pick who steers their
 workers.
 
