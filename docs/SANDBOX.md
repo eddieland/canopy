@@ -164,11 +164,12 @@ shape: its `network` and `filesystem` go into every role's template, and `roles.
 }
 ```
 
-A list gains each entry it lacks, and loses each one you name with a `!` before it; any other value replaces the
-template's. To change a role's template past that, copy it from canopy's `templates/` to `<role>.json` beside the
-overlay: the wrapper reads yours in its place, with the overlay still over it, and no fix canopy makes to its own
-reaches yours. The wrapper refuses an overlay it cannot merge, and checks what it makes as any template: one with an
-unknown placeholder, with no `denyRead`, or with no `allowedDomains` runs nothing.
+A list gains each entry it lacks, and loses each one you name with a `!` before it (a `!` entry the template's list does
+not hold changes nothing); any other value replaces the template's. To change a role's template past that, copy it from
+canopy's `templates/` to `<role>.json` beside the overlay: the wrapper reads yours in its place, with the overlay still
+over it, and no fix canopy makes to its own reaches yours. The wrapper refuses an overlay it cannot merge, and checks
+what it makes as any template: one with an unknown placeholder, with no `denyRead`, or with no `allowedDomains` runs
+nothing.
 
 `network.allowedDomains` is the allowlist; everything not on it is refused. Add:
 

@@ -20,6 +20,7 @@ import canopy_sandbox
 import pytest
 
 from canopy.cli.main import main
+from canopy.core import config
 from canopy.infra.procs import SubprocessRunner
 from canopy.setup import sandbox_check
 from tests.conftest import HERMETIC_GIT, CanopyEnv, executable, git
@@ -94,6 +95,24 @@ def test_a_sandbox_that_refuses_nothing_fails_every_denial_and_leaves_nothing_be
     assert report.skipped == ("the network was not checked, as asked.",)
     assert report.left == ()
     assert left_behind(canopy_env) == []
+
+
+def test_with_no_config_file_to_read_the_read_is_not_tried_rather_than_passed(
+    canopy_env: CanopyEnv,
+    primary: Path,
+) -> None:
+    """A read of a missing file fails in any sandbox, so it says nothing of this one."""
+    assert canopy_env.home.is_dir()
+    config.user_config_path().unlink()
+
+    report = sandbox_check.run_check(SubprocessRunner(), primary, network=False)
+
+    assert "read canopy's config, overlay.json" not in [a.name for a in report.attempts]
+    overlay = canopy_sandbox.overlay_path()
+    assert report.skipped == (
+        "the network was not checked, as asked.",
+        f"canopy's config was not tried: there is no {overlay}. Run `canopy sandbox setup`.",
+    )
 
 
 def test_a_write_that_never_reached_the_host_is_refused_whatever_the_script_said(

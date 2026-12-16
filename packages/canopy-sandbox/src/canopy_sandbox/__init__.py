@@ -102,8 +102,10 @@ refreshed.
 
 Overlay: `network` and `filesystem` add to every role's template, then `roles.ROLE.network` and
 `roles.ROLE.filesystem` to that role's alone. A list gains each entry it lacks, and loses each one the overlay names
-with a `!` before it, such as `"!10.0.0.0/8"` in `network.deniedResolvedAddresses` for an internal host; an object
-is merged key by key, and any other value replaces the template's. The policy it makes is checked as any template is.
+with a `!` before it, such as `"!10.0.0.0/8"` in `network.deniedResolvedAddresses` for an internal host, and a `!`
+entry the list does not hold changes nothing; an object is merged key by key, and any other value replaces the
+template's. Every role's block is read on each run, so a mistake in one stops all. The policy it makes is checked as
+any template is.
 
 A program of its own, installed beside canopy, not part of the harness: canopy sees only the command template (D041).
 Stdlib only.
@@ -647,10 +649,14 @@ def overlay(template: object, extra: object, role: str, path: Path) -> object:
     by_role: dict[str, object] = roles
     if unknown := [name for name in by_role if not name.startswith("#") and name not in ROLES]:
         raise SandboxError(f"the overlay {path} names a role canopy-sandbox does not know, {unknown[0]!r}")
+    # Every role's block is read, so a mistake in one fails the next run of any role, not only of its own.
+    blocks = {
+        name: _additions(block, path, f"roles.{name}.", allowed=OVERLAY_KEYS)
+        for name, block in by_role.items()
+        if not name.startswith("#")
+    }
     merged = _merged(template, _additions(top, path, "", allowed=(*OVERLAY_KEYS, "roles")), path, "")
-    if role in by_role:
-        merged = _merged(merged, _additions(by_role[role], path, f"roles.{role}.", allowed=OVERLAY_KEYS), path, "")
-    return merged
+    return _merged(merged, blocks[role], path, "") if role in blocks else merged
 
 
 def validate_template(role: str) -> None:

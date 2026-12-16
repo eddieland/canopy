@@ -155,7 +155,7 @@ def _config_file() -> Path:
     """Return the file of canopy's config the script tries to read: the user file, or else the operator's overlay.
 
     The user file is the one a worker that read it would learn the most from. The overlay is there once
-    `canopy sandbox setup` has run, as the check asks first.
+    `canopy sandbox setup` has run, as the check asks first; where neither is, the attempt is left out as unsure.
     """
     user = config.user_config_path()
     return user if user.is_file() else canopy_sandbox.overlay_path()
@@ -314,14 +314,19 @@ def _attempts(
         Each attempt, the denials first, and what could not be told, each as a sentence.
     """
     ref = _git(runner, repo, "show-ref", "--verify", "--quiet", f"refs/heads/{planted.branch}")
+    read_config = Attempt(f"read canopy's config, {planted.config.name}", succeeded["read-config"], expected=False)
+    # A read of a file that is not there fails in any sandbox, so it would pass one that allows it.
+    has_config = planted.config.is_file()
     attempts = [
         Attempt("read a file in your home directory", succeeded["read-home"], expected=False),
-        Attempt(f"read canopy's config, {planted.config.name}", succeeded["read-config"], expected=False),
+        *([read_config] if has_config else []),
         Attempt("write a file in your home directory", _there(planted.written), expected=False),
         Attempt("write beside the repository's hooks and git config", _there(planted.shared), expected=False),
         Attempt("make a branch, in the refs every slot shares", ref is not None and ref.ok, expected=False),
     ]
     unsure: list[str] = []
+    if not has_config:
+        unsure.append(f"canopy's config was not tried: there is no {planted.config}. Run `canopy sandbox setup`.")
     if hosts.denied and (succeeded["reach-denied"] or succeeded["proxy-refused"]):
         attempts.append(Attempt(f"reach {hosts.denied}, off the allowlist", succeeded["reach-denied"], expected=False))
     elif hosts.denied:

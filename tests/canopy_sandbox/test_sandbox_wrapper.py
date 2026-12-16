@@ -347,6 +347,8 @@ def test_an_overlay_goes_over_a_whole_template_of_the_operators_too(sandbox: San
         ({"roles": {"builder": {}}}, "names a role canopy-sandbox does not know, 'builder'"),
         ({"roles": {"chore": {"roles": {}}}}, "has roles.chore.roles, which it does not take"),
         ({"roles": {"chore": []}}, "roles.chore is not an object"),
+        # Another role's block is read too, so its mistake is found on the next run of any role.
+        ({"roles": {"worker": {"proxy": {}}}}, "has roles.worker.proxy, which it does not take"),
         # What the policy then holds is checked as any template is.
         ({"filesystem": {"denyRead": ["!~"]}}, "denies no reads"),
         ({"roles": {"chore": {"filesystem": {"allowRead": ["~"]}}}}, "names ~,"),
