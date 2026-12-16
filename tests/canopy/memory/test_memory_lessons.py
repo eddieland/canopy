@@ -1152,6 +1152,94 @@ def test_with_proposals_at_use_the_cli_says_lessons_are_served(
     assert f"Lesson {lesson.id}, `api-tests`:\n> {LESSON}" in out
 
 
+def read_by_runs(
+    conn: sqlite3.Connection,
+    lesson_id: int,
+    count: int,
+    *,
+    cited: MemoryCited | None = None,
+    at: datetime | None = None,
+) -> None:
+    """`count` runs of KEY, started at `at` or now, whose prompts carried lesson `lesson_id`; the first says `cited`."""
+    started = db.format_time(at or datetime.now(UTC))
+    with in_tick(conn) as tick_id:
+        db.touch_ticket(conn, KEY, "repo")
+        for n in range(count):
+            run_id = db.insert_run(
+                conn,
+                tick_id=tick_id,
+                key=KEY,
+                kind=RunKind.IMPLEMENT,
+                branch=BRANCH,
+                slots=(),
+                runs_dir=Path("/runs"),
+            )
+            conn.execute("UPDATE runs SET started_at = ? WHERE id = ?", (started, run_id))
+            records.insert(records.MemoryRead, run_id=run_id, memory_id=lesson_id, cited=None if n else cited).run(
+                conn,
+            )
+
+
+def test_a_lesson_many_runs_read_and_none_cited_comes_up_for_review_before_its_date(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """Reads against citations, not the calendar alone (#2231)."""
+    with_memory(canopy_env, proposals="use")
+    cfg = load(canopy_env.root, canopy_env.user_file)
+    lesson = promoted(conn, canopy_env)
+    read_by_runs(conn, lesson.id, memory.UNCITED_READS - 1)
+    assert memory_attention.items(conn, cfg) == []
+    read_by_runs(conn, lesson.id, 1)
+    [item] = memory_attention.items(conn, cfg)
+    assert item.reason == "lesson_review"
+    assert item.detail.startswith(
+        f"lesson {lesson.id} was read by {memory.UNCITED_READS} runs or more since last renewed or cited, and cited by "
+        "none: renew each with `canopy memory renew ID`",
+    )
+    # Renewed, it starts over: the reads before count no more.
+    an_hour_ago = db.format_time(datetime.now(UTC) - timedelta(hours=1))
+    conn.execute("UPDATE runs SET started_at = ?", (an_hour_ago,))
+    memory_manage.renew(conn, cfg, lesson.id)
+    assert memory_attention.items(conn, cfg) == []
+
+
+def test_a_citation_or_a_report_by_any_reader_and_a_pin_keep_a_lesson_from_looking_unrelied_on(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    with_memory(canopy_env, proposals="use")
+    used = promoted(conn, canopy_env, "Used once.", key="used")
+    wrong = promoted(conn, canopy_env, "Reported once.", key="wrong")
+    pinned = promoted(conn, canopy_env, "Pinned.", key="pinned")
+    older = promoted(conn, canopy_env, "Read before it was last vouched for.", key="older")
+    unrelied = promoted(conn, canopy_env, "Read and never cited.", key="unrelied")
+    conn.execute("UPDATE memories SET pinned_at = ?, review_at = NULL WHERE id = ?", (db.now(), pinned.id))
+    read_by_runs(conn, used.id, memory.UNCITED_READS, cited=MemoryCited.USED)
+    read_by_runs(conn, wrong.id, memory.UNCITED_READS, cited=MemoryCited.WRONG)
+    read_by_runs(conn, pinned.id, memory.UNCITED_READS)
+    read_by_runs(conn, older.id, memory.UNCITED_READS, at=datetime.now(UTC) - timedelta(days=1))
+    read_by_runs(conn, unrelied.id, memory.UNCITED_READS)
+    lessons = [used, wrong, pinned, older, unrelied]
+    assert memory.uncited(conn, [present(memory.get(conn, m.id)) for m in lessons]) == {unrelied.id}
+
+
+def test_the_digests_cap_leaves_out_a_lesson_no_run_relies_on_before_older_ones(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    with_memory(canopy_env, proposals="use")
+    # Enough lessons of 500 characters that the cap leaves some out, whatever it is.
+    count = memory.MAX_LESSONS_DIGEST // 500 + 2
+    ids = [promoted(conn, canopy_env, f"lesson {i} " + "z" * 500, key=f"k{i:02}").id for i in range(count)]
+    # The last promoted is the most recently vouched for, so the cap keeps it, until no run relies on it.
+    assert ids[-1] in memory.lessons_digest(conn, None, cite=False).ids
+    read_by_runs(conn, ids[-1], memory.UNCITED_READS)
+    digest = memory.lessons_digest(conn, None, cite=False)
+    assert ids[-1] not in digest.ids
+    assert digest.left_out == count - len(digest.ids)
+
+
 def test_many_lessons_due_raise_one_short_item_naming_the_longest_overdue(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,

@@ -55,6 +55,11 @@ MAX_PENDING: Final = 20
 #: A proposal nobody reviews expires; a lesson comes up for review this long after it was promoted or last used.
 PROPOSAL_DAYS: Final = 14
 REVIEW_DAYS: Final = 90
+#: A lesson this many runs read since it was last promoted, renewed, or cited, none of them citing it, comes up for
+#: review before its date, and the digest's cap leaves it out first. Workers skip `memory_used` at times (#1156), so a
+#: lesson relied on even a few times in a hundred readings stays clear of it: at the 7% of showings implement and resume
+#: runs cite, fifty readings with no citation happen by chance about one time in forty (#2231).
+UNCITED_READS: Final = 50
 #: The lessons in a prompt, in UTF-8 bytes; past it the rest are left out, in key order, and counted. Room for a dozen
 #: lessons at `MAX_PROPOSAL_CHARS`, twice that at a usual length: they are the operator's own words, so a lesson left
 #: out is one the operator promoted for nothing.
@@ -1138,6 +1143,39 @@ def reads(conn: sqlite3.Connection, memory_ids: Sequence[int]) -> dict[int, Read
     return found
 
 
+def uncited(conn: sqlite3.Connection, lessons: Iterable[records.Memory]) -> frozenset[int]:
+    """Return the ids of `lessons` read by `UNCITED_READS` runs or more since last vouched for, and cited by none.
+
+    A lesson is vouched for when it is promoted, renewed, or cited, which sets its review date `REVIEW_DAYS` on, so the
+    reads counted are those of runs started since that date less `REVIEW_DAYS`, a version it was renamed from included
+    (`renamed_from`); a citation, or a report of it wrong, by any of them keeps it off. A pinned lesson, with no review
+    date, is never one.
+
+    Returns:
+        The ids of the lessons no run relies on, by their reads.
+    """
+    dated = [m.id for m in lessons if m.review_at is not None]
+    found: set[int] = set()
+    for start in range(0, len(dated), _READS_BATCH):
+        batch = sql.select("id, id").from_("memories").where_in("id", dated[start : start + _READS_BATCH])
+        found.update(
+            records.fetch_values(
+                conn,
+                int,
+                sql.select("s.root")
+                .with_("same(id, root) AS ({})", sql.union(batch, _SAME_WORDS), recursive=True)
+                .from_("same s")
+                .join("memories l ON l.id = s.root")
+                .join("memory_reads m ON m.memory_id = s.id")
+                .join("runs r ON r.id = m.run_id")
+                .where("r.started_at >= strftime('%Y-%m-%dT%H:%M:%fZ', l.review_at, ?)", f"-{REVIEW_DAYS} days")
+                .group_by("s.root")
+                .having("count(*) >= ? AND count(m.cited) = 0", UNCITED_READS),
+            ),
+        )
+    return frozenset(found)
+
+
 @dataclass(frozen=True)
 class _ReadsOf(records.View):
     """The runs that read one memory, or a version it was renamed from, as `reads` counts them."""
@@ -1235,9 +1273,10 @@ def lessons_digest(
     The operator's words, framed as the standing instructions are, with the prompt's obligations first. Each active
     lesson with its id, key, and repository if it names one, the pinned ones first, each part in key order; a lesson
     naming a repository renders only for a run in it, and with `repo_only`, as for a plan, only such lessons do. Past
-    `MAX_LESSONS_DIGEST` bytes the ones longest since promoted, renewed, or used are left out, and counted, a pinned one
-    only once no lesson but a pinned one is left. `cite` asks the run to name in its result the lessons it relied on,
-    or found wrong, which only a run with the memory contract can.
+    `MAX_LESSONS_DIGEST` bytes the ones many runs read and none cited (`uncited`) are left out first, then the ones
+    longest since promoted, renewed, or used, and counted, a pinned one only once no lesson but a pinned one is left.
+    `cite` asks the run to name in its result the lessons it relied on, or found wrong, which only a run with the memory
+    contract can.
 
     Returns:
         The section, starting with its heading, the ids it holds, and the count left out.
@@ -1247,11 +1286,18 @@ def lessons_digest(
         for m in active_lessons(conn)
         if (m.repo is None and not repo_only) or (m.repo is not None and (repos is None or m.repo in repos))
     ]
-    # The pinned lessons first, then the ones most recently vouched for, those kept when the cap leaves some out: a
-    # lesson's review date is set 90 days after it was promoted, renewed, or used, whichever came last.
+    # The pinned lessons first, then those some run relies on, then the ones most recently vouched for, those kept when
+    # the cap leaves some out: a lesson's review date is set 90 days after it was promoted, renewed, or used, whichever
+    # came last.
+    unrelied = uncited(conn, lessons)
     by_vouched = sorted(
         lessons,
-        key=lambda m: (m.pinned_at is not None, m.review_at or m.approved_at or m.created_at, m.id),
+        key=lambda m: (
+            m.pinned_at is not None,
+            m.id not in unrelied,
+            m.review_at or m.approved_at or m.created_at,
+            m.id,
+        ),
         reverse=True,
     )
     kept: list[records.Memory] = []
