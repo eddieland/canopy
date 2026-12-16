@@ -71,6 +71,11 @@ class Issue:
     blocks: list[str] = field(default_factory=list[str])
     comments: list[Comment] = field(default_factory=list[Comment])
     history: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    #: Its resolution's name; None for none.
+    resolution: str | None = None
+    #: When its status's category last changed, and when it was resolved; None where Jira sends neither.
+    category_changed: str | None = None
+    resolved: str | None = None
 
 
 @dataclass
@@ -155,6 +160,9 @@ class Jira:
                 "labels": issue.labels,
                 "updated": issue.updated,
                 "issuelinks": links,
+                "resolution": None if issue.resolution is None else {"id": "1", "name": issue.resolution},
+                "statuscategorychangedate": issue.category_changed,
+                "resolutiondate": issue.resolved,
             },
         }
         if changelog:
@@ -374,6 +382,62 @@ def test_a_watched_ticket_prints_its_ticket_its_new_comments_then_the_query_its_
     assert found.end() == {"kind": "end", "tickets": ["PROJ-1", "PROJ-2", "PROJ-9"], "query": ["PROJ-2", "PROJ-1"]}
 
 
+@pytest.mark.parametrize(
+    ("resolution", "closed_as"),
+    [
+        ("Done", "done"),
+        ("Fixed", "done"),
+        ("Won't Do", "declined"),
+        ("Won\N{RIGHT SINGLE QUOTATION MARK}t Fix", "declined"),
+        ("Duplicate", "declined"),
+        ("Cannot Reproduce", "declined"),
+        ("Shipped to staging", None),
+        (None, None),
+    ],
+)
+def test_a_closed_ticket_says_when_it_closed_and_how_where_its_resolution_says(
+    jira: tuple[Jira, str],
+    credentials: Path,
+    resolution: str | None,
+    closed_as: str | None,
+) -> None:
+    """A closed ticket's line has its close time, and done or declined only for a resolution canopy knows."""
+    fake, url = jira
+    fake.add(
+        Issue(
+            "PROJ-1",
+            category="done",
+            resolution=resolution,
+            category_changed="2026-10-18T12:00:00.000+0200",
+            resolved="2026-10-18T11:00:00.000+0000",
+        ),
+    )
+
+    line = read(url, {"tickets": [{"key": "PROJ-1"}]}, credentials).ticket("PROJ-1")
+
+    assert line["closed_at"] == "2026-10-18T10:00:00+00:00", "the time its category changed, not its resolution's"
+    assert line.get("closed_as") == closed_as
+
+
+def test_a_closed_tickets_time_falls_back_to_its_resolutions_and_an_open_one_says_neither(
+    jira: tuple[Jira, str],
+    credentials: Path,
+) -> None:
+    """Without a category change time a close is the resolution's; an open ticket's resolution is not a close."""
+    fake, url = jira
+    fake.add(
+        Issue("PROJ-1", category="done", resolution="Done", resolved="2026-10-18T11:00:00.000+0000"),
+        Issue("PROJ-2", category="done"),
+        Issue("PROJ-3", resolution="Done", category_changed="2026-10-18T12:00:00.000+0000"),
+    )
+
+    found = read(url, {"tickets": [{"key": "PROJ-1"}, {"key": "PROJ-2"}, {"key": "PROJ-3"}]}, credentials)
+
+    assert found.ticket("PROJ-1")["closed_at"] == "2026-10-18T11:00:00+00:00"
+    assert "closed_at" not in found.ticket("PROJ-2"), "the read's own time stands in, in the journal"
+    assert {"closed_at", "closed_as"}.isdisjoint(found.ticket("PROJ-3"))
+
+
 def test_the_query_is_read_to_its_last_page(jira: tuple[Jira, str], credentials: Path) -> None:
     fake, url = jira
     keys = [f"PROJ-{n}" for n in range(1, 8)]
@@ -541,7 +605,7 @@ def test_canopy_records_every_line_it_prints(jira: tuple[Jira, str], credentials
             history=[labelled("2026-10-17T09:00:00.000+0000", ["agent"])],
         ),
         Issue("PROJ-2", labels=["agent"]),
-        Issue("PROJ-9", category="done"),
+        Issue("PROJ-9", category="done", resolution="Won't Do", category_changed="2026-10-18T12:00:00.000+0000"),
     )
     fake.query = ["PROJ-1", "PROJ-2"]
     conn = canopy_env.journal()
