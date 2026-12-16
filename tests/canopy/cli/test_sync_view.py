@@ -55,3 +55,35 @@ def test_off_a_terminal_sync_prints_plain_lines(ws: Ws, capsys: pytest.CaptureFi
     out = capsys.readouterr().out
     assert "\x1b[" not in out
     assert "api: present\napi: to fetch: would fetch origin" in out
+
+
+@pytest.mark.parametrize(
+    ("detail", "style"),
+    [("2 of 2", "\x1b[2m"), ("2 of 2, made 2", "\x1b[32m"), ("0 of 2, would make 2", "\x1b[36m")],
+    ids=["unchanged", "made", "would make"],
+)
+def test_on_a_terminal_a_pool_that_changed_looks_changed(detail: str, style: str) -> None:
+    out = io.StringIO()
+    sync_view.SyncView(["api"], console=terminal(out, color=True)).step("api", "slots", detail)
+
+    assert f"{style}slots " in out.getvalue()
+
+
+def test_a_terminal_that_draws_no_spinner_still_shows_a_long_clones_progress(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    view = sync_view.SyncView(["docs"], console=terminal(io.StringIO()))
+    with mock.patch.object(sync_view, "PROGRESS_SECONDS", 0), view.cloning("docs", "a URL into a path") as progress:
+        progress("Receiving objects: 50% (1/2)")
+
+    assert capsys.readouterr().out == "docs: Receiving objects: 50% (1/2)\n"
+
+
+def test_on_a_terminal_the_rows_add_prints_line_up_with_the_maps_longer_names(ws: Ws) -> None:
+    out = io.StringIO()
+    with mock.patch.object(sync_view, "stdout_console", autospec=True, return_value=terminal(out)):
+        assert main(["workspace", "add", f"io={ws.origins['api'].as_uri()}"]) == 0
+
+    rows = [row.rstrip() for row in out.getvalue().splitlines()]
+    assert rows[0] == "io  ✓ added"
+    assert "api ✓ present" in rows

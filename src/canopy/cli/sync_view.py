@@ -26,33 +26,36 @@ if TYPE_CHECKING:
 #: How long a clone runs before sync echoes its progress, off a terminal, and then how often.
 PROGRESS_SECONDS: Final = 10
 
-#: The mark and style of each outcome a step can end with. One not here is shown plain.
+#: The look of a step that changed what was there: its mark, and the style of the mark and the outcome.
+_CHANGED: Final = ("✓", "green")
+#: The look of a step that found what is declared, with nothing to do.
+_UNCHANGED: Final = ("✓", "dim")
+#: The look of a step under way, or of what a dry run would do.
+_PLANNED: Final = ("→", "cyan")
+#: The look of a step for the operator to look at.
+_ATTENTION: Final = ("!", "yellow")
+#: The look of each outcome a step can end with. One not here is shown plain.
 _LOOKS: Final[dict[str, tuple[str, str]]] = {
-    # Changed what was there.
-    "added": ("✓", "green"),
-    "cloned": ("✓", "green"),
-    "fast-forwarded": ("✓", "green"),
-    "moved": ("✓", "green"),
-    "removed": ("✓", "green"),
-    # Found it as declared, with nothing to do.
-    "present": ("✓", "dim"),
-    "up to date": ("✓", "dim"),
-    "slots": ("✓", "dim"),
-    # Under way, or what a dry run would do.
-    "cloning": ("→", "cyan"),
-    "to clone": ("→", "cyan"),
-    "to fetch": ("→", "cyan"),
-    "to move": ("→", "cyan"),
-    "to remove": ("→", "cyan"),
-    # For the operator to look at.
-    "kept": ("!", "yellow"),
-    "not fast-forwarded": ("!", "yellow"),
-    "warning": ("!", "yellow"),
-    "--seed not used": ("!", "yellow"),
-    # An error.
+    "added": _CHANGED,
+    "cloned": _CHANGED,
+    "fast-forwarded": _CHANGED,
+    "moved": _CHANGED,
+    "removed": _CHANGED,
+    "present": _UNCHANGED,
+    "up to date": _UNCHANGED,
+    "slots": _UNCHANGED,
+    "cloning": _PLANNED,
+    "to clone": _PLANNED,
+    "to fetch": _PLANNED,
+    "to move": _PLANNED,
+    "to remove": _PLANNED,
+    "kept": _ATTENTION,
+    "not fast-forwarded": _ATTENTION,
+    "warning": _ATTENTION,
+    "--seed not used": _ATTENTION,
     "failed": ("✗", "bold red"),
 }
-#: The outcome column's width: the longest outcome, so the details line up.
+#: The outcome column's least width: the longest outcome above, so the details line up.
 _OUTCOME_WIDTH: Final = max(map(len, _LOOKS))
 
 
@@ -87,11 +90,11 @@ class SyncView:
         if not self.console.is_terminal:
             click.echo(f"{name}: {outcome}: {detail}" if detail else f"{name}: {outcome}")
             return
-        mark, style = _LOOKS.get(outcome, ("·", ""))
+        mark, style = _look(outcome, detail)
         row = Table.grid(padding=(0, 1))
         row.add_column(width=self.width, no_wrap=True, style="bold")
         row.add_column(width=1, no_wrap=True)
-        row.add_column(width=_OUTCOME_WIDTH, no_wrap=True)
+        row.add_column(min_width=_OUTCOME_WIDTH, no_wrap=True)
         row.add_column(overflow="fold")
         shown = "" if name == self.last else name
         row.add_row(Text(shown), Text(mark, style=style), Text(outcome, style=style), Text(detail))
@@ -128,10 +131,27 @@ class SyncView:
             return
         self.step(name, "cloning", detail)
         if not self.console.is_interactive:  # a terminal that cannot draw a spinner in place, as TERM=dumb says
-            yield lambda _line: None
+            yield _Progress(name)
             return
         with self.console.status(Text(f"cloning {name}"), spinner="dots") as status:
             yield lambda line: status.update(Text(f"cloning {name}: {line}"))
+
+
+def _look(outcome: str, detail: str) -> tuple[str, str]:
+    """Return the mark and style of a step that ended `outcome`, as `detail` says.
+
+    A pool's step is `slots` whether it changed the pool or not, so its detail tells the two apart: the words its count
+    goes on with when sync made or removed slots, or would in a dry run (`setup_workspace.converge_pool`).
+
+    Returns:
+        The mark, and the style for it and the outcome.
+    """
+    if outcome == "slots":
+        if ", would " in detail:
+            return _PLANNED
+        if ", made " in detail or (", removed " in detail and ", removed none" not in detail):
+            return _CHANGED
+    return _LOOKS.get(outcome, ("·", ""))
 
 
 def warn(text: str) -> None:

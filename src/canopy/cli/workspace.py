@@ -115,15 +115,15 @@ def sync(
     """
     ctx = open_context(click_ctx)
     with between_ticks(ctx, "sync"):
-        view = sync_view.SyncView()
+        ws = workspace.load(ctx.repo_root)
+        view = sync_view.SyncView(r.name for r in (*ws.repos, *setup_workspace.undeclared(ws)))
         if add:
-            add_repos(workspace.load(ctx.repo_root), add, view)
+            add_repos(ws, add, view)
         # Read again under the lock: an add may have written the map since this command opened it.
         ctx = dataclasses.replace(ctx, ws=workspace.load(ctx.repo_root))
         seeds = seeds or {}
         if unknown := sorted(set(seeds) - {r.name for r in ctx.workspace.repos}):
             raise CliError(f"sync: --seed names {', '.join(unknown)}, which the map does not list")
-        view.widen(r.name for r in (*ctx.workspace.repos, *setup_workspace.undeclared(ctx.workspace)))
         return _sync(ctx, view, dry_run=dry_run, seeds=seeds)
 
 
