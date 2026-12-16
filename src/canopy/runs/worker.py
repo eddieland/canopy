@@ -637,8 +637,9 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
                 log.warning("run was already closed; its outcome is not recorded", extra=fields)
             procs.drop_lifelock(Path(run.log_path))
             log.info("run finished", extra={**fields, "status": outcome.status})
-            _check_drafts(ctx, run_id, stop, log)
+            # Before its drafts: the ticket comment canopy posts names the models a router sent the run on to.
             run_models.read_ended(ctx, "runs", run_id, log)
+            _check_drafts(ctx, run_id, stop, log)
     return outcome
 
 
