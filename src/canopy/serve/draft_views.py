@@ -6,11 +6,11 @@ it, for the UI to show as plain text.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from canopy.core import db, records, sql
 from canopy.core.vocab import DraftKind
-from canopy.runs import drafts, drafts_manage
+from canopy.runs import drafted, drafts, drafts_manage
 from canopy.serve.schema.draft import (
     Draft,
     DraftFromPlan,
@@ -19,13 +19,14 @@ from canopy.serve.schema.draft import (
     DraftStatusName,
     ProposalName,
     ReactionName,
+    UnsentDrafts,
 )
 
 if TYPE_CHECKING:
     import sqlite3
 
-# How many of a ticket's own drafts its page carries, the newest runs' first.
-TICKET_DRAFTS = 10
+#: How many of a ticket's own drafts its page carries, the newest runs' first.
+TICKET_DRAFTS: Final = 10
 
 
 def draft(conn: sqlite3.Connection, found: records.Draft) -> Draft:
@@ -35,14 +36,14 @@ def draft(conn: sqlite3.Connection, found: records.Draft) -> Draft:
         The draft.
     """
     text = drafts.text_of(conn, found.id)
-    supersedes_edited = sql.execute(
+    supersedes_edited = records.exists(
         conn,
         sql.select("1")
         .from_("drafts d")
         .join("draft_versions v ON v.draft_id = d.id")
         .where("d.superseded_by = ?", found.id)
         .where("v.version > 1"),
-    ).fetchone()
+    )
     planned = drafts.from_plan(conn, found)
     return Draft(
         run=found.run_id,
@@ -59,7 +60,7 @@ def draft(conn: sqlite3.Connection, found: records.Draft) -> Draft:
         reaction=cast("ReactionName", text.reaction.value) if text.reaction is not None else None,
         hash=drafts_manage.hash_of_version(text),
         edited=text.version > 1,
-        supersedes_edited=supersedes_edited is not None,
+        supersedes_edited=supersedes_edited,
         sent_url=found.sent_url,
         reacted=cast("ReactionName", found.reacted.value) if found.reacted is not None else None,
         created_at=db.parse_time(found.created_at),
@@ -91,3 +92,28 @@ def of_ticket(conn: sqlite3.Connection, key: str) -> list[Draft]:
         .all(conn)
     )
     return [draft(conn, d) for d in found]
+
+
+def unsent(conn: sqlite3.Connection) -> list[UnsentDrafts]:
+    """Every draft that waits on the operator, by the PR or the ticket it is for, as the attention list counts them.
+
+    Returns:
+        A group for each PR with a draft unsent and each ticket with one of its own, by ticket, a ticket's own after
+        its PRs': every one, so the counts made from them match the attention list's.
+    """
+    groups: dict[tuple[str, str | None], list[records.Draft]] = {}
+    for found in drafted.unsent(conn):
+        groups.setdefault((found.ticket_key, found.pr_url), []).append(found)
+    titles = {
+        t.key: t.title for t in records.select(records.Ticket).where_in("key", sorted({k for k, _ in groups})).all(conn)
+    }
+    return [
+        UnsentDrafts(
+            ticket_key=key,
+            ticket_title=titles.get(key),
+            pr_url=url,
+            since=db.parse_time(min(d.created_at for d in held)),
+            drafts=[draft(conn, d) for d in held],
+        )
+        for (key, url), held in groups.items()
+    ]

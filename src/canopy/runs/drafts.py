@@ -5,7 +5,8 @@ module the run's result to write, in the transaction that closes the run (`recor
 apart from its result (`parse`), never stored in `runs.result_json`: a draft's text lives in its versions alone. Each
 entry is checked as it is written and refused alone, never cut or cleaned, with why recorded in the harness's words on
 the run's `run_replies` row. A draft for a PR waits `unchecked` until a whole read of its PR says its thread exists; a
-ticket's is `waiting` at once.
+ticket's is `waiting` at once, for the harness to post on the run's own ticket once the run closes
+(`drafts_manage.post_ticket`), whatever URL the worker gave it.
 
 A `resume` that follows an approved feedback plan starts each thread's draft from the reply the plan proposed for its
 item (DESIGN §32): `record_run` records the item a draft answers, and `from_plan` compares the run's text with that
@@ -20,7 +21,7 @@ import json
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import assert_never
+from typing import Final, assert_never
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
@@ -39,12 +40,12 @@ from canopy.core.vocab import (
 )
 from canopy.infra import logs
 
-# The longest ticket URL a draft may name; the post command checks the rest.
-MAX_URL = 2048
-# Every draft's whole row, for each reader to finish.
-_DRAFTS = records.select(records.Draft)
+#: The longest ticket URL a draft may record; the post command checks the rest.
+MAX_URL: Final = 2048
+#: Every draft's whole row, for each reader to finish.
+_DRAFTS: Final = records.select(records.Draft)
 #: The stance a thread's draft takes when it does what its plan item proposed, for the proposals that draft a reply.
-_PROPOSED_STANCE: Mapping[Proposal, DraftStance] = {
+_PROPOSED_STANCE: Final[Mapping[Proposal, DraftStance]] = {
     Proposal.CHANGE: DraftStance.CHANGED,
     Proposal.DECLINE: DraftStance.DECLINED,
 }
@@ -79,13 +80,20 @@ class Refused:
         return {"number": self.number, "why": self.why}
 
 
-def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None) -> list[Refused]:
+def record_run(
+    conn: sqlite3.Connection,
+    run_id: int,
+    fields: Fields | None,
+    *,
+    ticket_page: str | None = None,
+) -> list[Refused]:
     """Write the drafts run `run_id` sent, if its prompt was rendered under `approve` (DESIGN §29).
 
     Call inside the transaction that closes the run. The ticket is the run's own, read from its row, and a draft for a
     PR must name one of the PRs its units hold for the repositories it covered, so no run drafts for another's. A run
     rendered under `post`, or of a kind that comments nowhere, writes nothing, whatever it sent; so does one whose
-    run reported no valid result, which is why `fields` is None.
+    run reported no valid result, which is why `fields` is None. `ticket_page` is the ticket's page as
+    `tracker.ticket_url` names it, if set, which a ticket's draft records in place of the URL its worker gave.
 
     Returns:
         The drafts refused, as recorded in the run's `run_replies.refused`.
@@ -93,18 +101,16 @@ def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None) -> 
     rendered = run_replies(conn, run_id)
     if rendered is None or rendered.mode is not ReplyMode.APPROVE or fields is None or fields.drafts is None:
         return []
-    run = sql.execute(
-        conn,
-        sql.select("ticket_key, tick_id, started_at, feedback_plan_id").from_("runs").where("id = ?", run_id),
-    ).fetchone()
-    plan_id = run["feedback_plan_id"]
+    [run] = records.view(_Run).from_("runs").where("id = ?", run_id).all(conn)
     writing = _Writing(
         run_id=run_id,
-        ticket_key=str(run["ticket_key"]),
-        basis=str(run["started_at"]),
-        prs=_run_prs(conn, run_id, str(run["ticket_key"])),
+        ticket_key=run.ticket_key,
+        basis=run.started_at,
+        prs=_run_prs(conn, run_id, run.ticket_key),
         ticket_drafts=rendered.ticket_drafts,
-        plan_id=None if plan_id is None else int(plan_id),
+        plan_id=run.feedback_plan_id,
+        ticket_page=ticket_page,
+        tick_id=run.tick_id,
     )
     entries: list[JsonValue] = fields.drafts if isinstance(fields.drafts, list) else []
     if not isinstance(fields.drafts, list):
@@ -123,10 +129,20 @@ def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None) -> 
         .where("run_id = ?", run_id)
         .run(conn)
     )
-    log = logs.for_tick(int(run["tick_id"]))
+    log = logs.for_tick(run.tick_id)
     for r in writing.refused:
         log.info("draft refused", extra={"run_id": run_id, **r.as_json()})
     return writing.refused
+
+
+@dataclass(frozen=True)
+class _Run(records.View):
+    """What a run's drafts take from its row."""
+
+    ticket_key: str
+    tick_id: int
+    started_at: str
+    feedback_plan_id: int | None
 
 
 @dataclass
@@ -139,6 +155,9 @@ class _Writing:
     prs: Mapping[str, str]
     ticket_drafts: bool
     plan_id: int | None = None
+    #: The ticket's page, as `tracker.ticket_url` names it; None when that is unset.
+    ticket_page: str | None = None
+    tick_id: int | None = None
     refused: list[Refused] = field(default_factory=list)
     pr_comments: set[str] = field(default_factory=set)
     ticket: bool = False
@@ -150,10 +169,16 @@ def _run_prs(conn: sqlite3.Connection, run_id: int, key: str) -> dict[str, str]:
     Returns:
         Each PR's URL, to its repository.
     """
-    repos = {
-        str(r["repo"]) for r in sql.execute(conn, sql.select("repo").from_("run_slots").where("run_id = ?", run_id))
-    }
+    slots = records.view(_Repo).from_("run_slots").where("run_id = ?", run_id).all(conn)
+    repos = {str(s.repo) for s in slots}
     return {str(u.pr_url): str(u.repo) for u in db.units(conn, key) if u.pr_url and u.repo in repos}
+
+
+@dataclass(frozen=True)
+class _Repo(records.View):
+    """The repository of a slot a run leased."""
+
+    repo: str | None
 
 
 def _write(conn: sqlite3.Connection, writing: _Writing, number: int, entry: JsonValue) -> None:
@@ -246,26 +271,33 @@ def _thread_of(conn: sqlite3.Connection, plan_id: int, pr: str, comment: int) ->
     Returns:
         The thread's id, or None when neither holds the comment.
     """
-    seen = sql.execute(
-        conn,
-        sql.select("thread_id")
+    seen = (
+        records.view(_Thread)
         .from_("feedback_plan_seen")
         .where("plan_id = ?", plan_id)
         .where("pr_url = ?", pr)
         .where("item = ?", ReviewItem.COMMENT)
-        .where("item_id = ?", comment),
-    ).fetchone()
+        .where("item_id = ?", comment)
+        .one(conn)
+    )
     if seen is not None:
-        return str(seen["thread_id"])
-    observed = sql.execute(
+        return str(seen.thread_id)
+    return records.fetch_value(
         conn,
+        str,
         sql.select("thread_id")
         .from_("observed_reviews")
         .where("pr_url = ?", pr)
         .where("item = ?", ReviewItem.COMMENT)
         .where("id = ?", comment),
-    ).fetchone()
-    return None if observed is None or observed["thread_id"] is None else str(observed["thread_id"])
+    )
+
+
+@dataclass(frozen=True)
+class _Thread(records.View):
+    """The thread a review comment is in, as a read of its PR recorded it."""
+
+    thread_id: str | None
 
 
 def _words(kind: DraftKind, entry: Mapping[str, JsonValue]) -> tuple[str, Reaction | None]:
@@ -336,7 +368,7 @@ def _target(
                 raise TextRefused("no_post: this run was asked for no ticket's draft")
             if writing.ticket:
                 raise TextRefused("a second draft for the ticket; a run takes one")
-            issue = _url(entry.get("url"))
+            issue = _issue(writing, entry.get("url"))
             writing.ticket = True
             return None, None, None, issue
         case _:
@@ -353,6 +385,31 @@ def _comment(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise TextRefused("its `comment` is not a review comment's id")
     return value
+
+
+def _issue(writing: _Writing, value: object) -> str:
+    """The page a ticket's draft records: the ticket's own as `tracker.ticket_url` names it, else the worker's URL.
+
+    Either is a record, shown to the operator and named by a send of theirs, never where the harness posts: its post
+    names the run's ticket by its key alone (`drafts_manage.post_ticket`). A worker's URL other than the ticket's page
+    is logged and passed over, since a typo in one once left a draft no post could send (#2621).
+
+    Returns:
+        The page.
+
+    Raises:
+        TextRefused: `tracker.ticket_url` is unset and the worker's URL is not an https:// URL canopy keeps.
+    """
+    page = writing.ticket_page
+    if page is None:
+        return _url(value)
+    if value != page:
+        # The worker's URL is not logged: it is the worker's text, and could carry a token.
+        logs.for_tick(writing.tick_id).warning(
+            "ticket draft's url ignored",
+            extra={"run_id": writing.run_id, "ticket": writing.ticket_key, "page": page},
+        )
+    return page
 
 
 def _url(value: object) -> str:
@@ -378,7 +435,8 @@ def sent_by_pr(conn: sqlite3.Connection, prs: Collection[str] | None = None) -> 
     """
     found: dict[str, dict[str, list[int]]] = {}
     query = (
-        sql.select(
+        records.view(
+            _Sent,
             "pr_url, sent_comment_id, CASE WHEN status = ? THEN pending_review_id ELSE sent_review_id END "
             "AS sent_review_id",
             DraftStatus.STAGED,
@@ -388,26 +446,42 @@ def sent_by_pr(conn: sqlite3.Connection, prs: Collection[str] | None = None) -> 
         .where("pr_url IS NOT NULL")
         .order_by("pr_url, sent_at IS NULL, sent_at, id")
     )
-    rows = sql.execute(conn, query if prs is None else query.where_in("pr_url", sorted(prs)))
-    for r in rows:
-        sent = found.setdefault(str(r["pr_url"]), {"comments": [], "reviews": []})
-        for name, column in (("comments", "sent_comment_id"), ("reviews", "sent_review_id")):
-            value = r[column]
-            if value is not None and int(value) not in sent[name]:
-                sent[name].append(int(value))
+    for r in (query if prs is None else query.where_in("pr_url", sorted(prs))).all(conn):
+        sent = found.setdefault(r.pr_url, {"comments": [], "reviews": []})
+        for name, value in (("comments", r.sent_comment_id), ("reviews", r.sent_review_id)):
+            if value is not None and value not in sent[name]:
+                sent[name].append(value)
     return found
+
+
+@dataclass(frozen=True)
+class _Sent(records.View):
+    """What a sent or staged draft left on its PR: the comment's id, or the review's, staged or submitted."""
+
+    pr_url: str
+    sent_comment_id: int | None
+    sent_review_id: int | None
 
 
 def was_sent(review: records.ObservedReview, sent: Mapping[str, Mapping[str, Sequence[int]]]) -> bool:
     """Whether the operator sent a review or review comment through canopy, by its id among `sent_by_pr`'s.
 
-    Such an item is never feedback, whoever opened the PR (DESIGN §7, §29).
+    Such an item is never feedback, whoever opened the PR (DESIGN §7, §29). canopy sends no comment on a PR's
+    conversation: a PR's drafts go as one review, its body the PR's comment.
 
     Returns:
         True if they did.
     """
     mine = sent.get(review.pr_url, {})
-    return review.id in mine.get("comments" if review.item is ReviewItem.COMMENT else "reviews", ())
+    match review.item:
+        case ReviewItem.COMMENT:
+            return review.id in mine.get("comments", ())
+        case ReviewItem.REVIEW:
+            return review.id in mine.get("reviews", ())
+        case ReviewItem.PR_COMMENT:
+            return False
+        case _:
+            assert_never(review.item)
 
 
 def unchecked_prs(conn: sqlite3.Connection) -> list[str]:
@@ -416,11 +490,15 @@ def unchecked_prs(conn: sqlite3.Connection) -> list[str]:
     Returns:
         The PRs' URLs, in order.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("pr_url").unique().from_("drafts").where("status = ?", DraftStatus.UNCHECKED).order_by("pr_url"),
-    )
-    return [str(r["pr_url"]) for r in rows]
+    unchecked = records.view(_Pr).unique().from_("drafts").where("status = ?", DraftStatus.UNCHECKED)
+    return [str(r.pr_url) for r in unchecked.order_by("pr_url").all(conn)]
+
+
+@dataclass(frozen=True)
+class _Pr(records.View):
+    """A PR some draft names, by its URL."""
+
+    pr_url: str | None
 
 
 def check(conn: sqlite3.Connection, whole: Collection[str]) -> list[records.Draft]:
@@ -452,28 +530,29 @@ def check(conn: sqlite3.Connection, whole: Collection[str]) -> list[records.Draf
 def _check_one(conn: sqlite3.Connection, draft: records.Draft, now: str) -> None:
     thread: str | None = None
     if draft.kind is DraftKind.THREAD:
-        row = sql.execute(
-            conn,
-            sql.select("thread_id")
+        row = (
+            records.view(_Thread)
             .from_("observed_reviews")
             .where("pr_url = ?", draft.pr_url)
             .where("item = 'comment'")
-            .where("id = ?", draft.comment_id),
-        ).fetchone()
+            .where("id = ?", draft.comment_id)
+            .one(conn)
+        )
         if row is None:
             _refuse(conn, draft, f"unknown_thread: {draft.pr_url} has no review comment {draft.comment_id}")
             return
-        thread = str(row["thread_id"])
-        twin = sql.execute(
+        thread = str(row.thread_id)
+        twin = records.fetch_value(
             conn,
+            int,
             sql.select("number")
             .from_("drafts")
             .where("run_id = ?", draft.run_id)
             .where("thread_id = ?", thread)
             .where("id != ?", draft.id),
-        ).fetchone()
+        )
         if twin is not None:
-            _refuse(conn, draft, f"a second draft for the thread draft {twin['number']} answers; a thread takes one")
+            _refuse(conn, draft, f"a second draft for the thread draft {twin} answers; a thread takes one")
             return
     (
         records.update(records.Draft)
@@ -504,10 +583,14 @@ def _checked_plan_item(conn: sqlite3.Connection, draft: records.Draft, thread: s
     """
     if draft.plan_item is not None or thread is None or draft.pr_url is None or draft.comment_id is None:
         return draft.plan_item
-    run = sql.execute(conn, sql.select("feedback_plan_id").from_("runs").where("id = ?", draft.run_id)).fetchone()
-    if run is None or run["feedback_plan_id"] is None:
+    plan_id = records.fetch_value(
+        conn,
+        int,
+        sql.select("feedback_plan_id").from_("runs").where("id = ?", draft.run_id),
+    )
+    if plan_id is None:
         return None
-    return _plan_item(conn, int(run["feedback_plan_id"]), draft.pr_url, draft.comment_id, thread)
+    return _plan_item(conn, plan_id, draft.pr_url, draft.comment_id, thread)
 
 
 def _supersede(conn: sqlite3.Connection, draft: records.Draft, same: sql.Composable) -> None:
@@ -605,12 +688,16 @@ def from_plan(conn: sqlite3.Connection, draft: records.Draft) -> FromPlan | None
     """
     if draft.plan_item is None:
         return None
-    run = sql.execute(conn, sql.select("feedback_plan_id").from_("runs").where("id = ?", draft.run_id)).fetchone()
-    if run is None or run["feedback_plan_id"] is None:
+    plan_id = records.fetch_value(
+        conn,
+        int,
+        sql.select("feedback_plan_id").from_("runs").where("id = ?", draft.run_id),
+    )
+    if plan_id is None:
         return None
     item = (
         records.select(records.FeedbackPlanItem)
-        .where("plan_id = ?", int(run["feedback_plan_id"]))
+        .where("plan_id = ?", plan_id)
         .where("number = ?", draft.plan_item)
         .one(conn)
     )

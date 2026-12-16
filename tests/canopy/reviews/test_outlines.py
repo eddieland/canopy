@@ -1,4 +1,4 @@
-"""The outline of the PR's code in a reviewer's prompt (DESIGN §46, ROADMAP M70 stage 1).
+"""The outline of the PR's code in a reviewer's prompt (DESIGN §47, ROADMAP M70 stage 1).
 
 At `index.outline = "tree"` a review's prompt holds the tree of the commit it reviews, read from git's objects at its
 start and opened where the PR's diff changed files; at `off`, the default, it holds none.

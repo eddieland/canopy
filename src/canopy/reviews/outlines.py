@@ -1,4 +1,4 @@
-"""The outline of the PR's code a reviewer's prompt starts with (DESIGN §46, ROADMAP M70 stage 1).
+"""The outline of the PR's code a reviewer's prompt starts with (DESIGN §47, ROADMAP M70 stage 1).
 
 At `index.outline = "tree"`, a review's start renders the tree of the commit it reviews as a directory tree
 (`core.code_outline`), read from git's objects in the slot it leased, never from a checkout: nothing of the PR is

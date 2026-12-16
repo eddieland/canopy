@@ -1,13 +1,14 @@
 import sys
 from pathlib import Path
+from typing import Final
 
 import pytest
 
 from canopy.infra import lock
 from canopy.infra.procs import SubprocessRunner
 
-# Try the lock from another process, the way a second `canopy tick` would.
-TRY_LOCK = """
+#: Try the lock from another process, the way a second `canopy tick` would.
+TRY_LOCK: Final = """
 import sys
 from pathlib import Path
 from canopy.infra import lock

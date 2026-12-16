@@ -93,11 +93,11 @@ Below:
   you'll read it far less often than you decide anything here: the band saying what reads the notes, then **Show 3
   notes**. Open, each note that keeps its text has Forget, and Promote while lessons are on, and **Show what its next
   run is served** at the foot shows the prompt section itself. See [Memory](memory#promoting-and-rejecting).
-- **Drafts for the ticket**, when its runs drafted comments for it: a question a blocked run would have asked there, or
-  what a run did, each with the issue it goes to, so you can check a worker didn't get creative with the URL. **Send**,
-  **Edit**, and **Drop** work as on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)).
-  This needs a `tracker` source with a post command; without one, workers post their ticket comments themselves,
-  marked.
+- **Drafts for the ticket**, when canopy could not post a run's comment there: a question a blocked run asked, or what
+  a run did, each with the issue it goes to. canopy posts these itself, marked, through a `tracker` source with a post
+  command, so one shows here only when that post was refused or could not run. **Send**, **Edit**, and **Drop** work as
+  on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Without such a source, workers
+  post their ticket comments themselves, marked.
 - **Plan**, when the ticket has or needs one: a card saying where the plan stands, with **Approve** while it can be
   approved and **Open plan**, which opens the plan on its own page. When a plan waits on your approval, the card leads
   the page. See [Plans](plans).
@@ -107,8 +107,9 @@ Below:
   you. See [The feedback plan](pull-requests#the-feedback-plan).
 
 A list with nothing in it is its header alone, counting `0`: a ticket no tick has decided anything about yet doesn't
-spend a panel telling you so. On a wide screen the conversation moves to the right, beside Work, Runs, Decisions, and
-Memory.
+spend a panel telling you so. On a wide screen the conversation moves to the right, beside Work, Runs, Decisions,
+Memory, and the plan's card. It stays put there while they scroll, as tall as the window allows, so on a ticket with
+forty runs behind it the reply box is still where you left it.
 
 A key canopy has never seen gets a page too, saying so, with the form to start it.
 
@@ -183,9 +184,10 @@ while it waits.
 ## Feedback left with no worker
 
 Sometimes the overseer reads a comment on the ticket's PR and decides it isn't worth a worker: a nit marked optional,
-a question rather than a change, something the head already does, or a change whose push would dismiss the approval
-you're about to merge on. When it moves past such a comment it has to say which one and why, and canopy refuses the
-move if it skips any without a reason. Those comments are listed in the ticket's **Left feedback** panel, above its
+a question rather than a change, something the head already does, or, in a repository whose map sets
+`push_dismisses_approval`, a change whose push would dismiss the approval you're about to merge on. When it moves past
+such a comment it has to say which one and why, and canopy refuses the move if it skips any without a reason.
+Those comments are listed in the ticket's **Left feedback** panel, above its
 runs, one row each: why it was left (`optional`, `would reset approval`, `a question`, `already done`, `out of scope`,
 `you said to leave it`), who wrote it, its first line, the file and line it's on (or `review` for a review's own
 text), linking out to it on GitHub with the whole path on hover, and the tick that decided, linking to that tick's
@@ -316,10 +318,14 @@ under it. Pick another, or set its provider up again.
 ## Attaching files
 
 Someone sends you a design doc and asks whether the code agrees with it. Attach it to the ticket and say what you want
-in a reply: **Attach a file**, under Stop at the foot of the conversation, uploads one file, the same as `canopy attach
-KEY FILE`. Every run of the ticket from then on, its planner's included, gets a copy beside its worktree, outside git,
-and its prompt names each copy. The ✕ beside a file removes it, as `canopy detach KEY NAME` does, and later runs no
-longer get it; a run already working keeps the copy it started with.
+in a reply: **Attach a file**, under Stop at the foot of the conversation, uploads the files you choose, each the same
+as `canopy attach KEY FILE`. Or skip the picker and drop them anywhere on the list, which lights up to say it's
+listening. Several files are taken one at a time, so one refusal doesn't hold up the rest: the page says what it
+attached and why it turned the first one down. Every run of the ticket from then on, its planner's included, gets a copy
+beside its worktree, outside git, and its prompt names each copy. The ✕ beside a file removes it, as `canopy detach KEY
+NAME` does, and later runs no longer get it; a run already working keeps the copy it started with. A ticket that is a
+member of an epic also gets the epic's files, in a folder of their own beside its own ([Epics](epics#an-epics-page));
+this list shows only the ticket's.
 
 An attachment is text, and canopy is strict about it. It takes UTF-8 text only, so export a PDF or a Word document as
 Markdown first: canopy would rather not grow a PDF parser that reads whatever strangers mail you. It holds each ticket

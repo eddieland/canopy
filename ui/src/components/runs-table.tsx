@@ -8,9 +8,11 @@ import { ChoreLink } from '@/components/chore-link'
 import { Copyable } from '@/components/copy-button'
 import { Cost } from '@/components/cost'
 import { Disclosure } from '@/components/disclosure'
+import { Glance } from '@/components/glance'
 import { LinkedText } from '@/components/linked-text'
 import { None } from '@/components/none'
 import { PullRequestLink } from '@/components/pull-request-link'
+import { ChoreRunGlance } from '@/components/ref-glances'
 import { ReviewLink } from '@/components/review-link'
 import { RichText, SUMMARY_LINES } from '@/components/rich-text'
 import { ListRow, RowLine, RowList } from '@/components/rows'
@@ -24,13 +26,13 @@ import { TicketLink } from '@/components/ticket-link'
 import { TicketTitle } from '@/components/ticket-title'
 import { Clipped, Tip } from '@/components/tip'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
+import { useRouters } from '@/hooks/use-routers'
 import { costText } from '@/lib/cost-total'
-import { isUnread, modelNames, runModelIds, sameModel, UNREAD, unservedReason } from '@/lib/models'
-import { choreRunRef } from '@/lib/refs'
+import { insteadMark, isUnread, modelNames, runModelIds, sameModel, UNREAD, unservedReason } from '@/lib/models'
 import { shortSha, verdictText, verdictTone } from '@/lib/reviews'
 import { ROW_SUBGRID, rowLineFrom } from '@/lib/rows'
 import { commitsLeftOutText, diffAnchor, linesText, rangeSpan, rangeTitle } from '@/lib/run-changes'
-import { RUN_TEXT } from '@/lib/run-state'
+import { inState, RUN_TEXT } from '@/lib/run-state'
 import type { SubjectRuns } from '@/lib/run-state'
 import { taskTitle } from '@/lib/tasks'
 import { cn } from '@/lib/utils'
@@ -38,6 +40,13 @@ import { NO_TICKET, runKind } from '@/lib/words'
 
 // A run's worktrees named in its row before `+N more`: three repositories' worth, on one line in most panels.
 const WORKTREES_SHOWN = 3
+
+// A run's head line sits on its text's baseline rather than each cell's middle: a chip wrapped under another leaves the
+// title on the first line, and the small print beside the title shares its line.
+const ON_BASELINE = 'items-baseline'
+
+// A subject waiting on your answer, its whole row on a question's tint, as the rail's working runs show one.
+const WAITS = 'bg-status-blocked/8'
 
 /**
  * Runs, one row each: state, the run's id (opening its page), the ticket, the run's kind, the ticket's title, cost,
@@ -106,17 +115,24 @@ function RunRow({
     names: ModelNames
 }) {
     return (
-        <ListRow kind={ticket ? 'run' : 'own-run'} className="group/copy" data-testid={`run-${run.id}`}>
+        <ListRow
+            kind={ticket ? 'run' : 'own-run'}
+            className={cn('group/copy', ticket && ON_BASELINE)}
+            data-testid={`run-${run.id}`}
+        >
             <RunBody run={run} ticket={ticket} ownPr={ownPr} names={names} />
         </ListRow>
     )
 }
 
 function SubjectRow({ group, names }: { group: SubjectRuns; names: ModelNames }) {
+    // As the state filter reads it: a running run that asks you a question waits on you too.
+    const className = cn('group/copy', ON_BASELINE, inState(group, 'blocked') && WAITS)
     switch (group.of) {
         case 'worker': {
             return (
                 <Folding
+                    className={className}
                     testId={`run-${group.latest.id}`}
                     earlierTestId={`earlier-runs-${group.latest.ticket_key}`}
                     head={<RunBody run={group.latest} ticket names={names} />}
@@ -129,6 +145,7 @@ function SubjectRow({ group, names }: { group: SubjectRuns; names: ModelNames })
         case 'review': {
             return (
                 <Folding
+                    className={className}
                     testId={`review-${group.latest.id}`}
                     earlierTestId={`earlier-reviews-${group.latest.id}`}
                     head={<ReviewBody review={group.latest} />}
@@ -141,6 +158,7 @@ function SubjectRow({ group, names }: { group: SubjectRuns; names: ModelNames })
         case 'chore': {
             return (
                 <Folding
+                    className={className}
                     testId={`chore-run-${group.chore}-${group.latest.id}`}
                     earlierTestId={`earlier-chore-runs-${group.chore}`}
                     head={<ChoreRunBody chore={group.chore} title={group.title} run={group.latest} />}
@@ -153,7 +171,7 @@ function SubjectRow({ group, names }: { group: SubjectRuns; names: ModelNames })
         case 'task': {
             // A task lists its newest run alone: the ones before it are on the task's page.
             return (
-                <ListRow kind="run" className="group/copy" data-testid={`task-run-${group.task.id}-${group.latest.id}`}>
+                <ListRow kind="run" className={className} data-testid={`task-run-${group.task.id}-${group.latest.id}`}>
                     <TaskRunBody task={group.task} run={group.latest} />
                 </ListRow>
             )
@@ -167,16 +185,18 @@ function Folding({
     earlierTestId,
     head,
     earlier,
+    className,
 }: {
     testId: string
     earlierTestId: string
     head: ReactNode
     earlier: ReactNode[]
+    className: string
 }) {
     const [open, setOpen] = useState(false)
     return (
         <Collapsible asChild open={open} onOpenChange={setOpen}>
-            <ListRow kind="run" className="group/copy" data-testid={testId}>
+            <ListRow kind="run" className={className} data-testid={testId}>
                 {head}
                 {earlier.length > 0 && (
                     <>
@@ -360,18 +380,19 @@ function TaskRunBody({ task, run }: { task: TaskSummary; run: TaskRun }) {
 
 /**
  * A chore run's number, `#2`, opening its page: its chore is named in the next column, so the two read as its
- * reference, `chore:deps#2`, which its hover gives whole.
+ * reference, `chore:deps#2`, which its card leads with, on its hover or focus.
  */
 function ChoreRunNumber({ chore, id }: { chore: string; id: number }) {
     return (
-        <Link
-            to="/chores/$name/runs/$id"
-            params={{ name: chore, id: String(id) }}
-            title={choreRunRef(chore, id)}
-            className="readout text-xs text-accent underline-offset-4 hover:underline"
-        >
-            #{id}
-        </Link>
+        <Glance card={<ChoreRunGlance name={chore} id={id} />} testId="chore-run-card" align="start" side="right">
+            <Link
+                to="/chores/$name/runs/$id"
+                params={{ name: chore, id: String(id) }}
+                className="readout text-xs text-accent underline-offset-4 hover:underline"
+            >
+                #{id}
+            </Link>
+        </Glance>
     )
 }
 
@@ -397,7 +418,9 @@ function RunBody({
                 <>
                     <RunLink id={run.id} />
                     <TicketLink ticketKey={run.ticket_key} className="truncate" />
-                    <RunChips run={run} />
+                    {/* A second chip wraps into the line under the head, empty in this column, rather than push the
+                        summary down. */}
+                    <RunChips run={run} className={cn(run.private && 'row-span-2')} />
                     <TicketTitle title={run.ticket_title} />
                 </>
             ) : (
@@ -465,13 +488,15 @@ function namesModel(run: Run): boolean {
 
 /**
  * The model that served a run, as its list names it (`modelNames`), and `+1` for each other it switched to, every one
- * whole in its tip with its cost. A run the model canopy asked for served none of says `asked Y ≠ X`, asked first;
+ * whole in its tip with its cost. A run the model canopy asked for served none of says `asked Y ≠ X`, asked first,
+ * or `asked Y → X` when what it asked for is a router, which sends a run on to another model as its job (`isRouter`);
  * one it served alongside another marks only the count of the others, `+1`, in the foreground, the rest muted: worth
  * knowing, not waiting on the operator, so no status color (`sameModel` takes `X@variant` asked and `X` served alike).
  * Until its session is read, the model canopy asked for, else `model unread`, why in its tip, and `model none` once a
  * read named none, the word in muted sans as no id; a run with no session to read names no model.
  */
 function RunModel({ run, names, className }: { run: Run; names: ModelNames; className?: string }) {
+    const routers = useRouters()
     const name = (id: string) => names.get(id) ?? id
     const asked = run.model
     const served = run.models?.status === 'found' ? run.models.models : []
@@ -513,7 +538,7 @@ function RunModel({ run, names, className }: { run: Run; names: ModelNames; clas
             <span className={cn('text-muted-foreground', className)} data-testid="run-model">
                 {match === undefined && asked !== null ? (
                     <>
-                        asked {name(asked)} ≠{' '}
+                        asked {name(asked)} {insteadMark(asked, routers)}{' '}
                         <span className="text-foreground">
                             {name(first?.model ?? '')}
                             {rest.length > 0 && ` +${rest.length}`}
@@ -599,10 +624,13 @@ function RunWorktrees({ paths }: { paths: string[] }) {
     )
 }
 
-/** A run's chips: its kind, with a resume's reasons, and `private` for a private ticket's. */
-function RunChips({ run }: { run: Run }) {
+/**
+ * A run's chips: its kind, with a resume's reasons, and `private` for a private ticket's, under it where the column
+ * has no room for both on one line.
+ */
+function RunChips({ run, className }: { run: Run; className?: string }) {
     return (
-        <span className="flex min-w-0 items-center gap-3">
+        <span className={cn('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5', className)}>
             <Chip word={runKind(run)} className="min-w-0 shrink" />
             {run.private && <Chip>private</Chip>}
         </span>

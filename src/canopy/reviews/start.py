@@ -3,7 +3,7 @@
 A review is keyed by its PR and commit, and by its persona when the operator chose several for the PR (`due`, §31).
 The guards hold one `done` review per commit, a per-PR limit (the policy's plus the operator's grants, `grants.py`),
 which each review counts against, a commit's settle time (`settle.py`), a daily limit, and `max_reviews` within
-`max_workers`, whatever the overseer asks for.
+`max_workers`, whatever the overseer asks for, less what the harness's dispatches to come hold ahead of it (`Reserved`).
 A refusal is raised as `Refusal`; the CLI records it as `refused:<guard>`.
 """
 
@@ -18,7 +18,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import (
     agent_models,
@@ -47,19 +47,19 @@ if TYPE_CHECKING:
     from canopy.core.config import Config
     from canopy.core.context import Context
 
-REVIEWS_DIR = "reviews"
-CHECKOUT_LINK = "checkout"
-DISPATCH_ACTION = "dispatch:review"
-HOLDER_KEY = "review:"
-# Why a review runs (DESIGN §21): one of the loop's own PRs, named by its ticket, a PR with the operator's open review
-# request, or a `review.query` match.
-OWN = "own"
-REQUEST = review_requests.PURPOSE
-QUERY = "query"
-SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-MAX_PR_URL = 300
-KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-_DAY = timedelta(hours=24)
+REVIEWS_DIR: Final = "reviews"
+CHECKOUT_LINK: Final = "checkout"
+DISPATCH_ACTION: Final = "dispatch:review"
+HOLDER_KEY: Final = "review:"
+#: Why a review runs (DESIGN §21): one of the loop's own PRs, named by its ticket, a PR with the operator's open review
+#: request, or a `review.query` match.
+OWN: Final = "own"
+REQUEST: Final = review_requests.PURPOSE
+QUERY: Final = "query"
+SHA_RE: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+MAX_PR_URL: Final = 300
+KEY_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_DAY: Final = timedelta(hours=24)
 
 
 class Refusal(Exception):  # noqa: N818  (an outcome the overseer is told about, not an error)
@@ -88,6 +88,20 @@ class Request:
     persona: str | None = None
     #: Every persona the operator chose for the PR, each reviewed on its own: reviews in them run side by side.
     among: AbstractSet[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class Reserved:
+    """What the harness's dispatches to come this tick hold ahead of an overseer's review (DESIGN §37)."""
+
+    #: The workers its runs and reviews ranked above the review hold.
+    workers: int = 0
+    #: The review runs its reviews ranked above the review hold, of those workers.
+    reviews: int = 0
+
+
+#: Nothing held ahead: a review the harness starts, a revision, or one started outside a tick.
+UNRESERVED: Final = Reserved()
 
 
 @dataclass(frozen=True)
@@ -180,6 +194,20 @@ def due(ctx: Context, request: Request) -> list[Request]:
     return [replace(request, persona=name, among=frozenset(chosen)) for name in owed]
 
 
+def reviewed_at(runs: Iterable[records.ReviewRun], sha: str, chosen: Collection[str]) -> bool:
+    """Return whether commit `sha` has had its review, given the PR's review runs `runs` (DESIGN §21, §31).
+
+    That is a `done` review of it in each persona of `chosen`, or in any when `chosen` is empty: no review is owed
+    until a new head.
+
+    Returns:
+        True when no review of `sha` is owed.
+    """
+    if chosen:
+        return not owed_by(runs, sha, chosen)
+    return any(r.sha == sha and r.status is ReviewRunStatus.DONE for r in runs)
+
+
 def owed_by(
     runs: Iterable[records.ReviewRun],
     sha: str,
@@ -200,8 +228,10 @@ def owed_by(
     ]
 
 
-def check(ctx: Context, *, tick_id: int, request: Request) -> str:
+def check(ctx: Context, *, tick_id: int, request: Request, reserved: Reserved = UNRESERVED) -> str:
     """Check the guards for a dry run, counting what this dry run already started as running (D036).
+
+    `reserved` is what the harness's dispatches to come hold ahead of the review, which it must leave free.
 
     Returns:
         The repository the review would lease in.
@@ -211,7 +241,7 @@ def check(ctx: Context, *, tick_id: int, request: Request) -> str:
     """
     planned = db.decisions_for_tick(ctx.conn, tick_id)
     with lock.hold(ctx.dispatch_lock_path, wait=True):
-        repo = _guard(ctx, request, planned=planned, dry_run=True)
+        repo = _guard(ctx, request, planned=planned, dry_run=True, reserved=reserved)
         _persona(ctx, request)
         _check_model(ctx, request)
         return repo
@@ -262,11 +292,19 @@ def start(
             return spawn(ctx, run_id, lease, prompt)
 
 
-def record(ctx: Context, *, tick_id: int, request: Request, context: str | None) -> int:
+def record(
+    ctx: Context,
+    *,
+    tick_id: int,
+    request: Request,
+    context: str | None,
+    reserved: Reserved = UNRESERVED,
+) -> int:
     """Check the guards `start` does before it leases, and record the review the overseer asked for (DESIGN §40).
 
     Nothing is leased or spawned: the recorded review counts as running, a review of its PR and a worker of capacity,
-    until the tick spawns it once the overseer's run has ended, under the guards again.
+    until the tick spawns it once the overseer's run has ended, under the guards again. It must leave free what
+    `reserved` says the harness's dispatches to come hold ahead of it, which start before it (DESIGN §37).
 
     Returns:
         The recorded review's id.
@@ -275,7 +313,7 @@ def record(ctx: Context, *, tick_id: int, request: Request, context: str | None)
         Refusal: a guard refused.
     """
     with lock.hold(ctx.dispatch_lock_path, wait=True):
-        repo = _guard(ctx, request)
+        repo = _guard(ctx, request, reserved=reserved)
         persona = _persona(ctx, request)
         _check_model(ctx, request)
         asked = {
@@ -426,7 +464,14 @@ def _check_model(ctx: Context, request: Request) -> str | None:
     elif key is not None and ticket_models.override(ctx.conn, key, "reviewer") == model.name:
         chosen = f"for {key}'s reviewer runs (`canopy model {key} --agent reviewer`)"
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, chosen=chosen)
+        agent_models.check(
+            ctx.runner,
+            ctx.workspace.root,
+            model,
+            version=ctx.config.runtime.version,
+            chosen=chosen,
+            conn=ctx.conn,
+        )
     except agent_models.ModelError as e:
         raise Refusal(e.guard, e.reason, attention=e.guard) from e
     return model.name
@@ -494,7 +539,7 @@ def _prompt(
         limit=grants.limit(ctx.conn, cfg, request.pr),
         context=context,
     )
-    # The tree of the commit reviewed, as data (DESIGN §46): empty with `index.outline` off.
+    # The tree of the commit reviewed, as data (DESIGN §47): empty with `index.outline` off.
     values[outlines.OUTLINE] = outlines.for_review(ctx, run, repo, lease.path)
     try:
         prompt = prompts.render_reviewer(
@@ -594,7 +639,13 @@ def spawn(ctx: Context, run_id: int, lease: pools.Lease, prompt: str) -> Started
             run_id,
             ReviewRunStatus.CRASHED,
             note,
-            event=outbox.review_ended(ctx.config, run, ReviewRunStatus.CRASHED, note),
+            event=outbox.review_ended(
+                ctx.config,
+                run,
+                ReviewRunStatus.CRASHED,
+                note,
+                repo=ctx.workspace.run_repo(run.repo),
+            ),
         )
         raise Refusal("spawn_failed", str(e)) from e
     db.claim_run(ctx.conn, "review_runs", run_id, pid)
@@ -634,12 +685,13 @@ def _guard(
     planned: Collection[records.Decision] | None = None,
     dry_run: bool = False,
     spawning: int | None = None,
+    reserved: Reserved = UNRESERVED,
 ) -> str:
     """Refuse unless a review of `request` may start now. Returns the repository it leases in.
 
     `planned` is a dry run's decisions this tick: its reviews and worker dispatches count as running, as the runs
     recorded for the tick to spawn do, but `spawning`, the one being spawned (DESIGN §40). A dry run records no head
-    as seen (D036).
+    as seen (D036). `reserved` is what the harness's dispatches to come hold ahead of it (DESIGN §37).
 
     Returns:
         The name of the repository the review leases in.
@@ -659,7 +711,7 @@ def _guard(
     planned_reviews, planned_runs = split_planned(planned or [])
     held = recorded_runs.holding(ctx.conn, but=spawning)
     _check_running(ctx, request, planned_reviews, planned_runs, held)
-    _check_limits(ctx, request, planned_reviews, planned_runs, held, record=not dry_run)
+    _check_limits(ctx, request, planned_reviews, planned_runs, held, record=not dry_run, reserved=reserved)
     return repo
 
 
@@ -710,12 +762,12 @@ def _check_running(
         (
             r
             for r in db.running_runs(ctx.conn, "review_runs")
-            if r["pr_url"] == request.pr and (r["persona"] == request.persona or r["persona"] not in request.among)
+            if r.pr_url == request.pr and (r.persona == request.persona or r.persona not in request.among)
         ),
         None,
     )
     if running is not None:
-        raise Refusal("running", f"review run {running['id']} of this PR is running")
+        raise Refusal("running", f"review run {running.id} of this PR is running")
     held = list(held)
     waiting = next(
         (
@@ -733,7 +785,7 @@ def _check_running(
         raise Refusal("running", "this dry run already reviewed this PR")
     if request.ticket is None:
         return
-    worker = next((r for r in db.running_runs(ctx.conn, "runs") if r["ticket_key"] == request.ticket), None)
+    worker = next((r for r in db.running_runs(ctx.conn, "runs") if r.ticket_key == request.ticket), None)
     recorded = any(r.kind is RecordedKind.DISPATCH and r.ticket_key == request.ticket for r in held)
     if worker is not None or recorded or any(d.ticket_key == request.ticket for d in planned_runs):
         # A review must not race the push it is meant to judge.
@@ -748,6 +800,7 @@ def _check_limits(
     held: Collection[records.RecordedRun],
     *,
     record: bool,
+    reserved: Reserved,
 ) -> None:
     """`reviewed`, `review_limit`, and `settling`, then `check_room`'s, in that order.
 
@@ -755,8 +808,8 @@ def _check_limits(
 
     Raises:
         Refusal: the commit already has a `done` review, the PR has used its reviews, the commit has not been seen for
-            its settle time, the day's reviews are used, or the review runs or the workers and reviews together fill
-            their capacity.
+            its settle time, the day's reviews are used, the review runs or the workers and reviews together fill
+            their capacity, or the review would take what `reserved` holds.
     """
     cfg = ctx.config
     runs = review_runs.review_runs_of(ctx.conn, request.pr)
@@ -785,7 +838,7 @@ def _check_limits(
     if reviewed >= limit:
         raise Refusal("review_limit", f"this PR has had {reviewed} review runs and the limit is {limit}")
     _check_settled(ctx, request, record=record, now=datetime.now(UTC))
-    check_room(ctx, planned_reviews, planned_runs, held)
+    check_room(ctx, planned_reviews, planned_runs, held, reserved=reserved)
 
 
 def _check_settled(ctx: Context, request: Request, *, record: bool, now: datetime) -> None:
@@ -815,14 +868,17 @@ def check_room(
     planned_reviews: Collection[records.Decision],
     planned_runs: Collection[records.Decision],
     held: Collection[records.RecordedRun] = (),
+    *,
+    reserved: Reserved = UNRESERVED,
 ) -> None:
-    """`daily_limit`, `review_capacity`, and `capacity`, in that order: what holds a review and a revision alike.
+    """`daily_limit`, `review_capacity`, `capacity`, and `reserved`, in that order: what holds a review and a revision.
 
-    `held` are the runs recorded for the tick to spawn, each counted as one that started (DESIGN §40).
+    `held` are the runs recorded for the tick to spawn, each counted as one that started (DESIGN §40). `reserved` is
+    what the harness's dispatches to come hold ahead of this one, which start before it after the overseer (§37).
 
     Raises:
-        Refusal: the day's review runs, revisions among them, are used, or the review runs or the workers and reviews
-            together fill their capacity.
+        Refusal: the day's review runs, revisions among them, are used, the review runs or the workers and reviews
+            together fill their capacity, or this one would leave fewer of either free than `reserved` holds.
     """
     cfg = ctx.config
     since = db.format_time(datetime.now(UTC) - _DAY)
@@ -840,6 +896,22 @@ def check_room(
     busy = len(db.running_runs(ctx.conn, "runs")) + busy_reviews + slot_runs + len(planned_runs) + held_runs
     if busy >= cfg.capacity.max_workers:
         raise Refusal("capacity", f"{busy} of {cfg.capacity.max_workers} workers, reviews, and tasks are running")
+    _check_reserved(busy_reviews, cfg.capacity.max_reviews, reserved.reviews, "review runs")
+    _check_reserved(busy, cfg.capacity.max_workers, reserved.workers, "workers")
+
+
+def _check_reserved(busy: int, most: int, reserved: int, what: str) -> None:
+    """`reserved`: a review must leave free what the harness's dispatches to come ranked above it hold (DESIGN §37).
+
+    Raises:
+        Refusal: (`reserved`) `busy` and `reserved` together take `most` or more of `what`.
+    """
+    if reserved and busy + reserved >= most:
+        raise Refusal(
+            "reserved",
+            f"{most - busy} of {most} {what} are free, and the harness's dispatches to come this tick that rank above "
+            f"this one hold {reserved} (the state block's `dispatches_to_come`)",
+        )
 
 
 def _check_shape(request: Request) -> None:

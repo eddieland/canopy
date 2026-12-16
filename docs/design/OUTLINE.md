@@ -4,7 +4,7 @@ Part of the canopy design, normative like all of it: the outline of a repository
 an agent need not search for where its work is. Sections are numbered across the whole design; the
 [README](README.md) has the map. Previous: [What a run changed](RUN_CHANGES.md).
 
-## 46. A code outline for agents
+## 47. A code outline for agents
 
 An agent starts a run knowing nothing of its repository but its working directory. The workspace map (§18) says what
 each repository owns; nothing says what is inside one, and an agent skips a lookup tool it must think to call (§28).

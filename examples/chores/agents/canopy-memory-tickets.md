@@ -10,6 +10,9 @@
 # it allows is `canopy-chore`'s; keep the two in step.
 description: canopy chore that reads agent memory for what should become a ticket. Reports findings, changes nothing.
 mode: primary
+# canopy writes the chore's model below the next line each time the chore runs: its own `model`, else
+# `runtime.models.chore`. A model set anywhere else in this file would disagree with it.
+# canopy: model
 permission:
   edit: deny
   # It reads its history and agent memory through canopy's tools, below, not a shell.
@@ -35,6 +38,9 @@ permission:
     "~/.config/opencode/skill/*": allow
   # Subagents run with their own, wider permissions; a chore must not reach them.
   task: deny
+  # Nor OpenCode's own question tool, which waits on a person at the session: a run has none, so the call never
+  # returns an answer. What an agent asks the operator goes through canopy, as its prompt says.
+  question: deny
   # The operator's own `canopy` skill (`canopy skill --install`) is for their sessions, not canopy's agents.
   skill:
     "canopy": deny

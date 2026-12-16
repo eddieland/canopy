@@ -22,7 +22,8 @@ that holds what the latest tick, read the same way as it ended, did not (DESIGN 
 was asked ends the wait once, so the tick reads the sources again and raises what still fails; until a run reads them
 whole, the polls end none, and the poll that does ends it. Either way the minimum gap holds the tick, which records
 `poll` as what woke it. The wait after a live tick also reads which models served the runs left unread (`models`), one
-at a time, which ends no wait.
+at a time, which ends no wait. Nor does the delivery the wait makes every half minute to the notification sinks
+(`flush`, DESIGN §20), paused or not: what a run records while the loop idles reaches its sinks with no tick.
 
 While the operator has paused the loop (`core.pause`), the wait does not end at its deadline: it holds until they
 resume, then ticks at once if the deadline has passed. `PAUSE_KEY` pauses and resumes from the terminal; the web UI and
@@ -52,16 +53,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 from rich.live import Live
 from rich.spinner import Spinner
 from rich.text import Text
 
-from canopy.core import config, connector_runs, db, notice, pause
+from canopy.core import config, connector_runs, db, notice, pause, records
 from canopy.core.vocab import ConnectorRunStatus
 from canopy.infra import lock, logs, procs, resources
 from canopy.loop import (
+    flush,
     loop_view,
     models,
     outlook,
@@ -90,15 +92,15 @@ if TYPE_CHECKING:
     from canopy.loop.tick import Woken, WokenBy
     from canopy.serve.backend import Backend
 
-LOCK_FILE_NAME = "loop.lock"
-# How often the wait wakes to redraw the countdown and to notice a stop or an operator message.
-_WAIT_STEP_SECONDS = 0.5
-# A second stop signal this soon after the first is the same Ctrl-C, not a second one. `uv run` forwards the
-# SIGINT it gets to its child about 200 ms after the terminal already sent it to the child; a person reading "Ctrl-C
-# again aborts it" and pressing it again takes longer than this.
-SAME_SIGNAL_SECONDS = 1.0
+LOCK_FILE_NAME: Final = "loop.lock"
+#: How often the wait wakes to redraw the countdown and to notice a stop or an operator message.
+_WAIT_STEP_SECONDS: Final = 0.5
+#: A second stop signal this soon after the first is the same Ctrl-C, not a second one. `uv run` forwards the
+#: SIGINT it gets to its child about 200 ms after the terminal already sent it to the child; a person reading "Ctrl-C
+#: again aborts it" and pressing it again takes longer than this.
+SAME_SIGNAL_SECONDS: Final = 1.0
 #: The log line for each of the operator's acts after a time that ends the wait (`_operator_acted`), but a message.
-_ACTS_SINCE: dict[Woken, str] = {
+_ACTS_SINCE: Final[dict[Woken, str]] = {
     "starts": "a ticket started or stopped ended the wait",
     "grant": "a grant ended the wait",
     "task": "a task submitted, replied to, or stopped ended the wait",
@@ -113,7 +115,7 @@ class Stop:
 
     requested: bool = False
     requested_at: float | None = None  # `signals`' clock at the first stop signal
-    # The first stop signal was SIGINT, a Ctrl-C: the loop waits for the runs still running to end before it exits.
+    #: The first stop signal was SIGINT, a Ctrl-C: the loop waits for the runs still running to end before it exits.
     awaits_runs: bool = False
 
 
@@ -313,8 +315,8 @@ class _Settings:
     asked: tick_now.TickNow  # a tick the web UI asked for, which the next wait takes
     console: Console
     backend: Backend | None = None  # the web UI's, which serves the new config too
-    # Where notifications' links open the web UI this loop serves; None when it serves none. `serve.` keys take
-    # effect at a restart (`reread.RESTART_PREFIX`), so a reload keeps it.
+    #: Where notifications' links open the web UI this loop serves; None when it serves none. `serve.` keys take
+    #: effect at a restart (`reread.RESTART_PREFIX`), so a reload keeps it.
     ui: str | None = None
 
     def apply(self) -> None:
@@ -363,7 +365,8 @@ class _Polls:
     """When the wait after a tick polls the connectors (`poll.run`): `connect.every_minutes` after the last read.
 
     What a poll read can end the wait (`woke`, DESIGN §39). The wait also reads which models served the runs left
-    unread, through `backlog`, and records every session the runtime keeps, through `recorder`, between its polls.
+    unread, through `backlog`, records every session the runtime keeps, through `recorder`, and keeps the index of what
+    they said, through `indexer`, between its polls.
     """
 
     settings: _Settings
@@ -373,6 +376,8 @@ class _Polls:
     backlog: models.Backlog | None
     #: The runtime's sessions, canopy's and not; None in a dry run, which records none.
     recorder: sessions.Recorder | None = None
+    #: The index of what those sessions said; None in a dry run, which indexes none.
+    indexer: sessions.Indexer | None = None
     #: Whether the loop is a dry run, whose polls record no operator message (D036).
     dry_run: bool = False
     #: When the connectors last ran, a tick's or a poll's, on `clock`.
@@ -384,6 +389,8 @@ class _Polls:
     failing: bool = False
     #: Whether a poll since the latest tick ended the wait.
     woke: bool = False
+    #: When the sinks were last delivered to, by a tick or between ticks (`flush`), on `clock`.
+    delivered: float = 0.0
 
     def ticked(self, outcome: tick.Outcome) -> float:
         """Note that the tick that ended with `outcome` has just ended, and read what it left for the polls after it.
@@ -394,7 +401,7 @@ class _Polls:
         Returns:
             The time, on `clock`.
         """
-        self.last = self.clock()
+        self.last = self.delivered = self.clock()
         if self.backlog is not None:
             self.backlog.ticked()
         ctx = self.settings.ctx
@@ -409,15 +416,21 @@ class _Polls:
     def step(self) -> None:
         """Read the config again if asked to, as every step of a wait does, then poll if one is due and not paused.
 
-        Before the poll, read a run's session if one is due (`models.Backlog.step`), and the runtime's sessions if
-        their read is due (`sessions.Recorder.step`).
+        Before the poll, deliver to the sinks if that is due, paused or not (`flush.run`), read a run's session if
+        one is due (`models.Backlog.step`), the runtime's sessions if their read is due (`sessions.Recorder.step`),
+        and the index of what they said if its step is due (`sessions.Indexer.step`).
         """
         self.settings.apply()
         ctx = self.settings.ctx
+        if self.clock() - self.delivered >= flush.EVERY_SECONDS:
+            self.delivered = self.clock()
+            flush.run(ctx, self.log, ui=self.settings.ui)
         if self.backlog is not None:
             self.backlog.step(ctx)
         if self.recorder is not None:
             self.recorder.step(ctx)
+        if self.indexer is not None:
+            self.indexer.step(ctx)
         if self.clock() - self.last < ctx.config.connect.every_minutes * 60 or pause.paused(ctx.conn) is not None:
             return
         self.last = self.clock()
@@ -514,6 +527,7 @@ def _ticks(
         log,
         None if dry_run else models.Backlog(clock, log),
         recorder=None if dry_run else sessions.Recorder(clock, log),
+        indexer=None if dry_run else sessions.Indexer(clock, log),
         dry_run=dry_run,
     )
     while not stop.requested:
@@ -790,27 +804,27 @@ def _live_runs(conn: sqlite3.Connection) -> list[str]:
         each.
     """
     return [
-        _run_label(table, r)
+        _run_label(r)
         for table in db.RUN_TABLES
         for r in db.running_runs(conn, table)
-        if procs.running(Path(r["log_path"]), r["pid"])
+        if procs.running(Path(r.log_path), r.pid)
     ]
 
 
-def _run_label(table: db.RunTable, row: sqlite3.Row) -> str:
-    match table:
-        case "runs":
-            return f"{row['ticket_key']} {row['kind']}"
-        case "chore_runs":
-            return f"chore {row['chore']}"
-        case "review_runs":
-            return f"review {row['ticket_key'] or row['pr_url']}"
-        case "task_runs":
-            return f"task:{row['task_id']}"
-        case "epic_runs":
-            return f"epic:{row['epic_id']} plan"
+def _run_label(row: db.AnyRun) -> str:
+    match row:
+        case records.Run():
+            return f"{row.ticket_key} {row.kind}"
+        case records.ChoreRun():
+            return f"chore {row.chore}"
+        case records.ReviewRun():
+            return f"review {row.ticket_key or row.pr_url}"
+        case records.TaskRun():
+            return f"task:{row.task_id}"
+        case records.EpicRun():
+            return f"epic:{row.epic_id} plan"
         case _:
-            assert_never(table)
+            assert_never(row)
 
 
 def _tick(ctx: Context, *, dry_run: bool, woken_by: WokenBy, ui: str | None, log: logs.TickAdapter) -> tick.Outcome:

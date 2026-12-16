@@ -37,6 +37,17 @@ max_chores = 1
 # [capacity.repo_slots]   # per repository, by its name in the map; wins over slots_per_repo
 # api = 4
 
+# Optional: the pools' upkeep a live tick runs, one job at a time, while a pool or slot is idle (DESIGN §26).
+# [pools]
+# git_maintenance = true    # pack an idle repository's primary clone, as `canopy gc --git` does, once git counts
+# git_max_packs = 50        # more than this many packs
+# git_max_loose = 10000     # or this many loose objects there,
+# git_every_hours = 24      # looking at most this often
+# idle_after_days = 3       # run idle_cmd in a slot no lease has held this long, once each idle spell
+# idle_timeout_minutes = 30
+# [pools.idle_cmd]          # per repository; it runs on this machine, in the slot's checkout
+# api = "bazel clean --expunge"
+
 [runtime]
 # The major version of OpenCode canopy runs: 1, the default, or 2 for OpenCode 2.1.4 or later, whose MCP servers each
 # need `"codemode": false` (D077). A template you leave out is the version's default; OpenCode 2's start a private
@@ -108,6 +119,16 @@ worker_timeout_minutes = 45
 # overseer = "provider/model"
 # chore = "provider/model"      # every chore without a model of its own
 
+# Optional: MCP servers of your runtime config that canopy's runs never start, such as ones an agent never uses that
+# are slow to start; your own sessions still start them. `disabled` holds for every role; a role's own table, with the
+# roles of [runtime.models], takes its place for that role. Not the tracker's server but for the overseer, nor the
+# artifact store's for a role that publishes. `canopy agents` lists what each agent's runs keep out
+# (docs/GETTING_STARTED.md).
+# [runtime.mcp_servers]
+# disabled = ["figma", "bigquery"]
+# [runtime.mcp_servers.worker]
+# disabled = ["figma"]
+
 [loop]
 # `canopy loop` waits this long after each tick ends. Every tick runs the overseer, so this sets its spend.
 interval_minutes = 15
@@ -165,6 +186,10 @@ comment_suffix = ""
 # How replies to review comments, and every other comment a worker would post, reach GitHub (DESIGN §29): "post" has
 # workers post them, marked; "approve" has them draft each one for you to read, edit, and send as your own words.
 # review_replies = "post"
+# Whether canopy comments once on a public ticket it marks done, when it saw every PR of it merged (DESIGN §46): its
+# own fixed words, marked as a worker's comment is, posted as you through the tracker source's post_cmd. It closes
+# nothing: the ticket is left for a person to close.
+# done_comment = true
 
 [paths]
 prompt_overrides = "~/.config/canopy/prompts"
@@ -181,6 +206,10 @@ prompt_overrides = "~/.config/canopy/prompts"
 # run, after the chore's own prompt, such as "name a CI job by its workflow file". Each at most 4 KiB (DESIGN §12).
 # reviewer_instructions = "~/.config/canopy/reviewer-instructions.md"
 # chore_instructions = "~/.config/canopy/chore-instructions.md"
+# Where an agent with none of those keys finds its instructions: <agent>.md here (worker.md, overseer.md, reviewer.md,
+# chore.md), read only while it is there. The web UI's instructions page makes and deletes these files, and edits any
+# agent's, keeping its last 10 versions in .canopy/ (DESIGN §12). The default is instructions/ beside this file.
+# instructions = "~/.config/canopy/instructions"
 # Optional: your own personas, each `<name>.md`, at most 4 KiB. One named as canopy's shadows it; `canopy personas`
 # lists them all (DESIGN §31).
 # personas = "~/.config/canopy/personas"
@@ -219,7 +248,9 @@ cmd = ""
 # Optional notification sinks (DESIGN §20): each a command that reads one message on stdin, at most 5.
 # [notify.sinks.desktop]
 # cmd = "canopy-notify-desktop"
-# events = ["attention", "loop", "runs"]        # attention | loop | runs | chores | reviews | tasks
+# events = ["attention", "loop", "runs"]        # attention | loop | runs | chores | reviews | tasks | replies
+#                                               # or names: "chores.*.summary", "!runs.*.started";
+#                                               # `canopy notify events` lists them
 #
 # [notify.sinks.slack]
 # cmd = "canopy-notify-slack"                   # reads its webhook from ~/.config/canopy/slack-webhook, mode 600
@@ -241,17 +272,19 @@ cmd = ""
 # Required: the program that reads your tracker into canopy's journal, a tracker source (DESIGN §30). canopy reads no
 # ticket any other way, so config refuses a workspace without one. Exactly one, canopy's Jira Cloud reader here. It
 # reads your email and an API token, one line EMAIL:API_TOKEN, from ~/.config/canopy/jira-credentials, mode 600, and
-# sends them to this site alone.
+# sends them to this site alone. Its post_cmd, optional, lets canopy comment on a ticket as you, with the same
+# credentials: a ticket's drafts you approve (trust.review_replies), and its done comment (trust.done_comment).
 [connect.sources.jira]
 kind = "tracker"
 cmd = "canopy-connect-jira --site acme.atlassian.net"
+# post_cmd = "canopy-post-jira --site acme.atlassian.net"
 
 # Or, with GitHub Issues as the tracker, a tracker source given the repository reads its issues, GH-12 being issue 12,
-# and its post_cmd lets canopy post a ticket's drafts too.
+# and its post_cmd lets canopy post a ticket's drafts too, and with --repo its done comment (trust.done_comment).
 # [connect.sources.issues]
 # kind = "tracker"
 # cmd = "canopy-connect-github --repo acme/api"  # HOST/OWNER/NAME on GitHub Enterprise
-# post_cmd = "canopy-post-github"
+# post_cmd = "canopy-post-github --repo acme/api"
 
 # Optional: the programs canopy reads GitHub with and posts your approved replies through (DESIGN §29). Unset, the
 # vcs source is canopy's own, which use the token `gh` holds for each PR's and repository's host.
@@ -260,6 +293,13 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # cmd = "canopy-connect-github"
 # post_cmd = "canopy-post-github"
 # timeout_minutes = 2
+
+# Optional: comments canopy takes no notice of, on a ticket or a PR, such as a sign-off your reviewers must leave on
+# every PR. Each is a regular expression that must match a comment's whole text, trimmed, whatever its case, so a
+# comment that also says something else is still read. An ignored comment is still recorded, and marked on its PR's
+# page; it is no feedback, and no agent is shown it. A review that says only this keeps its approval.
+# [connect]
+# ignore_comments = ['I looked at this\.?']
 
 # Optional: recurring chores the overseer runs when due (DESIGN §19). The prompt is your own file. A chore that runs
 # your own tools sets `cmd` to an agent of yours, defined in ~/.config/opencode/agent/, that allows exactly those tools.
@@ -275,7 +315,8 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # when = "Skip it when the last run found nothing."
 # timeout_minutes = 20
 # workspaces = ["acme"]   # default: every workspace
-# model = "provider/model@low"   # default runtime.models.chore; only for a chore that runs canopy-chore
+# model = "provider/model@low"   # default runtime.models.chore; for canopy-chore, or an agent installed with a chore
+# whole_summary = true   # sinks get its summary whole, its lines kept, not cut to one line; for a briefing
 
 # Optional: adversarial reviews of PRs (DESIGN §21). A fresh reviewer reads each new commit and reports to canopy only:
 # it posts nothing on the PR and never approves (D114). Read reviews with `canopy review show`. Point review_cmd at a
@@ -285,6 +326,11 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # query = 'repo:acme/api is:pr is:open author:@me -is:draft'  # your own PRs, reviewed for you alone
 # low_impact = "Only docs, comments, or tests change."
 # settle_minutes = 30   # review a head once it has been the head this long; a push starts over. 0 to 10080
+# On the loop's own PRs, a finding less severe than this is held for you: no worker gets it and nothing asks you about
+# it until you send it from the review. "blocking", "major", or "minor", which holds none. With the reviewer's default
+# levels, "major" holds what changes no behavior, such as docs and comments, and lets behavior bugs and new logic left
+# untested through: to a worker with "canopy:review" in trust.trusted_reviewers, else to your attention list.
+# min_severity = "major"
 #
 # Cases `canopy review eval` scores the reviewer on, after you change reviewer.md, a persona, or its model; best in the
 # workspace's .canopy/config.toml, since each names one of its repositories. A bug case is a change that was reverted or
@@ -327,13 +373,15 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # Every session the agent runtime keeps, yours and canopy's, listed and found by its title (DESIGN §13): `canopy
 # sessions [WORDS]`. Off by default, and private. At "titles", the loop's wait between ticks reads each session's title
 # with its spend, from the first session again whenever either key changes; at "off" it keeps none, and drops any kept.
-# A directory exclude names, or any below it, keeps no title and is listed nowhere: a glob as SQLite's GLOB reads one,
-# `~` your home.
+# At "text", the wait also keeps an index of what each session said, did, and read, in .canopy/sessions.db, a cache
+# of words holding no text, so a search finds a session by its words; below "text" the file is removed. Under runtime
+# version 1, or a SQLite before 3.43, "text" finds sessions by their titles. A directory exclude names, or any below it,
+# keeps no title, is indexed nowhere, and is listed nowhere: a glob as SQLite's GLOB reads one, `~` your home.
 # [sessions]
-# search = "off"                         # or "titles"
+# search = "off"                         # or "titles", or "text"
 # exclude = ["~/clients/*"]
 
-# An outline of each repository's code at the start of an agent's prompt (DESIGN §46), so it need not search for where
+# An outline of each repository's code at the start of an agent's prompt (DESIGN §47), so it need not search for where
 # its work is. Off by default, and private. At "tree", a worker's, a planner's, a reviewer's, and a task's prompt holds
 # a directory tree of each repository the run works in, read from git: the directories the ticket's or the task's words
 # name, or the branch or the PR already changed, are opened to their files, and the rest are a name and a count.
@@ -350,11 +398,19 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # Collector's or Grafana Alloy's, the one network call canopy itself makes. A span holds ids, statuses, counts, and
 # cost, never text canopy read. `metrics` sends counts of runs and ticks, their times, cost, and tokens the same way,
 # labelled only by canopy's own words and your configured models, as deltas for a collector to add up (an
-# OpenTelemetry Collector's `deltatocumulative` processor, before Prometheus).
+# OpenTelemetry Collector's `delta_to_cumulative` processor, before Prometheus). The guide's Telemetry page names every
+# span and metric; examples/otel has a collector that reads these files and canopy.log, a dashboard, and alerts.
 # [telemetry]
 # traces = "off"                         # or "file", or "otlp"
 # metrics = "off"                        # or "file" (.canopy/metrics.jsonl), or "otlp"
 # endpoint = "http://localhost:4318"     # for "otlp": spans go to /v1/traces under it, metrics to /v1/metrics
+#
+# Every span and metric names canopy, its version, and this workspace, by a random id kept in .canopy/instance-id and
+# never by its path. Attributes of your own go beside them, sent as written: at most 32, each a lowercase dotted name
+# and one line of text. canopy's own three cannot be replaced.
+# [telemetry.resource]
+# "deployment.environment.name" = "laptop"
+# "host.name" = "studio"
 
 # Optional: how long canopy keeps its own history (DESIGN §26); 0 keeps a kind forever. `canopy gc --dry-run` shows
 # what each kind holds and what a pass would remove. A live tick removes the files and the journal's rows once a day,

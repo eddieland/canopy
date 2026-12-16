@@ -14,20 +14,26 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import cards, config, db, definitions, prompts, run_models, workspace
+from canopy.core import ask_again, cards, config, db, definitions, prompts, records, run_models, workspace
 from canopy.core.vocab import FlakyCause, RunStatus
 from canopy.runs import worker
 from canopy.runtime import servers
 from tests.canopy.helpers import (
+    QUESTION,
     InlineRunner,
     agent_runs,
+    blocked_result,
+    branch_behind_main,
     calls,
+    calls_of,
     commit_and_push,
+    commit_file,
     has_deadline,
     inline_servers,
     pool,
@@ -38,6 +44,7 @@ from tests.canopy.helpers import (
     ticket_sets,
     tools_of,
     tools_printed,
+    turned_off_servers,
     unit_of,
     with_events,
     worker_does,
@@ -46,14 +53,24 @@ from tests.canopy.scenario_helpers import Scenario, asks, dispatches, pushes
 from tests.conftest import CanopyEnv, GitPool, git
 
 
+@pytest.mark.usefixtures("git_pool")
+def test_a_run_records_the_bytes_its_log_and_prompt_held_as_it_closed(scenario: Scenario) -> None:
+    """So a run's file that is gone later, with no garbage collection that removed it, says it was written (§26)."""
+    scenario.tick(dispatches("PROJ-1"), worker=pushes())
+    [files] = records.select(records.RunFiles).where("run_table = 'runs'").all(scenario.conn)
+    log = Path(present(db.get_run(scenario.conn, files.run_id)).log_path)
+    assert present(files.log_bytes) > 0
+    assert files.prompt_bytes == log.with_suffix(".prompt").stat().st_size > 0
+
+
 def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treehouse_state: Path) -> None:
     before = time.time()
     run = scenario.run(worker=pushes())
     after = time.time()
 
     assert run.status == "done"
-    assert run.row["ended_at"] is not None
-    assert json.loads(run.row["result_json"]) == {
+    assert run.row.ended_at is not None
+    assert json.loads(present(run.row.result_json)) == {
         "status": "done",
         "branch": "agent/PROJ-1-work",
         "pr": None,  # the contract before joint runs, which the `result` tool no longer takes
@@ -81,7 +98,10 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
     # canopy's `status` server, the one server of canopy's a worker is given (DESIGN §41).
     assert inline_servers(w) == {cards.SERVER: [*cards.SERVER_COMMAND]}
     assert w["env"] == {
-        **{name: w["env"][name] for name in servers.env({}, version=scenario.env.runtime, cwd=scenario.env.root)},
+        **{
+            name: w["env"][name]
+            for name in servers.env({}, version=scenario.env.runtime, cwd=scenario.env.root, disabled=())
+        },
         "CANOPY_RUN_ID": str(run.id),
         # What its `result` call reports: a worker's result, with the groups this run is asked for (DESIGN §13).
         "CANOPY_RESULT": "worker:created,drafts",
@@ -117,10 +137,23 @@ def test_a_worker_inherits_no_server_its_process_was_given(scenario: Scenario) -
         {"canopy_chore": ["canopy", "_mcp", "--chore"]},
         cwd=scenario.env.root,
         version=scenario.env.runtime,
+        disabled=(),
     )
     with mock.patch.dict(os.environ, given):
         scenario.run(worker=pushes())
     [w] = agent_runs(scenario.agent_log)
+    assert inline_servers(w).keys() == {cards.SERVER}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_the_servers_config_turns_off_never_start_in_the_runs_of_their_role(scenario: Scenario) -> None:
+    """The operator's servers config keeps out of a role's runs are off in each, beside canopy's own (DESIGN §13)."""
+    tables = {"disabled": ["slack", "browser"], "overseer": {"disabled": ["slack", "github"]}}
+    scenario.configures(runtime={"mcp_servers": tables})
+    scenario.tick(dispatches("PROJ-1"), worker=pushes())
+    overseer, w = agent_runs(scenario.agent_log)
+    assert turned_off_servers(overseer) == {"slack", "github"}
+    assert turned_off_servers(w) == {"slack", "browser"}
     assert inline_servers(w).keys() == {cards.SERVER}
 
 
@@ -155,7 +188,7 @@ def test_a_private_tickets_worker_is_given_no_origin(scenario: Scenario) -> None
         dispatches(label=None),
         worker=private_worker_does(*commit_and_push("agent/PROJ-1-work"), result=done),
     )
-    assert run.row["private"] == 1
+    assert run.row.private == 1
     [w] = agent_runs(scenario.agent_log)
     assert "CANOPY_ARTIFACT_ORIGIN" not in w["env"]
 
@@ -250,7 +283,7 @@ def test_commits_the_worker_moved_head_off_are_unpushed(scenario: Scenario, git_
         ),
     )
     assert run.status == "unpushed"
-    assert "the worker moved HEAD off 1 commit(s) not on origin" in json.loads(run.row["result_json"])["harness"]
+    assert "the worker moved HEAD off 1 commit(s) not on origin" in json.loads(present(run.row.result_json))["harness"]
     assert git_pool.remote_head("agent/PROJ-1-work") is None
 
 
@@ -259,27 +292,6 @@ def test_a_worker_that_pushed_and_then_moved_head_is_done(scenario: Scenario, gi
     run = scenario.run(worker=worker_does(*commit_and_push("agent/PROJ-1-work"), moves))
     assert run.status == "done"
     assert git_pool.remote_head("agent/PROJ-1-work") != git_pool.remote_head("main")
-
-
-def branch_behind_main(git_pool: GitPool, branch: str = "agent/PROJ-1-work") -> None:
-    """Put `branch` on origin with two commits of its own, and then a commit on `main` it lacks."""
-    seed = git_pool.slots[1]
-    git("checkout", "--quiet", "-b", branch, "origin/main", cwd=seed)
-    for name in ("a", "b"):
-        (seed / f"{name}.txt").write_text(f"{name}\n")
-        git("add", f"{name}.txt", cwd=seed)
-        git("commit", "--quiet", "-m", f"PROJ-1: {name}", cwd=seed)
-    git("push", "--quiet", "origin", branch, cwd=seed)
-    git("checkout", "--quiet", "--detach", "origin/main", cwd=seed)
-    (seed / "m.txt").write_text("m\n")
-    git("add", "m.txt", cwd=seed)
-    git("commit", "--quiet", "-m", "main moves on", cwd=seed)
-    git("push", "--quiet", "origin", "HEAD:refs/heads/main", cwd=seed)
-    git("checkout", "--quiet", "--detach", cwd=seed)
-
-
-def commit_file(name: str) -> list[str]:
-    return ["sh", "-c", f"echo {name} > {name}.txt && git add {name}.txt && git commit --quiet -m 'PROJ-1: {name}'"]
 
 
 def test_a_rebase_dropped_for_the_same_work_pushed_another_way_is_done(scenario: Scenario, git_pool: GitPool) -> None:
@@ -293,25 +305,9 @@ def test_a_rebase_dropped_for_the_same_work_pushed_another_way_is_done(scenario:
             ["git", "push", "--quiet", "origin", "HEAD:refs/heads/agent/PROJ-1-work"],
         ),
     )
-    assert run.status == "done", run.row["result_json"]
+    assert run.status == "done", run.row.result_json
     slot = Path(slot_of(scenario.conn, run.id).slot_path)
     assert git_pool.remote_head("agent/PROJ-1-work") == git("rev-parse", "HEAD", cwd=slot)
-
-
-def test_a_rebase_dropped_with_work_of_its_own_is_unpushed(scenario: Scenario, git_pool: GitPool) -> None:
-    """Only a commit whose change origin already has is dropped from the check: new work left behind still counts."""
-    branch_behind_main(git_pool)
-    run = scenario.run(
-        worker=worker_does(
-            ["git", "rebase", "--quiet", "origin/main"],
-            commit_file("lost"),
-            ["git", "checkout", "--quiet", "--detach", "origin/agent/PROJ-1-work"],
-            commit_file("fix"),
-            ["git", "push", "--quiet", "origin", "HEAD:refs/heads/agent/PROJ-1-work"],
-        ),
-    )
-    assert run.status == "unpushed"
-    assert "the worker moved HEAD off 1 commit(s) not on origin" in json.loads(run.row["result_json"])["harness"]
 
 
 def test_a_rebase_aborted_and_made_again_leaves_nothing_behind(scenario: Scenario, git_pool: GitPool) -> None:
@@ -331,7 +327,7 @@ def test_a_rebase_aborted_and_made_again_leaves_nothing_behind(scenario: Scenari
             ["git", "push", "--quiet", "--force-with-lease", "origin", "HEAD:refs/heads/agent/PROJ-1-work"],
         ),
     )
-    assert run.status == "done", run.row["result_json"]
+    assert run.status == "done", run.row.result_json
     slot = Path(slot_of(scenario.conn, run.id).slot_path)
     assert git_pool.remote_head("agent/PROJ-1-work") == git("rev-parse", "HEAD", cwd=slot)
 
@@ -351,33 +347,9 @@ def test_with_rebase_a_worker_that_rebased_and_squashed_is_done(scenario: Scenar
             ["git", "push", "--quiet", "--force-with-lease", "origin", "HEAD:refs/heads/agent/PROJ-1-work"],
         ),
     )
-    assert run.status == "done", run.row["result_json"]
+    assert run.status == "done", run.row.result_json
     slot = Path(slot_of(scenario.conn, run.id).slot_path)
     assert git_pool.remote_head("agent/PROJ-1-work") == git("rev-parse", "HEAD", cwd=slot)
-
-
-def test_a_squash_that_dropped_a_commit_is_unpushed(scenario: Scenario, git_pool: GitPool) -> None:
-    """A commit the squash replaced does not cover the commits under it when the squash lacks one of their changes.
-
-    `a`'s copy is reported with `lost`: only `fix` builds on it with `a`'s file as the squash has it.
-    """
-    scenario.configures(trust={"rebase": True})
-    branch_behind_main(git_pool)
-    squash_without_lost = (
-        "git reset --quiet --soft origin/main && git rm --quiet --cached lost.txt && "
-        "git commit --quiet -m 'PROJ-1: squashed'"
-    )
-    run = scenario.run(
-        worker=worker_does(
-            ["git", "rebase", "--quiet", "origin/main"],
-            commit_file("lost"),
-            ["sh", "-c", "echo fix > a.txt && git commit --quiet -am 'PROJ-1: fix'"],
-            ["sh", "-c", squash_without_lost],
-            ["git", "push", "--quiet", "--force-with-lease", "origin", "HEAD:refs/heads/agent/PROJ-1-work"],
-        ),
-    )
-    assert run.status == "unpushed"
-    assert "the worker moved HEAD off 2 commit(s) not on origin" in json.loads(run.row["result_json"])["harness"]
 
 
 def test_without_rebase_a_rebased_branch_is_never_forced(scenario: Scenario, git_pool: GitPool) -> None:
@@ -385,7 +357,7 @@ def test_without_rebase_a_rebased_branch_is_never_forced(scenario: Scenario, git
     before = git_pool.remote_head("agent/PROJ-1-work")
     run = scenario.run(worker=worker_does(["git", "rebase", "--quiet", "origin/main"]))
     assert run.status == "unpushed"
-    assert "not on origin; the push failed: " in json.loads(run.row["result_json"])["harness"]
+    assert "not on origin; the push failed: " in json.loads(present(run.row.result_json))["harness"]
     assert git_pool.remote_head("agent/PROJ-1-work") == before
 
 
@@ -403,7 +375,7 @@ def test_with_rebase_a_worker_that_rebased_and_pushed_with_a_lease_is_done(
             ["git", "push", "--quiet", "--force-with-lease", "origin", "HEAD:refs/heads/agent/PROJ-1-work"],
         ),
     )
-    assert run.status == "done", run.row["result_json"]
+    assert run.status == "done", run.row.result_json
     slot = Path(slot_of(scenario.conn, run.id).slot_path)
     assert git_pool.remote_head("agent/PROJ-1-work") == git("rev-parse", "HEAD", cwd=slot)
     assert git("merge-base", "--is-ancestor", "origin/main", "HEAD", cwd=slot) == ""
@@ -413,7 +385,7 @@ def test_with_rebase_canopy_pushes_a_rebased_branch_with_a_lease(scenario: Scena
     scenario.configures(trust={"rebase": True})
     branch_behind_main(git_pool)
     run = scenario.run(worker=worker_does(["git", "rebase", "--quiet", "origin/main"]))
-    assert run.status == "done", run.row["result_json"]
+    assert run.status == "done", run.row.result_json
     slot = Path(slot_of(scenario.conn, run.id).slot_path)
     assert git_pool.remote_head("agent/PROJ-1-work") == git("rev-parse", "HEAD", cwd=slot)
 
@@ -433,7 +405,7 @@ def test_with_rebase_canopy_never_overwrites_a_push_made_since_the_run_started(
     pushed_meanwhile = ["sh", "-c", script]
     run = scenario.run(worker=worker_does(pushed_meanwhile, ["git", "rebase", "--quiet", "origin/main"]))
     assert run.status == "unpushed"
-    assert "not on origin; the push failed: " in json.loads(run.row["result_json"])["harness"]
+    assert "not on origin; the push failed: " in json.loads(present(run.row.result_json))["harness"]
     assert git("log", "-1", "--format=%s", git_pool.remote_head("agent/PROJ-1-work") or "", cwd=other) == "a coworker"
 
 
@@ -460,7 +432,7 @@ def test_failed_push_is_unpushed(scenario: Scenario, git_pool: GitPool, treehous
     git_pool.reject_pushes()
     run = scenario.run(worker=pushes())
     assert run.status == "unpushed"
-    result = json.loads(run.row["result_json"])
+    result = json.loads(present(run.row.result_json))
     assert result["status"] == "done"  # what the worker claimed is kept
     assert "not on origin; the push failed: " in result["harness"]
     assert "push refused by test hook" in result["harness"]
@@ -470,7 +442,7 @@ def test_failed_push_is_unpushed(scenario: Scenario, git_pool: GitPool, treehous
 def test_no_commits_is_not_unpushed(scenario: Scenario, git_pool: GitPool) -> None:
     run = scenario.run(worker=asks("which API?"))
     assert run.status == "blocked"
-    assert json.loads(run.row["result_json"])["question"] == "which API?"
+    assert json.loads(present(run.row.result_json))["question"] == "which API?"
     assert git_pool.remote_head("agent/PROJ-1-work") is None
 
 
@@ -498,10 +470,60 @@ def test_a_worker_that_reports_no_result_is_unknown(
 ) -> None:
     run = scenario.run(worker=worker_does(result=result, exit_code=exit_code))
     assert run.status == "unknown"
-    assert json.loads(run.row["result_json"]) == {"harness": "the worker reported no result"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "the worker reported no result"}
 
 
-RESULT = "canopy_run_result"
+def test_a_worker_that_ends_without_a_result_is_asked_once_more_in_its_session(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """Its session is sent canopy's own message, once, and what it then reports is the run's result."""
+    blocked = json.dumps(blocked_result())
+    run = scenario.run(worker=worker_does(result="", resent=blocked, session="ses_work"))
+    assert run.status == "blocked"
+    assert json.loads(present(run.row.result_json))["question"] == QUESTION
+    first, again = agent_runs(scenario.agent_log)
+    # The same command, told the same of its result, sent the message in place of the prompt, in the same session.
+    assert again["argv"][:-2] == first["argv"][:-1]
+    assert again["argv"][-2:] == [ask_again.message(cards.SERVER), "--session=ses_work"]
+    assert again["env"]["CANOPY_RESULT"] == first["env"]["CANOPY_RESULT"]
+    assert "--- worker asked again for its result ---" in run.printed.out
+
+
+def test_a_worker_asked_again_that_still_reports_none_is_unknown(scenario: Scenario, git_pool: GitPool) -> None:
+    """It is asked once: a second answer that is no result leaves the run as it was."""
+    run = scenario.run(worker=worker_does(result="not json"))
+    assert run.status == "unknown"
+    assert json.loads(present(run.row.result_json)) == {"harness": "the worker reported no result"}
+    assert len(agent_runs(scenario.agent_log)) == 2
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "errors", "min_seconds"),
+    [
+        # A crash, or a session the runtime reported failing, is not a result left unsaid.
+        (1, [], ask_again.MIN_SECONDS),
+        (0, [{"name": "APIError", "data": {"message": "overloaded"}}], ask_again.MIN_SECONDS),
+        # Nor is a run with too little of its time left to report: here, less than a day.
+        (0, [], 24 * 60 * 60),
+    ],
+)
+def test_a_worker_is_not_asked_again_after_a_crash_or_near_its_end(
+    scenario: Scenario,
+    git_pool: GitPool,
+    exit_code: int,
+    errors: list[object],
+    min_seconds: float,
+) -> None:
+    resent = json.dumps(blocked_result())
+    with mock.patch.object(ask_again, "MIN_SECONDS", min_seconds):
+        worker = worker_does(result="", resent=resent, exit_code=exit_code, errors=json.dumps(errors))
+        run = scenario.run(worker=worker)
+    assert run.status != "blocked"
+    assert len(agent_runs(scenario.agent_log)) == 1
+
+
+RESULT: Final = "canopy_run_result"
 
 
 def test_a_result_reported_with_the_result_tool_is_the_runs_result(scenario: Scenario, git_pool: GitPool) -> None:
@@ -510,7 +532,7 @@ def test_a_result_reported_with_the_result_tool_is_the_runs_result(scenario: Sce
     line = '{"status": "failed", "summary": "printed, so read by nobody"}'
     run = scenario.run(worker=worker_does(then_tools=reported, result=f"chatter\n{line}"))
     assert run.status == "blocked"
-    result = json.loads(run.row["result_json"])
+    result = json.loads(present(run.row.result_json))
     assert (result["question"], result.get("harness")) == ("which API?", None)
     assert git_pool.remote_head("agent/PROJ-1-work") is None
 
@@ -521,20 +543,20 @@ def test_a_result_the_result_tool_refused_is_no_result(scenario: Scenario, git_p
     refused = calls(RESULT, status="finished")
     run = scenario.run(worker=worker_does(then_tools=[taken, refused], result=""))
     assert run.status == "blocked"
-    assert json.loads(run.row["result_json"])["question"] == "which API?"
+    assert json.loads(present(run.row.result_json))["question"] == "which API?"
 
     # Nor is a line the worker printed read in its place.
     line = '{"status": "blocked", "question": "which API?"}'
     unreported = scenario.run(worker=worker_does(then_tools=[refused], result=f"chatter\n{line}"))
     assert unreported.status == "unknown"
-    assert json.loads(unreported.row["result_json"]) == {"harness": "the worker reported no result"}
+    assert json.loads(present(unreported.row.result_json)) == {"harness": "the worker reported no result"}
 
 
 def test_result_text_is_bounded(scenario: Scenario, git_pool: GitPool) -> None:
     """The tool takes text of any length, and what canopy keeps of it is cut to its bound."""
     result = json.dumps({"status": "failed", "summary": "x" * 10000})
     run = scenario.run(worker=worker_does(result=result))
-    stored = json.loads(run.row["result_json"])
+    stored = json.loads(present(run.row.result_json))
     assert run.status == "failed"
     assert len(stored["summary"]) == 2000
     # The reader, which reads what the tool took, passes over a field it does not know.
@@ -546,7 +568,7 @@ def test_result_text_is_bounded(scenario: Scenario, git_pool: GitPool) -> None:
 def test_timeout(scenario: Scenario, git_pool: GitPool, treehouse_state: Path) -> None:
     run = scenario.run(runner=InlineRunner(timeout_agent=True))
     assert run.status == "timeout"
-    assert json.loads(run.row["result_json"]) == {"harness": "the worker timed out after 45 minutes"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "the worker timed out after 45 minutes"}
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
 
@@ -582,7 +604,7 @@ def test_worker_refuses_to_start_on_a_branch_that_defines_its_agent(
 
     run = scenario.run()
     assert run.status == "crashed"
-    assert "defines one of canopy's agents" in json.loads(run.row["result_json"])["harness"]
+    assert "defines one of canopy's agents" in json.loads(present(run.row.result_json))["harness"]
     assert not scenario.agent_log.exists()
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
@@ -596,7 +618,7 @@ def test_git_failure_is_crashed_and_returns_the_slot(
         git("remote", "set-url", "origin", str(git_pool.origin.parent / "gone.git"), cwd=slot)
     run = scenario.run()
     assert run.status == "crashed"
-    assert json.loads(run.row["result_json"])["harness"].startswith("repo: git fetch exited 128")
+    assert json.loads(present(run.row.result_json))["harness"].startswith("repo: git fetch exited 128")
     assert not scenario.agent_log.exists()  # the worker never ran
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
@@ -615,7 +637,7 @@ def test_a_run_is_claimed_once(scenario: Scenario, git_pool: GitPool, capsys: py
     assert main(["_run", str(working.id)]) == 1
     assert "is not waiting to start" in capsys.readouterr().err
     still = present(db.get_run(conn, working.id))
-    assert (still["status"], still["pid"]) == ("running", working.row["pid"])
+    assert (still.status, still.pid) == ("running", working.row.pid)
     assert len(agent_runs(scenario.agent_log)) == 1
 
 
@@ -628,7 +650,7 @@ def test_sigterm_returns_the_slot(scenario: Scenario, git_pool: GitPool, treehou
     finally:
         timer.cancel()
     assert run.status == "crashed"
-    assert json.loads(run.row["result_json"]) == {"harness": "stopped by signal SIGTERM"}
+    assert json.loads(present(run.row.result_json)) == {"harness": "stopped by signal SIGTERM"}
     assert all(s["status"] == "available" for s in pool(treehouse_state))
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
@@ -709,22 +731,27 @@ def test_a_worker_records_the_session_and_cost_it_reported(
 
     # The result is read from the events: its `result` call.
     assert run.status == "done"
-    assert json.loads(run.row["result_json"])["summary"] == "did it"
+    assert json.loads(present(run.row.result_json))["summary"] == "did it"
     assert unit_of(scenario.conn, "PROJ-1").pr_url == "https://example.test/pr/1"
     # Two model calls, summed.
     row = run.row
-    assert row["session_id"] == "ses_w1"
-    assert row["cost_usd"] == 0.25
+    assert row.session_id == "ses_w1"
+    assert row.cost_usd == 0.25
     tokens = ("tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read", "tokens_cache_write")
-    assert tuple(row[c] for c in tokens) == (2000, 400, 60, 8000, 1000)
-    assert row["tokens_peak_context"] == 1000 + 4000 + 500  # one call's input, cache read, and cache write
+    assert tuple(getattr(row, c) for c in tokens) == (2000, 400, 60, 8000, 1000)
+    assert row.tokens_peak_context == 1000 + 4000 + 500  # one call's input, cache read, and cache write
     first = ("tokens_first_call", "tokens_first_cache_write", "tokens_first_cache_read")
-    assert tuple(row[c] for c in first) == (5500, 500, 4000)
-    assert (scenario.env.state_dir / definitions.RUNTIME_DIR / row["definitions_digest"]).is_dir()  # the one it loaded
+    assert tuple(getattr(row, c) for c in first) == (5500, 500, 4000)
+    assert (
+        scenario.env.state_dir / definitions.RUNTIME_DIR / present(row.definitions_digest)
+    ).is_dir()  # the one it loaded
     # Its `result` call is one of its tool calls, and each command the fake ran a `bash` call that returned its stdout.
     [reporting, *ran] = tools_of(scenario.conn, "runs", run.id)
     assert reporting[:3] == (RESULT, 1, 0)
     assert ran == tools_printed(scenario.agent_log, "canopy-worker") != []
+    # And each call in the order it ended: the commands it ran, then its `result` call.
+    commands = ran[0][1]
+    assert calls_of(scenario.conn, "runs", run.id) == [("bash", False, None)] * commands + [(RESULT, False, None)]
     # Which models served it, read from its session as it ended (DESIGN §13).
     assert [(m.model, m.replies) for m in run_models.of_run(scenario.conn, "runs", run.id)] == [
         ("anthropic/claude-x", 1),
@@ -735,9 +762,9 @@ def test_a_worker_records_the_session_and_cost_it_reported(
     out = scenario.operator("status").out
     assert re.search(r"\nRecent runs \(1\):\n  PROJ-1  implement  done  \d+s ago  https://example.test/pr/1\n", out)
     # And the persona it ran in, by name and the start of its digest (DESIGN §31), and the model that served it.
-    persona = f"persona canopy {row['persona_digest'][:12]}"
+    persona = f"persona canopy {present(row.persona_digest)[:12]}"
     said = f"session ses_w1  $0.25, 3.5k tokens, 5.5k peak context  {persona}  served anthropic/claude-x"
-    assert f"\n    did it\n    {said}  log {row['log_path']}\n" in out
+    assert f"\n    did it\n    {said}  log {row.log_path}\n" in out
 
 
 def test_status_names_each_model_that_served_a_run_with_its_cost(
@@ -752,7 +779,7 @@ def test_status_names_each_model_that_served_a_run_with_its_cost(
         run = scenario.run(worker=pushes())
 
     out = scenario.operator("status").out
-    assert f"  served anthropic/claude-x $0.40, openai/gpt-y $0.10  log {run.row['log_path']}\n" in out
+    assert f"  served anthropic/claude-x $0.40, openai/gpt-y $0.10  log {run.row.log_path}\n" in out
 
 
 def test_a_running_worker_shows_its_session_spend_and_latest_tool_call(scenario: Scenario, git_pool: GitPool) -> None:
@@ -771,9 +798,9 @@ def test_a_running_worker_shows_its_session_spend_and_latest_tool_call(scenario:
     assert re.search(line, shown["stdout"])
 
     # Once it ends, its row has its whole report, and its log what it printed in the same shape as ever.
-    assert (run.status, run.row["session_id"], run.row["cost_usd"]) == ("done", "ses_w1", 0.25)
+    assert (run.status, run.row.session_id, run.row.cost_usd) == ("done", "ses_w1", 0.25)
     # The last call it made was the one that reported its result.
-    assert (run.row["activity_tool"], run.row["activity"]) == (RESULT, "")
+    assert (run.row.activity_tool, run.row.activity) == (RESULT, "")
     out = run.printed.out
     assert re.search(r"--- worker stdout ---\n(\{.*\}\n)+\n--- worker stderr ---\n\n--- worker exit 0 ---\n", out)
 
@@ -790,7 +817,7 @@ def test_a_journal_that_refuses_a_progress_write_does_not_stop_the_worker(
         run = scenario.run(worker=pushes())
     assert progress.called
     # Recorded once it ended, as ever.
-    assert (run.status, run.row["session_id"], run.row["cost_usd"]) == ("done", "ses_w1", 0.25)
+    assert (run.status, run.row.session_id, run.row.cost_usd) == ("done", "ses_w1", 0.25)
 
 
 def test_a_timed_out_worker_records_what_it_reported_before_the_kill(scenario: Scenario, git_pool: GitPool) -> None:
@@ -803,14 +830,14 @@ def test_a_timed_out_worker_records_what_it_reported_before_the_kill(scenario: S
     with report_events(scenario.env):
         run = scenario.run(runner=InlineRunner(timeout_agent=True, timeout_stdout=stdout))
     assert run.status == "timeout"
-    assert (run.row["session_id"], run.row["cost_usd"], run.row["tokens_cache_write"]) == ("ses_slow", 0.5, 4)
+    assert (run.row.session_id, run.row.cost_usd, run.row.tokens_cache_write) == ("ses_slow", 0.5, 4)
 
 
 def test_status_prints_what_a_worker_said_on_one_line(scenario: Scenario, git_pool: GitPool) -> None:
     summary = "\x1b[2Jcleared the screen\nand  went on   " + "x" * 300
     result = json.dumps({"status": "failed", "summary": summary, "prs": {"repo": "https://x.test/\x1b"}})
     run = scenario.run(worker=worker_does(result=result))
-    assert (run.status, run.row["session_id"], run.row["cost_usd"]) == ("failed", "ses_fake", 0.25)
+    assert (run.status, run.row.session_id, run.row.cost_usd) == ("failed", "ses_fake", 0.25)
 
     out = scenario.operator("status").out
     # Agent-written text reaches the terminal on one line, without control characters, and cut; a PR that is not a
@@ -820,9 +847,9 @@ def test_status_prints_what_a_worker_said_on_one_line(scenario: Scenario, git_po
     [said] = [line for line in out.splitlines() if line.startswith("    [2J")]
     assert said == "    [2Jcleared the screen and went on " + "x" * 123 + "..."
     assert len(said) == 4 + 160
-    persona = f"persona canopy {run.row['persona_digest'][:12]}"
+    persona = f"persona canopy {present(run.row.persona_digest)[:12]}"
     spent = "$0.25, 3.5k tokens, 5.5k peak context"
-    assert f"\n    session ses_fake  {spent}  {persona}  log {run.row['log_path']}\n" in out
+    assert f"\n    session ses_fake  {spent}  {persona}  log {run.row.log_path}\n" in out
 
 
 def test_status_lists_recent_runs_newest_first(

@@ -156,7 +156,8 @@ describe('ReviewDraftPanel', () => {
         expect(within(found).getByTestId('draft-posts').textContent).toBe(
             "Publish posts the body and 1 comment as your comment review, unmarked, on carol's PR, at a61f7c0: it " +
                 'approves nothing. A review started on GitHub holds the same, seen by you alone until you submit it ' +
-                'there.',
+                'there; if you have a pending review on the PR already, it goes into that one, which keeps what it ' +
+                'holds.',
         )
         cleanup()
         const unread = await panel(reviewDraft({ body: '', pr_author: null }))
@@ -414,6 +415,8 @@ describe('DraftCommentCard', () => {
         await renderRouted(<DraftCommentCard run={5} comment={comment} draft={draft} />)
         const card = screen.getByTestId('draft-comment')
         expect(within(card).getByText('from finding 1')).toBeTruthy()
+        // Standing alone, it says where it is; under its line in the diff, the line does.
+        expect(card.textContent).toContain(`${comment.path}:${comment.line}`)
         fireEvent.click(within(card).getByRole('button', { name: 'Edit' }))
         fireEvent.change(within(card).getByRole('textbox'), { target: { value: 'Raise once it gives up.' } })
         fireEvent.click(within(card).getByRole('button', { name: /Save/u }))
@@ -487,6 +490,7 @@ describe('ReviewDiffPanels with a draft', () => {
         expect(within(first).getByText('in your review')).toBeTruthy()
         expect(first.textContent).toContain('The last 503 is returned as if it were an answer')
         expect(first.textContent).not.toContain("finding 1's detail")
+        expect(first.textContent).not.toContain('api/upstream.py:')
         fireEvent.click(within(first).getByRole('button', { name: 'Edit' }))
         fireEvent.change(within(first).getByRole('textbox'), { target: { value: 'Raise once it gives up.' } })
         fireEvent.click(within(first).getByRole('button', { name: /Save/u }))

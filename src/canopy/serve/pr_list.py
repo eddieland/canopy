@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, LiteralString
+from typing import TYPE_CHECKING, Final, LiteralString
 
 from canopy.core import db, records, sql
 from canopy.core.vocab import Phase
@@ -73,16 +73,22 @@ def _weighed_pull_requests(conn: sqlite3.Connection, urls: str, limit: int) -> l
     return records.fetch_all(conn, KnownPr, query)
 
 
-# Each source of a PR's activity as `pull_requests` weighs it, for `db.candidates`: its units by when their ticket last
-# changed, its review runs by when each ended, or started while it runs (`db.finish_run` sets the end), and its
-# review requests by when each ended, or was made while it is open.
-# CROSS JOIN keeps SQLite reading the tickets in order and each one's units after, rather than sorting every unit.
-_PR_ACTIVITY = (
-    sql.select("u.pr_url, t.changed_at")
+#: Each source of a PR's activity as `pull_requests` weighs it, for `db.candidates`: its units by when their ticket last
+#: changed, its review runs by when each ended, or started while it runs (`db.finish_run` sets the end), and its
+#: review requests by when each ended, or was made while it is open.
+#: CROSS JOIN keeps SQLite reading the tickets in order and each one's units after, rather than sorting every unit.
+_PR_ACTIVITY: Final = (
+    sql.select("u.pr_url AS key, t.changed_at AS at")
     .from_("tickets t CROSS JOIN ticket_units u ON u.ticket_key = t.key")
     .where("u.pr_url IS NOT NULL")
     .order_by("t.changed_at DESC"),
-    sql.select("pr_url, ended_at").from_("review_runs").where("ended_at IS NOT NULL").order_by("ended_at DESC"),
-    sql.select("pr_url, started_at").from_("review_runs").where("status = 'running'").order_by("started_at DESC"),
-    sql.select("pr_url, coalesce(ended_at, created_at) AS at").from_("review_requests").order_by("at DESC"),
+    sql.select("pr_url AS key, ended_at AS at")
+    .from_("review_runs")
+    .where("ended_at IS NOT NULL")
+    .order_by("ended_at DESC"),
+    sql.select("pr_url AS key, started_at AS at")
+    .from_("review_runs")
+    .where("status = 'running'")
+    .order_by("started_at DESC"),
+    sql.select("pr_url AS key, coalesce(ended_at, created_at) AS at").from_("review_requests").order_by("at DESC"),
 )

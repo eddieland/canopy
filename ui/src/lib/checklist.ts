@@ -9,6 +9,7 @@ import type {
     ChecklistItem,
     ChecklistItemCounts,
     ChecklistList,
+    ChecklistSummary,
     ChecklistWeek,
     ItemAnswer,
 } from '@/api/types'
@@ -121,19 +122,29 @@ export function itemsByRepo(items: readonly ChecklistItemCounts[], repo: string 
  * counted, that no list was answered.
  */
 export function checklistLine(items: readonly ChecklistItemCounts[], days: number): string {
-    const span = windowName({ days })
-    if (items.length === 0) {
+    return checklistSummaryLine({
+        days,
+        items: items.length,
+        repositories: new Set(items.map((i) => i.repo)).size,
+        held: items.reduce((sum, i) => sum + i.held, 0),
+    })
+}
+
+/** The same line from the window's summary, which counts the items, their repositories, and the held answers. */
+export function checklistSummaryLine(
+    found: Pick<ChecklistSummary, 'days' | 'items' | 'repositories' | 'held'>,
+): string {
+    const span = windowName(found)
+    if (found.items === 0) {
         return `no checklist answered over ${span}`
     }
-    const repos = new Set(items.map((i) => i.repo)).size
-    const held = items.reduce((sum, i) => sum + i.held, 0)
-    const where = repos === 1 ? '1 repository' : `${repos} repositories`
-    return `${counted(items.length, 'item')} in ${where} over ${span} · ${held} held`
+    const where = found.repositories === 1 ? '1 repository' : `${found.repositories} repositories`
+    return `${counted(found.items, 'item')} in ${where} over ${span} · ${found.held} held`
 }
 
 /** The window's headline figures, over every item of every repository, as the page's tiles show them. */
 export interface ChecklistFigures {
-    /** How many times its runs were given an item. */
+    /** How many times its runs were asked an item. */
     reminded: number
     /** Of those, how many answered `held`. */
     held: number
@@ -141,7 +152,7 @@ export interface ChecklistFigures {
     unanswered: number
 }
 
-/** The window's items given, held, and unanswered, summed over every item, as the window before's figures are. */
+/** The window's items asked, held, and unanswered, summed over every item, as the window before's figures are. */
 export function checklistFigures(items: readonly ChecklistItemCounts[]): ChecklistFigures {
     return {
         reminded: items.reduce((sum, i) => sum + i.reminded, 0),
@@ -286,7 +297,7 @@ export function answersWords(counts: Pick<ChecklistItemCounts, AnswerColumn['key
 export interface WeekAnswers {
     /** The ISO week, `2026-W41`. */
     week: string
-    /** How many runs of it were given the item, or an item of the list. */
+    /** How many runs of it were asked the item, or an item of the list. */
     reminded: number
     /** How many answered `pass`. */
     passed: number
@@ -342,7 +353,7 @@ export function weekBars(weeks: readonly WeekAnswers[]): DayBar[] {
     return weeks.map((w) => ({
         key: w.week,
         label: weekLabel(w.week),
-        hint: `${w.week}: ${counted(w.reminded, 'item')} given · ${answersWords(w)}`,
+        hint: `${w.week}: ${counted(w.reminded, 'item')} asked · ${answersWords(w)}`,
         total: w.reminded,
         totalText: String(w.reminded),
         segments: ANSWER_COLUMNS.map((c) => ({ key: c.key, fill: c.fill, value: w[c.key] })),
@@ -356,6 +367,7 @@ export const ANSWER_MEANING: Readonly<Record<ItemAnswer, string>> = {
     held: 'The diff does not, and the run left it so, for the reason under it',
     'n/a': 'The item is about nothing the diff changed',
     unanswered: 'The run was given the item and its result said nothing of it',
+    unasked: 'No push of the run changed a path the item names, so canopy never asked it',
 }
 
 /** One repository's answers, on a run's page, in its list's order. */

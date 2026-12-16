@@ -34,12 +34,12 @@ describe('TicketDrafts', () => {
         expect(screen.queryByTestId('ticket-drafts')).toBeNull()
     })
 
-    it("names the issue each draft goes to, as the worker named it, and offers the draft's verbs", async () => {
+    it("names the issue each draft goes to and offers the draft's verbs", async () => {
         await renderRouted(<TicketDrafts ticketKey="ABC-1" drafts={[ticketDraft()]} />)
         expect(screen.getByText('Drafts for the ticket')).toBeTruthy()
         const card = within(screen.getByTestId('ticket-drafts')).getByTestId('draft')
-        expect(within(card).getByTestId('draft-issue').textContent).toBe(`To ${ISSUE}, as the worker named it`)
-        // The issue is shown to be checked, not followed: a worker named it.
+        expect(within(card).getByTestId('draft-issue').textContent).toBe(`To ${ISSUE}`)
+        // The issue is shown to be checked, not followed: without `tracker.ticket_url`, a worker named it.
         expect(within(card).queryByRole('link', { name: ISSUE })).toBeNull()
         expect(within(card).getByRole('button', { name: 'Send' })).toBeTruthy()
     })

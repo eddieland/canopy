@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from canopy.core import (
     checklist_answers,
@@ -42,20 +42,20 @@ if TYPE_CHECKING:
     from canopy.core.workspace import Workspace
 
 #: The most a task's text holds, as an operator message does.
-MAX_TEXT = conversation.MAX_OPERATOR
+MAX_TEXT: Final = conversation.MAX_OPERATOR
 #: A tracker project's key, as a ticket key's part before its last `-` spells it (DESIGN §18).
-PROJECT_RE = conversation.KEY_RE
-MAX_PROJECT = 100
+PROJECT_RE: Final = conversation.KEY_RE
+MAX_PROJECT: Final = 100
 #: What a task's slot is leased as, after `canopy:` (DESIGN §18): `canopy:task:<id>`, which no ticket key can be.
-HOLDER_KEY = "task:"
+HOLDER_KEY: Final = "task:"
 #: The branch of task N is `<branch_prefix>task/N`: a ticket key has no `/`, so no ticket's branch takes this shape.
-BRANCH_PART = "task/"
+BRANCH_PART: Final = "task/"
 #: A task's report: a markdown file its worker writes at the slot's root, which git there ignores (DESIGN §36).
-REPORT = ".canopy-task-report.md"
+REPORT: Final = ".canopy-task-report.md"
 #: Where reports are kept, `<state_dir>/tasks/<id>/<run>.md`, readable only by the operator, as plans are (§25).
-REPORTS_DIR = "tasks"
+REPORTS_DIR: Final = "tasks"
 #: The longest PR URL a task's result may name and have shown.
-MAX_PR_URL = 500
+MAX_PR_URL: Final = 500
 
 #: Where a task stands: stopped, queued for a run a tick will start, waiting on the operator's reply to its latest
 #: run's question, or its latest run's status.
@@ -185,14 +185,13 @@ def moved_after(conn: sqlite3.Connection, since: str) -> bool:
         True if one did: it ends the loop's wait, so the run it asks for starts at the next tick, not the one after
         the wait.
     """
-    query = sql.select("1").from_("tasks").where("submitted_at > ? OR stopped_at > ?", since, since).limit(1)
-    replied = (
-        sql.select("1")
-        .from_("messages")
-        .where("subject_kind = ? AND source = 'operator' AND at > ?", conversation.TASK, since)
-        .limit(1)
+    changed = records.select(records.Task).where("submitted_at > ? OR stopped_at > ?", since, since)
+    replied = records.select(records.Message).where(
+        "subject_kind = ? AND source = 'operator' AND at > ?",
+        conversation.TASK,
+        since,
     )
-    return sql.execute(conn, query).fetchone() is not None or sql.execute(conn, replied).fetchone() is not None
+    return changed.exists(conn) or replied.exists(conn)
 
 
 @dataclass(frozen=True)
@@ -255,12 +254,20 @@ def newest_messages(conn: sqlite3.Connection) -> dict[int, int]:
         The ids.
     """
     query = (
-        sql.select("subject_id, max(id)")
+        records.view(_Newest, "subject_id, max(id) AS message_id")
         .from_("messages")
         .where("subject_kind = ?", conversation.TASK)
         .group_by("subject_id")
     )
-    return {int(r[0]): int(r[1]) for r in sql.execute(conn, query)}
+    return {int(r.subject_id): r.message_id for r in query.all(conn)}
+
+
+@dataclass(frozen=True)
+class _Newest(records.View):
+    """A task's newest message, the task named as its messages name it."""
+
+    subject_id: str
+    message_id: int
 
 
 def runs_of(conn: sqlite3.Connection, task_id: int) -> list[records.TaskRun]:
@@ -388,7 +395,7 @@ def insert_run(
             pool=str(pool),
             started_at=db.now(),
             log_path="",
-            message_id=sql.execute(conn, newest).fetchone()[0],
+            message_id=records.fetch_value(conn, int, newest),
             model=model,
         )
         run_id = int(run.run(conn).lastrowid or 0)
@@ -480,6 +487,7 @@ def close_run(
     with db.transaction(conn):
         if close.run(conn).rowcount != 1:
             return False
+        db.record_run_files(conn, "task_runs", run_id)
         run = get_run(conn, run_id)
         if run is None:
             raise sqlite3.DatabaseError(f"task run {run_id} vanished as it closed")

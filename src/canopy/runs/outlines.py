@@ -1,4 +1,4 @@
-"""The outline of its repositories' code a run's prompt starts with (DESIGN §46, ROADMAP M70 stage 1).
+"""The outline of its repositories' code a run's prompt starts with (DESIGN §47, ROADMAP M70 stage 1).
 
 At `index.outline = "tree"`, a dispatch renders each repository a worker or a planner works in, and a task's start its
 one, as a directory tree (`core.code_outline`), read from git's objects in the slot it leased. An `implement`'s and a
@@ -9,7 +9,7 @@ task's own text. A tree git cannot list is left out and logged, and the run goes
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import code_outline, records
 from canopy.core.vocab import RunKind

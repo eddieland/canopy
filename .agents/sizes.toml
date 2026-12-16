@@ -1,28 +1,28 @@
 # Each bundled prompt, agent definition, and skill's size in characters. This is a record, not a limit: grow or shrink
 # a prompt as the work needs, and update its number here in the same PR, so the diff shows by how much.
 # tests/canopy/test_prompt_sizes.py names the line to update; `make prompt-sizes` prints the sizes, with tokens.
-"agents/canopy-chore.md" = 4577
-"agents/canopy-overseer.md" = 5198
-"agents/canopy-planner.md" = 6252
-"agents/canopy-reviewer.md" = 6008
-"agents/canopy-worker-private.md" = 8605
-"agents/canopy-worker.md" = 7310
+"agents/canopy-chore.md" = 4802
+"agents/canopy-overseer.md" = 5423
+"agents/canopy-planner.md" = 6477
+"agents/canopy-reviewer.md" = 6233
+"agents/canopy-worker-private.md" = 8830
+"agents/canopy-worker.md" = 7535
 "personas/canopy.md" = 1048
 "personas/eddie.md" = 3673
 "personas/explainer.md" = 1106
 "personas/minimalist.md" = 2877
 "personas/skeptic.md" = 1292
-"prompts/epic-plan.md" = 7534
-"prompts/overseer.md" = 57291
-"prompts/reviewer.md" = 12221
-"prompts/reviser.md" = 5991
-"prompts/task.md" = 8748
-"prompts/worker-feedback-plan.md" = 13389
-"prompts/worker-implement-private.md" = 10026
-"prompts/worker-implement.md" = 10342
-"prompts/worker-plan.md" = 15452
-"prompts/worker-resume-private.md" = 13351
-"prompts/worker-resume.md" = 13848
+"prompts/epic-plan.md" = 8051
+"prompts/overseer.md" = 59701
+"prompts/reviewer.md" = 12900
+"prompts/reviser.md" = 6187
+"prompts/task.md" = 8900
+"prompts/worker-feedback-plan.md" = 14187
+"prompts/worker-implement-private.md" = 10422
+"prompts/worker-implement.md" = 10738
+"prompts/worker-plan.md" = 17380
+"prompts/worker-resume-private.md" = 13762
+"prompts/worker-resume.md" = 14259
 "skills/canopy-artifacts/SKILL.md" = 3076
-"skills/tracker-github/SKILL.md" = 3883
-"skills/tracker-jira/SKILL.md" = 3245
+"skills/tracker-github/SKILL.md" = 3777
+"skills/tracker-jira/SKILL.md" = 3054

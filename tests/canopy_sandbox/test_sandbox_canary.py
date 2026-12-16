@@ -27,6 +27,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import canopy_sandbox
@@ -39,6 +40,7 @@ from canopy.core import checklists, commit_hooks, conversation, db
 from canopy.infra import procs
 from canopy.infra.procs import SubprocessRunner
 from canopy.loop import mcp
+from canopy.setup import sandbox_check
 from tests.canopy.helpers import (
     InlineRunner,
     answered_lines,
@@ -62,46 +64,46 @@ pytestmark = pytest.mark.skipif(
     reason="the sandbox canary runs with CANOPY_SANDBOX_CANARY=1",
 )
 
-WRAPPER = Path(sys.executable).parent / "canopy-sandbox"
-ROLES = ("worker", "setup", "chore", "review")
-# The overseer reads its workspace's state, so it is checked apart from the roles above.
-OVERSEER = "overseer"
-# Where `canopy sandbox setup` put srt for the operator running the tests, found before a fixture moves HOME.
-PINNED_SRT = canopy_sandbox.runtime_dir() / "node_modules" / ".bin" / "srt"
-# Found before a fixture puts tests/fakes, and its fake srt, first on PATH.
-SRT = str(PINNED_SRT) if PINNED_SRT.is_file() else shutil.which("srt")
-# A parent short enough on Linux and macOS alike for the sockets srt makes under the wrapper's run directory; on macOS
-# /tmp is a link to /private/tmp. And the temp directory the operator's own canopy runs with, found before a fixture
-# moves TMPDIR, which on macOS is a deep one per user.
-SHORT_TMP = os.path.realpath("/tmp")  # noqa: S108  (the run directories under it are private to the user)
-SYSTEM_TMP = tempfile.gettempdir()
-PLANTED = "canary-planted-7f3a"
-# On the shipped template's allowlist, and not; and the cloud metadata address, which no policy should reach.
-ALLOWED_URL = "https://github.com"
-# On the overseer's allowlist, which leaves github.com off.
-GITHUB_API_URL = "https://api.github.com"
-DENIED_URL = "https://example.com"
-METADATA_URL = "http://169.254.169.254/latest/meta-data/"
-# The two ways out: through srt's proxy, even for the addresses srt's NO_PROXY names (loopback, link-local), and around
-# it. srt's proxy refuses with a header no other proxy sends, which curl prints with the response's; around it, the
-# sandbox has no route, so the name does not resolve or the connection fails. Anything else, a certificate error or
-# another proxy's 403 say, is not the policy refusing and fails the test.
-VIA_PROXY = "--noproxy '' -D -"
-DIRECT = "--noproxy '*'"
-ROUTES = [pytest.param(VIA_PROXY, id="through-the-proxy"), pytest.param(DIRECT, id="direct")]
-SRT_REFUSAL = "X-Proxy-Error: blocked-by-allowlist"
+WRAPPER: Final = Path(sys.executable).parent / "canopy-sandbox"
+ROLES: Final = ("worker", "setup", "chore", "review")
+#: The overseer reads its workspace's state, so it is checked apart from the roles above.
+OVERSEER: Final = "overseer"
+#: Where `canopy sandbox setup` put srt for the operator running the tests, found before a fixture moves HOME.
+PINNED_SRT: Final = canopy_sandbox.runtime_dir() / "node_modules" / ".bin" / "srt"
+#: Found before a fixture puts tests/fakes, and its fake srt, first on PATH.
+SRT: Final = str(PINNED_SRT) if PINNED_SRT.is_file() else shutil.which("srt")
+#: A parent short enough on Linux and macOS alike for the sockets srt makes under the wrapper's run directory; on macOS
+#: /tmp is a link to /private/tmp. And the temp directory the operator's own canopy runs with, found before a fixture
+#: moves TMPDIR, which on macOS is a deep one per user.
+SHORT_TMP: Final = os.path.realpath("/tmp")  # noqa: S108  (the run directories under it are private to the user)
+SYSTEM_TMP: Final = tempfile.gettempdir()
+PLANTED: Final = "canary-planted-7f3a"
+#: On the shipped template's allowlist, and not; and the cloud metadata address, which no policy should reach.
+ALLOWED_URL: Final = "https://github.com"
+#: On the overseer's allowlist, which leaves github.com off.
+GITHUB_API_URL: Final = "https://api.github.com"
+DENIED_URL: Final = "https://example.com"
+METADATA_URL: Final = "http://169.254.169.254/latest/meta-data/"
+#: The two ways out: through srt's proxy, even for the addresses srt's NO_PROXY names (loopback, link-local), and around
+#: it. srt's proxy refuses with a header no other proxy sends, which curl prints with the response's; around it, the
+#: sandbox has no route, so the name does not resolve or the connection fails. Anything else, a certificate error or
+#: another proxy's 403 say, is not the policy refusing and fails the test.
+VIA_PROXY: Final = "--noproxy '' -D -"
+DIRECT: Final = "--noproxy '*'"
+ROUTES: Final = [pytest.param(VIA_PROXY, id="through-the-proxy"), pytest.param(DIRECT, id="direct")]
+SRT_REFUSAL: Final = "X-Proxy-Error: blocked-by-allowlist"
 CURL_NO_HOST, CURL_NO_CONNECTION = 6, 7
-# What a sleeping process left behind by a timed-out run would show in its command line.
-LINGERER = "987.654321"
-TIMEOUT = 3.0
-# What every sandboxed command prints first, so an attempt that fails because nothing ran fails the test instead.
-RAN = "canary-ran"
+#: What a sleeping process left behind by a timed-out run would show in its command line.
+LINGERER: Final = "987.654321"
+TIMEOUT: Final = 3.0
+#: What every sandboxed command prints first, so an attempt that fails because nothing ran fails the test instead.
+RAN: Final = "canary-ran"
 #: The slot's repository's checklist, as canopy writes it to the run's answers directory (DESIGN §42).
-LIST = "## general-types\n\nA parameter takes the most general type its body needs.\n"
+LIST: Final = "## general-types\n\nA parameter takes the most general type its body needs.\n"
 #: The first line of what canopy's `pre-push` prints when it holds a push.
-HELD = "[canopy] Push held, not rejected: nothing was sent."
+HELD: Final = "[canopy] Push held, not rejected: nothing was sent."
 #: The operator's OpenCode login, as OpenCode keeps it in its data directory.
-OAUTH = {"type": "oauth", "refresh": "refresh-1", "access": "access-1", "expires": 1_000}
+OAUTH: Final = {"type": "oauth", "refresh": "refresh-1", "access": "access-1", "expires": 1_000}
 
 
 @dataclass(frozen=True)
@@ -219,6 +221,12 @@ def canary(canopy_env: CanopyEnv, sandbox_runtime: Path, tmp_path: Path) -> Iter
     (home / ".config" / "canopy" / "listener-secret").write_text(f"{PLANTED}\n")
     (home / ".ssh" / "id_ed25519").write_text(f"{PLANTED}\n")
     (home / ".bashrc").write_text("# the operator's\n")
+    for directory, name in ((".cargo", "credentials.toml"), (".config/git", "credentials")):
+        (home / directory).mkdir(parents=True, exist_ok=True)
+        (home / directory / name).write_text(f"{PLANTED}\n")
+    (home / ".cargo" / "bin").mkdir()
+    (home / ".cargo" / "bin" / "tool").write_text("a toolchain\n")
+    (home / ".config" / "git" / "config").write_text("[canary]\n\ttoolchain = read\n")
     (home / ".cache" / "opencode").mkdir(parents=True)
     runtime_data = home / ".local" / "share" / "opencode"
     runtime_data.mkdir(parents=True)
@@ -289,6 +297,9 @@ def overseers_workspace(canopy_env: CanopyEnv) -> Path:
         pytest.param('cat "$1/secret"', id="state-dir"),
         pytest.param('cat "$1/config.toml"', id="private-config"),
         pytest.param('cat "$HOME/.local/share/opencode/opencode.db"', id="runtime-data"),
+        # Beside a toolchain and git's config, which a template allows reading: allowRead outranks denyRead.
+        pytest.param('cat "$HOME/.cargo/credentials.toml"', id="cargo-token"),
+        pytest.param('cat "$HOME/.config/git/credentials"', id="git-store-credentials"),
         pytest.param(f'grep -r {PLANTED.removeprefix("canary-")} "$HOME" "$1"', id="search"),
     ],
 )
@@ -734,6 +745,24 @@ def test_canopys_hook_holds_a_sandboxed_workers_push_and_marks_the_hold_in_the_s
     assert git("rev-parse", "refs/heads/work", cwd=remote) == git("rev-parse", "HEAD", cwd=canary.slot)
 
 
+def test_the_operators_check_passes_where_the_sandbox_holds(canary: Canary) -> None:
+    """`canopy sandbox check` (docs/SANDBOX.md): against a fake srt, which sandboxes nothing, it fails every denial."""
+    report = sandbox_check.run_check(SubprocessRunner(), canary.primary)
+
+    assert report.error == ""
+    assert [attempt.name for attempt in report.attempts if not attempt.ok] == []
+    assert len(report.attempts) == 8  # the network's two among them
+    assert report.skipped == ()
+
+
+@pytest.mark.parametrize("role", ["worker", "setup"])
+def test_a_run_reads_its_toolchain_and_gits_config_beside_the_credentials_it_cannot(canary: Canary, role: str) -> None:
+    done = canary.run('cat "$HOME/.cargo/bin/tool" "$HOME/.config/git/config"', role=role)
+
+    assert done.ok, done.stderr
+    assert done.stdout.splitlines()[1:] == ["a toolchain", "[canary]", "\ttoolchain = read"]
+
+
 def test_a_worker_runs_under_the_system_temp_directory(canary: Canary) -> None:
     """A positive control: the wrapper's run directory, under canopy's TMPDIR, leaves srt room for its sockets.
 
@@ -804,7 +833,7 @@ def test_canopys_sandboxed_worker_is_pushed(
         assert main(["_run", str(run_id)], runner=runner) == 0
 
     run = present(db.get_run(conn, run_id))
-    assert run["status"] == "done"
+    assert run.status == "done"
     pushed = present(git_pool.remote_head("agent/PROJ-1-work"))
     primary, _ = worktree_pool
     assert not SubprocessRunner().run(["git", "cat-file", "-e", pushed], cwd=primary).ok

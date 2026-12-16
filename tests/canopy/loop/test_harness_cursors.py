@@ -10,7 +10,7 @@ run moving nothing.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from tests.conftest import CanopyEnv
 
 #: A body that carries the workers' marks, `trust.comment_prefix` by default (D069).
-MARKED = "CANOPY: Renamed it, as asked."
+MARKED: Final = "CANOPY: Renamed it, as asked."
 
 
 @pytest.fixture
@@ -97,6 +97,22 @@ def test_a_cursor_with_an_item_that_needs_handling_after_it_stays(
     review(observed, 2, "operator", None, FRESH, MARKED, item="comment")
     observed.commit()
     assert moves(canopy_env) == []
+
+
+def test_a_bots_comment_on_the_conversation_is_passed_and_a_persons_stops_the_move(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """A bot's summary on the PR's conversation is no feedback; a person's comment there is, as a review comment is."""
+    bot = review(observed, 1, "codecov[bot]", None, FRESH, "Coverage 91%.", item="pr_comment", bot=True)
+    worker = review(observed, 2, "operator", None, FRESH, MARKED, item="pr_comment")
+    review(observed, 3, "carol", None, FRESH, "Does this cover the retry path?", item="pr_comment")
+    review(observed, 4, "codecov[bot]", None, FRESH, "Coverage 92%.", item="pr_comment", bot=True)
+    observed.commit()
+    assert moves(canopy_env) == [
+        harness_cursors.Move(KEY, "repo", "review", None, worker, ("bot PR comment 1", "worker PR comment 2")),
+    ]
+    assert bot < worker
 
 
 def test_a_review_runs_number_stops_the_review_cursor(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
@@ -249,7 +265,7 @@ def test_a_dry_run_moves_no_cursor(scenario: Scenario, github_state: Path) -> No
 
 #: A worker's reply on a review thread, as GitHub holds it: a review comment with the workers' marks, wrapped in an
 #: empty review of its own.
-WORKED = [
+WORKED: Final = [
     {"item": "review", "id": 101, "author": "me", "state": "commented", "time": "2026-10-18T10:00:00Z", "body": ""},
     {
         "item": "comment",

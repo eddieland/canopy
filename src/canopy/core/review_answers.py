@@ -12,25 +12,25 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from canopy.core import contract, records, review_runs
 from canopy.core import review_result as result
-from canopy.core.vocab import FindingAnswer, ReviewRunStatus
+from canopy.core.vocab import FindingAnswer, HoldKind, ReviewRunStatus
 
 if TYPE_CHECKING:
     import sqlite3
 
 #: The placeholder of the result field's contract, which a resume handed review findings carries.
-REVIEW_ANSWERS = "REVIEW_ANSWERS"
+REVIEW_ANSWERS: Final = "REVIEW_ANSWERS"
 #: How many answers a run's result may carry: every finding of a review in each of a few personas.
-MAX_ANSWERS = 4 * result.MAX_FINDINGS
+MAX_ANSWERS: Final = 4 * result.MAX_FINDINGS
 #: How long a reason may be.
-MAX_REASON = 1000
+MAX_REASON: Final = 1000
 #: How many refused entries a note names; the rest are counted.
-MAX_NAMED = 10
+MAX_NAMED: Final = 10
 
 
 class _Reported(BaseModel):
@@ -111,7 +111,7 @@ class Group(BaseModel):
 
 
 #: The group's name.
-GROUP = "review_answers"
+GROUP: Final = "review_answers"
 
 
 def parse(text: str) -> object:
@@ -218,7 +218,7 @@ def hold_rebuttals(conn: sqlite3.Connection, run: records.ReviewRun, stored: res
     for number, rebuts in claimed:
         answer = answers.get(rebuts)
         if answer is not None and answer.answer is FindingAnswer.DECLINED:
-            review_runs.hold(conn, run.id, number, rebuts=(earlier.id, rebuts))
+            review_runs.hold(conn, run.id, number, HoldKind.REBUTTAL, rebuts=(earlier.id, rebuts))
             held.append(number)
     return held
 

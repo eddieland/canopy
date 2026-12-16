@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pydantic
 import pytest
@@ -22,19 +22,19 @@ if TYPE_CHECKING:
 
     from tests.canopy.scenario_helpers import Ran, Scenario
 
-PR = DRAFTS_PR
-ISSUE = "https://github.com/acme/api/issues/1"
-REPLY = "Renamed it.\n\n```python\nretries = 3\n```"
-THREAD = {"on": "thread", "pr": PR, "comment": 501, "did": "changed", "text": REPLY}
+PR: Final = DRAFTS_PR
+ISSUE: Final = "https://github.com/acme/api/issues/1"
+REPLY: Final = "Renamed it.\n\n```python\nretries = 3\n```"
+THREAD: Final = {"on": "thread", "pr": PR, "comment": 501, "did": "changed", "text": REPLY}
 #: KEY's run on its `work` branch, as each drafting run here is.
-WORK = dispatches(slug="work")
+WORK: Final = dispatches(slug="work")
 #: Workers post their own replies, as before drafts (DESIGN §29); APPROVE has them draft replies for the operator.
-POST = {"review_replies": "post"}
+POST: Final = {"review_replies": "post"}
 #: What the run's note says when its `result` tool took no result.
-NO_RESULT = "the worker reported no result"
+NO_RESULT: Final = "the worker reported no result"
 #: Drafts of the wrong shape, each with what the write behind the tool says of it, and a ticket's draft from a run
 #: asked for none.
-MISSHAPEN: list[tuple[JsonValue, str]] = [
+MISSHAPEN: Final[list[tuple[JsonValue, str]]] = [
     ("a reply", "it is not an object"),
     ({"on": "review", "pr": PR, "text": "x"}, "its `on` is not thread, pr, or ticket"),
     ({**THREAD, "comment": "501"}, "its `comment` is not a review comment's id"),
@@ -69,10 +69,10 @@ def test_under_post_a_workers_drafts_are_stored_nowhere(scenario: Scenario) -> N
     scenario.configures("private", trust=POST)
     # A run that posts its own comments is asked for no draft, so its tool refuses a result that carries one.
     run = scenario.run(WORK, worker=sends_drafts([THREAD]))
-    assert (run.status, json.loads(run.row["result_json"])["harness"]) == (RunStatus.UNKNOWN, NO_RESULT)
+    assert (run.status, json.loads(present(run.row.result_json))["harness"]) == (RunStatus.UNKNOWN, NO_RESULT)
     assert all_drafts(conn) == []
     assert present(replies.run_replies(conn, run.id)).mode is ReplyMode.POST
-    assert "drafts" not in str(run.row["result_json"])
+    assert "drafts" not in str(run.row.result_json)
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -84,11 +84,11 @@ def test_under_approve_a_runs_drafts_are_kept_unchecked_with_its_text(scenario: 
     assert (reply.run_id, reply.number, reply.ticket_key, reply.kind) == (run.id, 1, KEY, DraftKind.THREAD)
     assert (reply.repo, reply.pr_url, reply.comment_id, reply.stance) == ("repo", PR, 501, DraftStance.CHANGED)
     assert reply.status is DraftStatus.UNCHECKED
-    assert reply.basis == run.row["started_at"]
+    assert reply.basis == run.row.started_at
     assert drafts.text_of(conn, reply.id).body == REPLY
     assert (comment.number, comment.kind, comment.comment_id, comment.stance) == (2, DraftKind.PR, None, None)
     assert drafts.text_of(conn, comment.id).body == "Fixed the lint job."
-    assert "drafts" not in str(run.row["result_json"])
+    assert "drafts" not in str(run.row.result_json)
     assert refused(conn, run) == []
 
 
@@ -182,7 +182,7 @@ def test_drafts_that_are_not_a_list_are_refused(scenario: Scenario) -> None:
     scenario.configures("private", trust=APPROVE)
     # The tool takes a list alone, so a worker that never sends one reported no result.
     run = scenario.run(WORK, worker=sends_drafts({"on": "thread"}))
-    assert (run.status, json.loads(run.row["result_json"])["harness"]) == (RunStatus.UNKNOWN, NO_RESULT)
+    assert (run.status, json.loads(present(run.row.result_json))["harness"]) == (RunStatus.UNKNOWN, NO_RESULT)
     assert all_drafts(conn) == []
     # Behind the tool, the write refuses it too.
     with db.transaction(conn):
@@ -192,9 +192,11 @@ def test_drafts_that_are_not_a_list_are_refused(scenario: Scenario) -> None:
 
 
 @pytest.mark.usefixtures("git_pool")
-def test_with_a_tracker_that_posts_a_ticket_draft_waits_at_once(scenario: Scenario) -> None:
+def test_with_a_tracker_that_posts_a_ticket_draft_waits_at_once(scenario: Scenario, github_state: Path) -> None:
     conn = scenario.conn
     scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
+    # The tracker refuses canopy's own post at the run's end, so the comment is left waiting for the operator.
+    github_state.write_text(json.dumps({"post": "refused"}))
     ticket = {"on": "ticket", "url": ISSUE, "text": "Which base?"}
     run = scenario.run(
         WORK,
@@ -212,7 +214,22 @@ def test_with_a_tracker_that_posts_a_ticket_draft_waits_at_once(scenario: Scenar
         (1, "its `url` is not the ticket's https:// URL"),
         (3, "a second draft for the ticket; a run takes one"),
     ]
-    assert "on its PRs and its ticket goes in your result's `drafts`" in run.prompt
+    assert "and so does your comment on its ticket, which canopy posts there for you, marked" in run.prompt
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_with_the_tickets_page_known_a_ticket_drafts_own_url_is_set_aside(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    conn = scenario.conn
+    scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
+    scenario.configures("workspace", tracker={"ticket_url": "https://jira.example/browse/{key}"})
+    github_state.write_text(json.dumps({"post": "refused"}))
+    run = scenario.run(WORK, worker=sends_drafts([{"on": "ticket", "url": "http://x/1", "text": "Which base?"}]))
+    [draft] = all_drafts(conn)
+    assert (draft.issue_url, draft.status) == ("https://jira.example/browse/PROJ-1", DraftStatus.WAITING)
+    assert refused(conn, run) == []
 
 
 @pytest.mark.usefixtures("git_pool")

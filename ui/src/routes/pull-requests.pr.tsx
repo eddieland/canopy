@@ -13,6 +13,7 @@ import { Field, Fields } from '@/components/fields'
 import { GrantLimits } from '@/components/grant-limits'
 import { ListPanel } from '@/components/list-panel'
 import { Empty, PageHeader, Panel, PanelHeader, PanelLoading, PanelScroll } from '@/components/panel'
+import { PullRequestGates } from '@/components/pull-request-gates'
 import { ReviewDraftChip } from '@/components/review-draft-chip'
 import { ReviewLink } from '@/components/review-link'
 import { ReviewRequestStatus } from '@/components/review-request'
@@ -33,12 +34,12 @@ interface PullRequestSearch {
 
 // What every PR's page shows, on its title's hover: its description is the PR's state.
 const HELP =
-    'What canopy knows of this PR: its ticket when it has one, its review threads and the replies drafted to them, ' +
-    "canopy's reviews of it, the runs that pushed to it, and the decisions naming it."
+    'What canopy knows of this PR: its ticket when it has one, its gates, its review threads and the replies drafted ' +
+    "to them, canopy's reviews of it, the runs that pushed to it, and the decisions naming it."
 
 /**
- * One PR: what it is, its review threads with the replies its runs drafted, canopy's reviews of it, the runs that
- * pushed to it, and the decisions naming it.
+ * One PR: what it is, its gates, its review threads with the replies its runs drafted, canopy's reviews of it, the
+ * runs that pushed to it, and the decisions naming it.
  */
 export const Route = createFileRoute('/pull-requests/pr')({
     // The PR is its URL, an opaque string the server checks: only an https:// one is passed on. Every key is returned,
@@ -152,6 +153,8 @@ function PullRequestView({ detail, title }: { detail: PullRequestDetail; title: 
                         />
                     )}
                 </Panel>
+                {/* Its sign-offs and merge gates, apart from CI, which never waits on them: none, no panel. */}
+                <PullRequestGates gates={detail.gates} />
                 {/* Its threads, which the drafts_waiting item opens, when canopy has read them or holds a draft: the
                     detail says so up front, so the page reserves their place before they arrive. */}
                 {detail.threads && <ReviewThreads url={pr.url} />}

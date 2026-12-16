@@ -10,10 +10,11 @@ import os
 import re
 import sqlite3
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -39,12 +40,12 @@ from tests.canopy.helpers import (
 from tests.canopy.scenario_helpers import Scenario, dispatches, sets_phase
 from tests.conftest import CanopyEnv
 
-PR = "https://example.test/pr/1"
-# The journal's clock and the test's: a tick's `read_at` is put this far back, so what the test records after it is
-# after it, whatever the millisecond.
-BACK = timedelta(seconds=1)
-# Where hand-made runs say they log; nothing is written there.
-LOGS = Path("logs")
+PR: Final = "https://example.test/pr/1"
+#: The journal's clock and the test's: a tick's `read_at` is put this far back, so what the test records after it is
+#: after it, whatever the millisecond.
+BACK: Final = timedelta(seconds=1)
+#: Where hand-made runs say they log; nothing is written there.
+LOGS: Final = Path("logs")
 
 type Step = Callable[[sqlite3.Connection, int], object]
 
@@ -297,7 +298,7 @@ def both(*steps: Step) -> Step:
     return run
 
 
-RELABELLED = both(seen_ticket, sets_ticket(phase=Phase.CI_RED))
+RELABELLED: Final = both(seen_ticket, sets_ticket(phase=Phase.CI_RED))
 
 
 @pytest.mark.parametrize(
@@ -457,7 +458,7 @@ def test_a_gate_still_ahead_ends_the_wait_and_one_already_open_does_not(
         pytest.param([25, 5], 1500, id="superseded"),
     ],
 )
-def test_a_head_still_settling_ends_the_wait(canopy_env: CanopyEnv, heads: list[int], expected: float) -> None:
+def test_a_head_still_settling_ends_the_wait(canopy_env: CanopyEnv, heads: Iterable[int], expected: float) -> None:
     canopy_env.append_user("\n[review]\nagent_prs = true\nsettle_minutes = 30\n")
     ctx = context(canopy_env)
     db.migrate(ctx.conn, resources.migrations_dir())

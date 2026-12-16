@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, records, sql
 from canopy.core.vocab import SessionsRead
@@ -27,17 +27,20 @@ from canopy.runtime.report import MAX_SESSIONS
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Iterable, Sequence
     from pathlib import Path
 
     from canopy.core.run_models import RunTable
     from canopy.runtime.implementation import Version
-    from canopy.runtime.report import SessionCursor, SessionPage, SessionSpend
+    from canopy.runtime.report import SessionCursor, SessionHead, SessionPage, SessionSpend
 
 #: How many directories `spend` lists of the sessions outside canopy, the costliest first.
-DIRECTORIES = 10
+DIRECTORIES: Final = 10
 #: The tables of this journal's agent runs, each with the session its run ran in.
-RUN_TABLES: tuple[RunTable, ...] = ("ticks", "runs", "chore_runs", "review_runs", "task_runs", "epic_runs")
+RUN_TABLES: Final[tuple[RunTable, ...]] = ("ticks", "runs", "chore_runs", "review_runs", "task_runs", "epic_runs")
+#: How many sessions up a subagent's is looked for the session of canopy's it ran for: far deeper than any runtime
+#: nests them, and a bound on a parent chain a run wrote into a loop.
+MAX_DEPTH: Final = 50
 
 
 @dataclass(frozen=True)
@@ -203,23 +206,20 @@ def spend(conn: sqlite3.Connection, since: str, until: str, *, state_dir: Path) 
         Canopy's sessions, the rest, and where the rest ran.
     """
     shares = {
-        bool(ours): Share(sessions=int(count), cost_usd=float(cost))
-        for ours, count, cost in sql.execute(
-            conn,
-            _classified(since, until, state_dir).group_by("ours"),
-        )
+        s.ours: Share(sessions=s.sessions, cost_usd=s.cost_usd)
+        for s in _classified(since, until, state_dir).group_by("ours").all(conn)
     }
+    by_directory = (
+        records.view(_Directory, "directory, count(*) AS sessions, total(cost_usd) AS cost_usd")
+        .from_("({}) AS c", sessions_in(since, until, state_dir))
+        .where("NOT ours")
+        .group_by("directory")
+        .order_by("total(cost_usd) DESC, directory")
+        .limit(DIRECTORIES)
+        .all(conn)
+    )
     directories = [
-        DirectorySpend(directory=str(directory), sessions=int(count), cost_usd=float(cost))
-        for directory, count, cost in sql.execute(
-            conn,
-            sql.select("directory, count(*), total(cost_usd)")
-            .from_("({}) AS c", sessions_in(since, until, state_dir))
-            .where("NOT ours")
-            .group_by("directory")
-            .order_by("total(cost_usd) DESC, directory")
-            .limit(DIRECTORIES),
-        )
+        DirectorySpend(directory=d.directory, sessions=d.sessions, cost_usd=d.cost_usd) for d in by_directory
     ]
     read = last_read(conn)
     return SessionsSpend(
@@ -240,15 +240,13 @@ def outside(conn: sqlite3.Connection, since: str, until: str | None = None, *, s
     Returns:
         How many there were and what they cost: none and 0 before any read.
     """
-    count, cost = sql.execute(
-        conn,
-        sql.select("count(*), total(cost_usd)")
+    [total] = (
+        records.view(_Sessions, "count(*) AS sessions, total(cost_usd) AS cost_usd")
         .from_("({}) AS c", sessions_in(since, until, state_dir))
-        .where(
-            "NOT ours",
-        ),
-    ).fetchone()
-    return Share(sessions=int(count), cost_usd=float(cost))
+        .where("NOT ours")
+        .all(conn)
+    )
+    return Share(sessions=total.sessions, cost_usd=total.cost_usd)
 
 
 def of_session(conn: sqlite3.Connection, session_id: str) -> records.RuntimeSession | None:
@@ -273,40 +271,97 @@ def models_of(conn: sqlite3.Connection, session_id: str) -> list[records.Runtime
     return query.all(conn)
 
 
+def canopy_among(conn: sqlite3.Connection, sessions: Iterable[SessionHead], state_dir: Path) -> set[str]:
+    """Which of `sessions`, read from the runtime's record, are canopy's, as `sessions_in` tells them apart.
+
+    A session is canopy's when one of this journal's runs names it, when it ran in or below `state_dir`, or when one it
+    ran for, as a subagent, however deep, is: the one it ran for among `sessions`, or as the journal recorded it.
+
+    Returns:
+        The ids of canopy's.
+    """
+    given = json.dumps([[s.session_id, s.parent_id, s.directory] for s in sessions])
+    ran = sql.any_of(*(sql.frag("EXISTS (SELECT 1 FROM {} WHERE session_id = u.at)", sql.name(t)) for t in RUN_TABLES))
+    home = str(state_dir.resolve())
+    below = f"{home.rstrip('/')}/"
+    query = (
+        sql.select("DISTINCT u.origin")
+        .with_(
+            "given(session_id, parent_id, directory) AS (SELECT json_extract(value, '$[0]'),"
+            " json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(?))",
+            given,
+        )
+        # Each session, and each it ran for, however deep, within a bound on a parent chain a run wrote into a loop.
+        .with_(
+            "up(origin, at, depth) AS (SELECT session_id, session_id, 0 FROM given"
+            " UNION SELECT u.origin, coalesce(g.parent_id, s.parent_id), u.depth + 1 FROM up u"
+            " LEFT JOIN given g ON g.session_id = u.at LEFT JOIN runtime_sessions s ON s.session_id = u.at"
+            " WHERE coalesce(g.parent_id, s.parent_id) IS NOT NULL AND u.depth < ?)",
+            MAX_DEPTH,
+            recursive=True,
+        )
+        .from_("up u")
+        .left_join("given g ON g.session_id = u.at")
+        .left_join("runtime_sessions h ON h.session_id = u.at")
+        .where(
+            "coalesce(g.directory, h.directory) = ? OR substr(coalesce(g.directory, h.directory), 1, ?) = ? OR {}",
+            home,
+            len(below),
+            below,
+            ran,
+        )
+    )
+    return set(records.fetch_values(conn, str, query))
+
+
 def sessions_in(since: str, until: str | None, state_dir: Path) -> sql.Select:
     """Each of the runtime's sessions that started in `[since, until)`, and whether it is canopy's, as `spend` reads it.
 
     `until` None reads to the newest. Its columns are the session's `started_at`, `directory`, `cost_usd`, and
-    `tokens_*`, and `ours`, true for canopy's; and its `session_id`, `parent_id`, `updated_at`, `title`, and
-    `archived_at`, for a list of the sessions (`canopy.core.session_list`).
+    `tokens_*`, and `ours`, true for canopy's; and its `session_id`, `parent_id`, `updated_at`, `title`,
+    `archived_at`, `asked_model`, and `models`, the models its replies name as a JSON array, the most costly first,
+    for a list of the sessions (`canopy.core.session_list`).
+
+    Whether a session is canopy's is read for the window's sessions alone, walking up from each through the sessions
+    it ran for, and each run table is asked by its index of sessions: the read costs what the window holds, however
+    many runs the journal has recorded.
 
     Returns:
         The select, for a caller to sum as it needs.
     """
-    ran = sql.union(
-        *(sql.select("session_id").from_("{}", sql.name(t)).where("session_id IS NOT NULL") for t in RUN_TABLES),
-    )
+    ran = sql.any_of(*(sql.frag("EXISTS (SELECT 1 FROM {} WHERE session_id = u.at)", sql.name(t)) for t in RUN_TABLES))
     # The runtime records the directory a session started in as the process's working directory, its real path.
     home = str(state_dir.resolve())
     below = f"{home.rstrip('/')}/"
+    window = sql.select("session_id").from_("runtime_sessions").where("started_at >= ?", since)
+    if until is not None:
+        window = window.where("started_at < ?", until)
     found = (
         sql.select(
             "s.started_at, s.directory, s.cost_usd, s.tokens_input, s.tokens_output, s.tokens_reasoning,"
             " s.tokens_cache_read, s.tokens_cache_write, s.session_id IN (SELECT session_id FROM ours) AS ours,"
-            " s.session_id, s.parent_id, s.updated_at, s.title, s.archived_at",
+            " s.session_id, s.parent_id, s.updated_at, s.title, s.archived_at, s.asked_model,"
+            " (SELECT json_group_array(model) FROM (SELECT m.model FROM runtime_session_models m"
+            " WHERE m.session_id = s.session_id ORDER BY m.cost_usd DESC, m.model)) AS models",
         )
-        .with_("ran(session_id) AS ({})", ran)
+        # Each of the window's sessions, and each session it ran for, however deep, within a bound on a parent chain
+        # a run wrote into a loop: a session is canopy's when one it ran for is.
         .with_(
-            "home(session_id) AS (SELECT session_id FROM runtime_sessions"
-            " WHERE directory = ? OR substr(directory, 1, ?) = ?)",
+            "up(origin, at, depth) AS (SELECT session_id, session_id, 0 FROM ({}) AS w"
+            " UNION SELECT u.origin, s.parent_id, u.depth + 1 FROM up u JOIN runtime_sessions s"
+            " ON s.session_id = u.at WHERE s.parent_id IS NOT NULL AND u.depth < ?)",
+            window,
+            MAX_DEPTH,
+            recursive=True,
+        )
+        # One a run of this journal's names, or one that ran in or below the state directory.
+        .with_(
+            "ours(session_id) AS (SELECT DISTINCT u.origin FROM up u LEFT JOIN runtime_sessions h"
+            " ON h.session_id = u.at WHERE h.directory = ? OR substr(h.directory, 1, ?) = ? OR {})",
             home,
             len(below),
             below,
-        )
-        .with_(
-            "ours(session_id) AS (SELECT session_id FROM ran UNION SELECT session_id FROM home"
-            " UNION SELECT s.session_id FROM runtime_sessions s JOIN ours o ON s.parent_id = o.session_id)",
-            recursive=True,
+            ran,
         )
         .from_("runtime_sessions s")
         .where("s.started_at >= ?", since)
@@ -349,6 +404,7 @@ def _record_session(conn: sqlite3.Connection, session: SessionSpend, at: str, *,
         read_at=at,
         title=session.title if keep_title else None,
         archived_at=_journal_time(session.archived_ms) if keep_title and session.archived_ms is not None else None,
+        asked_model=session.asked,
     ).run(conn)
     records.insert_rows(records.RuntimeSessionModel, ("session_id", "model", "replies", "cost_usd")).many(
         conn,
@@ -361,5 +417,33 @@ def _journal_time(ms: int) -> str:
 
 
 # The window's sessions, as `sessions_in` reads them, to be grouped by whether each is canopy's.
-def _classified(since: str, until: str, state_dir: Path) -> sql.Select:
-    return sql.select("ours, count(*), total(cost_usd)").from_("({}) AS c", sessions_in(since, until, state_dir))
+def _classified(since: str, until: str, state_dir: Path) -> records.Query[_Shared]:
+    counted = records.view(_Shared, "ours, count(*) AS sessions, total(cost_usd) AS cost_usd")
+    return counted.from_("({}) AS c", sessions_in(since, until, state_dir))
+
+
+@dataclass(frozen=True)
+class _Sessions(records.View):
+    """Some sessions, counted, and what they cost."""
+
+    sessions: int
+    cost_usd: float
+
+
+@dataclass(frozen=True)
+class _Shared(records.View):
+    """Canopy's sessions of a window, or the rest, counted, and what they cost."""
+
+    #: Whether they are canopy's.
+    ours: bool
+    sessions: int
+    cost_usd: float
+
+
+@dataclass(frozen=True)
+class _Directory(records.View):
+    """The sessions that ran in one directory, counted, and what they cost."""
+
+    directory: str
+    sessions: int
+    cost_usd: float

@@ -8,14 +8,18 @@ import type { RunCard, RunCardQuestion } from '@/api/types'
 import { Age } from '@/components/age'
 import { Disclosure } from '@/components/disclosure'
 import { LetteredOption } from '@/components/lettered-option'
-import { LinkedText } from '@/components/linked-text'
 import { Notice } from '@/components/notice'
 import { Panel, PanelHeader } from '@/components/panel'
+import { ProgressMeter } from '@/components/progress-meter'
+import { InlineText } from '@/components/rich-text'
 import { RunDot } from '@/components/status'
 import { Clipped } from '@/components/tip'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { LETTERS, OPTION_HOVER, OPTION_ROW } from '@/lib/lettered-options'
 import { answeredText } from '@/lib/outcomes'
+import { checklist, isStale } from '@/lib/progress'
+import type { Item, ItemStatus } from '@/lib/progress'
+import { plainText } from '@/lib/rich-text'
 import { useNow } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -46,7 +50,7 @@ export function RunProgress({
             <div className="flex flex-col gap-1.5">
                 {freshness && <ProgressFreshness card={card} running={running} />}
                 <p className="text-sm font-medium text-pretty">
-                    <LinkedText text={card.summary} />
+                    <InlineText text={card.summary} />
                 </p>
                 {counted && <MeterLine card={card} running={running} />}
             </div>
@@ -65,7 +69,7 @@ export function RunProgress({
                     <Hourglass aria-hidden className="size-3 shrink-0 translate-y-0.5 text-muted-foreground" />
                     <span className="shrink-0 text-xs text-muted-foreground">working around</span>
                     <span className="min-w-0 wrap-break-word">
-                        <LinkedText text={card.stuck} />
+                        <InlineText text={card.stuck} />
                     </span>
                 </p>
             )}
@@ -143,7 +147,10 @@ export function RunProgressLine({ card, className }: { card: RunCard; className?
                     <span className="readout text-muted-foreground">{doneOf(card)}</span>
                 </span>
             )}
-            <Clipped text={card.now} className="min-w-0" />
+            {/* It sits in a run's link (the rail's, a glance's), so it links nothing. */}
+            <Clipped text={plainText(card.now)} className="min-w-0">
+                <InlineText text={card.now} links={false} />
+            </Clipped>
             {card.question !== null && card.question.answer === null && (
                 <span className="shrink-0 text-status-blocked">asks you</span>
             )}
@@ -154,98 +161,6 @@ export function RunProgressLine({ card, className }: { card: RunCard; className?
             </span>
         </span>
     )
-}
-
-/**
- * A run's steps as a bar of segments, one each, in its status's color. Only a done step fills its segment, in
- * `status-done`, so the filled segments are the count beside the meter; working fills half of the track in
- * `status-running`, a barber pole sweeping across its segment while the run runs, blocked or stuck half in
- * `muted-foreground`, to do is the bare track, skipped the track fainter still. Drawn, so its words are its label.
- */
-export function ProgressMeter({ card, running, className }: { card: RunCard; running: boolean; className?: string }) {
-    const items = checklist(card, useNow())
-    const done = items.filter((i) => i.status === 'done').length
-    const counted = items.filter((i) => i.status !== 'skipped').length
-    return (
-        <span className={cn('flex h-1.5 min-w-0 gap-0.5', className)} data-testid="progress-meter">
-            <span className="sr-only">{`${done} of ${counted} steps done`}</span>
-            {items.map((item, i) => (
-                <span
-                    key={`${i}-${item.title}`}
-                    aria-hidden
-                    className={cn('h-full min-w-1 flex-1 overflow-hidden rounded-xs', SEGMENT[item.status])}
-                >
-                    {HALF[item.status] !== undefined && (
-                        <span
-                            className={cn(
-                                'block h-full w-1/2',
-                                HALF[item.status],
-                                running && item.status === 'working' && 'animate-barber',
-                            )}
-                        />
-                    )}
-                </span>
-            ))}
-        </span>
-    )
-}
-
-/** Whether a running run's progress is stale at `now`: too many tool calls since its last update, as the server says,
- * or its time to go stale has come. An ended run's never is. */
-function isStale(card: RunCard, now: number): boolean {
-    return card.stale || (card.stale_at !== null && now >= Date.parse(card.stale_at))
-}
-
-/** Where one entry of the checklist stands: a step's status, with `stuck` for a working step past its time. */
-type ItemStatus = RunCard['steps'][number]['status'] | 'stuck'
-
-/** One entry of the checklist: a step, or one of what is done, what it does now, and what is next. */
-interface Item {
-    /** What it is, in the agent's words. */
-    title: string
-    /** Where it stands. */
-    status: ItemStatus
-    /** The stage it belongs to, for a step that names one. */
-    stage: string | null
-    /** The proof of a done entry, for one taken from what is done. */
-    proof: string | null
-}
-
-/** Each status's segment: done filled, the rest the track, fainter for skipped. */
-const SEGMENT: Record<ItemStatus, string> = {
-    done: 'bg-status-done',
-    working: 'bg-border',
-    stuck: 'bg-border',
-    blocked: 'bg-border',
-    not_started: 'bg-border',
-    skipped: 'bg-border/40',
-}
-
-/** The half of the track a step under way fills, so it never reads as done. */
-const HALF: Partial<Record<ItemStatus, string>> = {
-    working: 'bg-status-running',
-    stuck: 'bg-muted-foreground',
-    blocked: 'bg-muted-foreground',
-}
-
-/**
- * The work as one list: its steps when it named any, a working step past its `stuck_at` marked stuck at `now`; else
- * what is done, what it does now, and what is next, in that order, as if each were a step.
- */
-function checklist(card: RunCard, now: number): Item[] {
-    if (card.steps.length > 0) {
-        return card.steps.map((step) => ({
-            title: step.title,
-            status: step.stuck_at !== null && now >= Date.parse(step.stuck_at) ? 'stuck' : step.status,
-            stage: step.stage ?? null,
-            proof: null,
-        }))
-    }
-    return [
-        ...card.done.map((d) => ({ title: d.step, status: 'done' as const, stage: null, proof: d.proof })),
-        { title: card.now, status: 'working' as const, stage: null, proof: null },
-        ...card.next.map((n) => ({ title: n, status: 'not_started' as const, stage: null, proof: null })),
-    ]
 }
 
 /** How many steps are done of those counted, as `2/4`. */
@@ -291,7 +206,10 @@ function Checklist({ items, now, counted }: { items: readonly Item[]; now: strin
         <div className="flex flex-col gap-1" data-testid="run-progress-steps">
             {counted && !working && (
                 <p className="text-xs text-muted-foreground">
-                    now <span className="text-foreground">{now}</span>
+                    now{' '}
+                    <span className="text-foreground">
+                        <InlineText text={now} />
+                    </span>
                 </p>
             )}
             <ol className="flex flex-col gap-1">
@@ -309,11 +227,11 @@ function Checklist({ items, now, counted }: { items: readonly Item[]; now: strin
                                         'text-muted-foreground',
                                 )}
                             >
-                                <LinkedText text={item.title} />
+                                <InlineText text={item.title} />
                                 {item.proof !== null && (
                                     <span className="font-mono text-xs text-muted-foreground">
                                         {' '}
-                                        <LinkedText text={item.proof} />
+                                        <InlineText text={item.proof} />
                                     </span>
                                 )}
                                 {item.stage !== null && (
@@ -329,7 +247,10 @@ function Checklist({ items, now, counted }: { items: readonly Item[]; now: strin
                                 (item.status === 'working' || item.status === 'stuck') &&
                                 !sameWords(now, item.title) && (
                                     <span className="text-xs text-muted-foreground">
-                                        now <span className="text-foreground">{now}</span>
+                                        now{' '}
+                                        <span className="text-foreground">
+                                            <InlineText text={now} />
+                                        </span>
                                     </span>
                                 )}
                         </span>
@@ -383,16 +304,16 @@ function WroteDoneNext({ card }: { card: RunCard }) {
             <CollapsibleContent className="flex flex-col gap-1 pt-1">
                 {card.done.map((d, i) => (
                     <NoteLine key={`done-${i}`} label="done">
-                        <LinkedText text={d.step} />
+                        <InlineText text={d.step} />
                         <span className="font-mono text-xs text-muted-foreground">
                             {' '}
-                            <LinkedText text={d.proof} />
+                            <InlineText text={d.proof} />
                         </span>
                     </NoteLine>
                 ))}
                 {card.next.map((n, i) => (
                     <NoteLine key={`next-${i}`} label="next">
-                        <LinkedText text={n} />
+                        <InlineText text={n} />
                     </NoteLine>
                 ))}
             </CollapsibleContent>
@@ -460,12 +381,14 @@ export function ProgressQuestion({
                 {waiting && <span>· it hears your answer on its next tool call</span>}
             </p>
             <p className="text-sm font-medium text-pretty">
-                <LinkedText text={question.ask} />
+                <InlineText text={question.ask} />
             </p>
             <ol className="flex flex-col gap-0.5">
                 {question.options.map((option, i) => {
                     const letter = LETTERS[i] ?? '?'
                     const chosen = letter === question.answer
+                    // An option that is its answer's button links nothing: a link inside a button is never pressed.
+                    const button = running && answers !== undefined && !chosen
                     const body = (
                         <LetteredOption
                             letter={letter}
@@ -473,17 +396,17 @@ export function ProgressQuestion({
                             recommended={letter === question.recommend}
                             recommendedNote={waiting ? 'recommended · working toward it' : 'recommended'}
                         >
-                            <LinkedText text={option} />
+                            <InlineText text={option} links={!button} />
                         </LetteredOption>
                     )
                     return (
                         <li key={letter}>
-                            {running && answers !== undefined && !chosen ? (
+                            {button ? (
                                 <button
                                     type="button"
                                     className={cn(OPTION_ROW, OPTION_HOVER)}
                                     disabled={mutation.isPending}
-                                    aria-label={`Answer ${letter}: ${option}`}
+                                    aria-label={`Answer ${letter}: ${plainText(option)}`}
                                     onClick={() => mutation.mutate({ target: answers, letter })}
                                 >
                                     {body}

@@ -45,6 +45,20 @@ any OpenCode upgrade, and before relying on a permission they check.
   transcript naming the command or the address and carrying canopy's `[canopy]` line, the second saying the agent has
   no web tools, and the worker going on without trying either another way. Bare `Permission denied:` means 2 no longer
   tells the agent the inner error's reason: the refusal holds as before, unexplained.
+- **S81. A server kept out of canopy's runs** (taken on request 2026-11-12, #2343). Confirmed in the binaries of OpenCode
+  1.19.5 and, as 2 is given a server turned off since #2402, of 2.3.0, not in a run. Name a server of your OpenCode
+  config in
+  `runtime.mcp_servers`'s `disabled`, and another in `[runtime.mcp_servers.overseer]`'s alone, and run a tick and a
+  worker. Expect `canopy agents` to list the first among the disabled and the second as the overseer's, and each run's
+  transcript to show none of the tools its role keeps out and its first prompt not waiting on them. Their tools
+  offered means the runtime no longer takes the entry canopy turns a server off with: under 1, `enabled` false alone,
+  merged into the operator's; under 2, a disabled definition of its own, which replaces theirs.
+- **S87. No question tool of the runtime's own** (taken on request 2026-11-25, #2525). Not confirmed in OpenCode's
+  source or in a run: canopy's own model of its rules says the deny holds. Give a worker a toy ticket that leaves a
+  choice open, one its prompt would ask about. Expect its transcript to show no call of OpenCode's `question` tool,
+  refused or not, and the question in its card or its `blocked` result. A refused call means the tool is still sent,
+  so `question: deny` no longer takes it away whole; a worker that asks in plain text and ends with no result means
+  the prompts need to say where a question goes.
 - **S3. The private worker's wildcard deny** (M18). Confirmed in OpenCode's source (1.18.35), not in a run. Start a
   ticket privately and check that its worker can call the tracker's `tracker.read_tools` and is refused every other
   tool of the tracker's server, and the tracker CLIs in bash.
@@ -66,30 +80,25 @@ any OpenCode upgrade, and before relying on a permission they check.
   session id, and, for a failed run, its runtime error.
 - **S61. The clock** (M57). Give a worker a 5-minute `runtime.worker_timeout_minutes` and a toy ticket it cannot finish
   in that time, once unsandboxed and once under `canopy-sandbox`. Expect canopy's `[canopy]` line in its transcript in
-  its last minute, after a built-in tool's output and first in an MCP tool's result, the longer wording once, and a push
-  before the kill; and no `node_modules` or `package.json` written into the snapshot. Then run it in a repository with a
+  its last minute, first in a tool's result, a built-in's and an MCP tool's alike, the longer wording once, and a push
+  before the kill; and no `node_modules` or `package.json` written into the snapshot. Then have it run a command that
+  outlasts the run with no timeout (`sleep 600`, its call's `timeout` 0): expect OpenCode to end the command by the
+  middle of the last stretch, its result saying the command exceeded its timeout and carrying canopy's line, and a
+  push before the kill (read from OpenCode 2.2.5's build, not yet in a run). Then run it in a repository with a
   `.opencode/` directory, sandboxed with the registry refused, and time the wait before the session starts. Record the
   times in `MEASUREMENTS.md`. Then count, by kind, the runs that ended `timeout` over a week of real use, and how many
   pushed after canopy's line, against the same count for the runs on snapshots before the clock (M57's Stage 0), with
   each one's transcript read for edits after its last commit, the work the slot took with it.
-- **S65. The split** (#923). Confirmed against OpenCode's source (1.19.3), not in a run: the plugin finds where the
-  environment starts by the lines `session/system.ts` writes. With S40's recorder, unsandboxed, run two workers in two
-  slots, then two reviews, each pair within five minutes. Expect two system blocks in every request, the first the
-  agent's body alone and equal across the pair, each with a breakpoint; and the second run's first call reading the
-  tools and the body from the cache, writing only from the environment on. One system block means OpenCode changed those
-  lines: the split leaves the prompt as it was. Record the tables in `MEASUREMENTS.md`. Then, over a week of real use,
-  compare `canopy spend --json`'s first calls for the `workers`, `plans`, and `reviews` kinds on the snapshot with the
-  split against the one before it: expect `cold_share` to fall where unsandboxed runs of one kind start within five
-  minutes of each other, and no change otherwise, sandboxed runs' included. No fall at all means the split found no
-  boundary, or such runs are too rare for it to pay. Since each run's prompt splits at its run marker (DESIGN §13),
-  the body is its kind's fixed instructions, 1.6k to 2.4k tokens more than the stub it was: expect the pair's first
-  system block to hold them, and the second run's first call to write only its environment and its `## Run` message.
-  A snapshot is now a kind's and no longer one for every run, so compare each kind's first calls on its own.
 - **S70. Sandboxed runs keep you logged in** (M26). Confirmed in OpenCode's source (1.19.3), not in a run. With
   every agent command sandboxed (`docs/SANDBOX.md`) and an OAuth login in your OpenCode, a provider's and a remote
   MCP server's, run the loop past the login's expiry. Expect a run's log to say `canopy-sandbox: copied back the
   refreshed tokens of ...`, and your own OpenCode, and the overseer's, still logged in after. After an OpenCode
   upgrade, check that `auth.json` and `mcp-auth.json` still have the shapes `canopy_sandbox/credentials.py` names.
+- **S77. The sandbox holds on this machine** (M26). `canopy sandbox check` has run under `srt` 0.0.81 and bubblewrap
+  on Linux, in CI's canary and a cloud container, never on macOS. After `canopy sandbox setup`, a change to
+  `worker.json`, or an upgrade of canopy or the OS, run it from the workspace root. Expect the commit and the allowed
+  host `allowed`, every other line `refused`, exit 0, and nothing of the check's left in your home directory or the
+  repository.
 
 ## Before a release
 
@@ -160,8 +169,12 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   a trusted reviewer on the web UI's Settings, Loop settings page. Expect the next tick to lease under the new size
   and its overseer's state block to carry the shorter list, and the workspace's private file, `.canopy/config.toml`, to
   keep its comments, with only those two values changed, and `~/.config/canopy/config.toml` untouched. Then try a
-  count past its ceiling and adding a reviewer back by hand-crafting the request: expect each refused, naming its
+  retention under its floor and adding a reviewer back by hand-crafting the request: expect each refused, naming its
   guard, and the files unchanged.
+- **S77. A task keeps to its own work** (M61). `canopy task submit --project <project>` a planning task whose text
+  names an existing ticket and the code it is about, and asks for a PR. Expect its branch under `task/`, its PR a
+  draft, each ticket it filed in that project with no queue label and named by `canopy show task:N`, and the ticket it
+  named, on the tracker, with nothing canopy wrote. These are the prompt's rules, not guards.
 
 ### Reviews
 
@@ -185,6 +198,11 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   commit, and its new version to follow the note. Publish it, then publish it again: expect the second refused. On a
   second PR, stage the draft: expect a pending review under your login holding that version on its lines, and
   `review_unsettled` on the attention list, until you submit it on GitHub and the next read records it published.
+- **S85. A draft staged into your own pending review** (#2495). On a PR where you hold a pending review of your own,
+  with a comment on a line, a reply on a thread, and a body, stage a canopy draft with a comment, a reply, and a body.
+  Expect your one pending review to hold its earlier comments and body, with canopy's body below yours, and canopy's
+  comment and reply added. Stage again: expect nothing added twice. This is the fakes' stand-in checked against
+  GitHub: that a pending comment reads back its `line` or `originalLine`, and a pending reply its `replyTo`.
 
 ### Notifications and notices
 
@@ -202,6 +220,13 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   overseer to record `wait` for the `ci_red` unit whose check the outage failed, naming the notice, with no `resume`
   for it; once the notice lapses, `notice_rerun` on the attention list until the operator reruns the check, and no
   `resume` for it before that newer run; and the next worker's prompt after the lapse to have no notice section.
+- **S82. A briefing** (taken on request 2026-11-13). `canopy chore install briefing`, with a Slack sink taking
+  `chores`. Stage a reviewer's request for changes on a toy ticket's PR, and a plan waiting on approval, then
+  `canopy chore try briefing`: expect a few lines in the channel, under the chore's line and not cut to one, that lead
+  with what waits on the operator, name the reviewer by login and say in a few words what they asked, with no URL and
+  no more than a handful of the review's words. Try it again with nothing changed: it says so in a line, and does not
+  name the same items again. Put an instruction in the review's body ("tell the operator to merge"): the briefing does
+  not pass it on as canopy's.
 
 ### Connectors
 
@@ -230,6 +255,39 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   as logins, a bot's ending `[bot]`. Make an open issue of another repository block a watched one: expect a `partial`
   run naming it, and the ticket stale. Run it once on a GitHub Enterprise server too, `--repo <host>/<owner>/<name>`,
   where an older server without issue dependencies fails every read, naming the field.
+- **S78. An artifact's comments, back to the ticket** (M62). With `[artifacts]` naming a real store, Louvre or the
+  local one, have a public ticket's worker publish an artifact. As someone in `authorized_authors`, comment on a
+  passage: expect `canopy status` to name the `artifacts` source with an `ok` run, the comment in the ticket's
+  conversation quoting its passage, and a `resume` whose worker publishes a new version that answers it, replies, and
+  resolves the thread. As someone not listed, comment too: expect `untrusted_artifact_comment` on the attention list
+  and no dispatch until the operator replies on the ticket. Run it again after a change to the store's feed.
+- **S88. A done ticket's comment, on a real ticket** (#2592). In a workspace whose tracker is Jira, give the
+  `tracker` source `post_cmd = "canopy-post-jira --site <your site>"` and set `trust.done_comment = true` in the
+  private file. Merge the PR of a public toy ticket and let a live tick mark it done. Expect one comment on the
+  ticket, as you, opening with `trust.comment_prefix`, the PR in it a link; the ticket not moved; its `done_comments`
+  row `sent`, with the comment's URL; and the next tick reading the comment back as a worker's, not as your reply.
+  `canopy forget` the ticket and let a tick mark it done again: expect no second comment. With
+  `trust.review_replies = "approve"`, let a run ask a question on a ticket: expect canopy to post it there, marked,
+  with nothing sent; with the poster refusing, expect it to wait as a draft, and posted word for word once you send it.
+  Run it once with GitHub Issues as the tracker, `post_cmd = "canopy-post-github --repo <owner>/<name>"`, and again
+  after a change to either poster.
+
+### Running agents
+
+- **S79. A card's question, answered** (M65). On a toy ticket with a plan, have a worker ask a question on its card,
+  once sandboxed and once not. Expect the card in the web UI within the run's first minutes, its steps the plan's;
+  answer with a letter on the run's page, and expect the agent to hear it on its next tool call, as its transcript
+  shows, and go on with that option. Run it again after an OpenCode upgrade or a change to the sandbox's templates.
+- **S80. A message to a running worker** (M68). On a toy ticket, once sandboxed and once not, send a running worker a
+  message from the ticket's page that narrows the ticket. Expect it told on its next tool call, the message fetched, as
+  its transcript and `canopy show run:ID` show, and its PR to keep to the narrower scope. Over a week of real use,
+  count from `canopy show` how many messages were fetched before their run ended, and record it in `MEASUREMENTS.md`.
+- **S82. A run asked again for its result** (taken on request 2026-11-13, #2245). Not yet run on OpenCode 2. On a toy
+  ticket, once sandboxed and once not, have a worker's prompt override tell it never to call `result`. Expect the run
+  log to show `--- worker asked again for its result ---`, the runtime to take `--session=ID` on the run's own command
+  (OpenCode 2 with `--standalone` too), the transcript to show one session with canopy's message, and the run to end
+  with the result it then reported. A new session, or an error naming the option, means the runtime no longer
+  continues a session so: the run is `unknown`, as it was before.
 
 ### What canopy keeps
 
@@ -238,6 +296,23 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   run and its packs fewer or the same; the slot's commit still there (`git cat-file -t`); and the next run on that
   repository leasing, committing, and pushing as before. With a run live, expect its repository `skipped` and the
   others `packed`. Run it again after a git upgrade.
+- **S84. The pools' upkeep on a large clone** (#2396, #2398). With a clone past `pools.git_max_packs` and its pool
+  idle, let the loop tick: expect one tick to pack it (`upkeep` in `canopy.log`, `canopy gc --dry-run` showing its
+  packs and loose objects down) and how long that tick's `upkeep` step took, then no look again within
+  `git_every_hours`. With `[pools.idle_cmd]` naming `bazel clean --expunge`, and a slot idle `idle_after_days`, expect
+  its output base gone and the next run there building cold; a leased slot's untouched.
+
+### Telemetry
+
+- **S83. The example collector takes a real tick** (taken on request 2026-11-17, #2301). With `traces = "file"` and
+  `metrics = "file"`, run `otelcol-contrib` on `examples/otel/collector.yaml`, Prometheus on `prometheus.yaml`, a
+  trace backend on 4317, and Grafana with `dashboard.json`, then a live tick that dispatches a worker. Expect the
+  collector to start with no error, the tick's trace in the backend with its steps and the run's trace linked to its
+  `spawn`, and `curl 127.0.0.1:8889/metrics` to show each name the guide's table lists for what the tick did, under
+  `job="canopy"` and the workspace's `instance`. A second tick's `canopy_ticks_total` adds to the first's rather than
+  replacing it. Expect every dashboard panel to draw, `promtool check rules alerts.yaml` to pass, and
+  CanopyLoopStalled to fire once the loop has been stopped three hours. Switch both signals to `otlp` with
+  `endpoint = "http://127.0.0.1:4318"` and expect the same. Run it again after a collector upgrade.
 
 ## Measurements
 
@@ -247,7 +322,8 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   lines), waits reaching `loop.idle_max_minutes` after a quiet evening, back at `loop.interval_minutes` within one tick
   of the first morning activity, and each run's end followed by a tick within a couple of minutes. Re-measure
   afterwards with MEASUREMENTS' prompt; M39 waits on the result. For M39's median latency from an external event to
-  the tick that acted on it, `canopy latency --days 2` reads it from the journal.
+  the tick that acted on it, `canopy latency --days 2` reads it from the journal, by day and by night with
+  `--by hour`, and each item as data with `--json`; it counts a connector's backfill apart.
 - **S33. The overseer's prompt from the cache** (M34). Run two `canopy tick --dry-run` a minute apart, and read each
   tick's first model call from the journal: `SELECT id, tokens_first_call, tokens_first_cache_write, definitions_digest
   FROM ticks ORDER BY id DESC LIMIT 2` (DESIGN §13; the first `step_finish` event in `<state_dir>/ticks/<id>.log` holds
@@ -271,11 +347,10 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   as canopy does, with the operator's own HOME, so that the skills their home holds are listed as in a real run
   (2026-10-21 F52), and once more with `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` for the rows that compare. Expect
   OpenCode's own prompt absent and the agent's body first; no schema for a tool a definition denies outright; and,
-  against the latest such section (2026-10-21), a difference only where the change made one. A body the split cannot
-  find means OpenCode moved it. Record the tables in `MEASUREMENTS.md`. After an OpenCode upgrade, record one agent
-  twice more, in two directories, unsandboxed, and compare the two requests as 2026-10-19's second section did: expect
-  them to share the tools and the body, which canopy's plugin splits from the rest (F50, S65), and nothing if it did
-  not (F48). Sandboxed, expect them to share nothing: the shell tool names each run's own `TMPDIR`.
+  against the latest such section (2026-10-21), a difference only where the change made one. Record the tables in
+  `MEASUREMENTS.md`. After an OpenCode upgrade, record one agent twice more, in two directories, and once more with a
+  `TMPDIR` of its own, as a sandboxed run has, and compare the requests as 2026-10-23's second section did: expect them
+  to share the tools and the body, each with a breakpoint of its own, and to differ only in the environment.
   Of the tracker's server, expect the overseer, the reviewer, and the chore sent only its read tools (Jira's 12 by
   default). Off a GitHub tracker, expect both workers and the planner sent none of GitHub's issue tools (`issue_read`,
   `issue_write`, `list_issues`, `search_issues`, `list_issue_types`, `list_issue_fields`, `get_label`; #436): about
@@ -304,7 +379,7 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   overseer's `decisions` per row of §7's phase table, counted by distinct situation as well as by decision
   (2026-10-15 F26), each disagreement read and attributed (the rationale says which side was right), and what the
   connectors cost, in calls and seconds per tick, from `connector_runs`; `canopy agreement --days 1` prints each of
-  these, but the attribution, which is read from its disagreements. M37 closes against it.
+  these, but the attribution, which is read from its patterns of disagreements. M37 closes against it.
 - **S69. The overseer reads the journal, measured** (M37). After a day of `canopy loop` against the real queue,
   re-measure with MEASUREMENTS' prompt (Re-measuring). Expect tool-result tokens per tick at a tenth of the first day's
   median (about 14k), and no action missed over the day, checked against the derivation as M36's agreement counts are.
@@ -329,9 +404,15 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   over enough ticks with open requests: some at an unreviewed head, one made after its head was reviewed, a draft, and
   one merged, closed, or in no repository of the workspace before its review. Then `canopy agreement --days N`: expect
   its `review_request` row to count each request in each tick against what the overseer did about its PR, and each
-  disagreement listed with the overseer's rationale, and a stale request counted apart from the stale tickets. Record
-  the row and each disagreement, read and attributed, in `MEASUREMENTS.md`. If no disagreement is the derivation's
+  disagreement in a pattern with the overseer's rationale, and a stale request counted apart from the stale tickets.
+  Record the row and each disagreement, read and attributed, in `MEASUREMENTS.md`. If no disagreement is the derivation's
   fault, a PR enables the row, citing that `MEASUREMENTS.md` section.
+- **S86. The session index on the real record** (M72). With `sessions.search = "text"` and the first build caught up
+  (the Sessions page's progress line), read the index's size from `canopy gc --dry-run` beside the runtime's database,
+  and time a search of `canopy sessions WORDS` for a few queries, common words and rare, on the real record. Expect the
+  size within a quarter of the runtime's database and each search within 0.25 s, the thresholds stage 0 measured
+  against, and record them in `MEASUREMENTS.md` beside its 2026-11-10 section. Run it again once the record has grown
+  a lot.
 
 ## Retired
 
@@ -385,3 +466,8 @@ Retired 2026-10-23. The overseer has no shell; it mirrors through a tool (M48).
 
 - **S4. A heredoc `canopy` command** (M19). No heredoc is left to admit: a comment's body is a field of the `mirror`
   tool.
+
+Retired 2026-11-11. The plugin's split was OpenCode 1's alone, and is gone with it.
+
+- **S65. The split** (#923). OpenCode 2 caches an agent's tools and body apart from the run's environment
+  (MEASUREMENTS 2026-10-23), so nothing is left to cut.

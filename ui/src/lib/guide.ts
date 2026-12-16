@@ -22,10 +22,12 @@ import pullRequests from '@/guide/pull-requests.md?raw'
 import reports from '@/guide/reports.md?raw'
 import runningTheLoop from '@/guide/running-the-loop.md?raw'
 import runs from '@/guide/runs.md?raw'
+import sessions from '@/guide/sessions.md?raw'
 import settings from '@/guide/settings.md?raw'
 import signingIn from '@/guide/signing-in.md?raw'
 import slack from '@/guide/slack.md?raw'
 import tasks from '@/guide/tasks.md?raw'
+import telemetry from '@/guide/telemetry.md?raw'
 import tickets from '@/guide/tickets.md?raw'
 import ticks from '@/guide/ticks.md?raw'
 import { INLINE, inlineWith, parseWith, runPieces } from '@/lib/rich-text'
@@ -36,6 +38,7 @@ import type { FileRoutesById } from '@/routeTree.gen'
 
 import exampleWorkspace from '../../../examples/canopy-workspace.toml?raw'
 import exampleConfig from '../../../examples/config.toml?raw'
+import exampleCollector from '../../../examples/otel/collector.yaml?raw'
 
 /** Where a link in the guide goes: a page of it (at a heading, with `hash`), a section of the app, or the web. */
 export type GuideTarget =
@@ -111,11 +114,13 @@ const SOURCES: readonly { title: string; pages: readonly (readonly [string, stri
         pages: [
             ['runs', runs],
             ['ticks', ticks],
+            ['sessions', sessions],
             ['reports', reports],
             ['chores', chores],
             ['memory', memory],
             ['notifications', notifications],
             ['slack', slack],
+            ['telemetry', telemetry],
             ['settings', settings],
         ],
     },
@@ -150,6 +155,7 @@ export const PAGE_GUIDES = {
     '/pull-requests/': 'pull-requests',
     '/pull-requests/pr': 'pull-requests#the-pull-requests-page',
     '/pull-requests/reviews/': 'pull-requests#the-reviews-page',
+    '/pull-requests/drafts': 'pull-requests#the-drafts-page',
     '/pull-requests/reviews/$id': 'pull-requests#a-reviews-page',
     '/pull-requests/reviews/$id_/run': 'pull-requests#a-reviews-run',
     '/workspace/': 'runs#the-workspace-page',
@@ -157,6 +163,7 @@ export const PAGE_GUIDES = {
     '/workspace/runs/$id': 'runs#a-runs-page',
     '/workspace/worktrees': 'runs#worktrees',
     '/workspace/checklists': 'checklists#the-checklists-page',
+    '/workspace/sessions': 'sessions',
     '/chores/': 'chores',
     '/chores/$name': 'chores#a-chores-page',
     '/chores/$name_/runs/$id': 'chores#a-chores-page',
@@ -167,14 +174,18 @@ export const PAGE_GUIDES = {
     '/reports/checklist': 'reports#the-checklist-page',
     '/reports/health': 'reports#the-health-page',
     '/reports/ci': 'reports#the-ci-page',
+    '/reports/connectors': 'reports#the-connectors-page',
     '/reports/reviews': 'reports#the-reviews-page',
     '/reports/plans': 'reports#the-plans-page',
+    '/reports/skills': 'reports#the-skills-page',
+    '/reports/tools': 'reports#the-tools-page',
     '/memory': 'memory',
     '/search': 'overview#search',
     '/system': 'overview#system-resources',
     '/settings': 'settings',
     '/settings_/limits': 'settings#loop-settings',
     '/settings_/skills': 'settings#skills',
+    '/settings_/instructions': 'settings#standing-instructions',
 } as const satisfies Record<
     Exclude<
         keyof FileRoutesById,
@@ -207,6 +218,7 @@ export const PAGE_GUIDES = {
 export const EMBEDS: Readonly<Record<string, string>> = {
     'examples/canopy-workspace.toml': exampleWorkspace,
     'examples/config.toml': exampleConfig,
+    'examples/otel/collector.yaml': exampleCollector,
 }
 
 const SLUGS: ReadonlySet<string> = new Set(SOURCES.flatMap(({ pages }) => pages.map(([slug]) => slug)))
@@ -232,7 +244,7 @@ export function guidePage(slug: string): GuidePage | undefined {
 /** The pages before and after `slug` in the guide's order, across groups: what its Previous and Next open. */
 export function guideNeighbours(slug: string): { previous: GuidePage | undefined; next: GuidePage | undefined } {
     const at = GUIDE.findIndex((page) => page.slug === slug)
-    return { previous: at > 0 ? GUIDE[at - 1] : undefined, next: at === -1 ? undefined : GUIDE[at + 1] }
+    return { previous: GUIDE[at - 1], next: at === -1 ? undefined : GUIDE[at + 1] }
 }
 
 /** A route's page of the guide, at a heading of it or its top: where the book in that route's header goes. */
@@ -289,20 +301,6 @@ export function anchor(text: string): string {
 
 /** The fence's language that makes a code block of the guide a diagram, drawn by mermaid (D131). */
 export const DIAGRAM_FENCE = 'mermaid'
-
-/**
- * A diagram's name, from its source's `accTitle:` line: the picture's alternative text, which every diagram in the
- * guide has, since an image says nothing to a screen reader on its own.
- */
-export function diagramTitle(lines: readonly string[]): string | undefined {
-    for (const line of lines) {
-        const title = /^\s*accTitle\s*:\s*(?<title>.+?)\s*$/u.exec(line)?.groups?.['title']
-        if (title !== undefined) {
-            return title
-        }
-    }
-    return undefined
-}
 
 /** A line's text with its markup dropped: what a heading's anchor and a page's title are made from. */
 export function plainText(line: Line<GuidePiece>): string {

@@ -13,10 +13,10 @@ import signal
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from unittest import mock
 
 import canopy_sandbox
@@ -51,18 +51,18 @@ from tests.canopy.review_helpers import CLEAN, PR, reviewer_reports, run_inline
 from tests.canopy.scenario_helpers import dispatches
 from tests.conftest import HERMETIC_GIT, CanopyEnv, GitPool, executable, git, user_toml
 
-# The command the install puts beside python, which is how canopy runs it: never `python -m`, which would put the
-# slot's own directory first on the import path.
-WRAPPER = Path(sys.executable).parent / "canopy-sandbox"
-ROLES = ("worker", "setup", "chore", "review", "overseer")
-FAKES = Path(__file__).resolve().parents[1] / "fakes"
-SRT_PACKAGE = "@anthropic-ai/sandbox-runtime"
-# Quotes, a line break, and what a shell would expand: the command must receive it as it was given (§5 item 3).
-PROMPT = 'it\'s "quoted"\n$(touch pwned) `id` $HOME \\ ; | & *'
-PRINT_ARG = ["sh", "-c", 'printf %s "$1"', "sh"]
-# The operator's OpenCode logins, as OpenCode 1.19.3 writes them: a provider's OAuth login, whose `expires` is in
-# milliseconds, and a remote MCP server's, whose `expiresAt` is in seconds.
-OAUTH = {
+#: The command the install puts beside python, which is how canopy runs it: never `python -m`, which would put the
+#: slot's own directory first on the import path.
+WRAPPER: Final = Path(sys.executable).parent / "canopy-sandbox"
+ROLES: Final = ("worker", "setup", "chore", "review", "overseer")
+FAKES: Final = Path(__file__).resolve().parents[1] / "fakes"
+SRT_PACKAGE: Final = "@anthropic-ai/sandbox-runtime"
+#: Quotes, a line break, and what a shell would expand: the command must receive it as it was given (§5 item 3).
+PROMPT: Final = 'it\'s "quoted"\n$(touch pwned) `id` $HOME \\ ; | & *'
+PRINT_ARG: Final = ["sh", "-c", 'printf %s "$1"', "sh"]
+#: The operator's OpenCode logins, as OpenCode 1.19.3 writes them: a provider's OAuth login, whose `expires` is in
+#: milliseconds, and a remote MCP server's, whose `expiresAt` is in seconds.
+OAUTH: Final = {
     "type": "oauth",
     "refresh": "refresh-1",
     "access": "access-1",
@@ -70,8 +70,8 @@ OAUTH = {
     "accountId": "mine",
     "enterpriseUrl": "https://ghe.example.com",
 }
-API = {"type": "api", "key": "key-mine"}
-MCP = {
+API: Final = {"type": "api", "key": "key-mine"}
+MCP: Final = {
     "tokens": {"accessToken": "mcp-1", "refreshToken": "mcp-refresh-1", "expiresAt": 100.5, "scope": "read"},
     "clientInfo": {"clientId": "mine"},
     "serverUrl": "https://mcp.example.com/mcp",
@@ -203,6 +203,9 @@ def caching(cache: Path) -> dict[str, str]:
         "GOCACHE": str(cache / "go-build"),
         "GOMODCACHE": str(cache / "go-mod"),
         "PIP_CACHE_DIR": str(cache / "pip"),
+        "CARGO_HOME": str(cache / "cargo"),
+        "GRADLE_USER_HOME": str(cache / "gradle"),
+        "YARN_GLOBAL_FOLDER": str(cache / "yarn-berry"),
     }
 
 
@@ -425,7 +428,8 @@ def test_each_role_caches_in_a_directory_of_its_own_and_setup_in_the_workers(san
     """
     _, slot = linked_worktree(tmp_path, "repo")
     write = ["sh", "-c", 'mkdir -p "$XDG_CACHE_HOME/tool" && echo "$1" > "$XDG_CACHE_HOME/tool/$1"', "sh"]
-    operators = {"GOMODCACHE": str(tmp_path / "go-mod"), "npm_config_cache": str(tmp_path / "npm")}
+    names = ("GOMODCACHE", "npm_config_cache", "CARGO_HOME", "GRADLE_USER_HOME", "YARN_GLOBAL_FOLDER")
+    operators = {name: str(tmp_path / name) for name in names}
     places = {"worker": slot, "setup": slot, "chore": chore_dir(tmp_path), "review": review_dir(tmp_path, slot)}
 
     for role, cwd in places.items():
@@ -442,6 +446,32 @@ def test_each_role_caches_in_a_directory_of_its_own_and_setup_in_the_workers(san
     assert sorted(p.name for p in sandbox.caches().iterdir()) == ["chore", "review", "worker"]
     assert sorted(p.name for p in (sandbox.caches() / "worker" / "tool").iterdir()) == ["setup", "worker"]
     assert (sandbox.caches() / "review").stat().st_mode & 0o777 == 0o700
+
+
+def test_cargo_caches_in_the_roles_directory_and_runs_the_operators_binaries(
+    sandbox: Sandbox,
+    canopy_env: CanopyEnv,
+    tmp_path: Path,
+) -> None:
+    """CARGO_HOME moves cargo's registry, whatever the operator set it to, but not the PATH that finds their binaries.
+
+    rustup's proxies, `cargo` among them, stay in the operator's `~/.cargo/bin`, which the worker's template reads.
+    """
+    _, slot = linked_worktree(tmp_path, "repo")
+    tools = canopy_env.home / ".cargo" / "bin"
+    tools.mkdir(parents=True)
+    executable(tools / "cargo", '#!/bin/sh\nprintf %s "$CARGO_HOME"\n')
+    env = {
+        "CANOPY_GIT_OBJECTS": str(objects_dir(tmp_path)),
+        "CARGO_HOME": str(tools.parent),
+        "PATH": os.pathsep.join((str(tools), os.environ["PATH"])),
+    }
+
+    done = wrap("worker", "cargo", cwd=slot, env=env)
+
+    assert done.ok, done.stderr
+    assert done.stdout == str(sandbox.caches() / "worker" / "cargo")
+    assert "~/.cargo/bin" in json.loads((sandbox.templates / "worker.json").read_text())["filesystem"]["allowRead"]
 
 
 def test_a_cache_directory_already_there_is_made_private(sandbox: Sandbox, tmp_path: Path) -> None:
@@ -978,7 +1008,7 @@ def test_a_run_directory_whose_process_is_gone_is_removed_by_the_next_run(sandbo
         (["worker", "true"], "CANOPY_GIT_OBJECTS is not set"),
     ],
 )
-def test_bad_arguments_run_nothing(sandbox: Sandbox, tmp_path: Path, args: list[str], error: str) -> None:
+def test_bad_arguments_run_nothing(sandbox: Sandbox, tmp_path: Path, args: Iterable[str], error: str) -> None:
     done = wrap(*args, cwd=tmp_path)
 
     assert done.returncode == 2
@@ -1048,6 +1078,20 @@ def test_a_template_that_would_not_confine_the_command_runs_nothing(
     assert error in done.stderr
     assert not sandbox.log.exists()
     assert list(sandbox.runs_root().glob("run.*")) == []
+    # What `canopy health` asks, before any run: the same refusal.
+    with pytest.raises(canopy_sandbox.SandboxError) as refused:
+        canopy_sandbox.validate_template("chore")
+    assert error in str(refused.value)
+
+
+@pytest.mark.usefixtures("sandbox")
+@pytest.mark.parametrize("role", ROLES)
+def test_each_shipped_template_loads_before_any_run(role: str) -> None:
+    """Its placeholders filled with no paths, as `canopy health` checks it, and nothing made."""
+    canopy_sandbox.validate_template(role)
+
+    assert not canopy_sandbox.runs_root().exists()
+    assert not canopy_sandbox.cache_root().exists()
 
 
 def test_a_chore_whose_cwd_holds_the_role_caches_runs_nothing(sandbox: Sandbox, tmp_path: Path) -> None:
@@ -1086,7 +1130,7 @@ def test_canopys_sandboxed_worker_commits_through_the_wrapper_and_is_pushed(
         assert main(["_run", str(run_id)], runner=runner) == 0
 
     run = present(db.get_run(conn, run_id))
-    assert run["status"] == "done"
+    assert run.status == "done"
     call = sandbox.only_call()
     definitions = call["argv"][call["argv"].index("--") + 2].removeprefix("OPENCODE_CONFIG_DIR=")
     assert definitions in call["settings"]["filesystem"]["allowRead"]
@@ -1154,7 +1198,7 @@ def test_a_sandboxed_repositorys_worker_and_setup_run_in_the_wrapper_canopy_adds
         run_id = int(conn.execute("SELECT max(id) FROM runs").fetchone()[0])
         assert main(["_run", str(run_id)], runner=runner) == 0
 
-    assert present(db.get_run(conn, run_id))["status"] == "done"
+    assert present(db.get_run(conn, run_id)).status == "done"
     setup, worker = [json.loads(line) for line in sandbox.log.read_text().splitlines()]
     slot = Path(slot_of(conn, run_id).slot_path)
     assert (setup["argv"][-2:], setup["cwd"]) == (["-c", "true"], str(slot))
@@ -1184,7 +1228,7 @@ def test_a_repository_sandbox_repos_does_not_name_runs_unwrapped(
         run_id = int(conn.execute("SELECT max(id) FROM runs").fetchone()[0])
         assert main(["_run", str(run_id)], runner=runner) == 0
 
-    assert present(db.get_run(conn, run_id))["status"] == "done"
+    assert present(db.get_run(conn, run_id)).status == "done"
     assert not sandbox.log.exists()
 
 
@@ -1379,6 +1423,6 @@ def test_a_worker_reads_its_checklist_and_may_write_the_holds_marker_and_notes_i
         assert not covered(only_read, written)
 
 
-def covered(entries: list[str], path: Path) -> bool:
+def covered(entries: Iterable[str], path: Path) -> bool:
     """Whether one of a policy's `entries`, each a path srt reads with `~` for HOME, is `path` or holds it."""
     return any(path.is_relative_to(Path(entry).expanduser()) for entry in entries)

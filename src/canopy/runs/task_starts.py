@@ -19,7 +19,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import agent_models, cards, checklist_answers, checklists, conversation, db, notice, pools, prompts
 from canopy.core.vocab import Decider, RunStatus
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: Where task runs' logs, prompts, object and answers directories live: `<state_dir>/task-runs/`, the operator's only.
-RUNS_DIR = "task-runs"
+RUNS_DIR: Final = "task-runs"
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ def _model_usable(ctx: Context, tick_id: int, log: logs.TickAdapter) -> bool:
     if model is None:
         return True
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version)
+        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, conn=ctx.conn)
     except agent_models.ModelError as e:
         detail = f"queued tasks wait: {e.reason}"
         # An attention item's action, as `loop.attention` reads it; that layer is above this one.
@@ -222,7 +222,7 @@ def _spawn(ctx: Context, task: records.Task, run_id: int, lease: pools.Lease) ->
             lease.path / attachments.RUN_DIR,
             attachments.sizes(attachments.held_at(ctx.conn, _ref(task), run.started_at)),
         ),
-        # The tree of its repository's code, opened by the task's text, as data (DESIGN §46): empty with
+        # The tree of its repository's code, opened by the task's text, as data (DESIGN §47): empty with
         # `index.outline` off.
         outlines.OUTLINE: outlines.for_task(ctx, run.tick_id, task, slot=lease.path, base=lease.base_branch),
     }

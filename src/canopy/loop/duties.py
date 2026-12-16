@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db
 from canopy.core.vocab import Decider
@@ -28,11 +28,11 @@ if TYPE_CHECKING:
 #: The decision the harness records for a query a source read, as `canopy queried` did before it: the tick ran the
 #: tracker query, and which open tickets it returned. Its rationale is `queried_rationale`'s, which `queried_keys` reads
 #: back.
-QUERIED_ACTION = "queried"
-_QUERIED_NONE = "the query returned no open ticket"
-_QUERIED_SOME = "the query returned these open tickets: "
+QUERIED_ACTION: Final = "queried"
+_QUERIED_NONE: Final = "the query returned no open ticket"
+_QUERIED_SOME: Final = "the query returned these open tickets: "
 #: How many omitted tickets the failure names before it counts the rest.
-_NAMED = 10
+_NAMED: Final = 10
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ def owed(
     *,
     tickets: Iterable[records.Ticket],
     stopped: Iterable[str],
-    recently_done: Iterable[sqlite3.Row],
+    recently_done: Iterable[db.DoneTicket],
     decided: Iterable[str] = (),
     chores: Iterable[chore_view.ChoreSummary],
 ) -> Duties:
@@ -73,14 +73,14 @@ def owed(
     recorded = db.decisions_for_tick(conn, tick_id)
     return Duties(
         tickets=frozenset(t.key for t in tickets),
-        exempt=frozenset([*stopped, *(str(t["key"]) for t in recently_done), *decided]),
+        exempt=frozenset([*stopped, *(str(t.key) for t in recently_done), *decided]),
         chores=frozenset(c["name"] for c in chores if c["due"] and not c["running"]),
         harness=max((d.id for d in recorded), default=0),
     )
 
 
 def record_queried(conn: sqlite3.Connection, tick_id: int, repo: str, keys: Iterable[str]) -> int:
-    """Record that tick `tick_id` ran the tracker query, touching each open ticket it returned into the journal.
+    """Record, as the harness's own decision, that tick `tick_id` ran the tracker query, touching each ticket it found.
 
     Into the journal at once, so the next tick's block carries each one even if this tick ends without deciding it.
 
@@ -90,7 +90,7 @@ def record_queried(conn: sqlite3.Connection, tick_id: int, repo: str, keys: Iter
     found = list(dict.fromkeys(keys))
     for key in found:
         db.touch_ticket(conn, key, repo)
-    db.record_decision(conn, tick_id, None, QUERIED_ACTION, queried_rationale(found))
+    db.record_decision(conn, tick_id, None, QUERIED_ACTION, queried_rationale(found), decider=Decider.HARNESS)
     return len(found)
 
 

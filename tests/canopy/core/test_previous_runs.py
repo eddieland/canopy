@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from pathlib import Path
+from typing import Final
 
 from canopy.core import conversation, db
 from canopy.core.vocab import ResumeReason, RunKind, RunStatus
@@ -18,7 +19,7 @@ from tests.canopy.helpers import (
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import CanopyEnv, GitPool
 
-PR = "https://example.test/pr/1"
+PR: Final = "https://example.test/pr/1"
 
 
 def result(status: RunStatus, summary: str, **extra: str) -> str:
@@ -58,7 +59,7 @@ def test_a_resume_worker_reads_what_the_implement_before_it_reported(scenario: S
 
     resume = scenario.run(dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CI]))
     assert (
-        f"## Earlier runs\n\nRun {implement.id}, `implement`, ended `done` at {implement.row['ended_at']}.\n"
+        f"## Earlier runs\n\nRun {implement.id}, `implement`, ended `done` at {implement.row.ended_at}.\n"
         f"Its report:\n> Added the login form.\n> Tests pass.\n> {PR}\n\n"
     ) in resume.prompt
 

@@ -4,7 +4,8 @@ Health, spend, agent memory, the config's settings, and what each agent is offer
 spend --json`, `canopy memory lessons`, `proposals`, and `list` with `--json`, `canopy config show --json`, and `canopy
 agents --json` print them, and an agent reads them through tools of the same names, `canopy_reports_health` and so on,
 which `canopy _mcp --reports` serves (DESIGN §27), beside the read-back of the journal as text that `loop.readback`
-holds: a tick's decisions, a run, and a chore. The server is named for what it serves, not for whom: a chore's run is
+holds, a tick's decisions, a run, and a chore, and the report of what waits on the operator, which `loop.waiting`
+holds. The server is named for what it serves, not for whom: a chore's run is
 the one given it today. Both build a request here and call its function, in the style of the overseer's verbs
 (`loop.tools`), so a tool and its command take the same bounds and say the same text. None of them writes to the
 journal; `agents` writes the definitions snapshot a run would, for the runtime to read.
@@ -18,11 +19,12 @@ import dataclasses
 import json
 import sys
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from canopy.core import (
+    agent_models,
     bash_allows,
     config,
     conversation,
@@ -47,22 +49,23 @@ if TYPE_CHECKING:
 
 #: The MCP server of these reports, as a run's inline config names it. The runtime joins it to each tool's name,
 #: `canopy_reports_health`; no tool's own name holds an underscore, as none of canopy's tools do (DESIGN §27).
-SERVER = "canopy_reports"
+SERVER: Final = "canopy_reports"
 #: How the runtime starts that server: this interpreter's canopy, which `-P` keeps off the working directory's modules
 #: (TRUST_MODEL T7).
-SERVER_COMMAND = (sys.executable, "-P", "-m", "canopy", "_mcp", "--reports")
+SERVER_COMMAND: Final = (sys.executable, "-P", "-m", "canopy", "_mcp", "--reports")
 #: The tools it serves, by their own names: each command's, with hyphens for spaces.
-HEALTH = "health"
-SPEND = "spend"
-MEMORY_LESSONS = "memory-lessons"
-MEMORY_PROPOSALS = "memory-proposals"
-MEMORY_LIST = "memory-list"
-DECISIONS = "decisions"
-SHOW_RUN = "show-run"
-SHOW_CHORE = "show-chore"
-CONFIG_SHOW = "config-show"
-AGENTS = "agents"
-TOOLS = (
+HEALTH: Final = "health"
+SPEND: Final = "spend"
+MEMORY_LESSONS: Final = "memory-lessons"
+MEMORY_PROPOSALS: Final = "memory-proposals"
+MEMORY_LIST: Final = "memory-list"
+DECISIONS: Final = "decisions"
+SHOW_RUN: Final = "show-run"
+SHOW_CHORE: Final = "show-chore"
+CONFIG_SHOW: Final = "config-show"
+AGENTS: Final = "agents"
+WAITING: Final = "waiting"
+TOOLS: Final = (
     HEALTH,
     SPEND,
     MEMORY_LESSONS,
@@ -73,6 +76,7 @@ TOOLS = (
     SHOW_CHORE,
     CONFIG_SHOW,
     AGENTS,
+    WAITING,
 )
 
 
@@ -157,15 +161,24 @@ class MemoryList(Request):
 
 
 class ConfigShow(Request):
-    """`config-show`: each number, switch, and choice in the config, with its default and the file that set it."""
+    """`config-show`: each number, switch, and choice in the config, and `trust.trusted_reviewers`.
+
+    Each with its default and the file that set it.
+    """
 
 
 class Agents(Request):
     """`agents`: the MCP servers, skills, and tools each of canopy's agents is offered, after the operator's config."""
 
 
-def read_health(ctx: Context, request: Health) -> str:
+def read_health(ctx: Context, request: Health, *, operator: Mapping[str, object] | None = None) -> str:
     """Report how the last `request.days` days' ticks and runs ended, as `canopy health --json` prints it.
+
+    Args:
+        ctx: The workspace's context.
+        request: What to report.
+        operator: Keys only the operator's command adds, such as where a git install stands, which no run's report
+            holds.
 
     Returns:
         The report's JSON, with how long each sort of run took against its timeout.
@@ -174,7 +187,7 @@ def read_health(ctx: Context, request: Health) -> str:
     with db.read_snapshot(ctx.conn):
         found = dataclasses.asdict(health.report(ctx.conn, now, request.days))
         durations = health.durations(ctx.conn, now, request.days, ctx.config)
-    return report_json({**found, "durations": [dataclasses.asdict(d) for d in durations]})
+    return report_json({**found, "durations": [dataclasses.asdict(d) for d in durations], **(operator or {})})
 
 
 def read_spend(ctx: Context, request: Spend) -> str:
@@ -188,13 +201,20 @@ def read_spend(ctx: Context, request: Spend) -> str:
     return report_json(spend_dict(spend.breakdown(ctx.conn, now, request.days, state_dir=ctx.state_dir), month))
 
 
-def read_lessons(ctx: Context, request: MemoryLessons) -> str:
+def read_lessons(ctx: Context, request: MemoryLessons, *, every: bool = False) -> str:
     """List the lessons in force, of `request.repo` if it names one, as `canopy memory lessons --json` prints them.
+
+    Args:
+        ctx: The workspace's context.
+        request: What to list.
+        every: The lessons replaced and forgotten too, as `--all` lists them. The operator's alone: the report tool
+            takes no such field, since a replaced lesson's words are served to no run.
 
     Returns:
         The tiers' modes and the lessons, as JSON.
     """
-    lessons = [m for m in memory.active_lessons(ctx.conn) if request.repo is None or m.repo in (None, request.repo)]
+    found = memory.lessons(ctx.conn, every=every)
+    lessons = [m for m in found if request.repo is None or m.repo in (None, request.repo)]
     seen = memory.reads(ctx.conn, [m.id for m in lessons])
     return report_json({"modes": _modes(ctx), "lessons": [_lesson_json(ctx, m, read_of(seen, m)) for m in lessons]})
 
@@ -225,8 +245,8 @@ def read_notes(ctx: Context, request: MemoryList) -> str:
 def read_config(ctx: Context, request: ConfigShow) -> str:  # noqa: ARG001  (a listing takes no field)
     """List the config's settings, as `canopy config show --json` prints them.
 
-    A key that holds text, a command, a path, or a table of those is left out (`core.settings`): it may name a host or
-    carry a token.
+    A key that holds text, a command, a path, or a table of those is left out (`core.settings`), but for
+    `settings.TEXT_LISTS`: it may name a host or carry a token.
 
     Returns:
         The config's files by layer, and its settings, as JSON.
@@ -250,11 +270,15 @@ def read_agents(ctx: Context, request: Agents) -> str:  # noqa: ARG001  (a listi
     return agents_json(*offered(ctx))
 
 
-def offered(ctx: Context) -> tuple[Offerings, dict[str, tuple[str, ...]]]:
+def offered(ctx: Context) -> tuple[Offerings, dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     """Ask the runtime what each of canopy's agents is offered, started as a run starts it, with canopy's definitions.
 
+    It is started with every server `runtime.mcp_servers` turns off for any role, so none of them starts to answer; it
+    is asked about every agent at once, so those turned off for only some roles are each agent's, from config.
+
     Returns:
-        What it offers, and the commands `runtime.allow_bash` gives each agent, by its name.
+        What it offers, the commands `runtime.allow_bash` gives each agent, and the servers `runtime.mcp_servers` turns
+        off for an agent beyond those, each by the agent's name.
 
     Raises:
         Refused: canopy's definitions could not be written for the runtime to read.
@@ -263,23 +287,46 @@ def offered(ctx: Context) -> tuple[Offerings, dict[str, tuple[str, ...]]]:
         snapshot = definitions.ensure(ctx.ws.state_dir, ctx.config)
     except definitions.DefinitionsError as e:
         raise Refused(f"agents: {e}") from None
+    servers_off = ctx.config.runtime.mcp_servers
     found = offerings.offerings(
         ctx.runner,
         version=ctx.config.runtime.version,
         cwd=ctx.ws.root,
         definitions_dir=snapshot,
         agents=runtime_definitions.agent_names(),
+        disabled=servers_off.named(),
     )
-    return found, bash_allows.by_agent(ctx.config.runtime.allow_bash)
+    # Started with every server some role keeps out, so none starts to answer; one only some roles keep out is
+    # listed by agent, not as off for every agent.
+    some = set(servers_off.named()) - set(servers_off.everywhere())
+    found = dataclasses.replace(found, disabled_servers=tuple(s for s in found.disabled_servers if s not in some))
+    return found, bash_allows.by_agent(ctx.config.runtime.allow_bash), _off_by_agent(servers_off)
 
 
-def agents_json(found: Offerings, allows: Mapping[str, Sequence[str]]) -> str:
+def agents_json(found: Offerings, allows: Mapping[str, Sequence[str]], off: Mapping[str, Sequence[str]]) -> str:
     """What `offered` found, as `canopy agents --json` prints it.
 
     Returns:
         The JSON text.
     """
-    return report_json({**dataclasses.asdict(found), "allow_bash": {a: list(p) for a, p in allows.items()}})
+    return report_json(
+        {
+            **dataclasses.asdict(found),
+            "allow_bash": {a: list(p) for a, p in allows.items()},
+            "mcp_servers_off": {a: list(s) for a, s in off.items()},
+        },
+    )
+
+
+# The servers each agent's runs keep out beyond those every role's do, by the agent's name; none for an agent with none.
+def _off_by_agent(servers_off: config.McpServers) -> dict[str, tuple[str, ...]]:
+    everywhere = servers_off.everywhere()
+    return {
+        agent: own
+        for role, names in servers_off.by_role().items()
+        if (own := tuple(s for s in names if s not in everywhere))
+        for agent in agent_models.AGENTS[role]
+    }
 
 
 def tool_names() -> list[str]:
@@ -352,6 +399,8 @@ def _lesson_json(ctx: Context, lesson: records.Memory, read: memory.Reads) -> di
         "id": lesson.id,
         "key": lesson.key,
         "repo": lesson.repo,
+        "status": lesson.status,
+        "why": lesson.why,
         "made": "edited" if memory.edited(lesson) else "promoted",
         "renamed_from": _renamed_from(ctx, lesson),
         "approved_at": lesson.approved_at,
@@ -403,8 +452,8 @@ def _proposal_json(ctx: Context, p: records.Memory, seconds: Iterable[records.Pr
         "repo": p.repo,
         "ticket": p.ticket_key,
         "run_id": p.run_id,
-        "run_kind": run["kind"] if run is not None else None,
-        "run_status": run["status"] if run is not None else None,
+        "run_kind": run.kind.value if run is not None else None,
+        "run_status": run.status.value if run is not None else None,
         "private": memory_manage.from_private_run(ctx.conn, p),
         "ticket_done": ticket is not None and ticket.done,
         "created_at": p.created_at,

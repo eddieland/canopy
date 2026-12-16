@@ -53,8 +53,8 @@ so no agent can lift a limit that bounds it (TRUST_MODEL T1).
 - The start record is the authorization. Only the operator's commands write it, and, under `tracker.private` (off by
   default, D119), the first dispatch of a labeled ticket canopy never ran; removing the label then does not stop it.
   The label stays visible (REQUIREMENTS R11): the switch hides the conversation, not the work.
-- Dispatch checks the start record in code, where a public ticket's label is a claim (D051), and always runs a started
-  ticket's private worker and prompt.
+- Dispatch checks the start record in code, as it checks a public ticket's label against the observation (D051), and
+  always runs a started ticket's private worker and prompt.
 - `stop` keeps the ticket private and lets nothing dispatch it until it is started again. Stopped now, its run is ended
   as reconcile ends a crashed one (§6) and still counts toward attempt limits. Stopped with a wrap-up, its run is told
   on its next tool call, through a file in its answers directory that canopy's plugin reads (§33, §41), to keep its
@@ -103,17 +103,20 @@ comment reaches the conversation.
 
 ### Attachments
 
-The operator may attach text files to a ticket, public or private, or to a task (§36): what someone sent them, such as
-a design doc, for its runs to check against the code. Only the operator's channels attach or remove one, refused inside
-a tick or any run (TRUST_MODEL T1), on a ticket canopy knows or a task not stopped. Its text is data, never an
-instruction: what to do with it is the operator's reply, or the task's text. Guards in code take only UTF-8 text and
-hold each subject to `policy`'s limits on how many files it holds, how large each is, and how large all are together,
-each under a ceiling no file raises, since every later run carries all of them. Rejected: canopy reading PDFs or
+The operator may attach text files to a ticket, public or private, to a task (§36), or to an epic (§43): what someone
+sent them, such as a design doc, for its runs to check against the code. Only the operator's channels attach or remove
+one, refused inside a tick or any run (TRUST_MODEL T1), on a ticket canopy knows or a task or an epic not stopped. Its
+text is data, never an instruction: what to do with it is the operator's reply, or the task's or the epic's text.
+Guards in code take only UTF-8 text and hold each subject to `policy`'s limits on how many files it holds, how large
+each is, and how large all are together, each under a ceiling no file raises, since every later run carries all of
+them. Rejected: canopy reading PDFs or
 documents, which would put a parser of untrusted files in the harness; the operator exports one as Markdown.
 
 An attachment is kept as a plan is (§25), an operator-only file in the state directory, and each run of its subject
-gets a copy in its worktree, excluded from git, which its prompt names as data. Removing one deletes its file and keeps
-its record, so the journal still says what the subject held.
+gets a copy in its worktree, excluded from git, which its prompt names as data. An epic's runs are its plan runs and
+every run of each ticket that is its member as the run starts, which gets the epic's copies apart from its own; each
+subject is held to the limits alone. Removing one deletes its file and keeps its record, so the journal still says
+what the subject held.
 
 ### The web UI
 
@@ -142,15 +145,19 @@ and its controls TRUST_MODEL T8's.
 ### Search
 
 One box finds a ticket or a task, or the run or tick that said something, by substring over the journal's text. It
-serves only what the other pages serve, so T8 is unchanged. Rejected for now: SQLite's FTS5, whose index is three
-times the text.
+serves only what the other pages serve, so T8 is unchanged. While `sessions.search` is `titles`, two more panels find
+the runtime's sessions by their titles (§13), the operator's own and canopy's apart, as the Sessions page lists them;
+at `text`, by what they said too, through an FTS5 index that holds words and no text, the best match first. The
+journal's own search still scans: rejected for it, an FTS5 index that keeps its text, three times the text's size.
 
 ### Trust model changes
 
 Private tickets and tracker comments changed TRUST_MODEL T1 and T6, and the web UI added T8. Operator messages on
 public tickets (D089) changed T1: one authorizes a `resume` as an authorized reply does. Seen marks changed T8: the web
-writes what no CLI verb does (D127). Limits and trust (M41) changed T8 too: the web writes a few config keys, limits
-within bounds and trust only stricter (D128). Dictation changed T8: the web runs the operator's own command on a recording.
+writes what no CLI verb does (D127). Limits and trust (M41) changed T8 too: the web writes a few config keys, each to
+what the loader takes, a retention to its floor (D128). Dictation changed T8: the web runs the operator's own command
+on a recording.
+The Sessions page changed T8: the web serves the titles of sessions the journal holds nothing else of.
 
 ### Open
 

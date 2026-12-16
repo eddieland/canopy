@@ -7,8 +7,11 @@ subquery or a condition, goes in as a `{}` and keeps its own values. A table or 
 from a `Literal` type, which the type checker holds to the names it lists, or through `name`, which takes only an
 identifier. So no clause can carry text that came from outside canopy's code, and the type checker says so.
 
-    q = sql.select("id, pid").from_(table).where("status = ?", RunStatus.RUNNING).order_by("id")
-    rows = sql.execute(conn, q).fetchall()
+    q = sql.select("id").from_(table).where("status = ?", RunStatus.RUNNING).order_by("id")
+    ids = records.fetch_values(conn, int, q)
+
+A statement's rows are read through `records`, as a row type, a view, or a value of a type named: nothing else
+fetches a cursor's rows, so `execute` is called for a write, or a statement with no rows to read.
 
 Each builder is immutable: a method returns a new statement, so a partial query can be kept in a constant and
 finished by each caller. A statement run once per row, by `execute_many`, takes `ROW` where a value differs per row:
@@ -34,7 +37,7 @@ import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import Field, dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, LiteralString, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Final, LiteralString, Self, override
 
 from canopy.infra import tracing
 
@@ -42,7 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 #: How long a statement takes, to its first row, for it to be a span of its own while traces are on.
-SLOW_SECONDS = 0.05
+SLOW_SECONDS: Final = 0.05
 #: A value sqlite3 binds to a `?`. A `StrEnum` member is a `str`, and a `bool` an `int`.
 type Value = str | int | float | bytes | None
 
@@ -54,7 +57,7 @@ class PerRow(Enum):
 
 
 #: A value bound from each row a statement is run for, by `execute_many`, in the order the `ROW`s appear.
-ROW = PerRow.ROW
+ROW: Final = PerRow.ROW
 #: What a fragment binds to its `?`s: a value, or a `ROW` that `execute_many` fills.
 type Bound = Value | PerRow
 
@@ -666,9 +669,9 @@ class Delete(Write, _Guarded):
         )
 
 
-# A slot, or a quoted string or identifier, whose `?`s and `{}`s are not slots.
-_TOKEN = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\?|\{\}")
-_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+#: A slot, or a quoted string or identifier, whose `?`s and `{}`s are not slots.
+_TOKEN: Final = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\?|\{\}")
+_IDENTIFIER: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _fill(text: str, args: Sequence[Arg]) -> Fragment:

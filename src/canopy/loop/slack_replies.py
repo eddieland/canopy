@@ -31,11 +31,11 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Annotated, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from canopy.core import conversation, db, observe, outbox, sql
+from canopy.core import conversation, db, observe, outbox, records
 from canopy.core.config import SLACK_USER_RE
 from canopy.core.vocab import ConnectorRunStatus
 
@@ -47,13 +47,13 @@ if TYPE_CHECKING:
     from canopy.infra import logs, procs
 
 #: The channel a reply read from Slack is recorded on (DESIGN §22).
-CHANNEL = "slack"
+CHANNEL: Final = "slack"
 #: Why a mention that names no ticket records nothing, as `reply.refused` says it.
-NO_TICKET = "no_ticket"
+NO_TICKET: Final = "no_ticket"
 #: How many unread tickets a run's `missed` names before it counts the rest.
-_NAMED = 5
+_NAMED: Final = 5
 #: A Slack message's `ts`: seconds, a dot, and the microseconds that make it unique in its channel.
-_TS = re.compile(r"\d{1,20}\.\d{1,20}")
+_TS: Final = re.compile(r"\d{1,20}\.\d{1,20}")
 
 
 def read(
@@ -247,14 +247,14 @@ def _refused(
     event = outbox.reply_refused(config, key=line.ticket, ts=line.ts, guard=refusal.guard, reason=refusal.reason)
     if event is None:
         return
-    told = (
-        sql.select("1")
-        .from_("notify_events")
-        .where("kind = ? AND json_extract(fields, '$.ts') = ?", event.kind, line.ts)
+    told = records.select(records.NotifyEvent).where(
+        "kind = ? AND json_extract(fields, '$.ts') = ?",
+        event.kind,
+        line.ts,
     )
     with db.transaction(conn):
         # The reader reads the message again on every run until it ages out: the sinks hear of it once.
-        if sql.execute(conn, told).fetchone() is None:
+        if not told.exists(conn):
             db.record_event(conn, event)
 
 

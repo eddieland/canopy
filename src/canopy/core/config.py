@@ -30,7 +30,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Final, Literal, get_args
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -48,7 +48,7 @@ from pydantic import (
     model_validator,
 )
 
-from canopy.core import agent_models, bash_allows, chore_result, contract, hostgit, path_patterns
+from canopy.core import agent_models, bash_allows, chore_result, contract, event_names, hostgit, path_patterns
 from canopy.core.vocab import MemoryMode, PlannerApproval, PoolKind, ReplyMode
 from canopy.infra import procs, tracing
 from canopy.infra.metrics import Metrics  # noqa: TC001  (pydantic reads `Telemetry.metrics` at run time)
@@ -60,17 +60,17 @@ from canopy.runtime.implementation import Version
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
-WORKSPACE_FILE_NAME = "canopy-workspace.toml"
-# A workspace's state is always here, under its root: each workspace has its own journal and locks (DESIGN §18).
-WORKSPACE_STATE_DIR = ".canopy"
-# The private file's name, in the state directory, and the user file's, in the user config directory.
-CONFIG_FILE_NAME = "config.toml"
-# Tables of the workspace file that are its map, not config. `canopy.core.workspace` reads them.
-WORKSPACE_MAP_TABLES = ("workspace", "repos")
-# M55: triage before a plan waived too few plans to pay for itself, so trivial work is planned (DESIGN §25).
-_PLANNED = "delete it; every ticket policy.plan plans is planned, and canopy plan KEY --skip waives one"
-# Keys earlier canopy read, and what to do with one left in a file. Each is an error that says so, not "unknown key".
-REMOVED_KEYS = {
+WORKSPACE_FILE_NAME: Final = "canopy-workspace.toml"
+#: A workspace's state is always here, under its root: each workspace has its own journal and locks (DESIGN §18).
+WORKSPACE_STATE_DIR: Final = ".canopy"
+#: The private file's name, in the state directory, and the user file's, in the user config directory.
+CONFIG_FILE_NAME: Final = "config.toml"
+#: Tables of the workspace file that are its map, not config. `canopy.core.workspace` reads them.
+WORKSPACE_MAP_TABLES: Final = ("workspace", "repos")
+#: M55: triage before a plan waived too few plans to pay for itself, so trivial work is planned (DESIGN §25).
+_PLANNED: Final = "delete it; every ticket policy.plan plans is planned, and canopy plan KEY --skip waives one"
+#: Keys earlier canopy read, and what to do with one left in a file. Each is an error that says so, not "unknown key".
+REMOVED_KEYS: Final = {
     "paths.state_dir": f"delete it; state is always in the workspace's {WORKSPACE_STATE_DIR}/ (D016)",
     "trust.pr_label": "delete it; workers no longer label their PRs, which the branch prefix already marks",
     # M56: a `resume` fixes CI, so one limit counts it, and the cooldown holds a `resume` for CI alone (DESIGN §8).
@@ -86,28 +86,28 @@ REMOVED_KEYS = {
     "runtime.plan_triage_temperature": _PLANNED,
     "runtime.plan_triage_timeout_minutes": _PLANNED,
 }
-PROMPT = "{prompt}"
-# Replaced with the snapshot of canopy's agent definitions and skills (D040).
-DEFINITIONS_DIR = "{definitions_dir}"
-# Replaced with the run's session title: a worker's `<KEY> <kind>: <ticket title>`, `tick <id>`, `chore:<name>`, or
-# `review <PR URL>` (DESIGN §13). Optional in every template.
-TITLE = "{title}"
-_PLACEHOLDER_RE = re.compile(r"\{prompt\}|\{definitions_dir\}|\{title\}")
+PROMPT: Final = "{prompt}"
+#: Replaced with the snapshot of canopy's agent definitions and skills (D040).
+DEFINITIONS_DIR: Final = "{definitions_dir}"
+#: Replaced with the run's session title: a worker's `<KEY> <kind>: <ticket title>`, `tick <id>`, `chore:<name>`, or
+#: `review <PR URL>` (DESIGN §13). Optional in every template.
+TITLE: Final = "{title}"
+_PLACEHOLDER_RE: Final = re.compile(r"\{prompt\}|\{definitions_dir\}|\{title\}")
 #: The sandbox wrapper canopy installs beside itself (DESIGN §24), by the name its command is installed as.
-SANDBOX_WRAPPER = "canopy-sandbox"
-# A repository name is a directory name, a treehouse leaf, and a `--repo` argument (DESIGN §18).
-REPO_NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
+SANDBOX_WRAPPER: Final = "canopy-sandbox"
+#: A repository name is a directory name, a treehouse leaf, and a `--repo` argument (DESIGN §18).
+REPO_NAME_RE: Final = re.compile(r"[a-z][a-z0-9-]*")
 #: A ticket key reaches branch names, lease holders, paths, and argv (DESIGN §17). It has no `:`, `#`, or `/`, so no
 #: other kind of reference can be read as one.
-KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-# A chore's name appears in file paths and on the command line (DESIGN §19).
-CHORE_NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
-MIN_CHORE_EVERY_MINUTES = 15
+KEY_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+#: A chore's name appears in file paths and on the command line (DESIGN §19).
+CHORE_NAME_RE: Final = re.compile(r"[a-z][a-z0-9-]*")
+MIN_CHORE_EVERY_MINUTES: Final = 15
 #: A persona's name, and its file's, `<name>.md` (DESIGN §31): lowercase words joined by single hyphens, at most 40
 #: characters, so it is a plain file name and reaches the journal and the command line as it is.
-PERSONA_NAME_RE = re.compile(r"(?=[a-z0-9-]{1,40}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
+PERSONA_NAME_RE: Final = re.compile(r"(?=[a-z0-9-]{1,40}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
 #: The persona every agent writes in unless the operator chooses another: canopy's own voice, which it ships.
-DEFAULT_PERSONA = "canopy"
+DEFAULT_PERSONA: Final = "canopy"
 
 
 class ConfigError(Exception):
@@ -126,7 +126,7 @@ class Tighten(Enum):
 
     LOWER = "lower"
     HIGHER = "higher"
-    # For a field typed as a Literal of choices listed from loosest to strictest: a later choice is stricter.
+    #: For a field typed as a Literal of choices listed from loosest to strictest: a later choice is stricter.
     LATER = "later"
 
 
@@ -138,9 +138,9 @@ def _non_blank(value: str) -> str:
 
 #: The temperature that sets none, leaving the model's own: some models, such as OpenAI's reasoning ones, refuse a
 #: request that sets one. No provider takes a negative temperature, so it cannot mean one.
-NO_TEMPERATURE = -1
+NO_TEMPERATURE: Final = -1
 #: The highest temperature a provider takes; OpenAI's range ends there, Anthropic's at 1.
-MAX_TEMPERATURE = 2
+MAX_TEMPERATURE: Final = 2
 
 
 def _temperature(value: float) -> float:
@@ -149,9 +149,9 @@ def _temperature(value: float) -> float:
     return value
 
 
-# One or more plain ref components, each followed by "/". Branch names reach git's argv, so none may start with "-" or
-# hold anything git treats specially ("..", "@{", a leading "."). The workspace file can set this key (TRUST_MODEL T7).
-BRANCH_PREFIX_RE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_-]*/)+")
+#: One or more plain ref components, each followed by "/". Branch names reach git's argv, so none may start with "-" or
+#: hold anything git treats specially ("..", "@{", a leading "."). The workspace file can set this key (TRUST_MODEL T7).
+BRANCH_PREFIX_RE: Final = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_-]*/)+")
 
 
 def _branch_prefix(value: str) -> str:
@@ -160,7 +160,7 @@ def _branch_prefix(value: str) -> str:
     return value
 
 
-MAX_COMMENT_MARK = 80
+MAX_COMMENT_MARK: Final = 80
 
 
 def _comment_mark(value: str) -> str:
@@ -183,13 +183,13 @@ def _comment_mark(value: str) -> str:
     return value
 
 
-MAX_TRAILER_NAME = 80
-MAX_TRAILER_EMAIL = 254
-# The `Co-authored-by` trailer canopy's git hooks add to a worker's commits (TRUST_MODEL T5).
-DEFAULT_TRAILER_NAME = "canopy worker"
-DEFAULT_TRAILER_EMAIL = "noreply@canopy.invalid"
-# An address git and VCS hosts read as one: no whitespace, angle brackets, or backtick, and one "@" inside it.
-TRAILER_EMAIL_RE = re.compile(r"[^\s<>@`]+@[^\s<>@`]+")
+MAX_TRAILER_NAME: Final = 80
+MAX_TRAILER_EMAIL: Final = 254
+#: The `Co-authored-by` trailer canopy's git hooks add to a worker's commits (TRUST_MODEL T5).
+DEFAULT_TRAILER_NAME: Final = "canopy worker"
+DEFAULT_TRAILER_EMAIL: Final = "noreply@canopy.invalid"
+#: An address git and VCS hosts read as one: no whitespace, angle brackets, or backtick, and one "@" inside it.
+TRAILER_EMAIL_RE: Final = re.compile(r"[^\s<>@`]+@[^\s<>@`]+")
 
 
 def _trailer_name(value: str) -> str:
@@ -218,11 +218,11 @@ def _trailer_email(value: str) -> str:
     return value
 
 
-MAX_COMMIT_PREFIX = 60
+MAX_COMMIT_PREFIX: Final = 60
 #: The placeholder `trust.commit_prefix` names the run's ticket key with.
-KEY_PLACEHOLDER = "{key}"
+KEY_PLACEHOLDER: Final = "{key}"
 #: How git's `--autosquash` finds the commit a fixup is for: by its subject, which a prefix must leave as it is.
-AUTOSQUASH = ("fixup!", "squash!", "amend!")
+AUTOSQUASH: Final = ("fixup!", "squash!", "amend!")
 
 
 def _commit_prefix(value: str) -> str:
@@ -238,10 +238,10 @@ def _commit_prefix(value: str) -> str:
     return value
 
 
-MAX_REVIEWER = 100
-# The `trust.trusted_reviewers` entry for canopy's own reviewer (DESIGN §21). A login cannot hold a colon, so no account
-# can be read as it; canopy's reviewer posts as the operator, so the operator's login cannot stand for it.
-CANOPY_REVIEWER = "canopy:review"
+MAX_REVIEWER: Final = 100
+#: The `trust.trusted_reviewers` entry for canopy's own reviewer (DESIGN §21). A login cannot hold a colon, so no
+#: account can be read as it; canopy's reviewer posts as the operator, so the operator's login cannot stand for it.
+CANOPY_REVIEWER: Final = "canopy:review"
 
 
 def _reviewer(value: str) -> str:
@@ -394,7 +394,7 @@ def _prints_events(value: str) -> str:
 
 
 #: A template of an agent that reports its result by a tool call, so must print the runtime's events.
-_EVENTS = AfterValidator(_prints_events)
+_EVENTS: Final = AfterValidator(_prints_events)
 
 
 def _refuse_model_option(template: str, instead: str, *, run_args: bool = False) -> None:
@@ -445,16 +445,16 @@ def _distinct_personas(value: tuple[str, ...]) -> tuple[str, ...]:
 
 #: The highest the `policy.max_attachment*` keys go, whatever a file says: attachments are copied into every run of
 #: their subject, and the web UI uploads one in a single request, which its server bounds (DESIGN §22).
-ATTACHMENTS_CEILING = 20
-ATTACHMENT_KIB_CEILING = 1024
-ATTACHMENTS_TOTAL_KIB_CEILING = 4096
+ATTACHMENTS_CEILING: Final = 20
+ATTACHMENT_KIB_CEILING: Final = 1024
+ATTACHMENTS_TOTAL_KIB_CEILING: Final = 4096
 
-# bool is an int subclass; Strict* types reject `max_workers = true` and quoted numbers.
+#: bool is an int subclass; Strict* types reject `max_workers = true` and quoted numbers.
 NonBlank = Annotated[StrictStr, AfterValidator(_non_blank)]
 Count = Annotated[StrictInt, Field(ge=0)]
 Minutes = Annotated[StrictInt, Field(ge=1)]
 #: The longest `review.settle_minutes`: a week (DESIGN §21).
-MAX_SETTLE_MINUTES = 7 * 24 * 60
+MAX_SETTLE_MINUTES: Final = 7 * 24 * 60
 #: An agent's sampling temperature, or `NO_TEMPERATURE`. TOML has no null, so a sentinel says "set none".
 Temperature = Annotated[StrictFloat, AfterValidator(_temperature)]
 CommandTemplate = Annotated[StrictStr, AfterValidator(_command_template)]
@@ -495,8 +495,27 @@ def _server_name(value: str) -> str:
 
 ToolPart = Annotated[str, AfterValidator(_tool_part)]
 
-TICKET_KEY = "{key}"
-MAX_LINK_URL = 500
+
+#: The longest name of an operator's MCP server canopy takes: OpenCode takes any, and this one bounds a config file.
+MAX_SERVER_NAME: Final = 100
+
+
+def _operator_server(value: str) -> str:
+    if not value.isprintable() or not value.strip() or len(value) > MAX_SERVER_NAME:
+        raise ValueError(f"{value!r} must be a printable name of at most {MAX_SERVER_NAME} characters")
+    # canopy gives each run its own servers, `canopy` and `canopy_*`, in the same inline config (DESIGN §27), and
+    # OpenCode names a server's tools by its name with each character outside `[A-Za-z0-9_-]` made `_`.
+    tools = "".join(c if c.isascii() and (c.isalnum() or c in "_-") else "_" for c in value)
+    if tools == "canopy" or tools.startswith("canopy_"):
+        raise ValueError(f"{value!r} is one of canopy's own MCP servers, or names their tools, which its runs need")
+    return value
+
+
+#: An MCP server of the operator's own runtime config, by its name there, which may be any: never one of canopy's.
+OperatorServer = Annotated[StrictStr, AfterValidator(_operator_server)]
+
+TICKET_KEY: Final = "{key}"
+MAX_LINK_URL: Final = 500
 
 
 def link_template(placeholder: str) -> AfterValidator:
@@ -524,15 +543,15 @@ def link_template(placeholder: str) -> AfterValidator:
     return AfterValidator(check)
 
 
-# Each shipped provider's usual MCP server, as an operator's runtime config usually names it, and the tools of it a
-# private worker needs: its read tools, which the planner gets too, and for GitHub, whose server is also the one PRs
-# go through, the PR tools, which only the private worker gets. None of the reads writes anything
-# (DESIGN §22, §25). Named from the servers' tool lists (Atlassian's Rovo MCP server v2, GitHub's MCP server v2.0.1);
-# a name wrong here fails closed. Atlassian's server lists only its primary tools unless its URL asks for
-# `?tools=all`, and runs the rest through `execute*` tools that read or write by argument; those are denied.
-# The create tools are the ones a private worker files follow-ups with. GitHub's `issue_write` also edits and closes
-# issues, which has no narrower tool to name; the prompt keeps it to creating (TRUST_MODEL T6).
-DEFAULT_TRACKER_TOOLS: dict[str, McpTools] = {
+#: Each shipped provider's usual MCP server, as an operator's runtime config usually names it, and the tools of it a
+#: private worker needs: its read tools, which the planner gets too, and for GitHub, whose server is also the one PRs
+#: go through, the PR tools, which only the private worker gets. None of the reads writes anything
+#: (DESIGN §22, §25). Named from the servers' tool lists (Atlassian's Rovo MCP server v2, GitHub's MCP server v2.0.1);
+#: a name wrong here fails closed. Atlassian's server lists only its primary tools unless its URL asks for
+#: `?tools=all`, and runs the rest through `execute*` tools that read or write by argument; those are denied.
+#: The create tools are the ones a private worker files follow-ups with. GitHub's `issue_write` also edits and closes
+#: issues, which has no narrower tool to name; the prompt keeps it to creating (TRUST_MODEL T6).
+DEFAULT_TRACKER_TOOLS: Final[dict[str, McpTools]] = {
     "jira": McpTools(
         "atlassian",
         (
@@ -597,6 +616,10 @@ class Tracker(Section):
     # had run `canopy start` (DESIGN §22, D119). Private: it turns a label into a start record, which a shared file
     # must not.
     private: Annotated[StrictBool, Scope.PRIVATE] = False
+
+    def page_of(self, key: str) -> str | None:
+        """Return ticket `key`'s page as `ticket_url` names it, or None when that is unset."""
+        return self.ticket_url.replace(TICKET_KEY, key, 1) if self.ticket_url else None
 
     def tools(self) -> McpTools | None:
         """The server and tools a private worker gets, or None if neither config nor a default names any.
@@ -722,9 +745,15 @@ class Trust(Section):
     #: rebasing the branch onto its base and pushing it with a lease (DESIGN §23, TRUST_MODEL T1); 0 leaves every
     #: rerun to the operator. Private: a shared file must not let canopy replace a branch's history.
     max_flaky_kicks: Annotated[Count, Scope.PRIVATE] = 0
-    # Whether workers draft the comments they would post, for the operator to send, or post them, marked (DESIGN
-    # §29). Private: a shared file must not decide what is said in the operator's name.
+    # Whether workers draft the comments they would post on a PR, for the operator to send, or post them, marked
+    # (DESIGN §29). It holds no ticket comment: under `approve`, canopy posts a run's report or question on its ticket
+    # itself, marked, through the `tracker` source's `post_cmd`. Private: a shared file must not decide what is said
+    # in the operator's name.
     review_replies: Annotated[ReplyMode, Scope.PRIVATE] = ReplyMode.APPROVE
+    #: Whether canopy comments once on a public ticket it marks done, when it saw each of the ticket's PRs merged
+    #: (DESIGN §46, TRUST_MODEL T1): its own fixed words, carrying the workers' marks, posted through the `tracker`
+    #: source's `post_cmd`. Private: a shared file must not decide what is said in the operator's name.
+    done_comment: Annotated[StrictBool, Scope.PRIVATE] = False
 
     @model_validator(mode="after")
     def _one_comment_mark(self) -> Trust:
@@ -780,13 +809,28 @@ class Capacity(Section):
 
 
 class Pools(Section):
-    """The `[pools]` table: which pool makes a workspace's worktrees (DESIGN §18, ROADMAP M45).
+    """The `[pools]` table: which pool makes a workspace's worktrees, and their upkeep (DESIGN §18, §26, ROADMAP M45).
 
     Private, as the pools' sizes are: it decides what runs on the operator's machine. Switching is safe with runs in
     flight, since a lease always goes back to the pool that made it.
     """
 
     backend: Annotated[PoolKind, Scope.PRIVATE] = PoolKind.TREEHOUSE
+    #: Whether a live tick runs `canopy gc --git`'s maintenance in a repository's primary clone while no slot of its
+    #: pool is leased, once git counts more than `git_max_packs` packs or `git_max_loose` loose objects there, looking
+    #: at most once in `git_every_hours` (DESIGN §26).
+    git_maintenance: Annotated[StrictBool, Scope.PRIVATE] = True
+    git_max_packs: Annotated[Count, Scope.PRIVATE] = 50
+    git_max_loose: Annotated[Count, Scope.PRIVATE] = 10_000
+    git_every_hours: Annotated[Annotated[StrictInt, Field(ge=1)], Scope.PRIVATE] = 24
+    #: A command, by repository, a live tick runs in each slot of its pool no lease has held for `idle_after_days`,
+    #: such as `bazel clean --expunge` to free a slot's build outputs, under `idle_timeout_minutes`; once per idle
+    #: spell, and again `idle_after_days` after one that failed (DESIGN §26). No shell runs it, as `setup_cmd`. It runs
+    #: on this machine in the slot's checkout, whose code a worker may have written. Names need not be in this
+    #: workspace's map: the user file serves every workspace.
+    idle_cmd: Annotated[dict[RepoName, SetupCommand], Scope.PRIVATE] = {}
+    idle_after_days: Annotated[Annotated[StrictInt, Field(ge=1)], Scope.PRIVATE] = 3
+    idle_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 30
 
 
 def _default_cmd(agent: str, version: Version = Version.TWO) -> str:
@@ -801,7 +845,7 @@ def _plain_version(value: object) -> object:
 
 
 #: Each agent's command template, by its key, and the agent the key's default runs.
-_AGENT_CMDS = {
+_AGENT_CMDS: Final = {
     "overseer_cmd": agents.OVERSEER,
     "worker_cmd": agents.WORKER,
     "private_worker_cmd": agents.PRIVATE_WORKER,
@@ -809,6 +853,65 @@ _AGENT_CMDS = {
     "chore_cmd": agents.CHORE,
     "review_cmd": agents.REVIEWER,
 }
+
+
+class RoleMcpServers(Section):
+    """One role's `[runtime.mcp_servers.<role>]` table, which takes the place of the global list for that role."""
+
+    #: The operator's servers that no run of the role starts; empty starts every one, those turned off for every
+    #: other role included.
+    disabled: tuple[OperatorServer, ...] = ()
+
+
+class McpServers(Section):
+    """The `[runtime.mcp_servers]` table: MCP servers of the operator's runtime config that canopy's runs never start.
+
+    Each run is one agent in a runtime of its own, so each role may keep its own servers out (DESIGN §13). The roles
+    are `runtime.models`'s: a task's runs are the worker's, and an epic's the planner's.
+    """
+
+    #: The servers no run of any role starts, but a role with its own table.
+    disabled: tuple[OperatorServer, ...] = ()
+    overseer: RoleMcpServers | None = None
+    worker: RoleMcpServers | None = None
+    planner: RoleMcpServers | None = None
+    reviewer: RoleMcpServers | None = None
+    chore: RoleMcpServers | None = None
+
+    def disabled_for(self, role: agent_models.Role) -> tuple[str, ...]:
+        """The servers no run of `role` starts.
+
+        Returns:
+            The role's own list when it has a table, else the global one.
+        """
+        own: RoleMcpServers | None = getattr(self, role)
+        return own.disabled if own is not None else self.disabled
+
+    def by_role(self) -> dict[agent_models.Role, tuple[str, ...]]:
+        """Each role's servers, as `disabled_for` says.
+
+        Returns:
+            Every role by name, in `runtime.models`'s order.
+        """
+        return {role: self.disabled_for(role) for role in agent_models.AGENTS}
+
+    def everywhere(self) -> tuple[str, ...]:
+        """The servers no run of any role starts: off for every agent.
+
+        Returns:
+            Those every role's list names, in the order the first role's gives them.
+        """
+        lists = list(self.by_role().values())
+        return tuple(s for s in lists[0] if all(s in other for other in lists[1:]))
+
+    def named(self) -> tuple[str, ...]:
+        """Every server some role keeps out of its runs.
+
+        Returns:
+            Each once, in the order the global list, then each role's, first names it.
+        """
+        own = (t.disabled for t in (self.overseer, self.worker, self.planner, self.reviewer, self.chore) if t)
+        return tuple(dict.fromkeys(s for names in (self.disabled, *own) for s in names))
 
 
 class Runtime(Section):
@@ -866,10 +969,19 @@ class Runtime(Section):
     #: `*@xhigh` a variant of every model. It hides, never forbids: `models` or a ticket may still name one (DESIGN
     #: §13). Private, as `models` is.
     hide_models: Annotated[tuple[NonBlank, ...], Scope.PRIVATE] = ()
+    #: Models, each as `provider/model`, that are routers: a name a provider serves by picking one of its models for
+    #: each request, so another model serving its run is its job, and the web UI says the run was sent on, not that
+    #: the model missed. A model whose id ends in `/auto` is one already and need not be named. Private, as `models`
+    #: is.
+    routers: Annotated[tuple[ModelId, ...], Scope.PRIVATE] = ()
     #: The repositories, by name, whose runs canopy starts in the sandbox wrapper itself: each worker run's commands,
     #: `setup_cmd`, and a review's, with the role each takes (DESIGN §24). Names need not be in this workspace's map,
     #: as the user file serves every workspace. Private: it decides what a run may reach (TRUST_MODEL T4, T7).
     sandbox_repos: Annotated[tuple[RepoName, ...], Scope.PRIVATE] = ()
+    #: MCP servers of the operator's own runtime config that canopy's runs never start, for every role or each its own
+    #: (DESIGN §13). Private: the servers are the operator's, as their runtime config is.
+    # A factory, so importing config builds no model (`tests/canopy/test_models.py`).
+    mcp_servers: Annotated[McpServers, Scope.PRIVATE] = Field(default_factory=McpServers)
 
     @model_validator(mode="before")
     @classmethod
@@ -910,12 +1022,12 @@ class Runtime(Section):
 
 
 #: An eval case's name, which names its files and `canopy review eval --case`.
-EVAL_CASE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+EVAL_CASE_RE: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 #: A line a bug case's operator confirmed the bug on: `path:line`, or `path:first-last` for a range of lines.
-EVAL_LINE_RE = re.compile(r"(?P<path>[^\s:][^:]*):(?P<first>[1-9][0-9]{0,6})(?:-(?P<last>[1-9][0-9]{0,6}))?")
+EVAL_LINE_RE: Final = re.compile(r"(?P<path>[^\s:][^:]*):(?P<first>[1-9][0-9]{0,6})(?:-(?P<last>[1-9][0-9]{0,6}))?")
 #: A full commit, as git names one: sha-1 or sha-256.
-COMMIT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-_MAX_EVAL_URL = 300
+COMMIT_RE: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_MAX_EVAL_URL: Final = 300
 
 
 def _eval_case_name(value: str) -> str:
@@ -997,6 +1109,10 @@ class Review(Section):
     # How long a PR's head commit must have been seen before it is reviewed; a new push starts over. 0 reviews at once.
     # At most a week: a longer wait is a reason to turn the review off, and the clock's arithmetic stays in range.
     settle_minutes: Annotated[StrictInt, Field(ge=0, le=MAX_SETTLE_MINUTES), Scope.PRIVATE] = 0
+    #: The least severity at which a finding on one of the loop's own PRs is feedback: it sends a worker back where
+    #: `canopy:review` is trusted, and waits as `untrusted_review` where it is not. canopy holds a lesser finding for
+    #: the operator, with no worker and no item, until they send it. `minor` holds none.
+    min_severity: Annotated[Literal["blocking", "major", "minor"], Scope.PRIVATE] = "minor"
 
 
 class Memory(Section):
@@ -1067,8 +1183,8 @@ class Loop(Section):
 
 
 #: The most budget alerts, and the highest percentage one may name: ten times the budget.
-MAX_ALERTS = 10
-MAX_ALERT_PERCENT = 1000
+MAX_ALERTS: Final = 10
+MAX_ALERT_PERCENT: Final = 1000
 
 
 def _distinct_alerts(value: tuple[int, ...]) -> tuple[int, ...]:
@@ -1095,11 +1211,11 @@ class Spend(Section):
     ] = ()
 
 
-# Host names that mean loopback. The web UI's Host and Origin checks accept these and the bind address (DESIGN §22).
-LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
-# A path prefix the web UI is served under through a proxy: `/canopy`, `/a/b`. Restricted to characters that need no
-# escaping in a URL or an HTML attribute, since the server writes it into index.html's <base href>.
-_BASE_PATH_RE = re.compile(r"(/[A-Za-z0-9._~-]+)*")
+#: Host names that mean loopback. The web UI's Host and Origin checks accept these and the bind address (DESIGN §22).
+LOOPBACK_NAMES: Final = frozenset({"localhost", "127.0.0.1", "::1"})
+#: A path prefix the web UI is served under through a proxy: `/canopy`, `/a/b`. Restricted to characters that need no
+#: escaping in a URL or an HTML attribute, since the server writes it into index.html's <base href>.
+_BASE_PATH_RE: Final = re.compile(r"(/[A-Za-z0-9._~-]+)*")
 
 
 def listen_address(value: str) -> str:
@@ -1142,11 +1258,11 @@ def check_base_path(value: str) -> str:
 
 
 #: Where `serve.dictation_cmd` takes the path of the recording it transcribes: a WAV file canopy checked.
-AUDIO = "{audio}"
+AUDIO: Final = "{audio}"
 #: Where `serve.dictation_cmd` takes the words canopy expects to hear, such as the workspace's repositories and its
 #: tickets' keys and titles, for a model that takes a hint (DESIGN §22).
-VOCABULARY = "{vocabulary}"
-_DICTATION_PLACEHOLDER_RE = re.compile(r"\{audio\}|\{vocabulary\}")
+VOCABULARY: Final = "{vocabulary}"
+_DICTATION_PLACEHOLDER_RE: Final = re.compile(r"\{audio\}|\{vocabulary\}")
 
 
 def dictation_words(template: str) -> list[str]:
@@ -1187,10 +1303,10 @@ def _dictation_command(value: str) -> str:
 
 
 #: The longest `serve.url`: the links built on it must fit in a notification.
-MAX_UI_URL = 200
-# A URL's own characters, so a link built on it needs no escaping in a notification's markup: no space, `|`, `<`, `>`,
-# quote, or backslash. The Slack sink checks each link against the same class (`_PAGE` in `canopy_notify_slack`).
-_UI_URL_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+")
+MAX_UI_URL: Final = 200
+#: A URL's own characters, so a link built on it needs no escaping in a notification's markup: no space, `|`, `<`, `>`,
+#: quote, or backslash. The Slack sink checks each link against the same class (`_PAGE` in `canopy_notify_slack`).
+_UI_URL_RE: Final = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+")
 
 
 def _ui_url(value: str) -> str:
@@ -1224,8 +1340,42 @@ def _otlp_endpoint(value: str) -> str:
     return _ui_url(value).rstrip("/")
 
 
-#: How much of the runtime's sessions canopy lists and finds (ROADMAP M72): none; or each one's title.
-type SessionSearch = Literal["off", "titles"]
+#: How many attributes `telemetry.resource` may add, and how long each name and value may be.
+MAX_RESOURCE_ATTRIBUTES: Final = 32
+MAX_RESOURCE_KEY: Final = 128
+MAX_RESOURCE_VALUE: Final = 256
+#: A resource attribute's name as OpenTelemetry's conventions spell one: lowercase words of letters, digits, and `_`,
+#: joined by `.`, such as `deployment.environment.name`.
+RESOURCE_KEY_RE: Final = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
+#: The resource attributes canopy sets itself (`otlp.resource`), which `telemetry.resource` may not.
+CANOPY_RESOURCE_KEYS: Final = ("service.name", "service.version", "service.instance.id")
+
+
+def _resource_key(value: str) -> str:
+    if len(value) > MAX_RESOURCE_KEY or not RESOURCE_KEY_RE.fullmatch(value):
+        raise ValueError(
+            f"{value[:MAX_RESOURCE_KEY]!r} must be at most {MAX_RESOURCE_KEY} characters of lowercase words of "
+            "letters, digits, and '_', joined by '.', such as 'deployment.environment.name'",
+        )
+    if value in CANOPY_RESOURCE_KEYS:
+        raise ValueError(f"{value!r} is set by canopy itself, and cannot be replaced")
+    return value
+
+
+def _resource_value(value: str) -> str:
+    if not value or len(value) > MAX_RESOURCE_VALUE or not value.isprintable():
+        raise ValueError(f"must be one line of 1 to {MAX_RESOURCE_VALUE} printable characters")
+    return value
+
+
+#: A `telemetry.resource` attribute's name, and its value.
+ResourceKey = Annotated[StrictStr, AfterValidator(_resource_key)]
+ResourceValue = Annotated[StrictStr, AfterValidator(_resource_value)]
+
+
+#: How much of the runtime's sessions canopy lists and finds (ROADMAP M72): none; each one's title; or its title and
+#: what it said, did, and read, through an index of its words.
+type SessionSearch = Literal["off", "titles", "text"]
 
 
 def _directory_glob(value: str) -> str:
@@ -1244,9 +1394,12 @@ class Sessions(Section):
 
     #: `off`, the default: no title is read, and no page or command lists a session. `titles`: the read that records
     #: every session's spend (DESIGN §13) keeps its title and archive too, for `canopy sessions` and the web UI to list.
+    #: `text`: that, and the loop's wait keeps an index of what each session said, did, and read, in `sessions.db` in
+    #: the state directory, so a search finds a session by its words; under runtime 1, or a SQLite before 3.43, `text`
+    #: searches titles, and says why.
     search: Annotated[SessionSearch, Scope.PRIVATE] = "off"
-    #: Globs of directories, such as `~/clients/*`, whose sessions canopy neither lists nor keeps a title of: one
-    #: matches a session's directory or a directory above it, as SQLite's GLOB reads it, `*` across a `/` too.
+    #: Globs of directories, such as `~/clients/*`, whose sessions canopy neither lists, indexes, nor keeps a title of:
+    #: one matches a session's directory or a directory above it, as SQLite's GLOB reads it, `*` across a `/` too.
     exclude: Annotated[tuple[Annotated[NonBlank, AfterValidator(_directory_glob)], ...], Scope.PRIVATE] = ()
 
 
@@ -1265,6 +1418,13 @@ class Telemetry(Section):
     #: An OTLP/HTTP endpoint's base URL, such as a collector's `http://localhost:4318`: spans go to `/v1/traces` under
     #: it, and metrics to `/v1/metrics`. Read only while `traces` or `metrics` is `otlp`, which needs it.
     endpoint: Annotated[Annotated[StrictStr, AfterValidator(_otlp_endpoint)] | None, Scope.PRIVATE] = None
+    #: Attributes every span's and metric's resource adds to canopy's own, such as `deployment.environment.name` or
+    #: `host.name`: sent as written, so it holds only what the operator chooses to send.
+    resource: Annotated[
+        dict[ResourceKey, ResourceValue],
+        Scope.PRIVATE,
+        Field(max_length=MAX_RESOURCE_ATTRIBUTES),
+    ] = {}
 
     @model_validator(mode="after")
     def _otlp_needs_an_endpoint(self) -> Telemetry:
@@ -1294,6 +1454,11 @@ class Serve(Section):
     dictation_cmd: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_dictation_command)] = ""
 
 
+#: An agent with a standing instructions file of its own (DESIGN §12): `worker` reaches implement, resume, plan, and
+#: task runs too.
+type StandingAgent = Literal["worker", "overseer", "reviewer", "chore"]
+
+
 class Paths(Section):
     """The `[paths]` table."""
 
@@ -1302,6 +1467,10 @@ class Paths(Section):
     #: A personal `.worktreeinclude`, passed on every `treehouse get` as `--include-file`. treehouse then seeds the
     #: ignored files it selects from the primary clone in place of the committed manifest's (DESIGN §9).
     worktree_include: Annotated[UserPath | None, Scope.PRIVATE] = None
+    #: Where an agent with no `<agent>_instructions` of its own finds them: `<agent>.md` here, read when it exists, so
+    #: the web UI's instructions page can make and delete one without writing a key (DESIGN §12). No static default:
+    #: `load` supplies `instructions/` in the user config directory, as it does `prompt_overrides`.
+    instructions: Annotated[UserPath, Scope.PRIVATE]
     #: The operator's standing instructions, rendered into every worker prompt (DESIGN §12).
     worker_instructions: Annotated[UserPath | None, Scope.PRIVATE] = None
     #: The operator's standing instructions to the overseer, rendered into its prompt (DESIGN §12).
@@ -1338,6 +1507,45 @@ class Paths(Section):
     #: Private, as `plan_archive` is: it sets how often the operator's remote is pushed to.
     plan_archive_every_minutes: Annotated[Count, Scope.PRIVATE] = 360
 
+    def configured_instructions(self, agent: StandingAgent) -> Path | None:
+        """Return the file `paths.<agent>_instructions` names, or None when the key is unset.
+
+        Returns:
+            The path the key names.
+        """
+        match agent:
+            case "worker":
+                return self.worker_instructions
+            case "overseer":
+                return self.overseer_instructions
+            case "reviewer":
+                return self.reviewer_instructions
+            case "chore":
+                return self.chore_instructions
+
+    def instructions_file(self, agent: StandingAgent) -> Path:
+        """Return the file `agent`'s standing instructions live in: the one its key names, else its default.
+
+        Returns:
+            `paths.<agent>_instructions`, or `<paths.instructions>/<agent>.md` when that key is unset.
+        """
+        return self.configured_instructions(agent) or self.instructions / f"{agent}.md"
+
+    def instructions_read(self, agent: StandingAgent) -> Path | None:
+        """Return the file a run of `agent` reads its standing instructions from, or None when it reads none.
+
+        A file the key names is read whether or not it is there, so a missing one refuses the run; the default only
+        while something is there, so an agent with neither reads none.
+
+        Returns:
+            The path to read, or None.
+        """
+        configured = self.configured_instructions(agent)
+        if configured is not None:
+            return configured
+        default = self.instructions_file(agent)
+        return default if os.path.lexists(default) else None
+
 
 class Personas(Section):
     """The `[personas]` table: the persona each agent writes in (DESIGN §31), by name.
@@ -1357,16 +1565,14 @@ class Personas(Section):
     reviewers: Annotated[tuple[PersonaName, ...], Scope.PRIVATE, AfterValidator(_distinct_personas)] = ()
 
 
-# A sink's name is a table name and appears in `canopy notify test` and the journal (DESIGN §20).
-SINK_NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
-MAX_SINKS = 5
-# The event groups a sink may take. `attention` is the attention list's diff; the others are point events.
-EventGroup = Literal["attention", "loop", "runs", "chores", "reviews", "tasks", "replies"]
-# The sink `notify.cmd` stands for.
-DEFAULT_SINK = "default"
-MIN_DIGEST_MINUTES = 60
-# A sink batching for longer than a day would hold everything but what needs the operator now.
-MAX_BATCH_MINUTES = 1440
+#: A sink's name is a table name and appears in `canopy notify test` and the journal (DESIGN §20).
+SINK_NAME_RE: Final = re.compile(r"[a-z][a-z0-9-]*")
+MAX_SINKS: Final = 5
+#: The sink `notify.cmd` stands for.
+DEFAULT_SINK: Final = "default"
+MIN_DIGEST_MINUTES: Final = 60
+#: A sink batching for longer than a day would hold everything but what needs the operator now.
+MAX_BATCH_MINUTES: Final = 1440
 
 
 def _sink_name(value: str) -> str:
@@ -1381,12 +1587,23 @@ def _sink_command(value: str) -> str:
     return value
 
 
+def _event_pattern(value: str) -> str:
+    event_names.Pattern.parse(value)
+    return value
+
+
+#: One entry of a sink's `events`: a pattern over the names of the events canopy sends (`canopy.core.event_names`).
+EventPattern = Annotated[StrictStr, AfterValidator(_event_pattern)]
+
+
 class Sink(Section):
     """One `[notify.sinks.<name>]` table: a command that reads one message on stdin (DESIGN §20)."""
 
     cmd: Annotated[StrictStr, AfterValidator(_notify_command), AfterValidator(_sink_command)]
     format: Literal["json", "text"] = "json"
-    events: tuple[EventGroup, ...] = ("attention", "loop")
+    #: The events it takes, by name: `chores.*.summary`, `!runs.*.started`. A bare group takes every event of it; the
+    #: last pattern that matches an event decides.
+    events: tuple[EventPattern, ...] = ("attention", "loop")
     digest_every_minutes: Annotated[StrictInt, Field(ge=MIN_DIGEST_MINUTES)] | None = None
     #: In US dollars: a due digest waits until the runs since the last one cost at least this much, so the sink hears
     #: once per this much spent, at most once per interval. Such a sink's digests are no heartbeat.
@@ -1399,6 +1616,22 @@ class Sink(Section):
         if self.digest_min_usd is not None and self.digest_every_minutes is None:
             raise ValueError("digest_min_usd needs digest_every_minutes: it holds back digests, and none are sent")
         return self
+
+    def patterns(self) -> tuple[event_names.Pattern, ...]:
+        """Its `events`, read.
+
+        Returns:
+            Each pattern, in order.
+        """
+        return event_names.parse_all(self.events)
+
+    def takes(self, name: str) -> bool:
+        """Whether it takes the event named `name`, such as `runs.PROJ-1.started`, or the attention list's, `attention`.
+
+        Returns:
+            True when the last of its patterns that matches `name` takes it.
+        """
+        return event_names.takes(self.patterns(), name)
 
 
 SinkName = Annotated[str, AfterValidator(_sink_name)]
@@ -1431,38 +1664,55 @@ class Notify(Section):
             found[DEFAULT_SINK] = Sink(cmd=self.cmd, format="text", events=("attention",))
         return dict(sorted(found.items()))
 
-    def takes(self, group: str) -> bool:
-        """Whether any sink takes `group`: events of a group no sink takes are not recorded.
+    def takes(self, name: str) -> bool:
+        """Whether any sink takes the event named `name`: an event no sink takes is not recorded.
 
         Returns:
-            True when at least one sink's `events` names `group`.
+            True when at least one sink takes it.
         """
-        return any(group in sink.events for sink in self.all_sinks().values())
+        return any(sink.takes(name) for sink in self.all_sinks().values())
 
 
-# A source's name is a table name, as a sink's is (ROADMAP M36).
-SOURCE_NAME_RE = SINK_NAME_RE
-# The commands a `vcs` source runs when none is configured: canopy's own GitHub programs (DESIGN §29).
-GITHUB_READER = "canopy-connect-github"
-GITHUB_POSTER = "canopy-post-github"
-# The name canopy's own `vcs` source goes by when none is configured, in `connector_runs` and `canopy status`.
-DEFAULT_SOURCE = "github"
+#: A source's name is a table name, as a sink's is (ROADMAP M36).
+SOURCE_NAME_RE: Final = SINK_NAME_RE
+#: The commands a `vcs` source runs when none is configured: canopy's own GitHub programs (DESIGN §29).
+GITHUB_READER: Final = "canopy-connect-github"
+GITHUB_POSTER: Final = "canopy-post-github"
+#: The name canopy's own `vcs` source goes by when none is configured, in `connector_runs` and `canopy status`.
+DEFAULT_SOURCE: Final = "github"
 #: Why config refuses a workspace with no `tracker` source that reads: the overseer reads the tracker no longer, so it
 #: could do nothing with a ticket no source observes (DESIGN §30, §39).
-TRACKER_REQUIRED = (
+TRACKER_REQUIRED: Final = (
     'a tracker source is required: add a [connect.sources.<name>] table with kind = "tracker" and a cmd that reads '
     'your tracker, such as "canopy-connect-jira --site acme.atlassian.net" or "canopy-connect-github --repo '
     "OWNER/NAME\", to the workspace's private config or your user config (DESIGN §30)"
 )
 #: The order a tick runs the sources in, by kind: the `vcs` run is also the reconcile read of the drafts (DESIGN §29).
-_SOURCE_ORDER = ("tracker", "vcs", "artifacts", "slack")
+_SOURCE_ORDER: Final = ("tracker", "vcs", "artifacts", "slack")
 #: A person's Slack user id, as a `slack` source's `operators` names one: `U...`, or `W...` on an Enterprise Grid.
-SLACK_USER_RE = re.compile(r"[UW][A-Z0-9]{2,30}")
+SLACK_USER_RE: Final = re.compile(r"[UW][A-Z0-9]{2,30}")
 
 
 def _slack_user(value: str) -> str:
     if not SLACK_USER_RE.fullmatch(value):
         raise ValueError(f"{value!r} is not a Slack user id, such as U0123ABCD: copy it from the person's profile")
+    return value
+
+
+#: The longest pattern `connect.ignore_comments` takes.
+MAX_IGNORE_PATTERN: Final = 200
+
+
+def _ignore_pattern(value: str) -> str:
+    try:
+        pattern = re.compile(value) if len(value) <= MAX_IGNORE_PATTERN else None
+    except re.error as e:
+        raise ValueError(f"{value!r} is not a regular expression: {e}") from e
+    if pattern is None:
+        raise ValueError(f"must be a regular expression of at most {MAX_IGNORE_PATTERN} characters")
+    # One that matches no text at all, such as `.*`, would match every one-line comment.
+    if pattern.fullmatch(""):
+        raise ValueError(f"{value!r} matches an empty comment: name the text a comment to ignore holds")
     return value
 
 
@@ -1526,6 +1776,10 @@ class Connect(Section):
     max_age_minutes: Annotated[Minutes, Scope.PRIVATE] = 30
     #: How often `canopy loop` polls the connectors between ticks, apart from how often it ticks (DESIGN §6).
     every_minutes: Annotated[Minutes, Scope.PRIVATE] = 2
+    #: The comments canopy takes no notice of, such as a reviewer's required sign-off (DESIGN §30): regular
+    #: expressions, a comment ignored when one matches its whole text, trimmed, whatever its case. Private, as the
+    #: workers' marks are: a shared file must not pick whose comments go unread.
+    ignore_comments: Annotated[tuple[Annotated[StrictStr, AfterValidator(_ignore_pattern)], ...], Scope.PRIVATE] = ()
 
     @model_validator(mode="after")
     def _one_per_kind(self) -> Connect:
@@ -1538,6 +1792,15 @@ class Connect(Section):
         if self.max_age_minutes < self.every_minutes:
             raise ValueError("max_age_minutes must be at least every_minutes")
         return self
+
+    def ignores(self, body: str) -> bool:
+        """Whether `ignore_comments` names a comment whose text is `body`.
+
+        Returns:
+            True when one of its patterns matches the whole of `body`, trimmed, whatever its case.
+        """
+        text = body.strip()
+        return any(re.fullmatch(pattern, text, re.IGNORECASE) for pattern in self.ignore_comments)
 
     def named(self) -> dict[str, Source]:
         """Each source that reads, by name, in the order a tick runs them: `tracker`, `vcs`, `artifacts`, `slack`.
@@ -1573,7 +1836,7 @@ class Connect(Section):
 
 #: The tools of an artifact store an agent that publishes may call, by the names the store's contract gives them
 #: (DESIGN §38, `packages/canopy-artifacts`): all but `comment_feed`, which is for the source that reads comments back.
-ARTIFACT_TOOLS = (
+ARTIFACT_TOOLS: Final = (
     "artifact_publish",
     "artifact_read",
     "artifact_list",
@@ -1583,9 +1846,9 @@ ARTIFACT_TOOLS = (
     "thread_resolve",
 )
 #: The agents `artifacts.publish_roles` may name, by the name it keys them by, as `runtime.allow_bash` keys them.
-PUBLISH_ROLES: Mapping[str, str] = {"worker": agents.WORKER}
+PUBLISH_ROLES: Final[Mapping[str, str]] = {"worker": agents.WORKER}
 #: The agents that never publish, by that name, and why (DESIGN §38).
-REFUSED_PUBLISH_ROLES: Mapping[str, str] = {
+REFUSED_PUBLISH_ROLES: Final[Mapping[str, str]] = {
     "worker-private": "a private ticket's worker never publishes, so nothing of a private ticket reaches a store",
     "planner": "the planner writes one file, its plan, and nothing else",
 }
@@ -1631,10 +1894,10 @@ class Artifacts(Section):
         return agents.Publishing(self.mcp_server, ARTIFACT_TOOLS, agent_names)
 
 
-CHORE_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # by `datetime.weekday()`
-ChoreDay = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-_HOURS_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-4]):([0-5]\d)")
-_DAY_MINUTES = 24 * 60
+CHORE_DAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # by `datetime.weekday()`
+type ChoreDay = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+_HOURS_RE: Final = re.compile(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-4]):([0-5]\d)")
+_DAY_MINUTES: Final = 24 * 60
 
 
 def chore_hours(value: str) -> tuple[int, int]:
@@ -1688,7 +1951,8 @@ class Chore(Section):
     cmd: CommandTemplate | None = None
     #: Its own model, spelled as a `runtime.models` value, in place of `runtime.models.chore`: canopy runs it on a copy
     #: of the chore's agent made for it, `canopy-chore-<name>`, with this model (DESIGN §13, §19). Its command, its
-    #: `cmd` or `runtime.chore_cmd`, must run the chore's agent; one of the operator's own takes its model in its own
+    #: `cmd` or `runtime.chore_cmd`, must run the chore's agent, or the agent `canopy chore install` copied for the
+    #: chore, into which canopy writes it; one of the operator's own takes its model in its own
     #: definition.
     model: ModelId | None = None
     every_minutes: Annotated[StrictInt, Field(ge=MIN_CHORE_EVERY_MINUTES)]
@@ -1700,6 +1964,9 @@ class Chore(Section):
     timezone: Annotated[StrictStr, AfterValidator(_time_zone)] | None = None
     # The most findings a run lists, the most important first; the rest it only counts (DESIGN §19).
     max_findings: Annotated[StrictInt, Field(ge=1, le=chore_result.MAX_FINDINGS)] = chore_result.DEFAULT_MAX_FINDINGS
+    #: Whether the sinks get its summary whole, its line breaks kept, rather than cut to one line: for a chore whose
+    #: summary is what it is for, such as a briefing (DESIGN §20).
+    whole_summary: StrictBool = False
     timeout_minutes: Minutes = 15
     cwd: UserPath | None = None
     # The workspaces it runs in, by name; empty means every workspace whose loop reads this file.
@@ -1708,22 +1975,23 @@ class Chore(Section):
     @model_validator(mode="after")
     def _model_and_cmd(self) -> Chore:
         # A model on the command line would beat the one canopy writes, so it is refused wherever canopy chooses one:
-        # with `model`, or on the chore's agent, whose model is `runtime.models.chore`. An agent of the operator's own
-        # is the operator's to run on any model, as before.
+        # with `model`, or on the chore's agent or the one installed with the chore, whose model is
+        # `runtime.models.chore`. An agent of the operator's own is the operator's to run on any model, as before.
         if self.cmd is None:
             return self
         runs_chore = invocation.agent_of(self.cmd) == agents.CHORE
-        if self.model is not None and not runs_chore:
+        installed = agent_models.installed_agent(self.cmd) is not None
+        if self.model is not None and not runs_chore and not installed:
             raise ValueError(
                 f"model needs cmd to run canopy's chore agent, {agents.CHORE}, which canopy copies for this chore "
-                "with its model; an agent of your own takes its model in its own definition. Drop model, or run "
-                f"--agent {agents.CHORE}",
+                "with its model, or the agent `canopy chore install` copied for it; an agent of your own takes its "
+                f"model in its own definition. Drop model, or run --agent {agents.CHORE}",
             )
-        if self.model is not None and DEFINITIONS_DIR not in self.cmd:
+        if self.model is not None and runs_chore and DEFINITIONS_DIR not in self.cmd:
             raise ValueError(
                 f"with model, cmd must contain {DEFINITIONS_DIR}, where the chore's copy of {agents.CHORE} is (D040)",
             )
-        if self.model is not None or runs_chore:
+        if self.model is not None or runs_chore or installed:
             try:
                 _refuse_model_option(self.cmd, "Set model in this table instead")
                 _refuse_approve_option(self.cmd)
@@ -1739,12 +2007,12 @@ ChoreName = Annotated[str, AfterValidator(_chore_name)]
 type Outline = Literal["off", "tree"]
 #: The fewest and the most characters an outline may be bounded to: room for a few dozen lines, and no more than a
 #: prompt can carry beside its work.
-MIN_OUTLINE_CHARS = 500
-MAX_OUTLINE_CHARS = 50_000
+MIN_OUTLINE_CHARS: Final = 500
+MAX_OUTLINE_CHARS: Final = 50_000
 
 
 class Index(Section):
-    """The `[index]` table: the outline of a repository's code a run's prompt starts with (DESIGN §46).
+    """The `[index]` table: the outline of a repository's code a run's prompt starts with (DESIGN §47).
 
     Every key is private: an outline is in every prompt it reaches, so a shared file that turned it on, or raised its
     bound, would raise every operator's spend, and one that set `exclude` would choose what their agents are shown
@@ -1808,13 +2076,45 @@ class Config(Section):
                 )
         return self
 
+    @model_validator(mode="after")
+    def _needed_servers_stay_on(self) -> Config:
+        # Every agent but the overseer reads or writes the tracker through its server, and the roles that publish
+        # write to the store through its own (DESIGN §22, §30, §38).
+        tracker = self.tracker.tools()
+        publishers = tuple(r for r in agent_models.AGENTS if r in self.artifacts.publish_roles)
+        needed: dict[str, tuple[str, Sequence[agent_models.Role]]] = {
+            "the tracker's": (
+                tracker.server if tracker is not None else "",
+                ("worker", "planner", "reviewer", "chore"),
+            ),
+            "the artifact store's": (self.artifacts.mcp_server, publishers),
+        }
+        servers = self.runtime.mcp_servers
+        for whose, (server, roles) in needed.items():
+            for role in roles:
+                if server and server in servers.disabled_for(role):
+                    raise ValueError(
+                        f"runtime.mcp_servers turns off {server} for the {role}, {whose} MCP server, which it needs",
+                    )
+        return self
+
+    @model_validator(mode="after")
+    def _done_comment_has_a_poster(self) -> Config:
+        # The comment goes through the `tracker` source's `post_cmd`: with none it would be noted and never posted.
+        if self.trust.done_comment and not notify_words(self.connect.tracker().post_cmd):
+            raise ValueError(
+                "trust.done_comment needs a post_cmd on the tracker source in [connect.sources], which posts the "
+                "comment",
+            )
+        return self
+
     @property
     def reviews_on(self) -> bool:
         """Whether reviews run at all: `max_reviews` above 0 and something to review (DESIGN §21)."""
         return self.capacity.max_reviews > 0 and (self.review.agent_prs or bool(self.review.query.strip()))
 
 
-SECTIONS: dict[str, type[Section]] = {
+SECTIONS: Final[dict[str, type[Section]]] = {
     "tracker": Tracker,
     "policy": Policy,
     "trust": Trust,
@@ -1856,13 +2156,13 @@ def _spec(name: str, field: FieldInfo) -> KeySpec:
     return KeySpec(name, scopes[0], tightens[0] if tightens else None, field)
 
 
-SPECS: dict[str, KeySpec] = {
+SPECS: Final[dict[str, KeySpec]] = {
     f"{section}.{key}": _spec(f"{section}.{key}", field)
     for section, model in SECTIONS.items()
     for key, field in model.model_fields.items()
 }
-# Sections whose tables are named by the operator, such as `[chores.build-health]`: one key each, the whole section.
-TABLE_SECTIONS = ("chores",)
+#: Sections whose tables are named by the operator, such as `[chores.build-health]`: one key each, the whole section.
+TABLE_SECTIONS: Final = ("chores",)
 SPECS.update({name: _spec(name, Config.model_fields[name]) for name in TABLE_SECTIONS})
 
 
@@ -1918,6 +2218,9 @@ def load(
     # Unset or empty: `prompts/` in the user config directory.
     if merged["paths"].get("prompt_overrides", "") == "":
         merged["paths"]["prompt_overrides"] = str(user_file.parent / "prompts")
+    # And `instructions/` there, the agents' standing instructions files when no key names one.
+    if merged["paths"].get("instructions", "") == "":
+        merged["paths"]["instructions"] = str(user_file.parent / "instructions")
 
     try:
         return Config.model_validate(merged)
@@ -2088,7 +2391,8 @@ def _in_state_dir(value: object, state_dir: Path) -> object:
     """Resolve a private file's relative `paths.*` value against the state directory.
 
     Not the workspace root, which may be a shared checkout (TRUST_MODEL T7). Empty stays empty: for
-    `paths.prompt_overrides` it means the default, and for any other key it is refused as it is in the user file.
+    `paths.prompt_overrides` and `paths.instructions` it means the default, and for any other key it is refused as it
+    is in the user file.
 
     Returns:
         A relative path's string under `state_dir`; any other value as it is, for validation to judge.

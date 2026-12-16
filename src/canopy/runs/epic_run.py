@@ -17,12 +17,14 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, TextIO
+from typing import TYPE_CHECKING, Annotated, Final, Literal, TextIO
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from canopy.core import (
+    agent_env,
     agent_models,
+    ask_again,
     cards,
     contract,
     conversation,
@@ -38,10 +40,10 @@ from canopy.core import (
     sandboxing,
 )
 from canopy.core.config import render_command
-from canopy.core.vocab import RunStatus
+from canopy.core.vocab import PoolKind, RunStatus
 from canopy.core.workspace import DESKS_DIR
 from canopy.infra import logs, procs, stopping
-from canopy.runs import checkpoint, desks, epic_runs, epic_starts, tidy
+from canopy.runs import attachments, checkpoint, desks, epic_runs, epic_starts, tidy
 from canopy.runs.checkpoint import SetupError
 from canopy.runtime import project_config, servers, stdout
 
@@ -52,9 +54,9 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: The most a plan run's summary or question holds, as a worker's does.
-MAX_TEXT = 2000
+MAX_TEXT: Final = 2000
 #: The run's id as its agent's environment names it, so the operator's commands refuse inside it (DESIGN §22).
-RUN_ID_PREFIX = "epic-"
+RUN_ID_PREFIX: Final = "epic-"
 
 Text = Annotated[StrictStr, contract.bounded(MAX_TEXT)]
 
@@ -97,7 +99,7 @@ class Report(BaseModel):
 
 
 #: What an epic's planner reports.
-CONTRACT = run_result.Contract(
+CONTRACT: Final = run_result.Contract(
     "epic_plan",
     f"Report how planning the epic ended, once your plan is written to its file. {run_result.REPORTING}",
     Report,
@@ -184,7 +186,8 @@ def _work(ctx: Context, run: records.EpicRun, out: TextIO, log: logs.TickAdapter
     slots = epic_runs.slots_of(ctx.conn, run.id)
     trees = {slot.repo: Path(slot.slot_path) for slot in slots}
     for slot in slots:
-        checkpoint.check_out(checkpoint.Git(ctx.runner, Path(slot.slot_path), slot.repo), slot.base_branch)
+        git = checkpoint.Git(ctx.runner, Path(slot.slot_path), slot.repo)
+        checkpoint.check_out(git, slot.base_branch, fetched=slot.pool is PoolKind.CANOPY)
     replaced = epics.current_plan(ctx.conn, run.epic_id)
     desk_files = _desk_files(ctx, run, replaced)
     result, text = _run_agent(ctx, run, trees, out, log, desk_files=desk_files)
@@ -245,15 +248,26 @@ def _desk_files(ctx: Context, run: records.EpicRun, current: records.EpicPlan | 
     """Return the files the desk starts with: the epic's current plan, as the plan this run replaces and as its file.
 
     Read bounded and never through a link, as any plan is (DESIGN §25); one that is no longer a plan is left out. The
-    plan's file starts as that plan, which the planner edits; a first plan's starts with none.
+    plan's file starts as that plan, which the planner edits; a first plan's starts with none. Beside them, the copies
+    of the epic's attachments its prompt names that it still holds, read again against their hashes (§22).
 
     Returns:
-        The files by name, empty when the epic has no current plan.
+        The files by their paths in the desk, empty when the epic has no current plan and no attachments.
+
+    Raises:
+        SetupError: an attachment's file is gone or changed since it was attached, so the planner is never run.
     """
-    if current is None:
-        return {}
-    reading = plans.read(epics.plan_path(ctx.state_dir, run.epic_id, current.run_id))
-    return {plans.REPLACED: reading.text, plans.WRITTEN: reading.text} if reading.text is not None else {}
+    found: dict[str, str] = {}
+    if current is not None:
+        reading = plans.read(epics.plan_path(ctx.state_dir, run.epic_id, current.run_id))
+        if reading.text is not None:
+            found = {plans.REPLACED: reading.text, plans.WRITTEN: reading.text}
+    subject = conversation.Ref(conversation.EPIC, str(run.epic_id))
+    try:
+        attached = attachments.copies(ctx.conn, ctx.state_dir, subject, run.started_at)
+    except attachments.AttachmentFileError as e:
+        raise SetupError(f"{e}; the planner did not start") from e
+    return found | {f"{attachments.RUN_DIR}/{c.name}": c.text for c in attached}
 
 
 def _run_agent(
@@ -296,11 +310,14 @@ def _run_agent(
     # The prompt's fixed instructions are its agent's body, in a snapshot every epic's plan run shares (§13).
     bodies, message = definitions.run_prompt(prompt, runtime.plan_cmd)
     snapshot = definitions.ensure(ctx.state_dir, ctx.config, models, bodies)
-    command = render_command(runtime.worker_template(runtime.plan_cmd), message, snapshot, f"epic:{run.epic_id}")
+    template, title = runtime.worker_template(runtime.plan_cmd), f"epic:{run.epic_id}"
+    command = render_command(template, message, snapshot, title)
     argv = sandboxing.wrap(runtime, list(trees), "worker", command.argv, snapshot)
     try:
         desk = desks.make(ctx.workspace.root, epic_runs.desk_key(run.epic_id), trees.items())
         for name, text in desk_files.items():
+            # The attachments' copies are in a directory of their own.
+            attachments.make_parents(desk, name)
             logs.write_private(desk / name, text)
     except (desks.DeskError, OSError) as e:
         raise SetupError(str(e)) from e
@@ -311,26 +328,46 @@ def _run_agent(
     )
     out.write("--- planner stdout ---\n")
     out.flush()
+    # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
     env = {
+        **agent_env.ENV,
         conversation.RUN_ID_ENV: f"{RUN_ID_PREFIX}{run.id}",
         tidy.OBJECTS_ENV: str(epic_runs.objects_dir(Path(run.log_path))),
     }
     served = {cards.SERVER: cards.SERVER_COMMAND, git_tools.SERVER: git_tools.command(trees)}
-    env |= servers.env(served, version=runtime.version, cwd=ctx.workspace.root.absolute())
+    env |= servers.env(
+        served,
+        version=runtime.version,
+        cwd=ctx.workspace.root.absolute(),
+        disabled=runtime.mcp_servers.disabled_for("planner"),
+    )
     reports = CONTRACT.asked()
     env |= reports.env()
-    result = ctx.runner.run(
-        argv,
-        cwd=desk,
-        env=env,
-        stdin=command.stdin,
-        timeout=timeout_minutes * 60,
-        on_start=lambda pid: db.set_agent_pid(ctx.conn, "epic_runs", run.id, pid),
-        on_line=lambda line: _echo(out, line),
-    )
-    out.write(f"\n--- planner stderr ---\n{result.stderr}\n")
-    out.write(f"--- planner exit {result.returncode}{' (timed out)' if result.timed_out else ''} ---\n")
-    out.flush()
+
+    def start(again: ask_again.Again | None) -> procs.Result:
+        words, stdin = argv, command.stdin
+        if again is not None:
+            out.write("--- planner asked again for its result ---\n")
+            resent = again.render(template, snapshot, title)
+            words, stdin = sandboxing.wrap(runtime, list(trees), "worker", resent.argv, snapshot), resent.stdin
+        ran = ctx.runner.run(
+            words,
+            cwd=desk,
+            env=env,
+            stdin=stdin,
+            timeout=again.seconds if again is not None else timeout_minutes * 60,
+            unset=agent_env.unset(os.environ),
+            on_start=lambda pid: db.set_agent_pid(ctx.conn, "epic_runs", run.id, pid),
+            on_line=lambda line: _echo(out, line),
+        )
+        out.write(f"\n--- planner stderr ---\n{ran.stderr}\n")
+        out.write(f"--- planner exit {ran.returncode}{' (timed out)' if ran.timed_out else ''} ---\n")
+        out.flush()
+        return ran
+
+    # A run that ends with no result is asked once more for it, in its session (DESIGN §13).
+    seconds = timeout_minutes * 60
+    result, reported = ask_again.run(start, reports, server=cards.SERVER, version=runtime.version, seconds=seconds)
     output = stdout.read(result.stdout, version=runtime.version)
     if output.session_id is not None or output.usage is not None:
         db.set_run_report(
@@ -341,8 +378,9 @@ def _run_agent(
             output.usage,
             digest=snapshot.name,
             tools=output.tools,
+            calls=output.calls,
         )
-    return result, run_result.reported(result.stdout, reports, server=cards.SERVER, version=runtime.version)
+    return result, reported
 
 
 def _echo(out: TextIO, line: str) -> None:

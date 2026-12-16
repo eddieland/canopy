@@ -4,8 +4,8 @@
 the configured `[retention]` would remove of them, then the remote branches canopy made that nothing names any more
 (`gc_branches.py`), which no pass removes. It removes nothing, and runs nothing but `git count-objects` and
 `git for-each-ref`.
-`file_kinds` finds the files a pass removes, and `row_kinds` the journal's rows, for the pass (`gc_pass.py`) and the
-dry run alike, so the two agree.
+`file_kinds` finds the files a pass removes, `row_kinds` the journal's rows, and `memory_text` the memory's text, for
+the pass (`gc_pass.py`) and the dry run alike, so the two agree.
 """
 
 from __future__ import annotations
@@ -16,33 +16,33 @@ import stat
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 import canopy_sandbox
 
 from canopy.chores import start as chore_start
-from canopy.core import checklist_answers, db, hostgit, records, run_changes, sql
+from canopy.core import checklist_answers, db, hostgit, memory_manage, records, run_changes, session_index, sql
 from canopy.core.context import db_path
-from canopy.core.vocab import Decider, MemoryScope, MemoryStatus, PrState, TickStatus
+from canopy.core.vocab import Decider, PrState, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention, gc_branches
 from canopy.reviews import start as review_start
 from canopy.runs import dispatch
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from datetime import datetime
 
     from canopy.core.config import Retention
     from canopy.core.context import Context
 
-TICKS_DIR = "ticks"
-# A file under the run directories that no journal row names goes only once it is this old: a review run writes its
-# prompt before its row (DESIGN §26).
-UNRECORDED_AGE = timedelta(hours=1)
-KIB = 1024
-MIB = KIB * KIB
-_COUNT_OBJECTS_TIMEOUT_SECONDS = 60
+TICKS_DIR: Final = "ticks"
+#: A file under the run directories that no journal row names goes only once it is this old: a review run writes its
+#: prompt before its row (DESIGN §26).
+UNRECORDED_AGE: Final = timedelta(hours=1)
+KIB: Final = 1024
+MIB: Final = KIB * KIB
+_COUNT_OBJECTS_TIMEOUT_SECONDS: Final = 60
 #: A table of the journal a pass removes rows of (DESIGN §26, The journal).
 type RowTable = Literal[
     "decisions",
@@ -52,30 +52,30 @@ type RowTable = Literal[
     "observed_check_runs",
     "observed_status_runs",
 ]
-# The bytes of each row's text, in each table a pass removes rows of: what it holds, not the pages it fills.
-_DECISION_BYTES = sql.frag(
+#: The bytes of each row's text, in each table a pass removes rows of: what it holds, not the pages it fills.
+_DECISION_BYTES: Final = sql.frag(
     "length(CAST(action AS BLOB)) + length(CAST(rationale AS BLOB)) + length(CAST(created_at AS BLOB)) + "
     "coalesce(length(CAST(ticket_key AS BLOB)), 0) + coalesce(length(CAST(repo AS BLOB)), 0) + "
     "coalesce(length(CAST(chore AS BLOB)), 0) + coalesce(length(CAST(pr AS BLOB)), 0)",
 )
-_RUN_BYTES = sql.frag(
+_RUN_BYTES: Final = sql.frag(
     "length(CAST(request AS BLOB)) + length(CAST(recorded AS BLOB)) + length(CAST(refused AS BLOB)) + "
     "length(CAST(stderr AS BLOB)) + coalesce(length(CAST(missed AS BLOB)), 0) + "
     "coalesce(length(CAST(query_result AS BLOB)), 0) + coalesce(length(CAST(review_query_result AS BLOB)), 0)",
 )
-_DERIVED_BYTES = sql.frag(
+_DERIVED_BYTES: Final = sql.frag(
     "length(CAST(ticket_key AS BLOB)) + coalesce(length(CAST(repo AS BLOB)), 0) + length(CAST(phases AS BLOB)) + "
     "coalesce(length(CAST(stale AS BLOB)), 0) + coalesce(length(CAST(overseer_phase AS BLOB)), 0)",
 )
-_REQUEST_DERIVED_BYTES = sql.frag(
+_REQUEST_DERIVED_BYTES: Final = sql.frag(
     "length(CAST(pr_url AS BLOB)) + length(CAST(action AS BLOB)) + coalesce(length(CAST(reason AS BLOB)), 0) + "
     "coalesce(length(CAST(head_sha AS BLOB)), 0) + coalesce(length(CAST(stale AS BLOB)), 0)",
 )
-_CHECK_RUN_BYTES = sql.frag(
+_CHECK_RUN_BYTES: Final = sql.frag(
     "length(CAST(pr_url AS BLOB)) + length(CAST(name AS BLOB)) + length(CAST(head_sha AS BLOB)) + "
     "length(CAST(conclusion AS BLOB)) + length(CAST(observed_at AS BLOB))",
 )
-_STATUS_RUN_BYTES = sql.frag(
+_STATUS_RUN_BYTES: Final = sql.frag(
     "length(CAST(pr_url AS BLOB)) + length(CAST(name AS BLOB)) + length(CAST(head_sha AS BLOB)) + "
     "coalesce(length(CAST(conclusion AS BLOB)), 0) + length(CAST(observed_at AS BLOB))",
 )
@@ -149,20 +149,21 @@ class RowKind:
         Returns:
             The kind, its count the rows of it.
         """
-        found = sql.execute(
-            conn,
-            sql.select(
-                "count(*), sum({}), sum(coalesce({}, 0)), sum(CASE WHEN {} THEN {} END)",
+        tallied = (
+            records.view(
+                _RowTally,
+                "count(*) AS rows, sum({}) AS size, sum(coalesce({}, 0)) AS removable,"
+                " sum(CASE WHEN {} THEN {} END) AS removable_size",
                 self.size,
                 self.removable,
                 self.removable,
                 self.size,
             )
             .from_(self.table)
-            .where("{}", self.rows),
-        ).fetchone()
-        count, size, removable, removable_size = (int(v or 0) for v in found)
-        return Kind(self.name, "rows", count, size, removable, removable_size, self.rule)
+            .where("{}", self.rows)
+        )
+        [found] = tallied.all(conn)
+        return found.kind(self.name, self.rule)
 
     def delete(self) -> records.Delete[records.Row]:
         """The statement that deletes the rows the dry run counts as removable.
@@ -202,7 +203,8 @@ def measure(ctx: Context, now: datetime) -> Report:
         *_journal_space(ctx.conn, journal),
         *_git_objects(ctx, notes),
         _sandbox_caches(),
-        _memory_text(ctx.conn, now, retention),
+        memory_text(ctx.conn, now, retention),
+        _sessions_index(ctx.state_dir),
     ]
     branches = gc_branches.unnamed(ctx, notes)
     size = _regular_size(journal) or 0
@@ -211,6 +213,8 @@ def measure(ctx: Context, now: datetime) -> Report:
 
 def file_kinds(ctx: Context, now: datetime) -> list[FileKind]:
     """The files of runs, ticks, chore runs, and reviews, then the unrecorded, each removable as a pass at `now` would.
+
+    The diffs a worker or task run kept (DESIGN §45, §42) are a kind of their own, apart from its log and prompt.
 
     A file is removable only when it is a regular file inside the state directory, through no link, and its row ended
     before its retention while its run, if it has one, holds no lifelock; a file no row names, once an hour old.
@@ -222,9 +226,12 @@ def file_kinds(ctx: Context, now: datetime) -> list[FileKind]:
     files = _Files(ctx.state_dir.absolute())
     runs = retention_cutoff(now, retention.run_files_days)
     by_runs = f"run_files_days = {retention.run_files_days}"
+    worker = _run_files(ctx.conn, runs)
+    task = _task_run_files(ctx.conn, runs)
     return [
-        files.kind("run files", _run_files(ctx.conn, runs), by_runs),
-        files.kind("task run files", _task_run_files(ctx.conn, runs), by_runs),
+        files.kind("run files", worker.files, by_runs),
+        files.kind("task run files", task.files, by_runs),
+        files.kind("kept diffs", [*worker.diffs, *task.diffs], by_runs),
         files.kind(
             "tick files",
             _tick_files(ctx.conn, files.root, retention_cutoff(now, retention.tick_files_days), runs),
@@ -335,6 +342,78 @@ def row_kinds(conn: sqlite3.Connection, now: datetime, retention: Retention) -> 
     ]
 
 
+def memory_text(conn: sqlite3.Connection, now: datetime, retention: Retention) -> Kind:
+    """The text of notes and proposals no longer in force (DESIGN §28), removable `memory_days` after they left it.
+
+    A memory leaves force when it is invalidated, or when a newer one supersedes it. A lesson's text is never removed.
+    The pass removes what this counts as removable, by the same condition (`memory_manage.expire`).
+
+    Returns:
+        The kind, counting rows that still hold text.
+    """
+    expired = memory_manage.retired_before(retention_cutoff(now, retention.memory_days))
+    tallied = (
+        records.view(
+            _RowTally,
+            "count(*) AS rows, sum(length(CAST(body AS BLOB))) AS size, sum({}) AS removable,"
+            " sum(CASE WHEN {} THEN length(CAST(body AS BLOB)) END) AS removable_size",
+            expired,
+            expired,
+        )
+        .from_("memories")
+        .where("{}", memory_manage.RETIRED)
+        .where("body IS NOT NULL")
+    )
+    [found] = tallied.all(conn)
+    return found.kind("memory text", f"memory_days = {retention.memory_days}")
+
+
+@dataclass(frozen=True)
+class _RowTally(records.View):
+    """One kind's rows as a query tallies them: a sum is None where it adds no row up."""
+
+    rows: int
+    #: The bytes the rows hold.
+    size: int | None
+    #: How many of the rows a pass removes, and their bytes.
+    removable: int | None
+    removable_size: int | None
+
+    def kind(self, name: str, rule: str) -> Kind:
+        """The kind `name`, kept by `rule`, with this tally: a sum of no row counts as 0.
+
+        Returns:
+            The kind, its count the rows of it.
+        """
+        return Kind(name, "rows", self.rows, self.size or 0, self.removable or 0, self.removable_size or 0, rule)
+
+
+@dataclass(frozen=True)
+class _Log(records.View):
+    """A run as its files are found: its id, when it ended, None while it has not, and its log's path."""
+
+    id: int
+    ended_at: str | None
+    log_path: str
+
+
+@dataclass(frozen=True)
+class _Leased(records.View):
+    """A repository a worker run leased a worktree of."""
+
+    run_id: int
+    repo: str
+
+
+@dataclass(frozen=True)
+class _Ended(records.View):
+    """A tick as its files are found: how it closed, and when, None while it has not."""
+
+    id: int
+    status: TickStatus
+    ended_at: str | None
+
+
 @dataclass(frozen=True)
 class _Owned:
     """The files a journal row names, when its run or tick ended, and the time before which that is past retention.
@@ -353,6 +432,14 @@ class _Owned:
         if self.ended_at is None or not self.ended_at < self.cutoff:
             return False
         return self.lifelock is None or not lock.held(self.lifelock)
+
+
+@dataclass(frozen=True)
+class _RunOwned:
+    """What the runs of one table own: their logs and prompts, and apart from them, the diffs they kept."""
+
+    files: Sequence[_Owned]
+    diffs: Sequence[_Owned]
 
 
 @dataclass
@@ -432,16 +519,15 @@ def _logged(conn: sqlite3.Connection, table: db.RunTable, cutoff: str, *suffixes
     Returns:
         What each row owns, oldest first.
     """
-    rows = sql.execute(conn, sql.select("ended_at, log_path").from_(table).order_by("id")).fetchall()
     owned: list[_Owned] = []
-    for r in rows:
-        log = Path(r["log_path"])
+    for r in records.view(_Log).from_(table).order_by("id").all(conn):
+        log = Path(r.log_path)
         paths = (log, *(log.with_suffix(s) for s in suffixes))
-        owned.append(_Owned(paths, r["ended_at"], cutoff, lifelock=procs.lifelock(log)))
+        owned.append(_Owned(paths, r.ended_at, cutoff, lifelock=procs.lifelock(log)))
     return owned
 
 
-def _run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
+def _run_files(conn: sqlite3.Connection, cutoff: str) -> _RunOwned:
     """Each worker run's log, its prompt, and the diffs it kept, with the lifelock it holds while it lives.
 
     A run keeps, for each repository it leased, its own change and its branch against its base, with that diff's head
@@ -449,19 +535,20 @@ def _run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
     prompt as long as the plan, forever, so the plan's archive can say what its planner was given (§25).
 
     Returns:
-        What each run owns, oldest first.
+        What each run owns, oldest first, its kept diffs apart.
     """
     repos: dict[int, list[str]] = {}
     slots = sql.select("run_id, repo").from_("run_slots").where("repo IS NOT NULL").order_by("run_id, repo")
-    for r in sql.execute(conn, slots):
-        repos.setdefault(int(r["run_id"]), []).append(str(r["repo"]))
+    for slot in records.fetch_all(conn, _Leased, slots):
+        repos.setdefault(slot.run_id, []).append(slot.repo)
     stretches = _stretches(conn, "run_id")
     planned = sql.union(sql.select("run_id").from_("plans"), sql.select("run_id").from_("feedback_plans"))
-    planned_ids = {int(r[0]) for r in sql.execute(conn, planned)}
+    planned_ids = set(records.fetch_values(conn, int, planned))
     owned: list[_Owned] = []
-    for r in sql.execute(conn, sql.select("id, ended_at, log_path").from_("runs").order_by("id")):
-        log = Path(r["log_path"])
-        run_id = int(r["id"])
+    diffs: list[_Owned] = []
+    for r in records.view(_Log).from_("runs").order_by("id").all(conn):
+        log = Path(r.log_path)
+        run_id = r.id
         kept = (
             *run_changes.files(log, repos.get(run_id, [])),
             *(checklist_answers.diff_path(log, repo, shown) for repo, shown in stretches.get(run_id, [])),
@@ -470,32 +557,36 @@ def _run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
         lifelock = procs.lifelock(log)
         if run_id in planned_ids:
             # A cutoff of "" is one no time is before: kept forever.
-            owned.append(_Owned((prompt,), r["ended_at"], "", lifelock=lifelock))
-            paths = (log, *kept)
+            owned.append(_Owned((prompt,), r.ended_at, "", lifelock=lifelock))
+            paths = (log,)
         else:
-            paths = (log, prompt, *kept)
-        owned.append(_Owned(paths, r["ended_at"], cutoff, lifelock=lifelock))
-    return owned
+            paths = (log, prompt)
+        owned.append(_Owned(paths, r.ended_at, cutoff, lifelock=lifelock))
+        diffs.append(_Owned(kept, r.ended_at, cutoff, lifelock=lifelock))
+    return _RunOwned(owned, diffs)
 
 
-def _task_run_files(conn: sqlite3.Connection, cutoff: str) -> list[_Owned]:
+def _task_run_files(conn: sqlite3.Connection, cutoff: str) -> _RunOwned:
     """Each task run's log, its prompt, and the diffs it kept, as a worker run's (DESIGN §36, §45), with its lifelock.
 
     Its report is the task's, kept in the state directory's `tasks/`, and never removed here.
 
     Returns:
-        What each task run owns, oldest first.
+        What each task run owns, oldest first, its kept diffs apart.
     """
     stretches = _stretches(conn, "task_run_id")
     owned: list[_Owned] = []
+    diffs: list[_Owned] = []
     for run in records.select(records.TaskRun).order_by("id").all(conn):
         log = Path(run.log_path)
         kept = (
             *run_changes.files(log, [run.repo]),
             *(checklist_answers.diff_path(log, repo, shown) for repo, shown in stretches.get(run.id, [])),
         )
-        owned.append(_Owned((log, log.with_suffix(".prompt"), *kept), run.ended_at, cutoff, procs.lifelock(log)))
-    return owned
+        lifelock = procs.lifelock(log)
+        owned.append(_Owned((log, log.with_suffix(".prompt")), run.ended_at, cutoff, lifelock))
+        diffs.append(_Owned(kept, run.ended_at, cutoff, lifelock))
+    return _RunOwned(owned, diffs)
 
 
 def _stretches(conn: sqlite3.Connection, column: Literal["run_id", "task_run_id"]) -> dict[int, list[tuple[str, str]]]:
@@ -514,14 +605,13 @@ def _stretches(conn: sqlite3.Connection, column: Literal["run_id", "task_run_id"
 
 def _tick_files(conn: sqlite3.Connection, state_dir: Path, ok_cutoff: str, other_cutoff: str) -> list[_Owned]:
     # A tick that did not close `ok` is one the operator debugs, so it keeps its files as long as a run's.
-    rows = sql.execute(conn, sql.select("id, status, ended_at").from_("ticks").order_by("id")).fetchall()
     return [
         _Owned(
-            tuple(state_dir / TICKS_DIR / f"{r['id']}{suffix}" for suffix in (".log", ".prompt")),
-            r["ended_at"],
-            cutoff=ok_cutoff if TickStatus(r["status"]) is TickStatus.OK else other_cutoff,
+            tuple(state_dir / TICKS_DIR / f"{tick.id}{suffix}" for suffix in (".log", ".prompt")),
+            tick.ended_at,
+            cutoff=ok_cutoff if tick.status is TickStatus.OK else other_cutoff,
         )
-        for r in rows
+        for tick in records.view(_Ended).from_("ticks").order_by("id").all(conn)
     ]
 
 
@@ -582,7 +672,7 @@ def _harness() -> sql.Fragment:
 
 
 @dataclass(frozen=True)
-class _Window:
+class _Window(records.View):
     """The oldest tick inside the attention list's window, and when it started; 0 and None while there is none."""
 
     tick_id: int
@@ -595,15 +685,15 @@ def _window(conn: sqlite3.Connection) -> _Window:
     Returns:
         It, or tick 0, which no tick is before, when the journal has fewer `ok` ticks than the window.
     """
-    oldest = sql.execute(
-        conn,
-        sql.select("id, started_at")
+    oldest = (
+        records.view(_Window, "id AS tick_id, started_at")
         .from_("ticks")
         .where("status = ?", TickStatus.OK)
         .order_by("id DESC")
-        .limit(1, offset=attention.HISTORY_TICKS - 1),
-    ).fetchone()
-    return _Window(0, None) if oldest is None else _Window(int(oldest["id"]), str(oldest["started_at"]))
+        .limit(1, offset=attention.HISTORY_TICKS - 1)
+        .one(conn)
+    )
+    return _Window(0, None) if oldest is None else oldest
 
 
 def _newest_runs(conn: sqlite3.Connection) -> list[int]:
@@ -618,7 +708,7 @@ def _newest_runs(conn: sqlite3.Connection) -> list[int]:
         sql.select("max(id)").from_("connector_runs").group_by("source"),
         sql.select("max(id)").from_("connector_runs").where("query_result IS NOT NULL").group_by("source"),
     )
-    return [int(r[0]) for r in sql.execute(conn, newest)]
+    return records.fetch_values(conn, int, newest)
 
 
 def _journal_space(conn: sqlite3.Connection, journal: Path) -> list[Kind]:
@@ -627,8 +717,8 @@ def _journal_space(conn: sqlite3.Connection, journal: Path) -> list[Kind]:
     Returns:
         The free pages' kind, then the WAL's.
     """
-    page_size = int(sql.execute(conn, sql.frag("PRAGMA page_size")).fetchone()[0])
-    free = int(sql.execute(conn, sql.frag("PRAGMA freelist_count")).fetchone()[0])
+    [page_size] = records.fetch_values(conn, int, sql.frag("PRAGMA page_size"))
+    [free] = records.fetch_values(conn, int, sql.frag("PRAGMA freelist_count"))
     wal = _regular_size(journal.with_name(f"{journal.name}-wal"))
     wal_count, wal_bytes = (1, wal) if wal is not None else (0, 0)
     return [
@@ -640,7 +730,8 @@ def _journal_space(conn: sqlite3.Connection, journal: Path) -> list[Kind]:
 def _git_objects(ctx: Context, notes: list[str]) -> list[Kind]:
     """The loose objects and the packs in each primary clone, from `git count-objects -v`, which changes nothing.
 
-    A clone git cannot read is left out, with a note saying so.
+    Each clone's own numbers are a note, so a clone drifting past `pools.git_max_packs` shows before it costs a fetch;
+    a clone git cannot read is left out, with a note saying so.
 
     Returns:
         The loose objects' kind, then the packs'.
@@ -654,11 +745,25 @@ def _git_objects(ctx: Context, notes: list[str]) -> list[Kind]:
         if counts is None:
             notes.append(f"{repo.name}: git count-objects failed in {repo.path}")
             continue
+        notes.append(_clone_note(repo.name, counts))
         loose.count += counts.get("count", 0)
         loose.size += counts.get("size", 0) * KIB
         packs.count += counts.get("packs", 0)
         packs.size += counts.get("size-pack", 0) * KIB
     return [loose.kind("git loose objects", "objects", "--git"), packs.kind("git packs", "packs", "--git")]
+
+
+def _clone_note(name: str, counts: Mapping[str, int]) -> str:
+    """One clone's loose objects, packs, and garbage, as `--dry-run` notes them.
+
+    Returns:
+        The note.
+    """
+    loose = f"{counts.get('count', 0)} loose objects ({counts.get('size', 0) / KIB:.1f} MiB)"
+    packs = f"{counts.get('packs', 0)} packs ({counts.get('size-pack', 0) / KIB:.1f} MiB)"
+    garbage = counts.get("garbage", 0)
+    left = f", and {garbage} garbage files an interrupted fetch may have left" if garbage else ""
+    return f"{name}: {loose} and {packs}{left}"
 
 
 def count_objects(runner: procs.Runner, clone: Path) -> dict[str, int] | None:
@@ -707,42 +812,15 @@ def _sandbox_caches() -> Kind:
     return tally.kind("sandbox caches", "directories", "--caches")
 
 
-def _memory_text(conn: sqlite3.Connection, now: datetime, retention: Retention) -> Kind:
-    """The text of notes and proposals no longer in force (DESIGN §28), removable `memory_days` after they left it.
-
-    A memory leaves force when it is invalidated, or when a newer one supersedes it. A lesson's text is never removed.
+def _sessions_index(state_dir: Path) -> Kind:
+    """The index of what the runtime's sessions said (ROADMAP M72), a cache the loop's wait keeps at `text`.
 
     Returns:
-        The kind, counting rows that still hold text.
+        The kind, counting the index's database: the loop's wait, not a pass, removes it below `text`.
     """
-    cutoff = retention_cutoff(now, retention.memory_days)
-    superseded = sql.select("min(n.created_at)").from_("memories n").where("n.supersedes = m.id")
-    gone = (
-        sql.select("m.body, coalesce(m.invalidated_at, ({})) AS gone", superseded)
-        .from_("memories m")
-        .where("m.scope != ?", MemoryScope.LESSON)
-        .where_in("m.status", (MemoryStatus.SUPERSEDED, MemoryStatus.INVALID))
-        .where("m.body IS NOT NULL")
-    )
-    found = sql.execute(
-        conn,
-        sql.select(
-            "count(*), sum(length(CAST(body AS BLOB))), sum(gone < ?), "
-            "sum(CASE WHEN gone < ? THEN length(CAST(body AS BLOB)) END)",
-            cutoff,
-            cutoff,
-        ).from_("({})", gone),
-    ).fetchone()
-    count, size, removable, removable_bytes = (int(v or 0) for v in found)
-    return Kind(
-        "memory text",
-        "rows",
-        count,
-        size,
-        removable,
-        removable_bytes,
-        f"memory_days = {retention.memory_days}",
-    )
+    size = session_index.size(state_dir)
+    count = int(size is not None)
+    return Kind("sessions index", "files", count, size or 0, 0, 0, 'kept at sessions.search = "text"')
 
 
 def _regular_stat(path: Path) -> os.stat_result | None:

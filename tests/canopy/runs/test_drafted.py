@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 import pytest
@@ -44,11 +44,11 @@ if TYPE_CHECKING:
     from tests.canopy.scenario_helpers import Scenario
     from tests.conftest import CanopyEnv, GitPool
 
-PR = DRAFTS_PR
+PR: Final = DRAFTS_PR
 #: KEY's run on its `work` branch, as each drafting run here is.
-WORK = dispatches(slug="work")
+WORK: Final = dispatches(slug="work")
 #: A resume of KEY for a conflict on its PR: a reason no observation has to authorize, which the drafts do not need.
-RESUME = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
+RESUME: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -176,7 +176,8 @@ def test_a_run_drafts_once_for_a_thread(scenario: Scenario, github_state: Path) 
 def test_a_ticket_draft_supersedes_the_ticket_draft_before_it(scenario: Scenario, github_state: Path) -> None:
     conn = scenario.conn
     scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
-    github_has(github_state)
+    # The tracker refuses canopy's own posts, so each comment waits for the operator.
+    github_has(github_state, post="refused")
     ticket = {"on": "ticket", "url": "https://github.com/acme/api/issues/1", "text": "Which base?"}
     scenario.run(WORK, worker=sends_drafts([ticket]))
     scenario.polls()
@@ -305,7 +306,7 @@ def test_a_run_under_approve_keeps_its_diff_at_its_pushed_head(scenario: Scenari
     scenario.configures("private", trust=APPROVE)
     github_has(github_state, comment(501))
     run = scenario.run(WORK, worker=sends_drafts([thread(501)]))
-    diff = review_diff.run_path_for(str(run.row["log_path"]), "repo")
+    diff = review_diff.run_path_for(str(run.row.log_path), "repo")
     assert diff.is_file()
     assert review_diff.read(diff) is not None
     head = review_diff.read_head(diff)
@@ -327,13 +328,13 @@ def test_a_diff_that_cannot_be_kept_leaves_the_run_and_its_drafts_as_they_are(
     assert run.status == "done"
     [draft] = drafts.of_run(scenario.conn, run.id)
     assert draft.status is DraftStatus.WAITING
-    assert not review_diff.run_path_for(str(run.row["log_path"]), "repo").exists()
+    assert not review_diff.run_path_for(str(run.row.log_path), "repo").exists()
 
 
 def test_a_run_under_post_keeps_its_diff_at_its_pushed_head_too(scenario: Scenario, git_pool: GitPool) -> None:
     """Every run keeps its branch against its base (DESIGN §45), so the PR's page has it whatever the setting."""
     scenario.configures("private", trust={"review_replies": "post"})
     run = scenario.run(WORK, worker=sends_drafts([]))
-    diff = review_diff.run_path_for(str(run.row["log_path"]), "repo")
+    diff = review_diff.run_path_for(str(run.row.log_path), "repo")
     assert review_diff.read(diff) is not None
     assert review_diff.read_head(diff) == git_pool.remote_head("agent/PROJ-1-work")

@@ -19,7 +19,7 @@
 @source inline('@3xl:grid-cols-(--row-3xl) @4xl:grid-cols-(--row-4xl)');
 @source inline('{@max-sm,@max-md,@max-lg,@max-xl}:[&>:nth-child({1,2,3,4,5,6,7,8})]:hidden');
 @source inline('{@max-2xl,@max-3xl,@max-4xl}:[&>:nth-child({1,2,3,4,5,6,7,8})]:hidden');
-@source inline('[&>:nth-child(-n+{2,3,4,5,6,7,8})]:{min-w-0,overflow-x-clip,text-ellipsis}');
+@source inline('[&>:nth-child(-n+{2,3,4,5,6,7,8})]:{min-w-0,overflow-clip,clip-reach,text-ellipsis}');
 
 /* Defined so shadcn output compiles; `npm run lint` refuses it in our code. Themes change tokens, not components. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -52,10 +52,17 @@
     }
 
     /*
-     * A palette's tone over the canvas, which only Pulp prints: its dots (`--canvas-texture`) and, outside them, the
-     * swell they grow into (`--canvas-swell`), each where its mask lets it. Fixed to the window and under everything
-     * else, so it is painted once, never on a scroll, and the panels, the header, and the rail sit over it. By default
-     * both are none, and the two layers draw nothing.
+     * A palette's tone over the canvas, which Pulp, Starry Skies, Komorebi, and Koi Pond print: Pulp's dots
+     * (`--canvas-texture`) and, outside them, the swell they grow into (`--canvas-swell`), the sky's faint stars and
+     * its bright ones, the flecks of sun through a canopy and the shadows of its leaves, or a pond's deeper water and
+     * the nets of light on its floor, each where its mask lets it. Fixed to the window and under everything else, so
+     * it is painted once, never on a scroll, and the panels, the header, and the rail sit over it. By default both
+     * are none, and the two layers draw nothing. Each may move (`--canvas-texture-motion`, `--canvas-swell-motion`),
+     * by its opacity alone, which the compositor runs without a repaint. The second is the last thing painted under
+     * the page, so it lies over the corner's box and what crosses, below. It blends with what lies under it as
+     * `--shade-blend` says, as those two do: `normal` by default, or `darken` where a palette's three are shadows, so
+     * that two of them go no deeper than one. The first never blends: its light may be lighter than the canvas, which
+     * `darken` would hide.
      */
     html::before,
     html::after {
@@ -74,12 +81,118 @@
     html::after {
         background: var(--canvas-swell);
         mask: var(--canvas-swell-mask);
+        mix-blend-mode: var(--shade-blend);
+    }
+
+    /*
+     * A palette's moon, which only Starry Skies hangs: a box in the window's lower right corner, under the panels as
+     * the canvas's tone is, painting `--moon` through `--moon-mask`, which cuts its phase. It never moves. By default
+     * both are none, and it draws nothing.
+     */
+    #root::before {
+        content: '';
+        position: fixed;
+        right: 2rem;
+        bottom: 1.5rem;
+        z-index: -1;
+        width: 7rem;
+        height: 7rem;
+        background: var(--moon);
+        mask: var(--moon-mask);
+        pointer-events: none;
+    }
+
+    /*
+     * What a palette lays across that corner: a box, under the panels too, painting `--bough` through `--bough-mask`.
+     * Komorebi casts a bough's shadow there, one color cut to its leaves by the mask; Koi Pond floats its lily pads,
+     * a drawing with no mask. The box is as wide and as tall as the open canvas allows, short of the rail and of a
+     * page's title, so on a small window what is drawn whole inside it shrinks rather than reach either. It reaches
+     * a little past the window's corner, about which it may sway (`--bough-motion`), so a sway shows no edge. By
+     * default both are none, and it draws nothing.
+     */
+    #root::after {
+        content: '';
+        position: fixed;
+        right: -2rem;
+        bottom: -2rem;
+        z-index: -1;
+        width: min(44rem, 100vw - 21rem);
+        height: min(27.25rem, 100vh - 16rem);
+        background: var(--bough);
+        mask: var(--bough-mask);
+        mix-blend-mode: var(--shade-blend);
+        transform-origin: 100% 100%;
+        pointer-events: none;
+    }
+
+    /*
+     * What crosses a palette's canvas now and then, under the panels: two boxes (`--meteor`, cut to `--meteor-mask`
+     * and lit by `--meteor-glow`), each on a path of its own (`--meteor-motion`, `--meteor-motion-2`), out of step,
+     * so no rhythm shows. Starry Skies draws meteors, each a streak that falls down and to the left, turned about its
+     * head, the streak's bright end, so a path names where the head runs; Komorebi draws the shadows of falling
+     * leaves, each the same box at a leaf's size (`--meteor-length`, `--meteor-girth`), unturned (`--meteor-turn`),
+     * and rocking about its middle (`--meteor-origin`). Theirs are two of a kind. The second box may paint another
+     * thing than the first (`--meteor-2`, `--meteor-mask-2`, each the first's unless a palette sets it), as Koi
+     * Pond's does: the first is a koi, under the corner's box, and the second a ripple, over it. They move by
+     * transform and opacity alone, and rest unseen, so a still page shows none. Under reduced motion nothing over the
+     * canvas moves, and neither is drawn at all.
+     */
+    @media (prefers-reduced-motion: no-preference) {
+        html::before {
+            animation: var(--canvas-texture-motion);
+        }
+
+        html::after {
+            animation: var(--canvas-swell-motion);
+        }
+
+        #root::after {
+            animation: var(--bough-motion);
+        }
+
+        body::before,
+        body::after {
+            content: '';
+            position: fixed;
+            top: 0;
+            left: calc(-1 * var(--meteor-length));
+            z-index: -1;
+            width: var(--meteor-length);
+            height: var(--meteor-girth);
+            background: var(--meteor);
+            mask: var(--meteor-mask);
+            mix-blend-mode: var(--shade-blend);
+            filter: var(--meteor-glow);
+            transform-origin: var(--meteor-origin);
+            rotate: var(--meteor-turn);
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        body::before {
+            animation: var(--meteor-motion);
+        }
+
+        body::after {
+            background: var(--meteor-2);
+            mask: var(--meteor-mask-2);
+            animation: var(--meteor-motion-2);
+        }
     }
 
     :focus-visible {
         outline: 2px solid var(--ring);
         outline-offset: 2px;
     }
+}
+
+/*
+ * How far past its box a box that clips (`overflow-clip`) still paints: the focus ring's reach, a 2px outline 2px off,
+ * which also covers the ink a palette draws around a chip (Pulp's ring). It takes no room, so nothing moves, and text
+ * is still cut at the box's edge by its ellipsis. Browsers honour it only where both axes clip.
+ */
+@utility clip-reach {
+    overflow-clip-margin: 4px;
 }
 
 /* Numbers that change in place keep their width. Use on every counter, timer, cost, and id. */
@@ -260,6 +373,164 @@
 }
 
 /*
+ * A document's table, a plan's, a guide page's, or a message's (DESIGN.md, A document): the measure's full width at
+ * least, so a narrow one never sits stranded at the text's left, and wider where what it holds needs it, a
+ * hairline under its head and each row but the last, no grid and no fill, its first column flush with the text's edge
+ * and its last with the measure's. A step under the text around it, in `em`, so it moves with a plan's text size; its
+ * head in the app's label type, as its own tables' are; its figures tabular, so a column of numbers lines up. What
+ * holds it scrolls sideways (`edge-fade`) when it is still too wide.
+ */
+@utility document-table {
+    @apply w-full border-collapse text-left tabular-nums;
+    font-size: 0.875em;
+    line-height: 1.6;
+    & :is(th, td) {
+        @apply border-b px-3 py-1 align-top first:pl-0 last:pr-0;
+    }
+    & tr:last-child > td {
+        @apply border-b-0;
+    }
+    /* Its head in the app's label type, as every table and field list in the app has it. */
+    & th {
+        @apply panel-label font-normal;
+    }
+    /* Code in a cell breaks where it must, so a path or a signature never holds its column wider than the rest and
+     * pushes columns out of sight; and it drops its chip, which a code span broken over lines turns into a stack of
+     * pills. Its face still sets it apart. */
+    & :is(th, td) code {
+        @apply bg-transparent px-0 wrap-anywhere;
+    }
+    /* But not to a sliver: a cell keeps room for a dozen characters of code before the table scrolls instead. */
+    & :is(th, td):has(code) {
+        min-width: 7em;
+    }
+}
+
+/*
+ * A box that scrolls sideways, each edge faded while there is more past it (src/lib/overflow-edges.ts marks which), so
+ * the operator sees there is more where the scrollbar stays hidden until a scroll.
+ */
+@utility edge-fade {
+    overflow-x: auto;
+    --fade-start: 0px;
+    --fade-end: 0px;
+    &[data-more-start] {
+        --fade-start: 2.5rem;
+    }
+    &[data-more-end] {
+        --fade-end: 2.5rem;
+    }
+    &:is([data-more-start], [data-more-end]) {
+        mask-image: linear-gradient(
+            to right,
+            transparent,
+            black var(--fade-start),
+            black calc(100% - var(--fade-end)),
+            transparent
+        );
+    }
+}
+
+/*
+ * A block's actions (src/components/block-actions.tsx): a diagram's, a code block's, in a row at the block's top right
+ * corner, over it, on its surface. Shown while the block, an ancestor marked `group/block`, is hovered, a plan's
+ * diagram holds the caret (`plan-diagram-editing`), an action holds the focus, or its menu is open, and always on a
+ * touch screen, which has no hover; kept in place out of sight, so nothing moves as they show. Never printed. The
+ * caret's rule is here, in the utility, since one in the components layer would lose to it.
+ */
+@utility block-actions {
+    @apply absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md bg-surface p-0.5 opacity-0;
+    transition: opacity 150ms;
+    &:focus-within,
+    &:has([aria-expanded='true']),
+    :where(.group\/block:hover, .plan-diagram-editing) & {
+        opacity: 1;
+    }
+    @media (pointer: coarse) {
+        opacity: 1;
+    }
+    @media print {
+        display: none;
+    }
+    /* A plan's diagram has a head, as a panel's section does: there they sit in it, before Source. */
+    :where(.plan-diagram-head) > & {
+        position: static;
+        margin-left: auto;
+    }
+}
+
+/*
+ * A diagram's picture, in a plan or the guide: as wide as it is drawn, narrower to fit what holds it, but never under
+ * three quarters of that, past which its labels are too small to read; there, what holds it scrolls (`edge-fade`).
+ * At the text's edge, as a table is. Its width is the diagram's, `--diagram-width`, set with `data-width` where the
+ * SVG says it.
+ */
+@utility diagram-image {
+    display: block;
+    height: auto;
+    max-width: 100%;
+    &[data-width] {
+        max-width: none;
+        width: clamp(calc(var(--diagram-width) * 0.75), 100%, var(--diagram-width));
+    }
+}
+
+/*
+ * A plan printed, or saved as a PDF (src/lib/plan-print.ts): the plan alone, as a document, under the line naming it.
+ * The shell goes, and of the page everything but the plan and what holds it: its header, toolbar, foot, decisions,
+ * comments, and earlier plans, and a drawn diagram's code, which its picture stands for. A diagram, a table, and a
+ * code block each keep to one page where they fit; a table and a code block wrap rather than scroll; and a diagram's
+ * picture drawn dark is turned round, its light and dark swapped and its hues kept, since the print does not wait for
+ * it to be drawn again in the light theme the page takes.
+ */
+@media print {
+    @page {
+        margin: 16mm;
+    }
+    :root[data-printing='plan'] {
+        & [data-testid='app-header'],
+        & aside,
+        & main :not(:has([data-print-plan]), [data-print-plan], [data-print-plan] *),
+        & [data-print-plan] > :not([data-print-line], [data-print-body]),
+        & .plan-diagram-toggle,
+        & .plan-diagram[data-diagram='drawn'] > pre {
+            display: none;
+        }
+        & .page-scroll {
+            display: block;
+        }
+        & [data-print-plan] {
+            border: none;
+            box-shadow: none;
+            background: none;
+        }
+        & [data-print-body] {
+            padding: 0;
+        }
+        & :is(.plan-diagram-figure, .plan-table, .plan-code) {
+            break-inside: avoid;
+        }
+        & .plan-diagram-figure {
+            border: none;
+        }
+        & .plan-diagram-figure img[data-drawn-dark] {
+            filter: invert(1) hue-rotate(180deg);
+        }
+        & :is(.tableWrapper, .plan-diagram-scroll) {
+            overflow: visible;
+            mask-image: none;
+        }
+        & .plan-doc :is(th, td) {
+            overflow-wrap: anywhere;
+        }
+        & .plan-code pre {
+            overflow: visible;
+            white-space: pre-wrap;
+        }
+    }
+}
+
+/*
  * What the page scrolls in, everything under the header (AppShell), so a scrollbar never sits beside the header. Its
  * gutter is kept whether or not the page is long enough to need it: no layout shift when a page grows a scrollbar.
  * Positioned, so it is the containing block of what is absolute inside it, such as an `sr-only` file input, and clips
@@ -352,6 +623,335 @@
     50% {
         opacity: 0.45;
         transform: scale(0.7);
+    }
+}
+
+/* A sky's bright stars scintillate (`--canvas-swell-motion`): uneven steps of their brightness, never out, so the
+rhythm reads as air moving over them rather than a pulse. */
+@keyframes twinkle {
+    15% {
+        opacity: 0.4;
+    }
+    30% {
+        opacity: 0.95;
+    }
+    55% {
+        opacity: 0.55;
+    }
+    75% {
+        opacity: 1;
+    }
+    88% {
+        opacity: 0.7;
+    }
+}
+
+/* Its faint stars shimmer more gently, on a period of their own (`--canvas-texture-motion`), so the two layers never
+dim together. */
+@keyframes star-shimmer {
+    40% {
+        opacity: 0.6;
+    }
+    70% {
+        opacity: 1;
+    }
+    85% {
+        opacity: 0.8;
+    }
+}
+
+/* A meteor's two passes in a minute (`--meteor-motion`), each about a second, bright as it enters and fading as it
+falls 28rem along its shallow slope, then dark while it moves to the next start. Its paths cross the band of sky along
+the window's foot, which a page's panels leave open most often; where one passes behind a panel, it reads as a cloud.
+Unseen at rest, its first frame. */
+@keyframes meteor {
+    0%,
+    5% {
+        opacity: 0;
+        translate: 98vw 80vh;
+    }
+    5.4% {
+        opacity: 1;
+    }
+    7% {
+        opacity: 0;
+        translate: calc(98vw - 26.6rem) calc(80vh + 8.7rem);
+    }
+    7.1%,
+    52% {
+        opacity: 0;
+        translate: 74vw 85vh;
+    }
+    52.4% {
+        opacity: 1;
+    }
+    54% {
+        opacity: 0;
+        translate: calc(74vw - 26.6rem) calc(85vh + 8.7rem);
+    }
+    54.1%,
+    100% {
+        opacity: 0;
+        translate: 98vw 80vh;
+    }
+}
+
+/* The other meteor's one pass, fainter and on a longer period (`--meteor-motion-2`), so the two never fall together
+twice in a row. */
+@keyframes meteor-2 {
+    0%,
+    32% {
+        opacity: 0;
+        translate: 90vw 74vh;
+    }
+    32.3% {
+        opacity: 0.8;
+    }
+    33.5% {
+        opacity: 0;
+        translate: calc(90vw - 26.6rem) calc(74vh + 8.7rem);
+    }
+    33.6%,
+    100% {
+        opacity: 0;
+        translate: 90vw 74vh;
+    }
+}
+
+/* Komorebi's flecks of sun dim and brighten (`--canvas-texture-motion`), unevenly and never out, as leaves crossing
+the sun would make them. */
+@keyframes dapple {
+    24% {
+        opacity: 0.78;
+    }
+    49% {
+        opacity: 0.97;
+    }
+    73% {
+        opacity: 0.68;
+    }
+    90% {
+        opacity: 0.93;
+    }
+}
+
+/* Its leaf shadows do the same on a period of their own (`--canvas-swell-motion`), so light and shade never dim
+together. */
+@keyframes dapple-shade {
+    17% {
+        opacity: 0.62;
+    }
+    38% {
+        opacity: 0.94;
+    }
+    61% {
+        opacity: 0.55;
+    }
+    83% {
+        opacity: 0.88;
+    }
+}
+
+/* Its bough sways about the corner it grows from (`--bough-motion`): a gust, a lull, a longer gust, and back. */
+@keyframes bough-sway {
+    18% {
+        rotate: 1.3deg;
+    }
+    34% {
+        rotate: 0.3deg;
+    }
+    55% {
+        rotate: 1.8deg;
+    }
+    80% {
+        rotate: -0.6deg;
+    }
+}
+
+/* A falling leaf's two passes in a period (`--meteor-motion`), each about seven seconds down the open canvas at the
+window's foot, which a page's panels leave open most often, never nearer the rail than the canvas's tone comes. Unseen
+at rest, its first frame, and while it moves to the next start. */
+@keyframes leaf-fall {
+    0%,
+    6% {
+        opacity: 0;
+        translate: max(27rem, 88vw) 58vh;
+    }
+    7.5% {
+        opacity: 1;
+    }
+    21% {
+        opacity: 1;
+    }
+    23% {
+        opacity: 0;
+        translate: max(25rem, 80vw) 104vh;
+    }
+    23.1%,
+    57% {
+        opacity: 0;
+        translate: max(26rem, 67vw) 66vh;
+    }
+    58.5% {
+        opacity: 1;
+    }
+    70% {
+        opacity: 1;
+    }
+    72% {
+        opacity: 0;
+        translate: max(25rem, 61vw) 104vh;
+    }
+    72.1%,
+    100% {
+        opacity: 0;
+        translate: max(27rem, 88vw) 58vh;
+    }
+}
+
+/* The other leaf's one pass, on a longer period (`--meteor-motion-2`), so the two rarely fall together. */
+@keyframes leaf-fall-2 {
+    0%,
+    30% {
+        opacity: 0;
+        translate: max(27rem, 76vw) 62vh;
+    }
+    31.2% {
+        opacity: 1;
+    }
+    41% {
+        opacity: 1;
+    }
+    42.5% {
+        opacity: 0;
+        translate: max(25rem, 70vw) 104vh;
+    }
+    42.6%,
+    100% {
+        opacity: 0;
+        translate: max(27rem, 76vw) 62vh;
+    }
+}
+
+/* A falling leaf rocks from side to side as it comes down, tipping as it turns back: run back and forth beside its
+fall, which moves it by `translate`, so the two compose. */
+@keyframes leaf-rock {
+    from {
+        transform: translateX(-1.4rem) rotate(-34deg);
+    }
+    to {
+        transform: translateX(1.4rem) rotate(28deg);
+    }
+}
+
+/* Koi Pond's nets of light breathe (`--canvas-swell-motion`): a seventh dimmer and back, slowly and unevenly, as the
+water above them stirs. Never out, and at their brightest at rest, the first frame. */
+@keyframes pond-glimmer {
+    45% {
+        opacity: 0.86;
+    }
+    75% {
+        opacity: 0.96;
+    }
+}
+
+/* Its koi's two passes in a period (`--meteor-motion`), a koi and then a smaller one, each one slow arc in the band
+along the window's foot, which a page's panels leave open most often. A koi cannot bend, so neither path has a turn in
+it: each is part of a circle, which the koi rounds by turning about a point far below it, so its head always points
+along its path. One transform says it all, read from its end: a turn between two shifts as long as the circle's radius,
+then the koi's size, which shrinks its circle with it, then where the top of the arc is, which each `max` holds clear
+of the rail in a narrow window. It is all in the one property because the build's minifier merges a `translate` or a
+`scale` set beside a `transform` into it, out of order. The first comes up over the window's foot, swims west, and
+goes back under it, a quarter of a minute in all. The second, the same koi smaller and facing east, rises into view,
+swims a shorter, flatter arc, and sinks. Unseen at rest, its first frame, and while it moves to the next start. */
+@keyframes koi-swim {
+    0%,
+    3% {
+        opacity: 0;
+        transform: translate(max(52rem, 100vw - 40rem), calc(100vh - 9.4rem)) scale(1, 1) translateY(36rem)
+            rotate(44deg) translateY(-36rem);
+    }
+    3.3% {
+        opacity: 1;
+    }
+    9.8% {
+        opacity: 1;
+    }
+    10.1% {
+        opacity: 0;
+        transform: translate(max(52rem, 100vw - 40rem), calc(100vh - 9.4rem)) scale(1, 1) translateY(36rem)
+            rotate(-44deg) translateY(-36rem);
+    }
+    10.2%,
+    55% {
+        opacity: 0;
+        transform: translate(max(44rem, 100vw - 34rem), calc(100vh - 10.6rem)) scale(-0.62, 0.62) translateY(58rem)
+            rotate(20deg) translateY(-58rem);
+    }
+    55.6% {
+        opacity: 1;
+    }
+    59.4% {
+        opacity: 1;
+    }
+    60% {
+        opacity: 0;
+        transform: translate(max(44rem, 100vw - 34rem), calc(100vh - 10.6rem)) scale(-0.62, 0.62) translateY(58rem)
+            rotate(-20deg) translateY(-58rem);
+    }
+    60.1%,
+    100% {
+        opacity: 0;
+        transform: translate(max(52rem, 100vw - 40rem), calc(100vh - 9.4rem)) scale(1, 1) translateY(36rem)
+            rotate(44deg) translateY(-36rem);
+    }
+}
+
+/* A ripple's two openings in a period of its own (`--meteor-motion-2`), in one place and then another in that band,
+clear of the pads and, by each `max`, of the rail: its rings open from a fifth of their size, quickly at first and
+slowing as they fade, about five seconds each. Unseen at rest, its first frame, and between. */
+@keyframes pond-ripple {
+    0%,
+    21% {
+        opacity: 0;
+        scale: 0.2;
+        translate: max(38rem, 100vw - 25rem) calc(100vh - 9rem);
+    }
+    21.5% {
+        opacity: 1;
+    }
+    22.6% {
+        opacity: 0.7;
+        scale: 0.62;
+    }
+    24.7% {
+        opacity: 0;
+        scale: 1;
+        translate: max(38rem, 100vw - 25rem) calc(100vh - 9rem);
+    }
+    24.8%,
+    68% {
+        opacity: 0;
+        scale: 0.2;
+        translate: max(34rem, 100vw - 48rem) calc(100vh - 8.4rem);
+    }
+    68.5% {
+        opacity: 1;
+    }
+    69.6% {
+        opacity: 0.7;
+        scale: 0.62;
+    }
+    71.7% {
+        opacity: 0;
+        scale: 1;
+        translate: max(34rem, 100vw - 48rem) calc(100vh - 8.4rem);
+    }
+    71.8%,
+    100% {
+        opacity: 0;
+        scale: 0.2;
+        translate: max(38rem, 100vw - 25rem) calc(100vh - 9rem);
     }
 }
 
@@ -757,11 +1357,13 @@
 /*
  * The aurora along the header's foot: the nav's section colors, in the nav's order (`SECTIONS` in `lib/sections.ts`),
  * so the header reads as the rail turned on its side. Settings, out of the nav, is out of it too. A palette may give it
- * a form of its own (`tokens.css`): another image (`--aurora-image`), another height (`--aurora-height`), and a bloom,
- * a blurred copy of it over it (`--aurora-bloom`).
+ * a form of its own (`tokens.css`): another image (`--aurora-image`), another height (`--aurora-height`), a bloom, a
+ * blurred copy of it over it (`--aurora-bloom`), and a mask that cuts it and its bloom to a shape (`--aurora-mask`),
+ * as Koi Pond cuts a waterline, so the shape still wears the sections' colors. By default nothing cuts it.
  */
 @utility aurora {
     height: var(--aurora-height, 0.125rem);
+    mask: var(--aurora-mask, none);
     background-image: var(
         --aurora-image,
         linear-gradient(
@@ -1134,6 +1736,24 @@
     }
 }
 
+/* What hangs on a thread swings from where it hangs, a few degrees each way. */
+@keyframes buddy-swing {
+    0%,
+    100% {
+        transform: rotate(-5deg);
+    }
+    50% {
+        transform: rotate(5deg);
+    }
+}
+
+@utility animate-buddy-swing {
+    transform-origin: 0 0;
+    @media (prefers-reduced-motion: no-preference) {
+        animation: buddy-swing 4.6s ease-in-out infinite;
+    }
+}
+
 @utility animate-buddy-twinkle {
     transform-box: fill-box;
     transform-origin: center;
@@ -1326,6 +1946,12 @@
     }
 }
 
+@keyframes ghost-prism {
+    to {
+        filter: hue-rotate(360deg);
+    }
+}
+
 @utility animate-ghost-glow {
     transform-box: fill-box;
     transform-origin: center;
@@ -1388,6 +2014,12 @@
 @utility animate-ghost-talk {
     @media (prefers-reduced-motion: no-preference) {
         animation: ghost-talk 700ms cubic-bezier(0.2, 0, 0, 1) 600ms backwards;
+    }
+}
+
+@utility animate-ghost-prism {
+    @media (prefers-reduced-motion: no-preference) {
+        animation: ghost-prism 16s linear infinite;
     }
 }
 
@@ -1855,19 +2487,13 @@
             @apply my-1 border-t;
         }
         & table {
-            @apply w-full border-collapse text-left text-sm;
-        }
-        & :is(th, td) {
-            @apply border px-2 py-1 align-top;
-        }
-        & th {
-            @apply bg-surface-raised/50 font-medium;
+            @apply document-table;
         }
         & :is(th, td) > p {
             @apply m-0;
         }
         & .tableWrapper {
-            @apply overflow-x-auto;
+            @apply edge-fade;
         }
         & strong {
             @apply font-semibold;
@@ -1898,32 +2524,65 @@
              * reader reads the code that draws the picture. */
             @apply sr-only;
         }
+        /* A code block and a table, positioned for their actions in their corner. */
+        & :is(.plan-code, .plan-table) {
+            @apply relative;
+        }
+        /* Shown, the code sits under its picture, so Source never moves the picture away from the pointer; one not
+         * drawn shows its code first and why under it. */
+        & .plan-diagram[data-diagram='drawn'] > pre {
+            @apply order-1;
+        }
+        /* A section of the plan's panel, as the app's panels have: a hairline, a head in the label type naming what
+         * it shows, and the picture under it, on the panel's own surface rather than a card of its own. */
         & .plan-diagram-figure {
-            @apply m-0 flex flex-col items-center gap-2 rounded-md border bg-surface p-3;
+            @apply relative m-0 flex flex-col gap-3 border-t pt-2;
         }
         & .plan-diagram[data-diagram='pending'] .plan-diagram-figure {
             @apply hidden;
         }
+        /* One not drawn is its code, then why in a line, its actions at the line's right. */
+        & .plan-diagram[data-diagram='failed'] .plan-diagram-figure {
+            @apply flex-row items-baseline border-t-0 pt-0;
+        }
+        & .plan-diagram-head {
+            @apply flex items-center gap-3;
+        }
+        & .plan-diagram[data-diagram='failed'] .plan-diagram-head {
+            @apply order-1 ml-auto;
+        }
+        & .plan-diagram[data-diagram='failed'] :is(.plan-diagram-head figcaption, .plan-diagram-toggle) {
+            @apply hidden;
+        }
+        & .plan-diagram[data-diagram='failed'] .plan-diagram-scroll {
+            @apply hidden;
+        }
+        & .plan-diagram-head figcaption {
+            @apply min-w-0 panel-label;
+        }
+        & .plan-diagram-scroll {
+            @apply edge-fade;
+        }
         & .plan-diagram-figure img {
-            @apply h-auto max-w-full;
+            @apply diagram-image;
         }
-        & .plan-diagram-figure figcaption {
-            @apply self-start text-sm text-muted-foreground empty:hidden;
+        /* In `em`, as a table is, so it keeps its step under the plan's text at every size (Settings). */
+        & .plan-diagram-reason {
+            @apply text-muted-foreground empty:hidden;
+            font-size: 0.875em;
         }
+        /* A control in a section's head, as a panel's are: quiet mono words, never a button's chip. */
         & .plan-diagram-toggle {
-            @apply self-end rounded-sm border bg-surface px-2 py-0.5 text-xs text-muted-foreground;
+            @apply rounded-xs font-mono text-xs text-muted-foreground;
             &:hover {
-                @apply bg-surface-raised text-foreground;
+                @apply text-foreground;
             }
             &[aria-pressed='true'] {
-                @apply bg-surface-raised text-foreground;
+                @apply text-foreground;
             }
             &:focus-visible {
                 @apply ring-2 ring-ring outline-none;
             }
-        }
-        & .plan-diagram[data-diagram='failed'] .plan-diagram-toggle {
-            @apply hidden;
         }
         & .ProseMirror-selectednode {
             @apply ring-2 ring-ring;

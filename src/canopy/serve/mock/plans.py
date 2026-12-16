@@ -8,7 +8,7 @@ was superseded after the operator asked for changes; each comment's passage is i
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import plans, records
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-_FIRST_PLAN = """# Schedule report exports
+_FIRST_PLAN: Final = """# Schedule report exports
 
 ## What changes
 
@@ -28,7 +28,7 @@ and emails the CSV.
 
 - [ ] a daily schedule runs once a day
 """
-_PLAN = """# Schedule report exports
+_PLAN: Final = """# Schedule report exports
 
 ## What changes
 
@@ -66,7 +66,7 @@ In **api**, `ReportQuery` gains `owner_timezone()`, so an hour means the owner's
 
 > The job runner retries a failed job three times. A report that always fails would email nothing, and say nothing.
 """
-_PLAN_THREADS = (
+_PLAN_THREADS: Final = (
     # quote, prefix, suffix, body, minutes, resolved, replies
     (
         "emails a link to the file, never the file itself",
@@ -155,6 +155,6 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], ro
             created_at=at(minutes),
             resolved_at=at(minutes + 1) if resolved else None,
         ).returning("id")
-        thread_id = thread.run(conn).fetchone()[0]
+        [thread_id] = records.fetch_values(conn, int, thread)
         for reply in replies:
             records.insert(records.PlanReply, thread_id=thread_id, body=reply, created_at=at(minutes + 2)).run(conn)

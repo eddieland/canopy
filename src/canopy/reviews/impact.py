@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import path_patterns, records, sql
 from canopy.core import review_result as result
@@ -27,9 +27,9 @@ if TYPE_CHECKING:
 
 #: The paths whose change makes a review of every repository `high`: CI's workflows. A repository's entry in the map
 #: adds to them and cannot remove them, so a commit to the shared workspace file cannot take CI off (TRUST_MODEL T7).
-ALWAYS = (".github/workflows/",)
+ALWAYS: Final = (".github/workflows/",)
 #: How much of a matched path a note shows: its name is the PR author's text.
-MAX_SHOWN_PATH = 200
+MAX_SHOWN_PATH: Final = 200
 
 
 @dataclass(frozen=True)
@@ -75,19 +75,15 @@ def paths_for(repo: Repo | None) -> tuple[str, ...]:
 def matched(entries: Iterable[str], changed: Iterable[str]) -> Match | None:
     """The first of `changed`, in order, that one of `entries` covers.
 
-    An entry covers the paths it matches and everything under them, compared by whole components: `.agents/` and
-    `.agents` both cover `.agents/x.md`, and neither `.agentsrc`. Within a component `*` matches any run of characters
-    and `?` one; a component `**` matches any number of components, none included, so `**/OWNERS` covers `OWNERS` and
-    `services/billing/OWNERS`, and `services/*/migrations/` covers `services/billing/migrations/0001.py`.
+    An entry covers what `path_patterns.covers` says it does.
 
     Returns:
         The path and the entry that covers it, or None when no entry covers any of `changed`.
     """
-    patterns = [(entry, entry.removesuffix("/").split("/")) for entry in entries]
+    entries = tuple(entries)
     for path in sorted(changed):
-        components = path.split("/")
-        for entry, parts in patterns:
-            if path_patterns.covers(parts, components):
+        for entry in entries:
+            if path_patterns.covers(entry, path):
                 return Match(path, entry)
     return None
 

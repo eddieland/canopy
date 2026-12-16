@@ -1,4 +1,4 @@
-"""The outline of a repository's code a run's prompt starts with: a directory tree (DESIGN §46, ROADMAP M70 stage 1).
+"""The outline of a repository's code a run's prompt starts with: a directory tree (DESIGN §47, ROADMAP M70 stage 1).
 
 An agent starts a run knowing nothing of its repository but where it is. The outline is the tree git holds for it, from
 `git ls-tree -r` and nothing else: no parser, no index, and no read of a working tree a run can write. The directories
@@ -23,7 +23,7 @@ import re
 from collections import Counter
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import git_tools, hostgit, path_patterns
 from canopy.core.memory_text import hidden_char, visible
@@ -37,19 +37,19 @@ if TYPE_CHECKING:
 #: same bytes as without one.
 OUTLINE = "OUTLINE"
 #: The longest path an outline holds; a longer one is dropped, as one with a hidden character is.
-MAX_PATH = 200
+MAX_PATH: Final = 200
 #: How many of an opened directory's own files are listed by name; the rest are counted.
-MAX_FILES_SHOWN = 40
+MAX_FILES_SHOWN: Final = 40
 #: How many of the directories the work's words rank are tried, best first.
-MAX_SEEDS = 200
+MAX_SEEDS: Final = 200
 #: How much of a text `words` reads: a ticket's body can be a pasted log.
-MAX_TEXT = 20_000
+MAX_TEXT: Final = 20_000
 #: The shortest word that ranks: shorter ones match too many names to tell a directory from another.
-MIN_WORD = 3
+MIN_WORD: Final = 3
 #: How many characters of git's listing are read; a tree past it is outlined from what was read, and says so.
-MAX_LISTING = 50_000_000
+MAX_LISTING: Final = 50_000_000
 #: How long one git command may take.
-TIMEOUT_SECONDS = 30
+TIMEOUT_SECONDS: Final = 30
 #: How many directories the fill may try to open once the work's own are, and how many in a row may not fit.
 _MAX_FILL = 2000
 _MAX_MISSES = 50
@@ -68,8 +68,8 @@ _INTRO = (
 _WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
 
-# Words too common in a ticket's prose to say what it is about, which a file named for a sentence would still match.
-_COMMON = frozenset(
+#: Words too common in a ticket's prose to say what it is about, which a file named for a sentence would still match.
+_COMMON: Final = frozenset(
     re.findall(
         r"[a-z]+",
         "about add added adds after all also and any are been before between but can could did does done each every "
@@ -131,13 +131,12 @@ def render(listing: Listing, about: About, *, bound: int, exclude: Collection[st
         The tree, each line quoted, then a line of the harness's own counting its files; None for a tree with no file
         to show.
     """
-    patterns = [entry.removesuffix("/").split("/") for entry in exclude]
     root = _Dir("", None)
     index = {"": root}
     dropped = 0
     for path in listing.paths:
         parts = path.split("/")
-        if any(path_patterns.covers(pattern, parts) for pattern in patterns):
+        if any(path_patterns.covers(entry, path) for entry in exclude):
             continue
         if not _shown(path):
             dropped += 1

@@ -29,24 +29,24 @@ class Forget(Row):
     id: int
     ticket_key: str
     at: str
-    # `cli` or `web`; None, with `prs`, for a forget made before forgets were recorded.
+    #: `cli` or `web`; None, with `prs`, for a forget made before forgets were recorded.
     channel: str | None
-    # The ticket's newest run and message then: the loop reads only later ones.
+    #: The ticket's newest run and message then: the loop reads only later ones.
     run_id: int | None
     message_id: int | None
     branch: str | None
-    # A JSON array of its units' PR URLs.
+    #: A JSON array of its units' PR URLs.
     prs: str | None
 
 
 @dataclass(frozen=True)
 class Attachment(Row):
-    """A text file the operator attached to a ticket or a task, for its runs to read as data (DESIGN §22)."""
+    """A text file the operator attached to a ticket, a task, or an epic, for its runs to read as data (DESIGN §22)."""
 
     TABLE: ClassVar[LiteralString] = "attachments"
 
     id: int
-    #: `ticket` and the ticket's key, or `task` and its id.
+    #: `ticket` and the ticket's key, or `task` or `epic` and its id.
     subject_kind: str
     subject_id: str
     #: What runs see it as: a plain file name, unique among the subject's attachments not removed.
@@ -72,9 +72,9 @@ class Start(Row):
     subject_id: str
     status: StartStatus
     started_at: str
-    # When the operator stopped it; None while it is started.
+    #: When the operator stopped it; None while it is started.
     stopped_at: str | None
-    # The channel of the latest start or stop.
+    #: The channel of the latest start or stop.
     channel: str
 
 

@@ -1,22 +1,25 @@
 """`canopy chore install` (DESIGN §19): an example chore canopy ships, set up in a workspace, owned by the command."""
 
 import re
+import shlex
 import shutil
 import tomllib
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
 
-from canopy.chores import install
+from canopy.chores import execute, install, start
 from canopy.cli.main import main
 from canopy.core import config, workspace
 from canopy.infra import resources
 from canopy.runtime import definitions
-from tests.canopy.helpers import in_run
+from canopy.runtime.implementation import Version
+from tests.canopy.helpers import context, in_run
 from tests.conftest import CanopyEnv
 
-PRIVATE = """\
+PRIVATE: Final = """\
 # My labels.
 [tracker]
 labels = ["agent-ready-tester"]
@@ -57,9 +60,10 @@ def test_an_example_that_runs_an_agent_of_canopys_naming_comes_with_it_and_runs_
         assert copied is not None
         assert copied == agent_dir / "agents" / f"{agent[1]}.md"
         assert copied.read_text() == (resources.example_chores_dir() / "agents" / copied.name).read_text()
-        assert config.load(canopy_env.root).chores[name].cmd == f"env OPENCODE_CONFIG_DIR={agent_dir} {cmd}"
+        expected = f"env OPENCODE_CONFIG_DIR={agent_dir} {apart(cmd, canopy_env.runtime)}"
+        assert config.load(canopy_env.root).chores[name].cmd == expected
         came_with += 1
-    assert came_with == 3
+    assert came_with == 4
 
 
 def test_install_writes_the_prompt_and_the_table_and_keeps_the_rest(
@@ -88,9 +92,22 @@ def test_install_writes_the_prompt_and_the_table_and_keeps_the_rest(
     assert chore.prompt == prompt
     assert chore.cwd == canopy_env.root.absolute()
     assert chore.cmd == (
-        f"env OPENCODE_CONFIG_DIR={agent.parent.parent} opencode run --agent canopy-memory-tickets --format json "
-        "--title={title} {prompt}"
+        f"env OPENCODE_CONFIG_DIR={agent.parent.parent} "
+        + apart("opencode run --agent canopy-memory-tickets --format json --title={title} {prompt}", canopy_env.runtime)
     )
+
+
+def test_under_opencode_2_every_example_runs_its_agent_on_a_private_server(canopy_env: CanopyEnv) -> None:
+    """On the shared background service, the config directory the command sets never reaches the run (#2367)."""
+    canopy_env.write_private(PRIVATE)
+    ws = workspace.find(canopy_env.root)
+    for name in install.available():
+        install.install(ws, name)
+    for name, chore in config.load(canopy_env.root).chores.items():
+        if chore.cmd is None or "opencode run" not in chore.cmd:
+            continue
+        words = shlex.split(chore.cmd)
+        assert ("--standalone" in words) == (canopy_env.runtime == Version.TWO), name
 
 
 def test_installing_again_replaces_the_prompt_and_the_whole_table(
@@ -133,6 +150,50 @@ def test_the_agents_copy_stays_as_installed_until_the_chore_is_installed_again(
     assert sorted(p.name for p in agent.parent.iterdir()) == [agent.name]
 
 
+def test_an_installed_chores_agent_gets_the_model_config_chooses_each_time_the_chore_runs(
+    canopy_env: CanopyEnv,
+) -> None:
+    """Its own `model`, else `runtime.models.chore`, as `canopy-chore` runs: never the runtime's default unasked."""
+    canopy_env.write_private(PRIVATE)
+    agent = install.install(workspace.find(canopy_env.root), "briefing").agent
+    assert agent is not None
+    shipped = agent.read_text()
+
+    def prepared(shared: str | None, own: str | None) -> tuple[str | None, list[str]]:
+        """Set both models, get the chore ready to run, and return the model it asks for and its command."""
+        canopy_env.configure(canopy_env.user_file, {"runtime": {"models": {"chore": shared}}})
+        canopy_env.configure(canopy_env.private_file, {"chores": {"briefing": {"model": own}}})
+        ctx = context(canopy_env)
+        chore = ctx.config.chores["briefing"]
+        _, command, _ = execute.prepare(ctx, "briefing", chore, "prompt")
+        return start.asked_model(ctx.config, chore), list(command.argv)
+
+    asked, argv = prepared("acme/fake-model-1", None)
+    assert asked == "acme/fake-model-1"
+    assert agent.read_text() == shipped.replace("# canopy: model\n", '# canopy: model\nmodel: "acme/fake-model-1"\n')
+    assert agent.stat().st_mode & 0o777 == 0o600
+    # Its own model beats the chores', on the same agent: no copy of canopy's chore agent runs in its place.
+    asked, own_argv = prepared("acme/fake-model-1", "acme/fake-model-2@high")
+    assert asked == "acme/fake-model-2@high"
+    assert '\n# canopy: model\nmodel: "acme/fake-model-2"\nvariant: "high"\npermission:' in agent.read_text()
+    assert own_argv == argv
+    assert argv[argv.index("--agent") + 1] == "canopy-briefing"
+    # With neither, it is the runtime's default again, by the operator's choice.
+    assert prepared(None, None) == (None, argv)
+    assert agent.read_text() == shipped
+    # A copy an earlier canopy installed has no line for it: it runs as it did until a model is chosen, then says how.
+    agent.write_text(shipped.replace("# canopy: model\n", ""))
+    prepared(None, None)
+    with pytest.raises(execute.SetupError, match=r"has no line '# canopy: model'.*`canopy chore install briefing`"):
+        prepared("acme/fake-model-1", None)
+    agent.write_bytes(b"\xff")
+    with pytest.raises(execute.SetupError, match="it is not UTF-8"):
+        prepared("acme/fake-model-1", None)
+    agent.unlink()
+    with pytest.raises(execute.SetupError, match="cannot write the chore's model into its agent"):
+        prepared("acme/fake-model-1", None)
+
+
 def test_install_refuses_to_hide_the_user_files_chores(
     canopy_env: CanopyEnv,
     capsys: pytest.CaptureFixture[str],
@@ -171,7 +232,7 @@ def test_install_lists_the_examples_and_refuses_an_unknown_one_a_missing_file_an
     assert main(["chore", "install"]) == 0
     assert capsys.readouterr().out.split() == install.available()
     assert main(["chore", "install", "nope"]) == 1
-    assert "no example chore named 'nope'; there are: build-health, " in capsys.readouterr().err
+    assert "no example chore named 'nope'; there are: briefing, build-health, " in capsys.readouterr().err
     assert main(["chore", "install", "build-health"]) == 1
     assert f"there is no private config at {canopy_env.private_file}" in capsys.readouterr().err
     canopy_env.write_private(PRIVATE)
@@ -179,3 +240,8 @@ def test_install_lists_the_examples_and_refuses_an_unknown_one_a_missing_file_an
         assert main(["chore", "install", "build-health"]) == 1
         assert "chore install refused (inside_run)" in capsys.readouterr().err
     assert "chores" not in tomllib.loads(canopy_env.private_file.read_text())
+
+
+def apart(cmd: str, runtime: Version) -> str:
+    """An example's `cmd` as installed for `runtime`: on a private server of its own under OpenCode 2."""
+    return cmd.replace("opencode run", "opencode run --standalone") if runtime == Version.TWO else cmd

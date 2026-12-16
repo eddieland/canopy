@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from canopy.core import checklists
 from canopy.core.config import load
 from canopy.core.vocab import RunKind
+from canopy.reviews import impact
 from tests.canopy.helpers import checklists_dir
+from tests.conftest import git
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -17,7 +19,7 @@ if TYPE_CHECKING:
     from tests.conftest import CanopyEnv
 
 #: A list of three items: one with both fields, one with neither, and one whose rule holds a heading of its own.
-LIST = """\
+LIST: Final = """\
 
 ## general-types
 paths: src/**/*.py, packages/
@@ -57,6 +59,44 @@ def test_a_list_parses_into_its_items(canopy_env: CanopyEnv) -> None:
     assert found.text == LIST.strip()
 
 
+def test_a_retired_item_stays_in_its_file_and_reaches_no_run(canopy_env: CanopyEnv) -> None:
+    text = (
+        "## general-types\nA parameter takes the most general type.\n\n"
+        "## trailing-commas\npaths: **/*.py\nstatus: retired\nnote: enforced by the linter\n\nA trailing comma.\n\n"
+        "## gone\nstatus: retired\n\n"
+        "## newspaper-order\nstatus: active\nPublic names first.\n"
+    )
+    (checklists_dir(canopy_env) / "repo.md").write_text(text)
+    cfg = load(canopy_env.root, canopy_env.user_file)
+    found = checklists.load(cfg, "repo")
+    assert found is not None
+    # Asked: only the items still active, in order. A retired item needs no rule, and keeps its note.
+    assert found.ids() == ["general-types", "newspaper-order"]
+    trailing, gone = found.retired
+    assert (trailing.id, trailing.paths, trailing.note, trailing.retired) == (
+        "trailing-commas",
+        ("**/*.py",),
+        "enforced by the linter",
+        True,
+    )
+    assert (gone.id, gone.rule) == ("gone", "")
+    # The text a run reads, and canopy's hook prints, holds no retired section.
+    assert found.text == (
+        "## general-types\nA parameter takes the most general type.\n\n## newspaper-order\nstatus: active\n"
+        "Public names first."
+    )
+    assert checklists.retired_items(cfg, ["repo", "other"]) == {("repo", "trailing-commas"), ("repo", "gone")}
+
+
+def test_a_list_whose_every_item_is_retired_is_no_list(canopy_env: CanopyEnv) -> None:
+    (checklists_dir(canopy_env) / "repo.md").write_text("## one\nstatus: retired\nRule one.\n")
+    cfg = load(canopy_env.root, canopy_env.user_file)
+    found = checklists.load(cfg, "repo")
+    assert found is not None
+    assert (found.ids(), found.text) == ([], "")
+    assert checklists.for_repos(cfg, ["repo"]) == []
+
+
 def test_a_repository_without_a_list_has_none(canopy_env: CanopyEnv) -> None:
     cfg = load(canopy_env.root, canopy_env.user_file)
     assert cfg.paths.checklists is None
@@ -81,6 +121,65 @@ def test_the_lists_are_written_each_under_its_repository(canopy_env: CanopyEnv) 
     assert (answers / checklists.DIR).stat().st_mode & 0o077 == 0
 
 
+def test_a_list_whose_items_name_paths_is_written_item_by_item_too(tmp_path: Path) -> None:
+    """For the hook, which prints the items a push asks alone, each item's text and its paths as git's pathspecs."""
+    listed = checklists.Checklist("api", *checklists.parse("api", LIST))
+    checklists.write(tmp_path, [listed])
+    items = checklists.items_of(tmp_path, "api")
+    assert items.stat().st_mode & 0o077 == 0
+    assert (items / checklists.PATHS_FILE).read_text() == (
+        "general-types\t:(top,glob)src/**/*.py\t:(top,glob)src/**/*.py/**\t:(top,glob)packages\t:(top,glob)packages/**\n"
+        "newspaper-order\ndoc-comments\n"
+    )
+    assert (items / "newspaper-order.md").read_text() == (
+        "## newspaper-order\n\nA module reads top-down: public names first, helpers below their first caller.\n"
+    )
+    assert (items / "doc-comments.md").read_text().endswith("`#: Seconds a lease is held.`\n")
+    # A list none of whose items names a path is asked whole, and needs none.
+    checklists.write(tmp_path, [checklists.Checklist("web", *checklists.parse("web", "## one\nRule one.\n"))])
+    assert not checklists.items_of(tmp_path, "web").exists()
+
+
+#: Paths of a repository, each a file, and the entries a test compares over them.
+_PATHS: Final = (
+    "OWNERS",
+    "top.py",
+    ".agentsrc",
+    ".agents/x.md",
+    "src/a/x.py",
+    "src/b.py",
+    "services/billing/OWNERS",
+    "services/billing/migrations/0001.sql",
+    "services/billing/migrations-old/0001.sql",
+    "docs/TRUST_MODEL.md",
+)
+_ENTRIES: Final = (
+    ".agents/",
+    ".agents",
+    "src/",
+    "src/**/*.py",
+    "**/OWNERS",
+    "services/*/migrations/",
+    "*.py",
+    "src/*",
+    "docs/TRUST_MODEL.md",
+    "s?c",
+    "**",
+)
+
+
+@pytest.mark.parametrize("entry", _ENTRIES)
+def test_the_pathspecs_cover_what_a_high_impact_path_does(tmp_path: Path, entry: str) -> None:
+    """git, which the hook asks, reads an entry's pathspecs as a review reads a `high_impact_paths` entry."""
+    git("init", "--quiet", cwd=tmp_path)
+    for path in _PATHS:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("x\n")
+    git("add", "--all", cwd=tmp_path)
+    found = git("ls-files", "--full-name", "--", *checklists.pathspecs(entry), cwd=tmp_path / "src").splitlines()
+    assert sorted(found) == sorted(p for p in _PATHS if impact.matched([entry], [p]) is not None)
+
+
 def test_no_list_writes_no_file(tmp_path: Path) -> None:
     checklists.write(tmp_path, [])
     assert list(tmp_path.iterdir()) == []
@@ -99,6 +198,9 @@ def test_no_list_writes_no_file(tmp_path: Path) -> None:
         ("## one\npaths: /etc/passwd\nRule.\n", "item one: paths entry '/etc/passwd' must be a path"),
         ("## one\npaths: src/[ab]/\nRule.\n", "item one: paths entry 'src/[ab]/' must be a path"),
         ("## one\nseverity: critical\nRule.\n", "item one: severity is one of blocking, major, minor, not 'critical'"),
+        ("## one\nstatus: dropped\nRule.\n", "item one: status is one of active, retired, not 'dropped'"),
+        ("## one\nstatus: active\n\n## two\nRule.\n", "item one has no rule"),
+        ("## one\nnote: a\nnote: b\nRule.\n", "item one has two 'note:' lines"),
     ],
 )
 def test_a_text_that_is_not_a_list_is_refused(text: str, error: str) -> None:

@@ -1,4 +1,4 @@
-"""The outline of its repositories' code in a worker's, a planner's, and a task's prompt (DESIGN §46, ROADMAP M70).
+"""The outline of its repositories' code in a worker's, a planner's, and a task's prompt (DESIGN §47, ROADMAP M70).
 
 At `index.outline = "tree"` an `implement`'s, a `resume`'s, a plan's, a feedback plan's, and a task's prompt holds a
 directory tree of each repository the run works in, opened by the ticket's or the task's words or by what the branch
@@ -8,6 +8,7 @@ changed; at `off`, the default, it holds none.
 import json
 import sqlite3
 from pathlib import Path
+from typing import Final
 
 from canopy.core import db
 from canopy.core.vocab import ResumeReason, RunKind, RunStatus
@@ -36,7 +37,7 @@ from tests.canopy.scenario_helpers import Scenario, dispatches, feedback_planned
 from tests.conftest import TRACKER_SOURCE, CanopyEnv, GitPool, git
 
 #: A repository's files, as its base branch holds them.
-FILES = (
+FILES: Final = (
     "README.md",
     "services/billing/invoices/render.py",
     "services/billing/invoices/totals.py",

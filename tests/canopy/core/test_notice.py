@@ -8,9 +8,10 @@ import io
 import os
 import sqlite3
 import sys
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import override
+from typing import Final, override
 from unittest import mock
 
 import pytest
@@ -38,8 +39,8 @@ from tests.canopy.scenario_helpers import FEEDBACK_RED, Scenario, dispatches, gi
 from tests.canopy.web_helpers import DEFAULT_CAPACITY, refused, signed_in_client
 from tests.conftest import CanopyEnv, GitPool
 
-OUTAGE = "Artifactory is down: CI builds that fetch dependencies will likely fail."
-SECTION = "## Notice from the operator\n\n"
+OUTAGE: Final = "Artifactory is down: CI builds that fetch dependencies will likely fail."
+SECTION: Final = "## Notice from the operator\n\n"
 
 
 def notice_of(prompt: str) -> str | None:
@@ -150,7 +151,7 @@ def test_an_override_without_the_placeholder_refuses_only_while_a_notice_is_in_f
         pytest.param([OUTAGE, "--for", "90"], "bad_duration", id="no unit"),
     ],
 )
-def test_a_notice_is_bounded_when_it_is_set(scenario: Scenario, args: list[str], guard: str) -> None:
+def test_a_notice_is_bounded_when_it_is_set(scenario: Scenario, args: Iterable[str], guard: str) -> None:
     # So no dispatch fails on a notice's size: the operator hears it now, not from a refused run later.
     assert f"notice refused ({guard})" in scenario.operator("notice", *args, code=1).err
     assert scenario.conn.execute("SELECT count(*) FROM notices").fetchone()[0] == 0
@@ -167,7 +168,7 @@ def test_a_dash_reads_the_notice_from_stdin(scenario: Scenario) -> None:
     [["--clear", OUTAGE], ["--clear", "--for", "1h"], ["--for", "1h"]],
     ids=["clear with text", "clear with --for", "--for alone"],
 )
-def test_notice_usage(scenario: Scenario, args: list[str]) -> None:
+def test_notice_usage(scenario: Scenario, args: Iterable[str]) -> None:
     scenario.operator("notice", *args, code=2)
 
 
