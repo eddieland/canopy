@@ -253,6 +253,76 @@ def test_a_requests_model_runs_each_of_its_reviews_and_no_other_prs(
     assert scenario.review(reviews("b" * 40, other), reviewer=reviewer_reports(CLEAN)).row.model == OTHER
 
 
+def test_a_request_on_several_models_is_reviewed_once_on_each_side_by_side(
+    requests_env: CanopyEnv,
+    scenario: Scenario,
+    opencode_state: Path,
+    agent_log: Path,
+    git_pool: GitPool,
+) -> None:
+    # #2434: one review of the same head on each model, to weigh one against the other.
+    listed(opencode_state, MODEL, OTHER)
+    scenario.configures(capacity={"max_reviews": 2})
+    out = scenario.operator("start", PR, "--review", "--model", MODEL, "--model", OTHER).out
+    assert out.endswith(f"It is reviewed once on each of {MODEL}, {OTHER}, side by side.\n")
+    [request] = review_requests.open_requests(scenario.conn)
+    assert (request.model, review_requests.models_of(scenario.conn, request.id)) == (None, [MODEL, OTHER])
+    assert f"  models: {MODEL}, {OTHER}\n" in scenario.operator("show", PR).out
+    both = scenario.reviews_each(reviews(head(git_pool), PR), reviewer=reviewer_reports(FINDINGS))
+    assert [(r.row.model, r.row.persona, r.status, r.row.tick_id) for r in both] == [
+        (MODEL, "canopy", "done", both[0].row.tick_id),
+        (OTHER, "canopy", "done", both[0].row.tick_id),
+    ]
+    # The request ends once each model has had its review; each review keeps its own draft, and each counts.
+    assert requests_of(scenario.conn) == [(PR, "cli", "reviewed")]
+    hashes = {scenario.operator("review", "draft", str(r.id)).out.splitlines()[0] for r in both}
+    assert len(hashes) == 2
+    shown = scenario.operator("show", PR).out
+    assert f"  on {MODEL}\n" in shown
+    assert f"  on {OTHER}\n" in shown
+    assert "Reviews (2):" in shown
+
+
+def test_a_request_on_several_models_waits_for_each_and_starts_none_twice(
+    requests_env: CanopyEnv,
+    scenario: Scenario,
+    opencode_state: Path,
+    git_pool: GitPool,
+) -> None:
+    listed(opencode_state, MODEL, OTHER)
+    scenario.operator("start", PR, "--review", "--model", MODEL, "--model", OTHER, "--persona", "skeptic")
+    first = scenario.review(reviews(head(git_pool), PR), reviewer=reviewer_reports(CLEAN)).row
+    assert (first.model, first.persona) == (MODEL, "skeptic")
+    # One model reviewed: the request stays open for the other, and a second review starts on it alone.
+    assert requests_of(scenario.conn) == [(PR, "cli", None)]
+    second = scenario.review(reviews(head(git_pool), PR), reviewer=reviewer_reports(CLEAN)).row
+    assert (second.model, second.persona) == (OTHER, "skeptic")
+    assert requests_of(scenario.conn) == [(PR, "cli", "reviewed")]
+
+
+def test_several_models_with_several_personas_are_refused_and_one_model_replaces_several(
+    requests_env: CanopyEnv,
+    scenario: Scenario,
+    opencode_state: Path,
+) -> None:
+    listed(opencode_state, MODEL, OTHER)
+    both = ("--persona", "skeptic", "--persona", "explainer", "--model", MODEL, "--model", OTHER)
+    err = scenario.operator("start", PR, "--review", *both, code=1).err
+    assert "start refused (models_and_personas):" in err
+    assert requests_of(scenario.conn) == []
+    scenario.operator("start", PR, "--review", "--persona", "skeptic", "--persona", "explainer")
+    err = scenario.operator("start", PR, "--review", "--model", MODEL, "--model", OTHER, code=1).err
+    assert "start refused (models_and_personas):" in err
+    # One persona: several models go with it, and asking again with one model replaces them.
+    scenario.operator("start", PR, "--review", "--persona", "skeptic", "--model", MODEL, "--model", OTHER)
+    [request] = review_requests.open_requests(scenario.conn)
+    assert review_requests.models_of(scenario.conn, request.id) == [MODEL, OTHER]
+    again = scenario.operator("start", PR, "--review", "--model", OTHER).out
+    assert again == f"{PR} was already requested for review. Its reviews run on {OTHER}.\n"
+    [request] = review_requests.open_requests(scenario.conn)
+    assert (request.model, review_requests.models_of(scenario.conn, request.id)) == (OTHER, [])
+
+
 def test_a_requests_model_takes_the_place_of_its_tickets_reviewer_override(
     requests_env: CanopyEnv,
     scenario: Scenario,

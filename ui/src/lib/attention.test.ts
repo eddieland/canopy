@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { mockTickets } from '@/api/mocks'
-import type { AttentionItem } from '@/api/types'
+import type { AttentionItem, LeftFeedback } from '@/api/types'
 
 import {
     ask,
@@ -13,6 +13,7 @@ import {
     countBySeverity,
     feedbackPlanOf,
     feedbackPlanReview,
+    leftBeforeMerge,
     nextWaiting,
     oldestWaiting,
     pullRequestOf,
@@ -364,5 +365,43 @@ describe('shownDetail', () => {
         expect(shownDetail({ ...question, detail: 'run `canopy reply ABC-1` first' })).toBe(
             'run `canopy reply ABC-1` first',
         )
+    })
+})
+
+const left = (number: number, pr_url: string): LeftFeedback => ({
+    number,
+    repo: 'web',
+    pr_url,
+    item: 'comment',
+    id: number,
+    author: 'carol',
+    path: 'src/a.ts',
+    line: 1,
+    url: null,
+    body: 'Nit.',
+    reason: 'optional',
+    decider: 'overseer',
+    tick_id: 2,
+})
+
+describe('leftBeforeMerge', () => {
+    const at = '2026-10-08T12:00:00Z'
+    const pr88 = 'https://github.com/acme/web/pull/88'
+    const pr91 = 'https://github.com/acme/web/pull/91'
+    const items = [left(1, pr88), left(2, pr91), left(3, pr88)]
+
+    it("is a ready-to-merge item's left feedback on the PR its detail names, oldest first", () => {
+        const ready = { ...item('a', 'ready_to_merge', at), detail: `${pr88} is approved by a person` }
+        expect(leftBeforeMerge(ready, items).map((l) => l.number)).toEqual([1, 3])
+    })
+
+    it("is all of the ticket's when the detail names no PR", () => {
+        expect(leftBeforeMerge(item('a', 'ready_to_merge', at), items)).toHaveLength(3)
+    })
+
+    it('is none on any other item, a PR waiting on a reviewer included', () => {
+        const review = { ...item('a', 'needs_reviewer', at), detail: `${pr88} passes its checks` }
+        expect(leftBeforeMerge(review, items)).toEqual([])
+        expect(leftBeforeMerge(item('a', 'worker_failed', at), items)).toEqual([])
     })
 })

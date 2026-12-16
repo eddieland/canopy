@@ -465,7 +465,8 @@ promises:
 - **The operator alone chooses.** A run's model is its ticket's override for its agent, else that agent's default in
   `[runtime.models]`, else the runtime's default, fixed when the run starts; a chore's own `model` comes before the
   chore's default (§19). A review request may name a model for its reviews, in every persona, which comes before
-  the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is. A model
+  the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is; or
+  several models, one review on each of the same head, side by side, with one persona at most. A model
   may name the variant it runs at, such as a reasoning effort, as
   `provider/model@variant`. `runtime.models` is private (T7): a model
   is what the operator's spend buys, and its provider is sent the ticket and the code. The web UI's settings page
