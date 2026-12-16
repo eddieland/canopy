@@ -20,6 +20,7 @@ direction is stricter. `load` enforces scopes and the tighten rule per file, mer
 
 from __future__ import annotations
 
+import datetime as dt
 import ipaddress
 import os
 import re
@@ -49,7 +50,7 @@ from pydantic import (
 )
 
 from canopy.core import agent_models, bash_allows, chore_result, contract, event_names, hostgit
-from canopy.core.vocab import MemoryMode, PlannerApproval, PoolKind, ReplyMode
+from canopy.core.vocab import MemoryMode, PlanEffort, PlannerApproval, PoolKind, ReplyMode
 from canopy.infra import procs, tracing
 from canopy.infra.metrics import Metrics  # noqa: TC001  (pydantic reads `Telemetry.metrics` at run time)
 from canopy.runtime import agents, invocation
@@ -449,6 +450,24 @@ def _distinct_personas(value: tuple[str, ...]) -> tuple[str, ...]:
     return value
 
 
+#: A provider's id, as the part of a model before its `/` (`agent_models.check_model`), and a prompt cache's lifetime as
+#: the runtime takes one: a whole number of milliseconds, seconds, minutes, hours, or days.
+PROVIDER_ID_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+CACHE_TTL_RE: Final = re.compile(r"[1-9][0-9]{0,5}(?:ms|s|m|h|d)")
+
+
+def _provider_id(value: str) -> str:
+    if not PROVIDER_ID_RE.fullmatch(value):
+        raise ValueError(f"{value!r} must be a provider's id, as a model's provider/ names it")
+    return value
+
+
+def _cache_ttl(value: str) -> str:
+    if not CACHE_TTL_RE.fullmatch(value):
+        raise ValueError(f"{value!r} must be a whole number and a unit, ms, s, m, h, or d, such as 1h")
+    return value
+
+
 #: The highest the `policy.max_attachment*` keys go, whatever a file says: attachments are copied into every run of
 #: their subject, and the web UI uploads one in a single request, which its server bounds (DESIGN §22).
 ATTACHMENTS_CEILING: Final = 20
@@ -475,6 +494,10 @@ BashRole = Annotated[str, AfterValidator(bash_allows.check_role)]
 #: One of canopy's agents `runtime.models` names, and the model it chooses for that agent (`canopy.core.agent_models`).
 ModelRole = Annotated[str, AfterValidator(agent_models.check_role)]
 ModelId = Annotated[StrictStr, AfterValidator(agent_models.check_model)]
+#: A provider of the runtime's, as a model's `provider/` names it, and how long it keeps a run's prompt cache, such as
+#: `1h`, sent to it as given: each provider takes its own set (`runtime.cache_ttl`).
+ProviderId = Annotated[StrictStr, AfterValidator(_provider_id)]
+CacheTtl = Annotated[StrictStr, AfterValidator(_cache_ttl)]
 BashAllows = Annotated[
     tuple[Annotated[StrictStr, AfterValidator(bash_allows.check_pattern)], ...],
     AfterValidator(bash_allows.check_patterns),
@@ -920,6 +943,101 @@ class McpServers(Section):
         return tuple(dict.fromkeys(s for names in (self.disabled, *own) for s in names))
 
 
+class WorkerModelWhen(Section):
+    """What a `[[runtime.worker_model_rules]]` rule matches: facts of a ticket's approved plan (DESIGN §13).
+
+    Each fact given must hold, and at least one is given. The step counts are the harness's own, measured from the
+    approved plan's file; `effort` is its planner's judgment, which counts only on a plan the operator approved.
+    """
+
+    #: The approved plan has at least this many `### Step` headings, as canopy counts them.
+    steps_at_least: Annotated[StrictInt, Field(ge=1)] | None = None
+    #: The approved plan has at most this many `### Step` headings.
+    steps_at_most: Annotated[StrictInt, Field(ge=0)] | None = None
+    #: Its planner judged the plan this much work. A plan approved on its planner's word alone matches no rule that
+    #: names an effort, so a planner cannot choose its worker's model.
+    effort: PlanEffort | None = None
+
+    @model_validator(mode="after")
+    def _some_fact(self) -> WorkerModelWhen:
+        if self.steps_at_least is None and self.steps_at_most is None and self.effort is None:
+            raise ValueError("names no fact: give steps_at_least, steps_at_most, or effort")
+        if (
+            self.steps_at_least is not None
+            and self.steps_at_most is not None
+            and self.steps_at_least > self.steps_at_most
+        ):
+            raise ValueError("steps_at_least is more than steps_at_most, so it matches no plan")
+        return self
+
+    def label(self) -> str:
+        """Name the rule by what it matches, as a run records which rule chose its model.
+
+        Returns:
+            Its facts as config spells them, such as `steps_at_least=3, effort=large`.
+        """
+        facts = (
+            ("steps_at_least", self.steps_at_least),
+            ("steps_at_most", self.steps_at_most),
+            ("effort", self.effort.value if self.effort is not None else None),
+        )
+        return ", ".join(f"{name}={value}" for name, value in facts if value is not None)
+
+
+class WorkerModelRule(Section):
+    """One `[[runtime.worker_model_rules]]` table: a worker model for the tickets whose approved plan it matches."""
+
+    when: WorkerModelWhen
+    #: The model, spelled as a `runtime.models` value.
+    model: ModelId
+
+
+def _iso_date(value: object) -> object:
+    # TOML reads a bare `2026-12-31` as a date; keep it as the text a draw records.
+    return value.isoformat() if isinstance(value, dt.date) else value
+
+
+def _check_date(value: str) -> str:
+    try:
+        dt.date.fromisoformat(value)
+    except ValueError as e:
+        raise ValueError(f"{value!r} is not a date: write YYYY-MM-DD") from e
+    if len(value) != len("YYYY-MM-DD"):
+        raise ValueError(f"{value!r} is not a date: write YYYY-MM-DD")
+    return value
+
+
+#: A day, `YYYY-MM-DD`, written bare or quoted.
+Day = Annotated[StrictStr, BeforeValidator(_iso_date), AfterValidator(_check_date)]
+
+
+class WorkerTrial(Section):
+    """The `[runtime.trials.worker]` table: a canary of worker models on a share of tickets, drawn at random (§13)."""
+
+    #: The models tried, each spelled as a `runtime.models` value, such as one model at several variants. Each drawn
+    #: ticket's workers run on its arm for the ticket's life.
+    arms: Annotated[tuple[ModelId, ...], Field(min_length=1)]
+    #: The share of tickets drawn into an arm, split evenly across the arms; the rest are the control, whose workers
+    #: run on the model they would have without the trial.
+    share: Annotated[StrictFloat, Field(gt=0, le=1)]
+    #: The last day a ticket is drawn. After it, the tickets drawn keep their arm, and an attention item names the
+    #: report until the table is removed.
+    until: Day
+
+    @model_validator(mode="after")
+    def _distinct(self) -> WorkerTrial:
+        if len(set(self.arms)) != len(self.arms):
+            raise ValueError("names an arm twice")
+        return self
+
+
+class Trials(Section):
+    """The `[runtime.trials]` table: model trials by agent (DESIGN §13)."""
+
+    #: The workers' trial; None for none.
+    worker: WorkerTrial | None = None
+
+
 class Runtime(Section):
     """The `[runtime]` table: agent command templates and timeouts."""
 
@@ -954,6 +1072,15 @@ class Runtime(Section):
     review_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 20
     overseer_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 15
     worker_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+    #: How long a worker's, a planner's, or a reviewer's session that ends its turn while a question in its progress
+    #: waits on the operator is held for the answer, counted from when it first asked; 0 holds none (DESIGN §41). Never
+    #: past the run's timeout, and only on version 2. Private: a held run keeps its slot (TRUST_MODEL T3).
+    question_hold_minutes: Annotated[Count, Scope.PRIVATE] = 5
+    #: How long each provider, by its id, keeps a run's prompt cache, such as `{ anthropic = "1h" }`, which canopy gives
+    #: every agent's run in its inline config: a session held for an answer longer than the provider's own, often five
+    #: minutes, reads its whole context again uncached. Empty leaves each provider's own (DESIGN §41). Version 2 only.
+    #: Private: it changes what the operator's spend buys, as a longer cache costs more to write.
+    cache_ttl: Annotated[dict[ProviderId, CacheTtl], Scope.PRIVATE] = {}
     # The skill workers open PRs with, instead of the GitHub MCP; empty means the MCP (DESIGN §8). Private: it
     # chooses what workers are told to do, which a shared workspace file must not (TRUST_MODEL T7).
     pr_skill: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_skill_name)] = ""
@@ -975,6 +1102,15 @@ class Runtime(Section):
     #: `*@xhigh` a variant of every model. It hides, never forbids: `models` or a ticket may still name one (DESIGN
     #: §13). Private, as `models` is.
     hide_models: Annotated[tuple[NonBlank, ...], Scope.PRIVATE] = ()
+    #: Models for a ticket's workers by the size of its approved plan, the first rule that matches choosing, in place of
+    #: `models.worker` (DESIGN §13). Chosen once, at a ticket's first implement after its plan is approved, and kept by
+    #: its resumes; a ticket's override comes first. Private, as `models` is (TRUST_MODEL T7).
+    worker_model_rules: Annotated[tuple[WorkerModelRule, ...], Scope.PRIVATE] = ()
+    #: Model trials by agent: a share of tickets, drawn at random at their first implement after their plan is
+    #: approved and within its size, run on a candidate model, beside a control, for `canopy trial report` to compare
+    #: (DESIGN §13). An arm comes before `worker_model_rules`; a ticket's override comes first. Private, as `models` is
+    #: (TRUST_MODEL T7).
+    trials: Annotated[Trials, Scope.PRIVATE] = Field(default_factory=Trials)
     #: Models, each as `provider/model`, that are routers: a name a provider serves by picking one of its models for
     #: each request, so another model serving its run is its job, and the web UI says the run was sent on, not that
     #: the model missed. A model whose id ends in `/auto` is one already and need not be named. Private, as `models`
@@ -1007,6 +1143,13 @@ class Runtime(Section):
             return data
         defaults = {key: _default_cmd(agent, version) for key, agent in _AGENT_CMDS.items() if key not in data}
         return {**data, **defaults}
+
+    @model_validator(mode="after")
+    def _cache_on_two(self) -> Runtime:
+        # Version 1 has no setting for it, so a key that would do nothing is refused rather than kept.
+        if self.cache_ttl and self.version is Version.ONE:
+            raise ValueError("runtime.cache_ttl needs runtime.version 2: version 1 has no prompt cache setting")
+        return self
 
     @model_validator(mode="after")
     def _sandboxed_once(self) -> Runtime:
@@ -1199,6 +1342,10 @@ class Loop(Section):
     # A tick runs no overseer, so dispatches nothing, while the state directory's or the workspace's filesystem has less
     # than this many MiB free (DESIGN §6 step 5). `0` turns the check off.
     min_free_disk_mib: Annotated[Count, Scope.PRIVATE] = 2048
+    #: Whether a tick runs the overseer once for each subject left to it, each run given that subject alone (§40),
+    #: rather than once, given the whole state block. Off by default, chosen conservatively for the operator to turn on
+    #: ahead of M40's live check: it changes how often the overseer runs, so what it spends.
+    overseer_per_subject: Annotated[StrictBool, Scope.PRIVATE] = False
 
     @model_validator(mode="after")
     def _cap_not_below_interval(self) -> Loop:

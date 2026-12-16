@@ -27,11 +27,12 @@ const VARIANT_GONE = 'variant no longer listed; its next run is refused'
  * model chosen now pinned at the top and checked wherever it is, whatever sets it. What is typed finds each row by its
  * own id alone, the pinned one set aside, so a variant typed and Enter picks the first model at that variant. Picking
  * one hands it to `onChoose` and closes the list; `clear`, below the list rather than in it, so a long list never
- * scrolls it away, hands it null. The trigger ends a long id in an ellipsis, the whole of it on hover, and stays in the
- * keyboard's reach while a choice saves, so the focus comes back to it once the list closes; it opens nothing until the
- * save is done. A model or variant the runtime no longer lists refuses the agent's next run rather than run it on
- * another: the trigger is in the failure color once the list says so, and the pinned row says why under it. A model
- * hidden is still listed, so one chosen that is hidden is pinned as any other.
+ * scrolls it away, hands it null, with `caution` above it, what a choice would do besides. The trigger ends a long id
+ * in an ellipsis, the whole of it on hover, and stays in the keyboard's reach while a choice saves, so the focus comes
+ * back to it once the list closes; it opens nothing until the save is done. A model or variant the runtime no longer
+ * lists refuses the agent's next run rather than run it on another: the trigger is in the failure color once the list
+ * says so, and the pinned row says why under it. A model hidden is still listed, so one chosen that is hidden is pinned
+ * as any other.
  */
 export function ModelPicker({
     current,
@@ -47,6 +48,7 @@ export function ModelPicker({
     eager = false,
     saving,
     disabled = false,
+    caution,
     onChoose,
     testId,
 }: {
@@ -76,6 +78,8 @@ export function ModelPicker({
     saving?: { model: string | null }
     /** Whether the menu is closed to choices, as while what it belongs to is sent. */
     disabled?: boolean
+    /** What a choice here does besides choose the model, said at the list's foot before one is made. */
+    caution?: string
     /** Hears a model picked, or null for `clear`. */
     onChoose: (model: string | null) => void
     /** The trigger's test id. */
@@ -264,6 +268,7 @@ export function ModelPicker({
                 </Command>
                 {/* Out of the list, so it stays in sight however far the list scrolls; a Tab from the field. */}
                 <div className="border-t border-border p-1">
+                    {caution !== undefined && <p className="px-2 py-1.5 text-xs text-muted-foreground">{caution}</p>}
                     <Button
                         variant="ghost"
                         size="sm"

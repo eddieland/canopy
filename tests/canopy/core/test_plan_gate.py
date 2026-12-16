@@ -33,8 +33,8 @@ from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import TRACKER_SOURCE, CanopyEnv, GitPool
 
 TEXT: Final = "# Plan for PROJ-1\n\n## repo\n\nAdd the button.\n"
-#: `canopy plan KEY`, asking for a plan, and its two flags.
-VERBS: Final[tuple[tuple[str, ...], ...]] = ((), ("--skip",), ("--approve",))
+#: `canopy plan KEY`, asking for a plan, its two flags, and approving its split (ROADMAP M74).
+VERBS: Final[tuple[tuple[str, ...], ...]] = ((), ("--skip",), ("--approve",), ("--approve", "--split"))
 UNPLANNED: Final = "PROJ-1 needs a plan before its implement, and {}; dispatch `plan` or wait for it"
 #: The workspace's policy, asking for a plan the operator approves before any `implement` (DESIGN §25).
 APPROVE: Final = {"plan": "approve"}

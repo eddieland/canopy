@@ -202,6 +202,7 @@ describe('ticketDescription', () => {
             effort: null,
             split: null,
             split_reason: null,
+            split_approved: false,
             steps: 2,
             large: false,
             epic_plan: null,
@@ -216,6 +217,7 @@ describe('ticketDescription', () => {
             edited: false,
             changed_since_approval: false,
             ticket_changed: [],
+            epic_changed: [],
             persona: null,
         }
         const plans: TicketPlans = { ...NO_PLAN, needed: true, plans: [plan], newest: file }

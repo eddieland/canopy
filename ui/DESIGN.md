@@ -236,8 +236,8 @@ Rules:
   it.
   A ticket's conversation is `sticky` there, as tall as the window has room for, its thread taking what the reply and
   the actions leave: the lists beside it scroll past, so a long history leaves no empty column under it.
-  A plan's card that trails the page is the left column's last panel there, and the ticket's drafts a row across both
-  columns under them; Runs and Decisions scroll in their panels past half the window's height.
+  A plan's card that trails the page is the left column's last panel there; Runs and Decisions scroll in their panels
+  past half the window's height. Nothing spans both columns under the conversation, which would slide over it.
 - **The header** carries, after its name, the stream's state (and `mock`) and the ticker (Fun, below); then at its end
   the loop's pause and Tick now, the readouts, and the theme toggle, in three groups with a hairline rule between each.
   Every readout that opens a page has a hover card of it; the theme toggle has one of the shown theme's palettes,
@@ -339,10 +339,10 @@ Rules:
   stays, disabled, so the pair never shifts.
 - **One home per fact.** What a page says, it says once. Its subject's own name is its title, so the lists under it
   leave it out (`ticket={false}`, `ownPr`). A PR's phase is its title's chip, not a field too; a ticket's phase is its
-  Work panel's field, not its description too; whether a ticket is private is its title's chip. The pages of what runs
-  and ends put each fact in the same home: the state, a run's kind, and its ticket in the description, so the identity
-  panel's header is its name alone; a chore run's chore and a task run's task in the trail; the session in the
-  transcript's header; and the paths in the identity panel.
+  Work panel's field, not its description too; whether a ticket is private, and whether a model trial drew it, are
+  its title's chips. The pages of what runs and ends put each fact in the same home: the state, a run's kind, and its
+  ticket in the description, so the identity panel's header is its name alone; a chore run's chore and a task run's
+  task in the trail; the session in the transcript's header; and the paths in the identity panel.
 - **A detail page has one skeleton**: what it is, then its thread or main content, then the lists that support it.
   First the identity panel, its subject's fields; its actions sit in that panel's foot, under a hairline, never in a
   panel of their own above the content, but for a ticket's, which follow its reply (The answer, below). What runs and
@@ -461,8 +461,8 @@ keyframes and utilities are in `src/index.css`.
 - A toast rises in from below and fades out.
 - A row a page is opened at by its anchor (Loop settings' `#key`) lights in the accent's tint, which fades once.
 - What floats over the page fades in, growing a little from where it opens (`animate-float`), and fades out quicker.
-  A sheet slides in from its edge. A menu only floats in: it goes at once on a choice, so the focus the choice moves
-  is not left waiting on it.
+  A sheet slides in from its edge, the rail's from the left and a ticket's drafts from the right. A menu only floats
+  in: it goes at once on a choice, so the focus the choice moves is not left waiting on it.
 - Only `running` runs pulse.
 - Every animation rests on the frame a still page shows (its last, or for a loop its first), so a screenshot with
   animations frozen is the page at rest.
@@ -1598,9 +1598,14 @@ reader, so no table repeats them.
   unchecked, ghost `Undo` on a dropped one, and a `LinkOut` to a sent one; `Edit`'s form holds, on a thread's draft, a
   `Reaction` `ToggleGroup` of GitHub's eight, each an emoji named for screen readers. What each verb did goes under it
   (`Notice`), in `canopy draft`'s words, and a toast says what a send did as well, since a send speaks for the operator
-  outside canopy and the line under the card leaves with its attention item at the next tick. A ticket's own drafts
-  (`TicketDrafts`) are a `Drafts for the ticket` panel under the ticket page's grid, shown only when it has any, each
-  card naming the issue it goes to in monospace, as text and never a link, since a worker named it. Outside those
+  outside canopy and the line under the card leaves with its attention item at the next tick. A draft's text keeps the
+  prose measure, `max-w-3xl`, however wide its card. A ticket's own drafts (`TicketDraftsSheet`) are a chip beside the
+  ticket page's title, shown only when it has any, counting those that wait in `status-blocked` (or every draft, plain,
+  while none waits), which opens them in a sheet from the window's right edge, as tall as the window, so they are in
+  reach from the top and read beside nothing that could cover them. Each card names the issue it goes to in monospace,
+  as text and never a link, since a worker named it. Wherever a ticket's drafts list (`TicketDrafts`), those sent,
+  dropped, or replaced fold under the rest (`Show 1 sent and 2 dropped`), which fold settled once as the list is
+  drawn, so one dropped meanwhile keeps its place and its Undo. Outside those
   pages the drafts that wait on the operator (unchecked, waiting, or staged, as the attention list counts them) are a
   count: `UnsentDraftsChip`, a `status-blocked` chip with the reply icon and `4 drafts`, after the title in a PR's row
   and a ticket's, a link to where they are sent, and in a list too narrow for its columns its icon and number alone.

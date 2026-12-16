@@ -20,10 +20,30 @@ const MODELS: AgentModel[] = [
         source: 'ticket',
         variant: null,
         dropped_variant: null,
+        rule: null,
         last_served: null,
+        trial: null,
     },
-    { agent: 'planner', model: null, source: 'default', variant: null, dropped_variant: null, last_served: null },
-    { agent: 'reviewer', model: null, source: 'default', variant: null, dropped_variant: null, last_served: null },
+    {
+        agent: 'planner',
+        model: null,
+        source: 'default',
+        variant: null,
+        dropped_variant: null,
+        rule: null,
+        last_served: null,
+        trial: null,
+    },
+    {
+        agent: 'reviewer',
+        model: null,
+        source: 'default',
+        variant: null,
+        dropped_variant: null,
+        rule: null,
+        last_served: null,
+        trial: null,
+    },
 ]
 
 // The personas the menus describe, the one read the rows send before anything is chosen.
