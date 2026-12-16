@@ -41,6 +41,7 @@ COMMANDS: Final[dict[str, tuple[str, str]]] = {
     "models": ("models", "cmd_models"),
     "model": ("models", "cmd_model"),
     "health": ("health", "cmd_health"),
+    "doctor": ("doctor", "cmd_doctor"),
     "checklist": ("checklist", "cmd_checklist"),
     "cards": ("cards", "cmd_cards"),
     "latency": ("latency", "cmd_latency"),

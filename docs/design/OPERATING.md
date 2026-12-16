@@ -247,10 +247,12 @@ Rules:
   than §24 says. It writes no config (D117).
 - `canopy sandbox check` tries, through the wrapper and the operator's worker template, what a sandboxed worker must
   not do and what it must still do, in a worktree it makes and removes, and exits 1 where the sandbox did not hold.
+- `canopy doctor` checks, for the operator alone, what a first tick depends on, each with its fix, and exits 1 when one
+  fails: it runs local commands only, writes nothing, and starts no agent, so it is safe to run again after an upgrade.
 - Pool sizes (`capacity.slots_per_repo`, `[capacity.repo_slots]`) are private, so a team's map cannot grow the
   operator's disk use; unset leaves pools unmanaged (§18). `pools.backend` may be switched with runs in flight.
 - Remotes should be HTTPS with a credential helper: a sandboxed worker cannot reach the SSH agent socket. `canopy
-  workspace sync` warns about push URLs over SSH; nothing else checks the remote.
+  workspace sync` and `canopy doctor` warn about push URLs over SSH; nothing else checks the remote.
 
 **Command templates.** A template is split into words with `shlex`, and `{prompt}`, `{definitions_dir}`, and
 `{title}` are replaced inside each word. No shell runs, so the prompt is always exactly one argument, or, in a
