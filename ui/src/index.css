@@ -1274,13 +1274,13 @@ slowing as they fade, about five seconds each. Unseen at rest, its first frame, 
 
 @keyframes sheet-in {
     from {
-        transform: translateX(-100%);
+        transform: translateX(var(--sheet-from, -100%));
     }
 }
 
 @keyframes sheet-out {
     to {
-        transform: translateX(-100%);
+        transform: translateX(var(--sheet-from, -100%));
     }
 }
 
@@ -1327,6 +1327,10 @@ slowing as they fade, about five seconds each. Unseen at rest, its first frame, 
 
 @utility animate-sheet {
     @media (prefers-reduced-motion: no-preference) {
+        /* From the left by default, the rail's side; a sheet against the right edge slides in from there. */
+        &[data-side='right'] {
+            --sheet-from: 100%;
+        }
         &[data-state='open'] {
             animation: sheet-in 240ms cubic-bezier(0.2, 0, 0, 1) backwards;
         }

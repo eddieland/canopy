@@ -572,7 +572,8 @@ export function DraftCard({ draft, onChange }: { draft: Draft; onChange: () => v
                             text={draft.text}
                             lines
                             className={cn(
-                                'mt-1.5 block',
+                                // Prose keeps its measure however wide the card (DESIGN.md, Shape and space).
+                                'mt-1.5 block max-w-3xl',
                                 (draft.status === 'superseded' || draft.status === 'dropped') &&
                                     'text-muted-foreground line-through',
                             )}

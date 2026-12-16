@@ -16,7 +16,7 @@ from canopy.core import conversation
 from canopy.infra import logs
 from canopy.serve import views
 from canopy.serve.api.deps import BackendDep
-from canopy.serve.api.refs import REFUSED, WEB, RefusedError, RepoName, RunId, not_found
+from canopy.serve.api.refs import REFUSED, WEB, MessageId, RefusedError, RepoName, RunId, not_found
 from canopy.serve.schema import Answered, AnswerRequest, ReplyRequest, ReviewDiff, Run, RunMessaged, RunsSince
 from canopy.serve.schema.transcript import RawOutput, Transcript
 
@@ -142,6 +142,40 @@ def message(run_id: RunId, body: ReplyRequest, backend: BackendDep) -> RunMessag
         extra={
             "subject": str(ref),
             "message_id": replied.message_id,
+            "new": replied.new,
+            "told": replied.told,
+            "channel": WEB,
+        },
+    )
+    return RunMessaged(message_id=replied.message_id, new=replied.new, told=replied.told)
+
+
+@router.put(
+    "/runs/{run_id}/messages/{message_id}",
+    operation_id="tellRun",
+    summary="Send a running run a reply sent to its ticket",
+    responses=REFUSED,
+)
+def tell(run_id: RunId, message_id: MessageId, backend: BackendDep) -> RunMessaged:
+    """The operator's reply to a ticket, sent while its run worked, sent to that run now, as if it had been (§44).
+
+    The reply form's box chooses this before a send; this is the choice made after one. The message is the one
+    recorded, now the run's, written where its agent hears on its next tool call that a message waits. Refused `ended`
+    for a run no longer running, `too_many` past the most a run takes, `unknown` for a message that is not the
+    operator's reply on the run's ticket, `sent` for one sent to another run, `answers` for one that answered a
+    question, `before` for one recorded before the run started, and `inside_run` inside a tick or a run. Idempotent:
+    telling the run again records nothing new.
+    """
+    with backend.open() as ctx:
+        try:
+            replied = conversation.tell_run(ctx.conn, run_id, message_id, state_dir=ctx.state_dir)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    _log.info(
+        "run told a reply",
+        extra={
+            "subject": f"run:{run_id}",
+            "message_id": message_id,
             "new": replied.new,
             "told": replied.told,
             "channel": WEB,

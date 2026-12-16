@@ -1085,7 +1085,7 @@ function DraftsAction({ item, ticketKey, drafts }: { item: AttentionItem; ticket
     const url = pullRequestOf(item)
     if (url === null) {
         const open = drafts.filter((d) => d.status === 'waiting')
-        return <TicketDrafts ticketKey={ticketKey} drafts={open} bare className="border-b" />
+        return <TicketDrafts ticketKey={ticketKey} drafts={open} className="border-b" />
     }
     return (
         <div className="flex flex-wrap items-center gap-2 border-b p-3" data-testid="attention-drafts">

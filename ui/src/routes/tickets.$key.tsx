@@ -28,7 +28,7 @@ import { Chip, Word } from '@/components/status'
 import { TicketAgents } from '@/components/ticket-agents'
 import { TicketAnswer, TicketVerbs } from '@/components/ticket-answer'
 import { TicketDesk } from '@/components/ticket-desk'
-import { TicketDrafts } from '@/components/ticket-drafts'
+import { TicketDraftsSheet } from '@/components/ticket-drafts'
 import { MembershipField } from '@/components/ticket-epic'
 import { TicketLinks } from '@/components/ticket-links'
 import { TicketModelSpend } from '@/components/ticket-model-spend'
@@ -150,6 +150,9 @@ function Ticket({ detail }: { detail: TicketDetail }) {
                         </span>
                         {/* Whether its workers are in a model trial, an arm or the control, whatever chooses now. */}
                         <TrialChip models={detail.models} />
+                        {/* What its runs would have said on it (DESIGN §29): a chip that opens them in a sheet, so
+                            they are in reach from the top of the page and read beside nothing they could cover. */}
+                        <TicketDraftsSheet ticketKey={ticket.key} drafts={detail.drafts} />
                     </>
                 }
                 title={ticket.key}
@@ -290,10 +293,6 @@ function Ticket({ detail }: { detail: TicketDetail }) {
                         className={cn('2xl:col-start-1', planTrails ? '2xl:row-start-5' : grid.last)}
                     />
                 )}
-                {/* What its runs would have said on it, waiting on the operator to send (DESIGN §29). Wide, across
-                    both columns under them, in a row of its own: it is placed after the plan's card, which is the
-                    left column's last. */}
-                <TicketDrafts ticketKey={ticket.key} drafts={detail.drafts} className="2xl:col-span-2" />
                 {planTrails && (
                     <PlanCard ticketKey={ticket.key} plans={plans} className={cn('2xl:col-start-1', grid.last)} />
                 )}

@@ -453,6 +453,52 @@ def reply(
     return dataclasses.replace(replied, told=told)
 
 
+def tell_run(conn: sqlite3.Connection, run_id: int, message_id: int, *, state_dir: Path) -> Replied:
+    """Send running run `run_id` the operator's reply `message_id`, sent to its ticket while it ran, as a message (§44).
+
+    The ticket's reply form chooses before a send whether a reply goes to the running run; this is the same choice made
+    after it, for a reply sent to the ticket instead. The message is the one recorded, now naming the run, as if it had
+    been sent there: the conversation holds it once, and the next run reads it only if this one never fetches it or
+    ends without its report (`run_inbox.HEARD`). It is written where the run's agent reads it as any message to the run
+    is (`run_inbox.deliver`), and telling the run again records nothing new.
+
+    Returns:
+        The message, `new` when it was sent to the run now, and whether its agent can hear of it.
+
+    Raises:
+        Refused: `inside_run` inside a tick or a run; `unknown` for a run canopy has no record of, or for a message
+            that is not the operator's reply on the run's ticket; `ended` and `too_many` as for any message to the
+            run; `sent` for a message already sent to another run; `answers` for one that answered a question, which
+            stays its answer; `before` for one recorded before the run started, whose prompt held it.
+    """
+    check_operator()
+    ref = Ref(RUN, str(run_id))
+    with db.transaction(conn):
+        run = records.select(records.Run).where("id = ?", run_id).one(conn)
+        if run is None:
+            raise Refused("unknown", f"canopy has no record of {ref}")
+        message = db.get_message(conn, message_id)
+        if message is None or (message.subject_kind, message.subject_id, message.source, message.kind) != (
+            TICKET,
+            run.ticket_key,
+            "operator",
+            "reply",
+        ):
+            raise Refused("unknown", f"{run.ticket_key} has no reply of yours numbered {message_id}")
+        if message.to_run_id == run_id:
+            return Replied(message_id=message_id, answers=None, new=False)
+        if message.to_run_id is not None:
+            raise Refused("sent", f"message {message_id} was sent to run:{message.to_run_id}, not {ref}")
+        if message.answers is not None:
+            raise Refused("answers", f"message {message_id} answers message {message.answers}, and stays its answer")
+        if message.at < run.started_at:
+            raise Refused("before", f"message {message_id} was recorded before {ref} started, so its prompt held it")
+        _check_run_takes(conn, ref, run)
+        run_inbox.mark_sent(conn, "runs", run_id, message_id)
+    told = run_inbox.deliver(conn, "runs", run_id, cards.answers_dir(state_dir, str(run_id)))
+    return Replied(message_id=message_id, answers=None, new=True, told=told)
+
+
 def _body(body: str) -> str:
     """The text of the operator's message `body`: stripped, and held to its bound.
 

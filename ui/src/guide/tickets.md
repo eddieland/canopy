@@ -67,7 +67,7 @@ At the top, the key, the title, and whether the ticket is public or private, wit
 and its branches. The line under the title is where the ticket stands: the run working it, a question waiting on you,
 its plan's status, and when it was last active. Hover the `public` or `private` chip for what that means: a public
 ticket's comments stay on the tracker, and a reply you send from here stays in canopy either way, for its next worker.
-A ticket a [model trial](#a-model-trial) drew wears a second chip, `trial arm` or `trial control`. Below:
+A ticket a [model trial](#a-model-trial) drew wears a chip for it too, `trial arm` or `trial control`. Below:
 
 - **Work**: the ticket's phase, its branch, for a member of an [epic](epics#its-members) `member of epic:2 · B1, B3`,
   the epic opening its page and the entries the ticket fulfils, or `of no entry`, each PR with its own phase (a ticket
@@ -93,11 +93,6 @@ A ticket a [model trial](#a-model-trial) drew wears a second chip, `trial arm` o
   you'll read it far less often than you decide anything here: the band saying what reads the notes, then **Show 3
   notes**. Open, each note that keeps its text has Forget, and Promote while lessons are on, and **Show what its next
   run is served** at the foot shows the prompt section itself. See [Memory](memory#promoting-and-rejecting).
-- **Drafts for the ticket**, when canopy could not post a run's comment there: a question a blocked run asked, or what
-  a run did, each with the issue it goes to. canopy posts these itself, marked, through a `tracker` source with a post
-  command, so one shows here only when that post was refused or could not run. **Send**, **Edit**, and **Drop** work as
-  on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Without such a source, workers
-  post their ticket comments themselves, marked.
 - **Plan**, when the ticket has or needs one: a card saying where the plan stands, with **Approve** while it can be
   approved and **Open plan**, which opens the plan on its own page. When a plan waits on your approval, the card leads
   the page. See [Plans](plans).
@@ -111,6 +106,16 @@ spend a panel telling you so. On a wide screen the conversation moves to the rig
 Memory, and the plan's card. It stays put there while they scroll, as tall as the window allows, so on a ticket with
 forty runs behind it the reply box is still where you left it.
 
+When canopy couldn't post a run's comment on the ticket (a question a blocked run asked, or what a run did), a
+**2 drafts** chip sits beside the `public` chip. canopy posts these itself, marked, through a `tracker` source with a
+post command, so a draft shows up only when that post was refused or couldn't run; without such a source, workers post
+their ticket comments themselves. The chip is in the blocked color while any wait on you, and counts every draft,
+plainly, once none does. Click it and the drafts slide in from the right, each naming the issue it goes to: check that
+before you send, since a worker named it. **Send**, **Edit**, and **Drop** work as on a PR's threads
+([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Drafts already sent or dropped fold under **Show 1
+sent and 2 dropped**, and one you drop while the panel is open stays put with its **Undo**, in case your finger was
+faster than your judgment. Escape closes the panel.
+
 A key canopy has never seen gets a page too, saying so, with the form to start it.
 
 ## A message to a running run
@@ -123,6 +128,10 @@ A review takes none, and a [task](tasks)'s reply already reaches its running run
 The box starts unchecked and clears after each send, and the page never remembers it for you. A reply mid-run is
 usually meant for the next run, and redirecting an agent halfway through an edit should be something you meant to
 do. It isn't offered while the box answers a question, since the run is waiting on a letter, not an essay.
+
+Hit Enter before you checked it? The line that says your reply was recorded offers **Tell `run:41` now instead**.
+Click it and the same message goes to the run, exactly as if the box had been checked: it isn't recorded twice, and the
+next run reads it only if this one never does. The offer lasts until your next reply or the run ends.
 
 Either way it's one message in one conversation, recorded on the ticket. On its next tool call the agent hears that
 you wrote, never what: it reads your words through canopy's own tool, so a line dressed up as canopy's can at worst send
