@@ -223,7 +223,11 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
 1. Gather. Run `canopy config show` and note `policy.max_follow_ups`, `paths.worker_instructions`, and
    `tracker.labels`, the queue labels. If the cap may have changed in the window, read the one each run ran under:
    `json_extract(c.settings, '$.policy.max_follow_ups')` from `runs r` joined to `ticks t on t.id = r.tick_id`, then
-   to `effective_configs c on c.digest = t.config_digest`.
+   to `effective_configs c on c.digest = t.config_digest`. A run whose tick has no `config_digest` ran before canopy
+   recorded its config: its cap is unknown, so leave it out of any comparison with the cap. Read `tracker.labels` the
+   same way: canopy judges a label against the queue labels in force when it read the ticket, so a label taken out of
+   `tracker.labels` before a read is not counted. A read between ticks has no tick of its own: take the last tick
+   before it. If the queue labels changed in the window, say so beside the counts.
    These are the follow-ups canopy recorded. An entry a run reported past the cap, or that failed a check, was
    refused and never recorded; each run keeps up to 20 refused keys, and a count of the rest, in `runs.result_json`
    under `follow_ups_unrecorded`. Draw no conclusion about the ones it only counts.
@@ -231,12 +235,13 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
 
    -- Each follow-up as the tracker source last read it: labeled_at is when it first carried a queue label;
    -- first_run its first run of any kind; closed_as is done or declined where the tracker says, NULL where it does
-   -- not (Jira does not); read_at and read_state are the last whole read since it was filed, NULL if none; past 3
-   -- misses canopy stops asking for it.
+   -- not (Jira does not); read_at and read_state are the last whole read since it was filed, NULL if none, and a
+   -- read that finished just after filing may have started before; past 3 misses canopy stops asking for it, and
+   -- asked_at is its last ask.
    select f.key, f.parent_key, f.run_id, f.repo, f.at,
           round(julianday('now') - julianday(f.at), 1) as age_days,
           f.labeled_at, r.id as first_run, r.kind as first_kind, r.started_at as first_run_at,
-          f.closed_at, f.closed_as, o.observed_at as read_at, o.state as read_state, f.misses
+          f.closed_at, f.closed_as, o.observed_at as read_at, o.state as read_state, f.misses, f.asked_at
    from follow_ups f
    left join runs r on r.id = (select min(id) from runs where ticket_key = f.key)
    left join observed_tickets o on o.key = f.key and o.observed_at >= f.at
@@ -253,14 +258,15 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
 
 2. Sort each follow-up into the first of these that fits:
    - started: it has a first run;
-   - labeled: labeled_at is set, and no run yet; say how many of these then closed without a run;
+   - labeled: labeled_at is set, and no run yet; say how many of these then closed without a run, by closed_as;
    - closed without work: closed_at is set, or read_state is `closed`, never labeled, no run; by closed_as, `done`
      (finished outside canopy), `declined` (not planned or a duplicate), and NULL (the tracker did not say, or the
      read came before canopy kept these fates);
-   - unread: read_at is NULL, or misses is 3 or more. One filed before canopy kept these fates fills in on its first
-     read. One with 3 misses was not read whole three times in a row: it may be deleted, moved, or out of canopy's
-     reach, or the reads may have been partial, and the journal cannot tell which. Count these apart, never as
-     untouched;
+   - unread: read_at is NULL, or misses is 3 or more and read_at is before asked_at. One filed before canopy
+     kept these fates fills in on its first read. One with 3 misses was not read whole three times in a row: it may
+     be deleted, moved, or out of canopy's reach, or the reads may have been partial, and the journal cannot tell
+     which. One read whole at or after its last ask was read: sort it by that read. Count the unread apart, never
+     as untouched;
    - untouched: read_state is `open`, never labeled, no run.
 
 3. Measure, from the first query's rows, for the whole window and for each filing run: filed; labeled or started;
@@ -277,7 +283,8 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
 
 5. Recommend, with the rules from the preamble:
    - Filing: when most are declined, draft lines for `paths.worker_instructions` that would cut the kinds I decline,
-     phrased "When you file a follow-up, ...", or a lower `policy.max_follow_ups` (0 stops filing). One closed as
+     phrased "When you file a follow-up, ...", or a lower `policy.max_follow_ups` (0 stops filing). Count as
+     declined both those closed without work and those labeled, then closed with no run. One closed as
      `done` outside canopy was wanted, and one closed with no reason says nothing either way: count neither as a
      reason to file fewer. When most are started, say whether runs that filed as many as the cap they ran under
      allows, or had entries refused past it, suggest it held useful ones back.
