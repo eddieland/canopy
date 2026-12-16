@@ -257,6 +257,7 @@ def _work(ctx: Context, run: records.ChoreRun, out: TextIO, log: logs.TickAdapte
             output.usage,
             digest=digest,
             tools=output.tools,
+            calls=output.calls,
         )
         spent = output.usage.spent() if output.usage else {}
         log.info("chore reported", extra={"chore_run_id": run_id, "session_id": output.session_id, **spent})

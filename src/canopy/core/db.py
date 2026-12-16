@@ -32,7 +32,7 @@ from canopy.core.vocab import (
     TickStatus,
 )
 from canopy.infra import distribution, procs, tracing
-from canopy.runtime.report import ToolUse, Usage
+from canopy.runtime.report import CallEnded, ToolUse, Usage
 
 if TYPE_CHECKING:
     from canopy.core.vocab import AnyRunStatus
@@ -871,13 +871,15 @@ def set_run_report(
     *,
     digest: str | None = None,
     tools: Sequence[ToolUse] = (),
+    calls: Sequence[CallEnded] = (),
 ) -> None:
     """Record what the agent runtime reported about a run in `table`: its session, what it cost, and its tools.
 
-    The tools are its tool calls rolled up by tool (DESIGN §13), in place of any recorded before. `digest` names the
-    definitions snapshot the run loaded, recorded only when the runtime reported something.
+    The tools are its tool calls rolled up by tool (DESIGN §13), and `calls` each in the order it ended, each in place
+    of any recorded before. `digest` names the definitions snapshot the run loaded, recorded only when the runtime
+    reported something.
     """
-    _set_report(conn, table, run_id, session_id, usage, digest=digest, tools=tools)
+    _set_report(conn, table, run_id, session_id, usage, digest=digest, tools=tools, calls=calls)
 
 
 def finish_run(
@@ -1155,13 +1157,15 @@ def set_tick_report(
     *,
     digest: str | None = None,
     tools: Sequence[ToolUse] = (),
+    calls: Sequence[CallEnded] = (),
 ) -> None:
     """Record what the agent runtime reported about a tick's overseer run: its session, cost, and tools (§6, §13).
 
-    The tools are its tool calls rolled up by tool, in place of any recorded before. `digest` names the definitions
-    snapshot the overseer loaded, recorded only when the runtime reported something.
+    The tools are its tool calls rolled up by tool, and `calls` each in the order it ended, each in place of any
+    recorded before. `digest` names the definitions snapshot the overseer loaded, recorded only when the runtime
+    reported something.
     """
-    _set_report(conn, "ticks", tick_id, session_id, usage, digest=digest, tools=tools)
+    _set_report(conn, "ticks", tick_id, session_id, usage, digest=digest, tools=tools, calls=calls)
 
 
 def run_tools(conn: sqlite3.Connection, table: RunTable | Literal["ticks"], run_id: int) -> list[records.RunTool]:
@@ -1279,6 +1283,7 @@ def _set_report(
     *,
     digest: str | None,
     tools: Sequence[ToolUse],
+    calls: Sequence[CallEnded],
 ) -> None:
     # Only with a report: a template of the operator's that prints plain text may not load the snapshot at all.
     loaded = digest if session_id is not None or usage is not None else None
@@ -1294,6 +1299,11 @@ def _set_report(
         records.insert_rows(records.RunTool, ("run_table", "run_id", "tool", "calls", "errors", "result_chars")).many(
             conn,
             [(table, row_id, t.tool, t.calls, t.errors, t.result_chars) for t in tools],
+        )
+        records.delete(records.RunToolCall).where("run_table = ? AND run_id = ?", table, row_id).run(conn)
+        records.insert_rows(records.RunToolCall, ("run_table", "run_id", "position", "tool", "failed", "refused")).many(
+            conn,
+            [(table, row_id, i, c.tool, c.failed, c.refused) for i, c in enumerate(calls)],
         )
 
 

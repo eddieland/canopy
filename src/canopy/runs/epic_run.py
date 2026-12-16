@@ -378,6 +378,7 @@ def _run_agent(
             output.usage,
             digest=snapshot.name,
             tools=output.tools,
+            calls=output.calls,
         )
     return result, reported
 

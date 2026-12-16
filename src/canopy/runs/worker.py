@@ -986,6 +986,7 @@ def _run_agent(
             output.usage,
             digest=snapshot.name,
             tools=output.tools,
+            calls=output.calls,
         )
         spent = output.usage.spent() if output.usage else {}
         log.info("worker reported", extra={"run_id": run_id, "session_id": output.session_id, **spent})

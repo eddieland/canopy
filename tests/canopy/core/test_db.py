@@ -17,9 +17,9 @@ from canopy.core.vocab import Phase, TickStatus
 from canopy.infra import distribution, resources
 from canopy.reviews import review_requests
 from canopy.runs import policy
-from canopy.runtime.report import ToolUse, Usage
+from canopy.runtime.report import CallEnded, ToolUse, Usage
 from canopy.serve import pr_list
-from tests.canopy.helpers import DEAD_PID, journal_at, old_ticket, present, shipped_through
+from tests.canopy.helpers import DEAD_PID, calls_of, journal_at, old_ticket, present, shipped_through
 from tests.conftest import Journals
 
 #: Each migration has a companion here, named by its version alone, that opens with the migration's sha256 over LF line
@@ -295,6 +295,21 @@ def test_a_report_replaces_the_tools_a_run_recorded(tmp_path: Path, journals: Jo
     assert [t.calls for t in db.run_tools(conn, "ticks", tick)] == [3]
     db.set_tick_report(conn, tick, None, None)
     assert db.run_tools(conn, "ticks", tick) == []
+
+
+def test_a_report_replaces_the_calls_a_run_recorded_in_their_order(tmp_path: Path, journals: Journals) -> None:
+    conn = fresh(journals, tmp_path)
+    db.migrate(conn, resources.migrations_dir())
+    tick = db.start_tick(conn, dry_run=True)
+    usage = Usage(0.25, 10, 2, 0, 400, 50)
+    refused = CallEnded("bash", failed=True, refused="external_directory")
+    db.set_tick_report(conn, tick, "s", usage, calls=[CallEnded("read", failed=False), refused])
+    assert calls_of(conn, "ticks", tick) == [("read", False, None), ("bash", True, "external_directory")]
+    assert calls_of(conn, "runs", tick) == []  # another table's run of the same id called none
+    db.set_tick_report(conn, tick, "s", usage, calls=[CallEnded("edit", failed=True)])
+    assert calls_of(conn, "ticks", tick) == [("edit", True, None)]
+    db.set_tick_report(conn, tick, None, None)
+    assert calls_of(conn, "ticks", tick) == []
 
 
 #: The closed columns of the tables made before M36, which list their values in comments: their schema was kept when

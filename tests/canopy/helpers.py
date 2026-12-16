@@ -703,6 +703,21 @@ def tools_of(conn: sqlite3.Connection, table: db.RunTable | Literal["ticks"], ru
     return [(t.tool, t.calls, t.errors, t.result_chars) for t in db.run_tools(conn, table, run_id)]
 
 
+def calls_of(
+    conn: sqlite3.Connection,
+    table: db.RunTable | Literal["ticks"],
+    run_id: int,
+) -> list[tuple[str, bool, str | None]]:
+    """Return a run's tool calls in the order they ended, as (tool, failed, the permission that refused it)."""
+    called = (
+        records.select(records.RunToolCall)
+        .where("run_table = ? AND run_id = ?", table, run_id)
+        .order_by("position")
+        .all(conn)
+    )
+    return [(c.tool, c.failed, c.refused) for c in called]
+
+
 def tools_printed(agent_log: Path, agent: str) -> list[ToolRow]:
     """The rollup of what the fake `agent` (`canopy-worker`, ...) ran: each command a `bash` call returning its stdout.
 
