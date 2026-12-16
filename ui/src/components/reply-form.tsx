@@ -13,6 +13,7 @@ import {
     replyChore,
     replyTask,
     replyTicket,
+    tellRun,
 } from '@/api/mutations'
 import { runsQuery } from '@/api/queries'
 import type { Replied, Run } from '@/api/types'
@@ -21,7 +22,7 @@ import { Notice } from '@/components/notice'
 import { SendKeycap } from '@/components/send-keycap'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { notedText, repliedText, runMessagedText, taskRepliedText } from '@/lib/outcomes'
+import { notedText, repliedText, runMessagedText, taskRepliedText, toldRunText } from '@/lib/outcomes'
 import { runRef } from '@/lib/refs'
 import { draftKey, keepDraft, readDraft } from '@/lib/reply-draft'
 import { workingOn } from '@/lib/run-state'
@@ -64,7 +65,9 @@ export type ReplyTarget =
  * one, recorded on the ticket all the same, which its agent hears of on its next tool call. It is off by default, and
  * after each send, since a reply mid-run is mostly meant for the next run, and steering an agent mid-edit is a choice.
  * It is not offered while the form answers an open question, and goes once the run ends: a send it refused as ended
- * keeps the draft and its submission id, so sending again goes to the ticket and records one message.
+ * keeps the draft and its submission id, so sending again goes to the ticket and records one message. A reply sent to
+ * the ticket with the box unchecked, while a run worked it, can still go to that run: what the form says it did offers
+ * to tell the run now, the same message sent there as if the box had been checked, until the next send or the run ends.
  *
  * `onReplied` hears each reply recorded, after the form has said what it did, with that line: the attention page moves
  * on to the next item that waits on the operator.
@@ -95,6 +98,9 @@ export function ReplyForm({
     const running = useRunning(target, waiting)
     const [toRun, setToRun] = useState<number | null>(null)
     const telling = toRun !== null && running?.id === toRun ? running : undefined
+    // The reply just sent to the ticket that the run working it then may still be told, until the next send.
+    const [unsent, setUnsent] = useState<{ message: number; run: number } | null>(null)
+    const tellable = unsent !== null && running?.id === unsent.run ? unsent : null
     const mutation = useMutation({
         mutationFn: async (text: string): Promise<{ replied: Replied; line: string }> => {
             switch (target.kind) {
@@ -123,15 +129,32 @@ export function ReplyForm({
             setBody('')
             setSubmission(newSubmission())
             setToRun(null)
+            // Only a new reply to the ticket, answering nothing, sent while a run worked it and not to that run.
+            const missed = target.kind === 'ticket' && telling === undefined && running !== undefined
+            setUnsent(
+                missed && replied.new && replied.answers === null
+                    ? { message: replied.message_id, run: running.id }
+                    : null,
+            )
             keepDraft(stored, { body: '', submission })
             void refresh(client, target)
             onReplied?.(replied, line)
         },
     })
 
+    const tell = useMutation({
+        mutationFn: ({ message, run }: { message: number; run: number }) => tellRun(run, message),
+        onSuccess: (messaged, { run }) => {
+            setSaid(toldRunText(run, messaged))
+            setUnsent(null)
+            void refresh(client, target)
+        },
+    })
+
     function submit(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         if (body.trim() && !mutation.isPending) {
+            tell.reset()
             mutation.mutate(body)
         }
     }
@@ -196,7 +219,20 @@ export function ReplyForm({
                 />
             </div>
             <div className="flex items-center justify-between gap-3">
-                <Notice error={mutation.error}>{said}</Notice>
+                <Notice error={mutation.error ?? tell.error}>{said}</Notice>
+                {tellable !== null && (
+                    // Beside what the form said it did, while the run that reply missed still works the ticket.
+                    <Button
+                        variant="link"
+                        size="xs"
+                        className="shrink-0 px-0"
+                        type="button"
+                        disabled={tell.isPending || mutation.isPending}
+                        onClick={() => tell.mutate(tellable)}
+                    >
+                        Tell {runRef(tellable.run)} now instead
+                    </Button>
+                )}
                 {near && (
                     <span className="ml-auto readout text-xs text-muted-foreground">
                         {body.length}/{MAX_REPLY}

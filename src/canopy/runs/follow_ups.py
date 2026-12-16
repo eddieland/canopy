@@ -1,13 +1,14 @@
 """Follow-up tickets (DESIGN §18): what a worker reports it filed, checked and recorded, and put to the operator.
 
 An `implement` or `resume` worker on a ticket that is not itself a follow-up, public or private, may file tickets
-outside its own and name them in its result's `created` field, each with the repository it is for or null. `_run`
-checks each entry alone, on its text, since the harness reads no tracker (D003), and records the ones that pass with the
-run; a refused entry is named in the run's note and stored with its result, and raises `follow_up_unrecorded`
-(`unrecorded`) until the run's ticket is done or forgotten. A recorded follow-up authorizes nothing: the run's close
-tells the sinks once (`follow_ups.filed`, DESIGN §20); a label or the operator's start authorizes it, as any ticket.
-What became of it the tracker source records as it reads it, asked for each one not seen closed (`ask`, `note_read`),
-and `fates` reads back with its first run.
+outside its own and name them in its result's `created` field, each with the repository it is for or null, and in
+`pieces` those that are parts of its own ticket's work, so each is recorded as a piece or as work found outside it
+(`FollowUpReason`), on its word. `_run` checks each entry alone, on its text, since the harness reads no tracker
+(D003), and records the ones that pass with the run; a refused entry is named in the run's note and stored with its
+result, and raises `follow_up_unrecorded` (`unrecorded`) until the run's ticket is done or forgotten. A recorded
+follow-up authorizes nothing: the run's close tells the sinks once (`follow_ups.filed`, DESIGN §20); a label or the
+operator's start authorizes it, as any ticket. What became of it the tracker source records as it reads it, asked for
+each one not seen closed (`ask`, `note_read`), and `fates` reads back with its first run.
 """
 
 from __future__ import annotations
@@ -17,11 +18,12 @@ import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, NamedTuple, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from canopy.core import contract, conversation, db, records, sql
+from canopy.core.vocab import FollowUpReason
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -54,6 +56,7 @@ class _Reported(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True, defer_build=True)
 
     created: object = None
+    pieces: object = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,16 @@ class Checked:
 
     recorded: Mapping[str, str | None] = field(default_factory=dict)
     refused: Sequence[Refusal] = ()
+    #: The recorded keys the run named in `pieces`: parts of its own ticket's work. The rest it found outside it.
+    pieces: AbstractSet[str] = frozenset()
+
+    def reason(self, key: str) -> FollowUpReason:
+        """Why the run says it filed `key`, one of the entries to record.
+
+        Returns:
+            `PIECE` for a key it named in `pieces`, else `FOUND`.
+        """
+        return FollowUpReason.PIECE if key in self.pieces else FollowUpReason.FOUND
 
     def note(self) -> str:
         """The run's harness note about what was refused, or "" when nothing was.
@@ -107,6 +120,13 @@ class Checked:
         return Checked(refused=[*self.refused, *(Refusal(key, why) for key in self.recorded)])
 
 
+class Reported(NamedTuple):
+    """A run's `created` and `pieces` fields, as its result gave them, each of any shape: `check` reads them."""
+
+    created: object = None
+    pieces: object = None
+
+
 class Group(BaseModel):
     """The follow-up tickets a worker filed, a group of its result's fields (`core.run_result`) while it may file."""
 
@@ -117,6 +137,12 @@ class Group(BaseModel):
         description="Every follow-up ticket you created in the tracker, by its key, with the repository its body "
         "names on its `canopy-repo:` line, or null when it names none. Name them also when you report `blocked` or "
         "`failed`; leave it out when you created none.",
+    )
+    pieces: list[StrictStr] = Field(
+        default_factory=list,
+        description="The keys in `created` that are pieces of this ticket's own work, filed because its approved "
+        "split or an authorized reply asked you to divide it. Leave out the work you came across outside the "
+        "ticket; leave the field out when none is a piece.",
     )
 
 
@@ -145,20 +171,21 @@ def may_file(conn: sqlite3.Connection, key: str, *, limit: int) -> bool:
     return limit > 0 and get_follow_up(conn, key) is None
 
 
-def parse(text: str) -> object:
-    """Read the `created` field of `text`, the result a run reported, as it reported it (DESIGN §13).
+def parse(text: str) -> Reported:
+    """Read the `created` and `pieces` fields of `text`, the result a run reported, as it reported them (DESIGN §13).
 
     Returns:
-        The field's value as JSON gave it, or None when there is no such field or no valid result.
+        Each field's value as JSON gave it, None when there is no such field or no valid result.
     """
     found = contract.last_line(_Reported, text)
-    return found.created if found is not None else None
+    return Reported(found.created, found.pieces) if found is not None else Reported()
 
 
 def check(
     conn: sqlite3.Connection,
     created: object,
     *,
+    pieces: object = None,
     parent: str,
     repos: Collection[str],
     limit: int,
@@ -167,7 +194,10 @@ def check(
 
     An entry is recorded when its key is a valid ticket key, not `parent`, new to the journal, and, where both keys
     have a prefix before their last `-`, in `parent`'s; its repository is one of `repos`, the workspace's, or null; and
-    it is among the first `limit` that pass. A run whose ticket is itself a follow-up records none.
+    it is among the first `limit` that pass. A run whose ticket is itself a follow-up records none. Each is recorded
+    as a piece of `parent`'s work when `pieces`, the result's field, is a list that names it, else as work found
+    outside it; a `pieces` of another shape, or a key in it that is no entry, is passed over, never a reason to refuse
+    one.
 
     Returns:
         The entries to record and the ones refused, each in the result's order.
@@ -191,7 +221,8 @@ def check(
             refused.append(Refusal(key, why))
         else:
             recorded[key] = cast("str | None", repo)
-    return Checked(recorded, refused)
+    named = cast("list[object]", pieces) if isinstance(pieces, list) else []
+    return Checked(recorded, refused, frozenset(k for k in named if isinstance(k, str) and k in recorded))
 
 
 def record(conn: sqlite3.Connection, checked: Checked, *, parent: str, run_id: int) -> list[str]:
@@ -206,7 +237,7 @@ def record(conn: sqlite3.Connection, checked: Checked, *, parent: str, run_id: i
     late: list[str] = []
     done: list[str] = []
     for key, repo in checked.recorded.items():
-        (done if record_follow_up(conn, key, parent, run_id, repo) else late).append(key)
+        (done if record_follow_up(conn, key, parent, run_id, repo, reason=checked.reason(key)) else late).append(key)
     if late:
         _note_late(conn, run_id, late)
     return done
@@ -361,15 +392,31 @@ def known_ticket(conn: sqlite3.Connection, key: str) -> bool:
     return records.exists(conn, names)
 
 
-def record_follow_up(conn: sqlite3.Connection, key: str, parent: str, run_id: int, repo: str | None) -> bool:
-    """Record `key` as a follow-up of `parent` that run `run_id` reported, inside the caller's transaction.
+def record_follow_up(
+    conn: sqlite3.Connection,
+    key: str,
+    parent: str,
+    run_id: int,
+    repo: str | None,
+    *,
+    reason: FollowUpReason,
+) -> bool:
+    """Record `key` as a follow-up of `parent` that run `run_id` reported, for `reason`, in the caller's transaction.
 
     Returns:
         True if it was recorded; False when the journal already knows `key`, which nothing then changes.
     """
     if known_ticket(conn, key):
         return False
-    records.insert(records.FollowUp, key=key, parent_key=parent, run_id=run_id, repo=repo, at=db.now()).run(conn)
+    records.insert(
+        records.FollowUp,
+        key=key,
+        parent_key=parent,
+        run_id=run_id,
+        repo=repo,
+        at=db.now(),
+        reason=reason,
+    ).run(conn)
     return True
 
 

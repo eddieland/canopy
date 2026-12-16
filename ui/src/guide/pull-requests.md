@@ -348,6 +348,12 @@ refuses a request on one, and the form says why. Asking again for a PR that's wa
 its model; left on `default`, it keeps it. The PR's page names the model with the request, open or ended, so you can
 tell later which run cost what.
 
+To weigh one model against another on the same change, ask from the command line with `--model` more than once:
+`canopy start URL --review --model acme/strong --model acme/cheap`. canopy reviews the PR's head once on each, side by
+side, each review with its own draft and each counted against the PR's reviews, and the request ends once every model
+has had its review. `canopy show URL` names the models with the request and each review's model beside it. Several
+models go with one persona at most; canopy refuses a request with several of each.
+
 The review stays in canopy until you say otherwise. Its page holds it as a draft of your review on the PR, which you
 can trim, reword, and publish ([below](#publishing-your-review)); whether you pass any of it on, and in what tone, is
 between you and your coworker.

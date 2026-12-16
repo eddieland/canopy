@@ -403,7 +403,7 @@ def _work(ctx: Context, run: records.TaskRun, link: bytes | None, out: TextIO, l
         status, note = RunStatus(parsed.status), ""
     # Each entry checked alone, on its text (D003), whatever the rest of the result says.
     tickets = task_tickets.check(
-        follow_ups.parse(text),
+        follow_ups.parse(text).created,
         project=task.project,
         limit=ctx.config.policy.max_follow_ups,
     )
@@ -624,6 +624,7 @@ def _run_agent(
         version=ctx.config.runtime.version,
         cwd=ctx.workspace.root.absolute(),
         disabled=ctx.config.runtime.mcp_servers.disabled_for("worker"),
+        cache_ttl=ctx.config.runtime.cache_ttl,
     )
     answers = starts.answers_dir(Path(run.log_path))
     listed = checklists.file_of(answers, run.repo)

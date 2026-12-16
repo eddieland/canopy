@@ -77,7 +77,7 @@ from canopy.serve.schema import (
     TicketSummary,
     WorkerNotice,
 )
-from canopy.serve.schema.model import AgentModel
+from canopy.serve.schema.model import AgentModel, TrialDraw
 from canopy.serve.schema.persona import AgentPersona, PersonaChoice
 from canopy.serve.schema.spend import SpendModel
 from canopy.serve.schema.ticket import LeftFeedback, TicketDetail, TicketForget, TicketMembership, Unit
@@ -802,7 +802,7 @@ def ticket(backend: Backend, ctx: Context, key: str) -> TicketDetail | None:
         drafts=draft_views.of_ticket(ctx.conn, key),
         personas=[agent_persona(n) for n in personas.next_for(ctx.conn, ctx.config, key)],
         persona_names=[p.name for p in personas.listed(ctx.config)],
-        models=[agent_model(n, served) for n in ticket_models.next_for(ctx.conn, ctx.config, key)],
+        models=[agent_model(n, served) for n in ticket_models.next_for(ctx.conn, ctx.config, key, ctx.state_dir)],
         worker_models=_worker_models(backend, ctx, key),
         attachments=attachments_of(ctx, conversation.Ref(conversation.TICKET, key)),
         left_feedback=[left_feedback(p) for p in _left(ctx, key)],
@@ -927,8 +927,8 @@ def agent_model(found: ticket_models.Next, served: Mapping[ticket_models.Agent, 
             when it is not wanted, which sends none.
 
     Returns:
-        The agent, its model, or None for the runtime's default, where that comes from, the model's variant, and the
-        model that last served it.
+        The agent, its model, or None for the runtime's default, where that comes from, the model's variant, the
+        model that last served it, and the ticket's draw into a workers' trial.
     """
     variant = agent_models.parse(found.model).variant if found.model is not None else None
     return AgentModel(
@@ -937,7 +937,9 @@ def agent_model(found: ticket_models.Next, served: Mapping[ticket_models.Agent, 
         source=found.source,
         variant=variant,
         dropped_variant=found.dropped_variant,
+        rule=found.rule,
         last_served=served.get(found.agent) if served is not None else None,
+        trial=TrialDraw(arm=found.trial.arm, until=found.trial.until) if found.trial is not None else None,
     )
 
 

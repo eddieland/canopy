@@ -1,0 +1,97 @@
+"""Tests of the work a ticket's run said remains: the `work_remains` item, and the guard on `done` (DESIGN §8)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Final
+
+import pydantic
+import pytest
+
+from canopy.core import records
+from canopy.core.vocab import TicketState
+from canopy.loop import attention
+from canopy.runs import remaining_work, worker
+from tests.canopy.helpers import KEY, decides, waits
+from tests.canopy.scenario_helpers import Scenario, pushes
+
+if TYPE_CHECKING:
+    from tests.conftest import GitPool
+
+#: What the worker said its PR does not do.
+LEFT: Final = ["migrate the other four tables", "drop the old columns"]
+
+
+def items_of(scenario: Scenario) -> list[attention.Item]:
+    """The `work_remains` items on the attention list."""
+    return [i for i in attention.current(scenario.conn) if i.reason == remaining_work.REASON]
+
+
+def test_a_run_that_said_work_remains_holds_its_ticket_open_until_the_operator_answers(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    run = scenario.run(worker=pushes(remaining=LEFT))
+    assert "name each part left in `remaining`" in run.prompt
+    scenario.tick(*waits(KEY))
+    [item] = items_of(scenario)
+    assert item.ticket_key == KEY
+    assert item.detail.startswith(
+        f"run:{run.id} said work remains: migrate the other four tables; drop the old columns.",
+    )
+
+    # The overseer cannot mark it done, merged PR or not, while the operator has not answered.
+    refused = scenario.overseer(decides(KEY, "done", "its PR merged"), error=True)
+    assert f"decide refused (work_remains): {KEY} is not done: run:{run.id} said work remains" in refused.text
+    ticket = records.select(records.Ticket).where("key = ?", KEY).one(scenario.conn)
+    assert ticket is not None
+    assert not ticket.done
+
+    # Their reply on the ticket answers it: the item goes, and the overseer may decide.
+    scenario.operator("reply", KEY, "File the rest as follow-ups; this one is done.")
+    assert remaining_work.outstanding(scenario.conn) == []
+    scenario.overseer(decides(KEY, "done", "the operator says it is done"))
+    scenario.tick()
+    assert items_of(scenario) == []
+
+
+def test_a_ticket_the_tracker_says_is_closed_may_be_marked_done(scenario: Scenario, git_pool: GitPool) -> None:
+    scenario.run(worker=pushes(remaining=LEFT))
+    with scenario.ticking():
+        records.update(records.ObservedTicket).set(state=TicketState.CLOSED).where("key = ?", KEY).run(scenario.conn)
+        scenario.overseer(decides(KEY, "done", "closed in the tracker"))
+
+
+def test_a_run_whose_pr_does_the_whole_ticket_holds_nothing(scenario: Scenario, git_pool: GitPool) -> None:
+    scenario.run(worker=pushes())
+    assert remaining_work.outstanding(scenario.conn) == []
+    scenario.overseer(decides(KEY, "done", "its PR merged"))
+
+
+def test_a_bad_entry_is_dropped_alone_and_the_list_is_bounded() -> None:
+    said: list[object] = ["  one\n line ", 7, "", "x" * 400, *(f"part {n}" for n in range(20))]
+    lines = remaining_work.lines_of(said)
+    assert lines[:2] == ("one line", "x" * (remaining_work.MAX_LINE - 3) + "...")
+    assert len(lines) == remaining_work.MAX_LINES
+    assert remaining_work.lines_of("all of it") == ()
+    parsed = worker.parse_result('{"status": "done", "remaining": ["the rest", 3]}')
+    assert parsed is not None
+    assert parsed.remaining == ("the rest",)
+
+
+def test_the_tool_refuses_more_parts_than_its_bound() -> None:
+    asked = worker.WORKER.input([])
+    asked.model_validate({"status": "done", "remaining": LEFT})
+    with pytest.raises(pydantic.ValidationError, match="remaining"):
+        asked.model_validate({"status": "done", "remaining": [f"part {n}" for n in range(11)]})
+
+
+def test_forgetting_the_tickets_work_ends_it_and_a_later_run_that_names_none_does_not(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    first = scenario.run(worker=pushes(remaining=LEFT))
+    scenario.run(worker=pushes())
+    [held] = remaining_work.outstanding(scenario.conn)
+    assert held.run_id == first.id
+    scenario.operator("forget", KEY)
+    assert remaining_work.outstanding(scenario.conn) == []

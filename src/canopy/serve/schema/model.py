@@ -19,6 +19,16 @@ type ModelAgent = Annotated[
 ]
 
 
+class TrialDraw(Model):
+    """A ticket's draw into a workers' model trial (DESIGN §13): one of its arms, or the control the arms face."""
+
+    arm: str | None = None
+    """The arm's model, as `provider/model`, then `@variant` when it names one; None for the control, whose workers run
+    on what they would without the trial."""
+    until: str
+    """The trial's last day, which names it, as `canopy trial report worker --until` takes it."""
+
+
 class AgentModel(Model):
     """The model one of a ticket's agents runs on at its next run, and where that choice comes from (DESIGN §13)."""
 
@@ -27,8 +37,10 @@ class AgentModel(Model):
     model: str | None = None
     """The model, as `provider/model`, then `@variant` when it names one; None for the runtime's default, when neither
     the ticket nor config sets one."""
-    source: Literal["ticket", "config", "default"]
-    """Where it comes from: the ticket's override, `[runtime.models]` in config, or neither, the runtime's default."""
+    source: Literal["ticket", "trial", "rule", "config", "default"]
+    """Where it comes from: the ticket's override, the `runtime.trials.worker` trial that drew the ticket into an arm,
+    a `runtime.worker_model_rules` rule by the ticket's approved plan, `[runtime.models]` in config, or none of them,
+    the runtime's default."""
     variant: str | None = None
     """The variant `model` runs at, after its last `@`, as `high` in `provider/model@high`; None for its default.
 
@@ -37,6 +49,10 @@ class AgentModel(Model):
     dropped_variant: str | None = None
     """Config's variant for the agent, which the ticket's override sets aside by naming none of its own, so the agent
     runs at the model's default; None otherwise."""
+    rule: str | None = None
+    """What chose it: for the source `rule`, the `runtime.worker_model_rules` rule, named by the facts of the approved
+    plan it matches, such as `steps_at_least=3`; for `trial`, the trial, by its last day, such as `until=2026-12-31`;
+    None otherwise."""
     last_served: str | None = None
     """The model that served the agent's latest run for the ticket whose session canopy has read, as `provider/model`,
     the most costly when it called several; None when none of its runs has been read.
@@ -44,6 +60,10 @@ class AgentModel(Model):
     What served may differ from `model`: a run before the choice changed, or the runtime's default, which `model` cannot
     name.
     """
+    trial: TrialDraw | None = None
+    """For the workers, the ticket's draw into a `runtime.trials.worker` trial, which it keeps for its life whatever
+    chooses its model now: an override set after the draw takes its runs off their arm, though the trial's report still
+    counts the ticket. None for a ticket never drawn, and for the other agents."""
 
 
 class ModelRequest(Model):

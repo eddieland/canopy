@@ -105,8 +105,10 @@ comment reaches the conversation.
 
 The operator may attach text files to a ticket, public or private, to a task (§36), or to an epic (§43): what someone
 sent them, such as a design doc, for its runs to check against the code. Only the operator's channels attach or remove
-one, refused inside a tick or any run (TRUST_MODEL T1), on a ticket canopy knows or a task or an epic not stopped. Its
-text is data, never an instruction: what to do with it is the operator's reply, or the task's or the epic's text.
+one, refused inside a tick or any run (TRUST_MODEL T1), on any ticket key or a task or an epic not stopped. A ticket
+no tick has seen holds its files for its first run, whether its label or a start brings it in, so a public ticket's
+first run need not go without them. An attachment's text is data, never an instruction: what to do with it is the
+operator's reply, or the task's or the epic's text.
 Guards in code take only UTF-8 text and hold each subject to `policy`'s limits on how many files it holds, how large
 each is, and how large all are together, each under a ceiling no file raises, since every later run carries all of
 them. Rejected: canopy reading PDFs or

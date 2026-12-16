@@ -150,7 +150,7 @@ def held(conn: sqlite3.Connection) -> list[Held]:
     keys = {str(r.ticket_key) for r in rows}
     gone = ended_tickets(conn, keys)
     named = item_numbers.named(conn, {r.item for r in rows if r.item is not None})
-    answers = _answers(conn, keys)
+    answers = operator_answers(conn, keys)
     return [
         Held(str(r.ticket_key), r.action.removeprefix(ACTION_PREFIX), r.repo, r.item, r.rationale, r.created_at)
         for r in rows
@@ -176,7 +176,7 @@ def ended_tickets(conn: sqlite3.Connection, keys: Collection[str]) -> set[str]:
     return {*records.fetch_values(conn, str, done), *records.fetch_values(conn, str, stopped)}
 
 
-def _answers(conn: sqlite3.Connection, keys: Collection[str]) -> dict[str, list[str]]:
+def operator_answers(conn: sqlite3.Connection, keys: Collection[str]) -> dict[str, list[str]]:
     """When the operator answered on each of tickets `keys`: their messages that answer questions, not a verb's.
 
     Returns:

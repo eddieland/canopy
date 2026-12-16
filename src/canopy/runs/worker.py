@@ -93,6 +93,7 @@ from canopy.runs import (
     follow_ups,
     plan_guards,
     policy,
+    remaining_work,
     tidy,
 )
 from canopy.runs.checkpoint import SetupError
@@ -202,6 +203,8 @@ Split = Annotated[
 ]
 #: A planner's one line on why its work should be split or not: model text, kept with the plan for the operator.
 SplitReason = Annotated[str | None, _line_within(MAX_SPLIT_REASON)]
+#: Each part of the ticket a worker said its PR does not do (DESIGN §8): model text, a bad entry dropped alone.
+Remaining = Annotated[tuple[str, ...], BeforeValidator(remaining_work.lines_of)]
 
 
 class WorkerResult(BaseModel):
@@ -229,6 +232,8 @@ class WorkerResult(BaseModel):
     flaky_detail: FlakyDetail = None
     #: The worker's `flaky_cause` when it was not one of `FlakyCause`'s, as it said it; set from that field alone.
     flaky_cause_other: OtherCause = None
+    #: Each part of the ticket the worker said its PR does not do, which holds the ticket open (`remaining_work`).
+    remaining: Remaining = ()
 
     @model_validator(mode="before")
     @classmethod
@@ -394,6 +399,13 @@ class Report(BaseModel):
     question: StrictStr | None = Field(
         default=None,
         description=f"Only when `blocked`: what you need the operator to answer. {_MARKDOWN}",
+    )
+    remaining: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=remaining_work.MAX_LINES,
+        description="Each part of the ticket, or of its approved plan, that your PR does not do, one line each, "
+        "whatever your status: canopy keeps the ticket open for the operator while any remains. Leave out what you "
+        "filed as a follow-up, and leave the field out when your PR does the whole ticket.",
     )
 
 
@@ -637,8 +649,9 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
                 log.warning("run was already closed; its outcome is not recorded", extra=fields)
             procs.drop_lifelock(Path(run.log_path))
             log.info("run finished", extra={**fields, "status": outcome.status})
-            _check_drafts(ctx, run_id, stop, log)
+            # Before its drafts: the ticket comment canopy posts names the models a router sent the run on to.
             run_models.read_ended(ctx, "runs", run_id, log)
+            _check_drafts(ctx, run_id, stop, log)
     return outcome
 
 
@@ -906,14 +919,15 @@ def _run_agent(
     # The operator's commands refuse inside canopy's own runs (DESIGN §22). A sandbox wrapper points git at the object
     # directory; an unsandboxed worker ignores it (DESIGN §8). A planner, which has no shell, reads its worktrees'
     # history through canopy's read-only git tools, over those worktrees alone, each named for its repository (§27).
-    # The operator's answer to a question its card asks reaches it in its answers directory, through canopy's plugin
-    # (DESIGN §41). It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL
-    # T4).
+    # The operator's answer to a question its card asks reaches it in its answers directory, through canopy's plugin,
+    # which holds it a while for one as it ends its turn (DESIGN §41). It runs without a prompt or the operator's editor
+    # and terminal, as every agent does (TRUST_MODEL T4).
     env = {
         **agent_env.ENV,
         conversation.RUN_ID_ENV: str(run_id),
         tidy.OBJECTS_ENV: str(_objects(ctx, run)),
         cards.ANSWERS_ENV: str(_answers(ctx, run)),
+        **cards.hold_env(ctx.config.runtime.question_hold_minutes),
         # Its copy of the plan, which the plugin names when it asks for an update, with the steps last reported.
         **({cards.PLAN_ENV: str((cwd / plans.COPY).absolute())} if follows_plan else {}),
     }
@@ -931,6 +945,7 @@ def _run_agent(
             version=ctx.config.runtime.version,
             cwd=ctx.workspace.root.absolute(),
             disabled=ctx.config.runtime.mcp_servers.disabled_for(_role(run)),
+            cache_ttl=ctx.config.runtime.cache_ttl,
         )
         | reports.env()
     )
@@ -1560,7 +1575,7 @@ def _memory_groups(ctx: Context, run_id: int, *, writes: bool) -> list[str]:
     return memory.asked_groups(memory.Modes(rendered.ticket_notes, rendered.proposals), writes=writes)
 
 
-def _check_follow_ups(ctx: Context, run: db.ShownRun, created: object) -> follow_ups.Checked:
+def _check_follow_ups(ctx: Context, run: db.ShownRun, reported: follow_ups.Reported) -> follow_ups.Checked:
     """Check the tickets a worker reported it created against the journal, the workspace, and the policy (§18).
 
     Returns:
@@ -1568,7 +1583,8 @@ def _check_follow_ups(ctx: Context, run: db.ShownRun, created: object) -> follow
     """
     return follow_ups.check(
         ctx.conn,
-        created,
+        reported.created,
+        pieces=reported.pieces,
         parent=run.ticket_key,
         repos={r.name for r in ctx.workspace.repos},
         limit=ctx.config.policy.max_follow_ups,

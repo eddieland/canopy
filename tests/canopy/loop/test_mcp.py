@@ -1418,7 +1418,16 @@ def test_a_run_reports_its_result_with_the_result_tool(overseen: CanopyEnv) -> N
         )
     assert served.listed() == ["status", "messages", "result"]
     properties = served.responses[1]["result"]["tools"][2]["inputSchema"]["properties"]
-    assert set(properties) == {"status", "branch", "prs", "pr_titles", "summary", "question", "review_answers"}
+    assert set(properties) == {
+        "status",
+        "branch",
+        "prs",
+        "pr_titles",
+        "summary",
+        "question",
+        "remaining",
+        "review_answers",
+    }
     text, error = served.said(2)
     assert (text.startswith("Taken as your result when your run ends"), error) == (True, False)
     # Each refusal is a tool error naming the field, and the server goes on.

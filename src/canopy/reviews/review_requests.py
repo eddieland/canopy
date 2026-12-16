@@ -11,7 +11,8 @@ ends `done`, in each of its personas if it has any (`db.finish_run`), when a rev
 one request per PR is open. A request may carry the operator's notes, which
 the reviewer's prompt carries (`reviews.start`), the personas it is reviewed in, in place of `[personas] reviewer`'s
 (DESIGN §31), which only the operator chooses (`request`, `choose_persona`), and the model its reviews run on, in place
-of the reviewer's (DESIGN §13), which `reviews.start` checks again as each review starts.
+of the reviewer's (DESIGN §13), which `reviews.start` checks again as each review starts, or several models, each its
+own review of the same head, side by side, ending the request once each has a `done` one (`models_of`).
 """
 
 from __future__ import annotations
@@ -134,6 +135,16 @@ def personas_of(conn: sqlite3.Connection, request_id: int) -> list[str]:
     return [p.persona for p in found]
 
 
+def models_of(conn: sqlite3.Connection, request_id: int) -> list[str]:
+    """Return the models the operator chose for request `request_id`'s reviews when several, in the order chosen.
+
+    Returns:
+        Each model, one review each; none when the request has one model, in its `model`, or none.
+    """
+    found = records.select(records.ReviewRequestModel).where("request_id = ?", request_id).order_by("rowid").all(conn)
+    return [m.model for m in found]
+
+
 def answered_by(conn: sqlite3.Connection, runs: Iterable[records.ReviewRun]) -> dict[int, int]:
     """Return the request each of `runs` answers, by run id: a review in each persona of one request shares it (§31).
 
@@ -194,15 +205,17 @@ def request(
     notes: str | None = None,
     chosen: Sequence[str] = (),
     model: str | None = None,
+    models: Sequence[str] = (),
     listing: Callable[[bool], ModelList] | None = None,
 ) -> Requested:
     """Ask for the PR `ref` names to be reviewed at its head, through `channel`, with `notes`. Operator only.
 
     `notes` is what the operator wants the reviewer to know, stripped; blank is none. `chosen` are the personas it is
     reviewed in, one review each, in place of `[personas] reviewer`'s one (DESIGN §31). `model` is the one every
-    review it makes runs on, in place of the reviewer's (DESIGN §13); `listing` reads the models the runtime lists, as
+    review it makes runs on, in place of the reviewer's (DESIGN §13); `models`, given with it or alone, are more: with
+    two or more, the PR is reviewed once on each, side by side. `listing` reads the models the runtime lists, as
     `ticket_models.choose` reads them, and is needed only with a model. On a request already open, notes, personas, or
-    a model replace its own, and none leaves them as they were. A review already running keeps the prompt and model it
+    models replace its own, and none leaves them as they were. A review already running keeps the prompt and model it
     started with.
 
     Returns:
@@ -214,7 +227,8 @@ def request(
             could not use; `bad_pr` for a subject that is not a PR's plain https:// URL; `loop_pr` for a PR a ticket's
             run pushed to, which `review.agent_prs` covers; `no_reviewer` for a model when `runtime.review_cmd` runs
             no reviewer of canopy's to give it to; `unknown_model` for a model the runtime does not list, or a variant
-            the model does not, and `model_list_failed` when its list cannot be read.
+            the model does not, and `model_list_failed` when its list cannot be read; `models_and_personas` when the
+            request would have several models and several personas.
         RuntimeError: the request was not there to read back once written.
     """
     conversation.check_operator()
@@ -232,27 +246,29 @@ def request(
             "loop_pr",
             f"{url} is one of the loop's own PRs, a ticket's unit's; `review.agent_prs` reviews those",
         )
-    _check_model(config, model, listing)
+    on = list(dict.fromkeys([*([model] if model is not None else []), *models]))
+    for each in on:
+        _check_model(config, each, listing)
+    one = on[0] if len(on) == 1 else None
     with db.transaction(conn):
         found = open_request(conn, url)
         if found is not None:
-            replaced = {name: value for name, value in (("notes", said), ("model", model)) if value is not None}
-            if replaced:
-                records.update(records.ReviewRequest).set(**replaced).where("id = ?", found.id).run(conn)
-            if names:
-                _set_personas(conn, found.id, names)
+            _replace(conn, found, said, names, on)
             return Requested(request=open_request(conn, url) or found, already=True)
+        _check_both(names, on)
         records.insert(
             records.ReviewRequest,
             pr_url=url,
             created_at=db.now(),
             channel=channel,
             notes=said,
-            model=model,
+            model=one,
         ).run(conn)
         made = open_request(conn, url)
         if made is not None and names:
             _set_personas(conn, made.id, names)
+        if made is not None and one is None:
+            _set_models(conn, made.id, on)
     if made is None:
         raise RuntimeError(f"the request for {url} vanished")
     return Requested(request=made, already=False)
@@ -408,6 +424,57 @@ def _check_model(config: Config, model: str | None, listing: Callable[[bool], Mo
     if listing is None:
         raise ValueError("a request's model is looked up in the runtime's list, and none was given")
     ticket_models.check(model, listing(agent_models.parse(model).variant is not None))
+
+
+def _replace(
+    conn: sqlite3.Connection,
+    found: records.ReviewRequest,
+    said: str | None,
+    names: Sequence[str],
+    on: Sequence[str],
+) -> None:
+    """Replace the open request `found`'s notes, personas, and models with those given, inside the caller's transaction.
+
+    None given leaves its own as they were.
+
+    Raises:
+        Refused: `models_and_personas` when it would have several of each.
+    """
+    _check_both(
+        names or personas_of(conn, found.id),
+        on or models_of(conn, found.id) or ([found.model] if found.model is not None else []),
+    )
+    one = on[0] if len(on) == 1 else None
+    replaced: dict[str, str | None] = {"notes": said} if said is not None else {}
+    if on:
+        replaced["model"] = one
+    if replaced:
+        records.update(records.ReviewRequest).set(**replaced).where("id = ?", found.id).run(conn)
+    if names:
+        _set_personas(conn, found.id, names)
+    if on:
+        _set_models(conn, found.id, on if one is None else [])
+
+
+def _check_both(names: Sequence[str], models: Sequence[str]) -> None:
+    """Refuse a request with several personas and several models: which review runs on which is not the operator's.
+
+    Raises:
+        Refused: `models_and_personas`.
+    """
+    if len(names) > 1 and len(models) > 1:
+        raise conversation.Refused(
+            "models_and_personas",
+            f"a request is reviewed in several personas ({', '.join(names)}) or on several models "
+            f"({', '.join(models)}), not both",
+        )
+
+
+def _set_models(conn: sqlite3.Connection, request_id: int, models: Iterable[str]) -> None:
+    # In place of the request's own, in the order given, inside the caller's transaction; none for one model or none.
+    records.delete(records.ReviewRequestModel).where("request_id = ?", request_id).run(conn)
+    for model in models:
+        records.insert(records.ReviewRequestModel, request_id=request_id, model=model).run(conn)
 
 
 def _set_personas(conn: sqlite3.Connection, request_id: int, names: Iterable[str]) -> None:

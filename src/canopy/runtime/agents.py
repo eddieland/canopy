@@ -190,6 +190,9 @@ class Offerings:
     #: Every MCP server the runtime has configured, by name, and those its config turns off for every agent.
     servers: Sequence[str] = ()
     disabled_servers: Sequence[str] = ()
+    #: The servers turned on whose tools an agent reaches only through the runtime's code mode, which canopy's agents
+    #: are denied, by name: their config must turn it off (D077).
+    code_mode: Sequence[str] = ()
     #: Every skill the runtime finds, by name.
     skills: Sequence[str] = ()
     agents: Sequence[AgentOffer] = ()

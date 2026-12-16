@@ -8,13 +8,14 @@ with no adapter interface between them (AGENTS.md, Do not build).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import IntEnum
 from typing import assert_never
 
 from canopy.runtime import opencode as one
 from canopy.runtime import opencode2 as two
 
-__all__ = ["Version", "deprecation", "one", "pick", "two"]
+__all__ = ["Deprecation", "Version", "deprecation", "one", "pick", "two"]
 
 
 class Version(IntEnum):
@@ -26,13 +27,27 @@ class Version(IntEnum):
     TWO = 2
 
 
-def deprecation(version: Version) -> str | None:
+@dataclass(frozen=True)
+class Deprecation:
+    """What to tell the operator of a deprecated version: what is so, and what to do about it."""
+
+    #: That the version is deprecated, and what becomes of it.
+    said: str
+    #: What the operator changes to leave it.
+    fix: str
+
+    def __str__(self) -> str:
+        """Return both parts as one sentence."""
+        return f"{self.said}: {self.fix}"
+
+
+def deprecation(version: Version) -> Deprecation | None:
     """Return what to tell the operator of `version` if it is deprecated, or None if it is not."""
     match version:
         case Version.ONE:
-            return (
-                "runtime.version 1 is deprecated, and a later release drops it: remove `version = 1` from [runtime] "
-                "to run version 2 (2.1.4 or later), the default"
+            return Deprecation(
+                "runtime.version 1 is deprecated, and a later release drops it",
+                "remove `version = 1` from [runtime] to run version 2 (2.1.4 or later), the default",
             )
         case Version.TWO:
             return None

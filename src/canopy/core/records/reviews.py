@@ -124,6 +124,17 @@ class ReviewRequestPersona(Row):
 
 
 @dataclass(frozen=True)
+class ReviewRequestModel(Row):
+    """A model the operator chose for a review request, one of several it is reviewed on side by side (DESIGN §13)."""
+
+    TABLE: ClassVar[LiteralString] = "review_request_models"
+
+    request_id: int
+    #: The model, `provider/model[@variant]`, as `canopy models` lists it.
+    model: str
+
+
+@dataclass(frozen=True)
 class ReviewHead(Row):
     """A PR's head commit as canopy last saw it, and since when (DESIGN §21): the clock a review's settle time reads."""
 

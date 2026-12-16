@@ -121,7 +121,7 @@ function Group({ group, anchored }: { group: UnsentDrafts; anchored: boolean }) 
                 )}
             </header>
             {url === null ? (
-                <TicketDrafts ticketKey={group.ticket_key} drafts={group.drafts} bare className="pt-0" />
+                <TicketDrafts ticketKey={group.ticket_key} drafts={group.drafts} className="pt-0" />
             ) : (
                 <RowList kind="thread-draft" as="ol" className="divide-y border-t border-dashed">
                     {group.drafts.map((draft) => (

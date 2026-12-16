@@ -13,7 +13,7 @@ import pytest
 
 from canopy.core import contract, conversation, db, observe, outbox, records, sql
 from canopy.core.context import Context
-from canopy.core.vocab import ClosedAs, RunStatus
+from canopy.core.vocab import ClosedAs, FollowUpReason, RunStatus
 from canopy.infra import logs
 from canopy.loop import attention, connectors
 from canopy.notify import message
@@ -109,6 +109,37 @@ def test_an_implement_records_each_follow_up_it_reports_with_its_repository(
     assert "You may file follow-up tickets" in run.prompt
     assert "Name every ticket you created in your result's `created`" in run.prompt
     assert "File at most 5" in run.prompt
+
+
+def test_each_follow_up_is_recorded_as_a_piece_of_its_ticket_or_as_work_found_as_its_worker_says(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    created = {FOLLOW_UP: None, "PROJ-15": None, "PROJ-16": None}
+    # A key in `pieces` that is no entry is passed over, never a reason to refuse one.
+    run = scenario.run(worker=pushes(created=created, pieces=[FOLLOW_UP, "PROJ-15", "PROJ-99"]))
+    reasons = {f.key: f.reason for f in records_of(scenario.conn)}
+    assert reasons == {
+        FOLLOW_UP: FollowUpReason.PIECE,
+        "PROJ-15": FollowUpReason.PIECE,
+        "PROJ-16": FollowUpReason.FOUND,
+    }
+    assert note_of(run.row) == ""
+    assert "and in its `pieces` those that are parts of this ticket's own work" in run.prompt
+
+    shown = scenario.operator("show", KEY).out.split("Follow-ups (3)")[1].splitlines()
+    assert shown[1].startswith(f"  {FOLLOW_UP}  filed as a piece of this ticket ")
+    assert shown[3].startswith("  PROJ-16  filed as work found outside it ")
+
+
+@pytest.mark.parametrize("pieces", ["PROJ-14", 7, {"PROJ-14": True}, [7]])
+def test_behind_the_tool_a_pieces_field_of_another_shape_marks_nothing_a_piece(
+    scenario: Scenario,
+    pieces: object,
+) -> None:
+    checked = follow_ups.check(scenario.conn, {FOLLOW_UP: None}, pieces=pieces, parent=KEY, repos={"repo"}, limit=5)
+    assert (dict(checked.recorded), checked.refused) == ({FOLLOW_UP: None}, [])
+    assert checked.reason(FOLLOW_UP) is FollowUpReason.FOUND
 
 
 def test_a_blocked_or_failed_run_records_what_it_filed_too(scenario: Scenario, git_pool: GitPool) -> None:
@@ -331,7 +362,7 @@ def test_a_key_another_run_recorded_first_is_named_as_refused(scenario: Scenario
             runs_dir=runs,
         )
         with db.transaction(scenario.conn):
-            follow_ups.record_follow_up(scenario.conn, FOLLOW_UP, KEY, first, None)
+            follow_ups.record_follow_up(scenario.conn, FOLLOW_UP, KEY, first, None, reason=FollowUpReason.FOUND)
         scenario.conn.execute(
             "UPDATE runs SET result_json = ? WHERE id = ?",
             (json.dumps({"summary": "did it"}), second),
@@ -416,15 +447,16 @@ def test_what_becomes_of_each_follow_up_is_read_from_the_tracker_and_shown_on_it
     assert "Follow-ups (3): each is worked only once labeled or started" in shown
     [*_, worked_on, declined_on, alone_on] = shown.split("Follow-ups (3)")[1].splitlines()[:4]
     assert re.fullmatch(
-        rf"  {FOLLOW_UP} \(repo\)  filed 1h ago by run:{filed.id}; labeled 3h ago; first run run:{worked.id} 1h ago; "
-        r"open when read \d+s ago",
+        rf"  {FOLLOW_UP} \(repo\)  filed as work found outside it 1h ago by run:{filed.id}; labeled 3h ago; "
+        rf"first run run:{worked.id} 1h ago; open when read \d+s ago",
         worked_on,
     )
-    assert (
-        declined_on == f"  PROJ-15  filed 1h ago by run:{filed.id}; not labeled or started; closed as declined 2h ago"
+    assert declined_on == (
+        f"  PROJ-15  filed as work found outside it 1h ago by run:{filed.id}; not labeled or started; "
+        "closed as declined 2h ago"
     )
     assert re.fullmatch(
-        rf"  PROJ-16  filed 1h ago by run:{filed.id}; not labeled or started; closed \d+s ago",
+        rf"  PROJ-16  filed as work found outside it 1h ago by run:{filed.id}; not labeled or started; closed \d+s ago",
         alone_on,
     )
 

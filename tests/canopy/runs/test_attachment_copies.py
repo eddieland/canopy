@@ -65,6 +65,19 @@ def test_an_implement_finds_the_attachments_ignored_and_they_are_gone_after(
     assert not (slot / attachments.RUN_DIR).exists()
 
 
+def test_a_file_attached_before_any_tick_saw_the_ticket_reaches_its_first_run(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    attached(scenario)
+    scenario.seen()
+    run = scenario.run(worker=worker_does(["cat", COPY], *commit_and_push(BRANCH)))
+    assert run.status == RunStatus.DONE, Path(run.row.log_path).read_text()
+    *_, (cat, *_) = commands_run(scenario.agent_log)
+    assert cat["stdout"] == DOC
+    assert "## Attachments" in run.prompt
+
+
 def test_without_attachments_the_prompt_has_no_section_and_the_slot_no_copies(
     scenario: Scenario,
     git_pool: GitPool,
