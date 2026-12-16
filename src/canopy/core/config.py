@@ -49,7 +49,7 @@ from pydantic import (
 )
 
 from canopy.core import agent_models, bash_allows, chore_result, contract, event_names, hostgit
-from canopy.core.vocab import MemoryMode, PlannerApproval, PoolKind, ReplyMode
+from canopy.core.vocab import MemoryMode, PlanEffort, PlannerApproval, PoolKind, ReplyMode
 from canopy.infra import procs, tracing
 from canopy.infra.metrics import Metrics  # noqa: TC001  (pydantic reads `Telemetry.metrics` at run time)
 from canopy.runtime import agents, invocation
@@ -914,6 +914,55 @@ class McpServers(Section):
         return tuple(dict.fromkeys(s for names in (self.disabled, *own) for s in names))
 
 
+class WorkerModelWhen(Section):
+    """What a `[[runtime.worker_model_rules]]` rule matches: facts of a ticket's approved plan (DESIGN §13).
+
+    Each fact given must hold, and at least one is given. The step counts are the harness's own, measured from the
+    approved plan's file; `effort` is its planner's judgment, which counts only on a plan the operator approved.
+    """
+
+    #: The approved plan has at least this many `### Step` headings, as canopy counts them.
+    steps_at_least: Annotated[StrictInt, Field(ge=1)] | None = None
+    #: The approved plan has at most this many `### Step` headings.
+    steps_at_most: Annotated[StrictInt, Field(ge=0)] | None = None
+    #: Its planner judged the plan this much work. A plan approved on its planner's word alone matches no rule that
+    #: names an effort, so a planner cannot choose its worker's model.
+    effort: PlanEffort | None = None
+
+    @model_validator(mode="after")
+    def _some_fact(self) -> WorkerModelWhen:
+        if self.steps_at_least is None and self.steps_at_most is None and self.effort is None:
+            raise ValueError("names no fact: give steps_at_least, steps_at_most, or effort")
+        if (
+            self.steps_at_least is not None
+            and self.steps_at_most is not None
+            and self.steps_at_least > self.steps_at_most
+        ):
+            raise ValueError("steps_at_least is more than steps_at_most, so it matches no plan")
+        return self
+
+    def label(self) -> str:
+        """Name the rule by what it matches, as a run records which rule chose its model.
+
+        Returns:
+            Its facts as config spells them, such as `steps_at_least=3, effort=large`.
+        """
+        facts = (
+            ("steps_at_least", self.steps_at_least),
+            ("steps_at_most", self.steps_at_most),
+            ("effort", self.effort.value if self.effort is not None else None),
+        )
+        return ", ".join(f"{name}={value}" for name, value in facts if value is not None)
+
+
+class WorkerModelRule(Section):
+    """One `[[runtime.worker_model_rules]]` table: a worker model for the tickets whose approved plan it matches."""
+
+    when: WorkerModelWhen
+    #: The model, spelled as a `runtime.models` value.
+    model: ModelId
+
+
 class Runtime(Section):
     """The `[runtime]` table: agent command templates and timeouts."""
 
@@ -969,6 +1018,10 @@ class Runtime(Section):
     #: `*@xhigh` a variant of every model. It hides, never forbids: `models` or a ticket may still name one (DESIGN
     #: §13). Private, as `models` is.
     hide_models: Annotated[tuple[NonBlank, ...], Scope.PRIVATE] = ()
+    #: Models for a ticket's workers by the size of its approved plan, the first rule that matches choosing, in place of
+    #: `models.worker` (DESIGN §13). Chosen once, at a ticket's first implement after its plan is approved, and kept by
+    #: its resumes; a ticket's override comes first. Private, as `models` is (TRUST_MODEL T7).
+    worker_model_rules: Annotated[tuple[WorkerModelRule, ...], Scope.PRIVATE] = ()
     #: Models, each as `provider/model`, that are routers: a name a provider serves by picking one of its models for
     #: each request, so another model serving its run is its job, and the web UI says the run was sent on, not that
     #: the model missed. A model whose id ends in `/auto` is one already and need not be named. Private, as `models`
