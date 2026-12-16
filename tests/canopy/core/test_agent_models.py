@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
@@ -288,7 +289,7 @@ def test_a_chore_with_a_model_of_its_own_runs_its_own_copy_of_the_chore_agent(ca
 )
 def test_a_chore_whose_model_and_command_could_disagree_is_refused(
     canopy_env: CanopyEnv,
-    keys: dict[str, object],
+    keys: Mapping[str, object],
     error: str,
 ) -> None:
     canopy_env.configure(canopy_env.user_file, {"chores": chore(**keys)})

@@ -1008,7 +1008,7 @@ def test_a_run_directory_whose_process_is_gone_is_removed_by_the_next_run(sandbo
         (["worker", "true"], "CANOPY_GIT_OBJECTS is not set"),
     ],
 )
-def test_bad_arguments_run_nothing(sandbox: Sandbox, tmp_path: Path, args: list[str], error: str) -> None:
+def test_bad_arguments_run_nothing(sandbox: Sandbox, tmp_path: Path, args: Iterable[str], error: str) -> None:
     done = wrap(*args, cwd=tmp_path)
 
     assert done.returncode == 2

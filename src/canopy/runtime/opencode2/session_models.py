@@ -49,7 +49,7 @@ from canopy.runtime.report import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from pathlib import Path
 
 #: How long one export may take: it starts OpenCode's server, which reads its config and plugins, then the session.
@@ -233,7 +233,7 @@ def _parse(printed: str) -> _Export | None:
 
 
 # Each model's replies, the most costly first, and the model of each reply whose id is a message's, by its id.
-def _models(messages: tuple[_Message, ...]) -> tuple[tuple[ModelUse, ...], dict[str, str]]:
+def _models(messages: Iterable[_Message]) -> tuple[tuple[ModelUse, ...], dict[str, str]]:
     found: dict[str, ModelUse] = {}
     replies: dict[str, str] = {}
     for message in messages:

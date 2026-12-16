@@ -54,7 +54,7 @@ def observe_ticket(
     *,
     state: str = "open",
     labels: Mapping[str, str | None] | None = None,
-    blockers: tuple[str, ...] = (),
+    blockers: Iterable[str] = (),
     at: str = FRESH,
 ) -> None:
     """Record the tracker's view of `key`: labeled with the queue label unless `labels` says otherwise."""

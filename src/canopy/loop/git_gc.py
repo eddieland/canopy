@@ -36,7 +36,7 @@ from canopy.infra import lock, logs, procs
 from canopy.loop import gc
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from canopy.core.context import Context
 
@@ -187,7 +187,7 @@ def leased(ctx: Context, repo: workspace.Repo) -> list[str]:
     return [s.name for p in pools_of(ctx, repo) for s in p.status() if s.lease_holder]
 
 
-def objects(counts: dict[str, int] | None) -> str:
+def objects(counts: Mapping[str, int] | None) -> str:
     """`git count-objects -v`'s numbers as the operator reads them.
 
     Returns:

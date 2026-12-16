@@ -15,7 +15,7 @@ from canopy.core import plan_report, spend
 from canopy.core.plan_report import Outcome
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Iterable
     from datetime import timedelta
 
     from canopy.core.plan_report import Effort, Group, Length, Plans
@@ -212,7 +212,7 @@ def _table(heads: tuple[str, ...], rows: Collection[tuple[str, ...]], *, left: i
     """
     widths = [max(len(h), *(len(row[i]) for row in rows)) for i, h in enumerate(heads)]
 
-    def line(cells: tuple[str, ...]) -> str:
+    def line(cells: Iterable[str]) -> str:
         aligned = [f"{c:<{w}}" if i < left else f"{c:>{w}}" for i, (c, w) in enumerate(zip(cells, widths, strict=True))]
         return "  ".join(aligned).rstrip()
 

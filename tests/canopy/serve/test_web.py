@@ -8,7 +8,7 @@ import dataclasses
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -1456,7 +1456,7 @@ def test_the_loop_serves_unless_told_not_to(
     treehouse_state: Path,
     agent_log: Path,
     capsys: pytest.CaptureFixture[str],
-    args: list[str],
+    args: Iterable[str],
     extra: str,
     *,
     serves: bool,

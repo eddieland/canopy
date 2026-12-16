@@ -1,6 +1,7 @@
 """A chore's `days` and `hours` (DESIGN §19): when a run may start, checked in code."""
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -80,7 +81,7 @@ def test_without_a_time_zone_the_window_is_local_time() -> None:
         ({"timezone": "Mars/Olympus"}, "not an IANA time zone"),
     ],
 )
-def test_a_bad_window_is_a_config_error(keys: dict[str, object], message: str) -> None:
+def test_a_bad_window_is_a_config_error(keys: Mapping[str, object], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         chore(**keys)
 

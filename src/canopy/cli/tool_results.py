@@ -126,7 +126,7 @@ def _cells(tool: ToolResult) -> tuple[str, ...]:
     )
 
 
-def _line(cells: tuple[str, ...], widths: Sequence[int]) -> str:
+def _line(cells: Sequence[str], widths: Sequence[int]) -> str:
     """One line of a tool table, the tool left-aligned and the rest right-aligned.
 
     Returns:

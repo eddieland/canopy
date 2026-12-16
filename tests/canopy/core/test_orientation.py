@@ -78,7 +78,7 @@ def worker(
     start: datetime,
     calls: list[Call] | None,
     *,
-    repos: tuple[str, ...] = ("web",),
+    repos: Iterable[str] = ("web",),
     key: str = "PROJ-1",
 ) -> int:
     """A worker's or a planner's run that started at `start` and ended, in slots of `repos`, its log making `calls`.
