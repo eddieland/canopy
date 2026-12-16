@@ -293,8 +293,8 @@ The override holds for every run of that agent on this ticket, a `resume` after 
 **Clear the override**, below the list, where no amount of scrolling hides it. One ticket can run on a different model
 from the rest, which makes it a cheap canary, and the page keeps score. Once more than one model has served this
 ticket's workers in the last 30 days, or the workers' override or a trial's arm sets theirs, a line under the models
-gives each model its
-worker runs and what they cost each, beside what the whole workspace's worker runs on that model cost each:
+gives each model its worker runs and what they cost each, beside what the whole workspace's worker runs on that model
+cost each:
 `gpt-5@high: 2 runs, $1.10/run · workspace $0.88/run`. Workers only, so the reviewer's model stays out of it, which the
 split under the total cost can't say. Two runs are an anecdote, not a benchmark, so weigh them as one. Its **worker
 spend, 30 days** label opens [By model](reports#the-spend-page) on the spend page narrowed to this ticket, for the
