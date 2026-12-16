@@ -479,6 +479,14 @@ promises:
   the ticket's later worker runs on that plan keep the model and the rule it recorded, so one ticket's runs read as
   one model's work; a new approved plan chooses again. Rejected: a resume stepping up to a stronger model for a large
   review round, which would mix models within a ticket.
+- **A trial tries worker models on tickets drawn at random.** A trial in private config names its arms, the share of
+  tickets drawn into them, and its last day. A ticket is drawn at its first implement once its plan is approved, never
+  after an implement has run, and its workers keep the arm for the ticket's life; the rest are the control, which runs
+  as it would without the trial. The draw is balanced within each plan size, its planner's effort, so a few large
+  plans cannot make one arm look costly; the size chooses no model, so the planner's word counts there. An arm comes
+  after the ticket's override and before the rules. Past its last day a trial draws no more and raises `trial_ended`
+  until the operator removes it; `canopy trial report` compares each arm with the control within each size, with the
+  sample sizes beside every rate. Nothing changes `runtime.models` but the operator.
 - **What is recorded is what served.** No event names the model a call went to, so canopy reads each run's session
   from the runtime's own record once the run ends: the process that ran it reads it as it closes the run, and the wait
   after a live tick reads the rest, one at a time, never-read runs the newest first, past ones among them. A read
@@ -504,6 +512,9 @@ promises:
   variant, or a list that cannot be read, refuses the run with an attention item, spending no attempt and leasing no
   slot, so the work resumes once the model is back: a task waits, and a tick closes without its overseer (§6 step 5).
   It never falls back to the default, since a run on a model nobody chose would read as the one the operator chose.
+  A list that times out or fails is asked for again twice, after a short wait, before the run is refused, since such
+  a failure often passes; the item then names the attempts, and, on OpenCode 1, ends with the runtime's stderr. A
+  model missing from a list that was read is refused at once.
   The list is OpenCode's once its providers have listed their own models, which one that fetches them, such as
   GitHub Copilot with its router `github-copilot/auto`, does only after it starts: canopy gives a model it looks up
   seconds to be listed, and a run's first prompt waits the same way (§33). A run on a router records the models it was
@@ -587,7 +598,8 @@ raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override` 
 `flaky_rerun` (§23), `plan_review`, `plan_changed`, `ticket_changed`, and `archive_unpushed` (§25), `memory_proposal`,
 `lesson_review`, and `lesson_wrong` (§28),
 `drafts_waiting` (§29), `connector_failed` and `check_stuck` (§30), `persona_missing` and `bad_persona` (§31),
-`model_missing` and `model_list_failed` (§13), `git_too_old` (§8), `review_waiting` and `review_unsettled` (§34),
+`model_missing`, `model_list_failed`, and `trial_ended` (§13), `git_too_old` (§8),
+`review_waiting` and `review_unsettled` (§34),
 `upkeep_failed` (§26), `task_ticket_unrecorded` (§36), `untrusted_artifact_comment` (§38), `unobserved_pr` (§37), and
 `epic_drift` (§43). An item about one unit names its repository, shown as `KEY (repo)`. An item about a PR whose
 latest reviewed commit has a `high` review (§21), or about its ticket, comes first: within its reason on the list, and
