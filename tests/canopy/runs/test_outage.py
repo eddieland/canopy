@@ -1,7 +1,8 @@
 """The outage guard: every dispatch held while the newest runs say the agent's runtime is failing (DESIGN §15).
 
-Runs that fail before their agent made a tool call or spent anything, on more than one ticket, say the runtime is
-failing, a rate limit, say, rather than the tickets: spending each ticket's attempts on it would leave every one stuck.
+Runs that end with an error from the runtime before their agent made a tool call or spent anything, on more than one
+ticket, say the runtime is failing, a rate limit, say, rather than the tickets: spending each ticket's attempts on it
+would leave every one stuck.
 """
 
 import json
@@ -49,10 +50,10 @@ def test_runs_failing_before_their_agent_works_on_several_tickets_hold_every_dis
     [(action, rationale)] = scenario.refuses(dispatches("PROJ-4"))
     assert action == f"refused:{policy.RUNTIME_FAILING}"
     assert rationale.startswith(
-        "the last 3 runs failed before their agent made a tool call or spent anything, on PROJ-1, PROJ-2, PROJ-3, so "
-        "the agent's runtime may be failing; no run is dispatched until ",
+        "the last 3 runs ended with an error from the runtime before their agent made a tool call or spent anything, "
+        "on PROJ-1, PROJ-2, PROJ-3, so the agent's runtime may be failing; no run is dispatched until ",
     )
-    assert rationale.endswith(", and the run after that is let through to try it (run 3 is the newest)")
+    assert rationale.endswith(", and the run after that is let through to try it (run 3 is the newest to fail)")
     # Not even a ticket whose own runs were not among them, nor one that was.
     assert scenario.refuses(dispatches("PROJ-1"))[0][0] == action
     # What the runtime reported is each run's note, so `canopy health` counts them as one cause.
@@ -67,7 +68,19 @@ def test_the_workspace_is_told_while_it_holds_and_the_run_after_it_tries_again(s
     scenario.time_passes(minutes=31)
     scenario.tick(*waits("PROJ-1", "PROJ-2", "PROJ-3"), dry_run=True)
     assert (None, policy.RUNTIME_FAILING) not in scenario.attention()
-    # The hold lapsed, so the next run goes, to try the runtime; it fails the same way, and the hold starts again.
+    # The hold lapsed, so the next run goes, to try the runtime, and no other while it runs.
+    probe = scenario.starts(dispatches("PROJ-4"), worker=limited())
+    [(action, rationale)] = scenario.refuses(dispatches("PROJ-5"))
+    assert action == f"refused:{policy.RUNTIME_FAILING}"
+    assert f"no other run is dispatched while run {probe.row.id} tries it" in rationale
+    # Its agent got as far as a tool call, so the runtime answers again, and the hold ends with it.
+    probe.finishes()
+    assert scenario.run(dispatches("PROJ-5")).status == RunStatus.DONE
+
+
+def test_a_probe_that_fails_the_same_way_holds_again(scenario: Scenario) -> None:
+    outage(scenario, "PROJ-1", "PROJ-2", "PROJ-3")
+    scenario.time_passes(minutes=31)
     scenario.run(dispatches("PROJ-4"), worker=limited())
     assert scenario.refuses(dispatches("PROJ-5"))[0][0] == f"refused:{policy.RUNTIME_FAILING}"
 
@@ -78,6 +91,8 @@ def test_the_workspace_is_told_while_it_holds_and_the_run_after_it_tries_again(s
         pytest.param(worker_does(["true"], result="", exit_code=1, step_cost="0"), id="a-tool-call"),
         pytest.param(worker_does(result="", exit_code=1), id="spent"),
         pytest.param(worker_does(), id="done"),
+        # No word from the runtime: the ticket's own trouble, or canopy's, as a crash after a restart may be.
+        pytest.param(worker_does(result="", exit_code=1, step_cost="0"), id="nothing-reported"),
     ],
 )
 def test_a_run_its_agent_got_to_work_in_holds_nothing(scenario: Scenario, worked: Script) -> None:

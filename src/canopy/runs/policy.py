@@ -17,9 +17,10 @@ A feedback plan is a unit's: it reads the PR's head in the unit's slot (DESIGN �
 kinds above do, and are granted per unit, but apart from `KINDS`, so a unit's counts read as they did before feedback
 plans (`feedback_plan_attempts`).
 
-An outage of the agent's runtime is derived from `runs` too, with no state of its own: while the newest runs all failed
-before their agent got to work, on more than one ticket, and the newest ended within the hold, `dispatch.py` refuses
-every dispatch (`outage`), so one rate limit or a provider down spends no more tickets' attempts (DESIGN §15).
+An outage of the agent's runtime is derived from `runs` too, with no state of its own: while the newest runs all ended
+with an error from the runtime before their agent got to work, on more than one ticket, and the newest ended within the
+hold or the run let through after it is still at work, `dispatch.py` refuses every dispatch (`outage`), so one rate
+limit or a provider down spends no more tickets' attempts (DESIGN §15).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final, assert_never
 
-from canopy.core import conversation, db, records, sql
+from canopy.core import contract, conversation, db, records, run_result, sql
 from canopy.core.vocab import ResumeReason, RunKind, RunStatus
 
 if TYPE_CHECKING:
@@ -401,11 +402,6 @@ def blocked(
 #: The guard that refuses a dispatch during an outage, and the attention item about the workspace the harness raises
 #: while it holds (DESIGN §14, §15).
 RUNTIME_FAILING: Final = "runtime_failing"
-#: How a run ended that may be an outage's: failed, crashed, gave no result, or timed out. Not `unpushed`: its worker
-#: worked, and only the push was left.
-OUTAGE_STATUSES: Final[AbstractSet[RunStatus]] = frozenset(
-    {RunStatus.FAILED, RunStatus.UNKNOWN, RunStatus.CRASHED, RunStatus.TIMEOUT},
-)
 
 
 @dataclass(frozen=True)
@@ -416,6 +412,8 @@ class Outage:
     runs: Sequence[records.Run]
     #: When the hold ends: the newest run's end and `policy.outage_hold_minutes` after it.
     until: datetime
+    #: The run let through after the hold to try the runtime, while it is still running; None before it starts.
+    probe: int | None = None
 
     @property
     def tickets(self) -> list[str]:
@@ -431,21 +429,27 @@ class Outage:
         Returns:
             One line.
         """
+        held = (
+            f"no run is dispatched until {db.format_time(self.until)}, and the run after that is let through to try it"
+            if self.probe is None
+            else f"no other run is dispatched while run {self.probe} tries it"
+        )
         return (
-            f"the last {len(self.runs)} runs failed before their agent made a tool call or spent anything, on "
-            f"{', '.join(self.tickets)}, so the agent's runtime may be failing; no run is dispatched until "
-            f"{db.format_time(self.until)}, and the run after that is let through to try it (run {self.runs[0].id} is "
-            "the newest)"
+            f"the last {len(self.runs)} runs ended with an error from the runtime before their agent made a tool call "
+            f"or spent anything, on {', '.join(self.tickets)}, so the agent's runtime may be failing; {held} (run "
+            f"{self.runs[0].id} is the newest to fail)"
         )
 
 
 def outage(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage | None:
     """Whether the agent's runtime looks to be failing at `now`, read from the newest runs to end (DESIGN §15).
 
-    It does when the newest `policy.outage_runs` runs to end each ended in `OUTAGE_STATUSES` with no tool call and no
-    cost, on at least two tickets, and the newest ended less than `policy.outage_hold_minutes` before `now`. Once the
-    hold lapses the next dispatch goes through as a probe: should it fail the same way, the hold starts again from its
-    end. `policy.outage_runs` 0 turns it off.
+    It does when the newest `policy.outage_runs` runs to end each ended `unknown` with an error the runtime reported
+    in its note, no tool call, and no cost, on at least two tickets, and the newest ended less than
+    `policy.outage_hold_minutes` before `now`. A run that crashed or timed out, or whose runtime reported nothing, may
+    be a restart or the ticket's own trouble, so it is no outage's. Once the hold lapses one dispatch goes through as a
+    probe, and the hold stands while it runs: should it fail the same way, the hold starts again from its end.
+    `policy.outage_runs` 0 turns it off.
 
     Returns:
         The outage, or None when there is none.
@@ -462,10 +466,32 @@ def outage(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage | 
     )
     if len(newest) < count or len({r.ticket_key for r in newest}) < 2:  # noqa: PLR2004 - two tickets, not one's own
         return None
-    if any(r.status not in OUTAGE_STATUSES or r.tool_calls or r.cost_usd for r in newest):
+    if not all(_failed_to_start(r) for r in newest):
         return None
     ended = newest[0].ended_at
     if ended is None:  # never: the query reads only ended runs
         return None
     until = db.parse_time(ended) + timedelta(minutes=config.policy.outage_hold_minutes)
-    return Outage(newest, until) if until > now else None
+    if until > now:
+        return Outage(newest, until)
+    # Any run started since the newest ended is the probe; the outage stands while it runs.
+    probe = (
+        records.select(records.Run)
+        .where("status = ? AND started_at >= ?", RunStatus.RUNNING, ended)
+        .order_by("started_at, id")
+        .limit(1)
+        .all(conn)
+    )
+    return Outage(newest, until, probe[0].id) if probe else None
+
+
+def _failed_to_start(run: records.Run) -> bool:
+    """Whether `run` ended as an outage's runs do: no result, an error from the runtime, no tool call, nothing spent.
+
+    Returns:
+        True when it did.
+    """
+    if run.status != RunStatus.UNKNOWN or run.tool_calls or run.cost_usd:
+        return False
+    note = contract.stored_object(run.result_json).get("harness")
+    return isinstance(note, str) and run_result.runtime_failed(note)

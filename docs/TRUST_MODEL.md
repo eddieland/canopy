@@ -583,9 +583,10 @@ Controls in code, not prompts:
 - `runtime.max_run_cost_usd`, unset by default: an agent run other than the overseer's whose spend passes it is ended as
   a timeout ends it, and counts as an attempt. The spend is the runtime's price for each finished model call, so a run
   overshoots by at most the call in flight, and a run whose events give no readable cost runs to its timeout.
-- `policy.outage_runs`, off by default: while that many of the newest runs to end failed before their agent made a
-  tool call or spent anything, on two tickets or more, every dispatch is refused until `policy.outage_hold_minutes`
-  after the newest. It only refuses; `canopy grant` does not lift it.
+- `policy.outage_runs`, off by default: while that many of the newest runs to end ended with an error the runtime
+  reported before their agent made a tool call or spent anything, on two tickets or more, every dispatch is refused
+  until `policy.outage_hold_minutes` after the newest, and while the one run let through after it is at work. It only refuses;
+  `canopy grant` does not lift it.
 - Resumes: one limit per unit, `policy.max_resume_attempts` (6 by default), counts every `resume`, whatever its
   reasons, and every `fix-ci` run from before a resume fixed CI, with their grants (DESIGN §8, D030). The CI cooldown
   holds a `resume` whose only reason is `ci`, so a PR that keeps going red still gets one run per cooldown window; one

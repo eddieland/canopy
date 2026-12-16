@@ -42,6 +42,8 @@ ENV: Final = "CANOPY_RESULT"
 MISSING: Final = "reported no result"
 #: How many of the runtime's errors a note names; past it, the first and last, the rest counted.
 MAX_ERRORS_NAMED: Final = 3
+#: What a note says before the runtime's errors (`runtime_reported`), and how `runtime_failed` finds them.
+RUNTIME_REPORTED: Final = "the runtime reported "
 #: What the tool says of itself to every agent that reports with it, after what its result is.
 REPORTING: Final = (
     "Call it once, as the last thing you do: it is how your run reports, and nothing you print is read as a result. "
@@ -89,7 +91,16 @@ def runtime_reported(errors: Sequence[str]) -> str:
     """
     if len(errors) > MAX_ERRORS_NAMED:
         errors = [errors[0], f"{len(errors) - 2} more", errors[-1]]
-    return "the runtime reported " + "; then ".join(text.one_line(e) for e in errors)
+    return RUNTIME_REPORTED + "; then ".join(text.one_line(e) for e in errors)
+
+
+def runtime_failed(note: str) -> bool:
+    """Whether `note`, a run's harness note, names errors the runtime reported (`runtime_reported`).
+
+    Returns:
+        True when the note carries them after what canopy said first.
+    """
+    return f"; {RUNTIME_REPORTED}" in note
 
 
 def exit_lines(who: str, done: procs.Result) -> str:

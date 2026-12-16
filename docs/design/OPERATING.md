@@ -671,11 +671,12 @@ open item is never notified twice, and an item that returns after going away is 
   `runtime.max_run_cost_usd` likewise, its note naming what it spent. A note of a worker with no result names what the
   runtime reported, so `canopy health` counts one outage's runs as one cause.
 - The agent's runtime failing, a rate limit or its provider down: with `policy.outage_runs` set (off by default), when
-  that many of the newest runs to end all failed before their agent made a tool call or spent anything, on two tickets
-  or more, every dispatch is refused `runtime_failing` until `policy.outage_hold_minutes` after the newest ended, and
-  one item about the workspace says so; the run after that goes through to try the runtime, and failing the same way
-  starts the hold again. So an outage spends no more tickets' attempts (D030). Its detail is canopy's words alone; what
-  the runtime said is in each run's note. Reviews and chores are not held.
+  that many of the newest runs to end all ended with an error the runtime reported before their agent made a tool call
+  or spent anything, on two tickets or more, every dispatch is refused `runtime_failing` until
+  `policy.outage_hold_minutes` after the newest ended, and one item about the workspace says so; the run after that
+  goes through to try the runtime, the hold stands while it runs, and failing the same way starts the hold again. A
+  run that crashed or timed out is no outage's. So an outage spends no more tickets' attempts (D030). Its detail is
+  canopy's words alone; what the runtime said is in each run's note. Reviews and chores are not held.
 - Stale lease without a run: returned in reconcile.
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer
