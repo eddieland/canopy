@@ -279,7 +279,7 @@ def write(printed: str) -> None:
         os.write(sys.stdout.fileno(), printed.encode())
 
 
-def list_fails(state: dict[str, Any]) -> bool:
+def list_fails(state: Mapping[str, Any]) -> bool:
     """Whether this model list fails, as `list_fails` says: if so, print `stderr` and count it down in the state."""
     left = int(state.get("list_fails", 0))
     if left <= 0:
