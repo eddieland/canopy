@@ -191,7 +191,8 @@ def test_at_use_a_lesson_reaches_every_worker_prompt(
     private: bool,
 ) -> None:
     with_memory(canopy_env, proposals="use")
-    lesson = promoted(conn, canopy_env)
+    # For the run's repository, so a plan hears it too (#2503).
+    lesson = promoted(conn, canopy_env, repo="repo")
     proposed(conn, "A pending proposal that no prompt carries.", key="pending")
     cfg = load(canopy_env.root, canopy_env.user_file)
     rendered = memory.render(conn, cfg, key=KEY, kind=kind, repos=("repo",))
@@ -199,7 +200,7 @@ def test_at_use_a_lesson_reaches_every_worker_prompt(
     assert rendered.ids == (lesson.id,)
     text = prompts.render_worker(cfg, kind, {**VALUES, **rendered.values}, private=private, required=rendered.required)
     assert f"\n\n{HEADING}\n\nLessons the operator promoted" in text
-    assert f"Lesson {lesson.id}, `api-tests`:\n> {LESSON}" in text
+    assert f"Lesson {lesson.id}, `api-tests`, for `repo`:\n> {LESSON}" in text
     assert "A pending proposal that no prompt carries." not in text
     # Every run served lessons may cite them; only one that pushes may propose more (DESIGN §28).
     writes = kind in memory.NOTE_KINDS
@@ -223,6 +224,29 @@ def test_a_lesson_for_one_repository_stays_out_of_anothers_runs(
     api = promoted(conn, canopy_env, LESSON, repo="api")
     assert memory.lessons_digest(conn, ("api",), cite=True).ids == (api.id, every.id)
     assert memory.lessons_digest(conn, ("web",), cite=True).ids == (every.id,)
+
+
+def test_a_plan_hears_only_the_lessons_for_its_repositories(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Planners rarely cite a lesson for every repository, so a plan is served only its repositories' ones (#2503)."""
+    with_memory(canopy_env, proposals="use")
+    cfg = load(canopy_env.root, canopy_env.user_file)
+    every = promoted(conn, canopy_env, "Commit messages name the ticket.", key="ticket-key")
+    plan = memory.render(conn, cfg, key=KEY, kind=RunKind.PLAN, repos=("api",))
+    # No lesson names `api`: no section, but the prompt still carries the placeholder.
+    assert plan is not None
+    assert (plan.ids, plan.values[memory.WORKSPACE_LESSONS], plan.lessons_left_out) == ((), "", 0)
+    assert memory.WORKSPACE_LESSONS in plan.required
+    api = promoted(conn, canopy_env, LESSON, repo="api")
+    promoted(conn, canopy_env, "Build the web app with `npm run build`.", key="web-build", repo="web")
+    for kind in memory.REPO_LESSON_KINDS:
+        rendered = present(memory.render(conn, cfg, key=KEY, kind=kind, repos=("api",)))
+        assert rendered.ids == (api.id,)
+        assert (
+            "Lessons the operator promoted for the repositories this plan covers"
+            in (rendered.values[memory.WORKSPACE_LESSONS])
+        )
+    implement = present(memory.render(conn, cfg, key=KEY, kind=RunKind.IMPLEMENT, repos=("api",)))
+    assert implement.ids == (api.id, every.id)
 
 
 def test_the_lessons_digest_keeps_those_last_vouched_for_in_key_order(
@@ -288,8 +312,8 @@ def test_a_plan_cites_the_lessons_it_relied_on_or_found_wrong_and_proposes_none(
     conn, canopy_env = scenario.conn, scenario.env
     scenario.configures("private", memory=memory_modes(ticket_notes="use", proposals="use"))
     # From another ticket's run: a started ticket is not planned.
-    used = promoted(conn, canopy_env, ticket="PROJ-2")
-    wrong = promoted(conn, canopy_env, "Never run the linter.", key="lint", ticket="PROJ-2")
+    used = promoted(conn, canopy_env, ticket="PROJ-2", repo="repo")
+    wrong = promoted(conn, canopy_env, "Never run the linter.", key="lint", ticket="PROJ-2", repo="repo")
     sent = {"memory_used": [used.id, wrong.id], "memory_wrong": [wrong.id]}
     planner = planner_does(plan="# Plan\n\nDo it.\n", result={"status": "done", "summary": "planned it", **sent})
     run = scenario.run(dispatches(kind=RunKind.PLAN), worker=planner)
@@ -319,7 +343,7 @@ def test_a_feedback_plan_cites_the_lessons_it_relied_on(
     conn = scenario.conn
     with_a_pr(scenario)
     scenario.configures("private", memory=memory_modes(proposals="use"))
-    lesson = promoted(conn, scenario.env)
+    lesson = promoted(conn, scenario.env, repo="repo")
     github_shows(github_state, ALICES_COMMENT)
     planner = planner_does(plan=FEEDBACK_TEXT, result={**FEEDBACK_PLANNED, "memory_used": [lesson.id]})
     run = scenario.run(dispatches(kind=RunKind.FEEDBACK_PLAN), worker=planner)
@@ -355,12 +379,12 @@ def test_a_feedback_plan_hears_lessons_as_the_resume_it_plans_does(
     conn = scenario.conn
     with_a_pr(scenario)
     scenario.configures("private", memory=memory_modes(proposals="use"))
-    lesson = promoted(conn, scenario.env)
+    lesson = promoted(conn, scenario.env, repo="repo")
     github_shows(github_state, ALICES_COMMENT)
     planner = planner_does(plan=FEEDBACK_TEXT, result=FEEDBACK_PLANNED)
     run = scenario.run(dispatches(kind=RunKind.FEEDBACK_PLAN), worker=planner)
     assert f"{HEADING}\n\nLessons the operator promoted" in run.prompt
-    assert f"Lesson {lesson.id}, `api-tests`:\n> {LESSON}" in run.prompt
+    assert f"Lesson {lesson.id}, `api-tests`, for `repo`:\n> {LESSON}" in run.prompt
     assert [m.id for m in memory.read_by(conn, run.id)] == [lesson.id]
 
 
