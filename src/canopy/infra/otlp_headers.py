@@ -83,7 +83,7 @@ def parsed(text: str, path: Path) -> dict[str, str]:
 
     Raises:
         HeadersError: A pair is not `name=value`, names no header HTTP allows or one the post sets itself, names one
-            twice, or has an empty value or one that is not a line of printable text.
+            twice, or has an empty value or one that is not a line of printable ASCII.
     """
     found: dict[str, str] = {}
     pairs = [pair.strip() for pair in _SEPARATORS.split(text)]
@@ -98,7 +98,8 @@ def parsed(text: str, path: Path) -> dict[str, str]:
             raise HeadersError(f"{where} sets {name}, which canopy sets itself")
         if name.lower() in {seen.lower() for seen in found}:
             raise HeadersError(f"{where} names {name} again")
-        if not value or not value.isprintable():
-            raise HeadersError(f"{where} has a value that is empty or not one line of printable text")
+        # HTTP sends a header's value as Latin-1, and a pasted curly quote is not; ASCII alone is safe to send.
+        if not value or not value.isprintable() or not value.isascii():
+            raise HeadersError(f"{where} has a value that is empty or not one line of printable ASCII")
         found[name] = value
     return found
