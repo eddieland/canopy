@@ -473,6 +473,13 @@ promises:
   sets a role's default there, in the private file alone (§12). The override is set only by the
   operator's `canopy model`, the ticket's page, or the web UI's start of the ticket, with the start or not at all,
   through one function refused inside an agent run (T1); the overseer, a dispatch, and ticket text choose none.
+- **A worker's model can follow its plan's size.** Rules in private config choose a ticket's worker model, the first
+  that matches, between the ticket's override and `runtime.models.worker`. A rule matches only facts of the ticket's
+  approved plan: its step count, which the harness measures, and its planner's effort, which counts only on a plan
+  the operator approved, so no agent's word picks a model (T1). It chooses once, at the plan's first implement, and
+  the ticket's later worker runs on that plan keep the model and the rule it recorded, so one ticket's runs read as
+  one model's work; a new approved plan chooses again. Rejected: a resume stepping up to a stronger model for a large
+  review round, which would mix models within a ticket.
 - **What is recorded is what served.** No event names the model a call went to, so canopy reads each run's session
   from the runtime's own record once the run ends: the process that ran it reads it as it closes the run, and the wait
   after a live tick reads the rest, one at a time, never-read runs the newest first, past ones among them. A read
