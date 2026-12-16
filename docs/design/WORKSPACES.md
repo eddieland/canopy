@@ -177,10 +177,9 @@ first carried a queue label, its first run, and when it closed and how, done or 
 whose worker files the pieces as follow-ups, ordered with the tracker's blocker relation, and says in its result's
 `pieces` which follow-ups are pieces, so the journal records each as a piece or as work found, on the worker's word. A
 planner may recommend a split before any code (§25); no run files its pieces until the operator approves the split.
-Splitting is no longer a run
-kind; `split` survives only as the kind of old runs. Rejected: working a follow-up under its parent's label, since a
-worker would then authorize work for itself; a standing attention item per follow-up, which canopy could clear only on a
-run, a start, or done, so a declined one stayed until its parent was.
+Splitting is no longer a run kind; `split` survives only as the kind of old runs. Rejected: working a follow-up under
+its parent's label, since a worker would then authorize work for itself; a standing attention item per follow-up, which
+canopy could clear only on a run, a start, or done, so a declined one stayed until its parent was.
 
 ### Open
 

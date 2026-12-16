@@ -713,7 +713,7 @@ def check_subject(conn: sqlite3.Connection, ref: Ref, verb: Literal["reply", "at
             raise Refused(
                 "unknown",
                 f"canopy has no record of {ref}: label it and let a tick see it, or start it ({START_KEEPS_PRIVATE}), "
-                "before replying; its text carries what its first run should know",
+                "before replying, and put what its first run should know in the ticket's text",
             )
     elif ref.kind == TASK:
         task = records.view(_Stopped).from_("tasks").where("id = ?", int(ref.id)).one(conn)
