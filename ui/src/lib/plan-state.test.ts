@@ -51,6 +51,7 @@ function plans(fields: Partial<TicketPlans> = {}, plan: PlanSummary = PLAN, text
             edited: false,
             changed_since_approval: false,
             ticket_changed: [],
+            epic_changed: [],
             persona: null,
         },
         threads: [],

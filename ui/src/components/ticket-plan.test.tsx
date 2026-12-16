@@ -288,7 +288,7 @@ describe('TicketPlan', () => {
                 new RegExp(
                     '^Written by run:50, approved \\S+ ago via web\\. Its epic’s plan changed C1 since you ' +
                         'approved this plan, so its implement waits: approve it again if it still fits, or ask for a ' +
-                        'new one\\.$',
+                        `new one\\.${FILED}$`,
                     'u',
                 ),
             )
