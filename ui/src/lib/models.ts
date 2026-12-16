@@ -1,4 +1,4 @@
-import type { ModelList, ModelsServed, Run } from '@/api/types'
+import type { AgentModel, ModelList, ModelsServed, Run } from '@/api/types'
 
 /** What a read of a run's session that failed says, as a reason after `none: `: canopy tries again later. */
 export const FAILED_READ = 'its session could not be read, tried again later'
@@ -227,4 +227,33 @@ export function ranOn(run: Run, model: string): boolean {
 function withoutProvider(id: string): string {
     const slash = id.indexOf('/')
     return slash === -1 ? id : id.slice(slash + 1)
+}
+
+/** A ticket's draw into a workers' model trial as its chip names it: one of the trial's arms, or its control. */
+export function trialWord(trial: NonNullable<AgentModel['trial']>): string {
+    return trial.arm === null ? 'trial control' : 'trial arm'
+}
+
+/** What a ticket drawn into a trial's control is told of its worker runs. */
+const CONTROL =
+    "Drawn at random into the workers' model trial's control: its worker runs keep the model they would have had " +
+    'without the trial, the baseline each arm is read against.'
+/** What a ticket drawn into a trial's arm is told of its worker runs, before the arm's model. */
+const ARM = "Drawn at random into an arm of the workers' model trial: its worker runs are on"
+/** What a drawn ticket is told once its override chooses its workers' model. */
+const OVERRIDDEN = "This ticket's override now chooses its workers' model instead, though the trial still counts it."
+
+/**
+ * What a ticket's draw into a workers' model trial means for its worker runs, from its workers' model: an arm's model
+ * for the ticket's life, or the control's, the model they would have had without the trial; an override set after the
+ * draw takes its runs off either, though `canopy trial report` still counts the ticket. Null for a ticket never drawn.
+ */
+export function trialMeaning(worker: Pick<AgentModel, 'source' | 'trial'>): string | null {
+    const { trial } = worker
+    if (trial === null) {
+        return null
+    }
+    const drawn = trial.arm === null ? CONTROL : `${ARM} ${trial.arm} for the ticket's life.`
+    const overridden = worker.source === 'ticket' ? ` ${OVERRIDDEN}` : ''
+    return `${drawn}${overridden} \`canopy trial report worker --until ${trial.until}\` compares the arms.`
 }

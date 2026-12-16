@@ -22,6 +22,7 @@ const WORKER: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/deep-2',
+    trial: null,
 }
 const PLANNER: AgentModel = {
     agent: 'planner',
@@ -31,6 +32,7 @@ const PLANNER: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/old-0',
+    trial: null,
 }
 const MODELS: AgentModel[] = [
     WORKER,
@@ -43,6 +45,7 @@ const MODELS: AgentModel[] = [
         dropped_variant: null,
         rule: null,
         last_served: 'acme/fast-1',
+        trial: null,
     },
 ]
 /** Each listed model's variants, as the server sends them, in the runtime's order: acme/fast-1 has none. */
@@ -56,6 +59,7 @@ const AT_HIGH: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/deep-2',
+    trial: null,
 }
 /** The server's answer to the reviewer's choice of acme/deep-2. */
 const CHOSEN: AgentModel = {
@@ -66,6 +70,7 @@ const CHOSEN: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/fast-1',
+    trial: null,
 }
 
 // Every request the panel sends, and what the server stand-in answers each: the list for a read, `answer` for a write.
@@ -282,6 +287,7 @@ describe('TicketModels', () => {
             dropped_variant: null,
             rule: null,
             last_served: null,
+            trial: null,
         })
         renderModels()
         const list = openPicker('worker model: acme/deep-2')
@@ -343,6 +349,7 @@ describe('TicketModels', () => {
                 dropped_variant: null,
                 rule: null,
                 last_served: null,
+                trial: null,
             },
         ])
         // Nothing is known gone until the list is read, which the row does as it shows, with no menu open.

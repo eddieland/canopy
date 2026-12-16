@@ -32,6 +32,7 @@ import { TicketDrafts } from '@/components/ticket-drafts'
 import { MembershipField } from '@/components/ticket-epic'
 import { TicketLinks } from '@/components/ticket-links'
 import { TicketModelSpend } from '@/components/ticket-model-spend'
+import { TrialChip } from '@/components/ticket-trial'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { useBranchUrls } from '@/hooks/use-branch-urls'
 import { useTicketUrl } from '@/hooks/use-ticket-url'
@@ -140,12 +141,16 @@ function Ticket({ detail }: { detail: TicketDetail }) {
         <>
             <PageHeader
                 chips={
-                    // What public or private means is the chip's, on hover and to a screen reader: the description is
-                    // the ticket's state.
-                    <span title={accessHint(ticket)} className="inline-flex">
-                        <Chip>{ticket.private ? 'private' : 'public'}</Chip>
-                        <span className="sr-only">{accessHint(ticket)}</span>
-                    </span>
+                    <>
+                        {/* What public or private means is the chip's, on hover and to a screen reader: the
+                            description is the ticket's state. */}
+                        <span title={accessHint(ticket)} className="inline-flex">
+                            <Chip>{ticket.private ? 'private' : 'public'}</Chip>
+                            <span className="sr-only">{accessHint(ticket)}</span>
+                        </span>
+                        {/* Whether its workers are in a model trial, an arm or the control, whatever chooses now. */}
+                        <TrialChip models={detail.models} />
+                    </>
                 }
                 title={ticket.key}
                 subject={ticket.title}
