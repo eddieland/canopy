@@ -103,11 +103,11 @@ echo "Container finished in $(($(date +%s) - start))s with exit $rc"
 
 if [ -d "$OUT/report" ]; then
     rm -rf "$WT/ui/test-results" "$WT/ui/playwright-report"
-    cp -r "$OUT/report/." "$WT/ui/"
+    cp -R "$OUT/report/." "$WT/ui/"
     echo "Failures: see $WT/ui/test-results and $WT/ui/playwright-report"
 fi
 if [ -d "$OUT/pngs" ]; then
-    cp -r "$OUT/pngs/." "$WT/"
+    cp -R "$OUT/pngs/." "$WT/"
     echo "Images written:"
     (cd "$OUT/pngs" && find . -name '*.png' | sed 's|^\./|  |' | sort)
 elif [ "$MODE" != check ]; then
