@@ -5,6 +5,7 @@ start and opened where the PR's diff changed files; at `off`, the default, it ho
 """
 
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -15,7 +16,7 @@ from tests.canopy.scenario_helpers import Scenario, reviews
 from tests.conftest import GitPool, git
 
 #: A repository's files, as its base branch holds them: by size alone, `docs/` is the directory an outline opens.
-FILES = (
+FILES: Final = (
     "README.md",
     *(f"docs/page_{n:02}.md" for n in range(22)),
     *(f"src/module_{n:02}.py" for n in range(20)),

@@ -1840,7 +1840,7 @@ def log_file() -> tuple[Console, io.StringIO]:
 # Code outlines (DESIGN §47)
 
 #: The heading a prompt's code outline starts with.
-OUTLINE_HEADING = "## Code outline"
+OUTLINE_HEADING: Final = "## Code outline"
 
 
 def tracked(origin: Path, slots: Sequence[Path], tmp_path: Path, files: Sequence[str]) -> None:

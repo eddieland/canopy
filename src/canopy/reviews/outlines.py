@@ -9,7 +9,7 @@ fork's PR holds, gets no outline, and the review goes on without it, as it does 
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import code_outline
 from canopy.infra import logs
@@ -21,9 +21,9 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: The placeholder the reviewer's prompt carries its outline in.
-OUTLINE = code_outline.OUTLINE
+OUTLINE: Final = code_outline.OUTLINE
 #: How much of the reviewed commit the outline names it by.
-SHA_SHOWN = 12
+SHA_SHOWN: Final = 12
 
 
 def for_review(ctx: Context, run: records.ReviewRun, repo: str, slot: Path) -> str:

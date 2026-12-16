@@ -23,11 +23,11 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: The placeholder a worker's, a planner's, and a task's prompt carries its outline in.
-OUTLINE = code_outline.OUTLINE
+OUTLINE: Final = code_outline.OUTLINE
 #: The kinds whose prompt gets an outline: every kind a dispatch starts, the workers' and the planner's.
-KINDS = (RunKind.IMPLEMENT, RunKind.RESUME, RunKind.PLAN, RunKind.FEEDBACK_PLAN)
+KINDS: Final = (RunKind.IMPLEMENT, RunKind.RESUME, RunKind.PLAN, RunKind.FEEDBACK_PLAN)
 #: The kinds whose tree is their branch's, opened where it changed: those that read a pushed branch's head.
-_ON_BRANCH = (RunKind.RESUME, RunKind.FEEDBACK_PLAN)
+_ON_BRANCH: Final = (RunKind.RESUME, RunKind.FEEDBACK_PLAN)
 
 
 def for_run(ctx: Context, tick_id: int, key: str, kind: str, *, branch: str, slots: Sequence[db.RunSlot]) -> str:

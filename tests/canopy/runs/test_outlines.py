@@ -45,11 +45,11 @@ FILES: Final = (
     *(f"services/shipping/carrier_{n:02}_rate_table.py" for n in range(12)),
     *(f"vendor/third_party_library_{n:02}.py" for n in range(30)),
 )
-TREE = {"index": {"outline": "tree", "outline_chars": 500}}
+TREE: Final = {"index": {"outline": "tree", "outline_chars": 500}}
 #: The lines of FILES' outline that open the directory a text about invoices names.
-INVOICES = ["services/", "  billing/", "    invoices/", "      render.py", "      totals.py", "    ledger.py"]
+INVOICES: Final = ["services/", "  billing/", "    invoices/", "      render.py", "      totals.py", "    ledger.py"]
 #: What a worker runs to add a guide page to its branch: the branch's change, which opens `docs/guide/`.
-ADDS_A_GUIDE = (["mkdir", "-p", "docs/guide"], ["touch", "docs/guide/rounding.md"], ["git", "add", "docs"])
+ADDS_A_GUIDE: Final = (["mkdir", "-p", "docs/guide"], ["touch", "docs/guide/rounding.md"], ["git", "add", "docs"])
 
 
 def ticket_says(connector_state: Path, title: str, body: str = "") -> None:
