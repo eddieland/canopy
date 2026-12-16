@@ -40,7 +40,7 @@ test('the nav opens Tools under Reports: each agent by its calls, then each serv
         '12',
         '105.6k',
     ])
-    await expect(page.getByTestId('tools-offers')).toContainText('No offer on record for 9 of 30 runs')
+    await expect(page.getByTestId('tools-offers')).toContainText('No offer on record for 11 of 32 runs')
     // The most called first; a server's tool is listed by its calls, with no count of the runs offered it.
     const rows = page.getByTestId('tools-row-table')
     await expect(rows.getByRole('rowheader').first()).toHaveText('bash')

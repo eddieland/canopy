@@ -97,8 +97,9 @@ def test_a_re_approval_says_the_ids_it_added_removed_and_changed(backend: Backen
     read = c.get(f"/api/epics/{APPROVED}/plans").json()["plans"][-1]
     approved = c.post(f"/api/epics/{APPROVED}/plan/approval", json={"read_sha256": read["sha256"]}, headers=headers)
     assert approved.json()["change"] == {"added": ["R4"], "removed": ["B2"], "changed": ["R1"]}
-    # Each member has a branch, so each is left as it is, told at its next plan, in the order they were added.
-    assert approved.json()["reached"] == {"stale": [], "held": [], "told": ["ABC-103", "ABC-104", "ABC-100"]}
+    # ABC-107 has an approved plan and no branch, so its implement is held; each other member has a branch, so it is
+    # left as it is, told at its next plan, in the order they were added.
+    assert approved.json()["reached"] == {"stale": [], "held": ["ABC-107"], "told": ["ABC-103", "ABC-104", "ABC-100"]}
 
 
 def test_a_re_approval_names_the_members_it_reached_each_way(backend: Backend) -> None:
@@ -204,7 +205,9 @@ def test_asking_for_changes_is_a_reply_and_says_what_starts_the_next_plan_run(ba
     assert (working["running_run"], working["plan_runs"]) == (run_id, 3)
     assert c.get(f"/api/epics/{PROPOSED}/plans").json()["changes_asked"] is None
     assert refused(c.post(route, json={**REPLY, "body": " "}, headers=headers)) == "bad_body: the reply is empty"
-    assert refused(c.post("/api/epics/99/replies", json=REPLY, headers=headers)) == "unknown: canopy has no epic:99"
+    assert refused(c.post("/api/epics/99/replies", json=REPLY, headers=headers)) == (
+        "unknown: canopy has no epic:99 to reply to"
+    )
 
 
 def test_both_writes_are_refused_inside_a_run(backend: Backend) -> None:

@@ -2,9 +2,10 @@
 
 A worker's run searches what its prompt could have been served, and more of it: its own ticket's notes, the ones a
 newer note under the key replaced and the ones the digest's cap left out included, and the lessons for the repositories
-it leased. Each tier is searched only while it was at `use` for the run, by what the journal says the run was rendered
-under, never by the config as it is now. A run never finds a pending proposal, an invalidated note, or another ticket's
-notes. The operator's shell searches every memory that still has its text. It reads only.
+it leased, a plan's only those naming one of them. Each tier is searched only while it was at `use` for the run, by
+what the journal says the run was rendered under, never by the config as it is now. A run never finds a pending
+proposal, an invalidated note, or another ticket's notes. The operator's shell searches every memory that still has its
+text. It reads only.
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ class RunScope:
     notes: bool
     lessons: bool
     repos: frozenset[str]
+    #: Whether it reaches only the lessons naming one of `repos`, as a plan's digest (`memory.REPO_LESSON_KINDS`).
+    repo_only: bool
 
     @property
     def any(self) -> bool:
@@ -68,6 +71,7 @@ def run_scope(conn: sqlite3.Connection, run_id: int) -> RunScope:
         notes=rendered is not None and rendered.ticket_notes is MemoryMode.USE,
         lessons=rendered is not None and rendered.proposals is MemoryMode.USE,
         repos=frozenset(str(s.repo) for s in db.run_slots(conn, run_id) if s.repo is not None),
+        repo_only=run.kind in memory.REPO_LESSON_KINDS,
     )
 
 
@@ -140,12 +144,14 @@ def _reach(scope: RunScope | None, ticket: str | None) -> sql.Fragment:
             ),
         )
     if scope.lessons:
-        # With no repository leased, `IN ()` matches none, and only a lesson for every repository is found.
+        # With no repository leased, `IN ()` matches none, and only a lesson for every repository is found, by a run
+        # its digest serves those.
         clauses.append(
             sql.frag(
-                "m.scope = ? AND m.status = ? AND (m.repo IS NULL OR {})",
+                "m.scope = ? AND m.status = ? AND ((m.repo IS NULL AND ? = 0) OR {})",
                 MemoryScope.LESSON,
                 MemoryStatus.ACTIVE,
+                scope.repo_only,
                 sql.in_("m.repo", sorted(scope.repos)),
             ),
         )

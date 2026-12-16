@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import IO, TYPE_CHECKING, Final, Literal, Protocol, TypedDict, assert_never
 
 from canopy.core import conversation, db, epic_changes, plan_metrics, records, sql
-from canopy.core.conversation import KEY_RE, MAX_KEY, Refused
+from canopy.core.conversation import KEY_RE, MAX_KEY, START_KEEPS_PRIVATE, Refused
 from canopy.core.vocab import PlanEffort, PlanSetting, PlanSplit, PlanStatus, RunKind, RunStatus
 from canopy.infra import lock
 
@@ -242,7 +242,8 @@ def _ticket(conn: sqlite3.Connection, key: str) -> records.Ticket:
     if ticket is None:
         raise Refused(
             "unknown",
-            f"canopy has no record of {key}: start it, or label it and let a tick see it, before planning it",
+            f"canopy has no record of {key}: label it and let a tick see it, or start it ({START_KEEPS_PRIVATE}), "
+            "before planning it",
         )
     return ticket
 

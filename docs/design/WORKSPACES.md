@@ -174,11 +174,12 @@ refused entry never changes the run's status; it raises `follow_up_unrecorded`. 
 about hourly until it is seen closed or a few reads in a row miss it, and the journal keeps what became of it: when it
 first carried a queue label, its first run, and when it closed and how, done or declined, where the tracker says;
 `canopy show` on its parent lists them. An authorized reply asking for a split is guidance to the ticket's next run,
-whose worker files the pieces as follow-ups, ordered with the tracker's blocker relation. A planner may recommend a
-split before any code (§25); no run files its pieces until the operator approves the split. Splitting is no longer a run
-kind; `split` survives only as the kind of old runs. Rejected: working a follow-up under its parent's label, since a
-worker would then authorize work for itself; a standing attention item per follow-up, which canopy could clear only on a
-run, a start, or done, so a declined one stayed until its parent was.
+whose worker files the pieces as follow-ups, ordered with the tracker's blocker relation, and says in its result's
+`pieces` which follow-ups are pieces, so the journal records each as a piece or as work found, on the worker's word. A
+planner may recommend a split before any code (§25); no run files its pieces until the operator approves the split.
+Splitting is no longer a run kind; `split` survives only as the kind of old runs. Rejected: working a follow-up under
+its parent's label, since a worker would then authorize work for itself; a standing attention item per follow-up, which
+canopy could clear only on a run, a start, or done, so a declined one stayed until its parent was.
 
 ### Open
 

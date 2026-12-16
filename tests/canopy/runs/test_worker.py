@@ -79,6 +79,7 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
         "flaky_cause": None,
         "flaky_detail": None,
         "flaky_cause_other": None,
+        "remaining": [],
     }
     [w] = agent_runs(scenario.agent_log)
     assert w["cwd"] == slot_of(scenario.conn, run.id).slot_path
@@ -105,6 +106,8 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
         "CANOPY_GIT_OBJECTS": str(objects),
         # Where the operator's answer to a question its card asks reaches it (DESIGN §41).
         "CANOPY_ANSWERS": str(scenario.env.state_dir / "runs" / f"{run.id}.answers"),
+        # How long it is held for that answer as it ends its turn, in seconds: five minutes by default.
+        "CANOPY_QUESTION_HOLD": "300",
         "CANOPY_DEADLINE": w["env"]["CANOPY_DEADLINE"],
         "OPENCODE_CONFIG_DIR": str(snapshot),
         # The trailers canopy's git hooks add to its commits (TRUST_MODEL T5), in its slot alone.

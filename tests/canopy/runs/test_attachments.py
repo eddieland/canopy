@@ -53,7 +53,7 @@ def test_a_file_attached_to_a_task_is_kept_for_the_operator_alone_and_shown(scen
     assert "Attachments (1):\n  Importer-design-v2.md  39 bytes  attached" in shown
 
 
-def test_a_ticket_canopy_knows_takes_an_attachment_and_one_it_does_not_is_refused(
+def test_any_ticket_takes_an_attachment_and_one_no_tick_has_seen_is_listed_until_one_does(
     scenario: Scenario,
     doc: Path,
 ) -> None:
@@ -61,17 +61,23 @@ def test_a_ticket_canopy_knows_takes_an_attachment_and_one_it_does_not_is_refuse
     scenario.operator("attach", "PROJ-1", str(doc), "--name", "design.md")
     scenario.seen("PROJ-2")
     scenario.operator("attach", "PROJ-2", str(doc), "--name", "design.md")
-    assert (
-        "attach refused (unknown): canopy has no record of PROJ-3"
-        in scenario.operator(
-            "attach",
-            "PROJ-3",
-            str(doc),
-            code=1,
-        ).err
-    )
+    scenario.operator("attach", "PROJ-3", str(doc), "--name", "design.md")
     assert [a.name for a in attachments.of(scenario.conn, Ref(conversation.TICKET, "PROJ-1"))] == ["design.md"]
     assert "Attachments (1):\n  design.md" in scenario.operator("show", "PROJ-2").out
+    shown = scenario.operator("show", "PROJ-3").out
+    assert shown.startswith("PROJ-3: not seen yet; its first run gets these")
+    assert "Attachments (1):\n  design.md" in shown
+    status = scenario.operator("status").out
+    assert "Attached, not seen yet (1):\n  PROJ-3  design.md; its first run gets them" in status
+    scenario.seen("PROJ-3")
+    assert "not seen yet" not in scenario.operator("status").out
+    assert "canopy has no record of PROJ-4" in scenario.operator("show", "PROJ-4", code=1).err
+
+
+def test_a_reply_to_a_ticket_no_tick_has_seen_is_refused_and_says_a_start_keeps_it_private(scenario: Scenario) -> None:
+    said = scenario.operator("reply", "PROJ-3", "use the figure", code=1).err
+    assert "reply refused (unknown): canopy has no record of PROJ-3" in said
+    assert "a started ticket stays private whatever labels it carries), before replying" in said
 
 
 @pytest.mark.parametrize(
@@ -79,7 +85,7 @@ def test_a_ticket_canopy_knows_takes_an_attachment_and_one_it_does_not_is_refuse
     [
         ("chore:lint", "attach refused (unsupported): chore:lint is a chore, which takes only reply, dismiss, show"),
         ("run:1", "attach refused (unsupported): run:1 is a run, which takes only show, reply"),
-        ("task:9", "attach refused (unknown): canopy has no task:9"),
+        ("task:9", "attach refused (unknown): canopy has no task:9 to attach to"),
     ],
 )
 def test_only_a_ticket_or_a_task_takes_an_attachment(scenario: Scenario, doc: Path, ref: str, said: str) -> None:

@@ -46,6 +46,7 @@ from canopy.core import (
     contract,
     conversation,
     db,
+    epic_changes,
     kept_items,
     memory,
     overseer_runs,
@@ -60,7 +61,7 @@ from canopy.loop import archive, relabel
 from canopy.notify import deliver
 from canopy.reviews import impact as review_impact
 from canopy.reviews import waiting as review_waiting
-from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, task_tickets, tasks
+from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, remaining_work, task_tickets, tasks
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
@@ -131,12 +132,18 @@ UNOBSERVED_PR: Final = "unobserved_pr"
 #: A ticket whose title or description, as observed, changed since its current plan was approved: the harness warns of
 #: it from its cause beside `FROM_CAUSES` and refuses nothing on it (`loop.harness_items`, DESIGN §25).
 TICKET_CHANGED: Final = "ticket_changed"
+#: A member ticket whose `implement` a change of its epic's plan holds, its approved plan reached and no branch yet:
+#: the harness raises it from its cause beside `FROM_CAUSES` while the dispatch guard refuses one (`loop.harness_items`,
+#: DESIGN §43).
+EPIC_CHANGED: Final = epic_changes.REASON
 #: A member ticket's plan, waiting on the operator, whose planner said it departs from its epic's approved plan: the
 #: harness raises it from its cause beside `FROM_CAUSES` (`loop.harness_items`, DESIGN §43).
 EPIC_DRIFT: Final = "epic_drift"
 #: What the harness raises from its causes beside `FROM_CAUSES`, which the overseer never recorded: its attention tool
 #: refuses each as it does those.
-ONLY_FROM_CAUSES: Final[frozenset[str]] = frozenset({CHECK_STUCK, UNOBSERVED_PR, TICKET_CHANGED, EPIC_DRIFT})
+ONLY_FROM_CAUSES: Final[frozenset[str]] = frozenset(
+    {CHECK_STUCK, UNOBSERVED_PR, TICKET_CHANGED, EPIC_CHANGED, EPIC_DRIFT},
+)
 #: What the harness raises from its causes in the journal (`loop.harness_items`, DESIGN §14, §37), which the overseer
 #: recorded until the harness held them: its attention tool refuses each.
 FROM_CAUSES: Final[frozenset[str]] = frozenset(
@@ -172,6 +179,7 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         drafted.WAITING_REASON,
         *review_waiting.REASONS,
         follow_ups.REASON,
+        remaining_work.REASON,
         task_tickets.REASON,
         artifact_authority.REASON,
         cards.REASON,

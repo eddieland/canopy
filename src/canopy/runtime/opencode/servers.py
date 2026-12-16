@@ -36,6 +36,7 @@ def env(
     cwd: Path,
     disabled: Iterable[str],
     timeout_seconds: int | None = None,
+    cache_ttl: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The environment that gives a run each local MCP server `commands` names, each run as its command in `cwd`.
 
@@ -44,10 +45,14 @@ def env(
     `timeout_seconds`, when given, bounds each request OpenCode makes of it, a tool call included; OpenCode's own
     default is a minute, and an overseer's dispatch can wait longer than that on a lease.
 
+    `cache_ttl` is always None or empty: OpenCode 1 has no setting for a prompt cache's lifetime, and config refuses
+    `runtime.cache_ttl` with version 1.
+
     Returns:
         The variables to set on the run's process: the servers in its inline config, the operator's servers turned
         off, and code mode off.
     """
+    del cache_ttl  # Always empty: OpenCode 1 has nowhere to put it.
     limit = {} if timeout_seconds is None else {"timeout": timeout_seconds * 1000}
     # canopy's own come last, so a name in both is canopy's server, never one turned off.
     turned_off = {server: {"enabled": False} for server in disabled}

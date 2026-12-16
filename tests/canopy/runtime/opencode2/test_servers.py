@@ -61,6 +61,19 @@ def test_a_server_of_the_operators_that_config_turns_off_is_given_a_disabled_def
     assert given["canopy"]["command"] == ["canopy", "_mcp"]
 
 
+def test_each_providers_prompt_cache_lifetime_is_given_in_the_same_inline_config() -> None:
+    """OpenCode 2 merges a provider's settings with the operator's key by key, so the lifetime is all that changes."""
+    env = servers.env({}, cwd=Path("/ws"), disabled=(), cache_ttl={"anthropic": "1h", "openai": "24h"})
+    assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
+        "mcp": {"servers": {}},
+        "providers": {
+            "anthropic": {"settings": {"cache": {"ttl": "1h"}}},
+            "openai": {"settings": {"cache": {"ttl": "24h"}}},
+        },
+    }
+    assert "providers" not in json.loads(servers.env({}, cwd=Path("/ws"), disabled=())["OPENCODE_CONFIG_CONTENT"])
+
+
 def test_turning_servers_off_alone_still_gives_an_inline_config() -> None:
     env = servers.env({}, cwd=Path("/ws"), disabled=("slack",))
     assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {"mcp": {"servers": {"slack": OFF}}}
