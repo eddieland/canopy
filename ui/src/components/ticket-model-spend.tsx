@@ -12,7 +12,8 @@ import { cn } from '@/lib/utils'
 /**
  * What a ticket's worker runs cost each on each model over the last 30 days, beside what the workspace's worker runs
  * cost each on the same model: one line under the Work panel's models, when more than one model served the ticket's
- * workers or its override sets theirs (`comparedModels`), so a model tried on one ticket reads against the rest.
+ * workers or its override or a model trial's arm sets theirs (`comparedModels`), so a model tried on one ticket reads
+ * against the rest.
  * Workers only, so the reviewer's model does not mix in, as the total cost's split by model does. Its label opens
  * Spend's By model for the ticket over the same 30 days, for the replies and the reviewer's runs.
  */
@@ -27,8 +28,9 @@ export function TicketModelSpend({
     models: readonly AgentModel[]
     className?: string
 }) {
-    const override = models.some((m) => m.agent === 'worker' && m.source === 'ticket')
-    const rows = comparedModels(spend, override)
+    // A model the ticket alone runs on, its override's or a trial arm's, reads against the workspace's.
+    const own = models.some((m) => m.agent === 'worker' && (m.source === 'ticket' || m.source === 'trial'))
+    const rows = comparedModels(spend, own)
     if (rows.length === 0) {
         return null
     }

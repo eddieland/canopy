@@ -15,6 +15,7 @@ from canopy.core.orm import Row
 from canopy.core.vocab import (
     ClosedAs,
     DoneCommentStatus,
+    FollowUpReason,
     Phase,
     PlanSetting,
     PrState,
@@ -83,6 +84,8 @@ class FollowUp(Row):
     asked_at: str | None = None
     #: How many reads in a row it was asked for and not read whole: past a few, it is no longer asked for.
     misses: int = 0
+    #: Why its worker filed it, as its result says; None for one filed before canopy asked.
+    reason: FollowUpReason | None = None
 
 
 @dataclass(frozen=True)

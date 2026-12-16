@@ -82,6 +82,13 @@ worker_timeout_minutes = 45
 # only once it has ended, so a long shell command reads as silence: set it longer than the longest command a worker
 # runs, and below each timeout. Each run log's footer says the longest silence its run had, to choose it by.
 # stall_minutes = 10
+# How long a worker, planner, or reviewer that finishes while a question it asked you waits is held for your answer,
+# from when it first asked, never past its timeout; 0 holds none (DESIGN §41). A held run keeps its slot.
+# question_hold_minutes = 5
+# Optional: how long each provider keeps a run's prompt cache, written into every run's inline config, as OpenCode 2's
+# providers.<id>.settings.cache.ttl. A hold longer than the provider's own, often 5 minutes, otherwise sends the whole
+# context again uncached; a longer cache costs more to write. Runtime version 2 only.
+# cache_ttl = { anthropic = "1h" }
 # Optional: a skill of yours that workers open PRs with, and in no other way, instead of the GitHub MCP (DESIGN §8).
 # Put it where your runtime reads skills (a $HOME skill must be a single SKILL.md), and any program it runs on the PATH
 # of the shell that runs canopy. If a worker cannot find it, the run fails rather than using the MCP.
@@ -197,8 +204,9 @@ comment_suffix = ""
 # here, such as your team's bot address, never a person: it is how a reader tells the work is an agent's. Left as the
 # default, the name credits the model [runtime.models] chooses for the worker, as "provider/model (canopy worker)",
 # and a worker following an approved plan adds a second trailer for its planner's, "provider/model (canopy planner)";
-# a name you set is used as you set it, alone. Set commit_trailer = false to add none, keeping only the runtime's own
-# attribution, if it adds any.
+# a router is named as one, "provider/auto (router, canopy worker)", and the run's ticket comment canopy posts names
+# the models it sent the run on to; a name you set is used as you set it, alone. Set commit_trailer = false to add
+# none, keeping only the runtime's own attribution, if it adds any.
 # commit_trailer = true
 # commit_trailer_name = "canopy worker"
 # commit_trailer_email = "noreply@canopy.invalid"

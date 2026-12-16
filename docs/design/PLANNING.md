@@ -67,8 +67,11 @@ Result contract, the arguments of its `result` call (§13), validated (D026):
 `## Split` divides the work into pieces each its own PR, with a line why, are kept with it for the operator to read;
 one the reader does not know drops alone, never the plan. The harness counts the plan's steps whatever the planner
 said: one of three or more is **large**, marked so where the operator reviews it,
-a warning that refuses nothing, as `ticket_changed` is (MEASUREMENTS 2026-12-01). Until the operator can approve a
-split, it is advice: the `implement` does the whole plan and files none of its pieces.
+a warning that refuses nothing, as `ticket_changed` is (MEASUREMENTS 2026-12-01). A split is advice until the operator
+approves it, an approval of the plan like any other, through their own channels alone, and only of a public ticket's
+plan whose `## Split` lists two pieces or more, since a private one's follow-ups carry nothing from it (§18): the
+`implement` then does the first piece, and files the rest as follow-ups in order, each blocked by the one before, and
+each `resume` keeps to the first piece. Approved whole, the `implement` and `resume` do the whole plan and file none.
 `blocked`'s question is recorded as a worker message (§22), on a public ticket too, since the planner cannot comment.
 
 ### Phases and the overseer's part

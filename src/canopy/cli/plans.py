@@ -59,6 +59,13 @@ CLI: Final = "cli"
     "beside the plan, for small points that need no new plan; a feedback plan's resume reads them after the message "
     "naming its items.",
 )
+@click.option(
+    "--split",
+    is_flag=True,
+    help="With --approve: approve its plan's split rather than the plan whole. Its implement does the first piece its "
+    "`## Split` lists and files the rest as follow-ups, in order, each blocked by the one before; none is worked until "
+    "you label or start it.",
+)
 @click.option("--skip", is_flag=True, help="Waive its plan: its implement goes ahead without one.")
 @click.option("--persona", metavar="NAME", help="The persona of the planner this asks for, that run alone.")
 @click.pass_context
@@ -70,6 +77,7 @@ def cmd_plan(
     chosen: tuple[int, ...],
     leave: tuple[int, ...],
     words: str | None,
+    split: bool,
     skip: bool,
     persona: str | None,
 ) -> int:
@@ -79,7 +87,8 @@ def cmd_plan(
     implemented until you approve the plan. Asking again supersedes the plan it has. Read a plan with
     `canopy show KEY`, edit its file if you like, then approve it, or ask for changes with `canopy reply KEY`.
     `--approve --message TEXT` approves it with a note its implement reads beside it, for a point too small to plan
-    again for.
+    again for. `--approve --split` approves the split its planner recommends instead: its implement does the first
+    piece alone and files the others as follow-ups, which wait on you, as any follow-up does.
 
     Under `policy.feedback_plan = "approve"`, a ticket's PR feedback is planned before its resume: while its feedback
     plan waits, `--approve` approves that plan, whole, or only the items you name by number with `--item`, or all but
@@ -91,8 +100,8 @@ def cmd_plan(
     """
     if approve and skip:
         raise click.UsageError("--approve and --skip are each a decision of their own; pass one")
-    if (chosen or leave or words is not None) and not approve:
-        raise click.UsageError("--item, --leave, and --message go with --approve")
+    if (chosen or leave or words is not None or split) and not approve:
+        raise click.UsageError("--item, --leave, --message, and --split go with --approve")
     if chosen and leave:
         raise click.UsageError("--item names the items to approve and --leave those to leave out; pass one")
     if persona is not None and (approve or skip):
@@ -104,12 +113,12 @@ def cmd_plan(
     except conversation.Refused as r:
         raise CliError(f"plan refused ({r.guard}): {r.reason}") from None
     if subject.kind == conversation.EPIC:
-        others = (chosen, leave, words, persona)
+        others = (chosen, leave, words, persona, split)
         return _plan_epic(click_ctx, int(subject.id), alone=approve and not skip and not any(others))
     ctx = open_context(click_ctx)
     try:
         if approve:
-            _approve(ctx, subject.id, chosen=chosen, leave=leave, words=words)
+            _approve(ctx, subject.id, chosen=chosen, leave=leave, words=words, split=split)
         elif persona is not None:
             # Checked first, so a persona no run could use asks for nothing.
             personas.check(ctx.config, persona)
@@ -198,8 +207,17 @@ def cmd_archive(click_ctx: click.Context, dest: Path, *, conversations: bool) ->
     return 0
 
 
-def _approve(ctx: Context, key: str, *, chosen: Collection[int], leave: Collection[int], words: str | None) -> None:
-    if feedback_plans.waiting(ctx.conn, key):
+def _approve(
+    ctx: Context,
+    key: str,
+    *,
+    chosen: Collection[int],
+    leave: Collection[int],
+    words: str | None,
+    split: bool,
+) -> None:
+    # A split is the ticket's plan's alone, which `plans.approve` refuses while a feedback plan waits.
+    if feedback_plans.waiting(ctx.conn, key) and not split:
         _approve_feedback(ctx, key, chosen=chosen, leave=leave, words=words)
         return
     if chosen or leave:
@@ -207,13 +225,26 @@ def _approve(ctx: Context, key: str, *, chosen: Collection[int], leave: Collecti
             "bad_plan",
             f"--item and --leave approve a feedback plan by item, and none of {key}'s waits",
         )
-    plan = plans.approve(ctx.conn, ctx.state_dir, key, channel=CLI, dispatch_lock=ctx.dispatch_lock_path, note=words)
+    plan = plans.approve(
+        ctx.conn,
+        ctx.state_dir,
+        key,
+        channel=CLI,
+        dispatch_lock=ctx.dispatch_lock_path,
+        note=words,
+        split=split,
+    )
     logs.for_tick(None).info(
         "plan approved",
-        extra={"ticket": key, "plan": plan.id, "noted": words is not None, "channel": CLI},
+        extra={"ticket": key, "plan": plan.id, "noted": words is not None, "split": split, "channel": CLI},
     )
     path = plans.path_for(ctx.state_dir, key, plan.run_id)
     click.echo(f"Plan {plan.id} of {key} is approved as {path} stands now. The next tick can implement it.")
+    if split:
+        click.echo(
+            "Its split is approved: its implement does the first piece, and files the others as follow-ups, in "
+            "order, each waiting on you to label or start it.",
+        )
     if words is not None:
         click.echo(f"Your note is a message on {key}, which its implement reads beside the plan: `canopy show {key}`.")
     click.echo("Its implement refuses (plan_changed) if the file changes before then; approve it again if it does.")

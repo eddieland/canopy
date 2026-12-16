@@ -59,6 +59,35 @@ export function open(draft: Pick<Draft, 'status'>): boolean {
     return draft.status === 'waiting' || draft.status === 'unchecked'
 }
 
+/**
+ * Whether a draft waits on the operator, as the attention list counts it: one waiting to be sent, one no read has
+ * checked yet, or one staged in a review for them to submit.
+ */
+export function awaits(draft: Pick<Draft, 'status'>): boolean {
+    return draft.status === 'waiting' || draft.status === 'unchecked' || draft.status === 'staged'
+}
+
+/** Whether a draft is done with, so a list folds it under the rest: sent, dropped, or replaced by a newer one. */
+export function settled(draft: Pick<Draft, 'status'>): boolean {
+    return draft.status === 'sent' || draft.status === 'dropped' || draft.status === 'superseded'
+}
+
+// The order settled drafts are counted in, most recent outcome of the operator's first.
+const SETTLED_ORDER: DraftStatus[] = ['sent', 'dropped', 'superseded']
+
+/** What a list of settled drafts holds, in words: `1 sent and 2 dropped`. */
+export function settledText(drafts: Pick<Draft, 'status'>[]): string {
+    const parts = SETTLED_ORDER.flatMap((status) => {
+        const count = drafts.filter((d) => d.status === status).length
+        return count === 0 ? [] : [`${count} ${status}`]
+    })
+    const last = parts.pop()
+    if (last === undefined) {
+        return ''
+    }
+    return parts.length === 0 ? last : `${parts.join(', ')} and ${last}`
+}
+
 /** Every draft for the PR a send takes now, in the page's order: the review's body, then each thread's, as placed. */
 export function waiting(threads: PullRequestThreads): Draft[] {
     return [...threads.pr_drafts, ...threads.threads.flatMap((t) => t.drafts)].filter((d) => d.status === 'waiting')

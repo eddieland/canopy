@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { draft, pullRequestThreads, reviewThread, unsentDrafts } from '@/api/mocks'
 
 import {
+    awaits,
     draftAnchor,
     draftChars,
     draftGoes,
@@ -13,6 +14,8 @@ import {
     movedHead,
     open,
     placeThreads,
+    settled,
+    settledText,
     threadWhere,
     unsentCount,
     waiting,
@@ -47,6 +50,36 @@ describe('open', () => {
         ] as const) {
             expect(open(draft({ status }))).toBe(false)
         }
+    })
+})
+
+describe('awaits and settled', () => {
+    it('count a draft as waiting on the operator as the attention list does, and fold only what is done with', () => {
+        const statuses = [
+            'waiting',
+            'unchecked',
+            'staged',
+            'refused',
+            'sending',
+            'unconfirmed',
+            'sent',
+            'dropped',
+            'superseded',
+        ] as const
+        expect(statuses.filter((status) => awaits(draft({ status })))).toEqual(['waiting', 'unchecked', 'staged'])
+        expect(statuses.filter((status) => settled(draft({ status })))).toEqual(['sent', 'dropped', 'superseded'])
+    })
+
+    it('say what the settled drafts are in words', () => {
+        expect(settledText([])).toBe('')
+        expect(settledText([draft({ status: 'dropped' })])).toBe('1 dropped')
+        const many = [
+            draft({ status: 'dropped' }),
+            draft({ status: 'sent' }),
+            draft({ status: 'dropped' }),
+            draft({ status: 'superseded' }),
+        ]
+        expect(settledText(many)).toBe('1 sent, 2 dropped and 1 superseded')
     })
 })
 

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from canopy.core import db, epic_changes, epics, plans, prompts, records, sql
+from canopy.core import db, epic_changes, epics, plan_metrics, plans, prompts, records, sql
 from canopy.core.vocab import PlanStatus, ReplyMode, RunKind
 from canopy.runs import feedback_plans, policy
 
@@ -127,23 +127,24 @@ def planned_refusal(
             f"plan {plan.id} of {key}, {path}, is no longer the text the operator approved; they approve it again, "
             f"or ask for a new one or skip it"
         )
-    if kind == RunKind.IMPLEMENT and plan is not None and approved and not (ticket is not None and ticket.branch):
-        return _epic_changed(ctx, key, plan.id)
+    if kind == RunKind.IMPLEMENT:
+        return _epic_changed(ctx, key)
     return None
 
 
-def _epic_changed(ctx: Context, key: str, plan_id: int) -> tuple[str, str] | None:
+def _epic_changed(ctx: Context, key: str) -> tuple[str, str] | None:
     """Refuse a member's `implement` while a change of its epic's plan reached its approved plan (DESIGN §43).
 
     Returns:
-        `epic_changed` and why, until the operator approves the plan again or asks for a new one; or None.
+        `epic_changed` and why, while `epic_changes.held` says so, as the attention item and the web UI read it: until
+        the operator approves the plan again or asks for a new one; or None.
     """
-    found = epic_changes.pending(ctx.conn, key)
+    found = epic_changes.held(ctx.conn, key)
     if found is None:
         return None
-    return "epic_changed", (
-        f"epic:{found.epic_id}'s plan changed {', '.join(found.ids)} since plan {plan_id} of {key} was approved; the "
-        "operator approves the plan again, or asks for a new one"
+    return epic_changes.REASON, (
+        f"epic:{found.epic_id}'s plan changed {', '.join(found.ids)} since plan {found.plan_id} of {key} was "
+        "approved; the operator approves the plan again, or asks for a new one"
     )
 
 
@@ -157,6 +158,10 @@ class Followed:
     #: The model canopy chose for the run that wrote the plan, which the worker's commits credit beside its own
     #: (`prompts.planner_trailer`); None when it chose none.
     planner_model: str | None = None
+    #: The pieces the ticket's plan's `## Split` lists when the operator approved its split, so the worker does the
+    #: first, and an `implement` files the rest (DESIGN §25, §18), a feedback plan's `resume` too keeping to the first;
+    #: None when they approved the plan whole, or its planner did.
+    pieces: int | None = None
 
 
 def plan_note(ctx: Context, key: str, kind: str, copy: Path, reasons: Collection[str]) -> Followed | None:
@@ -167,8 +172,8 @@ def plan_note(ctx: Context, key: str, kind: str, copy: Path, reasons: Collection
     this prompt names, and no other (DESIGN §25, §32).
 
     Returns:
-        The plan's id, and where the run's copy will be with the plan's outline; or None for another kind, or a ticket
-        with no approved plan.
+        The plan's id, where the run's copy will be with the plan's outline, and its pieces when the operator approved
+        its split; or None for another kind, or a ticket with no approved plan.
     """
     if kind not in (RunKind.IMPLEMENT, RunKind.RESUME):
         return None
@@ -188,13 +193,35 @@ def plan_note(ctx: Context, key: str, kind: str, copy: Path, reasons: Collection
                 by_planner=feedback.approved_channel == plans.PLANNER,
                 proposed={i.number: i.reply for i in covered if drafting and not i.left_out and i.reply is not None},
             )
-            return Followed(note=note, feedback_plan_id=feedback.id, planner_model=_model_of(ctx, feedback.run_id))
+            return Followed(
+                note=note,
+                feedback_plan_id=feedback.id,
+                planner_model=_model_of(ctx, feedback.run_id),
+                # Its PR is still the first piece of the ticket's plan's split, if the operator approved one.
+                pieces=_approved_pieces(ctx, key),
+            )
     approved = plans.approved_of(ctx.conn, key)
     text = plans.approved_text(ctx.state_dir, approved) if approved is not None else None
     if approved is None or text is None:
         return None
     note = prompts.plan_note(copy, plans.outline(text), by_planner=approved.approved_channel == plans.PLANNER)
-    return Followed(note=note, plan_id=approved.id, planner_model=_model_of(ctx, approved.run_id))
+    pieces = _approved_pieces(ctx, key)
+    return Followed(note=note, plan_id=approved.id, planner_model=_model_of(ctx, approved.run_id), pieces=pieces)
+
+
+def _approved_pieces(ctx: Context, key: str) -> int | None:
+    """The pieces of the ticket's approved plan's split, when the operator approved its split (ROADMAP M74).
+
+    Returns:
+        How many distinct pieces its `## Split` lists, counted from the text approved, which `approved_text` checks
+        against its hash as the approval counted them; None when the operator approved no split, or the file is no
+        longer as approved, which `plan_changed` refuses.
+    """
+    approved = plans.approved_of(ctx.conn, key)
+    if approved is None or not approved.approved_split:
+        return None
+    text = plans.approved_text(ctx.state_dir, approved)
+    return plan_metrics.split_pieces(text) if text is not None else None
 
 
 def planner_model(ctx: Context, plan_id: int | None, feedback_plan_id: int | None) -> str | None:

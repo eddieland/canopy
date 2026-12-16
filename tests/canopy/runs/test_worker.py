@@ -11,8 +11,6 @@ import signal
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -40,14 +38,13 @@ from tests.canopy.helpers import (
     pool,
     present,
     private_worker_does,
-    scripted,
+    report_events,
     slot_of,
     ticket_sets,
     tools_of,
     tools_printed,
     turned_off_servers,
     unit_of,
-    with_events,
     worker_does,
 )
 from tests.canopy.scenario_helpers import Scenario, asks, dispatches, pushes
@@ -83,6 +80,7 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
         "flaky_cause": None,
         "flaky_detail": None,
         "flaky_cause_other": None,
+        "remaining": [],
     }
     [w] = agent_runs(scenario.agent_log)
     assert w["cwd"] == slot_of(scenario.conn, run.id).slot_path
@@ -109,6 +107,8 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
         "CANOPY_GIT_OBJECTS": str(objects),
         # Where the operator's answer to a question its card asks reaches it (DESIGN §41).
         "CANOPY_ANSWERS": str(scenario.env.state_dir / "runs" / f"{run.id}.answers"),
+        # How long it is held for that answer as it ends its turn, in seconds: five minutes by default.
+        "CANOPY_QUESTION_HOLD": "300",
         "CANOPY_DEADLINE": w["env"]["CANOPY_DEADLINE"],
         "OPENCODE_CONFIG_DIR": str(snapshot),
         # The trailers canopy's git hooks add to its commits (TRUST_MODEL T5), in its slot alone.
@@ -740,14 +740,6 @@ def test_parse_result_takes_the_last_json_object_line() -> None:
     # An invalid last object is no result, even with a valid one before it.
     assert worker.parse_result('{"status": "done"}\n{"status": "finished"}\nchatter\n') is None
     assert worker.parse_result("chatter only\n") is None
-
-
-@contextmanager
-def report_events(canopy_env: CanopyEnv) -> Iterator[None]:
-    """Have the worker's template ask for OpenCode's JSON events, as the default does, with session `ses_w1`."""
-    with_events(canopy_env, "canopy-worker")
-    with scripted("WORKER", {}, {"session": "ses_w1"}):
-        yield
 
 
 def test_a_worker_records_the_session_and_cost_it_reported(

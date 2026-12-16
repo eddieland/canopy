@@ -345,6 +345,7 @@ def reviewer(
             version=ctx.config.runtime.version,
             cwd=ctx.ws.root.absolute(),
             disabled=ctx.config.runtime.mcp_servers.disabled_for("reviewer"),
+            cache_ttl=ctx.config.runtime.cache_ttl,
         ),
         **(reports or result.REVIEW.asked()).env(),
     }
@@ -353,6 +354,7 @@ def reviewer(
         answers = cards.answers_dir(ctx.state_dir, run)
         cards.make_answers(answers)
         env[cards.ANSWERS_ENV] = str(answers)
+        env |= cards.hold_env(ctx.config.runtime.question_hold_minutes)
     return Reviewer(argv, command.stdin, env, snapshot)
 
 

@@ -23,6 +23,7 @@ const EARLIER: PlanSummary = {
     effort: null,
     split: null,
     split_reason: null,
+    split_approved: false,
     steps: 2,
     large: false,
     epic_plan: null,
@@ -39,6 +40,7 @@ const NEWEST: PlanFile = {
     edited: false,
     changed_since_approval: false,
     ticket_changed: [],
+    epic_changed: [],
     persona: null,
 }
 const PLANS: TicketPlans = {
@@ -280,6 +282,19 @@ describe('TicketPlan', () => {
             )
         })
 
+        it('says a change of its epic holds its implement until it is approved again', async () => {
+            const approved = { ...PLAN, status: 'approved' as const, approved_at: '2026-10-08T11:30:00Z' }
+            const newest = { ...NEWEST, plan: { ...approved, approved_channel: 'web' } }
+            expect(await state({ newest: { ...newest, epic_changed: ['C1'] } })).toMatch(
+                new RegExp(
+                    '^Written by run:50, approved \\S+ ago via web\\. Its epic’s plan changed C1 since you ' +
+                        'approved this plan, so its implement waits: approve it again if it still fits, or ask for a ' +
+                        `new one\\.${FILED}$`,
+                    'u',
+                ),
+            )
+        })
+
         it('says the planner approved a plan it said needs no review, how much work it is, and why', async () => {
             const approved = {
                 ...PLAN,
@@ -314,6 +329,26 @@ describe('TicketPlan', () => {
             const unsplit = { ...large, steps: 2, large: false, split: 'none' as const }
             expect(await state({ newest: { ...NEWEST, plan: unsplit } })).toBe(
                 `Written by run:50. It waits on you: read it, comment, then approve it or ask for changes.${FILE}`,
+            )
+        })
+
+        it('says you approved its split, beside how you approved it', async () => {
+            const approved = {
+                ...PLAN,
+                status: 'approved' as const,
+                approved_at: '2026-10-08T11:30:00Z',
+                approved_channel: 'cli',
+                split: 'recommended' as const,
+                split_reason: 'Two reviews.',
+                split_approved: true,
+            }
+            expect(await state({ newest: { ...NEWEST, plan: approved } })).toMatch(
+                new RegExp(
+                    '^Written by run:50, approved \\S+ ago via cli\\. Its planner recommends a split: Two reviews\\. ' +
+                        'You approved its split: its implement does the first piece and files the rest as ' +
+                        `follow-ups\\.${FILED}$`,
+                    'u',
+                ),
             )
         })
 

@@ -595,8 +595,10 @@ Controls in code, not prompts:
   ticket of new work alone gets the harness's `wait` and no run.
 - Workers exit when their work is pushed. They may push again for a fix found after a push (D116), but do not poll
   CI or retry a rejected push; the run timeout bounds the rest.
-- A run's progress (DESIGN §41) neither extends a run nor holds a slot: what an agent says of where it stands changes
-  no guard.
+- A run's progress (DESIGN §41) never extends a run past its timeout: what an agent says of where it stands changes
+  no guard. A question in it holds a session that ends its turn for the operator's answer, keeping its slot at most
+  `runtime.question_hold_minutes` (the operator's, private) from when it first asked, and never into the clock's
+  warning.
 - The clock (DESIGN §33) is advice, not a limit: near its timeout an agent hears the minutes left, from the same clock
   the harness kills it by, and nothing it does with them extends the run or holds off the kill. The clock ends a shell
   command short of the kill by cutting its call's timeout, and never lengthens one.
@@ -837,8 +839,10 @@ but must be distinguishable:
   change in their own config (`trust.commit_trailer_*`, private), beside the runtime's own attribution if it adds one.
   The harness forms it, never the agent: left as the default, the name credits the model canopy chose for the worker
   (DESIGN §13), as `provider/model (canopy worker)`, and a worker following an approved plan carries a second,
-  `provider/model (canopy planner)`, for the model canopy chose for its planner; a name the operator set is used as
-  set, alone. git adds them, through hooks in canopy's snapshot that a worker's environment points git at (DESIGN §8),
+  `provider/model (canopy planner)`, for the model canopy chose for its planner; a router is named as one,
+  `provider/auto (router, canopy worker)`, since what it routed to is known only after the run, when the run's ticket
+  comment canopy posts names it (DESIGN §29); a name the operator set is used as set, alone. git adds them, through
+  hooks in canopy's snapshot that a worker's environment points git at (DESIGN §8),
   so a worker that forgets them still carries them, and with `trust.commit_prefix` (private) put the operator's prefix,
   which may name the ticket's key, before each subject but a fixup's. They mark commits in the run's slots alone, not
   in a repository its tools make elsewhere, as a test's. They are a mark, not a guard: a worker can commit
@@ -1314,7 +1318,10 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   `review:ID` do (DESIGN §41), ask the loop to read its config files again as SIGHUP does, and ask it for a tick now as
   `t` at its terminal does.
   Beyond the CLI's verbs it writes what no command would, through a function of its own with the same guards: the
-  marks of what the operator has seen (DESIGN §22), which authorize nothing and no agent reads, and two things that
+  marks of what the operator has seen (DESIGN §22), which authorize nothing and no agent reads; a reply the operator
+  sent a ticket while a run worked it, sent to that run after, as if `canopy reply run:ID` had sent it (DESIGN §44):
+  the same operator message, with that verb's guards, refused unless it is the operator's reply on the run's ticket,
+  answering nothing, recorded since the run started; and two things that
   are the operator's own words on a plan (DESIGN §25): an edit of a
   plan's file, saved as the operator's own editor would, operator-only and never through a link, only over the
   ticket's current plan, never while a plan run for it is running, and never over a file that changed since the

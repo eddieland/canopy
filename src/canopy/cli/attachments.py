@@ -31,7 +31,9 @@ CLI: Final = "cli"
 def cmd_attach(click_ctx: click.Context, ref: str, file: str, name: str | None) -> int:
     """Attach FILE, a text file such as a design doc, to a ticket, `task:N`, or `epic:N`, or stdin with `-` and --name.
 
-    Each later run of it gets a copy beside its worktree, outside git, and reads it as data: say what to do with it in
+    A ticket need not be one canopy has seen: its first run gets the file, whether its queue label or `canopy start`
+    brings it in, and `canopy status` lists it until then. Each later run of it gets a copy beside its worktree,
+    outside git, and reads it as data: say what to do with it in
     a reply, or in the task's or the epic's text. An epic's go to its plan runs and to every run of each of its member
     tickets, beside the ticket's own. Only UTF-8 text is taken; export a PDF or a document as Markdown or plain text
     first. policy.max_attachments, max_attachment_kib, and max_attachments_total_kib bound what one ticket, task, or

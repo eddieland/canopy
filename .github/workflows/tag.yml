@@ -1,11 +1,17 @@
 name: Tag
 
-# Run by hand, this tags the head of a branch as the next release and starts the release workflow on the tag. The
-# next version is the highest `vMAJOR.MINOR.PATCH` tag with one part raised, 0.0.0 where there is none yet, or the
-# exact tag typed in.
+# Run by hand, this tags the head of a branch as the next release. The next version is the highest
+# `vMAJOR.MINOR.PATCH` tag with one part raised, 0.0.0 where there is none yet, or the exact tag typed in.
 #
-# The same file is in every eddieland repository; only RELEASE_WORKFLOW below differs, and any check a repository
-# runs on the tag before it is created.
+# The tag is created as the eddieland-release-tagger GitHub App, not with this job's own token, for two reasons. A
+# ruleset lets only admins and that App create `v*` tags, so an agent with write access cannot cut a release. And a
+# tag the job's own token creates starts no workflow, while the App's starts the release workflow as anyone's push
+# does. The App's key is kept in the `release` environment, which waits for a required reviewer to approve each run
+# and accepts runs from `main` only. Its client ID is the variable RELEASE_APP_CLIENT_ID and its private key the
+# secret RELEASE_APP_PRIVATE_KEY.
+#
+# The same file is in every eddieland repository, apart from any check a repository runs on the tag before it is
+# created.
 on:
   workflow_dispatch:
     inputs:
@@ -28,22 +34,13 @@ permissions: {}
 concurrency:
   group: ${{ github.workflow }}
 
-env:
-  # The workflow that releases a tag. A tag this workflow's token creates sends no push event, so it is started by
-  # `workflow_dispatch` on the tag, and must treat a run on a tag as the release.
-  RELEASE_WORKFLOW: release.yml
-
 jobs:
   tag:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: release
     permissions:
-      # To create the tag.
-      contents: write
-      # To start the release workflow on it.
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
+      contents: read
     steps:
       # Every tag, to find the highest. The tag is created through the API, so git keeps no credentials.
       - name: Check out the branch
@@ -66,7 +63,7 @@ jobs:
               exit 1
             fi
           else
-            latest=$(git tag --list 'v*' --sort=-version:refname | grep -E -m 1 '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
+            latest=$(grep -E -m 1 '^v[0-9]+\.[0-9]+\.[0-9]+$' < <(git tag --list 'v*' --sort=-version:refname) || true)
             IFS=. read -r major minor patch <<< "${latest:-v0.0.0}"
             major=${major#v}
             case $BUMP in
@@ -83,18 +80,24 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      # Made last, so nothing else in the job holds it. It can write contents in this repository only.
+      - name: Create the App's token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Create the tag
         env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           TAG: ${{ steps.choose.outputs.tag }}
           BRANCH: ${{ inputs.branch }}
         run: |
           sha=$(git rev-parse HEAD)
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$sha" --silent
-          echo "Tagged \`$sha\`, the head of \`$BRANCH\`, as \`$TAG\`." >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Start the release workflow on the tag
-        env:
-          TAG: ${{ steps.choose.outputs.tag }}
-        run: |
-          gh workflow run "$RELEASE_WORKFLOW" --ref "$TAG"
-          echo "Started \`$RELEASE_WORKFLOW\` on \`$TAG\`." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Tagged \`$sha\`, the head of \`$BRANCH\`, as \`$TAG\`."
+            echo "The release workflow starts on the tag: see $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions."
+          } >> "$GITHUB_STEP_SUMMARY"

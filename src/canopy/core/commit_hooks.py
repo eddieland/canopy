@@ -541,17 +541,30 @@ def git_too_old(config: Config, runner: procs.Runner) -> str | None:
     if not config.trust.commit_trailer and not config.trust.commit_prefix:
         return None
     try:
-        result = runner.run(hostgit.argv("--version"), env=hostgit.ENV, timeout=_GIT_VERSION_TIMEOUT_SECONDS)
+        found = git_version(runner)
     except procs.ProcError:
         return None
-    found = _GIT_VERSION_RE.search(result.stdout) if result.ok else None
-    if found is None or (int(found[1]), int(found[2])) >= MIN_GIT:
+    if found is None or found >= MIN_GIT:
         return None
     least = ".".join(map(str, MIN_GIT))
     return (
-        f"git {found[1]}.{found[2]} on PATH is older than {least}, which canopy's commit hooks need: workers' commits "
+        f"git {found[0]}.{found[1]} on PATH is older than {least}, which canopy's commit hooks need: workers' commits "
         f"get no trailer or prefix, and each run's note names them; install git {least} or later"
     )
+
+
+def git_version(runner: procs.Runner) -> tuple[int, int] | None:
+    """Ask the git on `PATH` its version, as `git_too_old` and `canopy doctor` read it.
+
+    Returns:
+        Its major and minor numbers, or None when it failed or did not say.
+
+    Raises:
+        ProcError: git could not be run: `CommandNotFoundError` when it is not on `PATH`.
+    """
+    result = runner.run(hostgit.argv("--version"), env=hostgit.ENV, timeout=_GIT_VERSION_TIMEOUT_SECONDS)
+    found = _GIT_VERSION_RE.search(result.stdout) if result.ok else None
+    return (int(found[1]), int(found[2])) if found is not None else None
 
 
 def _read_bounded(path: Path, limit: int) -> str:

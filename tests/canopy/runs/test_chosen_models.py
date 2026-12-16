@@ -4,8 +4,8 @@ The model is its ticket's override for its agent, else `runtime.models`' for it,
 recorded on the run, and looked up in the runtime's list before the run starts, never fallen back from: a model the list
 lacks, or a list that cannot be read, refuses the run with an attention item, spending no attempt and leasing no slot;
 with a variant, the variant too. Only the operator sets the override, with `canopy model`, never an agent. canopy's
-commit trailer names it, and a worker following an approved plan names its planner's on a trailer of its own, while the
-operator has not named the trailer themselves.
+commit trailer names it, saying so when it is a router, and a worker following an approved plan names its planner's on a
+trailer of its own, while the operator has not named the trailer themselves.
 """
 
 import json
@@ -37,6 +37,8 @@ from tests.conftest import CanopyEnv, GitPool
 
 MODEL: Final = "acme/fake-model-1"
 OTHER: Final = "acme/fake-model-2"
+#: A router: its id ends in `/auto`.
+ROUTER: Final = "acme/auto"
 PLAN: Final = dispatches(kind=RunKind.PLAN)
 #: A resume that needs no cursor and no review: its PR conflicts with its base.
 RESUME: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
@@ -127,6 +129,20 @@ def test_a_worker_following_an_approved_plan_credits_the_planners_model_and_its_
     assert f"`{planner}`" in prompt
     # git adds both, as the prompt names them.
     assert trailers_on(git_pool.origin, "agent/PROJ-1-work") == [[worker, planner]]
+
+
+def test_a_worker_on_a_router_commits_with_a_trailer_that_says_it_is_one(
+    scenario: Scenario,
+    opencode_state: Path,
+    git_pool: GitPool,
+) -> None:
+    # The trailer is written before the run, when what the router will send it on to is not known yet.
+    listed(opencode_state, ROUTER, MODEL)
+    scenario.configures(runtime={"models": {"worker": ROUTER}})
+    run = scenario.run(worker=pushes())
+    trailer = f"Co-authored-by: {ROUTER} (router, canopy worker) <noreply@canopy.invalid>"
+    assert f"`{trailer}`" in run.prompt_file.read_text()
+    assert trailers_on(git_pool.origin, "agent/PROJ-1-work") == [[trailer]]
 
 
 def test_a_model_the_runtime_does_not_list_is_refused_with_an_attention_item(

@@ -55,7 +55,7 @@ from canopy.core import (
 from canopy.core.config import render_command
 from canopy.core.items import one_line
 from canopy.core.vocab import Decider, TickStatus
-from canopy.infra import lock, logs, metrics, procs, resources, tracing
+from canopy.infra import lock, logs, metrics, procs, resources, text, tracing
 from canopy.loop import (
     acknowledge,
     archive,
@@ -94,6 +94,7 @@ from canopy.runs import (
     follow_ups,
     policy,
     reconcile,
+    remaining_work,
     task_starts,
 )
 from canopy.runtime import agents, invocation, project_config, report, servers, stdout
@@ -1158,7 +1159,8 @@ def _record_harness_items(ctx: Context, tick_id: int, archive_unpushed: str | No
     for waiting in [*conversation.awaiting(ctx.conn), *plans.awaiting(ctx.conn)]:
         _harness_item(ctx, tick_id, waiting.key, attention.AWAITING_REPLY, attention.awaiting_detail(waiting))
     # The tickets runs reported that the journal could not record (§18). Those it recorded the sinks heard of once.
-    for item in follow_ups.unrecorded(ctx.conn):
+    # And the tickets whose run said work remains, held open until the operator answers (§8).
+    for item in [*follow_ups.unrecorded(ctx.conn), *remaining_work.outstanding(ctx.conn)]:
         _harness_item(ctx, tick_id, item.ticket_key, item.reason, item.detail)
     for remembered in memory_attention.items(ctx.conn, ctx.config):
         _harness_item(ctx, tick_id, remembered.ticket_key, remembered.reason, remembered.detail)
@@ -1280,8 +1282,9 @@ def _halt(ctx: Context, tick_id: int, log: logs.TickAdapter, *, overseer: bool) 
         status, summary, said = refused
         then = "The next tick looks it up again"
         if said:
-            # Last, so a notification that cuts the detail keeps canopy's own words first.
-            then += f". {invocation.NAME} printed on stderr, ending:\n{said}"
+            # Last, so a notification that cuts the detail keeps canopy's own words first; quoted, since the
+            # runtime's stderr is not canopy's words (TRUST_MODEL T1).
+            then += f". {invocation.NAME} printed on stderr, ending:\n{text.quoted(said)}"
     else:
         return None
     _harness_item(ctx, tick_id, None, status, f"{summary}; the overseer did not run. {then}")
@@ -1481,6 +1484,7 @@ def _run_overseer(
         version=ctx.config.runtime.version,
         cwd=ctx.repo_root,
         disabled=ctx.config.runtime.mcp_servers.disabled_for("overseer"),
+        cache_ttl=ctx.config.runtime.cache_ttl,
         timeout_seconds=timeout_minutes * 60,
     )
     log.info("running overseer", extra={"cmd": argv[0], "timeout_minutes": timeout_minutes})
