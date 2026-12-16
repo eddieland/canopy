@@ -197,8 +197,9 @@ worker has answered on its thread. While the ticket is approved and waits on you
 to read them before you merge.
 
 The attention item `ready_to_merge`, or `needs_reviewer`, counts them too, for example "2 feedback items left with no
-worker (optional, would_reset_approval)". Read them before you merge. "Optional" is the reviewer's word, and "would
-reset approval" is the overseer's guess at what you'd rather avoid, and you may see it differently.
+worker (optional, would_reset_approval)", and `ready_to_merge` shows the oldest three on its PR under its link out,
+each with its send button, linking here for the rest. Read them before you merge. "Optional" is the reviewer's word,
+and "would reset approval" is the overseer's guess at what you'd rather avoid, and you may see it differently.
 
 To overrule it, use the send button at the end of the comment's row, or `canopy send KEY N` with the number
 `canopy show KEY` lists. With two or more left to send, **send all N** in the panel's header sends every one in a
