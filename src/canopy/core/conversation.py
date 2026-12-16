@@ -3,7 +3,7 @@
 Every channel the operator writes through (`canopy start`, `stop`, `reply`, `forget`, `dismiss`, `send`, and the web UI)
 calls the functions here, so the guards live in one place: the subject is valid and supports the verb, the command does
 not run inside one of canopy's own runs, the ticket was started (or, for a reply, is one canopy knows), and the body is
-within its bound. Agents never write a message: `_run` records a run's report and question from its result line
+within its bound. Agents never write a message: `_run` records a run's report and question from its result
 (`close_run`), and nothing else a worker can call does.
 
 A private ticket's start record and its operator messages are canopy's own facts, so the harness checks them in code
@@ -23,7 +23,7 @@ import sqlite3
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
 
 from canopy.core import (
     cards,
@@ -51,64 +51,64 @@ if TYPE_CHECKING:
 
     from canopy.core.config import Chore, Config
 
-MAX_KEY = 100
-# Set for the agents of canopy's own runs, as CANOPY_TICK_ID is for the overseer: the operator's commands refuse in
-# either, so an agent that follows injected text naively cannot reply or start a ticket as the operator (TRUST_MODEL
-# T1).
-TICK_ID_ENV = "CANOPY_TICK_ID"
-RUN_ID_ENV = "CANOPY_RUN_ID"
-MAX_OPERATOR = 4000
-MAX_PR_URL = 300
-# The channel of a start record the loop wrote: with `tracker.private` set, a labeled ticket's first dispatch starts
-# it privately, as if the operator had (DESIGN §22).
-LABEL = "label"
-# A submission id a channel's form draws when it is rendered (DESIGN §22).
-SUBMISSION_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+MAX_KEY: Final = 100
+#: Set for the agents of canopy's own runs, as CANOPY_TICK_ID is for the overseer: the operator's commands refuse in
+#: either, so an agent that follows injected text naively cannot reply or start a ticket as the operator (TRUST_MODEL
+#: T1).
+TICK_ID_ENV: Final = "CANOPY_TICK_ID"
+RUN_ID_ENV: Final = "CANOPY_RUN_ID"
+MAX_OPERATOR: Final = 4000
+MAX_PR_URL: Final = 300
+#: The channel of a start record the loop wrote: with `tracker.private` set, a labeled ticket's first dispatch starts
+#: it privately, as if the operator had (DESIGN §22).
+LABEL: Final = "label"
+#: A submission id a channel's form draws when it is rendered (DESIGN §22).
+SUBMISSION_RE: Final = re.compile(r"[A-Za-z0-9_-]{8,64}")
 #: Where the recorded submission of an operator message that answers no question starts: one an operator verb writes
 #: as its instruction, such as a feedback plan's approval (DESIGN §32), never a reply. No reply's submission, a
 #: channel's id behind its channel's name or a body's hash, can start so.
-INSTRUCTION = "instruction/"
+INSTRUCTION: Final = "instruction/"
 #: A tracker comment's body is cut to this where a source records it, and marked truncated (DESIGN §22, §35).
-MAX_COMMENT = 2000
+MAX_COMMENT: Final = 2000
 #: The channel of a comment on an artifact a source observed (DESIGN §38), apart from a tracker comment's `tracker`.
-ARTIFACTS = "artifacts"
+ARTIFACTS: Final = "artifacts"
 #: The channel of a tracker comment a source observed, the operator's own on a private ticket included (§22, §35).
-TRACKER = "tracker"
+TRACKER: Final = "tracker"
 #: The decision each `mirror` recorded, before M37 retired the overseer's mirror of tracker comments: a copy of one,
 #: which decided nothing. Older ticks hold them.
-MIRROR_ACTION = "mirror"
-# A tracker's comment id, as a cursor id is: plain and short. An author is the tracker's account id: printable, no
-# whitespace.
-COMMENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}")
-MAX_AUTHOR = 200
-MAX_TIME = 64
-# How much of a ticket's conversation a private worker's prompt carries: its latest messages, oldest first.
-PROMPT_MESSAGES = 20
-PROMPT_CHARS = 30_000
-# How many of a ticket's latest runs a public worker's prompt reports (`prompt_previous_runs`).
-PREVIOUS_RUNS = 3
-# How many of the operator's notes to a chore its prompt carries: the latest, oldest first (DESIGN §19).
-CHORE_NOTES = 10
+MIRROR_ACTION: Final = "mirror"
+#: A tracker's comment id, as a cursor id is: plain and short. An author is the tracker's account id: printable, no
+#: whitespace.
+COMMENT_ID_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}")
+MAX_AUTHOR: Final = 200
+MAX_TIME: Final = 64
+#: How much of a ticket's conversation a private worker's prompt carries: its latest messages, oldest first.
+PROMPT_MESSAGES: Final = 20
+PROMPT_CHARS: Final = 30_000
+#: How many of a ticket's latest runs a public worker's prompt reports (`prompt_previous_runs`).
+PREVIOUS_RUNS: Final = 3
+#: How many of the operator's notes to a chore its prompt carries: the latest, oldest first (DESIGN §19).
+CHORE_NOTES: Final = 10
 #: Who wrote a tick's note on a ticket: canopy, from what the tick recorded (`loop/acknowledge.py`).
-CANOPY = "canopy"
+CANOPY: Final = "canopy"
 #: What a tick's note is: canopy's word on the operator's messages, never an instruction or a report of work.
-NOTE = "note"
+NOTE: Final = "note"
 
-TICKET = db.SUBJECT_TICKET
-PR = "pr"
-CHORE = "chore"
-RUN = "run"
-REVIEW = "review"
-# What a review's dismissal may give as its reason, as a refusal names them.
-_REASONS = ", ".join(f"`{r}`" for r in DismissalReason)
+TICKET: Final = db.SUBJECT_TICKET
+PR: Final = "pr"
+CHORE: Final = "chore"
+RUN: Final = "run"
+REVIEW: Final = "review"
+#: What a review's dismissal may give as its reason, as a refusal names them.
+_REASONS: Final = ", ".join(f"`{r}`" for r in DismissalReason)
 #: A one-off task the operator submitted (DESIGN §36), `task:N`.
-TASK = "task"
+TASK: Final = "task"
 #: An epic the operator submitted (DESIGN §43), `epic:N`.
-EPIC = "epic"
-# The verbs each kind of subject takes. A PR takes `grant` (more reviews, DESIGN §21), `start --review`, `stop`, and
-# `persona` (a review request and its persona, `reviews/review_requests.py`), and `show`; working one is PR-scoped work
-# (ROADMAP M14).
-VERBS: Mapping[str, tuple[str, ...]] = {
+EPIC: Final = "epic"
+#: The verbs each kind of subject takes. A PR takes `grant` (more reviews, DESIGN §21), `start --review`, `stop`, and
+#: `persona` (a review request and its persona, `reviews/review_requests.py`), and `show`; working one is PR-scoped work
+#: (ROADMAP M14).
+VERBS: Final[Mapping[str, tuple[str, ...]]] = {
     # A ticket's `send` sends feedback its `review` cursors passed with no worker to one (DESIGN §7).
     TICKET: (
         "start",
@@ -134,18 +134,20 @@ VERBS: Mapping[str, tuple[str, ...]] = {
     # change, or grant its draft more revisions (§34).
     REVIEW: ("dismiss", "send", "seen", "reply", "grant"),
     # Submitted with `canopy task submit`; a reply queues its next run, and stopping one ends it, and drops it while it
-    # waits (DESIGN §36). A ticket's or a task's attachments are text its runs read (§22, `runs/attachments.py`).
+    # waits (DESIGN §36). A ticket's, a task's, or an epic's attachments are text its runs read (§22,
+    # `runs/attachments.py`).
     TASK: ("stop", "reply", "show", "attach", "detach"),
     # Submitted with `canopy epic submit`, its members added and removed there; a reply asks for its next plan,
-    # `plan --approve` approves its plan, and stopping it ends its planning (DESIGN §43).
-    EPIC: ("stop", "show", "reply", "plan"),
+    # `plan --approve` approves its plan, and stopping it ends its planning (DESIGN §43). Its attachments are text its
+    # plan runs and every run of its members read (§22).
+    EPIC: ("stop", "show", "reply", "plan", "attach", "detach"),
 }
-# What a PR refuses beyond reviews: canopy works only tickets until PR-scoped work exists.
-_PR_WORK = (
+#: What a PR refuses beyond reviews: canopy works only tickets until PR-scoped work exists.
+_PR_WORK: Final = (
     "{ref} is a PR; canopy only reviews PRs it does not own, and works them once PR-scoped work exists (ROADMAP M14)"
 )
-_PR_SHORT_RE = re.compile(rf"({REPO_NAME_RE.pattern})#([1-9][0-9]{{0,9}})")
-PR_URL_RE = re.compile(r"https://[^\s/]+/[^\s/]+/[^\s/]+/pull/[1-9][0-9]{0,9}/?")
+_PR_SHORT_RE: Final = re.compile(rf"({REPO_NAME_RE.pattern})#([1-9][0-9]{{0,9}})")
+PR_URL_RE: Final = re.compile(r"https://[^\s/]+/[^\s/]+/[^\s/]+/pull/[1-9][0-9]{0,9}/?")
 
 
 class Refused(Exception):  # noqa: N818  (an outcome the operator is told about, not an error)
@@ -250,7 +252,8 @@ def check_operator(environ: Mapping[str, str] | None = None) -> None:
                 f"{name} is set: this runs inside one of canopy's own ticks or runs, and only the operator starts, "
                 "stops, replies, forgets, grants attempts, plans, submits tasks, attaches files, chooses personas or "
                 "models, dismisses or sends findings, marks reviews seen, edits or sends drafts, pauses, resumes, "
-                "collects garbage, opens or closes a desk, or reads the commands agents start with",
+                "collects garbage, opens or closes a desk, measures every session the runtime keeps, or reads the "
+                "commands agents start with",
             )
 
 
@@ -432,6 +435,10 @@ def reply(
         return _message_run(conn, ref, text, channel=channel, submission=submission, event=event, state_dir=state_dir)
     with db.transaction(conn):
         check_subject(conn, ref)
+        # A form sent first to the ticket's running run, and again to the ticket once the run ended (§44).
+        sent = _sent_by_form(conn, ref, channel, submission, to_run=True) if ref.kind == TICKET else None
+        if sent is not None:
+            return sent
         replied = write_reply(conn, ref, text, channel=channel, submission=submission)
         built = event(replied.message_id) if event is not None and replied.new else None
         if built is not None:
@@ -497,6 +504,10 @@ def _message_run(
         # Its own submission for each run, so the same words sent to the ticket's next run are a message of their own.
         stored = submission or hashlib.sha256(f"{ref}\0{text}".encode()).hexdigest()[:32]
         ticket = Ref(TICKET, run.ticket_key)
+        # A form sent first to the ticket, and again to its run: the reply it recorded is the message.
+        sent = _sent_by_form(conn, ticket, channel, submission, to_run=False)
+        if sent is not None:
+            return sent
         # Recorded before the run's guards are held, so a retry finds the message it recorded; a new one they refuse
         # rolls back with the transaction.
         replied = write_reply(conn, ticket, text, channel=channel, submission=stored, answers=False)
@@ -511,6 +522,39 @@ def _message_run(
         return replied
     told = run_inbox.deliver(conn, "runs", run_id, cards.answers_dir(state_dir, str(run_id)))
     return dataclasses.replace(replied, told=told)
+
+
+def _sent_by_form(
+    conn: sqlite3.Connection,
+    ticket: Ref,
+    channel: str,
+    submission: str | None,
+    *,
+    to_run: bool,
+) -> Replied | None:
+    """The message a form's `submission` recorded on `ticket` the other way: as a message to its run, or a reply to it.
+
+    The ticket's reply form sends to its running run or to the ticket, as the operator chooses (§44), with one
+    submission id until one is recorded: sent again after an uncertain result, the other way, it records nothing new.
+    With `to_run`, it looks for the message to a run of the ticket; without, for the reply to it. A reply with no
+    form's submission finds nothing.
+
+    Returns:
+        The message, not new, with what it answered; None when the form recorded none the other way.
+    """
+    if submission is None:
+        return None
+    stored = f"{channel}:{submission}"
+    found = records.select(records.Message).where(
+        "subject_kind = ? AND subject_id = ? AND submission = ?",
+        ticket.kind,
+        ticket.id,
+        f"{INSTRUCTION}{stored}" if to_run else stored,
+    )
+    if to_run:
+        found = found.where("to_run_id IS NOT NULL")
+    row = found.one(conn)
+    return None if row is None else Replied(message_id=row.id, answers=row.answers, new=False)
 
 
 def _check_run_takes(conn: sqlite3.Connection, ref: Ref, run: records.Run) -> None:
@@ -668,18 +712,25 @@ def check_subject(conn: sqlite3.Connection, ref: Ref) -> None:
                 f"canopy has no record of {ref}: start it, or label it and let a tick see it, before replying",
             )
     elif ref.kind == TASK:
-        row = sql.execute(conn, sql.select("stopped_at").from_("tasks").where("id = ?", int(ref.id))).fetchone()
-        if row is None:
+        task = records.view(_Stopped).from_("tasks").where("id = ?", int(ref.id)).one(conn)
+        if task is None:
             raise Refused("unknown", f"canopy has no {ref}")
-        if row[0] is not None:
+        if task.stopped_at is not None:
             raise Refused("stopped", f"{ref} is stopped, and nothing starts it again; submit a new task instead")
     elif ref.kind == EPIC:
-        row = sql.execute(conn, sql.select("stopped_at").from_("epics").where("id = ?", int(ref.id))).fetchone()
-        if row is None:
+        epic = records.view(_Stopped).from_("epics").where("id = ?", int(ref.id)).one(conn)
+        if epic is None:
             raise Refused("unknown", f"canopy has no {ref}")
-        if row[0] is not None:
+        if epic.stopped_at is not None:
             # A reply asks for its next plan, which no tick starts once it is stopped.
             raise Refused("stopped", f"{ref} is stopped, and nothing plans it again; submit a new epic instead")
+
+
+@dataclass(frozen=True)
+class _Stopped(records.View):
+    """When the operator stopped a task or an epic, None while it is not stopped: no row is one canopy has not."""
+
+    stopped_at: str | None
 
 
 def _waiting_question(conn: sqlite3.Connection, ref: Ref) -> int | None:
@@ -1032,6 +1083,16 @@ def record_operator_comment(conn: sqlite3.Connection, key: str, comment: db.Comm
     return True
 
 
+def mark(text: str, prefix: str, suffix: str) -> str:
+    """Return `text` with the marks workers put on their comments (D069): the prefix before it, the suffix below it.
+
+    Returns:
+        The text, starting with `prefix` and ending with `suffix`, whichever are set.
+    """
+    marked = f"{prefix} {text}" if prefix else text
+    return f"{marked}\n\n{suffix}" if suffix else marked
+
+
 def worker_marked(body: str, prefix: str, suffix: str) -> bool:
     """Whether a comment carries every mark workers put on theirs (D069).
 
@@ -1089,13 +1150,13 @@ def task_question(conn: sqlite3.Connection, task_id: int) -> records.Message | N
     )
     if row is None:
         return None
-    replied = (
-        sql.select("1")
-        .from_("messages")
-        .where("subject_kind = ? AND subject_id = ? AND source = 'operator' AND id > ?", TASK, str(task_id), row.id)
-        .limit(1)
+    replied = records.select(records.Message).where(
+        "subject_kind = ? AND subject_id = ? AND source = 'operator' AND id > ?",
+        TASK,
+        str(task_id),
+        row.id,
     )
-    return None if sql.execute(conn, replied).fetchone() is not None else row
+    return None if replied.exists(conn) else row
 
 
 @dataclass(frozen=True)
@@ -1117,9 +1178,7 @@ def awaiting(conn: sqlite3.Connection) -> list[Awaiting]:
         .where("s.subject_kind = ? AND s.status = 'started' AND coalesce(t.done, 0) = 0", TICKET)
         .order_by("s.subject_id")
     )
-    rows = sql.execute(conn, started).fetchall()
-    for row in rows:
-        key = str(row[0])
+    for key in records.fetch_values(conn, str, started):
         question = latest_question(conn, key)
         if question is not None:
             found.append(Awaiting(key, question.id, question.body))
@@ -1134,8 +1193,7 @@ def stopped(conn: sqlite3.Connection) -> list[str]:
         .where("subject_kind = ? AND status = 'stopped'", TICKET)
         .order_by("subject_id")
     )
-    rows = sql.execute(conn, stops).fetchall()
-    return [str(row[0]) for row in rows]
+    return records.fetch_values(conn, str, stops)
 
 
 def operator_messages_after(conn: sqlite3.Connection, key: str, after: int) -> list[records.Message]:
@@ -1275,13 +1333,11 @@ def has_operator_messages(conn: sqlite3.Connection, key: str) -> bool:
         the operator told one run, the next still hears.
     """
     query = (
-        sql.select("1")
-        .from_("messages")
+        records.select(records.Message)
         .where("subject_kind = ? AND subject_id = ? AND source = 'operator'", TICKET, key)
         .where("id > ?", db.forgotten_message_id(conn, key))
-        .limit(1)
     )
-    return sql.execute(conn, query).fetchone() is not None
+    return query.exists(conn)
 
 
 def prompt_operator_messages(
@@ -1353,9 +1409,9 @@ def prompt_previous_runs(conn: sqlite3.Connection, key: str) -> str | None:
     """
     blocks: list[str] = []
     for run in db.ended_runs_of(conn, key, PREVIOUS_RUNS, skip_kind=RunKind.NEEDS_PLAN):
-        ended = f" at {run['ended_at']}" if run["ended_at"] else ""
-        lines = [f"Run {run['id']}, `{run['kind']}`, ended `{run['status']}`{ended}."]
-        for m in db.run_messages(conn, int(run["id"])):
+        ended = f" at {run.ended_at}" if run.ended_at else ""
+        lines = [f"Run {run.id}, `{run.kind}`, ended `{run.status}`{ended}."]
+        for m in db.run_messages(conn, run.id):
             lines += [f"Its {m.kind}:", quoted(m.body)]
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) or None
@@ -1468,7 +1524,7 @@ def run_messages(status: RunStatus, result_json: str | None) -> list[tuple[str, 
 def close_run(
     conn: sqlite3.Connection,
     config: Config,
-    run: sqlite3.Row,
+    run: records.Run,
     status: RunStatus,
     result_json: str | None,
     *,
@@ -1483,7 +1539,7 @@ def close_run(
     """
     return db.finish_ticket_run(
         conn,
-        int(run["id"]),
+        run.id,
         status,
         result_json,
         messages=run_messages(status, result_json),

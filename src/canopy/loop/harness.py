@@ -12,9 +12,11 @@ with a unit's PR no source reads at all, its URL naming no PR, until the operato
 `merged` row while a `multi_repo` item is open on it: a repository's part may remain. An item the overseer holds
 open on a ticket the harness takes stands while the overseer is not given the ticket (`attention.current`).
 
-The rows it decides are `ROWS`: only those it reads from its own journal alone, which need no measurement (§37, The
-evidence gate). A row that rests on what a connector observed joins them only by a PR citing the measurement that shows
-the derivation right on it; no switch in config turns one on.
+The rows it decides are `ROWS`: those it reads from its own journal alone, which need no measurement (§37, The
+evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; `UNLABELED`, an open ticket with
+no queue label the query returned, which it skips; and `BLOCKED`, a ticket with no blocker to stack on, which waits.
+A row that rests on what a connector observed joins them only by a PR citing the measurement that shows the derivation
+right on it; no switch in config turns one on.
 
 Whatever the overseer records about a ticket the harness decided, through any of its tools, is refused `decided`
 (`loop.tools`), and the duties check owes it nothing about one (§6). A cursor the harness moves, past what needs no
@@ -25,11 +27,12 @@ nothing about the ticket.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Final, TypedDict
 
-from canopy.core import conversation, db, kept_items, records
-from canopy.core.vocab import Decider, Phase
+from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, records
+from canopy.core.vocab import Decider, Phase, TicketState
 from canopy.loop import attention
 
 if TYPE_CHECKING:
@@ -41,7 +44,7 @@ if TYPE_CHECKING:
 
 #: The decision a cursor the harness moved is recorded as (`loop.harness_cursors`): its own, about the ticket, yet no
 #: decision of the ticket's.
-CURSOR_ACTION = "cursor"
+CURSOR_ACTION: Final = "cursor"
 
 
 @dataclass(frozen=True)
@@ -59,10 +62,27 @@ class Row:
 #: The rows the harness decides, each read from its own journal alone. `running`: a worker of the ticket is running,
 #: in `runs`. `needs_human` on a private ticket: its latest run ended `blocked` and no operator message came after,
 #: both in the journal; a public ticket's rests on the tracker's label, which a connector observes.
-ROWS: Mapping[Phase, Row] = {
+ROWS: Final[Mapping[Phase, Row]] = {
     Phase.RUNNING: Row("wait", "a worker of it is running"),
     Phase.NEEDS_HUMAN: Row("wait", "its latest run asked the operator, who has not answered", private_only=True),
 }
+#: The row of a ticket the tracker says is closed, with no worker of it running and none of its units holding a row or
+#: stale: marked `done` (§7). Enabled on MEASUREMENTS "2026-11-10: M38, the derivation against the overseer over two
+#: weeks": five situations, no disagreement. One with a worker running, or with a unit's PR holding a row or not read
+#: fresh, stays the overseer's: none was measured.
+CLOSED: Final = Row("done", "the tracker says it is closed")
+#: The row `none` of an open ticket with no queue label, not one the operator started, that the tracker query returned:
+#: `skip` (§7, §17). Enabled on the same measurement: six situations, no disagreement. One with a worker running, or a
+#: unit holding a row or stale, holds a row, and is the overseer's; one the query did not return is let go, unlisted
+#: (`phases.let_go`), so neither decides it; and a candidate no row holds for stays the overseer's, its `wait` or `skip`
+#: judgment.
+UNLABELED: Final = Row("skip", "open, with no queue label")
+#: The row `blocked` of a ticket none of whose open blockers has a PR, so there is none to stack on (§10): `wait`, as
+#: the overseer records it, naming its blockers, whether or not it needs a plan, since its plan too is dispatched only
+#: with a blocker to stack on (§25). Enabled on MEASUREMENTS "2026-12-02: M38, the blocked row": 14 situations, every
+#: disagreement ruled. One with an open blocker's PR, open or closed, stays the overseer's: whether to plan or stack on
+#: it is judgment, and one closed unmerged wants its `needs_author`.
+BLOCKED: Final = Row("wait", "none of its open blockers has a PR to stack on")
 
 
 @dataclass(frozen=True)
@@ -70,7 +90,7 @@ class Decision:
     """A ticket the harness decides this tick: what it records, and the phase it sets."""
 
     key: str
-    #: None for a ticket whose observation is stale: no row was derived, so its phase stays as it was.
+    #: None where no row of §7 sets one, so its phase stays as it was: a ticket stale, closed, or with no queue label.
     phase: Phase | None
     action: str
     rationale: str
@@ -97,12 +117,13 @@ def decide(ctx: Context, derived: Iterable[Derived]) -> list[Decision]:
     apart = (
         {i.ticket_key for i in attention.current(ctx.conn) if i.reason == kept_items.MULTI_REPO} if merged else set()
     )
+    queried = frozenset(connector_runs.query_result(ctx.conn))
     found: list[Decision] = []
     for key in sorted(by_ticket):
         subjects = by_ticket[key]
         if key in apart and any(Phase.MERGED in s.phases for s in subjects):
             continue
-        decision = _decided(ctx.conn, key, subjects)
+        decision = _decided(ctx, key, subjects, queried)
         if decision is not None:
             found.append(decision)
     return found
@@ -112,13 +133,20 @@ def record(conn: sqlite3.Connection, tick_id: int, repo: str, decisions: Iterabl
     """Record the harness's `decisions` in tick `tick_id`, each marked as its own, with its phase, in one transaction.
 
     `repo` is the workspace root a ticket the journal touches is recorded under. A dry run records them too: they are
-    decisions, not actions, and its corpus holds who made each (D036).
+    decisions, not actions, and its corpus holds who made each (D036). Only a live tick marks a `done` ticket done, as
+    only a live tick's `ticket set` does, or the first live tick would never see the ticket.
     """
+    tick = db.get_tick(conn, tick_id)
+    live = tick is not None and not tick.dry_run
     with db.transaction(conn):
         for d in decisions:
             db.touch_ticket(conn, d.key, repo)
             if d.phase is not None:
                 db.change_ticket(conn, d.key, "phase", d.phase)
+            if d.action == CLOSED.action and live:
+                db.change_ticket(conn, d.key, "done", 1)
+                # A done ticket's notes are invalidated: its work merged or was closed (DESIGN §28, Retention).
+                memory.end_ticket_notes(conn, d.key, "ticket done")
             db.record_decision(conn, tick_id, d.key, d.action, d.rationale, decider=Decider.HARNESS)
 
 
@@ -155,12 +183,20 @@ def section(decisions: Iterable[records.Decision]) -> list[Decided]:
     return [{"ticket": str(d.ticket_key), "action": d.action, "why": d.rationale} for d in decisions]
 
 
-def _decided(conn: sqlite3.Connection, key: str, subjects: Sequence[Derived]) -> Decision | None:
+def _decided(
+    ctx: Context,
+    key: str,
+    subjects: Sequence[Derived],
+    queried: AbstractSet[str],
+) -> Decision | None:
     """The harness's decision about ticket `key`, from its derived `subjects`: its own row first, then its units'.
+
+    `queried` is what the tracker query last returned.
 
     Returns:
         The decision, or None when the ticket is left to the overseer.
     """
+    conn = ctx.conn
     own = subjects[0]
     stale = _stale(subjects)
     if stale is not None:
@@ -175,14 +211,85 @@ def _decided(conn: sqlite3.Connection, key: str, subjects: Sequence[Derived]) ->
         else:
             why = f"stale: {what}; it waits for the {source} source to read it again"
         return Decision(key, None, "wait", why)
-    if own.repo is not None or own.stale is not None or own.closed or not own.candidate or not own.phases:
+    if own.repo is None and own.stale is None and not own.candidate:
+        return _closed(conn, key, subjects) if own.closed else _unlabeled(key, subjects, queried)
+    if own.repo is not None or own.stale is not None or not own.phases:
         return None
-    private = conversation.is_started(conversation.start_of(conn, key))
-    if not all(_takes(s, private=private) for s in subjects):
+    return _rowed(ctx, key, subjects)
+
+
+def _rowed(ctx: Context, key: str, subjects: Sequence[Derived]) -> Decision | None:
+    """The harness's decision about ticket `key`, fresh and a candidate, from the rows that held for its `subjects`.
+
+    Returns:
+        The decision its own row names, or None when the ticket is left to the overseer: a row of it or a unit's is not
+        one the harness decides.
+    """
+    own = subjects[0]
+    private = conversation.is_started(conversation.start_of(ctx.conn, key))
+    if not all(_takes(s, private=private) for s in subjects[1:]):
+        return None
+    if tuple(own.phases) == (Phase.BLOCKED,):
+        return _blocked(ctx, key)
+    if not _takes(own, private=private):
         return None
     phase = own.phases[0]
     row = ROWS[phase]
     return Decision(key, phase, row.action, f"{phase}: {row.why}")
+
+
+def _closed(conn: sqlite3.Connection, key: str, subjects: Sequence[Derived]) -> Decision | None:
+    """The harness's `done` for ticket `key`, which the tracker says is closed, as `CLOSED` takes it.
+
+    Returns:
+        The decision, or None when it is left to the overseer: a worker of it is running, which the derivation of a
+        closed ticket does not show, or one of its units holds a row or is stale.
+    """
+    if any(s.phases or s.stale is not None for s in subjects) or db.running_run_of(conn, key) is not None:
+        return None
+    ticket = db.get_ticket(conn, key)
+    if ticket is not None and ticket.done:
+        return None
+    return Decision(key, None, CLOSED.action, f"closed: {CLOSED.why}")
+
+
+def _unlabeled(key: str, subjects: Sequence[Derived], queried: AbstractSet[str]) -> Decision | None:
+    """The harness's `skip` for ticket `key`, open and no candidate, as `UNLABELED` takes it.
+
+    Returns:
+        The decision, or None when it is left to the overseer, a row holding for it or a unit stale, or to no one, the
+        query not having returned it.
+    """
+    if key not in queried or any(s.phases or s.stale is not None for s in subjects):
+        return None
+    return Decision(key, None, UNLABELED.action, f"not_labeled: {UNLABELED.why}")
+
+
+def _blocked(ctx: Context, key: str) -> Decision | None:
+    """The harness's `wait` for ticket `key`, which only `blocked` holds for, as `BLOCKED` takes it.
+
+    The derivation found each blocker observed fresh, so each is read here as it was then.
+
+    Returns:
+        The decision, or None when it is left to the overseer: an open blocker has a PR, which it may plan and stack on
+        or must answer for (§10, §25).
+    """
+    conn = ctx.conn
+    seen = records.select(records.ObservedTicket).where("key = ?", key).one(conn)
+    if seen is None:
+        return None
+    open_blockers = [
+        b
+        for b in observe.blockers_of(seen)
+        if (blocker := records.select(records.ObservedTicket).where("key = ?", b).one(conn)) is not None
+        and blocker.state is TicketState.OPEN
+    ]
+    # A URL that names no PR is never observed, so nothing could be stacked on it, as the derivation reads it (§30).
+    prs = (u.pr_url for b in open_blockers for u in db.units(conn, b))
+    if not open_blockers or any(url is not None and observe.is_pr_url(url) for url in prs):
+        return None
+    blockers = ", ".join(open_blockers)
+    return Decision(key, Phase.BLOCKED, BLOCKED.action, f"blocked_by: {blockers}; {BLOCKED.why}")
 
 
 def _stale(subjects: Sequence[Derived]) -> tuple[str, str | None] | None:

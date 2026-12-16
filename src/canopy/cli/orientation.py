@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import click
 
@@ -13,12 +13,14 @@ from canopy.cli.spend import since_text
 from canopy.core import orientation, spend
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from canopy.core.orientation import Orientation, RoleOrientation
 
 #: How many days the report reads unless told otherwise: the two weeks the milestone's gate is measured over.
-DEFAULT_DAYS = 14
+DEFAULT_DAYS: Final = 14
 #: The table's columns after the role and the repository, as its head names them.
-_COLUMNS = ("runs", "read", "anchored", "calls", "before", "searches", "share", "spend")
+_COLUMNS: Final = ("runs", "read", "anchored", "calls", "before", "searches", "share", "spend")
 
 
 @click.command("orientation")
@@ -121,7 +123,7 @@ def _number(value: float | None) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:.1f}"
 
 
-def _line(cells: tuple[str, ...], widths: list[int]) -> str:
+def _line(cells: Sequence[str], widths: Sequence[int]) -> str:
     """One line of the table, the role and the repository left-aligned and the rest right-aligned.
 
     Returns:

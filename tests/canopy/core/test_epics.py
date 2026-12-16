@@ -3,6 +3,8 @@
 import io
 import sqlite3
 import sys
+from collections.abc import Iterable
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -14,7 +16,7 @@ from tests.canopy.conftest import Ws
 from tests.canopy.helpers import operator, present
 from tests.conftest import CanopyEnv
 
-TEXT = "Move sessions to the new store, across the API and the web app."
+TEXT: Final = "Move sessions to the new store, across the API and the web app."
 
 
 def submit(*args: str, code: int = 0) -> None:
@@ -71,7 +73,7 @@ def test_a_dash_reads_the_text_from_stdin(conn: sqlite3.Connection) -> None:
 def test_a_submission_canopy_cannot_use_is_refused(
     capsys: pytest.CaptureFixture[str],
     conn: sqlite3.Connection,
-    args: tuple[str, ...],
+    args: Iterable[str],
     said: str,
 ) -> None:
     """A submission canopy cannot use records nothing."""
@@ -178,7 +180,7 @@ def test_members_are_added_once_and_shown(capsys: pytest.CaptureFixture[str], co
 def test_an_addition_canopy_refuses_adds_none_of_its_keys(
     capsys: pytest.CaptureFixture[str],
     conn: sqlite3.Connection,
-    args: tuple[str, ...],
+    args: Iterable[str],
     said: str,
 ) -> None:
     """A refused addition leaves every epic's members as they were: a ticket is a member of one at most."""

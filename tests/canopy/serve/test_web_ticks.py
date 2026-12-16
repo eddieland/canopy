@@ -8,12 +8,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from canopy.core import db, runtime_sessions
+from canopy.core import db, run_models, runtime_sessions
 from canopy.core import spend as spending
 from canopy.core.context import Context
-from canopy.core.vocab import RunKind
+from canopy.core.vocab import ModelsRead, RunKind
 from canopy.loop import attention
-from canopy.runtime.report import SessionPage, SessionSpend
+from canopy.runtime.report import ModelUse, SessionPage, SessionSpend
 from canopy.serve import tick_views
 from canopy.serve.backend import Backend
 from canopy.serve.mock import T0, history
@@ -160,6 +160,59 @@ def test_the_spend_breakdown_carries_the_window_before_its_own_in_days_or_hours(
     assert db.parse_time(hours["since"]) - db.parse_time(hours["previous"]["since"]) == timedelta(hours=24)
 
 
+def test_the_spend_breakdown_splits_the_worker_runs_by_what_each_did(ctx: Context) -> None:
+    conn, now = ctx.conn, datetime.now(UTC)
+    worker_ran(conn, RunKind.IMPLEMENT, db.format_time(now), cost=1.5)
+    worker_ran(conn, RunKind.FIX_CI, db.format_time(now), cost=0.5)
+    c, _ = signed_in_client(ctx)
+    found = c.get("/api/spend/breakdown", params={"days": 1}).json()["worker_kinds"]
+    assert found == [
+        {"kind": "implement", "runs": 1, "priced": 1, "cost_usd": 1.5, "per_run_usd": 1.5, "share": 0.75},
+        {"kind": "resume", "runs": 1, "priced": 1, "cost_usd": 0.5, "per_run_usd": 0.5, "share": 0.25},
+    ]
+
+
+def test_the_spend_breakdown_sums_a_routers_runs_by_the_variant_asked_for(ctx: Context) -> None:
+    conn, now = ctx.conn, datetime.now(UTC)
+    for asked, models in (("acme/fusion@high", ("acme/a", "acme/b")), ("acme/fusion@low", ("acme/a",))):
+        run_id = worker_ran(conn, RunKind.IMPLEMENT, db.format_time(now), cost=1.5)
+        conn.execute("UPDATE runs SET model = ? WHERE id = ?", (asked, run_id))
+        used = [ModelUse(m, replies=2, cost_usd=0.5) for m in models]
+        run_models.record(conn, run_models.Due("runs", run_id, "ses", 0), ModelsRead.FOUND, used)
+    c, _ = signed_in_client(ctx)
+    found = c.get("/api/spend/breakdown", params={"days": 1}).json()
+    # The run sent on to two models is one run of the router's, and a row under each model.
+    assert found["asked"] == [
+        {
+            "kind": "workers",
+            "asked": "acme/fusion@high",
+            "runs": 1,
+            "replies": 4,
+            "cost_usd": 1.0,
+            "ended": 1,
+            "failed": 0,
+        },
+        {
+            "kind": "workers",
+            "asked": "acme/fusion@low",
+            "runs": 1,
+            "replies": 2,
+            "cost_usd": 0.5,
+            "ended": 1,
+            "failed": 0,
+        },
+    ]
+    assert [(t["asked"], t["ticket_key"], t["run_kind"], t["runs"], t["cost_usd"]) for t in found["asked_tickets"]] == [
+        ("acme/fusion@high", "PROJ-1", "implement", 1, 1.0),
+        ("acme/fusion@low", "PROJ-1", "implement", 1, 0.5),
+    ]
+    assert [(m["model"], m["asked"], m["runs"]) for m in found["models"] if m["kind"] == "workers"] == [
+        ("acme/a", "acme/fusion@high", 1),
+        ("acme/a", "acme/fusion@low", 1),
+        ("acme/b", "acme/fusion@high", 1),
+    ]
+
+
 def test_the_spend_breakdown_carries_the_month_against_its_budget_whatever_the_window(backend: Backend) -> None:
     c = client(None, backend)
     found = c.get("/api/spend/breakdown", params={"hours": 24}).json()["month"]
@@ -176,7 +229,9 @@ def test_the_spend_breakdown_carries_the_month_against_its_budget_whatever_the_w
 def test_the_spend_counters_add_the_sessions_outside_canopy_and_say_when_they_were_read(backend: Backend) -> None:
     c = client(None, backend)
     before = c.get("/api/spend").json()
-    assert before["sessions_read_at"] is None
+    # The mock's loop read the runtime's sessions after T0 (mock/sessions.py).
+    assert before["sessions_read_at"] == "2026-10-08T12:08:00Z"
+    was = c.get("/api/spend/breakdown", params={"days": 1}).json()
     ms = int(T0.timestamp() * 1000)
     mine = SessionSpend("ses_mine", None, "/home/me/notes", ms, ms, 1.5, 1, 1, 0, 0, 0)
     with backend.open() as ctx:
@@ -190,13 +245,16 @@ def test_the_spend_counters_add_the_sessions_outside_canopy_and_say_when_they_we
     assert after["total_usd"] - before["total_usd"] == pytest.approx(1.5)
     assert after["sessions_read_at"] == "2026-10-08T12:00:00Z"
     found = c.get("/api/spend/breakdown", params={"days": 1}).json()
-    assert found["totals"]["outside"] == 1.5
-    assert found["sessions"]["outside"] == {"sessions": 1, "cost_usd": 1.5}
-    assert found["sessions"]["directories"] == [{"directory": "/home/me/notes", "sessions": 1, "cost_usd": 1.5}]
+    assert found["totals"]["outside"] == pytest.approx(was["totals"]["outside"] + 1.5)
+    outside = found["sessions"]["outside"]
+    assert outside["sessions"] == was["sessions"]["outside"]["sessions"] + 1
+    assert outside["cost_usd"] == pytest.approx(was["sessions"]["outside"]["cost_usd"] + 1.5)
+    assert {"directory": "/home/me/notes", "sessions": 1, "cost_usd": 1.5} in found["sessions"]["directories"]
     assert (found["sessions"]["read_at"], found["sessions"]["status"]) == ("2026-10-08T12:00:00Z", "found")
     month = found["month"]
-    assert (month["outside_usd"], month["sessions_read_at"]) == (1.5, "2026-10-08T12:00:00Z")
-    assert month["spent_usd"] == pytest.approx(month["runs_usd"] + 1.5)
+    assert month["outside_usd"] == pytest.approx(was["month"]["outside_usd"] + 1.5)
+    assert month["sessions_read_at"] == "2026-10-08T12:00:00Z"
+    assert month["spent_usd"] == pytest.approx(month["runs_usd"] + month["outside_usd"])
 
 
 def test_the_spend_breakdown_is_what_canopy_spend_prints_over_the_mock_journal(backend: Backend) -> None:
@@ -211,9 +269,9 @@ def test_the_spend_breakdown_is_what_canopy_spend_prints_over_the_mock_journal(b
     assert (today["overseer"], today["idle"], today["dry_run"]) == (pytest.approx(0.59), 0.31, None)
     assert today == found["totals"]
     with backend.open() as ctx:
-        # Everything the mock journal holds but its months before T0.
+        # Everything the mock journal holds but its months before T0, beside the sessions outside canopy.
         before = sum(r.cost_usd for t in history.TICKETS for r in t.runs)
-        assert today["total"] + before == pytest.approx(db.spent_ever(ctx.conn))
+        assert today["total"] - today["outside"] + before == pytest.approx(db.spent_ever(ctx.conn))
     groups = {g["group"]: (g["ticks"], g["cost_usd"]) for g in found["ticks"]}
     assert (groups["idle"], groups["busy"], groups["hand_run"]) == ((1, 0.31), (1, 0.28), (0, None))
     assert found["idle_share"] == pytest.approx(0.31 / 0.59)

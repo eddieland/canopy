@@ -120,6 +120,8 @@ function step(n: number, model: string | null = null): TranscriptEntry {
 const VIEW: TranscriptView = {
     grouped: false,
     setGrouped: () => {},
+    thinking: false,
+    setThinking: () => {},
     typed: '',
     found: '',
     setTyped: () => {},
@@ -163,6 +165,11 @@ function find(): HTMLElement {
 
 function search(text: string) {
     fireEvent.change(find(), { target: { value: text } })
+}
+
+// What the search field's live region says: its count, `searching…`, or nothing.
+function readout(): string {
+    return screen.getByRole('status').textContent
 }
 
 // The tool call or model call whose row or body holds `text`, as the disclosure it is.
@@ -363,6 +370,86 @@ describe('TranscriptPanel', () => {
         expect(within(second).getByText('length')).toBeDefined()
     })
 
+    it('draws each model call’s context beside the session’s peak, named on hover', () => {
+        render(<TranscriptPanel transcript={transcript()} running={false} page="run" />)
+        const meters = screen.getAllByTestId('transcript-context-meter')
+        expect(meters.length).toBeGreaterThan(1)
+        expect(meters.some((meter) => meter.title.endsWith('100% of the peak'))).toBe(true)
+    })
+
+    it('opens a progress update to the card it posted and a result to what it reported, built once opened', () => {
+        const base = { kind: 'tool', status: 'completed', title: null, duration_ms: 1000, cut: false, call: 1 } as const
+        const status = {
+            ...base,
+            at: '2026-10-08T12:00:00Z',
+            tool: 'canopy_run_status',
+            input: JSON.stringify({
+                summary: 'Callback in.',
+                now: 'wiring the button',
+                steps: [{ title: 'Wire the button', status: 'working' }],
+                question: { ask: 'Keep the form?', options: ['keep it', 'hide it'], recommend: 'B' },
+            }),
+            output: 'Shown to the operator.',
+        }
+        const result = {
+            ...base,
+            at: '2026-10-08T12:01:00Z',
+            tool: 'canopy_run_result',
+            input: JSON.stringify({ status: 'blocked', summary: 'Pushed the fix.', question: 'Rerun CI?' }),
+            output: 'Taken.',
+        }
+        render(
+            <TranscriptPanel transcript={{ ...transcript(), entries: [status, result] }} running={false} page="run" />,
+        )
+        const posted = call('canopy_run_status')
+        expect(posted.textContent).toContain('Callback in.')
+        expect(posted.textContent).toContain('0/1 steps done')
+        expect(within(posted).queryByText('Keep the form?')).toBeNull()
+        posted.open = true
+        fireEvent(posted, new Event('toggle'))
+        expect(within(posted).getByText('Keep the form?')).toBeDefined()
+        expect(within(posted).getByText('recommended')).toBeDefined()
+        expect(within(posted).queryByRole('button')).toBeNull()
+
+        const reported = call('canopy_run_result')
+        expect(within(reported).getByText('blocked')).toBeDefined()
+        reported.open = true
+        fireEvent(reported, new Event('toggle'))
+        expect(within(reported).getByText('Rerun CI?')).toBeDefined()
+    })
+
+    it('says a canopy call as what it did, and opens to what the agent said and what canopy found', () => {
+        const base = { kind: 'tool', status: 'completed', title: null, duration_ms: 1000, cut: false, call: 1 } as const
+        const dispatch = {
+            ...base,
+            at: '2026-10-08T12:00:00Z',
+            tool: 'canopy_dispatch',
+            input: JSON.stringify({ key: 'ABC-104', kind: 'implement', context: 'Start with the form.' }),
+            output: 'recorded dispatch implement for ABC-104 as recorded run 43: agent/ABC-104-sso',
+        }
+        const diff = {
+            ...base,
+            at: '2026-10-08T12:01:00Z',
+            tool: 'canopy_git_diff',
+            input: JSON.stringify({ base: 'main', head: 'HEAD' }),
+            output: 'diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n-old\n+new',
+        }
+        render(
+            <TranscriptPanel transcript={{ ...transcript(), entries: [dispatch, diff] }} running={false} page="run" />,
+        )
+        const dispatched = call('canopy_dispatch')
+        expect(within(dispatched).getByText('implement')).toBeDefined()
+        expect(dispatched.textContent).toContain('as recorded run 43: agent/ABC-104-sso')
+        expect(within(dispatched).queryByText('context')).toBeNull()
+        dispatched.open = true
+        fireEvent(dispatched, new Event('toggle'))
+        expect(within(dispatched).getByText('context')).toBeDefined()
+
+        const read = call('canopy_git_diff')
+        expect(read.textContent).toContain('main..HEAD')
+        expect(within(read).getByText('+new')).toBeDefined()
+    })
+
     it('opens a model call in order to what it was sent and what it did, built only once opened', () => {
         render(<TranscriptPanel transcript={transcript()} running={false} page="run" />)
         const second = call('1.5k in · 60 out')
@@ -464,6 +551,37 @@ describe('TranscriptPanel', () => {
         expect(rows().getByText('I will read the failing test first.')).toBeDefined()
     })
 
+    it('says it is searching while the rows still hold the last search, never the last count', () => {
+        // The rows are drawn for `found` behind the field: until they catch up with `typed`, they are the last
+        // search's.
+        const view = { ...VIEW, typed: 'zebra', found: 'login' }
+        const { rerender } = render(
+            <TranscriptPanel transcript={transcript()} running={false} page="run" view={view} />,
+        )
+        expect(readout()).toBe('searching…')
+        expect(call('npm test -- login').open).toBe(true)
+
+        rerender(
+            <TranscriptPanel transcript={transcript()} running={false} page="run" view={{ ...view, found: 'zebra' }} />,
+        )
+        expect(readout()).toBe('0 lines, 0 rows')
+
+        // A space typed at either end searches for the same, so there is nothing to wait for.
+        rerender(
+            <TranscriptPanel
+                transcript={transcript()}
+                running={false}
+                page="run"
+                view={{ ...view, typed: 'login ' }}
+            />,
+        )
+        expect(readout()).toBe('5 lines, 2 rows')
+
+        // Cleared before the rows catch up, it says nothing, never the last search's count beside an empty field.
+        rerender(<TranscriptPanel transcript={transcript()} running={false} page="run" view={{ ...view, typed: '' }} />)
+        expect(readout()).toBe('')
+    })
+
     it('opens and closes every call with All open, over what a search opened, until a new search', () => {
         render(<TranscriptPanel transcript={transcript()} running={false} page="run" />)
         expect(call('npm test -- login').open).toBe(false)
@@ -552,6 +670,54 @@ describe('TranscriptPanel', () => {
         expect(chart().getByRole('radiogroup')).toBeDefined()
     })
 
+    it('keeps only the thinking with Thinking, searched as the rest are, and every event again once off', () => {
+        const entries: TranscriptEntry[] = [
+            { kind: 'text', call: 1, at: AT, text: 'the test reads a stale fixture', reasoning: true, cut: false },
+            ...ENTRIES,
+            { kind: 'text', call: 3, at: AT, text: 'retry with the fixture rebuilt', reasoning: true, cut: false },
+        ]
+        render(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        const toggle = screen.getByRole('button', { name: 'Thinking' })
+        fireEvent.click(toggle)
+        expect(toggle.getAttribute('aria-pressed')).toBe('true')
+        expect(rows().getByText('the test reads a stale fixture')).toBeDefined()
+        expect(rows().getByText('retry with the fixture rebuilt')).toBeDefined()
+        expect(rows().queryByText('I will read the failing test first.')).toBeNull()
+        expect(rows().queryByText('Trying again.')).toBeNull()
+
+        search('stale')
+        expect(rows().queryByText('retry with the fixture rebuilt')).toBeNull()
+        expect(readout()).toBe('1 line, 1 row')
+        search('Trying')
+        expect(screen.getByText('no thought holds “Trying”')).toBeDefined()
+        search('')
+
+        // By call shows every call, and turns Thinking off.
+        fireEvent.click(screen.getByRole('button', { name: 'By call' }))
+        expect(screen.getByRole('button', { name: 'Thinking' }).getAttribute('aria-pressed')).toBe('false')
+        fireEvent.click(screen.getByRole('button', { name: 'By call' }))
+        expect(rows().getByText('Trying again.')).toBeDefined()
+    })
+
+    it('shows every event of a session with no thinking, though the page kept Thinking on', () => {
+        render(
+            <TranscriptPanel transcript={transcript()} running={false} page="run" view={{ ...VIEW, thinking: true }} />,
+        )
+        expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
+        expect(rows().getByText('I will read the failing test first.')).toBeDefined()
+    })
+
+    it('offers Thinking only when the session thought and did something else too', () => {
+        const { rerender } = render(<TranscriptPanel transcript={transcript()} running={false} page="run" />)
+        expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
+        const entries: TranscriptEntry[] = [
+            { kind: 'text', call: 1, at: AT, text: 'one thought', reasoning: true, cut: false },
+            { kind: 'text', call: 1, at: AT, text: 'and another', reasoning: true, cut: false },
+        ]
+        rerender(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull()
+    })
+
     it('folds long thinking to its first lines, and shows the rest on a click', () => {
         const thought = Array.from({ length: 8 }, (_, i) => `thought ${i + 1}`).join('\n')
         const entries: TranscriptEntry[] = [
@@ -579,6 +745,47 @@ describe('TranscriptPanel', () => {
                 .closest('p')?.textContent,
         ).toBe('thinkinga plan')
         expect(rows().getByText(/one/u).closest('p')?.textContent).toBe('thinkingone\ntwo\nthree')
+    })
+
+    it('sets thinking’s inline Markdown as rich text, its line breaks kept', () => {
+        const entries: TranscriptEntry[] = [
+            {
+                kind: 'text',
+                call: 1,
+                at: AT,
+                text: '**Planning the fix**\nRun `make lint`, *then* ~~push~~ open the PR.\n2*3*4 stays\n*see `ui/`*',
+                reasoning: true,
+                cut: false,
+            },
+        ]
+        render(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        expect(rows().getByRole('strong').textContent).toBe('Planning the fix')
+        expect(
+            rows()
+                .getAllByRole('code')
+                .map((code) => code.textContent),
+        ).toEqual(['make lint', 'ui/'])
+        // `2*3*4` is arithmetic, not emphasis: only the runs written as emphasis are set so, the code within one in it.
+        const emphasis = rows().getAllByRole('emphasis')
+        expect(emphasis.map((em) => em.textContent)).toEqual(['then', 'see ', 'ui/'])
+        expect(within(emphasis[2] ?? document.body).getByRole('code').textContent).toBe('ui/')
+        expect(rows().getByRole('deletion').textContent).toBe('push')
+        expect(rows().getByRole('listitem').textContent).toContain(
+            'thinkingPlanning the fix\nRun make lint, then push open the PR.\n2*3*4 stays\nsee ui/',
+        )
+    })
+
+    it('marks a search in thinking as it reads, across a run’s markers', () => {
+        const entries: TranscriptEntry[] = [
+            { kind: 'text', call: 1, at: AT, text: 'first **fix** the `lint` now', reasoning: true, cut: false },
+        ]
+        render(<TranscriptPanel transcript={transcript({ entries })} running={false} page="run" />)
+        search('fix the lint')
+        expect(
+            rows()
+                .getAllByRole('mark')
+                .map((mark) => mark.textContent),
+        ).toEqual(['fix', ' the ', 'lint'])
     })
 
     it('shows long thinking whole with All open, or when the search holds a line it folds away', () => {

@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from canopy.core import agent_models, db, personas, prompts, recorded_runs, review_drafts, review_revisions, review_runs
-from canopy.core import review_result as result
 from canopy.core.conversation import printable
 from canopy.core.vocab import RecordedKind, ReviewDraftStatus
 from canopy.infra import lock
@@ -220,9 +219,9 @@ def _check_running(
     Raises:
         start.Refusal: (`running`) one is.
     """
-    busy = next((r for r in db.running_runs(ctx.conn, "review_runs") if r["pr_url"] == review.pr_url), None)
+    busy = next((r for r in db.running_runs(ctx.conn, "review_runs") if r.pr_url == review.pr_url), None)
     if busy is not None:
-        raise start.Refusal("running", f"review run {busy['id']} of this PR is running")
+        raise start.Refusal("running", f"review run {busy.id} of this PR is running")
     waiting = next((r for r in held if r.kind in recorded_runs.HOLDS_REVIEW and r.pr_url == review.pr_url), None)
     if waiting is not None:
         raise start.Refusal("running", f"recorded review {waiting.id} of this PR starts once the overseer's run ends")
@@ -269,7 +268,6 @@ def _prompt(ctx: Context, run_id: int, target: Target, persona: personas.Persona
         "DRAFT": _draft_text(target.version),
         "NOTES": _notes_text(target.notes),
         "TIMEOUT_MINUTES": str(cfg.runtime.review_timeout_minutes),
-        "CONTRACT": result.REVISION_CONTRACT,
     }
     try:
         return prompts.render_reviser(cfg, values, persona=persona)

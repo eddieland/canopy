@@ -1,6 +1,12 @@
 # canopy
 
+[![CI](https://github.com/eddieland/canopy/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/eddieland/canopy/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/eddieland/canopy/graph/badge.svg)](https://codecov.io/gh/eddieland/canopy)
+[![PyPI](https://img.shields.io/pypi/v/eddieland-canopy)](https://pypi.org/project/eddieland-canopy/)
+[![Python](https://img.shields.io/pypi/pyversions/eddieland-canopy)](https://pypi.org/project/eddieland-canopy/)
+[![License: MIT](https://img.shields.io/github/license/eddieland/canopy)](LICENSE)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 An unattended, local agent loop that takes a ticket from your issue tracker to a green, reviewed PR, and keeps it there
 until you merge it.
@@ -20,7 +26,7 @@ Slack.
 Everything runs on your machine, under your credentials. No hosted service holds standing write access to your
 repositories, your tracker, or your internal tools.
 
-> Not on PyPI: `canopy` there is an unrelated project. Install canopy from this repository.
+> On PyPI as `eddieland-canopy`: `canopy` there is an unrelated project. The command is still `canopy`.
 
 ![The web UI's Attention page: what needs you, the selected item's conversation, and the working runs](ui/e2e/screenshots.spec.ts-snapshots/attention-dark-root-linux.png)
 
@@ -67,20 +73,22 @@ workspace to a first dry tick, with the sandbox if you want it: [docs/QUICKSTART
    In a canopy checkout, `make treehouse` does the same. Do not use a release or `treehouse update`: no release has the
    lease output canopy reads yet, and the release binary needs glibc 2.34+.
 
-2. **Install canopy** from git, with [uv](https://docs.astral.sh/uv/). It needs Node 22.12+ and npm on `PATH` (with
-   nvm: `nvm install 22`), because the install builds the web UI:
+2. **Install canopy** from PyPI, with [uv](https://docs.astral.sh/uv/):
 
    ```sh
-   uv tool install git+https://github.com/eddieland/canopy
+   uv tool install eddieland-canopy
    ```
 
-   Not `uv tool install canopy`: that name on PyPI is another project. To upgrade, run the same command with
-   `--reinstall`.
+   Not `uv tool install canopy`: that name on PyPI is another project. To upgrade, run `uv tool upgrade
+   eddieland-canopy`. To run `main` between releases, install from git instead, with Node 22.12+ and npm on `PATH`
+   (with nvm: `nvm install 22`), since that install builds the web UI: `uv tool install --reinstall
+   git+https://github.com/eddieland/canopy`.
 
 3. **Connect your MCP servers.** In your agent runtime (OpenCode), connect the GitHub MCP server and your tracker's MCP
    server (Jira, Linear, anything with one; for GitHub Issues the GitHub server is both). Your runtime holds the
-   tokens; canopy never sees them. To run OpenCode 2 (2.1.4 or later), set `version = 2` under `[runtime]` in your
-   user config, and give each of those servers `"codemode": false`, since canopy's agents are denied code mode.
+   tokens; canopy never sees them. canopy runs OpenCode 2 (2.1.4 or later): give each of those servers
+   `"codemode": false`, since canopy's agents are denied code mode. OpenCode 1 is deprecated; to keep it for now, set
+   `version = 1` under `[runtime]` in your user config.
 
    Grant only what the agents need. Workers need write tools to comment on a ticket, edit its labels, and open PRs;
    the reviewer needs only read tools. canopy's agent definitions deny the dangerous tools by name, but names differ by

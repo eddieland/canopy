@@ -7,14 +7,26 @@ every exit path this process can see; SIGKILL cannot be caught, and reconcile fi
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from canopy.chores import history, start
-from canopy.core import agent_models, chore_runs, db, definitions, outbox, progress, run_models, run_offers
+from canopy.chores import history, install, start
+from canopy.core import (
+    agent_env,
+    agent_models,
+    chore_runs,
+    db,
+    definitions,
+    outbox,
+    progress,
+    run_models,
+    run_offers,
+    run_result,
+)
 from canopy.core import chore_result as result
 from canopy.core import chore_view as view
 from canopy.core.config import render_command
@@ -23,6 +35,8 @@ from canopy.infra import logs, procs, stopping
 from canopy.runtime import project_config, stdout
 
 if TYPE_CHECKING:
+    import sqlite3
+
     from canopy.core import records
     from canopy.core.config import Chore, Rendered
     from canopy.core.context import Context
@@ -99,7 +113,9 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
             stop.armed = False
             stored = outcome.result_json()
             ended = outbox.chore_ended(ctx.config, run.chore, run_id, outcome.status, stored)
-            if not db.finish_run(ctx.conn, "chore_runs", run_id, outcome.status, stored, event=ended):
+            summary = outbox.chore_summary(ctx.config, run.chore, run_id, stored)
+            told = functools.partial(_record_summary, ctx.conn, summary)
+            if not db.finish_run(ctx.conn, "chore_runs", run_id, outcome.status, stored, event=ended, then=told):
                 log.warning("chore run was already closed; its outcome is not recorded", extra=fields)
             procs.drop_lifelock(Path(run.log_path))
             log.info("chore run finished", extra={**fields, "status": outcome.status})
@@ -111,7 +127,8 @@ def prepare(ctx: Context, name: str, chore: Chore, prompt: str) -> tuple[Path, R
     """Return where chore `name` runs, the command that runs it with `prompt`, and the definitions snapshot's digest.
 
     Raises:
-        SetupError: its `cwd` is not a directory, or OpenCode config there or above shadows one of canopy's agents.
+        SetupError: its `cwd` is not a directory, OpenCode config there or above shadows one of canopy's agents, or
+            its model cannot be written into the agent installed with it.
     """
     cwd = _cwd(ctx, name, chore)
     # The shipped `canopy-chore` is merged with whatever runtime config its working directory has (D044), and the
@@ -121,14 +138,42 @@ def prepare(ctx: Context, name: str, chore: Chore, prompt: str) -> tuple[Path, R
     if refused is not None:
         raise SetupError(refused)
     template = chore.cmd if chore.cmd is not None else ctx.config.runtime.chore_cmd
-    # A chore with a model of its own runs the copy of the chore's agent canopy renders for it (DESIGN §19).
-    template = agent_models.chore_template(template, name, chore.model)
+    installed = agent_models.installed_agent(chore.cmd)
+    if installed is None:
+        # A chore with a model of its own runs the copy of the chore's agent canopy renders for it (DESIGN §19).
+        template = agent_models.chore_template(template, name, chore.model)
+    else:
+        # One that runs the agent installed with it has its model written into that copy, now rather than at install,
+        # so a change of config needs no reinstall.
+        try:
+            install.write_model(installed, agent_models.of_chore(ctx.config, chore).model)
+        except install.InstallError as e:
+            raise SetupError(f"{e}. `canopy chore install {name}` copies the agent afresh") from e
     snapshot = definitions.ensure(ctx.state_dir, ctx.config)
     return cwd, render_command(template, prompt, snapshot, f"chore:{name}"), snapshot.name
 
 
-def outcome_of(done: procs.Result, output: AgentOutput, chore: Chore) -> Outcome:
-    """Return how a chore's agent ended: timed out, its validated result from `output`, or `unknown` without one."""
+def reported(ctx: Context, done: procs.Result) -> str:
+    """The result a chore's finished agent reported with canopy's `result` tool: its last call its server took (§13).
+
+    Returns:
+        The result as one line of JSON; "" when it reported none, as a chore that runs the operator's own command does,
+        whose result is its last line.
+    """
+    return run_result.reported(
+        done.stdout,
+        result.CHORE.asked(),
+        server=history.SERVER,
+        version=ctx.config.runtime.version,
+    )
+
+
+def outcome_of(done: procs.Result, output: AgentOutput, chore: Chore, *, reported: str = "") -> Outcome:
+    """Return how a chore's agent ended: timed out, its validated result, or `unknown` without one.
+
+    Its result is `reported`, what it reported with canopy's `result` tool, or else the last line of `output`, as a
+    chore that runs the operator's own command prints it (DESIGN §19).
+    """
     printed = Printed(output, done.stderr, done.returncode)
     if done.timed_out:
         return Outcome(
@@ -137,9 +182,9 @@ def outcome_of(done: procs.Result, output: AgentOutput, chore: Chore) -> Outcome
             f"the chore timed out after {chore.timeout_minutes} minutes",
             printed,
         )
-    parsed = result.parse(output.text)
+    parsed = result.parse(reported or output.text)
     if parsed is None:
-        note = "the chore's last line was not a valid result; its findings are not recorded"
+        note = f"the chore {run_result.MISSING}; its findings are not recorded"
         return Outcome(ChoreRunStatus.UNKNOWN, None, note, printed)
     # A guard in code: the prompt asks for at most `max_findings`, and a chore that lists more has the rest counted.
     return Outcome(ChoreRunStatus(parsed.status), result.capped(parsed, chore.max_findings), printed=printed)
@@ -184,6 +229,7 @@ def _work(ctx: Context, run: records.ChoreRun, out: TextIO, log: logs.TickAdapte
             env=env,
             stdin=command.stdin,
             timeout=chore.timeout_minutes * 60,
+            unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(ctx.conn, "chore_runs", run_id, pid),
             # Each line reaches the run log as the agent prints it, so a running chore's transcript is what it did so
             # far.
@@ -211,10 +257,17 @@ def _work(ctx: Context, run: records.ChoreRun, out: TextIO, log: logs.TickAdapte
             output.usage,
             digest=digest,
             tools=output.tools,
+            calls=output.calls,
         )
         spent = output.usage.spent() if output.usage else {}
         log.info("chore reported", extra={"chore_run_id": run_id, "session_id": output.session_id, **spent})
-    return outcome_of(done, output, chore)
+    return outcome_of(done, output, chore, reported=reported(ctx, done))
+
+
+def _record_summary(conn: sqlite3.Connection, summary: db.Event | None) -> None:
+    """Record a chore's `chore.summary` event, if it has one, in the transaction that closes its run."""
+    if summary is not None:
+        db.record_event(conn, summary)
 
 
 def _cwd(ctx: Context, name: str, chore: Chore) -> Path:

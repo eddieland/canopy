@@ -12,13 +12,13 @@ import json
 from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from canopy.core import conversation, db, item_numbers, records, sql
 from canopy.core.config import CANOPY_REVIEWER
-from canopy.core.vocab import Decider, NumberedItem, Phase
+from canopy.core.vocab import Decider, NumberedItem, Phase, TickStatus
 from canopy.loop import phases
 from tests.canopy.helpers import KEY, context, decides, in_tick, seen
 from tests.canopy.observation_helpers import artifact_comment, held, sent_draft
@@ -26,6 +26,7 @@ from tests.canopy.scenario_helpers import sets_phase
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterable
     from pathlib import Path
 
     from syrupy.assertion import SnapshotAssertion
@@ -34,15 +35,15 @@ if TYPE_CHECKING:
     from tests.conftest import CanopyEnv
 
 #: The time each case is derived at; an observation since `FRESH` is fresh, one at `OLD` stale.
-NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
-FRESH = "2026-10-20T11:59:00.000Z"
-OLD = "2026-10-20T10:00:00.000Z"
-PR = "https://github.com/acme/repo/pull/7"
-HEAD = "abc1234"
+NOW: Final = datetime(2026, 10, 20, 12, tzinfo=UTC)
+FRESH: Final = "2026-10-20T11:59:00.000Z"
+OLD: Final = "2026-10-20T10:00:00.000Z"
+PR: Final = "https://github.com/acme/repo/pull/7"
+HEAD: Final = "abc1234"
 #: canopy_env's queue label.
-LABEL = "agent-ready-tester"
+LABEL: Final = "agent-ready-tester"
 #: A tracker source, so tickets are observed.
-TRACKER = {"sources": {"jira": {"kind": "tracker", "cmd": "connector jira"}}}
+TRACKER: Final = {"sources": {"jira": {"kind": "tracker", "cmd": "connector jira"}}}
 
 type Case = Callable[[CanopyEnv, sqlite3.Connection], None]
 
@@ -53,7 +54,7 @@ def observe_ticket(
     *,
     state: str = "open",
     labels: Mapping[str, str | None] | None = None,
-    blockers: tuple[str, ...] = (),
+    blockers: Iterable[str] = (),
     at: str = FRESH,
 ) -> None:
     """Record the tracker's view of `key`: labeled with the queue label unless `labels` says otherwise."""
@@ -273,7 +274,7 @@ def case_human_replied(env: CanopyEnv, conn: sqlite3.Connection) -> None:
     comment(conn, "2026-10-20T11:59:30.000Z")
 
 
-CASES: Mapping[str, Case] = {
+CASES: Final[Mapping[str, Case]] = {
     "ready": case_ready,
     "plan_proposed": case_plan_proposed,
     "blocked": case_blocked,
@@ -433,7 +434,7 @@ def test_a_check_the_repository_names_human_is_not_ci(canopy_env: CanopyEnv, obs
     assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
 
 
-@pytest.mark.parametrize("role", ["human", "merge", "ignore", "rollup"])
+@pytest.mark.parametrize("role", ["human", "merge", "advisory", "ignore", "rollup"])
 @pytest.mark.parametrize(("status", "conclusion"), [("queued", None), ("completed", "failure")])
 def test_a_check_the_repository_gives_a_role_but_ci_is_not_ci(
     canopy_env: CanopyEnv,
@@ -449,6 +450,60 @@ def test_a_check_the_repository_gives_a_role_but_ci_is_not_ci(
     assert phases.Phase.GREEN_UNREVIEWED not in derived(canopy_env)[1].phases
     canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"merge-queue": role}}}})
     assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+
+
+def test_an_advisory_check_whose_failure_is_ci_s_holds_nothing_pending_and_is_ci_red_failed(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    advisory = {"manual/e2e": {"role": "advisory", "failure": "ci"}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": advisory}}})
+    green(canopy_env, observed)
+    # Pending until someone runs it, it only recommends: the PR passes its checks.
+    check(observed, "manual/e2e", "pending", None)
+    observed.commit()
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+    # Run and failed, it is CI's, as the map says: red, not green.
+    observed.execute("DELETE FROM observed_checks WHERE name = 'manual/e2e'")
+    check(observed, "manual/e2e", "completed", "failure")
+    observed.commit()
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RED,)
+    # Its failure the operator's, as unset, the PR passes its checks still.
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"manual/e2e": "advisory"}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+
+
+def test_a_pattern_gives_a_family_of_checks_a_role_and_an_exact_name_overrides_it(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    green(canopy_env, observed)
+    check(observed, "merge-queue/main", "queued", None)
+    observed.commit()
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"merge-queue/*": "merge"}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+    # Named exactly beside the pattern, it is CI again, whatever the pattern says.
+    both = {"merge-queue/*": "merge", "merge-queue/main": "ci"}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": both}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
+
+
+def test_a_required_check_not_reported_at_the_head_holds_the_pr_at_ci_running(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    green(canopy_env, observed)
+    observed.commit()
+    # The build it requires reported and passed.
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"build": {"required": True}}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+    # Its e2e has not reported: the PR does not pass its checks, as it would with no e2e required.
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"e2e": {"required": True}}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
+    # Reported and running, it is pending as any CI is.
+    check(observed, "e2e", "in_progress", None)
+    observed.commit()
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
 
 
 def test_a_failure_the_ci_cursor_has_passed_is_not_ci_red(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
@@ -468,6 +523,39 @@ def test_a_bot_approval_is_no_approval_and_feedback_at_the_cursor_is_handled(
     observed.execute("UPDATE observed_reviews SET bot = 1, state = 'approved'")
     observed.commit()
     assert derived(canopy_env)[1].phases == (phases.Phase.GREEN_UNREVIEWED,)
+
+
+@pytest.mark.parametrize(
+    ("author", "bot", "ignored", "found"),
+    [
+        ("octocat", False, False, {Phase.CHANGES_REQUESTED}),
+        ("stranger", False, False, {Phase.UNTRUSTED_REVIEW}),
+        ("codecov[bot]", True, False, set()),
+        ("operator", False, False, set()),
+        ("octocat", False, True, set()),
+    ],
+    ids=["trusted", "untrusted", "bot", "pr-author", "ignored"],
+)
+def test_a_comment_on_the_prs_conversation_is_feedback_unless_a_bot_or_the_author_wrote_it_or_it_is_ignored(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    author: str,
+    *,
+    bot: bool,
+    ignored: bool,
+    found: set[Phase],
+) -> None:
+    canopy_env.configure(canopy_env.user_file, {"trust": {"trusted_reviewers": ["octocat"]}})
+    green(canopy_env, observed)
+    number = item_numbers.take(observed, NumberedItem.PR_COMMENT, PR, 9, at=FRESH)
+    observed.execute(
+        "INSERT INTO observed_reviews (pr_url, item, id, author, bot, created_at, body, observed_at, number, ignored) "
+        "VALUES (?, 'pr_comment', 9, ?, ?, ?, 'Does this cover the retry path?', ?, ?, ?)",
+        (PR, author, bot, OLD, FRESH, number, ignored),
+    )
+    observed.commit()
+    feedback = {Phase.CHANGES_REQUESTED, Phase.UNTRUSTED_REVIEW}
+    assert feedback & set(derived(canopy_env)[1].phases) == found
 
 
 def test_a_comment_on_an_artifact_that_is_authority_is_a_reply(
@@ -595,7 +683,7 @@ def test_a_ticket_agrees_when_the_overseer_set_a_row_that_held_and_decided_what_
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,
     phase: str,
-    actions: list[str],
+    actions: Iterable[str],
     verdict: str,
 ) -> None:
     unit(canopy_env, conn)
@@ -626,7 +714,7 @@ def test_a_ticket_agrees_when_the_overseer_set_a_row_that_held_and_decided_what_
 def test_a_wait_agrees_where_the_harness_raised_the_item_the_row_names(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,
-    decided: list[tuple[str, Decider]],
+    decided: Iterable[tuple[str, Decider]],
     verdict: str,
 ) -> None:
     # The harness raises `green_unreviewed`'s item from its cause (DESIGN §37), and the overseer waits on it.
@@ -664,6 +752,128 @@ def test_a_ready_ticket_the_overseer_dispatched_agrees_though_it_left_it_running
         phases.record_overseer(conn, tick_id)
     [compared] = phases.compare(conn, tick_id)
     assert compared.verdict == verdict, compared.why
+
+
+@pytest.mark.parametrize(
+    ("action", "verdict"),
+    [("wait", "agrees"), ("dispatch:plan", "agrees"), ("dispatch:implement", "agrees"), ("done", "disagrees")],
+)
+def test_a_blocked_ticket_may_wait_be_stacked_or_be_planned(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    action: str,
+    verdict: str,
+) -> None:
+    """A plan does not wait on the blocker: the operator ruled the overseer's plans of blocked tickets right (M38)."""
+    seen(conn, canopy_env)
+    with in_tick(conn) as tick_id:
+        recorded(conn, tick_id, phases.Derived(KEY, None, (phases.Phase.BLOCKED,), candidate=True, closed=False))
+        db.record_decision(conn, tick_id, KEY, action, "because")
+        db.set_ticket(conn, KEY, str(canopy_env.root), phase=phases.MOVES_TO.get(action, phases.Phase.BLOCKED))
+        phases.record_overseer(conn, tick_id)
+    [compared] = phases.compare(conn, tick_id)
+    assert compared.verdict == verdict, compared.why
+
+
+@pytest.mark.parametrize(
+    ("left", "action", "mismatch"),
+    [
+        (phases.Phase.CI_RED, "dispatch:resume", None),
+        (phases.Phase.CI_RUNNING, "wait", "phase"),
+        (phases.Phase.CI_RED, "done", "action"),
+        (phases.Phase.CI_RUNNING, "done", "both"),
+    ],
+    ids=["agrees", "the-phase-alone", "the-decision", "both"],
+)
+def test_a_disagreement_says_whether_it_is_about_the_phase_the_decision_or_both(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    left: phases.Phase,
+    action: str,
+    mismatch: str | None,
+) -> None:
+    """A subject left at a phase no row held for has its decision held to what the rows that did hold allow."""
+    unit(canopy_env, conn)
+    with in_tick(conn) as tick_id:
+        recorded(
+            conn,
+            tick_id,
+            phases.Derived(KEY, None, (), candidate=True, closed=False),
+            phases.Derived(KEY, "repo", (phases.Phase.CI_RED,)),
+        )
+        db.set_unit(conn, KEY, str(canopy_env.root), "repo", phase=left)
+        db.record_decision(conn, tick_id, KEY, action, "because")
+        phases.record_overseer(conn, tick_id)
+    [compared] = phases.compare(conn, tick_id)
+    assert compared.mismatch == mismatch, compared.why
+    assert compared.verdict == ("agrees" if mismatch is None else "disagrees")
+    # A disagreement gives what was decided and what the row that held allows as lists, whatever its words name.
+    if mismatch is None:
+        assert (compared.decided, compared.allowed) == ((), ())
+    else:
+        assert (compared.decided, compared.allowed) == ((action,), tuple(sorted(phases.ALLOWS[phases.Phase.CI_RED])))
+    # And the phase it left the subject at, where no row held for it.
+    assert compared.left == (() if mismatch in {None, "action"} else (str(left),))
+
+
+def changes_requested(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    *decided: tuple[str, bool],
+    dry_run: bool = False,
+) -> int:
+    """A tick that closed `ok` with KEY's unit at `changes_requested`, the overseer recording `decided`.
+
+    Each of `decided` is an action and whether it is an item the overseer keeps.
+
+    Returns:
+        The tick's id.
+    """
+    with in_tick(conn, dry_run=dry_run) as tick_id:
+        recorded(
+            conn,
+            tick_id,
+            phases.Derived(KEY, None, (), candidate=True, closed=False),
+            phases.Derived(KEY, "repo", (phases.Phase.CHANGES_REQUESTED,)),
+        )
+        db.set_unit(conn, KEY, str(canopy_env.root), "repo", phase=phases.Phase.CHANGES_REQUESTED)
+        for action, kept in decided:
+            db.record_decision(conn, tick_id, KEY, action, "because", kept=kept)
+        phases.record_overseer(conn, tick_id)
+        db.finish_tick(conn, tick_id, TickStatus.OK, "test")
+    return tick_id
+
+
+def verdict_of(conn: sqlite3.Connection, tick_id: int) -> str:
+    """How KEY, the one ticket tick `tick_id` derived, compared."""
+    [compared] = phases.compare(conn, tick_id)
+    return compared.verdict
+
+
+def test_a_wait_agrees_while_an_item_the_overseer_keeps_stands(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """It records the item once, a `wait` beside it, and only a `wait` in the ticks after, until it acts."""
+    unit(canopy_env, conn)
+    kept = changes_requested(canopy_env, conn, ("attention:needs_author", True), ("wait", False))
+    waited = changes_requested(canopy_env, conn, ("wait", False))
+    # A dry run's `resume` starts nothing, so the item stands through it.
+    changes_requested(canopy_env, conn, ("dispatch:resume", False), dry_run=True)
+    still = changes_requested(canopy_env, conn, ("wait", False))
+    resumed = changes_requested(canopy_env, conn, ("dispatch:resume", False))
+    after = changes_requested(canopy_env, conn, ("wait", False))
+    assert [verdict_of(conn, t) for t in (kept, waited, still, resumed)] == ["agrees"] * 4
+    # The `resume` took the item as ended, so a `wait` after it is held to the row again.
+    assert verdict_of(conn, after) == "disagrees"
+
+
+def test_a_wait_disagrees_with_no_item_kept_or_one_only_a_dry_run_recorded(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """A dry run's record holds nothing in the live ticks after it (D036)."""
+    unit(canopy_env, conn)
+    assert verdict_of(conn, changes_requested(canopy_env, conn, ("wait", False))) == "disagrees"
+    changes_requested(canopy_env, conn, ("attention:needs_author", True), dry_run=True)
+    assert verdict_of(conn, changes_requested(canopy_env, conn, ("wait", False))) == "disagrees"
 
 
 def test_a_closed_ticket_agrees_when_marked_done_and_a_stale_one_is_counted_apart(

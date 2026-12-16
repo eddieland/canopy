@@ -23,9 +23,10 @@ import shutil
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Final, TextIO
 
 from canopy.core import (
+    agent_env,
     agent_models,
     cards,
     conversation,
@@ -44,11 +45,13 @@ from canopy.core import (
     review_runs,
     run_models,
     run_offers,
+    run_result,
     sandboxing,
 )
 from canopy.core import review_result as result
+from canopy.core.checklists import SEVERITIES
 from canopy.core.config import render_command
-from canopy.core.vocab import ReviewRunStatus
+from canopy.core.vocab import HoldKind, ReviewRunStatus
 from canopy.infra import logs, procs, stopping
 from canopy.reviews import impact, late, start
 from canopy.runtime import project_config, servers, stdout
@@ -57,9 +60,8 @@ if TYPE_CHECKING:
     from canopy.core import records
     from canopy.core.context import Context
     from canopy.runtime.agents import Model
-    from canopy.runtime.report import AgentOutput
 
-_GIT_TIMEOUT_SECONDS = 300
+_GIT_TIMEOUT_SECONDS: Final = 300
 
 
 class ReviewError(Exception):
@@ -140,7 +142,13 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
             stop.armed = False
             clean_up(ctx, run, log)
             stored = outcome.result_json()
-            ended = outbox.review_ended(ctx.config, run, outcome.status, stored)
+            ended = outbox.review_ended(
+                ctx.config,
+                run,
+                outcome.status,
+                stored,
+                repo=ctx.workspace.run_repo(run.repo),
+            )
             hold = functools.partial(_hold, ctx, run, outcome, log)
             if not db.finish_run(ctx.conn, "review_runs", run_id, outcome.status, stored, event=ended, then=hold):
                 log.warning("review run was already closed; its outcome is not recorded", extra=fields)
@@ -163,20 +171,40 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
 
 
 def _hold(ctx: Context, run: records.ReviewRun, outcome: Outcome, log: logs.TickAdapter) -> None:
-    """Hold for the operator a `done` review's rebuttals of a worker's declines, then its late findings (§21).
+    """Hold for the operator a `done` review's rebuttals of a worker's declines, then its lesser and its late findings.
 
-    A late finding that is also a rebuttal keeps the rebuttal's hold. Called as the run closes, in its transaction.
+    A finding that is also a rebuttal keeps the rebuttal's hold, and a late one less severe than `review.min_severity`
+    is held for that, which asks nothing of the operator. Called as the run closes, in its transaction.
     """
     if outcome.status is not ReviewRunStatus.DONE or not isinstance(outcome.result, result.ReviewResult):
         return
     rebuttals = review_answers.hold_rebuttals(ctx.conn, run, outcome.result)
     if rebuttals:
         log.info("rebuttals held for the operator", extra={"review_run_id": run.id, "findings": rebuttals})
-    held = [n for n in outcome.late if n not in rebuttals]
+    lesser = [n for n in _lesser(ctx, run, outcome.result) if n not in rebuttals]
+    for number in lesser:
+        review_runs.hold(ctx.conn, run.id, number, HoldKind.SEVERITY)
+    if lesser:
+        log.info("lesser findings held for the operator", extra={"review_run_id": run.id, "findings": lesser})
+    held = [n for n in outcome.late if n not in rebuttals and n not in lesser]
     for number in held:
-        review_runs.hold(ctx.conn, run.id, number, rebuts=None)
+        review_runs.hold(ctx.conn, run.id, number, HoldKind.LATE)
     if held:
         log.info("late findings held for the operator", extra={"review_run_id": run.id, "findings": held})
+
+
+def _lesser(ctx: Context, run: records.ReviewRun, stored: result.ReviewResult) -> list[int]:
+    """The findings of `run` less severe than `review.min_severity`, where a finding could start a `resume` (§21).
+
+    Only a review of one of the loop's own PRs has any: another PR's findings make its draft, and a revision's none.
+
+    Returns:
+        Their numbers, from 1, in order.
+    """
+    if run.ticket_key is None or run.revises is not None:
+        return []
+    least = SEVERITIES.index(ctx.config.review.min_severity)
+    return [n for n, f in enumerate(stored.findings, 1) if SEVERITIES.index(f.severity) > least]
 
 
 def judged(ctx: Context, parsed: result.ReviewResult, changed: Collection[str] | None, repo: str | None) -> Outcome:
@@ -214,14 +242,14 @@ def judged(ctx: Context, parsed: result.ReviewResult, changed: Collection[str] |
 
 
 def _revised(ctx: Context, run: records.ReviewRun, parsed: result.RevisionResult | None) -> Outcome:
-    """The outcome of a revision's result line: a `done` one made the draft's newest version, if the draft waited on it.
+    """The outcome of a revision's result: a `done` one made the draft's newest version, if the draft waited on it.
 
     Returns:
         `unknown` for no valid result, `failed` for a result that is not `done`, else `done`, with a note when the
         draft took no version from it.
     """
     if parsed is None:
-        return Outcome(ReviewRunStatus.UNKNOWN, None, "the reviser's last line was not a valid result")
+        return Outcome(ReviewRunStatus.UNKNOWN, None, f"the reviser {run_result.MISSING}")
     if parsed.status != "done":
         return Outcome(ReviewRunStatus.FAILED, parsed)
     made = review_revisions.revised(ctx.conn, run, parsed)
@@ -289,10 +317,12 @@ def reviewer(
     title: str,
     repo: str | None,
     run: str,
+    reports: run_result.Asked | None = None,
 ) -> Reviewer:
     """The reviewer's process for a review of the checkout in `slot`, named `run` to the agent, on `models`.
 
     Makes a review run's answers directory, where the operator's answer to its card's question reaches it (DESIGN §41).
+    `reports` is what it reports with canopy's `result` tool: a review if None, or a draft's new version (DESIGN §13).
 
     Returns:
         Its argv behind the sandbox, if `repo` is sandboxed, its stdin, its environment, and its definitions.
@@ -306,9 +336,17 @@ def reviewer(
     # through canopy's read-only git tools, over that checkout alone, named as its link is (DESIGN §27), and says
     # where its review stands through the `status` tool (§41).
     served = {git_tools.SERVER: git_tools.command({start.CHECKOUT_LINK: slot}), cards.SERVER: cards.SERVER_COMMAND}
+    # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
     env = {
+        **agent_env.ENV,
         conversation.RUN_ID_ENV: run,
-        **servers.env(served, version=ctx.config.runtime.version, cwd=ctx.ws.root.absolute()),
+        **servers.env(
+            served,
+            version=ctx.config.runtime.version,
+            cwd=ctx.ws.root.absolute(),
+            disabled=ctx.config.runtime.mcp_servers.disabled_for("reviewer"),
+        ),
+        **(reports or result.REVIEW.asked()).env(),
     }
     # An eval's review keeps no card, so it is asked nothing (DESIGN §21).
     if cards.may_ask(run):
@@ -318,20 +356,30 @@ def reviewer(
     return Reviewer(argv, command.stdin, env, snapshot)
 
 
+def reported(ctx: Context, done: procs.Result, reports: run_result.Asked | None = None) -> str:
+    """The result a reviewer's finished process reported: its last `result` call its server took (DESIGN §13).
+
+    `reports` is what it was told to report: a review if None.
+
+    Returns:
+        The result as one line of JSON; "" when it reported none.
+    """
+    asked = reports or result.REVIEW.asked()
+    return run_result.reported(done.stdout, asked, server=cards.SERVER, version=ctx.config.runtime.version)
+
+
 def reviewed(
     ctx: Context,
     done: procs.Result,
-    output: AgentOutput,
     *,
     changed: Collection[str] | None,
     repo: str | None,
 ) -> Outcome:
-    """The outcome of a reviewer's process: timed out, no valid result line, or what `judged` makes of its result.
+    """The outcome of a reviewer's process: timed out, no result reported, or what `judged` makes of its result.
 
     Args:
         ctx: The workspace's context.
         done: The reviewer's finished process.
-        output: What it printed, read.
         changed: The paths the reviewed change touches, as `judged` takes them.
         repo: The repository reviewed, whose high-impact paths apply.
 
@@ -341,9 +389,9 @@ def reviewed(
     if done.timed_out:
         minutes = ctx.config.runtime.review_timeout_minutes
         return Outcome(ReviewRunStatus.TIMEOUT, None, f"the reviewer timed out after {minutes} minutes")
-    parsed = result.parse(output.text)
+    parsed = result.parse(reported(ctx, done))
     if parsed is None:
-        return Outcome(ReviewRunStatus.UNKNOWN, None, "the reviewer's last line was not a valid result")
+        return Outcome(ReviewRunStatus.UNKNOWN, None, f"the reviewer {run_result.MISSING}")
     return judged(ctx, parsed, changed, repo)
 
 
@@ -362,7 +410,17 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
     prompt = start.prompt_file(ctx, run.id).read_text(encoding="utf-8")
     title = f"{'revise' if run.revises is not None else 'review'} {run.pr_url}"
     run_id = run.id
-    process = reviewer(ctx, prompt, slot, models=_models(ctx, run), title=title, repo=run.repo, run=f"review-{run_id}")
+    reports = (result.REVIEW if run.revises is None else result.REVISION).asked()
+    process = reviewer(
+        ctx,
+        prompt,
+        slot,
+        models=_models(ctx, run),
+        title=title,
+        repo=run.repo,
+        run=f"review-{run_id}",
+        reports=reports,
+    )
     argv, env, snapshot = process.argv, process.env, process.snapshot
     timeout_minutes = ctx.config.runtime.review_timeout_minutes
     log.info(
@@ -388,6 +446,7 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
             env=env,
             stdin=process.stdin,
             timeout=timeout_minutes * 60,
+            unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(ctx.conn, "review_runs", run_id, pid),
             # Each line reaches the run log as the reviewer prints it, so a running review's transcript is what it did
             # so far.
@@ -416,12 +475,13 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
             output.usage,
             digest=snapshot.name,
             tools=output.tools,
+            calls=output.calls,
         )
         spent = output.usage.spent() if output.usage else {}
         log.info("reviewer reported", extra={"review_run_id": run_id, "session_id": output.session_id, **spent})
     if run.revises is not None and not done.timed_out:
-        return _revised(ctx, run, result.parse_revision(output.text))
-    outcome = reviewed(ctx, done, output, changed=changed, repo=run.repo)
+        return _revised(ctx, run, result.parse_revision(reported(ctx, done, reports)))
+    outcome = reviewed(ctx, done, changed=changed, repo=run.repo)
     parsed = outcome.result
     if outcome.status is ReviewRunStatus.DONE and isinstance(parsed, result.ReviewResult) and parsed.findings:
         # Read now, while the slot is at the reviewed commit: it goes back before the run closes.

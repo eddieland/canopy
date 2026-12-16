@@ -14,6 +14,7 @@ from canopy.core.orm import Row
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is
 # read.
 from canopy.core.vocab import (
+    FileKind,
     ItemAnswer,
     PlannerApproval,
     PoolKind,
@@ -147,6 +148,9 @@ class Run(Row):
     #: When the operator asked to end it now (`canopy stop --now`), before its processes were killed: reconcile closes
     #: it `stopped` should it find it gone; None when no one did.
     stop_asked_at: str | None
+    #: The `runtime.worker_model_rules` rule that chose its model, named by what it matches (DESIGN §13); None when a
+    #: ticket's override, `runtime.models`, or the runtime's default chose, and for a run from before canopy kept it.
+    model_rule: str | None
 
 
 @dataclass(frozen=True)
@@ -232,9 +236,75 @@ class RunChange(Row):
     #: For a slot the run left unpushed, the last commit the run made there, whose diffs are kept as work not on
     #: origin; None for a slot that pushed.
     unpushed_sha: str | None
-    #: Whether the diff of the run's own change was kept.
+    #: Whether the diff of the run's own change was kept, at `run_changes.own_path`.
     change_kept: bool
     #: Whether the diff of the branch against its base was kept.
     branch_kept: bool
     #: Why a diff was not kept; None when both were.
     missing: str | None
+    #: How many files the run's own change touched, by git's count; None when canopy counted nothing.
+    files_changed: int | None
+    #: The lines it added, a binary file's counting none; None as `files_changed` is.
+    lines_added: int | None
+    #: The lines it removed; None as `files_changed` is.
+    lines_removed: int | None
+    #: How many commits its range held, those past `run_changes.MAX_COMMITS` included; None when canopy read none.
+    commit_count: int | None
+    #: Whether the run rewrote its branch: `start_sha` is not an ancestor of the commit its diffs are of, as a rebase
+    #: leaves it; None when canopy could not tell, or recorded before it read this.
+    rebased: bool | None
+    #: The lines added in the files written by hand (`FileKind.HAND`), over every file counted; None when canopy
+    #: counted nothing or could not tell who wrote the files, and for a row recorded before it classed them.
+    hand_added: int | None
+    #: The lines removed in the files written by hand; None as `hand_added` is.
+    hand_removed: int | None
+
+
+@dataclass(frozen=True)
+class RunChangeFile(Row):
+    """One file a worker's or a task's run changed in one repository (DESIGN §45), as git counted its lines.
+
+    It names one run, as its `RunChange` does. The path is the branch's text, untrusted. Never removed (§26).
+    """
+
+    TABLE: ClassVar[LiteralString] = "run_change_files"
+
+    run_id: int | None
+    task_run_id: int | None
+    repo: str
+    path: str
+    #: The path it had before, when git found it renamed.
+    old_path: str | None
+    #: The lines added; None for a binary file.
+    added: int | None
+    #: The lines removed; None for a binary file.
+    removed: int | None
+    #: Who wrote it, as canopy classed it; None when it could not, and for a row recorded before it classed files.
+    kind: FileKind | None
+
+
+@dataclass(frozen=True)
+class RunCommit(Row):
+    """One commit in what a worker's or a task's run changed in one repository (DESIGN §45), as git logged it.
+
+    It names one run, as its `RunChange` does. The subject is the branch's text, untrusted, kept cut with every hidden
+    character named. Never removed (§26).
+    """
+
+    TABLE: ClassVar[LiteralString] = "run_commits"
+
+    run_id: int | None
+    task_run_id: int | None
+    repo: str
+    #: Its place in the run's range, the oldest kept at 0.
+    position: int
+    sha: str
+    subject: str
+    #: Whether it carries every trailer canopy's hooks add; None when the run's marks named none (TRUST_MODEL T5).
+    canopy_trailer: bool | None
+    #: Whether its subject starts with canopy's prefix, or is a fixup's; None when the run's marks named none.
+    prefixed: bool | None
+    #: Whether it carries a `Co-authored-by` trailer not canopy's, as the runtime's own attribution is.
+    runtime_trailer: bool
+    #: Whether the harness's own push after the worker, not the worker, put it on origin.
+    harness_pushed: bool

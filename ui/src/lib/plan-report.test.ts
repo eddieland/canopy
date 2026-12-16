@@ -4,12 +4,14 @@ import type { PlansGroup } from '@/api/types'
 
 import {
     changesText,
+    groupLevelText,
     lengthLinesText,
     lengthText,
     levelText,
     measuredText,
     notProseText,
     pagesText,
+    plansCounts,
     plansLine,
     plansWindow,
     reasonsText,
@@ -21,6 +23,7 @@ const OUTCOMES = { planner: 2, as_written: 1, revised: 2, replaced: 2, dropped: 
 function group(implemented: number, withResume: number): PlansGroup {
     return {
         level: 'strict',
+        replan: false,
         outcome: 'planner',
         plans: implemented,
         median_hours_to_approve: 0,
@@ -41,38 +44,60 @@ describe('plan report', () => {
     })
 
     it("says the window's plans, those approved, and how many of their PRs needed a resume", () => {
-        const plans = Array.from({ length: 8 }, () => ({}) as never)
-        expect(plansLine({ days: 30, plans, outcomes: OUTCOMES, groups: [group(2, 1), group(3, 1)] })).toBe(
+        expect(plansLine({ days: 30, plans: 8, outcomes: OUTCOMES, implemented: 5, with_resume: 2 })).toBe(
             '8 plans · 5 approved, 2 by the planner · 2 of 5 PRs needed a resume over 30 days',
         )
         // None implemented yet: nothing to say of resumes.
-        expect(plansLine({ days: 7, plans: plans.slice(0, 2), outcomes: { waiting: 2 }, groups: [] })).toBe(
+        expect(plansLine({ days: 7, plans: 2, outcomes: { waiting: 2 }, implemented: 0, with_resume: 0 })).toBe(
             '2 plans · 0 approved, 0 by the planner over 7 days',
         )
-        expect(plansLine({ days: 7, plans: [], outcomes: {}, groups: [] })).toBe('no plans over 7 days')
+        expect(plansLine({ days: 7, plans: 0, outcomes: {}, implemented: 0, with_resume: 0 })).toBe(
+            'no plans over 7 days',
+        )
+    })
+
+    it("counts a report's plans and its groups' PRs and resumes as its summary does", () => {
+        const plans = Array.from({ length: 8 }, () => ({}) as never)
+        expect(plansCounts({ days: 30, plans, outcomes: OUTCOMES, groups: [group(2, 1), group(3, 1)] })).toEqual({
+            days: 30,
+            plans: 8,
+            outcomes: OUTCOMES,
+            implemented: 5,
+            with_resume: 2,
+        })
     })
 
     it('names a level, a share of PRs resumed, and a length bucket in pages, its lines for the hover', () => {
         expect([levelText('strict'), levelText(null)]).toEqual(['strict', 'not recorded'])
+        expect([groupLevelText(group(1, 0)), groupLevelText({ level: 'off', replan: true })]).toEqual([
+            'strict',
+            'off, replan',
+        ])
         expect([resumedText(group(2, 1)), resumedText(group(0, 0))]).toEqual(['1 of 2', '–'])
         const buckets = [
             { low: 0, high: 50 },
             { low: 50, high: 100 },
             { low: 200, high: 300 },
-            { low: 300, high: null },
+            { low: 300, high: 400 },
+            { low: 400, high: 500 },
+            { low: 500, high: null },
         ]
         expect(buckets.map((b) => lengthText(b, 50))).toEqual([
             'under 1 page',
             '1–2 pages',
             '4–6 pages',
-            '6 pages and up',
+            '6–8 pages',
+            '8–10 pages',
+            '10 pages and up',
         ])
         expect(lengthText({ low: 50, high: null }, 50)).toBe('1 page and up')
         expect(buckets.map((b) => lengthLinesText(b))).toEqual([
             'under 50 lines',
             '50–100 lines',
             '200–300 lines',
-            '300 lines and up',
+            '300–400 lines',
+            '400–500 lines',
+            '500 lines and up',
         ])
     })
 

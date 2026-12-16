@@ -15,16 +15,16 @@ import json
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 import click
 
 from canopy.cli.common import CliError, leave_the_tick, open_context
 from canopy.cli.params import EVAL_CASE, PERSONA
-from canopy.core import conversation, db, records, review_drafts, review_drafts_manage, review_revisions
+from canopy.core import conversation, db, records, review_drafts, review_drafts_manage, review_revisions, run_spans
 from canopy.core.memory_text import visible
 from canopy.core.vocab import ReviewDraftAuthor, ReviewDraftStatus
-from canopy.infra import logs, tracing
+from canopy.infra import logs
 from canopy.reviews import evals, execute, export, findings, noise, view
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from canopy.core.config import EvalCase
 
 #: The channel `show` marks a review seen through, and a draft's edit or publish is recorded with (DESIGN §22).
-CLI = "cli"
+CLI: Final = "cli"
 
 
 @click.group("review")
@@ -96,18 +96,24 @@ def cmd_review_export(click_ctx: click.Context, run_id: int) -> int:
     metavar="N",
     help="How many days of reviews to count.",
 )
+@click.option("--own", is_flag=True, help="Count the reviews of the loop's own PRs alone.")
+@click.option("--others", is_flag=True, help="Count the reviews of other people's PRs alone.")
 @click.option("--json", "as_json", is_flag=True, help="Print the tallies as one JSON object instead.")
 @click.pass_context
-def cmd_review_noise(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
+def cmd_review_noise(click_ctx: click.Context, *, days: int, own: bool, others: bool, as_json: bool) -> int:
     """Count the last days' review findings by severity, persona, and model, and what became of each.
 
     A finding dismissed `wrong` is the reviewer's noise; `intentional`, `not_worth_it`, and `out_of_scope` held and were
     left, the last for another PR. One not dismissed counts by a worker's latest answer to it, `fixed` or `declined`;
-    your dismissal wins over an answer. A rebuttal is a finding held as one of a worker's decline. The `wrong` rate is
-    the share of a group's findings dismissed so.
+    your dismissal wins over an answer, and `neither` counts those neither dismissed nor answered. A rebuttal is a
+    finding held as one of a worker's decline. The `wrong` rate is the share of a group's findings dismissed so.
+
+    The reviews of the loop's own PRs and of other people's count together, unless `--own` or `--others` keeps one:
+    only a finding on the loop's own PR goes to a worker, so only there can one be `fixed`.
     """
     ctx = open_context(click_ctx)
-    found = noise.tally(ctx.conn, db.format_time(datetime.now(UTC) - timedelta(days=days)))
+    whose: noise.Whose = "own" if own and not others else "others" if others and not own else "all"
+    found = noise.tally(ctx.conn, db.format_time(datetime.now(UTC) - timedelta(days=days)), whose)
     click.echo(json.dumps(found.as_json(), indent=2) if as_json else "\n".join(noise.lines(found)))
     return 0
 
@@ -249,8 +255,10 @@ def cmd_review_publish(click_ctx: click.Context, run_id: int, version_hash: str,
 
     It goes word for word, unmarked, as one comment review on the commit the review read, its comments on their lines;
     it approves nothing and requests no change. By default it waits on GitHub as a pending review, which only you see
-    until you submit it there; with --submit, canopy submits it. A draft publishes once. A post that ends without
-    saying whether it submitted leaves the draft unconfirmed until a read of the PR says.
+    until you submit it there; where you have a pending review on the PR already, it is added to that one, which keeps
+    its own comments and body, yours above canopy's. With --submit, canopy submits it, and refuses while you have one.
+    A draft publishes once. A post that ends without saying whether it submitted leaves the draft unconfirmed until a
+    read of the PR says.
     """
     try:
         conversation.check_operator()
@@ -272,6 +280,11 @@ def cmd_review_publish(click_ctx: click.Context, run_id: int, version_hash: str,
     match draft.status:
         case ReviewDraftStatus.PUBLISHED:
             click.echo(f"Published version {number} of review run {run_id}'s draft: {draft.published_url}")
+        case ReviewDraftStatus.STAGED if done.joined:
+            click.echo(
+                f"Added version {number} of review run {run_id}'s draft to your pending review on {draft.pr_url}, "
+                f"keeping what it held; submit or delete it at {draft.pr_url}/files",
+            )
         case ReviewDraftStatus.STAGED:
             click.echo(
                 f"Staged version {number} of review run {run_id}'s draft in a pending review on {draft.pr_url}; "
@@ -329,7 +342,8 @@ def _print_draft(conn: sqlite3.Connection, draft: records.ReviewDraft) -> None:
         click.echo(f"  {v.number}  {v.hash}  {_by(v)}: {v.change}")
     if draft.status is ReviewDraftStatus.WAITING:
         click.echo(
-            f"\nTo leave it pending on GitHub for you to submit: canopy review publish {run_id} {current.hash}"
+            "\nTo leave it pending on GitHub for you to submit, added to your own pending review there if you have "
+            f"one: canopy review publish {run_id} {current.hash}"
             "\nTo submit it now, add --submit."
             f"\nTo post nothing and stop it waiting on you: canopy review discard {run_id}",
         )
@@ -376,9 +390,9 @@ def cmd_review_process(click_ctx: click.Context, run_id: int) -> int:
     leave_the_tick()
     ctx = open_context(click_ctx)
     try:
-        with tracing.span("review", new_trace=True, review_run_id=run_id) as traced:
+        with run_spans.span(ctx, "review_runs", run_id) as traced:
             outcome = execute.execute(ctx, run_id, out=sys.stdout)
-            traced.set(status=outcome.status)
+            traced.ended(outcome.status)
     except execute.ReviewError as e:
         raise CliError(str(e)) from None
     click.echo(f"review run {run_id}: {outcome.status}")

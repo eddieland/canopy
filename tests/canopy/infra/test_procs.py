@@ -8,6 +8,7 @@ import time
 import warnings
 from collections.abc import Callable
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -229,8 +230,67 @@ def test_an_on_line_that_raises_kills_the_child_and_closes_its_pipes() -> None:
     assert [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)] == []
 
 
+def test_on_err_line_gets_each_line_of_stderr_as_it_is_printed_a_carriage_return_ending_one(tmp_path: Path) -> None:
+    """The child waits for a file `on_err_line` makes on its first line, as `on_line`'s test does."""
+    flag = tmp_path / "flag"
+    script = (
+        f"echo one >&2; echo out; while [ ! -e {flag} ]; do sleep 0.01; done; "
+        "printf 'two  1%%\\rtwo 100%%\\r\\nthree' >&2"
+    )
+    seen: list[str] = []
+
+    def on_err_line(line: str) -> None:
+        seen.append(line)
+        flag.touch()
+
+    result = SubprocessRunner().run(["sh", "-c", script], timeout=10, on_err_line=on_err_line)
+    assert result.ok
+    assert seen == ["one\n", "two  1%\n", "two 100%\n", "three"]
+    assert (result.stdout, result.stderr) == ("out\n", "one\ntwo  1%\ntwo 100%\nthree")
+
+
+def test_on_line_and_on_err_line_each_get_their_own_pipe() -> None:
+    out: list[str] = []
+    err: list[str] = []
+    script = "echo a; echo b >&2; echo c; echo d >&2"
+    result = SubprocessRunner().run(["sh", "-c", script], on_line=out.append, on_err_line=err.append)
+    assert (out, err) == (["a\n", "c\n"], ["b\n", "d\n"])
+    assert (result.stdout, result.stderr) == ("a\nc\n", "b\nd\n")
+
+
+def test_on_err_line_with_a_timeout_keeps_what_was_printed_before_the_kill() -> None:
+    seen: list[str] = []
+    result = SubprocessRunner().run(
+        ["sh", "-c", "echo partial >&2; exec sleep 30"],
+        timeout=0.5,
+        on_err_line=seen.append,
+    )
+    assert result.timed_out
+    assert seen == ["partial\n"]
+    assert result.stderr == "partial\n"
+
+
+def test_a_streamed_line_that_is_not_utf8_is_passed_on_with_replacement_characters() -> None:
+    """A byte the encoding cannot decode, as a remote's message may hold, neither stops the reader nor hangs the run."""
+    out: list[str] = []
+    err: list[str] = []
+    script = r"printf 'ok\377\n'; printf 'remote: \377\376 bad\nafter\n' >&2"
+    result = SubprocessRunner().run(["sh", "-c", script], timeout=10, on_line=out.append, on_err_line=err.append)
+    assert result.ok
+    assert out == ["ok�\n"]
+    assert err == ["remote: �� bad\n", "after\n"]
+    assert result.stderr == "remote: �� bad\nafter\n"
+
+
+def test_on_err_line_is_not_with_stdout_to_file_or_max_stdout() -> None:
+    with pytest.raises(ValueError, match="on_err_line"):
+        SubprocessRunner().run(["true"], on_err_line=print, stdout_to_file=True)
+    with pytest.raises(ValueError, match="on_err_line"):
+        SubprocessRunner().run(["true"], on_err_line=print, max_stdout=1)
+
+
 #: A child that writes as a runtime built on Bun does: one write that does not wait for a full pipe to drain, then exit.
-WRITES_ONCE = """
+WRITES_ONCE: Final = """
 import contextlib, os, sys
 os.set_blocking(1, False)
 with contextlib.suppress(BlockingIOError):
@@ -259,7 +319,7 @@ def test_stdout_to_file_is_not_streamed_line_by_line() -> None:
 
 
 #: A child that prints far more than a bounded read keeps, on stdout in many writes, then says on stderr it finished.
-PRINTS_MUCH = """
+PRINTS_MUCH: Final = """
 import sys
 for _ in range(64):
     sys.stdout.write("y" * 65_536)
@@ -436,6 +496,19 @@ def test_a_removed_variable_reaches_no_child_whatever_gives_it(tmp_path: Path) -
     assert "CANOPY_GONE=inherited" in kept.splitlines()
 
 
+def test_a_variable_one_run_removes_reaches_that_child_alone() -> None:
+    runner = SubprocessRunner(unset={"CANOPY_GONE"})
+    inherited = {"CANOPY_GONE": "inherited", "CANOPY_ONCE": "inherited", "CANOPY_KEPT": "1"}
+    with mock.patch.dict(os.environ, inherited):
+        once = runner.run(["env"], env={"CANOPY_SET": "1"}, unset=["CANOPY_ONCE"])
+        after = runner.run(["env"])
+    # Removed beside what the runner removes from every child, and `env` still set.
+    assert {"CANOPY_KEPT=1", "CANOPY_SET=1"} <= set(once.stdout.splitlines())
+    assert not [line for line in once.stdout.splitlines() if line.startswith(("CANOPY_GONE=", "CANOPY_ONCE="))]
+    # The next run inherits it as ever.
+    assert "CANOPY_ONCE=inherited" in after.stdout.splitlines()
+
+
 @pytest.mark.parametrize("on_line", [None, print], ids=["captured", "streamed"])
 def test_a_child_with_a_timeout_learns_its_deadline_from_the_clock_that_kills_it(
     on_line: Callable[[str], None] | None,
@@ -520,4 +593,26 @@ def test_a_traced_command_is_a_span_of_its_exit_and_never_its_arguments_or_outpu
     assert exited["status"] == {"code": 0}
     assert (timed_out["name"], timed_out["attributes"]["canopy.timed_out"]) == ("agent", True)
     assert timed_out["status"] == {"code": 2, "message": "TimeoutExpired"}
+    # The kill is a moment in it, which an exit that needed none lacks.
+    assert [(e["name"], e["attributes"]) for e in timed_out["events"]] == [
+        ("process.killed", {"canopy.timed_out": True}),
+    ]
+    assert exited["events"] == []
     assert "secret" not in (tmp_path / tracing.TRACES_FILE_NAME).read_text()
+
+
+def test_a_streamed_command_that_times_out_and_a_kill_asked_for_are_each_a_moment_in_their_span(tmp_path: Path) -> None:
+    tracing.configure(tmp_path, "file")
+    SubprocessRunner().run(["sh", "-c", "exec sleep 30"], timeout=0.5, on_line=list[str]().append)
+    with tracing.span("reconcile"):
+        pid = SubprocessRunner().spawn(["sh", "-c", "exec sleep 30"], cwd=tmp_path, log_path=tmp_path / "log")
+        assert procs.kill_group(pid)
+        assert not procs.kill_group(1)
+    streamed, reconciled = spans(tmp_path / tracing.TRACES_FILE_NAME)
+    assert [(e["name"], e["attributes"]) for e in streamed["events"]] == [
+        ("process.killed", {"canopy.timed_out": True}),
+    ]
+    # A group with nothing to kill is no moment.
+    assert [(e["name"], e["attributes"]) for e in reconciled["events"]] == [
+        ("process.killed", {"canopy.timed_out": False}),
+    ]

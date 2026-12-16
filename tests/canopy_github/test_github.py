@@ -5,11 +5,11 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, Final, override
 from unittest import mock
 
 import canopy_github
@@ -26,9 +26,14 @@ from canopy.infra import logs
 from tests.canopy_github.helpers import InProcess, serving
 from tests.conftest import CanopyEnv, executable, invoke
 
-PR = "https://github.com/acme/api/pull/7"
-HEAD = "9b2f4c6e1a7d"
-PAGE = 2
+PR: Final = "https://github.com/acme/api/pull/7"
+HEAD: Final = "9b2f4c6e1a7d"
+PAGE: Final = 2
+#: What GitHub's GraphQL API answers, with a 200, for a query it failed to run.
+WENT_WRONG: Final = (
+    "Something went wrong while executing your query on 2026-11-12T18:00:00Z. "
+    "Please include `C0DE:1234:ABCD` when reporting this issue."
+)
 #: Set when the stand-in may answer a `slow` operation: it holds the answer while a test is `holding` it.
 RELEASED = threading.Event()
 RELEASED.set()
@@ -73,9 +78,11 @@ class Pull:
     node: str
     reviews: list[Review] = field(default_factory=list)
     threads: list[Thread] = field(default_factory=list)
+    #: The comments on its conversation, on no line of its diff.
+    comments: list[Comment] = field(default_factory=list)
     labels: list[str] = field(default_factory=list)
-    # Each context at the head as GitHub's rollup lists it, a CheckRun's or a StatusContext's fields; None for a head
-    # nothing has written a check or a status on.
+    #: Each context at the head as GitHub's rollup lists it, a CheckRun's or a StatusContext's fields; None for a head
+    #: nothing has written a check or a status on.
     contexts: list[dict[str, Any]] | None = None
     state: str = "OPEN"
     merge_state: str = "CLEAN"
@@ -86,12 +93,18 @@ class Pull:
     created: str = "2026-10-17T09:00:00Z"
     merged: str | None = None
     closed: str | None = None
-    # Its timeline's ready-for-review and review-requested events, oldest first: each its kind, `ready` or `asked`, and
-    # its time.
+    #: Its timeline's ready-for-review and review-requested events, oldest first: each its kind, `ready` or `asked`, and
+    #: its time.
     events: list[tuple[str, str]] = field(default_factory=list)
 
 
-def run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS", id_: int = 1) -> dict[str, Any]:
+def run(
+    name: str,
+    status: str = "COMPLETED",
+    conclusion: str | None = "SUCCESS",
+    id_: int = 1,
+    title: str | None = None,
+) -> dict[str, Any]:
     """A check run as the rollup lists it."""
     url = f"https://github.com/acme/api/actions/runs/{id_}/job/{id_}"
     return {
@@ -102,12 +115,24 @@ def run(name: str, status: str = "COMPLETED", conclusion: str | None = "SUCCESS"
         "databaseId": id_,
         "detailsUrl": url,
         "url": f"https://github.com/acme/api/runs/{id_}",
+        "title": title,
     }
 
 
-def status(context: str, state: str, url: str | None = "https://ci.example.com/build/1") -> dict[str, Any]:
+def status(
+    context: str,
+    state: str,
+    url: str | None = "https://ci.example.com/build/1",
+    description: str | None = None,
+) -> dict[str, Any]:
     """A commit status as the rollup lists it."""
-    return {"__typename": "StatusContext", "context": context, "state": state, "targetUrl": url}
+    return {
+        "__typename": "StatusContext",
+        "context": context,
+        "state": state,
+        "targetUrl": url,
+        "description": description,
+    }
 
 
 @dataclass
@@ -120,24 +145,32 @@ class Fake:
     """
 
     pulls: dict[tuple[str, str, int], Pull] = field(default_factory=dict)
-    # Each repository's branches, by owner and name: a branch's name to its head's sha.
+    #: Each repository's branches, by owner and name: a branch's name to its head's sha.
     branches: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
-    # What a search returns, by its query: PRs' and issues' URLs; and the count it reports, when not their number.
+    #: What a search returns, by its query: PRs' and issues' URLs; and the count it reports, when not their number.
     searches: dict[str, list[str]] = field(default_factory=dict)
     search_count: int | None = None
     issues: dict[tuple[str, str, int], str] = field(default_factory=dict)
     issue_comments: list[tuple[str, str]] = field(default_factory=list)
-    # The login the token is for; empty for a reply that has none.
+    #: The login the token is for; empty for a reply that has none.
     viewer: str = "me"
     fail: dict[str, str] = field(default_factory=dict)
-    # How many requests next, of any operation, are answered with GitHub's unicorn: a 502 whose page is HTML.
+    #: How many requests next, of any operation, are answered with GitHub's unicorn: a 502 whose page is HTML.
     unicorns: int = 0
     #: How many requests next, of any operation, are carried out and their replies cut off.
     cuts: int = 0
-    # PRs' numbers a batch that names one is answered with a 502 for, as a query too heavy to answer in time is.
+    #: How many requests next, of any operation, are answered with the error GitHub sends, with a 200, for a query it
+    #: failed to run, as one past its time limit.
+    went_wrong: int = 0
+    #: PRs' numbers a batch that names one, and asks for the pages a PR is read in, is answered with a 502 for, as a
+    #: query too heavy to answer in time is; in smaller pages, GitHub answers it.
     heavy: set[int] = field(default_factory=set)
+    #: PRs' numbers a batch that names one is answered with a 502 for, whatever pages it asks for.
+    too_heavy: set[int] = field(default_factory=set)
     seen: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     next_id: int = 9000
+    #: A pending review of the viewer's that turns up on its PR as the next review is opened, before GitHub opens it.
+    appears: Review | None = None
 
     def ops(self) -> list[str]:
         return [op for op, _, _ in self.seen]
@@ -157,7 +190,9 @@ class Fake:
         return None
 
     def names_heavy(self, variables: Mapping[str, Any]) -> bool:
-        return any(variables[f"k{i}"] in self.heavy for i in range(len(variables) // 3))
+        named = {v for k, v in variables.items() if re.fullmatch(r"k\d+", k)}
+        whole = variables["threads"] == read_module.PAGES.threads
+        return bool(named & self.too_heavy) or (whole and bool(named & self.heavy))
 
     def handle(self, document: str, variables: dict[str, Any]) -> Mapping[str, Any]:  # noqa: C901, PLR0911, PLR0912, PLR0915
         match = re.match(r"\s*(?:query|mutation)\s+(\w+)", document)
@@ -173,6 +208,9 @@ class Fake:
                 return {"data": {"repository": {"pullRequest": {"id": pull.node}}}}
             threads = page([self.thread_node(t) for t in pull.threads], variables["after"])
             return {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}
+        if op == "PrComments":
+            pull = self.pull_by_node(variables["id"])
+            return {"data": {"node": {"comments": page(self.pr_comment_nodes(pull), variables["after"])}}}
         if op == "Reviews":
             pull = self.pull_by_node(variables["id"])
             return {"data": {"node": {"reviews": page(self.review_nodes(pull), variables["after"])}}}
@@ -205,11 +243,34 @@ class Fake:
             pull = self.pulls[variables["owner"], variables["name"], variables["number"]]
             # GitHub shows a pending review to its author alone.
             nodes = [
-                {"id": r.node, "author": {"login": r.author}}
+                {
+                    "id": r.node,
+                    "fullDatabaseId": str(r.id),
+                    "author": {"login": r.author},
+                    "body": r.body,
+                    "comments": {"totalCount": len(self.held(pull, r))},
+                }
                 for r in pull.reviews
                 if r.state == "PENDING" and r.author == self.viewer
             ]
             return {"data": {"repository": {"pullRequest": {"reviews": {"nodes": nodes}}}}}
+        if op == "PendingReview":
+            found = self.review_by_node(variables["id"])
+            if found is None:
+                return {"data": {"node": None}, "errors": [{"type": "NOT_FOUND", "message": "no node"}]}
+            pull, review = found
+            node = {
+                "state": review.state,
+                "body": review.body,
+                "commit": None if review.commit is None else {"oid": review.commit},
+                "comments": page(self.held(pull, review), variables["after"]),
+            }
+            return {"data": {"node": node}}
+        if op == "UpdateReview":
+            found = self.review_by_node(variables["review"])
+            assert found is not None
+            found[1].body = variables["body"]
+            return {"data": {"updatePullRequestReview": {"pullRequestReview": {"id": found[1].node}}}}
         if op == "IssueId":
             node = self.issues.get((variables["owner"], variables["name"], variables["number"]))
             return {"data": {"repository": {"issue": None if node is None else {"id": node}}}}
@@ -222,6 +283,9 @@ class Fake:
             return {"data": {"node": node}}
         if op == "AddReview":
             pull = self.pull_by_node(variables["pr"])
+            if self.appears is not None:
+                pull.reviews.append(self.appears)
+                self.appears = None
             if any(r.author == self.viewer and r.state == "PENDING" for r in pull.reviews):
                 return {"errors": [{"message": "User can only have one pending review per pull request"}]}
             review = Review(
@@ -294,7 +358,7 @@ class Fake:
             return {"data": {"addComment": {"commentEdge": {"node": node}}}}
         raise AssertionError(f"unexpected operation {op}")
 
-    def pull_requests(self, variables: dict[str, Any]) -> Mapping[str, Any]:
+    def pull_requests(self, variables: Mapping[str, Any]) -> Mapping[str, Any]:
         """A batch: each PR under its alias, `p0` and on, with its owner, name, and number in `o0`, `n0`, `k0`."""
         data: dict[str, Any] = {}
         errors: list[dict[str, Any]] = []
@@ -306,6 +370,23 @@ class Fake:
                 errors.append({"type": "NOT_FOUND", "path": [f"p{i}", "pullRequest"], "message": "no such PR"})
             i += 1
         return {"data": data, **({"errors": errors} if errors else {})}
+
+    def held(self, pull: Pull, review: Review) -> list[dict[str, Any]]:
+        """The comments `review` holds, as a review's `comments` lists them: a reply names its thread's first."""
+        return [
+            {
+                "fullDatabaseId": str(c.id),
+                "url": f"{PR}#discussion_r{c.id}",
+                "body": c.body,
+                "path": t.path,
+                "line": t.line,
+                "originalLine": t.line,
+                "replyTo": None if i == 0 else {"fullDatabaseId": str(t.comments[0].id)},
+            }
+            for t in pull.threads
+            for i, c in enumerate(t.comments)
+            if c.review == review.id
+        ]
 
     def pr_node(self, pull: Pull) -> dict[str, Any]:
         rollup = None if pull.contexts is None else {"contexts": page(pull.contexts, None)}
@@ -329,6 +410,7 @@ class Fake:
             "labels": {"nodes": labels[:100], "pageInfo": {"hasNextPage": len(labels) > 100, "endCursor": "100"}},
             "reviews": page(self.review_nodes(pull), None),
             "reviewThreads": page([self.thread_node(t) for t in pull.threads], None),
+            "comments": page(self.pr_comment_nodes(pull), None),
             "commits": {"nodes": [{"commit": {"id": f"C_{pull.node}", "oid": HEAD, "statusCheckRollup": rollup}}]},
             "timelineItems": last_page(self.event_nodes(pull), None),
         }
@@ -350,6 +432,19 @@ class Fake:
                 "author": {"__typename": "Bot" if r.bot else "User", "login": r.author},
             }
             for r in pull.reviews
+        ]
+
+    def pr_comment_nodes(self, pull: Pull) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": f"IC_{c.id}",
+                "fullDatabaseId": str(c.id),
+                "body": c.body,
+                "createdAt": c.at,
+                "url": f"{PR}#issuecomment-{c.id}",
+                "author": {"__typename": "Bot" if c.bot else "User", "login": c.author},
+            }
+            for c in pull.comments
         ]
 
     def thread_node(self, thread: Thread) -> dict[str, Any]:
@@ -403,6 +498,12 @@ class _Api(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(b"<html><body><img alt='unicorn' src='data:image/png;base64,iVBORw0'></body></html>")
+            return
+        if _Api.fake.went_wrong:
+            _Api.fake.went_wrong -= 1
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"data": None, "errors": [{"message": WENT_WRONG}]}).encode())
             return
         failure = _Api.fake.fail.get(op.group(1))
         if failure == "drop":
@@ -534,8 +635,8 @@ def read(
     return result.exit_code, [json.loads(line) for line in result.stdout.splitlines()], result.stderr
 
 
-def send(url: str, request: object) -> tuple[int, list[dict[str, Any]], str]:
-    result = invoke(post.main, stdin=json.dumps(request), obj=Hosts(lambda _: url, lambda _: "t"))
+def send(url: str, request: object, args: Sequence[str] = ()) -> tuple[int, list[dict[str, Any]], str]:
+    result = invoke(post.main, args, stdin=json.dumps(request), obj=Hosts(lambda _: url, lambda _: "t"))
     return result.exit_code, [json.loads(line) for line in result.stdout.splitlines()], result.stderr
 
 
@@ -606,6 +707,37 @@ def test_the_reader_reads_every_page(github: tuple[Fake, str]) -> None:
     assert ids == [101, 102, 103, 501, 502, 503, 601, 602, 603]
     assert [line["name"] for line in lines if line["kind"] == "check"] == [f"job-{n}" for n in range(1, 6)]
     assert {"Reviews", "Threads", "ThreadComments", "Contexts"} <= set(fake.ops())
+
+
+def test_the_reader_prints_each_comment_on_a_prs_conversation_on_every_page(github: tuple[Fake, str]) -> None:
+    """A comment on the PR's conversation is a `pr_comment` review line, after its threads, with no thread or review."""
+    fake, url = github
+    pull = fake.pulls["acme", "api", 7]
+    pull.comments = [
+        Comment(id=701, body="Does this cover the retry path?", author="carol", at="2026-10-18T12:00:00Z"),
+        Comment(id=702, body="Coverage 91%.", author="codecov", bot=True),
+        Comment(id=703, body="Also the timeout.", author="carol"),
+    ]
+    _, lines, _ = read(url, {"prs": [PR]})
+    said = [line for line in lines if line.get("item") == "pr_comment"]
+    assert said[0] == {
+        "kind": "review",
+        "item": "pr_comment",
+        "pr": PR,
+        "id": 701,
+        "node": "IC_701",
+        "author": "carol",
+        "bot": False,
+        "time": "2026-10-18T12:00:00Z",
+        "body": "Does this cover the retry path?",
+        "url": f"{PR}#issuecomment-701",
+    }
+    assert [(line["id"], line["author"], line["bot"]) for line in said[1:]] == [
+        (702, "codecov[bot]", True),
+        (703, "carol", False),
+    ]
+    assert [line.get("item") for line in lines[-4:-1]] == ["pr_comment"] * 3
+    assert "PrComments" in fake.ops()
 
 
 def test_a_bots_login_ends_bot_as_githubs_rest_api_names_it(github: tuple[Fake, str]) -> None:
@@ -701,10 +833,15 @@ def test_a_pr_with_more_labels_than_its_line_carries_is_not_read_whole(github: t
 def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fake, str]) -> None:
     fake, url = github
     fake.pulls["acme", "api", 7].contexts = [
-        run("build", id_=11),
+        run("build", id_=11, title="All 412 tests passed"),
         run("lint", status="IN_PROGRESS", conclusion=None, id_=12),
-        status("deploy/approval", "PENDING"),
-        status("ci/legacy", "ERROR", url="http://ci.example.com/1"),
+        status("deploy/approval", "PENDING", description="Waiting on 1 approval from the owners"),
+        status(
+            "ci/legacy",
+            "ERROR",
+            url="http://ci.example.com/1",
+            description="x" * (read_module.MAX_DESCRIPTION + 5),
+        ),
         status("ci/new", "EXPECTED", url=None),
     ]
     _, lines, _ = read(url, {"prs": [PR]})
@@ -716,6 +853,8 @@ def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fak
             "conclusion": "success",
             "run_id": 11,
             "url": "https://github.com/acme/api/actions/runs/11/job/11",
+            # What a context says of itself: a check run's title, a commit status's description.
+            "description": "All 412 tests passed",
         },
         {
             "name": "lint",
@@ -723,6 +862,7 @@ def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fak
             "conclusion": None,
             "run_id": 12,
             "url": "https://github.com/acme/api/actions/runs/12/job/12",
+            "description": None,
         },
         {
             "name": "deploy/approval",
@@ -730,10 +870,18 @@ def test_each_context_at_the_head_is_a_check_whatever_wrote_it(github: tuple[Fak
             "conclusion": None,
             "run_id": None,
             "url": "https://ci.example.com/build/1",
+            "description": "Waiting on 1 approval from the owners",
         },
-        # A link canopy would refuse is left out, so the PR is still read whole.
-        {"name": "ci/legacy", "status": "completed", "conclusion": "error", "run_id": None, "url": None},
-        {"name": "ci/new", "status": "pending", "conclusion": None, "run_id": None, "url": None},
+        # A link canopy would refuse is left out, so the PR is still read whole, and a long description is cut.
+        {
+            "name": "ci/legacy",
+            "status": "completed",
+            "conclusion": "error",
+            "run_id": None,
+            "url": None,
+            "description": "x" * read_module.MAX_DESCRIPTION,
+        },
+        {"name": "ci/new", "status": "pending", "conclusion": None, "run_id": None, "url": None, "description": None},
     ]
     assert {(c["pr"], c["head_sha"]) for c in checks} == {(PR, HEAD)}
 
@@ -783,7 +931,7 @@ def test_a_query_github_refuses_whole_reads_none_of_its_prs(github: tuple[Fake, 
     code, lines, err = read(url, {"prs": [PR]})
     assert (code, lines) == (1, [{"kind": "end", "prs": []}])
     assert "HTTP 502: bad gateway" in err
-    assert fake.ops().count("PullRequests") == 3, "a query GitHub fails to answer is sent again, twice"
+    assert fake.ops().count("PullRequests") == 1 + 3, "then in smaller pages, which are sent again, twice"
 
 
 def test_a_query_github_answers_with_its_unicorn_is_sent_again(github: tuple[Fake, str]) -> None:
@@ -797,11 +945,50 @@ def test_a_query_github_answers_with_its_unicorn_is_sent_again(github: tuple[Fak
 
 def test_a_unicorn_is_named_rather_than_quoted(github: tuple[Fake, str]) -> None:
     fake, url = github
-    fake.unicorns = 3
+    fake.unicorns = 4
     code, _, err = read(url, {"prs": [PR]})
     assert code == 1
     assert f"cannot read {PR}: HTTP 502: GitHub's error page" in err
     assert "<html>" not in err
+
+
+def test_a_query_github_failed_to_run_is_sent_again(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.went_wrong = 2
+    code, lines, _ = read(url, {"prs": [PR]})
+    assert code == 0
+    assert lines[-1] == {"kind": "end", "prs": [PR]}
+    assert fake.ops().count("PullRequests") == 3
+
+
+def test_a_query_github_fails_to_run_each_time_says_so_and_keeps_its_request_id(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.went_wrong = 4
+    code, lines, err = read(url, {"prs": [PR]})
+    assert (code, lines) == (1, [{"kind": "end", "prs": []}])
+    assert f"cannot read {PR}: GitHub failed to run the query, likely a timeout or a brief outage on its side" in err
+    assert f"{WENT_WRONG} (tried 3 times)" in err
+    assert "refused" not in err
+
+
+def test_a_batch_github_failed_to_run_is_read_in_halves(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    for n in (8, 9):
+        fake.pulls["acme", "api", n] = Pull(node=f"PR_{n}")
+    prs = [PR, *(f"https://github.com/acme/api/pull/{n}" for n in (8, 9))]
+    fake.went_wrong = 1
+    code, lines, _ = read(url, {"prs": prs})
+    assert code == 0
+    assert lines[-1]["prs"] == prs
+    assert [len(variables) // 3 for op, _, variables in fake.seen if op == "PullRequests"] == [3, 1, 2]
+
+
+def test_a_mutation_github_failed_to_run_is_sent_once_and_may_have_been_carried_out() -> None:
+    _Api.fake = Fake(went_wrong=3)
+    with serving(_Api) as url, pytest.raises(canopy_github.ServerError, match="GitHub failed to run") as failed:
+        canopy_github.Client(url, "t").query("mutation Viewer { viewer { login } }", {})
+    assert not failed.value.certain
+    assert _Api.fake.ops() == ["Viewer"]
 
 
 def test_an_error_page_answered_as_a_success_is_named_and_sent_again(github: tuple[Fake, str]) -> None:
@@ -810,7 +997,7 @@ def test_an_error_page_answered_as_a_success_is_named_and_sent_again(github: tup
     code, _, err = read(url, {"prs": [PR]})
     assert code == 1
     assert f"cannot read {PR}: GitHub's reply is not JSON: GitHub's error page" in err
-    assert fake.ops().count("PullRequests") == 3
+    assert fake.ops().count("PullRequests") == 1 + 3
 
 
 def test_a_query_whose_reply_is_cut_off_is_sent_again(github: tuple[Fake, str]) -> None:
@@ -837,7 +1024,7 @@ def test_a_query_whose_connection_breaks_each_time_is_named_and_the_read_still_e
     assert (code, lines) == (1, [{"kind": "end", "prs": []}])
     assert f"cannot read {PR}: the connection to {url.removesuffix('/graphql')} broke: " in err
     assert message in err
-    assert fake.ops().count("PullRequests") == 3
+    assert fake.ops().count("PullRequests") == 1 + 3
 
 
 def test_a_server_error_whose_reply_is_cut_off_is_still_one() -> None:
@@ -865,13 +1052,47 @@ def test_a_batch_github_cannot_answer_is_read_in_halves_down_to_the_pr_it_cannot
     for n in numbers:
         fake.pulls["acme", "api", n] = Pull(node=f"PR_{n}")
     prs = [PR, *(f"https://github.com/acme/api/pull/{n}" for n in numbers)]
-    fake.heavy.add(12)
+    fake.too_heavy.add(12)
     code, lines, err = read(url, {"prs": prs})
     assert code == 1
     assert lines[-1]["prs"] == [p for p in prs if not p.endswith("/12")]
     assert "cannot read https://github.com/acme/api/pull/12: HTTP 502" in err
-    # Seven PRs, then 7 into 3 and 4, 4 into 2 and 2, 2 into 1 and 1: only the query of #12 alone is tried three times.
-    assert fake.ops().count("PullRequests") == 7 + 2
+    # Seven PRs, then 7 into 3 and 4, 4 into 2 and 2, 2 into 1 and 1; then #12 alone in smaller pages, tried 3 times.
+    assert fake.ops().count("PullRequests") == 7 + 3
+
+
+def test_a_pr_github_cannot_answer_alone_is_read_in_smaller_pages_as_whole(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    pull = fake.pulls["acme", "api", 7]
+    pull.threads += [
+        Thread(id=f"PRRT_{n}", path="a.py", line=n, comments=[Comment(id=600 + 10 * n + i, body="x") for i in range(3)])
+        for n in range(3, 8)
+    ]
+    pull.comments = [Comment(id=n, body="y") for n in (701, 702, 703)]
+    _, whole, _ = read(url, {"prs": [PR]})
+    fake.seen.clear()
+    fake.heavy.add(7)
+    code, lines, _ = read(url, {"prs": [PR]})
+    assert code == 0
+    assert lines == whole
+    sizes = [(v["threads"], v["comments"]) for op, _, v in fake.seen if op in {"PullRequests", "Threads"}]
+    small = (read_module.SMALL_PAGES.threads, read_module.SMALL_PAGES.comments)
+    assert sizes[0] == (read_module.PAGES.threads, read_module.PAGES.comments)
+    assert sizes[1:] == [small] * (len(sizes) - 1)
+    assert fake.ops().count("PullRequests") == 2
+    assert "Threads" in fake.ops(), "its later pages of threads are small too"
+
+
+def test_a_pr_github_cannot_answer_in_a_batch_is_read_in_smaller_pages_once_alone(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.pulls["acme", "api", 8] = Pull(node="PR_8")
+    prs = [PR, "https://github.com/acme/api/pull/8"]
+    fake.heavy.add(7)
+    code, lines, _ = read(url, {"prs": prs})
+    assert code == 0
+    assert lines[-1]["prs"] == prs
+    asked = [(len(v) // 3, v["threads"]) for op, _, v in fake.seen if op == "PullRequests"]
+    assert asked == [(2, 50), (1, 50), (1, 50), (1, 10)]
 
 
 def test_a_batch_github_answers_with_its_unicorn_is_read_in_halves_rather_than_sent_again(
@@ -1120,9 +1341,9 @@ def test_endpoints_are_github_coms_api_host_or_the_servers_own() -> None:
     assert canopy_github.endpoint("ghe.example.com") == "https://ghe.example.com/api/graphql"
 
 
-# A `gh` logged in to ghe.example.com alone, that answers a token for any host, as it does for every host but
-# github.com while GH_ENTERPRISE_TOKEN is set.
-_GH = """#!/bin/sh
+#: A `gh` logged in to ghe.example.com alone, that answers a token for any host, as it does for every host but
+#: github.com while GH_ENTERPRISE_TOKEN is set.
+_GH: Final = """#!/bin/sh
 case "$*" in
   "auth status --json hosts --hostname ghe.example.com") echo '{"hosts":{"ghe.example.com":[]}}' ;;
   "auth status --json hosts --hostname "*) echo '{"hosts":{}}' ;;
@@ -1247,8 +1468,8 @@ def test_a_staged_reply_that_fails_deletes_the_pending_review(github: tuple[Fake
     assert [r.state for r in fake.pulls["acme", "api", 7].reviews] == ["COMMENTED"]
 
 
-SHA = "9b2f4c6e1a7d" * 3 + "9b2f"
-NEW = [
+SHA: Final = "9b2f4c6e1a7d" * 3 + "9b2f"
+NEW: Final = [
     {"path": "src/retry.py", "line": 2, "text": "This loops forever."},
     {"path": "README.md", "line": 1, "text": "?"},
 ]
@@ -1485,6 +1706,192 @@ def test_only_the_posters_own_pending_review_is_deleted(github: tuple[Fake, str]
     assert lines[-1] == {"kind": "end", "submitted": False}
 
 
+def own_pending(fake: Fake, body: str = "My notes.", commit: str | None = SHA) -> Review:
+    """Give the viewer a pending review of their own on the PR, holding a reply and a thread of their own.
+
+    Returns:
+        It.
+    """
+    pull = fake.pulls["acme", "api", 7]
+    review = Review(node="PRR_9", id=109, author="me", state="PENDING", body=body, at=None, commit=commit)
+    pull.reviews.append(review)
+    pull.threads[0].comments.append(Comment(id=601, body="Mine.", author="me", review=109))
+    pull.threads.append(Thread("PRRT_9", "src/x.py", 5, [Comment(id=602, body="My own.", author="me", review=109)]))
+    return review
+
+
+#: A stage of a review of a commit, with a reply, a body, and two comments that start threads.
+STAGE: Final = {
+    "pr": PR,
+    "submit": False,
+    "commit": SHA,
+    "body": "Two things.",
+    "replies": [{"comment": 503, "text": "Kept it."}],
+    "comments": NEW,
+}
+
+
+def mine(fake: Fake, review: Review) -> list[tuple[str, int | None, str]]:
+    """What `review` holds: each comment's file, line, and words, in the threads' order."""
+    pull = fake.pulls["acme", "api", 7]
+    return [(t.path, t.line, c.body) for t in pull.threads for c in t.comments if c.review == review.id]
+
+
+def test_a_stage_adds_to_the_posters_own_pending_review_and_keeps_what_it_holds(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    review = own_pending(fake)
+    code, lines, _ = send(url, STAGE)
+    assert code == 0
+    pull = fake.pulls["acme", "api", 7]
+    assert [(r.node, r.state) for r in pull.reviews] == [("PRR_1", "COMMENTED"), ("PRR_9", "PENDING")]
+    assert review.body == "My notes.\n\nTwo things."
+    assert mine(fake, review) == [
+        ("src/app.py", 12, "Mine."),
+        ("src/db.py", None, "Kept it."),
+        ("src/x.py", 5, "My own."),
+        ("src/retry.py", 2, "This loops forever."),
+        ("README.md", 1, "?"),
+    ]
+    assert not {"AddReview", "Submit", "Delete"} & set(fake.ops())
+    assert [line["kind"] for line in lines] == ["as", "pending", "comment", "comment", "comment", "end"]
+    assert lines[1] == {"kind": "pending", "review": "PRR_9", "id": 109, "joined": True}
+    assert lines[2]["comment"] == 503
+    assert [line.get("index") for line in lines[3:5]] == [1, 2]
+    assert lines[-1] == {"kind": "end", "submitted": False, "staged": True, "joined": True}
+
+
+@pytest.mark.parametrize(
+    ("held", "body"),
+    [
+        ("", "Two things."),
+        ("My notes.", "My notes.\n\nTwo things."),
+        ("My notes.\n\nTwo things.", "My notes.\n\nTwo things."),
+        ("Two things.", "Two things."),
+        ("Two things. Fix them.", "Two things. Fix them.\n\nTwo things."),
+    ],
+    ids=["none", "its-own", "both-already", "same", "inside-its-own"],
+)
+def test_a_joined_reviews_body_keeps_its_own_with_the_stages_below(
+    github: tuple[Fake, str],
+    held: str,
+    body: str,
+) -> None:
+    fake, url = github
+    review = own_pending(fake, body=held)
+    code, _, _ = send(url, {"pr": PR, "submit": False, "body": "Two things."})
+    assert code == 0
+    assert review.body == body
+    assert ("UpdateReview" in fake.ops()) == (held != body)
+
+
+@pytest.mark.parametrize("failure", ["refuse", "lost"])
+def test_a_joined_review_github_refuses_part_of_is_kept_and_staging_again_adds_only_the_rest(
+    github: tuple[Fake, str],
+    failure: str,
+) -> None:
+    fake, url = github
+    review = own_pending(fake)
+    fake.fail["Thread"] = failure
+    code, lines, err = send(url, STAGE)
+    assert code == 1
+    assert "comment 1, on src/retry.py:2" in err
+    # The operator's review stays pending, with what it held and what was added before GitHub refused.
+    assert [(r.node, r.state) for r in fake.pulls["acme", "api", 7].reviews] == [
+        ("PRR_1", "COMMENTED"),
+        ("PRR_9", "PENDING"),
+    ]
+    assert "Delete" not in fake.ops()
+    assert review.body == "My notes."
+    assert [line["kind"] for line in lines] == ["as", "pending", "comment", "end"]
+    reply = lines[2]
+    assert reply["comment"] == 503
+    assert lines[-1] == {"kind": "end", "submitted": False, "joined": True}
+    del fake.fail["Thread"]
+    code, lines, _ = send(url, STAGE)
+    assert code == 0
+    assert [line for line in lines if line.get("comment") == 503] == [reply]
+    assert mine(fake, review) == [
+        ("src/app.py", 12, "Mine."),
+        ("src/db.py", None, "Kept it."),
+        ("src/x.py", 5, "My own."),
+        ("src/retry.py", 2, "This loops forever."),
+        ("README.md", 1, "?"),
+    ]
+    assert review.body == "My notes.\n\nTwo things."
+    assert lines[-1] == {"kind": "end", "submitted": False, "staged": True, "joined": True}
+
+
+def test_a_joined_review_holding_many_comments_is_read_on_every_page(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    review = own_pending(fake)
+    assert send(url, STAGE)[0] == 0
+    assert len(mine(fake, review)) > PAGE
+    code, _, _ = send(url, STAGE)
+    assert code == 0
+    assert len(mine(fake, review)) == 5
+    assert review.body == "My notes.\n\nTwo things."
+
+
+def test_a_pending_review_that_turns_up_before_the_stage_opens_its_own_is_joined(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.appears = Review(node="PRR_9", id=109, author="me", state="PENDING", body="Mine.", at=None, commit=SHA)
+    code, lines, _ = send(url, STAGE)
+    assert code == 0
+    assert [(r.node, r.state) for r in fake.pulls["acme", "api", 7].reviews] == [
+        ("PRR_1", "COMMENTED"),
+        ("PRR_9", "PENDING"),
+    ]
+    assert fake.appears is None
+    assert fake.pulls["acme", "api", 7].reviews[1].body == "Mine.\n\nTwo things."
+    assert lines[1] == {"kind": "pending", "review": "PRR_9", "id": 109, "joined": True}
+    assert lines[-1] == {"kind": "end", "submitted": False, "staged": True, "joined": True}
+    assert "Delete" not in fake.ops()
+
+
+def test_a_pending_review_that_turns_up_while_the_opening_is_unknown_is_not_deleted(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.appears = Review(node="PRR_9", id=109, author="me", state="PENDING", body="Mine.", at=None, commit=SHA)
+    fake.fail["AddReview"] = "lost"
+    code, lines, _ = send(url, STAGE)
+    assert code == 1
+    assert lines[-1] == {"kind": "end", "submitted": False}
+    assert "Delete" not in fake.ops()
+    assert [r.node for r in fake.pulls["acme", "api", 7].reviews] == ["PRR_1", "PRR_9"]
+
+
+@pytest.mark.parametrize(
+    ("request_", "message"),
+    [
+        ({**STAGE, "submit": True}, "submitting would submit what it holds too"),
+        ({**STAGE, "commit": "a" * 40}, "you have a pending review on https://github.com/acme/api/pull/7 on commit"),
+        ({**STAGE, "body": "x" * 65530}, "longer than GitHub's 65536 characters"),
+    ],
+    ids=["submit", "commit", "too-long"],
+)
+@pytest.mark.parametrize("when", ["before", "meanwhile"])
+def test_a_pending_review_that_cannot_take_the_post_is_left_as_it_is(
+    github: tuple[Fake, str],
+    request_: dict[str, object],
+    message: str,
+    when: str,
+) -> None:
+    fake, url = github
+    if when == "before":
+        own_pending(fake)
+    else:
+        fake.appears = Review(node="PRR_9", id=109, author="me", state="PENDING", body="My notes.", at=None, commit=SHA)
+    code, lines, err = send(url, request_)
+    assert code == 1
+    assert message in err
+    assert lines[-1] == {"kind": "end", "submitted": False}
+    assert not {"Reply", "Thread", "UpdateReview", "Submit", "Delete"} & set(fake.ops())
+    pull = fake.pulls["acme", "api", 7]
+    assert [(r.node, r.state, r.body) for r in pull.reviews] == [
+        ("PRR_1", "COMMENTED", "A few things."),
+        ("PRR_9", "PENDING", "My notes."),
+    ]
+
+
 def test_a_tickets_draft_posts_one_issue_comment(github: tuple[Fake, str]) -> None:
     fake, url = github
     issue = "https://github.com/acme/api/issues/12"
@@ -1493,6 +1900,39 @@ def test_a_tickets_draft_posts_one_issue_comment(github: tuple[Fake, str]) -> No
     assert fake.issue_comments == [("I_12", "Which base should this target?")]
     assert [line["kind"] for line in lines] == ["as", "comment", "end"]
     assert lines[-1] == {"kind": "end", "submitted": True}
+
+
+def test_a_tickets_comment_that_names_no_issue_goes_on_the_issue_its_key_numbers_in_the_repository(
+    github: tuple[Fake, str],
+) -> None:
+    fake, url = github
+    code, lines, _ = send(url, {"ticket": "GH-12", "body": "CANOPY: This looks done."}, ["--repo", "acme/api"])
+    assert code == 0
+    assert fake.issue_comments == [("I_12", "CANOPY: This looks done.")]
+    assert lines[-1] == {"kind": "end", "submitted": True}
+
+
+@pytest.mark.parametrize(
+    ("args", "key", "message"),
+    [
+        ((), "GH-12", "needs --repo OWNER/NAME"),
+        (("--repo", "acme"), "GH-12", "is not OWNER/NAME"),
+        (("--repo", "acme/api"), "PROJ-12", "is not a key of acme/api's issues, GH-N"),
+        (("--repo", "acme/api"), 12, "is not a key of acme/api's issues, GH-N"),
+    ],
+)
+def test_a_tickets_comment_that_names_no_issue_is_refused_without_its_repository_or_a_key_of_it(
+    github: tuple[Fake, str],
+    args: Sequence[str],
+    key: object,
+    message: str,
+) -> None:
+    fake, url = github
+    code, lines, err = send(url, {"ticket": key, "body": "?"}, args)
+    assert code == 2
+    assert lines == [{"kind": "end", "submitted": False}], "nothing was sent, and it says so"
+    assert message in err
+    assert not fake.seen
 
 
 def test_an_issue_comment_that_may_have_posted_prints_no_end(github: tuple[Fake, str]) -> None:

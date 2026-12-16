@@ -1,6 +1,7 @@
 """The model each of a ticket's agents runs on (DESIGN §13, Each agent's model), and the operator's override of it.
 
-An agent's next run for a ticket runs on the ticket's override for that agent, else the agent's model in
+An agent's next run for a ticket runs on the ticket's override for that agent, else, for its workers, the model a
+`runtime.worker_model_rules` rule chose by the ticket's approved plan (`worker_rules`), else the agent's model in
 `[runtime.models]`, else the runtime's default. The override is the operator's alone (TRUST_MODEL T1): `choose`, which
 `canopy model` and the ticket's page both call, refuses inside one of canopy's ticks or runs, and refuses a model the
 runtime does not list, or a variant the model does not. It is a `ticket_overrides` row of kind `model`, spelled as
@@ -13,28 +14,30 @@ runs at the model's default. The overseer and chores work on no one ticket, so o
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, LiteralString
+from typing import TYPE_CHECKING, Final, Literal, LiteralString
 
-from canopy.core import agent_models, conversation, db, records, sql
+from canopy.core import agent_models, conversation, db, records, sql, worker_rules
 from canopy.core.vocab import OverrideKind, RunKind
 from canopy.runtime import invocation
 
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Callable
+    from pathlib import Path
 
     from canopy.core.config import Config
     from canopy.runtime.report import ModelList
 
 #: One of a ticket's agents, each a key of `[runtime.models]`: `worker` covers the public and the private worker.
-Agent = Literal["worker", "planner", "reviewer"]
+type Agent = Literal["worker", "planner", "reviewer"]
 #: Every agent of a ticket's, in the order `canopy model KEY` lists them.
-AGENTS: tuple[Agent, ...] = ("worker", "planner", "reviewer")
+AGENTS: Final[tuple[Agent, ...]] = ("worker", "planner", "reviewer")
 #: The guard of an override naming a model the runtime does not list, or a variant the model does not: it is refused
 #: when set, as at a run's start.
-UNKNOWN = "unknown_model"
-#: Where an agent's next model comes from: the ticket's override, `[runtime.models]`, or neither, the runtime's default.
-Source = Literal["ticket", "config", "default"]
+UNKNOWN: Final = "unknown_model"
+#: Where an agent's next model comes from: the ticket's override, a `runtime.worker_model_rules` rule,
+#: `[runtime.models]`, or none of them, the runtime's default.
+type Source = Literal["ticket", "rule", "config", "default"]
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,8 @@ class Next:
     #: Config's variant for the agent, which the ticket's override sets aside by naming none of its own, so the agent
     #: runs at the model's default; None otherwise.
     dropped_variant: str | None = None
+    #: The `runtime.worker_model_rules` rule that chose it, named by what it matches, for `rule`; None otherwise.
+    rule: str | None = None
 
 
 def agent_of(kind: str) -> Agent:
@@ -83,19 +88,26 @@ def models_for(conn: sqlite3.Connection, config: Config, ticket: str, agent: Age
     return models
 
 
-def next_for(conn: sqlite3.Connection, config: Config, ticket: str) -> list[Next]:
+def next_for(conn: sqlite3.Connection, config: Config, ticket: str, state_dir: Path) -> list[Next]:
     """Return the model each of `ticket`'s agents runs on at its next run, in `AGENTS`' order.
 
+    The workers' next run is taken to be an implement, which a rule chooses for if no implement of the ticket's approved
+    plan has yet; once one has, its resumes keep what it recorded (`worker_rules`).
+
     Returns:
-        A `Next` per agent: its model, and whether the ticket's override, `[runtime.models]`, or neither chose it.
+        A `Next` per agent: its model, and whether the ticket's override, a rule, `[runtime.models]`, or none of them
+        chose it.
     """
     found: list[Next] = []
     for agent in AGENTS:
         mine = override(conn, ticket, agent)
         configured = config.runtime.models.get(agent)
+        ruled = worker_rules.for_run(conn, config, state_dir, ticket, RunKind.IMPLEMENT) if agent == "worker" else None
         if mine is not None:
             dropped = _variant(configured) if _variant(mine) is None else None
             found.append(Next(agent, mine, "ticket", dropped))
+        elif ruled is not None:
+            found.append(Next(agent, ruled.model, "rule", rule=ruled.rule))
         elif configured is not None:
             found.append(Next(agent, configured, "config"))
         else:
@@ -119,15 +131,15 @@ def last_served(conn: sqlite3.Connection, ticket: str) -> dict[Agent, str]:
     served: LiteralString = "run_models m ON m.run_table = ? AND m.run_id = r.id"
     latest_first: LiteralString = "r.started_at DESC, r.id DESC, m.cost_usd DESC, m.model"
     workers = (
-        sql.select("r.kind, m.model")
+        records.view(_Served, "r.kind, m.model")
         .from_("runs r")
         .join(served, "runs")
         .where("r.ticket_key = ?", ticket)
         .order_by(latest_first)
     )
     found: dict[Agent, str] = {}
-    for row in sql.execute(conn, workers):
-        found.setdefault(agent_of(str(row[0])), str(row[1]))
+    for served_run in workers.all(conn):
+        found.setdefault(agent_of(served_run.kind), served_run.model)
     reviews = (
         sql.select("m.model")
         .from_("review_runs r")
@@ -136,9 +148,18 @@ def last_served(conn: sqlite3.Connection, ticket: str) -> dict[Agent, str]:
         .order_by(latest_first)
         .limit(1)
     )
-    for row in sql.execute(conn, reviews):
-        found["reviewer"] = str(row[0])
+    reviewer = records.fetch_value(conn, str, reviews)
+    if reviewer is not None:
+        found["reviewer"] = reviewer
     return found
+
+
+@dataclass(frozen=True)
+class _Served(records.View):
+    """A model that served one of a ticket's worker runs, with the run's kind."""
+
+    kind: str
+    model: str
 
 
 def choose(
@@ -150,6 +171,7 @@ def choose(
     *,
     listing: Callable[[bool], ModelList],
     channel: str,
+    state_dir: Path,
 ) -> Next:
     """Set `ticket`'s override for `agent` to `model`, or clear it with None (DESIGN §13). Operator only.
 
@@ -181,7 +203,7 @@ def choose(
                 channel=channel,
                 set_at=db.now(),
             ).run(conn)
-    return next(n for n in next_for(conn, config, ticket) if n.agent == agent)
+    return next(n for n in next_for(conn, config, ticket, state_dir) if n.agent == agent)
 
 
 def check(model: str, listed: ModelList) -> None:

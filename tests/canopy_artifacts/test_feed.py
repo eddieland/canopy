@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from unittest import mock
 
 import pytest
@@ -21,9 +21,9 @@ from canopy.infra import logs, procs
 from canopy.runs import artifact_feed
 from tests.conftest import CanopyEnv, invoke
 
-NAMESPACE = "canopy/operator"
-PAGE = """<html><body><p>The cache is slow under load.</p><p>We should shard it.</p></body></html>"""
-REWORDED = """<html><body><p>The cache is slow under load.</p><p>Sharding it is the plan.</p></body></html>"""
+NAMESPACE: Final = "canopy/operator"
+PAGE: Final = """<html><body><p>The cache is slow under load.</p><p>We should shard it.</p></body></html>"""
+REWORDED: Final = """<html><body><p>The cache is slow under load.</p><p>Sharding it is the plan.</p></body></html>"""
 
 
 @pytest.fixture
@@ -184,10 +184,12 @@ class InProcess:
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
-        del cwd, env, timeout, on_start, stdout_to_file, max_stdout
+        del cwd, env, timeout, on_start, on_err_line, stdout_to_file, max_stdout, unset
         assert args[0] == "canopy-artifacts"
         result = invoke(cli.main, args[1:], stdin=stdin or "")
         for line in result.stdout.splitlines(keepends=True):

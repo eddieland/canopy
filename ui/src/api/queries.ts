@@ -1,9 +1,32 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 
 import { api, unwrap } from './client'
+import type { InstructionsAgent, SessionsWhose } from './types'
 
 /** The window a spend breakdown reads: local days, by the day, or clock hours, by the hour. */
 export type SpendBreakdownRange = { days: number; hours?: undefined } | { hours: number; days?: undefined }
+
+/** Which of the runtime's sessions a list asks for: `/api/sessions`'s query. */
+export interface SessionsFind {
+    /** Whose: those outside canopy, or canopy's runs'. */
+    whose: SessionsWhose
+    /** The words every title holds; none lists every one. */
+    q?: string | undefined
+    /** Whether the sessions the runtime archived are listed too. */
+    archived?: boolean | undefined
+    /** The directory the sessions ran in, exactly; none lists every directory's. */
+    directory?: string | undefined
+    /** Only the sessions that cost less than this, in dollars. */
+    cost_lt?: number | undefined
+    /** Only the sessions that cost at most this, in dollars. */
+    cost_lte?: number | undefined
+    /** Only the sessions that cost more than this, in dollars. */
+    cost_gt?: number | undefined
+    /** Only the sessions that cost at least this, in dollars. */
+    cost_gte?: number | undefined
+    /** How many at most, newest first. */
+    limit?: number | undefined
+}
 
 /**
  * Query keys and fetchers, one place for each. The SSE stream writes into these same keys (live.ts), so a key used
@@ -22,6 +45,9 @@ export const keys = {
     // A run's and a tick's transcripts: read again only when the stream says the run's status or the tick changed.
     runTranscript: (id: number) => ['transcript', 'run', id] as const,
     runOutput: (id: number) => ['transcript', 'run', id, 'output'] as const,
+    // Not under the run's transcript or its task, whose invalidations would read a kept file again that never changes.
+    runChange: (id: number, repo: string) => ['run-change', id, repo] as const,
+    taskRunChange: (id: number, run: number, repo: string) => ['task-run-change', id, run, repo] as const,
     tickTranscript: (id: number) => ['transcript', 'tick', id] as const,
     // Under its transcript's key, so the invalidation that marks the transcript stale marks the output too.
     tickOutput: (id: number) => ['transcript', 'tick', id, 'output'] as const,
@@ -73,14 +99,23 @@ export const keys = {
     healthReport: (days: number) => ['spend', 'breakdown', 'health', days] as const,
     // Under the breakdowns' key too: a fix's start or end, or a kick, changes the report.
     ciReport: (days: number) => ['spend', 'breakdown', 'ci', days] as const,
+    // Under the breakdowns' key too: a tick runs the sources, and its cost marks them stale.
+    connectorsReport: (days: number) => ['spend', 'breakdown', 'connectors', days] as const,
     // Under the breakdowns' key too: a plan, a resume, or a review run changes the report.
     reviewsReport: (days: number) => ['spend', 'breakdown', 'reviews', days] as const,
     // Under the breakdowns' key too: a plan, its approval, or a resume changes the report.
     plansReport: (days: number) => ['spend', 'breakdown', 'plans', days] as const,
+    // Under the breakdowns' key too: a run's end records what it was offered and what it loaded.
+    skillsReport: (days: number) => ['spend', 'breakdown', 'skills', days] as const,
+    // Under the breakdowns' key too: a run's end records what it was offered and what it called.
+    toolsReport: (days: number) => ['spend', 'breakdown', 'tools', days] as const,
+    // A report's summary, for its card: under the breakdowns' key too, so whatever marks its report stale marks it.
+    reportSummary: (report: string, days: number) => ['spend', 'breakdown', 'summary', report, days] as const,
     tick: ['tick'] as const,
     // Tick now's request, a mutation's key: every Tick now shares it, so the header sees the one asked for.
     tickNow: ['tick-now'] as const,
     search: (q: string) => ['search', q] as const,
+    sessions: (find: SessionsFind) => ['sessions', find] as const,
     // The reviews list, the reviews waiting on a tick, and each review's page share a prefix, so one invalidation
     // marks them all stale.
     reviews: ['reviews'] as const,
@@ -94,6 +129,8 @@ export const keys = {
     pullRequest: (url: string) => ['pull-requests', url] as const,
     // Under the PR's key, so what marks its page stale marks its threads stale too.
     pullRequestThreads: (url: string) => ['pull-requests', url, 'threads'] as const,
+    // Every draft that waits on the operator, across PRs and tickets.
+    unsentDrafts: ['drafts', 'unsent'] as const,
     loop: ['loop'] as const,
     // Agent memory: every tier's, read again at each tick; a ticket's under its ticket's key, so the stream's
     // `ticket.changed` marks it stale with the ticket; a run's, read again when the run's status changes.
@@ -104,6 +141,10 @@ export const keys = {
     config: ['config'] as const,
     // Under the config's key, so what marks the config stale, a save that reloads the loop, marks it stale too.
     configModels: ['config', 'models'] as const,
+    // Under the config's key too, so a reload, which may name other files, reads them again.
+    instructions: ['config', 'instructions'] as const,
+    // Under the instructions', so a change to an agent's file, which keeps a version, marks them stale with it.
+    instructionsVersions: (agent: InstructionsAgent) => ['config', 'instructions', agent, 'versions'] as const,
     models: ['models'] as const,
     skills: ['skills'] as const,
     checklists: ['checklists'] as const,
@@ -218,6 +259,38 @@ export function runOutputQuery(id: number) {
     })
 }
 
+/**
+ * The diff of what a run changed in one repository (DESIGN §45), read when its Diff panel is opened. The kept file
+ * never changes, so it is read once.
+ */
+export function runChangeQuery(id: number, repo: string) {
+    return queryOptions({
+        queryKey: keys.runChange(id, repo),
+        queryFn: async ({ signal }) =>
+            unwrap(
+                await api.GET('/api/runs/{run_id}/changes/{repo}', { params: { path: { run_id: id, repo } }, signal }),
+            ),
+        placeholderData: undefined,
+        staleTime: Number.POSITIVE_INFINITY,
+    })
+}
+
+/** The diff of what a task's run changed in its repository, read when its Diff panel is opened, once, as a run's. */
+export function taskRunChangeQuery(id: number, run: number, repo: string) {
+    return queryOptions({
+        queryKey: keys.taskRunChange(id, run, repo),
+        queryFn: async ({ signal }) =>
+            unwrap(
+                await api.GET('/api/tasks/{task_id}/runs/{run_id}/changes/{repo}', {
+                    params: { path: { task_id: id, run_id: run, repo } },
+                    signal,
+                }),
+            ),
+        placeholderData: undefined,
+        staleTime: Number.POSITIVE_INFINITY,
+    })
+}
+
 /** What the last 24 hours and the last 30 days cost. The stream sends them again whenever a cost changes. */
 export const spendQuery = queryOptions({
     queryKey: keys.spend,
@@ -286,6 +359,19 @@ export function ciReportQuery(days: number) {
 }
 
 /**
+ * How each source's runs of the last `days` local days ended, how long they took, each day's that read less than
+ * asked, the newest of those, the lines refused, and each source now. Marked stale with the spend breakdowns, as a
+ * tick's cost marks them: a poll between ticks spends nothing, so the page reads its runs with the next tick's.
+ */
+export function connectorsReportQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.connectorsReport(days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/connectors', { params: { query: { days } }, signal })),
+    })
+}
+
+/**
  * Where the last `days` local days' review feedback came from: each first review's wait, who reviewed, the feedback
  * rounds, canopy's own reviewer, and each PR. Marked stale with the spend breakdowns.
  */
@@ -306,6 +392,119 @@ export function plansReportQuery(days: number) {
         queryKey: keys.plansReport(days),
         queryFn: async ({ signal }) =>
             unwrap(await api.GET('/api/reports/plans', { params: { query: { days } }, signal })),
+    })
+}
+
+/**
+ * Which skills the agent runs of the last `days` local days were offered and loaded, by agent, and what each one's
+ * front matter added to the runs' model calls. Read from the journal alone, so it starts no runtime, as the skills
+ * page's list does. Marked stale with the spend breakdowns.
+ */
+export function skillsReportQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.skillsReport(days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/skills', { params: { query: { days } }, signal })),
+    })
+}
+
+/**
+ * Which MCP servers and tools the agent runs of the last `days` local days were offered and called, by agent, with
+ * their calls and what they returned. Read from the journal alone, so it starts no runtime. Marked stale with the
+ * spend breakdowns.
+ */
+export function toolsReportQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.toolsReport(days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/tools', { params: { query: { days } }, signal })),
+    })
+}
+
+/*
+ * Each report's summary, which its card on the Reports page reads: the figures the card shows, without the report's
+ * lists or the window before, each read apart so one slow report holds up no other card. Marked stale with the spend
+ * breakdowns, as the reports are.
+ */
+
+/** What the last `days` local days cost, by day and in total, and the tickets done in them: the spend's card. */
+export function spendSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('spend', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/spend/breakdown/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** How many checklist items the last `days` local days' runs answered, and held: the checklist's card. */
+export function checklistSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('checklist', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/checklist/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** How many of the last `days` local days' runs ended and failed each day: the health report's card. */
+export function healthSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('health', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/health/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The last `days` local days' PR heads, their share green first time, kicks, and red runs: the CI card. */
+export function ciSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('ci', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/ci/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** Each source now, its runs over the last `days` local days, and each day's short ones: the card's. */
+export function connectorsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('connectors', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/connectors/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The last `days` local days' reviews, PRs, and median first review, by day: the reviews report's card. */
+export function reviewsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('reviews', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/reviews/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** How the last `days` local days' plans were approved, counted: the plans report's card. */
+export function plansSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('plans', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/plans/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The skills the last `days` local days' runs were offered and loaded, counted: the skills report's card. */
+export function skillsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('skills', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/skills/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The servers and tools the last `days` local days' runs were offered and called, counted: the tools card. */
+export function toolsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('tools', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/tools/summary', { params: { query: { days } }, signal })),
     })
 }
 
@@ -613,6 +812,19 @@ export function searchQuery(q: string) {
 }
 
 /**
+ * The runtime's sessions `find` asks for (DESIGN §13), newest first, as `canopy sessions` lists them: none while
+ * `sessions.search` is `off`. Not on the stream: the loop reads the runtime's record between ticks, so a list read
+ * again when the page opens is as fresh as it gets. The previous list stays on screen while the next one loads.
+ */
+export function sessionsQuery(find: SessionsFind) {
+    return queryOptions({
+        queryKey: keys.sessions(find),
+        queryFn: async ({ signal }) => unwrap(await api.GET('/api/sessions', { params: { query: find }, signal })),
+        placeholderData: keepPreviousData,
+    })
+}
+
+/**
  * canopy's latest review runs, newest first. The stream sends the list again whenever a review starts, ends, or its
  * cost moves; the ticks mark it and each review's page stale too, as a tick can make a review's PR the loop's own.
  */
@@ -664,6 +876,24 @@ export const freshModelsQuery = queryOptions({
 })
 
 /**
+ * Each agent's standing instructions file, as the loop's config names it. Not on the stream, since they are files the
+ * operator edits: read whenever the settings page opens, again after a reload, and set by each save.
+ */
+export const instructionsQuery = queryOptions({
+    queryKey: keys.instructions,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/instructions', { signal })),
+})
+
+/** The kept versions of an agent's standing instructions file, read when its panel's Show versions opens. */
+export function instructionsVersionsQuery(agent: InstructionsAgent) {
+    return queryOptions({
+        queryKey: keys.instructionsVersions(agent),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/instructions/{agent}/versions', { params: { path: { agent } }, signal })),
+    })
+}
+
+/**
  * Every skill the runtime finds for canopy's agents, with each one's file and text. Not on the stream, since a read
  * starts the runtime: read when the skills page opens, kept for the rest of the visit, and read again when its Read
  * again button asks.
@@ -712,6 +942,16 @@ export function pullRequestThreadsQuery(url: string) {
         placeholderData: undefined,
     })
 }
+
+/**
+ * Every draft that waits on the operator, by the PR or the ticket it is for (DESIGN §29), as the attention list counts
+ * them. The stream does not carry it: it is read again when the attention list or a ticket changes, and after a verb
+ * on a draft.
+ */
+export const unsentDraftsQuery = queryOptions({
+    queryKey: keys.unsentDrafts,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/drafts', { signal })),
+})
 
 /** One review run in full: its findings, and the diff they sit on, read back from beside its log on every fetch. */
 export function reviewQuery(id: number) {

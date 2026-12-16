@@ -93,17 +93,17 @@ What treehouse does that canopy relies on or works around, from its source at th
   treehouse call; a return that fails is logged and leaves the worktree for sync, so no tick fails on one. Sync finds
   each worktree of a clone under `.treehouse/` with `git worktree list` and moves it into `pools/` as stage 3's switch
   does, what treehouse seeded in it recorded as seeded; one a running run or review holds waits, and one with changes,
-  a process in it, or a damaged link stays, and sync says so and exits 1. `.treehouse/` goes once it holds no
-  worktree. `'treehouse'` stays a value of the journal's lease columns.
+  a process in it, or a damaged link stays, and sync warns of it, failing no step. `.treehouse/` goes once it holds
+  no worktree. `'treehouse'` stays a value of the journal's lease columns.
 - Test: a scenario that upgrades. A journal from the release before holds a running run's `'treehouse'` lease whose
   `_run` is gone, a running run's and a running review's that are live, and a finished run's; real worktrees under
   `.treehouse/` hold an ignored cache and a seeded file, one with changes, one with a process in it, and one with a
   damaged link; the config still sets `pools.backend = "treehouse"`; and no `treehouse` is on `PATH`. Expect the tick
   to end ok, warning about the key, with the dead run closed `crashed` and its slot reset in place; sync to move the
-  idle worktrees with their caches (same inode), keep the rest, and exit 1; once the runs end and the worktrees are
-  cleaned, a second sync to move the rest, remove `.treehouse/`, and exit 0; and the next lease to reuse a moved slot,
-  seeding it afresh with no quarantine. A forced return that fails, its process outliving its signals, leaves a tick
-  that ends ok.
+  idle worktrees with their caches (same inode), keep the rest with a warning, and exit 0; once the runs end and the
+  worktrees are cleaned, a second sync to move the rest, remove `.treehouse/`, and exit 0; and the next lease to reuse
+  a moved slot, seeding it afresh with no quarantine. A forced return that fails, its process outliving its signals,
+  leaves a tick that ends ok.
 - Check, live: S53 (below) on the toy workspace, an upgrade from the release before with treehouse slots and leases
   left over (the M45 test plan's phase F), before the stage's last PR merges.
 - Docs: D002 (rewritten as settled), D033's last `Rejected` line, D066's first bullet, DESIGN §6, §8, §9, §18, §22,
@@ -258,7 +258,8 @@ lists treehouse's pool beside canopy's after a switch, and the files seeding wro
      its base, and `cache/warm.bin` at its inode; and no `canopy lease with no running worker` line for B's slot.
   3. `canopy workspace sync --dry-run`: A's slot to move, B's waiting, the idle one kept for its changes, nothing
      changed on disk. `canopy workspace sync`: A's slot moved into `pools/toy-calc/`, its cache at the same inode and
-     its row's `seeded` naming `settings.local`; B's slot waiting; the idle one kept, named with `stray.txt`; exit 1.
+     its row's `seeded` naming `settings.local`; B's slot waiting; the idle one kept, named with `stray.txt`,
+     in a warning; exit 0.
   4. Remove `stray.txt`, and `canopy stop --now` B. Expect its slot returned in place, as A's was. Sync: both moved,
      `.treehouse/` gone, `slots: 3 of 3`, exit 0.
   5. Start a run. Expect it to reuse a moved slot, `settings.local` reading `v1`, no quarantine, and `cache/warm.bin`

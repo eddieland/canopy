@@ -4,10 +4,10 @@ import json
 import os
 import shutil
 import threading
-from collections.abc import Generator, Iterable, Mapping, Sequence
+from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, ClassVar, Protocol, override
+from typing import Any, ClassVar, Final, Protocol, override
 from unittest import mock
 
 import canopy_notify_slack as slack
@@ -17,7 +17,7 @@ from click.testing import Result
 from tests.canopy_notify_slack.helpers import token_file
 from tests.conftest import invoke
 
-MESSAGE: dict[str, Any] = {
+MESSAGE: Final[dict[str, Any]] = {
     "version": 1,
     "sink": "slack",
     "repo": "/home/me/src/api",
@@ -276,6 +276,20 @@ def test_slack_keeps_the_punctuation_around_a_url_out_of_its_link(summary: str, 
     events = [{"kind": "run.ended", "ticket": "P-1", "run": 1, "run_kind": "implement", "status": "done"}]
     events[0]["summary"] = summary
     assert _texts(slack.blocks({"repo": "/r/api", "events": events}))[1].splitlines()[1] == linked
+
+
+def test_a_chores_summary_sent_whole_is_a_line_of_the_block_each() -> None:
+    event = {
+        "kind": "chore.summary",
+        "chore": "briefing",
+        "run": 4,
+        "lines": ["3 PRs wait on you.", "ana asked for changes on PROJ-1 <@U1>: https://x.test/pull/7"],
+    }
+    [shown] = [t for t in _texts(slack.blocks({"repo": "/r/api", "events": [event]})) if "chore:briefing" in t]
+    assert shown.splitlines()[1:] == [
+        "3 PRs wait on you.",
+        "ana asked for changes on PROJ-1 &lt;@U1&gt;: <https://x.test/pull/7>",
+    ]
 
 
 def test_slack_blocks_for_each_event_kind() -> None:
@@ -765,7 +779,7 @@ def test_the_token_file_and_channel_are_checked(
 )
 def test_the_name_and_icon_are_checked(
     tmp_path: Path,
-    flags: list[str],
+    flags: Iterable[str],
     message: str,
 ) -> None:
     argv = ["--channel", "C0123ABCD", "--token-file", str(token_file(tmp_path)), *flags]
@@ -921,8 +935,8 @@ def test_threads_hold_tickets_and_reviews_for_a_day_chores_stay_out(threaded: _T
 )
 def test_a_reply_is_shown_in_the_channel_only_for_what_broadcast_names(
     threaded: _Threaded,
-    flags: list[str],
-    shown: list[bool],
+    flags: Collection[str],
+    shown: Iterable[bool],
 ) -> None:
     started = [_run("PROJ-1", 1), _run("PROJ-2", 2), _run("PROJ-3", 3)]
     assert threaded(_delivery("2026-09-24T12:30:00Z", started), *flags).exit_code == 0

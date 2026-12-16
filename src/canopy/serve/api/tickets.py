@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import functools
 from collections.abc import Callable
+from typing import Final
 
 from fastapi import APIRouter, HTTPException
 
@@ -35,7 +36,7 @@ from canopy.serve.schema.ticket import (
     TicketDetail,
 )
 
-TAG = "tickets"
+TAG: Final = "tickets"
 router = APIRouter(tags=[TAG])
 _log = logs.for_tick(None)
 
@@ -102,6 +103,7 @@ def start(key: TicketKey, backend: BackendDep, body: StartRequest | None = None)
                         m.model,
                         listing=_read(listed),
                         channel=WEB,
+                        state_dir=ctx.state_dir,
                     )
         except conversation.Refused as r:
             raise RefusedError(r) from None
@@ -283,6 +285,7 @@ def model(key: TicketKey, body: ModelRequest, backend: BackendDep) -> AgentModel
                 # The backend's list carries the variants whether or not the model names one.
                 listing=lambda _variants: backend.model_list_for(ctx, body.model),
                 channel=WEB,
+                state_dir=ctx.state_dir,
             )
         except conversation.Refused as r:
             raise RefusedError(r) from None

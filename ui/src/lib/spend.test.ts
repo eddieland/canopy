@@ -29,6 +29,8 @@ import {
     comparedModels,
     listedModels,
     modelKind,
+    modelFailedHint,
+    modelFailedText,
     modelKey,
     modelRows,
     monthName,
@@ -48,8 +50,8 @@ import {
 const H24: Clock = { hours: '24', zone: false }
 const H12: Clock = { hours: '12', zone: false }
 
-// A By model row of the whole workspace, with no ticket's runs set beside the workspace's.
-const ALONE = { workspace_runs: null, workspace_cost_usd: null, unread: false }
+// A By model row of the whole workspace, with no ticket's runs set beside the workspace's, and none of its runs ended.
+const ALONE = { workspace_runs: null, workspace_cost_usd: null, ended: 0, failed: 0, asked: null, unread: false }
 
 const NONE: SpendCosts = {
     overseer: null,
@@ -223,6 +225,18 @@ describe('spend', () => {
         expect(modelRows(models, 'plans')).toEqual([])
     })
 
+    it("keeps a model's runs that asked for another, as a router's did, apart from those that asked for it", () => {
+        const models: SpendModel[] = [
+            { kind: 'workers', model: 'c/gpt-5', runs: 2, replies: 6, cost_usd: 1, ...ALONE },
+            { kind: 'workers', model: 'c/gpt-5', runs: 3, replies: 9, cost_usd: 2, ...ALONE, asked: 'c/auto' },
+            { kind: 'reviews', model: 'c/gpt-5', runs: 1, replies: 2, cost_usd: 0.5, ...ALONE, asked: 'c/auto' },
+        ]
+        expect(modelRows(models, undefined).map((m) => [modelKey(m), m.runs, m.cost_usd])).toEqual([
+            ['c/gpt-5 via c/auto', 4, 2.5],
+            ['c/gpt-5', 2, 1],
+        ])
+    })
+
     it('keeps the runs canopy has yet to read apart from those read that named none, unread first', () => {
         const models: SpendModel[] = [
             { kind: 'overseer', model: null, runs: 1, replies: 0, cost_usd: 3, ...ALONE },
@@ -264,6 +278,9 @@ describe('spend', () => {
                 cost_usd: 2.2,
                 workspace_runs: 5,
                 workspace_cost_usd: 4.5,
+                ended: 2,
+                failed: 0,
+                asked: null,
                 unread: false,
             },
             {
@@ -274,6 +291,9 @@ describe('spend', () => {
                 cost_usd: 0.3,
                 workspace_runs: 3,
                 workspace_cost_usd: 0.75,
+                ended: 2,
+                failed: 0,
+                asked: null,
                 unread: false,
             },
         ]
@@ -282,6 +302,21 @@ describe('spend', () => {
         expect(models.map((m) => workspacePerRun(m))).toEqual([0.9, 0.25])
         expect(workspacePerRun({ ...ALONE })).toBeNull()
         expect(workspacePerRun({ workspace_runs: 2, workspace_cost_usd: null })).toBeNull()
+    })
+
+    it("sums a model's ended and failed runs over every kind, and says how many failed of those that ended", () => {
+        const models: SpendModel[] = [
+            { kind: 'workers', model: 'a/big', runs: 9, replies: 90, cost_usd: 3, ...ALONE, ended: 8, failed: 2 },
+            { kind: 'reviews', model: 'a/big', runs: 7, replies: 14, cost_usd: 1, ...ALONE, ended: 6, failed: 1 },
+        ]
+        const [summed] = modelRows(models, undefined)
+        expect(summed).toMatchObject({ ended: 14, failed: 3 })
+        expect(models.map((m) => m.ended)).toEqual([8, 6])
+        expect(modelFailedText({ ended: 14, failed: 3 })).toBe('3')
+        expect(modelFailedHint({ ended: 14, failed: 3 })).toBe('3 of 14 runs failed, 21%')
+        // A running run has not ended, so it fails nothing yet.
+        expect(modelFailedText({ ended: 0, failed: 0 })).toBe('–')
+        expect(modelFailedHint({ ended: 0, failed: 0 })).toBeUndefined()
     })
 
     it("opens By model on a ticket's workers, which all widens again, and on every kind without one", () => {

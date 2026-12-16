@@ -15,6 +15,7 @@ const MODELS: AgentModel[] = [
         source: 'ticket',
         variant: null,
         dropped_variant: null,
+        rule: null,
         last_served: null,
     },
     {
@@ -23,9 +24,18 @@ const MODELS: AgentModel[] = [
         source: 'config',
         variant: null,
         dropped_variant: null,
+        rule: null,
         last_served: null,
     },
-    { agent: 'reviewer', model: null, source: 'default', variant: null, dropped_variant: null, last_served: null },
+    {
+        agent: 'reviewer',
+        model: null,
+        source: 'default',
+        variant: null,
+        dropped_variant: null,
+        rule: null,
+        last_served: null,
+    },
 ]
 
 // The paths the block reads, with their queries; the server stand-in answers each with the runtime's list.

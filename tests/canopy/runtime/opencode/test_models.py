@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -13,7 +13,7 @@ from canopy.runtime.opencode import models
 from canopy.runtime.report import ModelList
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 
 @dataclass
@@ -33,8 +33,10 @@ class Models:
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,  # noqa: ARG002
         on_line: Callable[[str], None] | None = None,  # noqa: ARG002
+        on_err_line: Callable[[str], None] | None = None,  # noqa: ARG002
         stdout_to_file: bool = False,
         max_stdout: int | None = None,  # noqa: ARG002
+        unset: Iterable[str] = (),  # noqa: ARG002
     ) -> procs.Result:
         self.ran.append((tuple(args), cwd, timeout, stdout_to_file))
         return self.result(args)
@@ -60,7 +62,7 @@ def test_each_model_listed_is_read_and_any_other_line_passed_over() -> None:
 
 
 #: What `opencode models --verbose` prints: each model's line, then its JSON over several lines, indented by two.
-VERBOSE = """[corp-plugin] loaded
+VERBOSE: Final = """[corp-plugin] loaded
 anthropic/claude-x
 {
   "id": "claude-x",

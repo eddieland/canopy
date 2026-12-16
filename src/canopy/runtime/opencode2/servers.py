@@ -9,38 +9,67 @@ OpenCode 2 puts every MCP tool behind its code mode, one `execute` tool that run
 says otherwise; there is no variable that turns code mode off. So canopy's server sets `codemode` false, in OpenCode 2's
 own shape of the entry (`mcp.servers`), and its tools are offered by name, `<server>_<tool>`, as the definitions'
 rules name them.
+
+A server of the operator's own that config turns off for canopy's runs is given a definition of its own, `_OFF`: a
+whole one, which replaces the operator's as canopy's replaces a workspace's, and `disabled`, so the server never
+starts, and canopy never reads the operator's config for it. An entry of the switch alone would not do: OpenCode 2.3.0
+checks each entry whole against its own shape, which wants a type, and drops one without (#2402).
 """
 
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
 #: The variable OpenCode reads inline config from, merged after every config file but those managed for the operator.
-INLINE_CONFIG_ENV = "OPENCODE_CONFIG_CONTENT"
+INLINE_CONFIG_ENV: Final = "OPENCODE_CONFIG_CONTENT"
 #: The variables canopy sets to give a run a server, which no run started below it may inherit.
-VARIABLES = frozenset({INLINE_CONFIG_ENV})
+VARIABLES: Final = frozenset({INLINE_CONFIG_ENV})
+#: The definition that stands in for a server of the operator's turned off for a run: its command is never run.
+_OFF: Final[Mapping[str, object]] = {"type": "local", "command": ["true"], "disabled": True}
 
 
-def env(commands: Mapping[str, Sequence[str]], *, cwd: Path, timeout_seconds: int | None = None) -> dict[str, str]:
+def env(
+    commands: Mapping[str, Sequence[str]],
+    *,
+    cwd: Path,
+    disabled: Iterable[str],
+    timeout_seconds: int | None = None,
+) -> dict[str, str]:
     """The environment that gives a run each local MCP server `commands` names, each run as its command in `cwd`.
+
+    Each server `disabled` names, of the operator's own config, is turned off for the run, and never starts.
 
     `timeout_seconds`, when given, bounds each tool call OpenCode makes of it (`timeout.execution`, in milliseconds);
     OpenCode 2.1.4's own default is twelve hours, and its 30 seconds to start the server and list its tools stay.
 
     Returns:
-        The variables to set on the run's process: the servers in its inline config, outside code mode.
+        The variables to set on the run's process: the servers in its inline config, outside code mode, and the
+        operator's servers turned off.
     """
     limit = {} if timeout_seconds is None else {"timeout": {"execution": timeout_seconds * 1000}}
+    # canopy's own come last, so a name in both is canopy's server, never one turned off.
+    turned_off = {server: dict(_OFF) for server in disabled}
     entries = {
         server: {"type": "local", "command": list(command), "cwd": str(cwd), "codemode": False, **limit}
         for server, command in commands.items()
     }
-    return {INLINE_CONFIG_ENV: json.dumps({"mcp": {"servers": entries}})}
+    return {INLINE_CONFIG_ENV: json.dumps({"mcp": {"servers": {**turned_off, **entries}}})}
+
+
+def turned_off(env: Mapping[str, str]) -> frozenset[str]:
+    """The servers of the operator's that the environment `env` of a run turns off.
+
+    Returns:
+        The name of each server its inline config gives the definition a server is turned off with; none without one.
+    """
+    inline = json.loads(env.get(INLINE_CONFIG_ENV) or "{}")
+    given = inline.get("mcp", {}).get("servers", {})
+    return frozenset(name for name, entry in given.items() if entry == _OFF)
 
 
 def tool_name(server: str, tool: str) -> str:

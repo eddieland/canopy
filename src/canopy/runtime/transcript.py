@@ -14,8 +14,10 @@ regular file and not a symlink, at most `MAX_BYTES` of it; each event is validat
 dropped; and each text, the transcript's entries, and their characters altogether are cut at a bound, with
 `truncated` saying something was. An event of a known type that does not validate is counted in `unreadable`.
 
-`uses` reads the same file for a measurement (ROADMAP M70): each tool call of the session, in order, with what it did
-to files (`report.Touch`) and what the session had spent when it ended.
+`uses` reads the same file for a measurement (ROADMAP M70, M71): each tool call of the session, in order, with what it
+did to files (`report.Touch`), what the session had spent when it ended, the command a shell call ran, and the
+characters of what the agent sent and of what the call returned, whole as the runtime printed it, whether the
+runtime said it cut that, and the permission the run's rules refused it under, where the runtime names it.
 
 `tail` reads the end of such a file as written, for a tick's output shown whole: stderr and every line the transcript
 leaves out. The same checks hold, at most `MAX_TAIL` of it is read, and its control characters are dropped.
@@ -23,10 +25,11 @@ leaves out. The same checks hold, at most `MAX_TAIL` of it is read, and its cont
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.infra.text import printable
 from canopy.runtime import entries
@@ -42,14 +45,14 @@ if TYPE_CHECKING:
     from canopy.runtime.report import Touch
 
 #: How much of a log is read: far more than a long run prints, and little enough to read on each request.
-MAX_BYTES = 32 * 1024 * 1024
+MAX_BYTES: Final = 32 * 1024 * 1024
 #: How many entries a transcript holds, and how many characters all of them hold together.
-MAX_ENTRIES = 2000
-MAX_CHARS = 2_000_000
+MAX_ENTRIES: Final = 2000
+MAX_CHARS: Final = 2_000_000
 #: How much of the end of a file `tail` reads: far more than an overseer prints on stderr, and little enough to send.
-MAX_TAIL = 1024 * 1024
+MAX_TAIL: Final = 1024 * 1024
 #: How much of a prompt `prompt` reads: far more than canopy renders, a tick's state block included.
-MAX_PROMPT = 1024 * 1024
+MAX_PROMPT: Final = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,18 @@ class Use:
     #: What the session's model calls that ended before this call did had cost, in dollars: the calls before the one
     #: that made it. 0 before the first; None once one of them could not be priced.
     spent: float | None
+    #: The tool's name, as the runtime names it, and the command it ran when it is the runtime's shell; None for any
+    #: other tool.
+    tool: str = ""
+    command: str | None = None
+    #: The characters of its input as compact JSON, what the agent wrote to make the call, and of what it returned.
+    input_chars: int = 0
+    result_chars: int = 0
+    #: Whether the runtime said it cut what the call returned; None when it did not say.
+    cut: bool | None = None
+    #: The permission the run's rules refused it under, as the runtime named it; None when they did not, or it did not
+    #: say.
+    refused: str | None = None
 
 
 @dataclass(frozen=True)
@@ -126,7 +141,8 @@ def uses(path: Path, session_id: str, *, version: Version) -> Uses | None:
     `read` leaves them out.
 
     Returns:
-        Each call in order, with what it did to files and the spend before it; or None for a file it refuses.
+        Each call in order, with what it did to files, the spend before it, and what it sent and returned; or None for
+        a file it refuses.
     """
     fd = _open(path)
     if fd is None:
@@ -145,8 +161,21 @@ def uses(path: Path, session_id: str, *, version: Version) -> Uses | None:
         printed = lines.read(line) if implementation.in_session(line, session_id) else None
         if printed is None:
             continue
-        if printed.call is not None:
-            found.append(Use(implementation.touched(printed.call), printed.call.completed, spent))
+        if (call := printed.call) is not None:
+            returned = printed.returned
+            found.append(
+                Use(
+                    implementation.touched(call),
+                    call.completed,
+                    spent,
+                    tool=call.tool,
+                    command=implementation.command(call),
+                    input_chars=len(json.dumps(call.input, ensure_ascii=False, separators=(",", ":"), default=str)),
+                    result_chars=returned.chars if returned is not None else 0,
+                    cut=returned.cut if returned is not None else None,
+                    refused=returned.refused if returned is not None else None,
+                ),
+            )
         if printed.ended_call:
             # Unknown from the first model call whose cost could not be read on, rather than a sum short of it.
             spent = usage.cost_usd if (usage := lines.usage) is not None else None

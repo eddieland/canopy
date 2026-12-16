@@ -9,11 +9,17 @@ before it; a ticket's, through the `tracker` source's. Each is posted at most on
 posts, and one whose post ends without saying whether it submitted is `unconfirmed`, never posted again by canopy until
 a whole read of its PR, or the operator for a ticket's, settles it.
 
+A run's comment on its ticket is not held for the operator: the harness posts it itself once the run closes
+(`post_ticket`), with the workers' marks, through the same claim and the same post. One it cannot post waits for the
+operator as any draft does, so nothing the run said is lost.
+
 Staging is sending without the submit: one PR's drafts go into a pending review, left on GitHub for the operator to
 finish there, and stay `staged` until a whole read finds that review submitted, when they are sent, or gone, when they
 wait again. GitHub has no pending reaction, so a stage adds its reactions at once, as a send does, and a draft that is a
 reaction alone is sent. While a PR holds a staged review, nothing else is sent or staged on it, since GitHub keeps one
-pending review a person.
+pending review a person. Where the operator has a pending review of their own on the PR already, the poster adds the
+drafts to it, keeping what it holds (`joined`). canopy deletes a pending review only by the node id it keeps for one it
+opened, so it never keeps a joined review's: it knows that one by its id alone, which a read settles the drafts by.
 """
 
 from __future__ import annotations
@@ -23,11 +29,12 @@ import json
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import conversation, db, observe, records, sql
 from canopy.core.config import notify_words
 from canopy.core.memory_text import TextRefused
+from canopy.core.replies import run_replies
 from canopy.core.vocab import (
     DraftAuthor,
     DraftKind,
@@ -43,11 +50,13 @@ from canopy.runs import drafts
 if TYPE_CHECKING:
     from canopy.core.config import Config, Source
 
-# How many hex characters of a text's SHA-256 name it, in the CLI and the web UI alike.
-HASH_CHARS = 12
-# How much of a comment a `thread_changed` refusal quotes, and of the poster's stderr a failure says.
-_MAX_QUOTED = 100
-_MAX_STDERR = 300
+#: How many hex characters of a text's SHA-256 name it, in the CLI and the web UI alike.
+HASH_CHARS: Final = 12
+#: The channel a run's ticket comment the harness posts itself is recorded with, beside the operator's `cli` and `web`.
+HARNESS: Final = "harness"
+#: How much of a comment a `thread_changed` refusal quotes, and of the poster's stderr a failure says.
+_MAX_QUOTED: Final = 100
+_MAX_STDERR: Final = 300
 
 
 def hash_of(text: str, reaction: Reaction | None) -> str:
@@ -218,6 +227,8 @@ class Sent:
     failed: list[tuple[records.Draft, str]] = field(default_factory=list)
     unconfirmed: list[records.Draft] = field(default_factory=list)
     staged: list[records.Draft] = field(default_factory=list)
+    #: The PRs whose drafts went into the operator's own pending review there, rather than one canopy opened.
+    joined: list[str] = field(default_factory=list)
 
 
 def send(
@@ -268,6 +279,95 @@ def stage(
         Refused: As `send` does; (`not_pr`) a ticket's draft, which has no review.
     """
     return _deliver(conn, config, runner, wanted, channel=channel, log=log, submit=False)
+
+
+def post_ticket(
+    conn: sqlite3.Connection,
+    config: Config,
+    runner: procs.Runner,
+    run_id: int,
+    *,
+    log: logs.TickAdapter,
+) -> Sent:
+    """Post run `run_id`'s comment on its ticket, its report or its question, as the harness, not the operator (§29).
+
+    Call once the run is closed. Only a run whose prompt asked for its ticket's comment in its drafts has one, and only
+    on a public ticket with a `tracker` source that posts. It goes through that source's `post_cmd`, with the workers'
+    marks added (D069), since it is the run's word, not the operator's. It names the ticket by its key alone, so the
+    poster puts it on that ticket at the site the operator named, and never where a worker's URL points. It is claimed
+    as a send is, so it is posted at most once. A comment the post refused, or that cannot be posted now, waits for the
+    operator to send, edit, or drop, as any draft does; one whose post ended without saying is `unconfirmed`.
+
+    Returns:
+        What was posted, failed, or left unconfirmed; nothing for a run with no ticket comment waiting.
+    """
+    outcome = Sent()
+    rendered = run_replies(conn, run_id)
+    if rendered is None or not rendered.ticket_drafts:
+        return outcome
+    trust = config.trust
+    # One transaction reads the draft, its text, and the ticket's privacy, and claims it, so an edit, a drop, or a
+    # private start lands wholly before the claim, and is seen, or after it.
+    with db.transaction(conn):
+        found = (
+            records.select(records.Draft)
+            .where("run_id = ?", run_id)
+            .where("kind = ?", DraftKind.TICKET)
+            .where("status = ?", DraftStatus.WAITING)
+            .one(conn)
+        )
+        if found is None:
+            return outcome
+        version = drafts.text_of(conn, found.id)
+        body = conversation.mark(version.body, trust.comment_prefix, trust.comment_suffix)
+        said = {"run_id": run_id, "draft": found.number, "ticket": found.ticket_key}
+        left = _not_postable(conn, config, found, body)
+        if left is not None:
+            _unclaim(conn, [found.id], why=f"canopy did not post it: {left}; send it yourself, or drop it")
+        else:
+            (
+                records.update(records.Draft)
+                .set(
+                    status=DraftStatus.SENDING,
+                    send_started_at=db.now(),
+                    send_version=version.version,
+                    sent_channel=HARNESS,
+                )
+                .where("id = ?", found.id)
+                .run(conn)
+            )
+    if left is not None:
+        log.warning("ticket comment left for the operator", extra={**said, "why": left})
+        return outcome
+    key = _Key(pr=None, issue=None, ticket=found.ticket_key)
+    source = _poster(config, key)
+    try:
+        _post(conn, source, runner, key=key, group=[found], outcome=outcome, log=log, submit=True, body=body)
+    except BaseException:
+        # Cut short, by a stop signal or anything else, after the claim: the post may have reached the tracker.
+        _unconfirmed(conn, [found], None, outcome)
+        raise
+    if outcome.failed:
+        log.warning("ticket comment left for the operator", extra={**said, "why": outcome.failed[0][1]})
+    return outcome
+
+
+def _not_postable(conn: sqlite3.Connection, config: Config, draft: records.Draft, body: str) -> str | None:
+    """Why the harness does not post a run's ticket comment now, or None when it may.
+
+    Returns:
+        The reason, in the harness's words: the ticket became private, no `tracker` source posts any more, or the
+        marks are not ones a reader would know the comment by.
+    """
+    trust = config.trust
+    if conversation.start_of(conn, draft.ticket_key) is not None:
+        return "the ticket is private now, and a private ticket's work never reaches the tracker"
+    if not notify_words(config.connect.tracker().post_cmd):
+        return "no [connect.sources] post_cmd posts to the ticket now"
+    if not conversation.worker_marked(body, trust.comment_prefix, trust.comment_suffix):
+        # Unmarked, it would read as the operator's own words, as `done_comments.note` refuses one too.
+        return "the workers' marks would not mark it, so it would read as your own"
+    return None
 
 
 def _deliver(
@@ -338,8 +438,8 @@ def _check_sendable(conn: sqlite3.Connection, draft: records.Draft, seen: str) -
         raise conversation.Refused("stale", _changed(draft, current))
 
 
-# What the operator does with a review they staged, which a refusal for it says.
-_FINISH = "submit or delete it on GitHub, and the next read of the PR settles it"
+#: What the operator does with a review they staged, which a refusal for it says.
+_FINISH: Final = "submit or delete it on GitHub, and the next read of the PR settles it"
 
 
 def _check_none_staged(conn: sqlite3.Connection, prs: Iterable[str]) -> None:
@@ -357,7 +457,7 @@ def _check_none_staged(conn: sqlite3.Connection, prs: Iterable[str]) -> None:
             .where("pr_url = ?", pr)
             .where("status = ?", ReviewDraftStatus.STAGED),
         )
-        if sql.execute(conn, staged).fetchone():
+        if records.exists(conn, staged):
             raise conversation.Refused("staged", f"{pr} holds a review you staged: {_FINISH}")
 
 
@@ -444,7 +544,8 @@ def _check_threads(
 def _newer_comments(conn: sqlite3.Connection, draft: records.Draft) -> list[records.ObservedReview]:
     """The comments on the draft's thread newer than its basis, but the operator's sent ones and a pending review's.
 
-    The operator sent theirs through canopy, and nobody else sees a pending review's.
+    The operator sent theirs through canopy, and nobody else sees a pending review's. Nor one the operator ignores
+    (DESIGN §30): a sign-off on the thread changes nothing a reply answers.
 
     Returns:
         The comments, oldest first.
@@ -469,6 +570,7 @@ def _newer_comments(conn: sqlite3.Connection, draft: records.Draft) -> list[reco
         .where("o.item = ?", ReviewItem.COMMENT)
         .where("o.thread_id = ?", draft.thread_id)
         .where("o.created_at > ?", draft.basis)
+        .where("o.ignored = 0")
         .where("o.id NOT IN ({})", sent)
         .where("NOT EXISTS ({})", pending)
         .order_by("o.created_at, o.id")
@@ -524,8 +626,12 @@ def _post(
     outcome: Sent,
     log: logs.TickAdapter,
     submit: bool,
+    body: str | None = None,
 ) -> None:
-    """Post one PR's drafts as one review, or stage them, or a ticket's draft as one comment, and record each's fate."""
+    """Post one PR's drafts as one review, or stage them, or a ticket's draft as one comment, and record each's fate.
+
+    `body`, for a ticket's draft, is the text to post in place of the draft's own: the harness's, marked.
+    """
     versions = {d.id: drafts.text_of(conn, d.id) for d in group}
     texts = {i: v.body for i, v in versions.items()}
     if key.pr is not None:
@@ -541,7 +647,9 @@ def _post(
             request["submit"] = False
     else:
         [draft] = group
-        request = {"issue": key.issue, "ticket": key.ticket, "body": texts[draft.id]}
+        # A ticket named by its key alone goes where the poster's own site names: the harness's ticket comments do.
+        named = {"issue": key.issue} if key.issue is not None else {}
+        request = {**named, "ticket": key.ticket, "body": texts[draft.id] if body is None else body}
     try:
         result = runner.run(
             notify_words(source.post_cmd),
@@ -573,7 +681,9 @@ def _post(
         else:
             _unconfirmed(conn, group, pending, outcome)
     elif end is not None:
-        _back(conn, group, outcome, f"nothing was posted: {said or 'the post command refused'}", end)
+        # Nothing was posted; or a stage stopped part way into the operator's own pending review, left as it was.
+        why = f"nothing was posted: {said or 'the post command refused'}"
+        _back(conn, group, outcome, _stopped_in_joined(group, lines, said) if end.get("joined") is True else why, end)
     elif key.pr is not None and pending is None:
         # It opened no review, so it posted nothing. A ticket's comment has no review: without an end it may be posted.
         _back(conn, group, outcome, f"nothing was posted: {said or 'the post command failed'}", None)
@@ -587,6 +697,27 @@ def _post(
             "staged": bool(end and end.get("staged")),
             "stderr": said,
         },
+    )
+
+
+def _stopped_in_joined(group: Sequence[records.Draft], lines: Mapping[str, Mapping[str, object]], said: str) -> str:
+    """Why a stage into the operator's own pending review stopped part way, by the replies the post says it holds.
+
+    Returns:
+        The reason, as each draft's `why` says it.
+    """
+    refused = said or "the post command refused"
+    replies = [d for d in group if d.kind is DraftKind.THREAD]
+    held = sum(1 for d in replies if f"comment:{d.comment_id}" in lines)
+    if not held:
+        # Counted by its replies alone: whether GitHub took the body before it stopped is not known, so not said.
+        return (
+            f"none of its replies are in your pending review on GitHub, which canopy left as it was, and staging again "
+            f"adds only what is missing: {refused}"
+        )
+    return (
+        f"GitHub refused part of it: {held} of its {len(replies)} replies are in your pending review on GitHub, which "
+        f"canopy left as it was, and staging again adds only what is missing: {refused}"
     )
 
 
@@ -630,16 +761,16 @@ def _left_pending(conn: sqlite3.Connection, pr: str) -> str | None:
     Returns:
         Its node id, or None when no post left one.
     """
-    row = sql.execute(
+    return records.fetch_value(
         conn,
+        str,
         sql.select("pending_review")
         .from_("drafts")
         .where("pr_url = ?", pr)
         .where("pending_review IS NOT NULL")
         .where_not_in("status", (DraftStatus.UNCONFIRMED, DraftStatus.STAGED))
         .limit(1),
-    ).fetchone()
-    return None if row is None else str(row["pending_review"])
+    )
 
 
 def _post_lines(stdout: str) -> dict[str, dict[str, object]]:
@@ -743,7 +874,7 @@ def _staged(
     outcome: Sent,
 ) -> None:
     """A stage that holds every draft in its pending review: each is `staged`, a reply known by its comment's id."""
-    node, review_id = _str(pending.get("review")), _int(pending.get("id"))
+    node, review_id = _opened(pending), _int(pending.get("id"))
     with db.transaction(conn):
         for d in group:
             # A thread's line names the comment it answered; the PR's own draft is the review's body.
@@ -764,6 +895,20 @@ def _staged(
                 .run(conn)
             )
     outcome.staged.extend(d for d in (drafts.get(conn, d.id) for d in group) if d is not None)
+    pr = group[0].pr_url if group else None
+    if pending.get("joined") is True and pr is not None:
+        outcome.joined.append(pr)
+
+
+def _opened(pending: Mapping[str, object]) -> str | None:
+    """The node id of the pending review the poster's `pending` line names, kept only for one canopy opened.
+
+    A later post deletes the pending review by that id, so a review the poster joined, the operator's own, keeps none.
+
+    Returns:
+        The node id, or None.
+    """
+    return None if pending.get("joined") is True else _str(pending.get("review"))
 
 
 def _back(
@@ -798,7 +943,7 @@ def _unconfirmed(
     outcome: Sent,
 ) -> None:
     """A post that may have posted: its drafts are unconfirmed until a read, or the operator, settles them."""
-    node = _str(pending.get("review")) if pending is not None else None
+    node = _opened(pending) if pending is not None else None
     review_id = _int(pending.get("id")) if pending is not None else None
     with db.transaction(conn):
         (
@@ -978,13 +1123,20 @@ def unsettled_prs(conn: sqlite3.Connection) -> list[str]:
     Returns:
         The PRs' URLs, in order.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("pr_url")
+    rows = (
+        records.view(_Pr)
         .unique()
         .from_("drafts")
         .where_in("status", (DraftStatus.UNCONFIRMED, DraftStatus.STAGED))
         .where("pending_review_id IS NOT NULL")
-        .order_by("pr_url"),
+        .order_by("pr_url")
+        .all(conn)
     )
-    return [str(r["pr_url"]) for r in rows]
+    return [str(r.pr_url) for r in rows]
+
+
+@dataclass(frozen=True)
+class _Pr(records.View):
+    """A PR some draft names, by its URL."""
+
+    pr_url: str | None

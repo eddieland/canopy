@@ -20,6 +20,7 @@ const WORKER: AgentModel = {
     source: 'ticket',
     variant: null,
     dropped_variant: null,
+    rule: null,
     last_served: 'acme/deep-2',
 }
 const PLANNER: AgentModel = {
@@ -28,6 +29,7 @@ const PLANNER: AgentModel = {
     source: 'config',
     variant: null,
     dropped_variant: null,
+    rule: null,
     last_served: 'acme/old-0',
 }
 const MODELS: AgentModel[] = [
@@ -39,6 +41,7 @@ const MODELS: AgentModel[] = [
         source: 'default',
         variant: null,
         dropped_variant: null,
+        rule: null,
         last_served: 'acme/fast-1',
     },
 ]
@@ -51,6 +54,7 @@ const AT_HIGH: AgentModel = {
     source: 'config',
     variant: 'high',
     dropped_variant: null,
+    rule: null,
     last_served: 'acme/deep-2',
 }
 /** The server's answer to the reviewer's choice of acme/deep-2. */
@@ -60,6 +64,7 @@ const CHOSEN: AgentModel = {
     source: 'ticket',
     variant: null,
     dropped_variant: null,
+    rule: null,
     last_served: 'acme/fast-1',
 }
 
@@ -275,6 +280,7 @@ describe('TicketModels', () => {
             source: 'default',
             variant: null,
             dropped_variant: null,
+            rule: null,
             last_served: null,
         })
         renderModels()
@@ -335,6 +341,7 @@ describe('TicketModels', () => {
                 source: 'ticket',
                 variant: null,
                 dropped_variant: null,
+                rule: null,
                 last_served: null,
             },
         ])
@@ -462,6 +469,7 @@ describe('TicketModels', () => {
             source: 'ticket',
             variant: null,
             dropped_variant: 'high',
+            rule: null,
         })
         renderModels([AT_HIGH])
         const list = openPicker('planner model: acme/deep-2@high')

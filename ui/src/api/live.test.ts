@@ -303,11 +303,24 @@ describe('applyStreamEvent', () => {
         const stretches = [
             { repo: 'web', shown_sha: 'a1b2c3d', pushed_sha: 'e4f5a6b', diff: null, diff_removed_after_days: null },
         ]
+        const range = {
+            repo: 'web',
+            start_sha: 'a1b2c3d',
+            start_on_base: false,
+            end_sha: 'e4f5a6b',
+            unpushed_sha: null,
+            files_changed: 1,
+            lines_added: 2,
+            lines_removed: 0,
+        }
+        const files = [{ path: 'a.ts', old_path: null, added: 2, removed: 0 }]
+        const changes = [{ range, files, diff_kept: false, missing: 'gone', removed_after_days: null, pr_url: null }]
         client.setQueryData(keys.run(first.id), {
             ...first,
             checklist: answers,
             checklist_stretches: stretches,
             checklist_stretches_left_out: 2,
+            changes,
             feedback_plan: plan,
         })
 
@@ -319,8 +332,9 @@ describe('applyStreamEvent', () => {
             shown?.checklist,
             shown?.checklist_stretches,
             shown?.checklist_stretches_left_out,
+            shown?.changes,
             shown?.feedback_plan,
-        ]).toEqual([9, answers, stretches, 2, plan])
+        ]).toEqual([9, answers, stretches, 2, changes, plan])
         expect(client.getQueryState(keys.run(first.id))?.isInvalidated).toBe(false)
 
         // Ended, the list names no worktrees for it: the page keeps the ones it worked in.
@@ -415,6 +429,33 @@ describe('applyStreamEvent', () => {
         // Its output with it: the overseer's stderr is written as the tick ends.
         expect(client.getQueryState(keys.tickOutput(3))?.isInvalidated).toBe(true)
         expect(client.getQueryState(keys.tickTranscript(2))?.isInvalidated).toBe(false)
+    })
+
+    it('keeps the run the stream sent over an older read of it still on its way', async () => {
+        const [first] = mockRuns
+        if (!first) {
+            throw new Error('fixtures are empty')
+        }
+        const client = new QueryClient()
+        client.setQueryData(keys.run(first.id), first)
+        // A card opens on the run and reads it again; the server's answer, the run as it was, is slow to come.
+        const answered: { with?: (run: Run) => void } = {}
+        const answer = new Promise<Run>((resolve) => {
+            answered.with = resolve
+        })
+        const read = client.query({ queryKey: keys.run(first.id), queryFn: () => answer, staleTime: 0 })
+        const cut = read.then(
+            () => null,
+            (error: unknown) => error,
+        )
+        await Promise.resolve()
+
+        applyStreamEvent(client, { type: 'runs.updated', runs: [{ ...first, cost_usd: 9 }] })
+        answered.with?.(first)
+        await cut
+
+        expect(client.getQueryData<Run>(keys.run(first.id))?.cost_usd).toBe(9)
+        expect(client.getQueryState(keys.run(first.id))?.fetchStatus).toBe('idle')
     })
 
     it('marks the worktrees stale when a run starts or ends, not when its cost moves', () => {

@@ -2,21 +2,23 @@
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Final
 
 import pytest
 
-from canopy.core import agent_models, config
+from canopy.core import agent_models, config, db, model_limits
 from canopy.core.config import ConfigError
-from canopy.infra import procs
+from canopy.infra import procs, resources
 from canopy.runtime import agents
 from canopy.runtime.agents import Model
 from canopy.runtime.implementation import Version
 from canopy.runtime.report import ModelList
-from tests.conftest import CanopyEnv
+from tests.conftest import CanopyEnv, Journals
 
-MODEL = "acme/fake-model-1"
-OTHER = "acme/fake-model-2"
+MODEL: Final = "acme/fake-model-1"
+OTHER: Final = "acme/fake-model-2"
 
 
 def test_each_role_chooses_for_its_agents(canopy_env: CanopyEnv) -> None:
@@ -96,28 +98,38 @@ def test_the_models_are_private(canopy_env: CanopyEnv) -> None:
         ),
         (
             "worker_cmd",
-            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-worker --model a/b",
+            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-worker --format json --model a/b",
             "worker",
         ),
         (
             "private_worker_cmd",
-            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-worker-private --model=a/b",
+            (
+                "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-worker-private --format json "
+                "--model=a/b"
+            ),
             "worker",
         ),
-        ("plan_cmd", "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-planner -m a/b", "planner"),
+        (
+            "plan_cmd",
+            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-planner --format json -m a/b",
+            "planner",
+        ),
         (
             "review_cmd",
-            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-reviewer -m a/b",
+            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-reviewer --format json -m a/b",
             "reviewer",
         ),
         (
             "chore_cmd",
-            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-chore --model a/b",
+            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-chore --format json --model a/b",
             "chore",
         ),
         (
             "review_cmd",
-            "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-reviewer --variant high",
+            (
+                "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-reviewer --format json "
+                "--variant high"
+            ),
             "reviewer",
         ),
         ("worker_cmd_prefix", "wrap --model a/b --", "worker or runtime.models.planner"),
@@ -150,9 +162,15 @@ def test_a_wrapper_may_take_a_short_option_of_its_own(canopy_env: CanopyEnv) -> 
 @pytest.mark.parametrize(
     ("template", "model"),
     [
-        ("env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-worker {prompt}", Model(MODEL)),
-        ("env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-worker-private {prompt}", Model(MODEL)),
-        ("env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-planner {prompt}", None),
+        (
+            "env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-worker --format json {prompt}",
+            Model(MODEL),
+        ),
+        (
+            "env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-worker-private --format json {prompt}",
+            Model(MODEL),
+        ),
+        ("env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-planner --format json {prompt}", None),
         # The operator's own agent: its model is the runtime's choice, not canopy's.
         ("env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent my-agent {prompt}", None),
     ],
@@ -164,6 +182,28 @@ def test_a_template_asks_for_the_model_of_the_agent_it_runs(template: str, model
 def test_a_listed_model_passes_the_check(opencode_state: Path, tmp_path: Path) -> None:
     opencode_state.write_text(json.dumps({"models": [MODEL]}))
     agent_models.check(procs.SubprocessRunner(), tmp_path, Model(MODEL), version=Version.ONE)
+
+
+def test_a_check_keeps_the_window_of_each_model_the_list_gives_one_for(
+    opencode_state: Path,
+    tmp_path: Path,
+    journals: Journals,
+) -> None:
+    """A run records the window its model was listed with, not a later listing's (DESIGN §13)."""
+    conn = journals.open(tmp_path / db.DB_FILE_NAME)
+    db.migrate(conn, resources.migrations_dir())
+    limits = {MODEL: {"context": 128000, "input": 64000, "output": 16000}, OTHER: {"context": 200000}}
+    opencode_state.write_text(json.dumps({"models": [MODEL, OTHER, "acme/limitless"], "limits": limits}))
+    agent_models.check(procs.SubprocessRunner(), tmp_path, Model(MODEL), version=Version.TWO, conn=conn)
+    kept = model_limits.of_models(conn, [MODEL, OTHER, "acme/limitless"])
+    assert {m: (k.input_limit, k.context_limit) for m, k in kept.items()} == {
+        MODEL: (64000, 128000),
+        OTHER: (None, 200000),
+    }
+    # With no journal, as a check outside a workspace runs, nothing is kept.
+    opencode_state.write_text(json.dumps({"models": [MODEL], "limits": {MODEL: {"context": 8000}}}))
+    agent_models.check(procs.SubprocessRunner(), tmp_path, Model(MODEL), version=Version.TWO)
+    assert model_limits.of_models(conn, [MODEL])[MODEL].context_limit == 128000
 
 
 def test_a_variant_is_looked_up_among_its_models_variants(opencode_state: Path, tmp_path: Path) -> None:
@@ -196,8 +236,13 @@ def test_a_model_not_listed_or_a_list_not_read_is_refused(opencode_state: Path, 
     assert "`opencode models --verbose` exited 1" in failed.value.reason
 
 
-CHORE_CMD = "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-chore --format json {prompt}"
-OWN_CMD = "opencode run --agent sentry-triage --format json {prompt}"
+CHORE_CMD: Final = "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-chore --format json {prompt}"
+OWN_CMD: Final = "opencode run --agent sentry-triage --format json {prompt}"
+#: A command as `canopy chore install` writes one for a chore that comes with its agent.
+INSTALLED_CMD: Final = (
+    "env OPENCODE_CONFIG_DIR=/ws/.canopy/chore-agents/briefing opencode run --agent canopy-briefing --format json "
+    "{prompt}"
+)
 
 
 def chore(**keys: object) -> dict[str, object]:
@@ -238,11 +283,13 @@ def test_a_chore_with_a_model_of_its_own_runs_its_own_copy_of_the_chore_agent(ca
         ),
         # The chore's agent's model is canopy's to choose, `runtime.models.chore`, whether or not it chooses one.
         ({"cmd": f"{CHORE_CMD} -m {MODEL}"}, "Set model in this table instead"),
+        # So is the model of the agent installed with a chore.
+        ({"cmd": f"{INSTALLED_CMD} -m {MODEL}"}, "Set model in this table instead"),
     ],
 )
 def test_a_chore_whose_model_and_command_could_disagree_is_refused(
     canopy_env: CanopyEnv,
-    keys: dict[str, object],
+    keys: Mapping[str, object],
     error: str,
 ) -> None:
     canopy_env.configure(canopy_env.user_file, {"chores": chore(**keys)})
@@ -260,7 +307,9 @@ def test_a_chore_model_with_a_chore_cmd_that_runs_another_agent_is_refused(canop
     canopy_env.configure(
         canopy_env.user_file,
         {
-            "runtime": {"chore_cmd": "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent my-chore"},
+            "runtime": {
+                "chore_cmd": "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent my-chore --format json",
+            },
             "chores": chore(model=MODEL),
         },
     )
@@ -297,12 +346,44 @@ def test_config_names_each_roles_model_and_each_chores_and_where_it_comes_from(c
     }
 
 
+def test_a_chore_that_runs_the_agent_installed_with_it_takes_its_model_or_the_chores(canopy_env: CanopyEnv) -> None:
+    """Config's models reach that agent, whose definition canopy writes, with no copy of the chore's agent made."""
+    canopy_env.configure(
+        canopy_env.user_file,
+        {
+            "runtime": {"models": {"chore": MODEL}},
+            "chores": {
+                "briefing": {"prompt": "~/briefing.md", "every_minutes": 60, "cmd": INSTALLED_CMD},
+                "health": {
+                    "prompt": "~/health.md",
+                    "every_minutes": 60,
+                    "cmd": INSTALLED_CMD.replace("briefing", "health"),
+                    "model": f"{OTHER}@low",
+                },
+                # In a config directory of the operator's own, the agent is theirs.
+                "mine": {"prompt": "~/mine.md", "every_minutes": 60, "cmd": INSTALLED_CMD.replace("chore-agents/", "")},
+            },
+        },
+    )
+    cfg = config.load(canopy_env.root, canopy_env.user_file)
+    installed = agent_models.installed_agent(cfg.chores["briefing"].cmd)
+    assert installed == Path("/ws/.canopy/chore-agents/briefing/agents/canopy-briefing.md")
+    assert {name: agent_models.of_chore(cfg, c) for name, c in cfg.chores.items()} == {
+        "briefing": agent_models.Chosen(Model(MODEL), "config"),
+        "health": agent_models.Chosen(Model(OTHER, "low"), "chore"),
+        "mine": agent_models.Chosen(None, "agent", "canopy-briefing"),
+    }
+    assert agent_models.chores(cfg) == {}
+
+
 def test_every_chore_runs_an_agent_of_the_operators_own_when_the_chore_command_does(canopy_env: CanopyEnv) -> None:
     canopy_env.configure(
         canopy_env.user_file,
         {
             "runtime": {
-                "chore_cmd": "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent my-chore {prompt}",
+                "chore_cmd": (
+                    "env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent my-chore --format json {prompt}"
+                ),
                 "models": {"chore": MODEL},
             },
             "chores": chore(),

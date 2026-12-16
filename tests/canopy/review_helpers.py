@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Unpack
+from typing import Final, Unpack
 
 from canopy.cli.main import main
 from canopy.core import db
@@ -23,9 +23,9 @@ from tests.canopy.helpers import (
 )
 from tests.conftest import GitPool, git
 
-# A PR the loop opened.
-PR = "https://github.com/acme/api/pull/7"
-FINDINGS = {
+#: A PR the loop opened.
+PR: Final = "https://github.com/acme/api/pull/7"
+FINDINGS: Final = {
     "status": "done",
     "verdict": "findings",
     "impact": "normal",
@@ -39,12 +39,12 @@ FINDINGS = {
         },
     ],
 }
-CLEAN = {"status": "done", "verdict": "clean", "impact": "low", "summary": "Nothing found."}
+CLEAN: Final = {"status": "done", "verdict": "clean", "impact": "low", "summary": "Nothing found."}
 #: A coworker's PR, which the loop did not open: a `review.query` match, whose review has a draft (DESIGN §34).
-THEIRS = "https://github.com/acme/api/pull/8"
+THEIRS: Final = "https://github.com/acme/api/pull/8"
 #: The reviewer's report on the commit `feature_commit` pushes, which adds `retry.py`'s two lines: one finding on a line
 #: of the diff, one on a file the diff does not touch.
-REPORT = {
+REPORT: Final = {
     "status": "done",
     "verdict": "findings",
     "impact": "normal",
@@ -55,9 +55,9 @@ REPORT = {
     ],
 }
 #: What `REPORT`'s draft makes of its finding on a line of the diff: a comment on it.
-ON_LINE = Comment("retry.py", 1, "loops forever\n\nNothing ends it.", finding=1)
+ON_LINE: Final = Comment("retry.py", 1, "loops forever\n\nNothing ends it.", finding=1)
 #: What it makes of its finding off the diff: a part of the body.
-OFF_DIFF = "`tests/test_retry.py:3`\n\nno tests\n\nAdd one."
+OFF_DIFF: Final = "`tests/test_retry.py:3`\n\nno tests\n\nAdd one."
 
 
 def run_inline(
@@ -86,13 +86,15 @@ def reviewer_reports(
     report: object,
     *commands: list[str],
     tools: Sequence[Called] = (),
+    then_tools: Sequence[Called] = (),
     **behavior: Unpack[Behavior],
 ) -> Iterator[None]:
-    """Until the block ends, the fake reviewer prints `report`, verbatim if it is a string.
+    """Until the block ends, the fake reviewer reports `report`, or prints it if it is a string, which reports nothing.
 
-    It prints it after making the calls `tools` names and running `commands`, if given.
+    It does so after making the calls `tools` names, running `commands`, and making the calls `then_tools` names, if
+    given.
     """
-    with scripted("REVIEWER", reported(report, commands, tools), behavior):
+    with scripted("REVIEWER", reported(report, commands, tools, then_tools), behavior):
         yield
 
 

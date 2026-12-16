@@ -28,7 +28,7 @@ import stat
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import agent_models, bash_allows, commit_hooks, prompts, replies
 from canopy.core.config import NO_TEMPERATURE
@@ -48,10 +48,10 @@ if TYPE_CHECKING:
 # Kept importable from here: the features catch `DefinitionsError` as the snapshot's.
 __all__ = ["RUNTIME_DIR", "DefinitionsError", "digest", "ensure", "prune", "rules", "run_prompt", "sources"]
 
-RUNTIME_DIR = "runtime"
-_TMP_PREFIX = ".tmp-"
-# A temporary directory this old belongs to a process that died mid-copy; a copy takes well under a second.
-_STALE_TMP_SECONDS = 3600
+RUNTIME_DIR: Final = "runtime"
+_TMP_PREFIX: Final = ".tmp-"
+#: A temporary directory this old belongs to a process that died mid-copy; a copy takes well under a second.
+_STALE_TMP_SECONDS: Final = 3600
 
 
 def sources(
@@ -76,7 +76,7 @@ def sources(
 
 # The runtime `config` runs, or the default without one.
 def _version(config: Config | None) -> Version:
-    return Version.ONE if config is None else config.runtime.version
+    return Version.TWO if config is None else config.runtime.version
 
 
 def rules(
@@ -230,7 +230,8 @@ def _checked(snapshot: Path) -> Path:
 def prune(state_dir: Path, keep: Path) -> list[Path]:
     """Remove snapshots other than `keep`, and temporary directories a dead process left. Returns what was removed.
 
-    Call it only when no run is live: a run of an earlier canopy may still be loading its snapshot.
+    Call it only when no run of any kind is live: a run of an earlier canopy may still be loading its snapshot, and
+    OpenCode 2 reads a run's agent from it again while the run goes on.
 
     Returns:
         The directories removed, in name order; empty when there is no runtime directory.

@@ -4,11 +4,13 @@
 their text, reasoning, tool output, title, and paths redacted. Each assistant message names the model that wrote it,
 `{providerID, id, variant}`, the variant only when not the model's default, and what it cost; only those, each
 message's `id`, and the session's `version` where it names the OpenCode that made it, are read. A model run at a variant
-is named as OpenCode 2 spells it, `anthropic/claude-opus#high`, so each variant counts on its own. A reply's `id` is
-the `messageID` its call's events name (`canopy.runtime.opencode2.transcript`), so a session more than one model served
-says which wrote each call. OpenCode looks a session up by its id alone, in the one database that holds every
-project's sessions, so any directory finds it. One it does not have it names on stderr, `Session not found: ID`, and
-exits 1.
+is named as canopy's config spells it, `anthropic/claude-opus@high`, not as OpenCode 2 does, `#high`, so each variant
+counts on its own and reads as the one asked for, under either runtime (`canopy.runtime.opencode2.sessions`). A
+reply's `id` is the `messageID` its call's events name (`canopy.runtime.opencode2.transcript`), so a session more than
+one model served says which wrote each call. Each time OpenCode compacted the session, a `compaction` message took the
+place of what it had said, so those are counted too. OpenCode looks a session up by its id alone, in the one database
+that holds every project's sessions, so any directory finds it. One it does not have it names on stderr, `Session not
+found: ID`, and exits 1.
 
 A sandboxed run's session is not there but in its role's own database (DESIGN §24), which the export is never pointed
 at, so a session OpenCode does not have is looked for there, as OpenCode 1's reader looks
@@ -26,13 +28,14 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
 
 from canopy.infra import procs
 from canopy.runtime.opencode import sessions
 from canopy.runtime.opencode2.invocation import STANDALONE
+from canopy.runtime.opencode2.sessions import VARIANT_MARK
 from canopy.runtime.report import (
     MAX_COST_USD,
     MAX_MODEL_NAME,
@@ -46,22 +49,24 @@ from canopy.runtime.report import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from pathlib import Path
 
 #: How long one export may take: it starts OpenCode's server, which reads its config and plugins, then the session.
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS: Final = 60
 #: The command, as canopy's words for a failure name it.
-COMMAND = "opencode session export --sanitize"
+COMMAND: Final = "opencode session export --sanitize"
 #: What OpenCode prints on stderr for a session it does not have.
-NOT_FOUND = "Session not found"
+NOT_FOUND: Final = "Session not found"
+#: The type of the message a compaction of the session leaves.
+COMPACTION: Final = "compaction"
 #: In a sandbox role's database, the version of OpenCode that made a session, by its id.
-SESSION_SQL = "SELECT version FROM session_v2 WHERE id = ?"
+SESSION_SQL: Final = "SELECT version FROM session_v2 WHERE id = ?"
 #: Its messages, by its id and at most how many, in the order OpenCode wrote them: each one's id and type, and of its
 #: data, as JSON, only the fields `_Message` reads, which SQLite takes out of each, as OpenCode 1's reader does
 #: (`canopy.runtime.opencode.session_models.MESSAGES_SQL`): a reply's data holds its content, which may be long. An id
 #: longer than any canopy keeps (`MESSAGE_ID_RE`) is left out, and its message with its model and cost kept.
-MESSAGES_SQL = """
+MESSAGES_SQL: Final = """
 SELECT CASE WHEN length(id) <= 100 THEN id END, type, data FROM (
     SELECT id, type, seq, json_object(
         'model', json_object(
@@ -78,8 +83,8 @@ WHERE length(type) <= 64 AND length(data) <= 1024
 ORDER BY seq
 LIMIT ?
 """
-# Where a JSON object starts a line.
-_OBJECT_RE = re.compile(r"^\{", re.MULTILINE)
+#: Where a JSON object starts a line.
+_OBJECT_RE: Final = re.compile(r"^\{", re.MULTILINE)
 
 
 class _Model(BaseModel):
@@ -137,7 +142,7 @@ def read(runner: procs.Runner, *, cwd: Path, session_id: str) -> SessionModels:
         return SessionModels("failed", error=f"`{COMMAND}` printed what canopy cannot read")
     named = exported.info.version if exported.info is not None else None
     version = runtime_version(named if isinstance(named, str) else None)
-    return _found(exported.messages, version)
+    return _found(exported.messages, version, sum(m.type == COMPACTION for m in exported.messages))
 
 
 class _FailedError(Exception):
@@ -152,13 +157,22 @@ def _from_sandbox(session_id: str) -> SessionModels:
         return SessionModels("missing")
     named, rows = found
     messages = tuple(m for row in rows if (m := _message(row)) is not None)
-    return _found(messages, runtime_version(named if isinstance(named, str) else None))
+    # Counted from the rows, as a compaction names no model and so is no message `_message` reads.
+    compactions = sum(row[1] == COMPACTION for row in rows)
+    return _found(messages, runtime_version(named if isinstance(named, str) else None), compactions)
 
 
-# The models that wrote `messages`, and, when more than one did, which wrote each reply, as OpenCode 1's reader says.
-def _found(messages: tuple[_Message, ...], version: str | None) -> SessionModels:
+# The models that wrote `messages`, and, when more than one did, which wrote each reply, as OpenCode 1's reader says,
+# with the session's `compactions`.
+def _found(messages: tuple[_Message, ...], version: str | None, compactions: int) -> SessionModels:
     models, replies = _models(messages)
-    return SessionModels("found", models, replies=replies if len(models) > 1 else {}, runtime_version=version)
+    return SessionModels(
+        "found",
+        models,
+        replies=replies if len(models) > 1 else {},
+        runtime_version=version,
+        compactions=compactions,
+    )
 
 
 # A message's row, its id, type, and data as JSON, as the export prints the message; None for one canopy cannot read.
@@ -219,14 +233,14 @@ def _parse(printed: str) -> _Export | None:
 
 
 # Each model's replies, the most costly first, and the model of each reply whose id is a message's, by its id.
-def _models(messages: tuple[_Message, ...]) -> tuple[tuple[ModelUse, ...], dict[str, str]]:
+def _models(messages: Iterable[_Message]) -> tuple[tuple[ModelUse, ...], dict[str, str]]:
     found: dict[str, ModelUse] = {}
     replies: dict[str, str] = {}
     for message in messages:
         model = message.model
         if message.type != "assistant" or model is None:
             continue
-        variant = f"#{model.variant}" if model.variant else ""
+        variant = f"{VARIANT_MARK}{model.variant}" if model.variant else ""
         name = _name(f"{model.provider}/{model.id}{variant}")
         if name not in found and len(found) >= MAX_MODELS:
             name = OTHER_MODELS

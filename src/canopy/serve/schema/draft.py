@@ -70,7 +70,7 @@ class Draft(Model):
     thread_id: str | None = None
     """For a thread's draft, the thread a read found that comment on; None until one did."""
     issue_url: str | None = None
-    """For a ticket's draft, the issue it goes to, as the worker named it: shown for the operator to check."""
+    """For a ticket's draft, the issue it goes to: the tracker's page for it, or the worker's URL without one."""
     why: str | None = None
     """The harness's words for its latest change of status, such as why it was refused."""
     text: str
@@ -94,6 +94,21 @@ class Draft(Model):
     """For a thread's draft whose run followed a feedback plan covering its thread, the item it started from."""
 
 
+class UnsentDrafts(Model):
+    """The drafts for one PR, or for one ticket itself, that wait on the operator, as the attention list counts them."""
+
+    ticket_key: str
+    """The ticket the drafts' runs were for."""
+    ticket_title: str | None = None
+    """That ticket's title, as the overseer named it; None until it does."""
+    pr_url: str | None = None
+    """The PR the drafts are for, whose page sends them; None for the ticket's own, sent where they are listed."""
+    since: datetime
+    """When the oldest of them was drafted."""
+    drafts: list[Draft]
+    """The drafts, by run and number: each unchecked, waiting, or staged."""
+
+
 class ThreadComment(Model):
     """One comment on a PR's review thread, as canopy's reader last read it: someone else's text, untrusted."""
 
@@ -111,6 +126,8 @@ class ThreadComment(Model):
     """Its URL on GitHub."""
     operator_sent: bool
     """Whether the operator sent it through canopy."""
+    ignored: bool
+    """Whether `connect.ignore_comments` names it: canopy reads it as no feedback."""
 
 
 class Thread(Model):
@@ -138,8 +155,22 @@ class Thread(Model):
     """The drafts that answer it, the newest run's last."""
 
 
+class MissingDiff(Model):
+    """Why a PR's page has no diff to put its threads on: the latest run that left its work on origin kept none."""
+
+    run: int
+    """The run: the latest of the PR's unit that recorded what it left on origin."""
+    missing: str | None = None
+    """Why its end kept no diff of the branch; None when it kept one that is gone since."""
+    removed_after_days: int | None = None
+    """Retention removed the diff, this many days after the run ended (DESIGN §26); None when it did not."""
+
+
 class PullRequestThreads(Model):
-    """A PR's review threads on the diff of the latest run that kept one, and the drafts waiting to be sent."""
+    """A PR's review threads on the diff of the latest run that kept one, and the drafts waiting to be sent.
+
+    The threads sit on the diff under every `trust.review_replies` setting: every run keeps one (DESIGN §45).
+    """
 
     url: str
     """The PR's URL."""
@@ -155,6 +186,9 @@ class PullRequestThreads(Model):
     """The commit the diff was taken at, when it was kept."""
     diff: ReviewDiff | None = None
     """The diff; None when no run kept one."""
+    diff_missing: MissingDiff | None = None
+    """Why there is no diff, from the latest run of the PR's unit that recorded what it left on origin (DESIGN §45);
+    None while there is one, or when no run recorded what it left."""
     threads: list[Thread]
     """Its review threads, in file order, then by line."""
     pr_drafts: list[Draft]
@@ -222,3 +256,5 @@ class DraftsSent(Model):
     """The drafts whose post ended without saying whether it submitted, until a read of the PR settles them."""
     staged: list[Draft]
     """The drafts a stage put in a pending review, for the operator to submit on GitHub."""
+    joined: list[str] = []
+    """The PRs whose staged drafts went into the operator's own pending review there, keeping what it held."""

@@ -1,6 +1,7 @@
 // Typed fixtures for unit tests, a few of the rows canopy/serve/mock/ seeds its journal with. The dev server and the
 // end-to-end tests get the whole seeded journal from `python -m canopy.serve --mock`.
 import type {
+    AttachmentLimits,
     Attachments,
     AttentionItem,
     Capacity,
@@ -24,15 +25,18 @@ import type {
     TaskRun,
     TaskSummary,
     TicketSummary,
+    UnsentDrafts,
 } from './types'
 
-/** A ticket's or a task's attachments while it has none, under the default limits (DESIGN §22). */
-export const mockNoAttachments: Attachments = {
-    items: [],
+/** The default limits on a ticket's, a task's, or an epic's attachments: five files, 512 KiB each, 1 MiB in all. */
+export const mockAttachmentLimits: AttachmentLimits = {
     max_files: 5,
     max_file_bytes: 512 * 1024,
     max_total_bytes: 1024 * 1024,
 }
+
+/** A ticket's, a task's, or an epic's attachments while it has none, under the default limits (DESIGN §22). */
+export const mockNoAttachments: Attachments = { items: [], ...mockAttachmentLimits }
 
 /** The default `[capacity]`: two workers, one review among them, and one chore apart. */
 export const mockCapacity: Capacity = { workers: 2, reviews: 1, chores: 1 }
@@ -90,6 +94,9 @@ export const mockRuns: Run[] = [
         checklist: [],
         checklist_stretches: [],
         checklist_stretches_left_out: 0,
+        changes: [],
+        ranges: [],
+        records_changes: false,
     },
     {
         id: 42,
@@ -126,6 +133,9 @@ export const mockRuns: Run[] = [
         checklist: [],
         checklist_stretches: [],
         checklist_stretches_left_out: 0,
+        changes: [],
+        ranges: [],
+        records_changes: false,
     },
 ]
 
@@ -288,6 +298,7 @@ export const mockEpics: EpicSummary[] = [
         stopped_at: '2026-10-08T11:59:00Z',
         standing: 'stopped',
         members: 0,
+        planned: false,
         entries: null,
         entries_with_members: 0,
     },
@@ -302,6 +313,7 @@ export const mockEpics: EpicSummary[] = [
         stopped_at: null,
         standing: 'planning',
         members: 0,
+        planned: false,
         entries: null,
         entries_with_members: 0,
     },
@@ -318,6 +330,7 @@ export const mockEpics: EpicSummary[] = [
         stopped_at: null,
         standing: 'proposed',
         members: 0,
+        planned: true,
         entries: 3,
         entries_with_members: 0,
     },
@@ -335,6 +348,7 @@ export const mockEpics: EpicSummary[] = [
         stopped_at: null,
         standing: 'approved',
         members: 3,
+        planned: true,
         entries: 4,
         entries_with_members: 2,
     },
@@ -424,6 +438,7 @@ export const mockEpicDetails: EpicDetail[] = [
             },
         ],
         messages: [],
+        attachments: mockNoAttachments,
         plan: {
             id: 1,
             run_id: 1,
@@ -549,6 +564,9 @@ export const mockEpicDetails: EpicDetail[] = [
                 channel: 'web',
                 run_id: null,
                 task_run_id: null,
+                to_run: null,
+                delivered_at: null,
+                fetched_at: null,
                 answers: null,
                 body:
                     'Drop the web half: the account page already reads the same API, so the two cannot drift. Keep ' +
@@ -556,6 +574,7 @@ export const mockEpicDetails: EpicDetail[] = [
                 comment: null,
             },
         ],
+        attachments: mockNoAttachments,
         plan: {
             id: 3,
             run_id: 3,
@@ -642,6 +661,7 @@ export const mockEpicDetails: EpicDetail[] = [
             },
         ],
         messages: [],
+        attachments: mockNoAttachments,
         plan: null,
         outline: null,
     },
@@ -652,6 +672,7 @@ export const mockEpicDetails: EpicDetail[] = [
         max_plan_attempts: 3,
         runs: [],
         messages: [],
+        attachments: mockNoAttachments,
         plan: null,
         outline: null,
     },
@@ -891,6 +912,18 @@ export function draft(fields: Partial<Draft> = {}): Draft {
     }
 }
 
+/** PR 88's unsent drafts: run 45's reply to alice's thread, for ABC-099, `fields` over it. */
+export function unsentDrafts(fields: Partial<UnsentDrafts> = {}): UnsentDrafts {
+    return {
+        ticket_key: 'ABC-099',
+        ticket_title: 'Debounce search input',
+        pr_url: 'https://github.com/acme/web/pull/88',
+        since: '2026-10-08T11:38:00Z',
+        drafts: [draft()],
+        ...fields,
+    }
+}
+
 /**
  * Review 5's draft of a review on Carol's PR 14, waiting at its first version: the reviewer's body and a finding off
  * the diff in the body, and a comment made from finding 1 on line 15 of the diff's first file, `fields` over it.
@@ -962,6 +995,7 @@ export function reviewThread(fields: Partial<ReviewThread> = {}): ReviewThread {
                 body: 'Can it move into a `finally`?',
                 url: 'https://github.com/acme/web/pull/88#discussion_r2468013579',
                 operator_sent: false,
+                ignored: false,
             },
         ],
         drafts: [draft()],
@@ -979,6 +1013,7 @@ export function pullRequestThreads(fields: Partial<PullRequestThreads> = {}): Pu
         diff_run: null,
         diff_head: null,
         diff: null,
+        diff_missing: null,
         threads: [reviewThread()],
         pr_drafts: [],
         unplaced: [],
@@ -1028,6 +1063,7 @@ export function feedbackPlan(fields: Partial<FeedbackPlan> = {}): FeedbackPlan {
         approved_message: null,
         spent_run: null,
         path: '/home/op/acme/.canopy/plans/ABC-099/46.md',
+        archive_name: '46-PROPOSED-feedback-review-of-acme-web-88.md',
         text: '# Feedback plan: ABC-099\n\n### Item 2468013579: change\n\nMove it into a `finally`.\n',
         problem: null,
         items: [

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { Eraser, GitPullRequestDraft, Send, Undo2 } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 
 import { dropDraft, editDraft, refreshThreads, sendDrafts, stageDrafts } from '@/api/mutations'
 import { pullRequestThreadsQuery } from '@/api/queries'
@@ -24,12 +24,16 @@ import { Chip, Word } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { cardFrame, OnDiffLineContext, useOnDiffLine } from '@/hooks/use-on-diff-line'
 import { useToast } from '@/hooks/use-toast'
 import {
     DRAFT_TONE,
+    DRAFTS_ANCHOR,
+    DRAFT_ANCHOR_PREFIX,
     REACTIONS,
     REACTION_LOOKS,
     draftAnchor,
+    draftLine,
     listDrafts,
     movedHead,
     open,
@@ -49,13 +53,15 @@ import {
 } from '@/lib/outcomes'
 import type { Placed } from '@/lib/reviews'
 import { shortSha, threadAnchor } from '@/lib/reviews'
+import { missingDiffText } from '@/lib/run-changes'
 import { cn } from '@/lib/utils'
 
 /**
  * A PR's review threads on the diff its latest run kept, each draft under the thread it answers (DESIGN §29, On the
- * PR's diff): what canopy's reader last read of the PR, never a worker's copy. A thread sits at its line, under its
- * file when the diff does not show the line or it is outdated, or in a Not in the diff panel. Its comments and every
- * draft are plain text, every hidden character named, a comment's `<details>` blocks folded. A draft is edited,
+ * PR's diff): what canopy's reader last read of the PR, never a worker's copy. Every run keeps that diff, so the
+ * threads sit on it under every `trust.review_replies` setting, drafts or none (§45). A thread sits at its line, under
+ * its file when the diff does not show the line or it is outdated, or in a Not in the diff panel. Its comments and
+ * every draft are plain text, every hidden character named, a comment's `<details>` blocks folded. A draft is edited,
  * dropped, or sent where it sits; the head panel lists every draft with a link to its card, and sends every waiting one
  * together, as one comment review. The current feedback plan of the PR's ticket, when it has one, is where it is
  * approved: ahead of the head panel while it waits on the operator, what they came to answer, after it once approved
@@ -74,6 +80,17 @@ export function ReviewThreads({ url }: { url: string }) {
     const [settled, setSettled] = useState<{ id: number; leads: boolean } | null>(null)
     if (plan !== null && settled?.id !== plan.id) {
         setSettled({ id: plan.id, leads: plan.status === 'waiting' || plan.status === 'stale' })
+    }
+    // A link from another page to a draft's card (`#draft-45-1`), read once the threads are: its file shown, as a link
+    // followed in the list shows it.
+    const hash = useLocation({ select: (location) => location.hash })
+    const [arrived, setArrived] = useState<string | null>(null)
+    if (data !== undefined && hash !== arrived) {
+        setArrived(hash)
+        const file = listDrafts(data, placeThreads(data)).find((l) => draftAnchor(l.draft) === hash)?.file
+        if (file !== undefined && file !== null) {
+            setWanted({ file })
+        }
     }
     if (data === undefined) {
         return (
@@ -146,11 +163,11 @@ export function ReviewThreads({ url }: { url: string }) {
 }
 
 /**
- * The head of a PR's threads: how workers' comments reach GitHub now, when the reader last read the PR, a warning when
- * its head is past the diff the page shows, every draft with a link to its card, the drafts for the review's body, a
- * send of every waiting draft, and a stage of them in a pending review the operator submits on GitHub. While the PR
- * holds one, neither is offered: it says where to finish it. `onFollow` hears a link followed to a draft on a file,
- * by the file's index.
+ * The head of a PR's threads: how workers' comments reach GitHub now, when the reader last read the PR, the run whose
+ * diff the threads sit on, or why no run kept one, a warning when its head is past the diff the page shows, every draft
+ * with a link to its card, the drafts for the review's body, a send of every waiting draft, and a stage of them in a
+ * pending review the operator submits on GitHub. While the PR holds one, neither is offered: it says where to finish
+ * it. `onFollow` hears a link followed to a draft on a file, by the file's index.
  */
 function RepliesPanel({
     threads,
@@ -165,6 +182,14 @@ function RepliesPanel({
 }) {
     const [said, setSaid] = useState<string | null>(null)
     const toast = useToast()
+    // A link from another page to the list of drafts or to a draft's card names what the page had not drawn when it
+    // opened: brought into view now that it has.
+    const hash = useLocation({ select: (location) => location.hash })
+    useEffect(() => {
+        if (hash === DRAFTS_ANCHOR || hash.startsWith(DRAFT_ANCHOR_PREFIX)) {
+            document.querySelector(`#${CSS.escape(hash)}`)?.scrollIntoView({ block: 'start' })
+        }
+    }, [hash])
     const sendable = waiting(threads)
     const held = staged(threads)
     const send = useMutation({
@@ -231,8 +256,25 @@ function RepliesPanel({
                         line that has changed since.
                     </p>
                 )}
-                {threads.diff === null && (
-                    <p className="text-muted-foreground">No run kept a diff of it, so its threads are listed whole.</p>
+                {threads.diff === null ? (
+                    <p className="text-muted-foreground" data-testid="diff-missing">
+                        No run kept a diff of it, so its threads are listed whole
+                        {threads.diff_missing === null ? (
+                            '.'
+                        ) : (
+                            <>
+                                . Its latest run, <RunLink id={threads.diff_missing.run} />:{' '}
+                                {missingDiffText(threads.diff_missing)}.
+                            </>
+                        )}
+                    </p>
+                ) : (
+                    moved === null &&
+                    threads.diff_run !== null && (
+                        <p className="text-muted-foreground" data-testid="diff-run">
+                            Its threads sit on the branch as <RunLink id={threads.diff_run} /> left it.
+                        </p>
+                    )
                 )}
             </div>
             <DraftList threads={threads} placed={placed} onFollow={onFollow} />
@@ -286,7 +328,8 @@ function RepliesPanel({
                             </Button>
                             <span className="text-xs text-muted-foreground">
                                 Send posts one comment review, in your name: it approves nothing and resolves no thread.
-                                A review started on GitHub holds the same words, for you to add to and submit there
+                                A review started on GitHub holds the same words, for you to add to and submit there:
+                                your own, if you have a pending review on the PR already, which keeps what it holds
                                 {sendable.some((d) => d.reaction !== null) &&
                                     "; its reactions go on their comments now, since GitHub can't keep one pending"}
                                 .
@@ -319,8 +362,8 @@ function DraftList({
         return null
     }
     return (
-        <div className="border-t" data-testid="draft-list">
-            <span className="panel-label block px-3 pt-3">
+        <div id={DRAFTS_ANCHOR} className="scroll-mt-16 border-t" data-testid="draft-list">
+            <span className="block px-3 pt-3 panel-label">
                 Drafts <span className="readout text-muted-foreground">{listed.length}</span>
             </span>
             <RowList kind="thread-draft" as="ol" className="divide-y">
@@ -345,7 +388,7 @@ function DraftList({
                                 (draft.status === 'superseded' || draft.status === 'dropped') && 'line-through',
                             )}
                         >
-                            <MemoryText text={rowText(draft)} className="whitespace-nowrap" />
+                            <MemoryText text={draftLine(draft)} className="whitespace-nowrap" />
                         </Link>
                         <span className="max-w-56 truncate font-mono text-xs text-muted-foreground" title={where}>
                             {where}
@@ -355,16 +398,6 @@ function DraftList({
             </RowList>
         </div>
     )
-}
-
-// What a draft's row shows: its first line with text, as its card shows the rest, or its reaction when it sends that
-// alone, so the row's link is never empty.
-function rowText(draft: Pick<Draft, 'text' | 'reaction'>): string {
-    const line = draft.text.split('\n').find((l) => l.trim() !== '')
-    if (line === undefined && draft.reaction !== null) {
-        return `${REACTION_LOOKS[draft.reaction].label}, alone`
-    }
-    return line ?? draft.text
 }
 
 // What `canopy draft send` takes for the drafts, run by run, for the button's hover.
@@ -398,39 +431,49 @@ export function ThreadCard({
     const where = threadWhere(thread)
     const ahead =
         resumes && item?.proposal === 'change' && !item.left_out && thread.drafts.some((d) => d.status === 'waiting')
+    // Under its line, the file's header and the line say where it is; with nothing else to say, it has no head.
+    const onLine = useOnDiffLine()
+    const placed = where !== null && !onLine
+    const headed = placed || thread.outdated || thread.resolved
     return (
         <article
             id={threadAnchor(thread.id)}
-            className="rounded-md border bg-surface-raised p-3 text-sm"
+            className={cn('bg-surface-raised text-sm', cardFrame(onLine))}
             data-testid="review-thread"
         >
-            <header className="flex flex-wrap items-center gap-2">
-                {where !== null && <span className="font-mono text-xs break-all text-muted-foreground">{where}</span>}
-                {thread.outdated && <Chip>outdated</Chip>}
-                {thread.resolved && <Chip>resolved</Chip>}
-            </header>
-            <ol className="mt-1.5 flex flex-col gap-2">
-                {thread.comments.map((c) => (
-                    <li key={c.id} className="flex flex-col gap-0.5" data-testid="thread-comment">
-                        <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            <span className="font-medium text-foreground">{c.author ?? 'a deleted account'}</span>
-                            {c.bot && <Chip>bot</Chip>}
-                            {c.operator_sent && <Chip>sent by you</Chip>}
-                            {c.created_at !== null && <Age at={c.created_at} variant="ago" />}
-                            {c.url !== null && <LinkOut href={c.url} label="The comment on its host" />}
-                        </span>
-                        <CommentText text={c.body} />
-                    </li>
-                ))}
-            </ol>
-            {item !== undefined && <PlanProposal item={item} ahead={ahead} />}
-            {thread.drafts.length > 0 && (
-                <div className="mt-2 flex flex-col gap-2">
-                    {thread.drafts.map((d) => (
-                        <DraftCard key={`${d.run}-${d.number}`} draft={d} onChange={onChange} />
+            {/* What it holds, a draft and its verbs, is in the card, not on the line: framed as anywhere. */}
+            <OnDiffLineContext value={false}>
+                {headed && (
+                    <header className="flex flex-wrap items-center gap-2">
+                        {placed && <span className="font-mono text-xs break-all text-muted-foreground">{where}</span>}
+                        {thread.outdated && <Chip>outdated</Chip>}
+                        {thread.resolved && <Chip>resolved</Chip>}
+                    </header>
+                )}
+                <ol className={cn('flex flex-col gap-2', headed && 'mt-1.5')}>
+                    {thread.comments.map((c) => (
+                        <li key={c.id} className="flex flex-col gap-0.5" data-testid="thread-comment">
+                            <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                <span className="font-medium text-foreground">{c.author ?? 'a deleted account'}</span>
+                                {c.bot && <Chip>bot</Chip>}
+                                {c.operator_sent && <Chip>sent by you</Chip>}
+                                {c.ignored && <Chip>ignored</Chip>}
+                                {c.created_at !== null && <Age at={c.created_at} variant="ago" />}
+                                {c.url !== null && <LinkOut href={c.url} label="The comment on its host" />}
+                            </span>
+                            <CommentText text={c.body} />
+                        </li>
                     ))}
-                </div>
-            )}
+                </ol>
+                {item !== undefined && <PlanProposal item={item} ahead={ahead} />}
+                {thread.drafts.length > 0 && (
+                    <div className="mt-2 flex flex-col gap-2">
+                        {thread.drafts.map((d) => (
+                            <DraftCard key={`${d.run}-${d.number}`} draft={d} onChange={onChange} />
+                        ))}
+                    </div>
+                )}
+            </OnDiffLineContext>
         </article>
     )
 }
@@ -443,7 +486,7 @@ export function ThreadCard({
  * has checked yet, Edit and Drop; a dropped one, Undo. Send reads Sending… until the post returns, and a toast says
  * what it did as well as the line under the card. Its hash is the one a send carries, so what posts is the text shown.
  * A draft superseded by this one that carried the operator's edits is named, since they are not carried over. A
- * ticket's draft names the issue it goes to, as the worker read it, for the operator to check. A draft that started
+ * ticket's draft names the issue it goes to, as text, for the operator to check. A draft that started
  * from a feedback plan's proposed reply (DESIGN §32) wears `as planned`, or `changed from the plan` when canopy found
  * the run's text, or what it says it did, other than the plan proposed, with that reply to read beside it. Each verb
  * calls `onChange` once done, to read again what shows the draft.
@@ -509,8 +552,7 @@ export function DraftCard({ draft, onChange }: { draft: Draft; onChange: () => v
             {draft.from_plan?.departs === true && <FromPlan from={draft.from_plan} />}
             {draft.issue_url !== null && (
                 <p className="mt-1 text-xs text-muted-foreground" data-testid="draft-issue">
-                    To <span className="font-mono break-all text-foreground">{draft.issue_url}</span>, as the worker
-                    named it
+                    To <span className="font-mono break-all text-foreground">{draft.issue_url}</span>
                 </p>
             )}
             {editing ? (

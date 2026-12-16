@@ -15,25 +15,25 @@ import re
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Final, Literal, NamedTuple
 
 from canopy.infra import logs
 
-# How much of a diff is written and read: a large PR's, and little enough to read on each request.
-MAX_BYTES = 4 * 1024 * 1024
+#: How much of a diff is written and read: a large PR's, and little enough to read on each request.
+MAX_BYTES: Final = 4 * 1024 * 1024
 #: How much of a diff `keep` writes, and so all of git's output a keeper need read: one character past the bound, so a
 #: cut diff reads as truncated.
-KEPT_CHARS = MAX_BYTES + 1
-# How many files and lines a diff holds, and how many characters a line keeps.
-MAX_FILES = 500
-MAX_LINES = 30_000
-MAX_LINE_CHARS = 1000
+KEPT_CHARS: Final = MAX_BYTES + 1
+#: How many files and lines a diff holds, and how many characters a line keeps.
+MAX_FILES: Final = 500
+MAX_LINES: Final = 30_000
+MAX_LINE_CHARS: Final = 1000
 
-_SHA_RE = re.compile(r"[0-9a-f]{7,64}")
-_MAX_HEAD = 80
-_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
-# `path`, `path:12`, `path:L12`, `path:12:4` (a column), or `path:12-20` (a range of lines).
-_LOCATION_RE = re.compile(r"^(?P<path>.+?)(?::L?(?P<line>\d+)(?:-L?(?P<last>\d+)|:\d+)?)?$")
+_SHA_RE: Final = re.compile(r"[0-9a-f]{7,64}")
+_MAX_HEAD: Final = 80
+_HUNK_RE: Final = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
+#: `path`, `path:12`, `path:L12`, `path:12:4` (a column), or `path:12-20` (a range of lines).
+_LOCATION_RE: Final = re.compile(r"^(?P<path>.+?)(?::L?(?P<line>\d+)(?:-L?(?P<last>\d+)|:\d+)?)?$")
 
 type LineKind = Literal["add", "del", "ctx"]
 
@@ -84,6 +84,18 @@ class Diff:
     truncated: bool = False
 
 
+class Count(NamedTuple):
+    """One file's lines as `git diff --numstat` counts them."""
+
+    path: str
+    #: The path it had before, when git found it renamed.
+    old_path: str | None
+    #: The lines added; None for a binary file, whose lines git does not count.
+    added: int | None
+    #: The lines removed; None for a binary file.
+    removed: int | None
+
+
 class Text(NamedTuple):
     """A kept diff's lines as `text` reads them, for a terminal."""
 
@@ -112,6 +124,46 @@ def names_args(fork: str, head: str) -> tuple[str, ...]:
         The arguments after `git`.
     """
     return ("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", fork, head)
+
+
+def numstat_args(fork: str, head: str) -> tuple[str, ...]:
+    """The `git` arguments that count each file's lines in the diff `diff_args` takes, each entry ending in a NUL.
+
+    Returns:
+        The arguments after `git`.
+    """
+    return ("diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--numstat", "-z", fork, head)
+
+
+def counts(text: str) -> list[Count]:
+    """Read what `numstat_args` printed: a file's lines added and removed, and its paths, made printable.
+
+    Each entry is `added<TAB>removed<TAB>path<NUL>`, or for a rename an empty path then `old<NUL>new<NUL>`; a binary
+    file counts `-` for each. An entry cut short, at the end of output git was stopped reading, is left out.
+
+    Returns:
+        A count per file, in git's order.
+    """
+    found: list[Count] = []
+    # What follows the last NUL is an entry cut short, or nothing.
+    fields = text.split("\0")[:-1]
+    at = 0
+    while at < len(fields) and fields[at]:
+        added, tab, rest = fields[at].partition("\t")
+        removed, tab2, path = rest.partition("\t")
+        at += 1
+        old: str | None = None
+        if not (tab and tab2):
+            break
+        if not path:
+            if at + 1 >= len(fields):
+                break
+            old, path = fields[at], fields[at + 1]
+            at += 2
+        found.append(
+            Count(_clean(path), _clean(old) if old is not None else None, _lines(added), _lines(removed)),
+        )
+    return found
 
 
 def keep(path: Path, diff: str) -> None:
@@ -337,6 +389,11 @@ class _Parser:
         self.lines += 1
         self.old += kind != "add"
         self.new += kind != "del"
+
+
+def _lines(count: str) -> int | None:
+    # A binary file's count is `-`.
+    return int(count) if count.isdigit() else None
 
 
 def _from_header(raw: str) -> str:

@@ -2,9 +2,10 @@
 
 The primary operator's requirements, written down 2026-10-06 (R11 to R13 on 2026-10-08, R14 on 2026-10-09, R15 to R17 on
 2026-10-14, R18 on 2026-10-15, R19 on 2026-10-16, R20 to R22 and R26 on 2026-10-17, R23 and R24 on 2026-10-19, R25 on
-2026-10-21, R28 on 2026-11-02), and where canopy stands on each. The design (`design/`) is how canopy meets them; this
-file is what it must meet. Where the two disagree, the conflict is listed under [Conflicts](#conflicts) until a
-`DECISIONS.md` entry settles it, and the design doc stays normative until then (AGENTS.md).
+2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01), and where canopy stands on each. The design (`design/`) is how
+canopy meets them; this file is what it must meet. Where the two disagree, the conflict is listed under
+[Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the design doc stays normative until then
+(AGENTS.md).
 
 A bare § is a section of the design (`design/`). Status words:
 
@@ -117,6 +118,8 @@ Built. Command templates add canopy's definitions directory with `OPENCODE_CONFI
 operator's global and repository config rather than replacing it, so the operator's MCP servers and skills load in
 every run (§13). Constraints the operator should know:
 
+- A server of theirs that canopy's runs do not need, such as a slow one each run would wait on, can be kept out of
+  them, for every agent or some: `runtime.mcp_servers` turns it off in their runs, though not a server a role needs.
 - A skill in `$HOME` that workers or the planner use must be a single `SKILL.md`: their `external_directory: deny` lets
   them load the skill but not read files beside it, since their edit tool would reach whatever it allowed (§13). The
   reviewer and chores, which write nothing, also read the files beside a skill in `~/.claude/skills`,
@@ -218,10 +221,10 @@ the web UI's settings page, §8) lapses, reaches all of them, and shows on every
 Built (M41). Written down 2026-10-14. The operator changes some settings often enough that opening a config file is
 friction: a pool's slots, how many workers run at once, an attempt limit, how often the loop ticks. They should be
 able to change those from the web UI's settings page and have the loop take them up, as a reload does. Trust
-settings may be changed from the page only toward stricter: removing an authorized replier or a trusted reviewer,
-turning `trust.rebase` off, turning the commit trailer on. Loosening one, or changing any key that runs a command,
-chooses a prompt, or moves the listener, stays an edit to the file. The Loop settings page under Settings does
-this, writing the workspace's private file within ceilings in code (§12, TRUST_MODEL T8, D128).
+settings were first changed from the page only toward stricter; since 2026-11-24 they move either way, an authorized
+replier or a trusted reviewer added as well as removed, and only a retention keeps a floor, since what it deletes is
+gone. Changing any key that runs a command, chooses a prompt, or moves the listener stays an edit to the file. The
+Loop settings page under Settings does this, writing the workspace's private file (§12, TRUST_MODEL T8, D128).
 
 ### R17. Review a coworker's PR on request, once or for as long as it is open
 
@@ -319,7 +322,7 @@ which persona it had, so personas can be compared.
 
 ### R25. One-off private tasks, about no ticket
 
-Built (M61, §36), live acceptance pending: a task runs, the operator's replies run it again, and it leaves a report
+Built (M61, §36): a task runs, the operator's replies run it again, and it leaves a report
 and, with a project, unlabeled tickets.
 Written down 2026-10-21. The operator wants to hand canopy one-off work in their own words that belongs to no ticket:
 exploring a question in the code, or planning the tickets that should follow. A task runs once in a worktree and may
@@ -328,7 +331,7 @@ operator gives it a pass of their own. Like a started ticket, its conversation s
 
 ### R26. Publish artifacts people comment on, and bring their comments back to the ticket
 
-Gap (M62, §38). Written down 2026-10-17. A worker should be able to publish what it made for people to read, such as a
+Built (M62, §38). Written down 2026-10-17. A worker should be able to publish what it made for people to read, such as a
 report, a design, or an HTML mock-up, to an artifact store, and anyone the operator shares it with should be able to
 comment on its passages. Those comments should come back to the ticket that produced the artifact, where they steer
 its next run as review feedback does, and the worker's revision should answer them in place. The store is Louvre, a
@@ -360,6 +363,15 @@ tickets to file, files them as they choose, and adds each to the shared plan lat
 planning task's report (R25) attached to each ticket (M63): a copy per ticket, with no single source and nothing that
 notices a copy went stale. 2026-11-03: canopy calls it an epic, its own and not the tracker's, which is always a
 tracker epic.
+
+### R29. Hear that a ticket is too large before it is built
+
+Planned (M74). Written down 2026-12-01. The operator keeps filing tickets that turn out too large, and learns it from
+the PR: 1800 lines on a mission-critical service. A split is asked for only after the PR is open (R18's plan having been
+approved without one), when the work is already done as one piece. The operator wants to hear it at the plan, before
+any code: the planner says when the work should be several tickets and how it would divide, and the operator decides.
+MEASUREMENTS 2026-12-01 is why it can: a plan's size, its steps, and its planner's effort each tell the large tickets
+from the rest before a branch exists.
 
 ## Nice to have
 

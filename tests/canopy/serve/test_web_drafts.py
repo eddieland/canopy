@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 
@@ -40,8 +40,8 @@ if TYPE_CHECKING:
     from tests.canopy.scenario_helpers import Scenario
     from tests.conftest import CanopyEnv, GitPool
 
-PR = DRAFTS_PR
-OLD = "2020-01-01T00:00:00Z"
+PR: Final = DRAFTS_PR
+OLD: Final = "2020-01-01T00:00:00Z"
 
 
 def migrated(canopy_env: CanopyEnv) -> Context:
@@ -114,7 +114,7 @@ def test_a_prs_threads_stay_on_the_diff_of_the_latest_run_that_pushed(
     late = scenario.run(dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT]), worker=commits)
     assert late.status is RunStatus.UNPUSHED
     # The late run kept its branch's diff, marked as work not on origin, which the PR does not have.
-    assert "late.txt" in review_diff.run_path_for(late.row["log_path"], "repo").read_text()
+    assert "late.txt" in review_diff.run_path_for(late.row.log_path, "repo").read_text()
     found = threads_of(c)
     assert found["diff_run"] == run_id
     assert found["diff"] == {"files": [], "truncated": False}
@@ -239,9 +239,11 @@ def test_a_pr_the_journal_knows_nothing_of_is_not_found_and_a_bad_url_refused(ca
 def test_a_tickets_own_draft_is_on_its_page_and_sent_from_there(scenario: Scenario, github_state: Path) -> None:
     issue = "https://github.com/acme/api/issues/1"
     scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
-    github_has(github_state)
+    # The tracker refuses canopy's own post at the run's end, so the comment waits for the operator to send.
+    github_has(github_state, post="refused")
     ticket = {"on": "ticket", "url": issue, "text": "Which base should this target?"}
     run = scenario.run(dispatches(slug="work"), worker=sends_drafts([ticket]))
+    github_has(github_state)
     c, write = signed_in_client(migrated(scenario.env))
     [draft] = c.get("/api/tickets/PROJ-1").json()["drafts"]
     assert (draft["run"], draft["kind"], draft["status"], draft["issue_url"]) == (run.id, "ticket", "waiting", issue)
@@ -249,6 +251,35 @@ def test_a_tickets_own_draft_is_on_its_page_and_sent_from_there(scenario: Scenar
     sent = c.post("/api/drafts/send", json={"drafts": wanted}, headers=write)
     assert [d["status"] for d in sent.json()["posted"]] == ["sent"]
     assert reads(github_state, "post") == [
+        {"ticket": "PROJ-1", "body": "CANOPY: Which base should this target?"},
         {"issue": issue, "ticket": "PROJ-1", "body": "Which base should this target?"},
     ]
     assert c.get("/api/tickets/PROJ-1").json()["drafts"][0]["status"] == "sent"
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_the_unsent_drafts_are_listed_by_their_pr_until_they_are_sent(scenario: Scenario, github_state: Path) -> None:
+    c, write, run_id = drafted(scenario, github_state)
+    [group] = c.get("/api/drafts").json()
+    assert (group["ticket_key"], group["pr_url"]) == (KEY, PR)
+    # The refused draft waits on nobody: only the thread's reply and the review's body are unsent.
+    assert [(d["run"], d["number"], d["kind"], d["status"]) for d in group["drafts"]] == [
+        (run_id, 1, "thread", "waiting"),
+        (run_id, 2, "pr", "waiting"),
+    ]
+    assert group["since"] == min(d["created_at"] for d in group["drafts"])
+    wanted = [{"run": d["run"], "number": d["number"], "hash": d["hash"]} for d in group["drafts"]]
+    assert c.post("/api/drafts/send", json={"drafts": wanted}, headers=write).status_code == 200
+    assert c.get("/api/drafts").json() == []
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_tickets_own_unsent_draft_is_a_group_with_no_pr(scenario: Scenario, github_state: Path) -> None:
+    scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
+    github_has(github_state, post="refused")
+    ticket = {"on": "ticket", "url": "https://github.com/acme/api/issues/1", "text": "Which base?"}
+    scenario.run(dispatches(slug="work"), worker=sends_drafts([ticket]))
+    c, _ = signed_in_client(migrated(scenario.env))
+    [group] = c.get("/api/drafts").json()
+    assert (group["ticket_key"], group["pr_url"]) == (KEY, None)
+    assert [(d["kind"], d["text"]) for d in group["drafts"]] == [("ticket", "Which base?")]
