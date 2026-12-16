@@ -105,7 +105,11 @@ Under its head, an item leads with whatever its reason asks of you, so the thing
   for, with a button that copies it ([Allowing one more run](tickets#allowing-one-more-run)). Read why it failed, grant
   another go, and never leave the page.
 - **A PR waiting on someone else** (`needs reviewer`, `ready to merge`): a button that opens the PR on GitHub, since the
-  next move happens there, and someone other than canopy makes it. canopy never merges, however long the PR sits.
+  next move happens there, and someone other than canopy makes it. canopy never merges, however long the PR sits. On
+  `ready to merge`, any comments on that PR the overseer moved past with no worker sit right under the button, the
+  oldest three with the rows and send buttons the ticket's **Left feedback** panel has, and a link to the ticket's
+  page for the rest ([Feedback left with no worker](tickets#feedback-left-with-no-worker)). The merge button is
+  where second thoughts get expensive, so they're in front of you before it.
 - **A wait on your answer** (`awaiting reply`, `untrusted review`, `untrusted artifact comment`): the reply box is the
   action. A question's head says which message waits and since when; the question itself is in the conversation,
   marked `waiting on you`.

@@ -210,7 +210,8 @@ hooks: ## Install git hooks (prek): the formatters and linters on each commit, u
 TREEHOUSE_REPO := https://github.com/kunchenguid/treehouse
 # A release tag, commit, or branch, e.g. `make treehouse TREEHOUSE_VERSION=v2.4.0`. The default is a pinned commit, not
 # the newest release: canopy needs `base_branch` in `get --lease --json`, which no release has yet (v2.3.0 lacks it).
-# Move to a release tag once one includes it. README's install step names the same commit; keep the two in sync.
+# Move to a release tag once one includes it. README's install step and `canopy doctor`'s fix name the same commit
+# (TREEHOUSE_INSTALL in src/canopy/setup/doctor.py); keep the three in sync.
 TREEHOUSE_VERSION ?= 1185dc6cc50e1b66ef5c74b8ac677a6251258abc
 
 # Built from source by commit: treehouse tags v2+ without a /v2 module path, so `go install ...@latest` stops at v1.8.0

@@ -192,8 +192,9 @@ comment_suffix = ""
 # here, such as your team's bot address, never a person: it is how a reader tells the work is an agent's. Left as the
 # default, the name credits the model [runtime.models] chooses for the worker, as "provider/model (canopy worker)",
 # and a worker following an approved plan adds a second trailer for its planner's, "provider/model (canopy planner)";
-# a name you set is used as you set it, alone. Set commit_trailer = false to add none, keeping only the runtime's own
-# attribution, if it adds any.
+# a router is named as one, "provider/auto (router, canopy worker)", and the run's ticket comment canopy posts names
+# the models it sent the run on to; a name you set is used as you set it, alone. Set commit_trailer = false to add
+# none, keeping only the runtime's own attribution, if it adds any.
 # commit_trailer = true
 # commit_trailer_name = "canopy worker"
 # commit_trailer_email = "noreply@canopy.invalid"

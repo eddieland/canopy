@@ -33,8 +33,8 @@ never waits on the drafts. Its result carries the drafts, checked apart from the
 - at most one comment a run on its ticket, its report or its question, only where a `tracker` source can post and never
   on a private ticket (§22). It is a report to the ticket's followers, not a reply to a coworker, so it is not held: once
   the run closes (§8 step 7), the harness posts it at most once, marked, as §46's comment posts, by the ticket's key
-  alone, never where a worker's URL points. One the post refuses waits for the operator. Without such a source, the
-  worker posts it itself, marked;
+  alone, never where a worker's URL points, adding for a run on a router the models that served it (§12). One the
+  post refuses waits for the operator. Without such a source, the worker posts it itself, marked;
 - a PR's title and body are not drafts: they describe the change, not the operator's words.
 
 Each draft is refused alone, never cut or cleaned: past a count or a length, with text §28's bounds refuse or a

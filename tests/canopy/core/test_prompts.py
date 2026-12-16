@@ -440,6 +440,26 @@ def test_a_worker_following_a_plan_credits_its_planners_model_on_a_trailer_of_it
     assert "model-b" not in text
 
 
+def test_a_trailer_naming_a_router_says_it_is_one_and_one_naming_a_model_is_as_it_was(canopy_env: CanopyEnv) -> None:
+    """A router's trailer reads as what canopy asked for, not the model that wrote the code (TRUST_MODEL T5)."""
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"routers": ["acme/fusion@high"]}})
+    cfg = load(canopy_env.root, canopy_env.user_file)
+    email = "<noreply@canopy.invalid>"
+    # A model whose id ends in `/auto`, at a variant or not, and one `runtime.routers` names, at any variant.
+    for router in ("github-copilot/auto", "github-copilot/auto@high", "acme/fusion", "acme/fusion@low"):
+        assert prompts.commit_trailer(cfg, router) == f"Co-authored-by: {router} (router, canopy worker) {email}"
+        assert prompts.planner_trailer(cfg, router) == f"Co-authored-by: {router} (router, canopy planner) {email}"
+    # A model that is no router, though a word of it says `auto`, is named as before.
+    for model in ("acme/fusion-mini", "acme/automatic", "auto/model-a"):
+        assert prompts.commit_trailer(cfg, model) == f"Co-authored-by: {model} (canopy worker) {email}"
+        assert prompts.planner_trailer(cfg, model) == f"Co-authored-by: {model} (canopy planner) {email}"
+    # A name the operator set is theirs to keep whole, a router's run's too.
+    with_trailer(canopy_env, "Acme Agent", "agent@acme.test")
+    cfg = load(canopy_env.root, canopy_env.user_file)
+    assert prompts.commit_trailer(cfg, "github-copilot/auto") == "Co-authored-by: Acme Agent <agent@acme.test>"
+    assert prompts.planner_trailer(cfg, "github-copilot/auto") is None
+
+
 @pytest.mark.parametrize("kind", prompts.COMMITS)
 def test_with_a_chosen_model_an_override_spelling_out_the_default_trailer_still_renders(
     canopy_env: CanopyEnv,
@@ -656,3 +676,15 @@ def test_each_levels_review_section_whole(markdown_snapshot: SnapshotAssertion) 
         for feedback in (False, True)
     ]
     assert "\n\n".join(sections) + "\n" == markdown_snapshot
+
+
+def test_an_approved_splits_note_bounds_the_pieces_it_files_by_the_follow_ups_it_may() -> None:
+    """The pieces after the first are follow-ups (ROADMAP M74), so a worker that may file none lists them instead."""
+    within = prompts.split_note(3, 5)
+    assert "into the 3 pieces its `## Split` lists: this ticket's work is Piece 1 alone" in within
+    assert "File each later piece as a follow-up" in within
+    assert "more than" not in within
+    assert "file the first 2, and list the rest in your summary" in prompts.split_note(4, 2)
+    none = prompts.split_note(3, 0)
+    assert "You may file no tickets, as Follow-up tickets says: list the later pieces in your summary." in none
+    assert "File each later piece" not in none

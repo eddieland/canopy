@@ -133,6 +133,7 @@ def plan_summary(
         effort=plan.effort.value if plan.effort is not None else None,
         split=plan.split.value if plan.split is not None else None,
         split_reason=plan.split_reason,
+        split_approved=plan.approved_split,
         steps=measured.steps if measured is not None else None,
         large=measured is not None and measured.large(),
         epic_plan=followed(conn, plan.epic_plan_id) if plan.epic_plan_id is not None else None,

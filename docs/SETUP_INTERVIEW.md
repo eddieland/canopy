@@ -27,9 +27,9 @@ are the ones you run.
   lockfiles and README say.
 - Before each stage, say what it will do in a line or two. After it, say what you did and what you checked.
 - Check before you change: if a stage is already done, as on a second run of this interview, say so and move on.
-- Run canopy's own checks rather than trusting your edits: `canopy status` loads the config, `canopy workspace sync
-  --dry-run` says what sync would do, `canopy sandbox setup` says what is left. Run `canopy <command> --help` for any
-  flag you are unsure of.
+- Run canopy's own checks rather than trusting your edits: `canopy doctor` checks what a tick needs, `canopy status`
+  loads the config, `canopy workspace sync --dry-run` says what sync would do, `canopy sandbox setup` says what is
+  left. Run `canopy <command> --help` for any flag you are unsure of.
 - Keep a list of what is left for the operator to do, and give it to them at the end.
 
 ## Ground rules
@@ -74,16 +74,11 @@ Then ask the questions the later stages need, so the operator can gather the ans
 
 ## 2. Prerequisites
 
-Check each, and show one table of what is there, with its version, and what is missing:
-
-| Tool | Why | Check |
-| --- | --- | --- |
-| git | clones, worktrees | `git --version` |
-| uv | installs canopy | `uv --version` |
-| Go | builds treehouse at its pinned commit | `go version` |
-| Node 22.12+ and npm | the sandbox installs `srt` with npm; an install from git builds the web UI | `node --version`, `npm --version` |
-| OpenCode | canopy's agent runtime: 2.1.4 or later; 1, deprecated, only with `runtime.version = 1` | `opencode --version` |
-| gh (optional) | an HTTPS credential helper for git, `gh auth setup-git` | `gh --version` |
+Check what the install needs is on `PATH`, and show one list of what is there and what is missing: git; uv, which
+installs canopy; Go, which builds treehouse at its pinned commit; Node 22.12+ and npm, with which the sandbox installs
+`srt` and an install from git builds the web UI; OpenCode, canopy's agent runtime; and, optionally, gh, an HTTPS
+credential helper for git (`gh auth setup-git`). Whether git, treehouse, and OpenCode are releases canopy runs is
+`canopy doctor`'s to say once canopy is installed (stage 5), not yours to read from their version commands.
 
 For each missing one, propose how to install it on this OS (the upstream installer, the system package manager, or
 `nvm install 22` for Node) and ask before you run it. Prefer installs that need no `sudo`.
@@ -109,7 +104,8 @@ need a model provider OpenCode is signed in to.
 - For a missing server, show the operator the entry for `~/.config/opencode/opencode.json`, from that server's own
   documentation, and ask before you write it. They complete any sign-in themselves.
 - Set each server canopy's agents need to `"codemode": false`: canopy denies its agents code mode, so a server left
-  in it is out of their reach (D077). `canopy agents` shows such a server as `none` for every agent.
+  in it is out of their reach (D077). `canopy agents` shows such a server as `none` for every agent, and
+  `canopy doctor` names it.
 - If only OpenCode 1 is installed, propose upgrading to 2.1.4 or later. 1 is deprecated: only if the operator keeps it,
   set `version = 1` under `[runtime]` in the user config.
 - Check that OpenCode is signed in to a model provider (OpenCode's `--help` names the command); if not, the operator
@@ -138,7 +134,10 @@ README "Install" step 4, and GETTING_STARTED stage 1.
    to create it, or to let you, if you have a tool that can.
 5. Show the branch protection `canopy init` printed, and ask the operator to confirm their repositories have it. Do
    not change it yourself.
-6. Run `canopy status` and fix whatever stops the config from loading.
+6. Run `canopy doctor`, which checks what README's install steps set up: the config, git, treehouse, OpenCode's
+   release and its MCP servers, and each clone. Show its lines, and work through each `fail` and `warn` with the
+   operator by the fix it names, until it exits 0. A `warn` the operator chooses to keep, such as a push URL over SSH,
+   may stay; note it in your summary.
 
 ## 6. Clones and worktree slots
 
@@ -213,8 +212,9 @@ Offer, and do only what they accept:
 
 ## 9. One dry tick
 
-Ask the operator to add their queue label (`canopy init` printed it, `agent-ready-<them>` by default) to one small,
-well-described ticket. Then ask before you run, because the overseer spends a model call:
+Run `canopy doctor` once more: no check may fail before the tick. Then ask the operator to add their queue label
+(`canopy init` printed it, `agent-ready-<them>` by default) to one small, well-described ticket, and ask before you
+run, because the overseer spends a model call:
 
 ```sh
 canopy loop --dry-run --ticks 1 --no-serve
