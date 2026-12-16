@@ -291,6 +291,20 @@
         ]),
         'type': 'string',
       }),
+      'PlanEffort': dict({
+        'description': '''
+          How much work a plan is for the worker that follows it, as its planner judged (DESIGN §25).
+          
+          `plans.effort` and `feedback_plans.effort`; NULL when the planner gave none.
+        ''',
+        'enum': list([
+          'small',
+          'medium',
+          'large',
+        ]),
+        'title': 'PlanEffort',
+        'type': 'string',
+      }),
       'PlannerApproval': dict({
         'description': '''
           `policy.planner_may_approve`: how readily a planner may say its plan needs no review (DESIGN §25).
@@ -492,6 +506,25 @@
         ]),
         'type': 'string',
       }),
+      'Trials': dict({
+        'additionalProperties': False,
+        'description': 'The `[runtime.trials]` table: model trials by agent (DESIGN §13).',
+        'properties': dict({
+          'worker': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/WorkerTrial',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+        }),
+        'title': 'Trials',
+        'type': 'object',
+      }),
       'Version': dict({
         'description': "The major version of the runtime canopy runs, as config's `runtime.version` names it.",
         'enum': list([
@@ -500,6 +533,106 @@
         ]),
         'title': 'Version',
         'type': 'integer',
+      }),
+      'WorkerModelRule': dict({
+        'additionalProperties': False,
+        'description': 'One `[[runtime.worker_model_rules]]` table: a worker model for the tickets whose approved plan it matches.',
+        'properties': dict({
+          'model': dict({
+            'title': 'Model',
+            'type': 'string',
+          }),
+          'when': dict({
+            '$ref': '#/$defs/WorkerModelWhen',
+          }),
+        }),
+        'required': list([
+          'when',
+          'model',
+        ]),
+        'title': 'WorkerModelRule',
+        'type': 'object',
+      }),
+      'WorkerModelWhen': dict({
+        'additionalProperties': False,
+        'description': '''
+          What a `[[runtime.worker_model_rules]]` rule matches: facts of a ticket's approved plan (DESIGN §13).
+          
+          Each fact given must hold, and at least one is given. The step counts are the harness's own, measured from the
+          approved plan's file; `effort` is its planner's judgment, which counts only on a plan the operator approved.
+        ''',
+        'properties': dict({
+          'effort': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/PlanEffort',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+          'steps_at_least': dict({
+            'anyOf': list([
+              dict({
+                'minimum': 1,
+                'type': 'integer',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Steps At Least',
+          }),
+          'steps_at_most': dict({
+            'anyOf': list([
+              dict({
+                'minimum': 0,
+                'type': 'integer',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Steps At Most',
+          }),
+        }),
+        'title': 'WorkerModelWhen',
+        'type': 'object',
+      }),
+      'WorkerTrial': dict({
+        'additionalProperties': False,
+        'description': 'The `[runtime.trials.worker]` table: a canary of worker models on a share of tickets, drawn at random (§13).',
+        'properties': dict({
+          'arms': dict({
+            'items': dict({
+              'type': 'string',
+            }),
+            'minItems': 1,
+            'title': 'Arms',
+            'type': 'array',
+          }),
+          'share': dict({
+            'exclusiveMinimum': 0,
+            'maximum': 1,
+            'title': 'Share',
+            'type': 'number',
+          }),
+          'until': dict({
+            'title': 'Until',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'arms',
+          'share',
+          'until',
+        ]),
+        'title': 'WorkerTrial',
+        'type': 'object',
       }),
     }),
     '$schema': 'https://json-schema.org/draft/2020-12/schema',
@@ -685,6 +818,11 @@
             'minimum': 1,
             'title': 'Min Gap Minutes',
             'type': 'integer',
+          }),
+          'overseer_per_subject': dict({
+            'default': False,
+            'title': 'Overseer Per Subject',
+            'type': 'boolean',
           }),
         }),
         'title': 'Loop',
@@ -1256,6 +1394,15 @@
             'title': 'Allow Bash',
             'type': 'object',
           }),
+          'cache_ttl': dict({
+            'additionalProperties': dict({
+              'type': 'string',
+            }),
+            'default': dict({
+            }),
+            'title': 'Cache Ttl',
+            'type': 'object',
+          }),
           'chore_cmd': dict({
             'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-chore --format json --thinking --title={title}',
             'title': 'Chore Cmd',
@@ -1331,6 +1478,12 @@
             'title': 'Private Worker Cmd',
             'type': 'string',
           }),
+          'question_hold_minutes': dict({
+            'default': 5,
+            'minimum': 0,
+            'title': 'Question Hold Minutes',
+            'type': 'integer',
+          }),
           'review_cmd': dict({
             'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-reviewer --format json --thinking --title={title}',
             'title': 'Review Cmd',
@@ -1382,6 +1535,9 @@
             'not': dict({
             }),
           }),
+          'trials': dict({
+            '$ref': '#/$defs/Trials',
+          }),
           'version': dict({
             '$ref': '#/$defs/Version',
             'default': 2,
@@ -1400,6 +1556,15 @@
             'default': '',
             'title': 'Worker Cmd Suffix',
             'type': 'string',
+          }),
+          'worker_model_rules': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              '$ref': '#/$defs/WorkerModelRule',
+            }),
+            'title': 'Worker Model Rules',
+            'type': 'array',
           }),
           'worker_timeout_minutes': dict({
             'default': 45,
