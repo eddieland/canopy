@@ -50,6 +50,8 @@ def test_pairs_are_read_as_otel_exporter_otlp_headers_spells_them_by_commas_or_l
         (f"x-key=1,X-Key={SECRET}", r"names X-Key again"),
         ("x-key=", r"empty or not one line"),
         (f"x-key={SECRET}%0D%0AInjected: 1", r"empty or not one line"),
+        (f"x-key=\u201c{SECRET}\u201d", r"empty or not one line of printable ASCII"),
+        (f"x-key={SECRET}%E2%80%9C", r"empty or not one line of printable ASCII"),
     ],
 )
 def test_a_pair_that_is_no_header_the_post_may_carry_is_refused_without_quoting_it(
