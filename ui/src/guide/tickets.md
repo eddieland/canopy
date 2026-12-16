@@ -93,11 +93,6 @@ Below:
   you'll read it far less often than you decide anything here: the band saying what reads the notes, then **Show 3
   notes**. Open, each note that keeps its text has Forget, and Promote while lessons are on, and **Show what its next
   run is served** at the foot shows the prompt section itself. See [Memory](memory#promoting-and-rejecting).
-- **Drafts for the ticket**, when canopy could not post a run's comment there: a question a blocked run asked, or what
-  a run did, each with the issue it goes to. canopy posts these itself, marked, through a `tracker` source with a post
-  command, so one shows here only when that post was refused or could not run. **Send**, **Edit**, and **Drop** work as
-  on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Without such a source, workers
-  post their ticket comments themselves, marked.
 - **Plan**, when the ticket has or needs one: a card saying where the plan stands, with **Approve** while it can be
   approved and **Open plan**, which opens the plan on its own page. When a plan waits on your approval, the card leads
   the page. See [Plans](plans).
@@ -110,6 +105,16 @@ A list with nothing in it is its header alone, counting `0`: a ticket no tick ha
 spend a panel telling you so. On a wide screen the conversation moves to the right, beside Work, Runs, Decisions,
 Memory, and the plan's card. It stays put there while they scroll, as tall as the window allows, so on a ticket with
 forty runs behind it the reply box is still where you left it.
+
+When canopy couldn't post a run's comment on the ticket (a question a blocked run asked, or what a run did), a
+**2 drafts** chip sits beside the `public` chip. canopy posts these itself, marked, through a `tracker` source with a
+post command, so a draft shows up only when that post was refused or couldn't run; without such a source, workers post
+their ticket comments themselves. The chip is in the blocked color while any wait on you, and counts every draft,
+plainly, once none does. Click it and the drafts slide in from the right, each naming the issue it goes to: check that
+before you send, since a worker named it. **Send**, **Edit**, and **Drop** work as on a PR's threads
+([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Drafts already sent or dropped fold under **Show 1
+sent and 2 dropped**, and one you drop while the panel is open stays put with its **Undo**, in case your finger was
+faster than your judgment. Escape closes the panel.
 
 A key canopy has never seen gets a page too, saying so, with the form to start it.
 
