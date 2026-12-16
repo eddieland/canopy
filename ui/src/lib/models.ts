@@ -255,5 +255,6 @@ export function trialMeaning(worker: Pick<AgentModel, 'source' | 'trial'>): stri
     }
     const drawn = trial.arm === null ? CONTROL : `${ARM} ${trial.arm} for the ticket's life.`
     const overridden = worker.source === 'ticket' ? ` ${OVERRIDDEN}` : ''
-    return `${drawn}${overridden} \`canopy trial report worker --until ${trial.until}\` compares the arms.`
+    // A tip is plain text, so the command goes without the backticks it would wear in the guide.
+    return `${drawn}${overridden} Compare the arms with: canopy trial report worker --until ${trial.until}`
 }
