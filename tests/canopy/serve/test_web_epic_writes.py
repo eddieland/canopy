@@ -97,8 +97,9 @@ def test_a_re_approval_says_the_ids_it_added_removed_and_changed(backend: Backen
     read = c.get(f"/api/epics/{APPROVED}/plans").json()["plans"][-1]
     approved = c.post(f"/api/epics/{APPROVED}/plan/approval", json={"read_sha256": read["sha256"]}, headers=headers)
     assert approved.json()["change"] == {"added": ["R4"], "removed": ["B2"], "changed": ["R1"]}
-    # Each member has a branch, so each is left as it is, told at its next plan, in the order they were added.
-    assert approved.json()["reached"] == {"stale": [], "held": [], "told": ["ABC-103", "ABC-104", "ABC-100"]}
+    # ABC-107 has an approved plan and no branch, so its implement is held; each other member has a branch, so it is
+    # left as it is, told at its next plan, in the order they were added.
+    assert approved.json()["reached"] == {"stale": [], "held": ["ABC-107"], "told": ["ABC-103", "ABC-104", "ABC-100"]}
 
 
 def test_a_re_approval_names_the_members_it_reached_each_way(backend: Backend) -> None:
