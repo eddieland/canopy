@@ -5,18 +5,21 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from unittest import mock
 
 import pytest
 
 from canopy.core import observe
+from canopy.core.config import load
 from canopy.core.vocab import DraftStatus, Reaction, ResumeReason, RunKind
+from canopy.infra import logs, procs
 from canopy.runs import drafted, drafts, drafts_manage
 from tests.canopy.helpers import (
     APPROVE,
     DRAFTS_PR,
     TRACKER_POSTS,
+    TRACKER_SOURCE,
     all_drafts,
     comment,
     github_has,
@@ -36,21 +39,40 @@ if TYPE_CHECKING:
 
     from canopy.core.config import Config
     from canopy.core.context import Context
-    from canopy.infra import logs, procs
     from tests.canopy.scenario_helpers import Scenario
 
-PR = DRAFTS_PR
-OLD = "2020-01-01T00:00:00Z"
-ISSUE = "https://github.com/acme/api/issues/1"
+PR: Final = DRAFTS_PR
+OLD: Final = "2020-01-01T00:00:00Z"
+ISSUE: Final = "https://github.com/acme/api/issues/1"
 #: A resume of KEY for a conflict on its PR: a reason no observation has to authorize, which the drafts do not need.
-RESUME = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
+RESUME: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
 
 
-def drafted_run(scenario: Scenario, state: Path, entries: object, connect: Mapping[str, object] | None = None) -> int:
-    """A run whose drafts `entries` were checked against a PR holding comments 501 and 502, on two threads."""
+def drafted_run(
+    scenario: Scenario,
+    state: Path,
+    entries: object,
+    connect: Mapping[str, object] | None = None,
+    *,
+    post: str | None = None,
+) -> int:
+    """A run whose drafts `entries` were checked against a PR holding comments 501 and 502, on two threads.
+
+    Args:
+        scenario: The story the run is told in.
+        state: The fake GitHub's state file.
+        entries: The drafts the run's worker sends.
+        connect: The `connect` keys of the private file, if any.
+        post: How the fake poster answers canopy's own post of the ticket's comment at the run's end, "ok" if None;
+            the poster answers "ok" again once the run is over.
+    """
     scenario.configures("private", trust=APPROVE, **({"connect": connect} if connect else {}))
-    github_has(state, {**comment(501), "time": OLD}, {**comment(502, "PRRT_2"), "time": OLD})
-    return scenario.run(dispatches(slug="work"), worker=sends_drafts(entries)).id
+    reviews = ({**comment(501), "time": OLD}, {**comment(502, "PRRT_2"), "time": OLD})
+    github_has(state, *reviews, **({"post": post} if post else {}))
+    run_id = scenario.run(dispatches(slug="work"), worker=sends_drafts(entries)).id
+    if post:
+        state.write_text(json.dumps({**state_of(state), "post": "ok"}))
+    return run_id
 
 
 def hashed(conn: sqlite3.Connection, run_id: int, number: int) -> str:
@@ -152,7 +174,10 @@ def test_a_comment_since_the_draft_refuses_the_send_once_and_names_it(scenario: 
     run_id = drafted_run(scenario, github_state, [thread(501)])
     state = state_of(github_state)
     newer = {**comment(510, author="bob", body="Also the docstring."), "time": "2099-01-01T00:00:00Z"}
-    state["prs"][PR]["reviews"].append(newer)
+    # A sign-off the operator ignores, newer still, is no comment to read before sending (DESIGN §30).
+    scenario.configures("private", connect={"ignore_comments": ["I looked at this"]})
+    signed = {**comment(511, author="bob", body="I looked at this"), "time": "2099-01-02T00:00:00Z"}
+    state["prs"][PR]["reviews"] += [newer, signed]
     github_state.write_text(json.dumps(state))
     wanted = hashed(scenario.conn, run_id, 1)
     err = scenario.operator("draft", "send", f"run:{run_id}", wanted, code=1).err
@@ -254,26 +279,71 @@ def test_an_unconfirmed_send_is_settled_by_a_read_never_by_sending_again(
 
 
 @pytest.mark.usefixtures("git_pool")
-def test_a_tickets_draft_posts_through_the_trackers_command_and_is_settled_by_the_operator(
+def test_a_tickets_comment_the_tracker_refused_is_sent_and_settled_by_the_operator(
     scenario: Scenario,
     github_state: Path,
 ) -> None:
     conn = scenario.conn
     ticket = {"on": "ticket", "url": ISSUE, "text": "Which base should this target?"}
-    run_id = drafted_run(scenario, github_state, [ticket], TRACKER_POSTS)
+    run_id = drafted_run(scenario, github_state, [ticket], TRACKER_POSTS, post="refused")
+    [held] = all_drafts(conn)
+    assert held.status is DraftStatus.WAITING
+    assert "nothing was posted" in present(held.why)
+    assert len(drafted.waiting(conn)) == 1
     scenario.operator("draft", "send", f"run:{run_id}", hashed(conn, run_id, 1))
-    assert reads(github_state, "post") == [{"issue": ISSUE, "ticket": "PROJ-1", "body": ticket["text"]}]
+    assert reads(github_state, "post")[1:] == [{"issue": ISSUE, "ticket": "PROJ-1", "body": ticket["text"]}]
     [draft] = all_drafts(conn)
     assert draft.status is DraftStatus.SENT
     assert draft.sent_url is not None
 
     scenario.polls()
+    github_state.write_text(json.dumps({**state_of(github_state), "post": "refused"}))
     second = scenario.run(RESUME, worker=sends_drafts([ticket])).id
     github_state.write_text(json.dumps({**state_of(github_state), "post": "unknown", "posted": True}))
     scenario.operator("draft", "send", f"run:{second}", hashed(conn, second, 1), code=1)
     assert drafts_manage.find(conn, second, 1).status is DraftStatus.UNCONFIRMED
     scenario.operator("draft", "settle", f"run:{second}", "1", "--sent")
     assert drafts_manage.find(conn, second, 1).status is DraftStatus.SENT
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_canopy_posts_a_runs_ticket_comment_itself_marked_and_named_by_its_key(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    conn = scenario.conn
+    scenario.configures("workspace", tracker={"ticket_url": "https://jira.example/browse/{key}"})
+    # The worker's URL points elsewhere: canopy keeps the ticket's own page and posts by the key alone.
+    ticket = {"on": "ticket", "url": "https://elsewhere.example/9", "text": "Which base should this target?"}
+    drafted_run(scenario, github_state, [ticket], TRACKER_POSTS)
+    assert reads(github_state, "post") == [{"ticket": "PROJ-1", "body": "CANOPY: Which base should this target?"}]
+    [draft] = all_drafts(conn)
+    assert (draft.status, draft.sent_channel) == (DraftStatus.SENT, "harness")
+    assert draft.issue_url == "https://jira.example/browse/PROJ-1"
+    assert draft.sent_url is not None
+    assert drafted.waiting(conn) == []
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_ticket_comment_whose_post_ends_without_saying_is_unconfirmed(scenario: Scenario, github_state: Path) -> None:
+    ticket = {"on": "ticket", "url": ISSUE, "text": "Which base should this target?"}
+    run_id = drafted_run(scenario, github_state, [ticket], TRACKER_POSTS, post="unknown")
+    assert drafts_manage.find(scenario.conn, run_id, 1).status is DraftStatus.UNCONFIRMED
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_ticket_comment_is_left_for_the_operator_once_no_source_posts(scenario: Scenario, github_state: Path) -> None:
+    conn, env = scenario.conn, scenario.env
+    ticket = {"on": "ticket", "url": ISSUE, "text": "Which base should this target?"}
+    run_id = drafted_run(scenario, github_state, [ticket], TRACKER_POSTS, post="refused")
+    scenario.configures("private", connect={"sources": {TRACKER_SOURCE: {"post_cmd": None}}})
+    config = load(env.root, env.user_file)
+    sent = drafts_manage.post_ticket(conn, config, procs.SubprocessRunner(), run_id, log=logs.for_tick(None))
+    assert sent == drafts_manage.Sent()
+    draft = drafts_manage.find(conn, run_id, 1)
+    assert draft.status is DraftStatus.WAITING
+    assert "no [connect.sources] post_cmd posts to the ticket now" in present(draft.why)
+    assert len(reads(github_state, "post")) == 1
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -522,6 +592,75 @@ def test_a_reply_taken_out_of_the_staged_review_before_it_is_submitted_is_droppe
     assert drafts.sent_by_pr(conn)[PR]["comments"] == [second.sent_comment_id]
 
 
+def own_pending(state: Path, **keys: object) -> None:
+    """Give the operator a pending review of their own on the PR, opened on GitHub, with `keys` set in the state."""
+    found = state_of(state)
+    found["prs"][PR]["reviews"].append(
+        {
+            "item": "review",
+            "id": 77,
+            "author": "me",
+            "bot": False,
+            "state": "pending",
+            "time": OLD,
+            "body": "Mine.",
+            "url": f"{PR}#pullrequestreview-77",
+        },
+    )
+    state.write_text(json.dumps({**found, **keys}))
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_stage_into_the_operators_review_github_refused_at_once_claims_nothing_of_its_body(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """Counted by its replies, none of which landed: the body GitHub may have taken is not said to be missing."""
+    conn = scenario.conn
+    entries = [thread(501), {"on": "pr", "pr": PR, "text": "Done."}]
+    run_id = drafted_run(scenario, github_state, entries)
+    own_pending(github_state, post="joined_none")
+    wanted = [hashed(conn, run_id, n) for n in (1, 2)]
+    failed = scenario.operator("draft", "stage", f"run:{run_id}", *wanted, code=1).out
+    assert "none of its replies are in your pending review on GitHub" in failed
+    assert "staging again adds only what is missing" in failed
+    assert "nothing was added" not in failed
+    assert {(d.status, d.pending_review) for d in all_drafts(conn)} == {(DraftStatus.WAITING, None)}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_staging_where_the_operator_has_a_pending_review_adds_to_it_and_never_names_it_to_delete(
+    scenario: Scenario,
+    github_state: Path,
+    ctx: Context,
+) -> None:
+    conn = scenario.conn
+    entries = [thread(501), thread(502, "answered", "Because."), {"on": "pr", "pr": PR, "text": "Done."}]
+    run_id = drafted_run(scenario, github_state, entries)
+    own_pending(github_state, post="joined_partial")
+    wanted = [hashed(conn, run_id, n) for n in (1, 2, 3)]
+    failed = scenario.operator("draft", "stage", f"run:{run_id}", *wanted, code=1).out
+    assert "GitHub refused part of it: 1 of its 2 replies are in your pending review on GitHub" in failed
+    assert {(d.status, d.pending_review) for d in all_drafts(conn)} == {(DraftStatus.WAITING, None)}
+    found = state_of(github_state)
+    del found["post"]
+    github_state.write_text(json.dumps(found))
+    staged = scenario.operator("draft", "stage", f"run:{run_id}", *wanted)
+    assert f"Added run {run_id}'s drafts 1, 2, 3 to your pending review on {PR}, keeping what it held" in staged.out
+    assert [r["delete_pending"] for r in reads(github_state, "post")] == [None, None]
+    lines = state_of(github_state)["prs"][PR]["reviews"]
+    assert sorted(line["body"] for line in lines if line.get("review") == 77) == ["Because.", "Renamed."]
+    assert next(line for line in lines if line["id"] == 77)["body"] == "Mine.\n\nDone."
+    first, second, body = all_drafts(conn)
+    assert {d.status for d in (first, second, body)} == {DraftStatus.STAGED}
+    assert {(d.pending_review, d.pending_review_id) for d in (first, second, body)} == {(None, 77)}
+    tick_reads(ctx)
+    assert {d.status for d in all_drafts(conn)} == {DraftStatus.STAGED}
+    on_github(github_state, 77, then="submit")
+    tick_reads(ctx)
+    assert {d.status for d in all_drafts(conn)} == {DraftStatus.SENT}
+
+
 @pytest.mark.usefixtures("git_pool")
 def test_nothing_else_is_sent_or_staged_on_a_pr_while_it_holds_a_staged_review(
     scenario: Scenario,
@@ -542,10 +681,11 @@ def test_nothing_else_is_sent_or_staged_on_a_pr_while_it_holds_a_staged_review(
 def test_a_tickets_draft_is_not_staged(scenario: Scenario, github_state: Path) -> None:
     conn = scenario.conn
     ticket = {"on": "ticket", "url": ISSUE, "text": "Which base should this target?"}
-    run_id = drafted_run(scenario, github_state, [ticket], TRACKER_POSTS)
+    run_id = drafted_run(scenario, github_state, [ticket], TRACKER_POSTS, post="refused")
     refused = scenario.operator("draft", "stage", f"run:{run_id}", hashed(conn, run_id, 1), code=1)
     assert "stage refused (not_pr)" in refused.err
-    assert reads(github_state, "post") == []
+    # Only canopy's own post at the run's end, which the tracker refused.
+    assert len(reads(github_state, "post")) == 1
 
 
 @pytest.mark.usefixtures("git_pool")

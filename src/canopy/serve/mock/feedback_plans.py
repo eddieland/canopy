@@ -12,7 +12,9 @@ it, so it is in PR 88's history but not on its page; it times canopy's turnaroun
 Every other state is on a mobile PR of its own, each its ticket's one unit (`STATES`): a plan that waits and is not
 stale, one the operator approved with an item left out, one its planner approved since it changes no code, one a
 `resume` spent, whose push the `vcs` source saw as checks on a new head, so the Reviews page times canopy's turnaround
-on it, one that covers no review item, one whose file is gone, and one of ten items from four reviewers, a bot among
+on it (that `resume` worked under `trust.review_replies = "post"`, so it posted its reply to dana itself and drafted
+nothing, and the PR's page shows her thread on the diff it kept all the same, DESIGN §45), one that covers no review
+item, one whose file is gone, and one of ten items from four reviewers, a bot among
 them and one with a long name. They are eight days old, so the spend pages' default week, and the counts of
 what happened since a time, leave them out; the lists that show every ticket, PR, and run show them last.
 """
@@ -21,9 +23,9 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from canopy.core import plans, records
+from canopy.core import plans, records, review_diff, run_changes
 from canopy.core.vocab import (
     CheckConclusion,
     Phase,
@@ -36,7 +38,7 @@ from canopy.core.vocab import (
     RunStatus,
 )
 from canopy.runs import feedback_items, feedback_plans
-from canopy.serve.mock import drafts
+from canopy.serve.mock import drafts, run_diffs
 from canopy.serve.mock.reviews import PR_88, SHA_88
 
 if TYPE_CHECKING:
@@ -46,15 +48,15 @@ if TYPE_CHECKING:
 
     from canopy.core.config import Trust
 
-RUN = 46
-_KEY = "ABC-099"
+RUN: Final = 46
+_KEY: Final = "ABC-099"
 _STARTED, _ENDED = -16, -12
-_REVIEW = 4_102_337_001
-_ALICE = 2_468_013_579
-_BOB = 2_468_013_601
-# carol's review, after the plan was written: what makes it stale.
-_CAROL = 4_102_337_050
-_TEXT = """# Feedback plan: ABC-099
+_REVIEW: Final = 4_102_337_001
+_ALICE: Final = 2_468_013_579
+_BOB: Final = 2_468_013_601
+#: carol's review, after the plan was written: what makes it stale.
+_CAROL: Final = 4_102_337_050
+_TEXT: Final = """# Feedback plan: ABC-099
 
 The round after run 45's push to acme/web#88: alice's review and its two threads. Run 45 already drafted a reply to
 each; they wait on you, and this plan changes none of them but bob's.
@@ -74,11 +76,23 @@ Run 45 moved `setLoading(false)` into a `finally`, skipped for an aborted reques
 bob asks why 250 ms when the other inputs debounce at 300. Keep 250, which the ticket asks for, and move it into
 `SEARCH_DEBOUNCE_MS` in `src/search/constants.ts`, so the inputs stop drifting apart.
 
+| File | Change |
+| --- | --- |
+| `src/search/constants.ts` | add `SEARCH_DEBOUNCE_MS = 250` |
+| `src/search/SearchInput.tsx` | read it in place of `250` |
+
+```mermaid
+flowchart LR
+    accTitle: The search inputs read one debounce
+    Constants[search: constants.ts] --> Search[search: SearchInput]
+    Constants --> Filter[search: FilterInput]
+```
+
 ## Checks
 
 No check has run at the head yet.
 """
-_ITEMS = (
+_ITEMS: Final = (
     # item, id, proposal, reply
     (ReviewItem.REVIEW, _REVIEW, Proposal.LEAVE, None),
     (ReviewItem.COMMENT, _ALICE, Proposal.LEAVE, None),
@@ -91,11 +105,11 @@ _ITEMS = (
 )
 #: The run that planned the round run 45 answered, and when it ran, in minutes after T0: after alice's and bob's
 #: feedback, before run 45 started.
-ANSWERED_RUN = 47
+ANSWERED_RUN: Final = 47
 _ANSWERED_STARTED, _ANSWERED_ENDED = -45, -42
 #: When its planner's approval was recorded, in minutes after T0.
-_ANSWERED_APPROVED = -41
-_ANSWERED_TEXT = """# Feedback plan: ABC-099
+_ANSWERED_APPROVED: Final = -41
+_ANSWERED_TEXT: Final = """# Feedback plan: ABC-099
 
 alice's review of acme/web#88, her two threads, and bob's question.
 
@@ -121,24 +135,24 @@ Import `Result` as a type.
 
 Every check passed at the head.
 """
-_ANSWERED_ITEMS = (
+_ANSWERED_ITEMS: Final = (
     # item, id, proposal, reply
     (ReviewItem.REVIEW, _REVIEW, Proposal.LEAVE, None),
     (ReviewItem.COMMENT, _ALICE, Proposal.CHANGE, "Moved `setLoading(false)` into a `finally`."),
     (ReviewItem.COMMENT, _BOB, Proposal.DECLINE, "250 ms is what the ticket asks for."),
     (ReviewItem.COMMENT, 2_468_013_644, Proposal.CHANGE, None),
 )
-_DAY = 24 * 60
+_DAY: Final = 24 * 60
 #: How long a state's plan run ran, in minutes.
-_PLANNING = 6
+_PLANNING: Final = 6
 #: How long the `resume` that spent a state's plan ran, in minutes.
-_RESUMING = 22
+_RESUMING: Final = 22
 #: How long after that `resume` ended its push's checks were observed, in minutes.
-_CHECKING = 4
+_CHECKING: Final = 4
 #: The checks a spent state's push ran, each passing.
-_PUSH_CHECKS = ("lint", "ios-unit")
+_PUSH_CHECKS: Final = ("lint", "ios-unit")
 #: The reviewer with the longest name GitHub allows but one, for the stress case's rows.
-LONG_AUTHOR = "maximiliana-vanderberghe-okonkwo-smith"
+LONG_AUTHOR: Final = "maximiliana-vanderberghe-okonkwo-smith"
 
 
 @dataclass(frozen=True)
@@ -209,6 +223,9 @@ class _State:
     spent: str | None = None
     #: Whether its file was removed after it was written.
     gone: bool = False
+    #: The diff the `resume` that spent it pushed, kept as its own change and as the branch against its base, when
+    #: it worked under `trust.review_replies = "post"`, drafting nothing; None for one that did not run.
+    posted: str | None = None
 
     @property
     def url(self) -> str:
@@ -236,7 +253,7 @@ class _State:
         return self.resumed + _RESUMING if self.spent is not None else self.approved
 
 
-_SPENT = _State(
+_SPENT: Final = _State(
     key="ABC-130",
     title="Retry failed push notifications",
     slug="push-retry",
@@ -286,8 +303,51 @@ Every check passed at the head.
     summary="Planned the round on PR 61: change dana's thread, a backoff with three tries at most.",
     approval=_Approval(channel="cli", after=12),
     spent="Push sends back off now, three tries at most, and the reply to dana says so.",
+    posted="""\
+diff --git a/app/notify/push.ts b/app/notify/push.ts
+index 3c1e8a0..b75d2f4 100644
+--- a/app/notify/push.ts
++++ b/app/notify/push.ts
+@@ -1,13 +1,28 @@
+ import { sendPush } from './apns'
+ import type { Message, Token } from './types'
+
++const FIRST_WAIT_MS = 1000
++const MOST_TRIES = 3
++
++function wait(ms: number): Promise<void> {
++    return new Promise((resolve) => setTimeout(resolve, ms))
++}
++
+-/** Send `message` to `token`, trying once more if the first try fails. */
++/** Send `message` to `token`, backing off between tries and giving up after the third. */
+ export async function notify(token: Token, message: Message): Promise<boolean> {
+-    try {
+-        await sendPush(token, message)
+-        return true
+-    } catch {
+-        await sendPush(token, message)
+-        return true
+-    }
++    let delay = FIRST_WAIT_MS
++    for (let tried = 1; tried <= MOST_TRIES; tried++) {
++        try {
++            await sendPush(token, message)
++            return true
++        } catch (error) {
++            if (tried === MOST_TRIES) {
++                console.warn('push failed for good', { token: token.id, error })
++                return false
++            }
++        }
++        await wait(delay)
++        delay *= 2
++    }
++    return false
+ }
+""",
 )
-_BY_THE_PLANNER = _State(
+_BY_THE_PLANNER: Final = _State(
     key="ABC-131",
     title="Rename the billing settings tab",
     slug="billing-tab",
@@ -355,7 +415,7 @@ Every check passed at the head.
         reason="every item is a decline, an ask, or a leave: it changes no code, and its replies wait on you",
     ),
 )
-_LEFT_OUT = _State(
+_LEFT_OUT: Final = _State(
     key="ABC-132",
     title="Paginate the order history",
     slug="order-history",
@@ -430,7 +490,7 @@ Every check passed at the head.
         words="Keep the offsets for now; cursors can have a ticket of their own.",
     ),
 )
-_GONE = _State(
+_GONE: Final = _State(
     key="ABC-133",
     title="Drop the legacy coupon codes",
     slug="coupons",
@@ -470,7 +530,7 @@ Say an old code has expired, rather than `invalid`.
     summary="Planned the round on PR 64: change gina's thread, a friendlier error for an old code.",
     gone=True,
 )
-_NO_ITEMS = _State(
+_NO_ITEMS: Final = _State(
     key="ABC-134",
     title="Cache product images for offline browsing",
     slug="image-cache",
@@ -498,7 +558,7 @@ by `MAX_ENTRIES` rather than a number of its own, and leave the cache as it is.
     summary="Planned the round on PR 65: no review item, and ios-unit's failure, a test bound to the old size.",
     failed="ios-unit",
 )
-_STRESS = _State(
+_STRESS: Final = _State(
     key="ABC-135",
     title="Move the checkout to the new payments SDK",
     slug="payments-sdk",
@@ -707,7 +767,7 @@ Add a declined card and an expired one to `PaymentSheet.test.tsx`.
     summary="Planned the round on PR 66: ten items, six to change, two to decline, one to ask about, one to leave.",
     failed="android-e2e",
 )
-_WAITING = _State(
+_WAITING: Final = _State(
     key="ABC-136",
     title="Show the cart's total before tax",
     slug="cart-total",
@@ -763,7 +823,7 @@ Every check passed at the head.
     summary="Planned the round on PR 67: change dana's thread, the total's label.",
 )
 #: Each state but PR 88's stale one, by its name, and the PR whose page shows it.
-STATES: Mapping[str, _State] = {
+STATES: Final[Mapping[str, _State]] = {
     "waiting": _WAITING,
     "approved": _LEFT_OUT,
     "approved-by-planner": _BY_THE_PLANNER,
@@ -802,7 +862,9 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], tr
         base_branch="main",
     ).run(conn)
     written = plans.write(state_dir, _KEY, RUN, _TEXT)
-    [plan_id] = (
+    [plan_id] = records.fetch_values(
+        conn,
+        int,
         records.insert(
             records.FeedbackPlan,
             ticket_key=_KEY,
@@ -811,10 +873,7 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], tr
             status=PlanStatus.PROPOSED,
             sha256=written.sha256,
             size=written.size,
-        )
-        .returning("id")
-        .run(conn)
-        .fetchone()
+        ).returning("id"),
     )
     records.insert_rows(
         records.FeedbackPlanItem,
@@ -879,7 +938,9 @@ def seed_answered(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int],
         base_branch="main",
     ).run(conn)
     written = plans.write(state_dir, _KEY, ANSWERED_RUN, _ANSWERED_TEXT)
-    [plan_id] = (
+    [plan_id] = records.fetch_values(
+        conn,
+        int,
         records.insert(
             records.FeedbackPlan,
             ticket_key=_KEY,
@@ -894,10 +955,7 @@ def seed_answered(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int],
             approved_channel=plans.PLANNER,
             approved_reason="a small fix, a nit, and a decline with its reason; nothing touches security or the API",
             spent_run_id=drafts.RUN,
-        )
-        .returning("id")
-        .run(conn)
-        .fetchone()
+        ).returning("id"),
     )
     records.insert_rows(
         records.FeedbackPlanItem,
@@ -1028,7 +1086,9 @@ def _plan(
         slot=slot,
     )
     written = plans.write(state_dir, state.key, state.run, state.text)
-    [plan_id] = (
+    [plan_id] = records.fetch_values(
+        conn,
+        int,
         records.insert(
             records.FeedbackPlan,
             ticket_key=state.key,
@@ -1037,10 +1097,7 @@ def _plan(
             status=PlanStatus.PROPOSED,
             sha256=written.sha256,
             size=written.size,
-        )
-        .returning("id")
-        .run(conn)
-        .fetchone()
+        ).returning("id"),
     )
     kinds = {s.id: ReviewItem.REVIEW if s.thread is None else ReviewItem.COMMENT for s in state.said}
     records.insert_rows(
@@ -1132,7 +1189,8 @@ def _spend(
     """The `resume` that went ahead on the state's approved plan, the run after its plan's, which spent it.
 
     Its push is the checks a `vcs` source observed passing on the PR's next head, soon after it ended: the push that
-    answered the round.
+    answered the round. One that worked under `post` keeps what it pushed, and the reader's read that saw the checks is
+    of that head, so the PR's page shows its threads on the diff the run kept (DESIGN §45).
     """
     run = state.run + 1
     _run(
@@ -1165,6 +1223,46 @@ def _spend(
             for i, name in enumerate(_PUSH_CHECKS)
         ],
     )
+    if state.posted is not None:
+        _posted(conn, state_dir, at, state, run=run, pushed=pushed, diff=state.posted)
+
+
+def _posted(
+    conn: sqlite3.Connection,
+    state_dir: Path,
+    at: Callable[[int], str],
+    state: _State,
+    *,
+    run: int,
+    pushed: str,
+    diff: str,
+) -> None:
+    """Record what `resume` `run`, under `post`, changed from the PR's head to `pushed`, and keep `diff` as both."""
+    records.insert(records.RunReplies, run_id=run, mode="post", ticket_drafts=0).run(conn)
+    log_path = state_dir / "runs" / f"{run}.log"
+    change = run_changes.change_path(log_path, "mobile")
+    change.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    review_diff.keep(change, diff)
+    branch = review_diff.run_path_for(log_path, "mobile")
+    review_diff.keep(branch, diff)
+    review_diff.keep_head(branch, pushed)
+    run_changes.record(
+        conn,
+        run,
+        [
+            run_changes.Change(
+                "mobile",
+                f"{state.number:02d}" * 20,
+                end=pushed,
+                change_kept=True,
+                branch_kept=True,
+                counted=run_diffs.counted(diff),
+            ),
+        ],
+    )
+    read_at = at(state.ended + _CHECKING)
+    records.update(records.ObservedPr).set(head_sha=pushed, observed_at=read_at).where("url = ?", state.url).run(conn)
+    records.update(records.ObservedReview).set(observed_at=read_at).where("pr_url = ?", state.url).run(conn)
 
 
 def _run(

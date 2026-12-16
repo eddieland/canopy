@@ -12,7 +12,7 @@ import re
 import signal
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
@@ -60,8 +60,10 @@ class RaisingRunner:
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
         if self.raises:
             self.raises -= 1
@@ -74,8 +76,10 @@ class RaisingRunner:
             timeout=timeout,
             on_start=on_start,
             on_line=on_line,
+            on_err_line=on_err_line,
             stdout_to_file=stdout_to_file,
             max_stdout=max_stdout,
+            unset=unset,
         )
 
     def spawn(self, args: Sequence[str], *, cwd: Path, log_path: Path) -> int:
@@ -561,7 +565,7 @@ def test_sigterm_stops_the_loop_without_waiting_for_runs(
             )
         assert len(time.slept) == 1
         assert "waiting for runs" not in out.getvalue()
-        assert present(db.get_run(ctx.conn, run_id))["status"] == "running"
+        assert present(db.get_run(ctx.conn, run_id)).status is RunStatus.RUNNING
 
 
 def test_a_second_ctrl_c_stops_waiting_and_leaves_the_runs_running(
@@ -589,7 +593,7 @@ def test_a_second_ctrl_c_stops_waiting_and_leaves_the_runs_running(
         assert statuses == {"ok": 1}
         assert len(time.slept) == 2  # the wait after the tick, then one step of the wait for runs
         assert "left runs running  1 run: PROJ-9 implement" in out.getvalue()
-        assert present(db.get_run(ctx.conn, run_id))["status"] == "running"
+        assert present(db.get_run(ctx.conn, run_id)).status is RunStatus.RUNNING
 
 
 def test_a_tick_that_raises_closes_error_and_the_loop_goes_on(
@@ -969,6 +973,33 @@ def test_canopy_pause_and_resume_say_what_they_did_and_status_shows_the_pause(
     assert "Resumed" in capsys.readouterr().out
     assert main(["status"]) == 0
     assert "Loop paused" not in capsys.readouterr().out
+
+
+@pytest.mark.opencode1  # a workspace that names the deprecated version
+def test_status_and_the_loop_warn_that_runtime_version_1_is_deprecated(
+    canopy_env: CanopyEnv,
+    treehouse_state: Path,
+    agent_log: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    warning = "Warning: runtime.version 1 is deprecated"
+    assert main(["status"]) == 0
+    assert warning in capsys.readouterr().out
+    # To stderr, which the daemon's log keeps, so the loop's own lines read as before.
+    with overseer_does():
+        assert main(["loop", "--dry-run", "--ticks", "1", "--no-serve"]) == 0
+    printed = capsys.readouterr()
+    assert warning in printed.err
+    assert warning not in printed.out
+
+
+def test_status_says_nothing_of_the_runtime_version_2(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"version": 2}})
+    assert main(["status"]) == 0
+    assert "deprecated" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("env", [conversation.TICK_ID_ENV, conversation.RUN_ID_ENV])

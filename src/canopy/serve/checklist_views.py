@@ -10,7 +10,7 @@ within a review's diff's bounds (`review_diff.read`), and said to be missing, or
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import checklist_answers, checklists, conversation, db, health, review_diff, spend
 from canopy.core.vocab import ItemAnswer
@@ -24,6 +24,7 @@ from canopy.serve.schema.checklist import (
     ChecklistList,
     ChecklistPrevious,
     ChecklistRun,
+    ChecklistSummary,
     ChecklistWeek,
     RepoChecklist,
 )
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
 
 #: How many of a run's stretches its page is sent, each with its diff, as large as a review's may be: far more than a
 #: run makes, as it is held again only after half an hour's work.
-MAX_STRETCHES = 5
+MAX_STRETCHES: Final = 5
 
 
 def lists(ctx: Context) -> ChecklistList:
@@ -93,6 +94,7 @@ def checklist_counts(backend: Backend, ctx: Context, days: int, *, repo: str | N
                 held=c.held,
                 not_applicable=c.not_applicable,
                 unanswered=c.unanswered,
+                unasked=c.unasked,
                 held_by=c.held_by,
                 paths=paths.get((c.repo, c.item)),
                 held_runs=_runs(runs[c.repo, c.item].held),
@@ -111,6 +113,7 @@ def checklist_counts(backend: Backend, ctx: Context, days: int, *, repo: str | N
                 held=w.counts.held,
                 not_applicable=w.counts.not_applicable,
                 unanswered=w.counts.unanswered,
+                unasked=w.counts.unasked,
             )
             for w in grouped.weeks
         ],
@@ -121,6 +124,24 @@ def checklist_counts(backend: Backend, ctx: Context, days: int, *, repo: str | N
             held=before.held,
             unanswered=before.unanswered,
         ),
+    )
+
+
+def checklist_summary(backend: Backend, ctx: Context, days: int) -> ChecklistSummary:
+    """How many items the worker and task runs of the last `days` local days answered, as `checklist_counts` counts.
+
+    Returns:
+        The items, their repositories, and the `held` answers, over every repository; none of the rows behind them,
+        and nothing of the window before read.
+    """
+    found = checklist_answers.counts(ctx.conn, backend.clock(), days)
+    return ChecklistSummary(
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        days=found.days,
+        items=len(found.items),
+        repositories=len({c.repo for c in found.items}),
+        held=sum(c.held for c in found.items),
     )
 
 
@@ -191,7 +212,9 @@ def _paths(ctx: Context, repos: Iterable[str]) -> dict[tuple[str, str], list[str
             loaded = checklists.load(ctx.config, repo)
         except checklists.ChecklistError:
             continue
-        found.update({(repo, item.id): list(item.paths) for item in loaded.items} if loaded is not None else {})
+        if loaded is not None:
+            # A retired item's too: its counts read on after it is no longer asked.
+            found.update({(repo, item.id): list(item.paths) for item in (*loaded.items, *loaded.retired)})
     return found
 
 
@@ -222,6 +245,8 @@ def _word(answer: ItemAnswer) -> AnswerWord:
             return "n/a"
         case ItemAnswer.UNANSWERED:
             return "unanswered"
+        case ItemAnswer.UNASKED:
+            return "unasked"
         case _:
             assert_never(answer)
 

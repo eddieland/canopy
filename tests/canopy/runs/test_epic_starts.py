@@ -1,7 +1,9 @@
 """An epic's plan run, started by the tick in code and kept only when canopy can read its plan (DESIGN §43)."""
 
 import json
+import os
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -13,8 +15,11 @@ from canopy.core.context import Context
 from canopy.core.vocab import PlanStatus, RunStatus
 from canopy.infra import logs, procs
 from canopy.loop import attention
-from canopy.runs import epic_runs, epic_starts
+from canopy.runs import ending, epic_runs, epic_starts, reconcile, tidy
 from tests.canopy.helpers import (
+    AS_AN_AGENT,
+    EDITORS_TERMINAL,
+    PRINTS_ENV,
     InlineRunner,
     agent_runs,
     commands_run,
@@ -28,12 +33,13 @@ from tests.canopy.helpers import (
     pool_statuses,
     present,
     running_run,
+    saw,
 )
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import CanopyEnv, GitPool
 
-GOAL = "Move sessions to the new store."
-PLAN = """\
+GOAL: Final = "Move sessions to the new store."
+PLAN: Final = """\
 # Epic: sessions in the new store
 
 ## Goal
@@ -120,6 +126,19 @@ def test_a_submitted_epic_is_planned_once_and_its_plan_proposed(
     assert "Plan: proposed, written" in shown
 
 
+def test_a_planner_runs_with_no_prompt_and_none_of_the_operators_editor_or_terminal(
+    inline: Context,
+    agent_log: Path,
+) -> None:
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    with mock.patch.dict(os.environ, EDITORS_TERMINAL), planner_does(PRINTS_ENV, plan=PLAN):
+        run_plan(started.run_id)
+    [planner] = agent_runs(agent_log)
+    *_, printed = planner["commands"]
+    assert saw(printed["stdout"]) == AS_AN_AGENT
+
+
 @pytest.mark.parametrize(
     ("plan", "note"),
     [
@@ -139,6 +158,24 @@ def test_a_plan_canopy_cannot_read_is_not_recorded(inline: Context, plan: str | 
     assert run.status is RunStatus.UNKNOWN
     assert note in json.loads(present(run.result_json))["harness"]
     assert epics.plans_of(inline.conn, 1) == []
+
+
+def test_a_planner_that_ends_without_a_result_is_asked_once_more_in_its_session(
+    inline: Context,
+    agent_log: Path,
+) -> None:
+    """As a worker's run is (DESIGN §13): what it reports when asked again is the run's result."""
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    blocked = json.dumps({"status": "blocked", "summary": "stuck", "question": "A or B?"})
+    with planner_does(plan=None, result={"status": "finished"}, resent=blocked, session="ses_epic"):
+        run_plan(started.run_id)
+    run = present(epic_runs.get_run(inline.conn, started.run_id))
+    assert run.status is RunStatus.BLOCKED
+    assert json.loads(present(run.result_json))["question"] == "A or B?"
+    first, again = agent_runs(agent_log)
+    assert again["argv"][:-2] == first["argv"][:-1]
+    assert again["argv"][-1] == "--session=ses_epic"
 
 
 def test_a_revision_starts_as_the_plan_it_replaces_and_is_refused_left_so(inline: Context, agent_log: Path) -> None:
@@ -268,6 +305,47 @@ def test_stop_now_ends_the_plan_run_and_returns_its_slots(
     out = capsys.readouterr().out
     assert "epic:1 was already stopped." in out
     assert "plan run" not in out
+
+
+def test_a_stop_now_that_dies_at_the_kill_leaves_reconcile_to_close_the_run_stopped(
+    inline: Context,
+    treehouse_state: Path,
+) -> None:
+    """The stop records that it was asked before it kills: the run it killed but never closed is no crash."""
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    records.update(records.EpicRun).set(pid=4_000_000).where("id = ?", started.run_id).run(inline.conn)
+    epics.stop(inline.conn, 1)
+    run = present(epic_runs.get_run(inline.conn, started.run_id))
+    with (
+        mock.patch.object(procs, "kill_group", autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        epic_runs.stop_now(inline, run, logs.for_tick(None))
+    assert present(epic_runs.get_run(inline.conn, started.run_id)).status is RunStatus.RUNNING
+
+    reconcile.run(inline, logs.for_tick(None))
+    run = present(epic_runs.get_run(inline.conn, started.run_id))
+    assert run.status is RunStatus.STOPPED
+    assert json.loads(present(run.result_json))["harness"] == epic_runs.STOP_NOTE
+    assert set(pool_statuses(treehouse_state)) == {"available"}
+
+
+def test_stop_now_says_a_slot_it_could_not_tidy_was_not_returned(
+    capsys: pytest.CaptureFixture[str],
+    inline: Context,
+    treehouse_state: Path,
+) -> None:
+    """The run is closed `stopped` all the same; its slot stays leased, and the stop never says it was returned."""
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    with mock.patch.object(tidy, "tidy", autospec=True, return_value=False):
+        assert operator("stop", "epic:1", "--now") == 0
+    out = capsys.readouterr().out
+    assert f"Its plan run {started.run_id} was ended, but a slot it held was not returned; {ending.KEPT_NOTE}" in out
+    assert "slots returned" not in out
+    assert present(epic_runs.get_run(inline.conn, started.run_id)).status is RunStatus.STOPPED
+    assert "leased" in pool_statuses(treehouse_state)
 
 
 def test_a_stop_after_the_tick_read_the_epic_due_starts_nothing(inline: Context, treehouse_state: Path) -> None:

@@ -31,41 +31,69 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Final, TextIO
 
 import click
 
 from canopy_jira import (
     Client,
-    Endpoint,
     InputError,
     JiraError,
+    Sites,
     default_credentials_file,
     document_text,
     emit,
-    endpoint,
     format_time,
     items,
     parse_site,
     parse_time,
     read_credentials,
     read_input,
+    site_options,
     text,
 )
 from canopy_jira import field as at
 
 #: The fields each ticket is read with: no more than its line needs.
-FIELDS = ("summary", "description", "status", "labels", "updated", "issuelinks")
+FIELDS: Final = (
+    "summary",
+    "description",
+    "status",
+    "labels",
+    "updated",
+    "issuelinks",
+    "resolution",
+    "statuscategorychangedate",
+    "resolutiondate",
+)
+#: How a closed ticket closed, by its resolution's name with only its letters and digits, lowercased. Jira Cloud's own
+#: are Done, Won't Do, Duplicate, and Cannot Reproduce; Fixed, Won't Fix, and Incomplete are older sites' defaults.
+#: Any other name, or none, says nothing of how: a site names its own, and a guess would count work that was never
+#: done, or the reverse. A ticket closed without its work is declined, as GitHub's not planned and duplicate are.
+CLOSED_AS: Final[Mapping[str, str]] = {
+    "done": "done",
+    "fixed": "done",
+    "complete": "done",
+    "completed": "done",
+    "wontdo": "declined",
+    "wontfix": "declined",
+    "duplicate": "declined",
+    "cannotreproduce": "declined",
+    "incomplete": "declined",
+    "declined": "declined",
+    "rejected": "declined",
+    "obsolete": "declined",
+}
 #: More than any one request needs: canopy asks for the tickets its state block lists.
-MAX_TICKETS = 1000
+MAX_TICKETS: Final = 1000
 #: The most open tickets a query may return before it counts as not read: narrow a query that returns more.
-MAX_QUERY = 1000
+MAX_QUERY: Final = 1000
 #: Items a page asks for: the most Jira returns of an issue's comments or changelog, and of issues fetched at once.
-PAGE = 100
+PAGE: Final = 100
 #: The link type whose inward side, "is blocked by", names a ticket's blockers (the `tracker-jira` skill).
-BLOCKS = "Blocks"
+BLOCKS: Final = "Blocks"
 #: A ticket's key, as canopy reads one.
-_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
+_KEY: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 
 
 @dataclass(frozen=True)
@@ -84,22 +112,8 @@ class Request:
     tickets: Sequence[Asked]
 
 
-@dataclass(frozen=True)
-class Sites:
-    """How the connector reaches a Jira site: as Jira Cloud's are reached, unless a test gives its own."""
-
-    #: The site's host, to the base URL of its REST API.
-    endpoint_of: Endpoint = endpoint
-
-
 @click.command("canopy-connect-jira", context_settings={"help_option_names": ["-h", "--help"]})
-@click.option("--site", required=True, help="Your Jira Cloud site, such as acme.atlassian.net.")
-@click.option(
-    "--credentials-file",
-    type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
-    help=f"One line, EMAIL:API_TOKEN, readable by you alone. Default: {default_credentials_file()}",
-)
+@site_options
 @click.pass_context
 def main(ctx: click.Context, site: str, credentials_file: Path | None) -> None:
     """Read Jira Cloud's tickets into canopy's journal: canopy's tracker source for Jira (DESIGN §30).
@@ -393,6 +407,8 @@ def _ticket(issue: Mapping[str, object], added: Mapping[str, datetime]) -> dict[
     updated = parse_time(at(fields, "updated"))
     if updated is not None:
         line["updated_at"] = format_time(updated)
+    if line["state"] == "closed":
+        line |= _closed(fields)
     return line
 
 
@@ -416,6 +432,26 @@ def _state(issue: Mapping[str, object]) -> str:
     if category is None:
         raise JiraError(f"{issue.get('key')} has no status category")
     return "closed" if category == "done" else "open"
+
+
+def _closed(fields: object) -> dict[str, object]:
+    """When and how a closed ticket closed, as far as Jira says.
+
+    The time is when its status's category last changed, which is when it closed, since that category is what makes it
+    closed; else its resolution's time. How is its resolution's, by `CLOSED_AS`.
+
+    Returns:
+        The line's `closed_at` and `closed_as`, each left out where Jira does not say.
+    """
+    found: dict[str, object] = {}
+    closed = parse_time(at(fields, "statuscategorychangedate")) or parse_time(at(fields, "resolutiondate"))
+    if closed is not None:
+        found["closed_at"] = format_time(closed)
+    name = text(at(fields, "resolution", "name"))
+    how = CLOSED_AS.get(re.sub(r"[^a-z0-9]", "", name.casefold())) if name is not None else None
+    if how is not None:
+        found["closed_as"] = how
+    return found
 
 
 def _labels(issue: Mapping[str, object]) -> list[str]:

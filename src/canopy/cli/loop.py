@@ -5,11 +5,12 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import click
 from rich.console import Console
 
+from canopy.chores import drift
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import TICKET_KEY
 from canopy.core import (
@@ -29,7 +30,7 @@ from canopy.core import (
     run_models,
 )
 from canopy.core.vocab import ReplyMode, TickStatus
-from canopy.infra import hangup, keys, lock
+from canopy.infra import exports, hangup, keys, lock, metrics, tracing
 from canopy.infra.text import one_line, printable
 from canopy.loop import attention, readback, repeat, reread, tick
 from canopy.loop.render import (
@@ -41,20 +42,18 @@ from canopy.loop.render import (
     prs_of,
     result_of,
     run_kind,
-    served_of,
     spent,
 )
 from canopy.notify import deliver
 from canopy.reviews import evals, review_requests
 from canopy.runs import drafted, tasks
+from canopy.runtime.implementation import deprecation
 
 if TYPE_CHECKING:
-    import sqlite3
-
     from canopy.core.context import Context
 
-# `canopy status` lists this many runs that ended.
-RECENT_RUNS = 10
+#: `canopy status` lists this many runs that ended.
+RECENT_RUNS: Final = 10
 
 
 @click.command("loop")
@@ -91,6 +90,10 @@ def cmd_loop(
     SIGHUP reads the config again, once the running tick ends.
     """
     ctx = open_context(click_ctx, migrate=False)  # the loop migrates under its own lock
+    # To stderr, so the daemon's log keeps it too.
+    deprecated = deprecation(ctx.config.runtime.version)
+    if deprecated is not None:
+        click.echo(f"Warning: {deprecated}", err=True)
     stop = repeat.Stop()
     reload = reread.Reload()
     # Drawn only to a terminal, whatever FORCE_COLOR or TTY_COMPATIBLE say: the daemon's output is a file, read as a
@@ -122,10 +125,27 @@ def cmd_loop(
 
 @click.command("tick")
 @click.option("--dry-run", is_flag=True, help="Run the overseer, but dispatch nothing.")
+@click.option(
+    "--model",
+    metavar="MODEL",
+    help="With --dry-run, run the overseer on this model, provider/model. Default: runtime.models'.",
+)
 @click.pass_context
-def cmd_tick(click_ctx: click.Context, *, dry_run: bool) -> int:
-    """Run one tick of the loop."""
+def cmd_tick(click_ctx: click.Context, *, dry_run: bool, model: str | None) -> int:
+    """Run one tick of the loop.
+
+    A dry run on another model shows what that model would decide, in `canopy decisions`, at no risk to the loop: it
+    dispatches nothing, and the next live tick runs on the model your config chooses.
+    """
+    if model is not None and not dry_run:
+        raise click.UsageError("--model needs --dry-run: a live tick's overseer runs on the model in runtime.models")
     ctx = open_context(click_ctx, migrate=False)
+    if model is not None:
+        # Looked up here, before a tick exists, and again by the tick's own check, as any tick's model is.
+        try:
+            ctx = tick.on_model(ctx, model)
+        except tick.ModelRefused as e:
+            raise CliError(f"tick refused: {e}") from None
     outcome = tick.run(ctx, dry_run=dry_run)
     label = f"tick {outcome.tick_id}" if outcome.tick_id is not None else "tick"
     cost = f" (cost {outcome.usage.describe()})" if outcome.usage is not None else ""
@@ -134,9 +154,13 @@ def cmd_tick(click_ctx: click.Context, *, dry_run: bool) -> int:
 
 
 @click.command("status")
+@click.option("--all", "every", is_flag=True, help="List every started ticket, the done ones too.")
 @click.pass_context
-def cmd_status(click_ctx: click.Context) -> int:
-    """Print the attention list, started tickets, running workers, and recent runs."""
+def cmd_status(click_ctx: click.Context, *, every: bool) -> int:
+    """Print the attention list, started tickets, running workers, and recent runs.
+
+    A started ticket that is done is counted, not listed, unless --all.
+    """
     ctx = open_context(click_ctx)
     last = db.last_tick(ctx.conn)
     if last is None:
@@ -151,6 +175,9 @@ def cmd_status(click_ctx: click.Context) -> int:
         doing = _doing(last) if last.status is TickStatus.RUNNING else ""
         if doing:
             click.echo(f"  overseer{doing}")
+    deprecated = deprecation(ctx.config.runtime.version)
+    if deprecated is not None:
+        click.echo(f"Warning: {deprecated}")
     held = pause.paused(ctx.conn)
     if held is not None:
         click.echo(f"Loop paused {attention.age(held.since)} ago ({held.channel}): no tick until `canopy resume`.")
@@ -166,13 +193,14 @@ def cmd_status(click_ctx: click.Context) -> int:
     _print_replies(ctx)
 
     _print_attention(attention.listed(ctx))
-    _print_started(ctx)
+    _print_started(ctx, every=every)
     _print_review_requests(ctx)
     _print_workers(ctx)
     _print_recent_runs(ctx)
     _print_chores(ctx)
     _print_connectors(ctx)
     _print_sinks(ctx)
+    _print_telemetry(ctx)
     return 0
 
 
@@ -209,6 +237,50 @@ def _print_sinks(ctx: Context) -> None:
         click.echo(f"  {s.name}  {last}; {s.waiting} events waiting{failing}")
 
 
+def _print_telemetry(ctx: Context) -> None:
+    """A line per signal, while either is on: where it goes, and whether its exports are taken (DESIGN §12)."""
+    telemetry = ctx.config.telemetry
+    destinations = {
+        exports.Signal.TRACES: tracing.destination(ctx.state_dir, telemetry.traces, telemetry.endpoint),
+        exports.Signal.METRICS: metrics.destination(ctx.state_dir, telemetry.metrics, telemetry.endpoint),
+    }
+    if not any(destinations.values()):
+        return
+    kept = exports.read(ctx.state_dir)
+    click.echo("\nTelemetry:")
+    for signal, to in destinations.items():
+        if to is None:
+            click.echo(f"  {signal}  off")
+            continue
+        record = kept.get(signal)
+        # A record of where the signal went before the operator changed it says nothing of where it goes now.
+        how = _exported(record if record is not None and record.to == to else None, endpoint=to.startswith("http"))
+        click.echo(f"  {signal}  to {to}, {how}")
+
+
+def _exported(record: exports.Record | None, *, endpoint: bool) -> str:
+    """How a signal's exports went, taken by an `endpoint` or written to a file, as `_print_telemetry` says it.
+
+    Returns:
+        The words.
+    """
+    if record is None:
+        return "no export yet"
+    verb = "taken" if endpoint else "written"
+    last = f"last {verb} {attention.age(record.sent_at)} ago" if record.sent_at else f"never {verb}"
+    failed = ""
+    if record.failed_at is not None:
+        why = f" ({record.error})" if record.error else ""
+        failed = f"failed {attention.age(record.failed_at)} ago{why}"
+    if record.failing:
+        said = f"not being {verb}: the last export {failed}; {last}"
+    else:
+        said = f"{verb}, {last}" + (f"; one last {failed}" if failed else "")
+    if record.dropped_at is not None:
+        said += f"; spans last dropped {attention.age(record.dropped_at)} ago, the queue to send them full"
+    return said
+
+
 def _print_replies(ctx: Context) -> None:
     """Say how workers' comments reach GitHub while they draft them, or while drafts wait (DESIGN §29)."""
     waiting = drafted.waiting(ctx.conn)
@@ -242,15 +314,21 @@ def _flat(text: str) -> str:
     return " ".join(printable(text).split())
 
 
-def _print_started(ctx: Context) -> None:
-    """A line per ticket the operator started (DESIGN §22): its state, its phase, and whether it waits on a reply."""
-    records = [r for r in db.starts(ctx.conn) if r.subject_kind == conversation.TICKET]
-    if not records:
+def _print_started(ctx: Context, *, every: bool) -> None:
+    """A line per ticket the operator started (DESIGN §22): its state, its phase, and whether it waits on a reply.
+
+    A done ticket is only counted, at the end, unless `every`: it has nothing left for the operator to follow, and the
+    started tickets of a workspace in use are mostly done. The heading counts the tickets listed.
+    """
+    started = [
+        (r, db.get_ticket(ctx.conn, r.subject_id)) for r in db.starts(ctx.conn) if r.subject_kind == conversation.TICKET
+    ]
+    if not started:
         return
-    click.echo(f"\nStarted ({len(records)}):")
-    for r in records:
+    listed = [(r, ticket) for r, ticket in started if every or ticket is None or not ticket.done]
+    click.echo(f"\nStarted ({len(listed)}):")
+    for r, ticket in listed:
         key = r.subject_id
-        ticket = db.get_ticket(ctx.conn, key)
         phase = phase_of(ctx.conn, ticket) if ticket is not None else "not seen by a tick yet"
         done = ", done" if ticket is not None and ticket.done else ""
         waiting = conversation.latest_question(ctx.conn, key) if conversation.is_started(r) else None
@@ -258,6 +336,8 @@ def _print_started(ctx: Context) -> None:
         title = ticket.title if ticket is not None else None
         since = attention.age(r.stopped_at or r.started_at)
         click.echo(f"  {named(key, title)}  {r.status} {since} ago  phase {phase}{done}{note}")
+    if hidden := len(started) - len(listed):
+        click.echo(f"  ({hidden} done; `canopy status --all` lists them)")
 
 
 def _print_review_requests(ctx: Context) -> None:
@@ -274,25 +354,25 @@ def _print_review_requests(ctx: Context) -> None:
 
 def _print_workers(ctx: Context) -> None:
     running = db.running_runs(ctx.conn, "runs")
-    slots = db.all_run_slots(ctx.conn, [int(r["id"]) for r in running])
+    slots = db.all_run_slots(ctx.conn, [int(r.id) for r in running])
     busy = db.busy_workers(ctx.conn)
     click.echo(f"\nRunning workers ({busy}/{ctx.config.capacity.max_workers}):")
     for r in running:
         # A joint run holds a slot in each of its repositories.
-        where = ", ".join(f"{s.repo} {s.slot_path}" for s in slots[int(r["id"])])
+        where = ", ".join(f"{s.repo} {s.slot_path}" for s in slots[int(r.id)])
         click.echo(
-            f"  {named(r['ticket_key'], r['ticket_title'])}  {run_kind(r)}  {attention.age(r['started_at'])}  {where}"
+            f"  {named(r.ticket_key, r.ticket_title)}  {run_kind(r)}  {attention.age(r.started_at)}  {where}"
             f"{persona_of(r)}{model_of(r)}",
         )
         # What its worker reported so far (DESIGN §8): nothing until its first event, or ever without `--format json`.
-        if r["session_id"]:
-            click.echo(f"    session {r['session_id']}{spent(r)}{_doing(r)}")
-        _print_card(r, f"run:{r['id']}")
+        if r.session_id:
+            click.echo(f"    session {r.session_id}{spent(r)}{_doing(r)}")
+        _print_card(r, f"run:{r.id}")
     # A review holds a slot and counts toward max_workers (DESIGN §21).
     for r in db.running_runs(ctx.conn, "review_runs"):
-        where = f"  {r['slot_path']}" if r["slot_path"] else ""
-        click.echo(f"  review  {r['pr_url']}  {attention.age(r['started_at'])}{where}{persona_of(r)}")
-        _print_card(r, f"review:{r['id']}")
+        where = f"  {r.slot_path}" if r.slot_path else ""
+        click.echo(f"  review  {r.pr_url}  {attention.age(r.started_at)}{where}{persona_of(r)}")
+        _print_card(r, f"review:{r.id}")
     # So does a task's run (DESIGN §36).
     for t in tasks.running(ctx.conn):
         click.echo(f"  task:{t.task_id}  run {t.id}  {attention.age(t.started_at)}  {t.slot_path}")
@@ -301,7 +381,7 @@ def _print_workers(ctx: Context) -> None:
         click.echo("  none")
 
 
-def _print_card(run: sqlite3.Row | records.TaskRun, ref: str) -> None:
+def _print_card(run: db.ShownRun | records.ReviewRun | records.TaskRun, ref: str) -> None:
     """What a running run's progress says it does now, and when it last updated it (DESIGN §41), and what it asks you.
 
     A run's progress is the operator's alone: nothing inside one of canopy's ticks or runs. Nothing before its update is
@@ -310,19 +390,18 @@ def _print_card(run: sqlite3.Row | records.TaskRun, ref: str) -> None:
     if not conversation.is_operator():
         return
     standing = cards.of(run)
-    for line in (cards.doing(standing, str(records.columns(run)["started_at"])), cards.asking(standing, ref)):
+    for line in (cards.doing(standing, run.started_at), cards.asking(standing, ref)):
         if line is not None:
             click.echo(f"    {line}")
 
 
-def _doing(run: sqlite3.Row | records.Tick) -> str:
+def _doing(run: records.Run | records.Tick) -> str:
     """A running run's or tick's latest tool call, as `  last bash: make check 12s ago`, or empty before its first.
 
     Returns:
         The tool, what it did, and how long ago, fit for the end of a line; empty when no call is recorded.
     """
-    values = records.columns(run)
-    tool, what, at = values["activity_tool"], values["activity"], values["activity_at"]
+    tool, what, at = run.activity_tool, run.activity, run.activity_at
     if tool is None or at is None:
         return ""
     did = f"{tool}: {what}" if what else str(tool)
@@ -335,25 +414,28 @@ def _print_recent_runs(ctx: Context) -> None:
     The third names its session, cost, persona, the model canopy asked for, and the models its session says served it.
     """
     runs = db.recent_runs(ctx.conn, RECENT_RUNS)
-    served = run_models.of_runs(ctx.conn, "runs", [int(r["id"]) for r in runs])
+    served = run_models.of_runs(ctx.conn, "runs", [int(r.id) for r in runs])
     click.echo(f"\nRecent runs ({len(runs)}):")
     for r in runs:
         result = result_of(r)
-        ended = f"{attention.age(str(r['ended_at']))} ago"
+        ended = f"{attention.age(str(r.ended_at))} ago"
         prs = "".join(f"  {pr}" for pr in prs_of(result))
-        click.echo(f"  {named(r['ticket_key'], r['ticket_title'])}  {run_kind(r)}  {r['status']}  {ended}{prs}")
+        click.echo(f"  {named(r.ticket_key, r.ticket_title)}  {run_kind(r)}  {r.status}  {ended}{prs}")
         said = one_line(contract.stored_note(result))
         if said:
             click.echo(f"    {said}")
-        session = f"session {r['session_id']}" if r["session_id"] else "no session reported"
-        models = f"{model_of(r)}{served_of(served[int(r['id'])])}"
-        click.echo(f"    {session}{spent(r)}{persona_of(r)}{models}  log {r['log_path']}")
+        session = f"session {r.session_id}" if r.session_id else "no session reported"
+        models = f"{model_of(r)}{run_models.served_of(served[int(r.id)])}"
+        click.echo(f"    {session}{spent(r)}{persona_of(r)}{models}  log {r.log_path}")
     if not runs:
         click.echo("  none")
 
 
 def _print_chores(ctx: Context) -> None:
-    """A line per configured chore, with how many findings are dismissed or not listed; nothing without chores (§19)."""
+    """A line per configured chore, with how many findings are dismissed or not listed; nothing without chores (§19).
+
+    An installed example chore canopy now ships otherwise says so, with the command that shows how.
+    """
     states = chore_view.states(ctx.conn, ctx.config, ctx.workspace)
     if not states:
         return
@@ -365,6 +447,9 @@ def _print_chores(ctx: Context) -> None:
         note = f"; {dismissed} finding{'s' if dismissed != 1 else ''} dismissed" if dismissed else ""
         more = state.more_findings()
         note += f"; {chore_result.more_text(more)}" if more else ""
+        moved = drift.moved(ctx.workspace, state.name)
+        said = drift.moved_text(moved.standing, state.name) if moved is not None else None
+        note += f"; {said}" if said else ""
         click.echo(f"  {state.name}  {chore_line(state, now)}{note}")
 
 

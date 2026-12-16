@@ -26,9 +26,9 @@ from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from canopy.core import epics, sql
+from canopy.core import epics, records, run_inbox, sql
 from canopy.infra import logs
 from canopy.runs import tasks
 from canopy.serve import chore_views, epic_views, reviews, spend_views, task_views, tick_views, views
@@ -59,10 +59,10 @@ if TYPE_CHECKING:
     from canopy.serve.schema.spend import Spend
     from canopy.serve.schema.task import TaskSummary
 
-# Reading one pragma costs next to nothing, and a server has a handful of streams open, so a change shows within a
-# quarter of a second rather than within one. A stream whose page left unheard polls only until its lifetime ends
-# (`ServeOptions.stream_seconds`).
-POLL_SECONDS = 0.25
+#: Reading one pragma costs next to nothing, and a server has a handful of streams open, so a change shows within a
+#: quarter of a second rather than within one. A stream whose page left unheard polls only until its lifetime ends
+#: (`ServeOptions.stream_seconds`).
+POLL_SECONDS: Final = 0.25
 
 
 class Stream:
@@ -163,8 +163,8 @@ class _Reader:
 
 
 def _data_version(ctx: Context) -> int:
-    row = sql.execute(ctx.conn, sql.frag("PRAGMA data_version")).fetchone()
-    return int(row[0])
+    [version] = records.fetch_values(ctx.conn, int, sql.frag("PRAGMA data_version"))
+    return version
 
 
 class _Sent:
@@ -181,6 +181,7 @@ class _Sent:
         self.reviews: ReviewsUpdated | None = None
         self.requested: ReviewRequestsUpdated | None = None
         self.tickets: dict[str, TicketSummary] | None = None
+        self.ticket_states: dict[str, tuple[TicketSummary, tuple[int, int] | None]] | None = None
         self.spend: Spend | None = None
         self.tick: LastTick | None = None
         self.loop: LoopState | None = None
@@ -251,17 +252,26 @@ class _Sent:
     def _tickets(self, ctx: Context) -> list[StreamEvent]:
         """Read the tickets again, and say what changed since they were last sent.
 
+        A ticket's page holds its conversation too, where a message to its running run says when the run's agent fetched
+        it (DESIGN §44), which moves without its summary, so a ticket changes when either does.
+
         Returns:
-            The tickets list, then a `TicketChanged` for each ticket whose summary changed; empty when none did.
+            The tickets list when it changed, then a `TicketChanged` for each ticket whose summary or messages to its
+            running runs changed; empty when none did.
         """
+        found: list[StreamEvent] = []
         tickets = views.tickets(ctx)
         by_key = {t.key: t for t in tickets}
-        if self.tickets is not None and by_key == self.tickets:
-            return []
-        before = self.tickets or {}
-        changed = [k for k, t in by_key.items() if self.tickets is not None and before.get(k) != t]
-        self.tickets = by_key
-        return [StreamEvent(TicketsUpdated(tickets=tickets)), *(StreamEvent(TicketChanged(key=k)) for k in changed)]
+        if by_key != self.tickets:
+            self.tickets = by_key
+            found.append(StreamEvent(TicketsUpdated(tickets=tickets)))
+        marks = run_inbox.running_marks(ctx.conn)
+        states = {k: (t, marks.get(k)) for k, t in by_key.items()}
+        if self.ticket_states is not None:
+            before = self.ticket_states
+            found.extend(StreamEvent(TicketChanged(key=k)) for k, state in states.items() if before.get(k) != state)
+        self.ticket_states = states
+        return found
 
     def _tasks(self, ctx: Context) -> list[StreamEvent]:
         """Read the tasks again, and say what changed since they were last sent.

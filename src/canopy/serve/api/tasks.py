@@ -10,16 +10,19 @@ T1).
 
 from __future__ import annotations
 
+from typing import Final
+
 from fastapi import APIRouter, HTTPException
 
 from canopy.core import conversation
 from canopy.core.vocab import RunStatus
 from canopy.infra import logs
 from canopy.runs import tasks as task_rows
+from canopy.runs.ending import Ending
 from canopy.serve import task_views
 from canopy.serve.api.deps import BackendDep
-from canopy.serve.api.refs import REFUSED, WEB, RefusedError, TaskId, TaskRunId, not_found
-from canopy.serve.schema import ReplyRequest
+from canopy.serve.api.refs import REFUSED, WEB, RefusedError, RepoName, TaskId, TaskRunId, not_found
+from canopy.serve.schema import ReplyRequest, ReviewDiff
 from canopy.serve.schema.task import (
     TaskDetail,
     TaskReplied,
@@ -33,7 +36,7 @@ from canopy.serve.schema.task import (
 from canopy.serve.schema.ticket import StopRequest
 from canopy.serve.schema.transcript import Transcript
 
-TAG = "tasks"
+TAG: Final = "tasks"
 router = APIRouter(tags=[TAG])
 _log = logs.for_tick(None)
 
@@ -86,6 +89,21 @@ def task_run_transcript(task_id: TaskId, run_id: TaskRunId, backend: BackendDep)
         found = task_views.task_run_transcript(ctx, task_id, run_id)
     if found is None:
         raise HTTPException(status_code=404, detail=f"task:{task_id} has no run {run_id}")
+    return found
+
+
+@router.get(
+    "/tasks/{task_id}/runs/{run_id}/changes/{repo}",
+    operation_id="getTaskRunChange",
+    summary="Get the diff of what a task run changed",
+    responses=not_found("diff of this task run's change"),
+)
+def task_run_change(task_id: TaskId, run_id: TaskRunId, repo: RepoName, backend: BackendDep) -> ReviewDiff:
+    """The diff of the run's own change to its repository, read when its page opens it: untrusted and bounded."""
+    with backend.open() as ctx:
+        found = task_views.task_run_change_diff(ctx, task_id, run_id, repo)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"run {run_id} of task:{task_id} kept no diff of {repo}")
     return found
 
 
@@ -165,10 +183,11 @@ def stop(task_id: TaskId, body: StopRequest, backend: BackendDep) -> TaskStopped
             raise RefusedError(r) from None
         _log.info("task stopped", extra={"task": task_id, "now": body.now, "channel": WEB})
         run = stopped.running
-        ended = run is not None and body.now and backend.end_task_run(ctx, run)
+        ending = backend.end_task_run(ctx, run) if run is not None and body.now else Ending.GONE
     return TaskStopped(
         already=stopped.already,
         dropped=stopped.dropped,
         running_run=run.id if run is not None else None,
-        ended=ended,
+        ended=ending is not Ending.GONE,
+        kept=ending is Ending.KEPT,
     )

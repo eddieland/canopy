@@ -8,7 +8,7 @@ starts a run, before the overseer, which never sees it; `canopy _task` (`cli/run
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, assert_never
 
 import click
 
@@ -23,17 +23,17 @@ from canopy.infra import logs
 from canopy.infra.text import one_line, printable
 from canopy.loop.readback import change_lines, checklist_lines
 from canopy.loop.render import result_of, spent
-from canopy.runs import task_run, task_tickets, tasks
+from canopy.runs import ending, task_run, task_tickets, tasks
 
 if TYPE_CHECKING:
     from canopy.core import records
     from canopy.core.context import Context
 
-CLI = "cli"
+CLI: Final = "cli"
 #: How much of a task's text `canopy task list` shows on its line.
-LIST_TEXT = 80
+LIST_TEXT: Final = 80
 #: How much of a commit `canopy show task:N` shows.
-SHORT_SHA = 12
+SHORT_SHA: Final = 12
 
 
 @click.group("task")
@@ -210,10 +210,15 @@ def stop(ctx: Context, task_id: int, *, now: bool) -> int:
     if not now:
         click.echo(f"Its run {run.id} is still working and will finish; --now ends it.")
         return 0
-    if task_run.stop_now(ctx, run, log):
-        click.echo(f"Its run {run.id} was ended and its slot returned.")
-    else:
-        click.echo(f"Its run {run.id} had already ended.")
+    match task_run.stop_now(ctx, run, log):
+        case ending.Ending.ENDED:
+            click.echo(f"Its run {run.id} was ended and its slot returned.")
+        case ending.Ending.KEPT:
+            click.echo(f"Its run {run.id} was ended, but its slot was not returned; {ending.KEPT_NOTE}")
+        case ending.Ending.GONE:
+            click.echo(f"Its run {run.id} had already ended.")
+        case _ as unreachable:
+            assert_never(unreachable)
     return 0
 
 
@@ -240,7 +245,12 @@ def _show_run(ctx: Context, run: records.TaskRun) -> None:
         checklist_answers.pushes_of(ctx.conn, run.id, table="task_runs"),
         log_path=run.log_path,
     )
-    changed = change_lines(run_changes.of_run(ctx.conn, run.id, table="task_runs"), log_path=run.log_path)
+    changed = change_lines(
+        run_changes.of_run(ctx.conn, run.id, table="task_runs"),
+        log_path=run.log_path,
+        # A worker's text, which no agent is given (DESIGN §45).
+        commits=run_changes.commits_of(ctx.conn, run.id, table="task_runs") if conversation.is_operator() else None,
+    )
     for heading, lines in (("checklist", answered), ("changed", changed)):
         if lines:
             click.echo(f"    {heading}:")

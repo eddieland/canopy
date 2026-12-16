@@ -25,7 +25,7 @@ from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import conversation, db, records, sql
 from canopy.core.vocab import ResumeReason, RunKind
@@ -33,28 +33,28 @@ from canopy.core.vocab import ResumeReason, RunKind
 if TYPE_CHECKING:
     from canopy.core.config import Config
 
-# A unit: a ticket key and a repository name; None for a slot recorded with no repository name.
-Unit = tuple[str, str | None]
+#: A unit: a ticket key and a repository name; None for a slot recorded with no repository name.
+type Unit = tuple[str, str | None]
 
-# The kinds that work in a unit, and every kind the `dispatch` tool takes. Typed as str, since the counts below key on
-# `runs.kind` as read; a `click.Choice` takes them as `str(kind)`, since click matches an enum by its name. `fix-ci` is
-# none of them: its old runs and grants count as `resume`'s (`counted_as`). Nor are `split` and `needs-plan`, retired
-# too: their old runs count per ticket, and nothing dispatches them.
-KINDS: tuple[str, ...] = (RunKind.IMPLEMENT, RunKind.RESUME)
-RETIRED = RunKind.FIX_CI
-SPLIT = RunKind.SPLIT
-PLAN = RunKind.PLAN
-NEEDS_PLAN = RunKind.NEEDS_PLAN
-FEEDBACK_PLAN = RunKind.FEEDBACK_PLAN
-# The kinds whose runs are the ticket's, not a unit's: they work on no branch, and their attempts count per ticket.
-TICKET_KINDS: tuple[str, ...] = (SPLIT, PLAN, NEEDS_PLAN)
-# The kinds counted per ticket that `canopy grant` takes.
-TICKET_GRANT_KINDS: tuple[str, ...] = (PLAN,)
+#: The kinds that work in a unit, and every kind the `dispatch` tool takes. Typed as str, since the counts below key on
+#: `runs.kind` as read; a `click.Choice` takes them as `str(kind)`, since click matches an enum by its name. `fix-ci` is
+#: none of them: its old runs and grants count as `resume`'s (`counted_as`). Nor are `split` and `needs-plan`, retired
+#: too: their old runs count per ticket, and nothing dispatches them.
+KINDS: Final[tuple[str, ...]] = (RunKind.IMPLEMENT, RunKind.RESUME)
+RETIRED: Final = RunKind.FIX_CI
+SPLIT: Final = RunKind.SPLIT
+PLAN: Final = RunKind.PLAN
+NEEDS_PLAN: Final = RunKind.NEEDS_PLAN
+FEEDBACK_PLAN: Final = RunKind.FEEDBACK_PLAN
+#: The kinds whose runs are the ticket's, not a unit's: they work on no branch, and their attempts count per ticket.
+TICKET_KINDS: Final[tuple[str, ...]] = (SPLIT, PLAN, NEEDS_PLAN)
+#: The kinds counted per ticket that `canopy grant` takes.
+TICKET_GRANT_KINDS: Final[tuple[str, ...]] = (PLAN,)
 #: The kinds counted per unit that `canopy grant` takes: `KINDS`, and feedback plans, counted apart from them.
-UNIT_GRANT_KINDS: tuple[str, ...] = (*KINDS, FEEDBACK_PLAN)
-# The kinds `attempts` leaves out: the ticket's, and feedback plans, which `feedback_plan_attempts` counts.
-_APART: tuple[str, ...] = (*TICKET_KINDS, FEEDBACK_PLAN)
-DISPATCH_KINDS: tuple[str, ...] = tuple(k for k in RunKind if k not in (RETIRED, SPLIT, NEEDS_PLAN))
+UNIT_GRANT_KINDS: Final[tuple[str, ...]] = (*KINDS, FEEDBACK_PLAN)
+#: The kinds `attempts` leaves out: the ticket's, and feedback plans, which `feedback_plan_attempts` counts.
+_APART: Final[tuple[str, ...]] = (*TICKET_KINDS, FEEDBACK_PLAN)
+DISPATCH_KINDS: Final[tuple[str, ...]] = tuple(k for k in RunKind if k not in (RETIRED, SPLIT, NEEDS_PLAN))
 
 
 def limits(config: Config) -> dict[str, int]:
@@ -104,7 +104,7 @@ def attempts(conn: sqlite3.Connection, *, ticket: str | None = None) -> dict[Uni
     """
     counts: dict[Unit, dict[str, int]] = {}
     query = (
-        sql.select("r.ticket_key, s.repo, r.kind, count(DISTINCT r.id)")
+        records.view(_KindRuns, "r.ticket_key, s.repo, r.kind, count(DISTINCT r.id) AS runs")
         .from_("runs r")
         .join("run_slots s ON s.run_id = r.id")
         .where_not_in("r.kind", _APART)
@@ -112,10 +112,21 @@ def attempts(conn: sqlite3.Connection, *, ticket: str | None = None) -> dict[Uni
     )
     if ticket is not None:
         query = query.where("r.ticket_key = ?", ticket)
-    for row in sql.execute(conn, query):
-        counts_of = counts.setdefault(unit(str(row[0]), row[1]), dict.fromkeys(KINDS, 0))
-        counts_of[counted_as(str(row[2]))] += int(row[3])
+    for row in query.all(conn):
+        counts_of = counts.setdefault(unit(row.ticket_key, row.repo), dict.fromkeys(KINDS, 0))
+        counts_of[counted_as(row.kind)] += row.runs
     return counts
+
+
+@dataclass(frozen=True)
+class _KindRuns(records.View):
+    """How many runs of one kind a unit has, or was granted."""
+
+    ticket_key: str
+    repo: str | None
+    #: The kind as its column holds it, which may be one since retired.
+    kind: str
+    runs: int
 
 
 def feedback_plan_attempts(conn: sqlite3.Connection) -> dict[Unit, int]:
@@ -123,15 +134,24 @@ def feedback_plan_attempts(conn: sqlite3.Connection) -> dict[Unit, int]:
 
     A feedback plan run leases its unit's slot, so it counts in each repository it read, as a `resume` would.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("r.ticket_key, s.repo, count(DISTINCT r.id)")
+    rows = (
+        records.view(_UnitRuns, "r.ticket_key, s.repo, count(DISTINCT r.id) AS runs")
         .from_("runs r")
         .join("run_slots s ON s.run_id = r.id")
         .where("r.kind = ?", FEEDBACK_PLAN)
-        .group_by("r.ticket_key, s.repo"),
+        .group_by("r.ticket_key, s.repo")
+        .all(conn)
     )
-    return {unit(str(row[0]), row[1]): int(row[2]) for row in rows}
+    return {unit(row.ticket_key, row.repo): row.runs for row in rows}
+
+
+@dataclass(frozen=True)
+class _UnitRuns(records.View):
+    """How many runs a unit has."""
+
+    ticket_key: str
+    repo: str | None
+    runs: int
 
 
 def feedback_plan_limit(config: Config, granted: Mapping[str, int]) -> int:
@@ -142,14 +162,16 @@ def feedback_plan_limit(config: Config, granted: Mapping[str, int]) -> int:
 def grants(conn: sqlite3.Connection) -> dict[Unit, dict[str, int]]:
     """Return the runs of each kind the operator granted each unit past its policy limit. Units without are missing."""
     granted: dict[Unit, dict[str, int]] = {}
-    rows = sql.execute(
-        conn,
-        sql.select("ticket_key, repo, kind, sum(runs)").from_("attempt_grants").group_by("ticket_key, repo, kind"),
+    rows = (
+        records.view(_KindRuns, "ticket_key, repo, kind, sum(runs) AS runs")
+        .from_("attempt_grants")
+        .group_by("ticket_key, repo, kind")
+        .all(conn)
     )
     for row in rows:
-        of_unit = granted.setdefault(unit(str(row[0]), str(row[1])), {})
-        kind = counted_as(str(row[2]))
-        of_unit[kind] = of_unit.get(kind, 0) + int(row[3])
+        of_unit = granted.setdefault(unit(row.ticket_key, str(row.repo)), {})
+        kind = counted_as(row.kind)
+        of_unit[kind] = of_unit.get(kind, 0) + row.runs
     return granted
 
 
@@ -253,11 +275,16 @@ def ticket_limit(conn: sqlite3.Connection, config: Config, key: str, kind: str) 
 
 def ticket_grants(conn: sqlite3.Connection, kind: str) -> dict[str, int]:
     """Return the runs of `kind` the operator granted each ticket past its policy limit. Tickets without are missing."""
-    rows = sql.execute(
-        conn,
-        sql.select("ticket_key, sum(runs)").from_("ticket_grants").where("kind = ?", kind).group_by("ticket_key"),
-    )
-    return {str(r[0]): int(r[1]) for r in rows}
+    granted = records.view(_TicketRuns, "ticket_key, sum(runs) AS runs").from_("ticket_grants")
+    return {r.ticket_key: r.runs for r in granted.where("kind = ?", kind).group_by("ticket_key").all(conn)}
+
+
+@dataclass(frozen=True)
+class _TicketRuns(records.View):
+    """How many runs of one kind a ticket has, or was granted."""
+
+    ticket_key: str
+    runs: int
 
 
 def ticket_attempts(conn: sqlite3.Connection, kind: str) -> dict[str, int]:
@@ -265,16 +292,46 @@ def ticket_attempts(conn: sqlite3.Connection, kind: str) -> dict[str, int]:
 
     Tickets with no such run are missing.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("ticket_key, count(*)").from_("runs").where("kind = ?", kind).group_by("ticket_key"),
-    )
-    return {str(r[0]): int(r[1]) for r in rows}
+    ran = records.view(_TicketRuns, "ticket_key, count(*) AS runs").from_("runs")
+    return {r.ticket_key: r.runs for r in ran.where("kind = ?", kind).group_by("ticket_key").all(conn)}
 
 
 def unit_attempts(conn: sqlite3.Connection, key: str, repo: str | None) -> dict[str, int]:
     """Return one unit's run count per kind."""
     return attempts(conn, ticket=key).get(unit(key, repo), dict.fromkeys(KINDS, 0))
+
+
+def attempt_of(conn: sqlite3.Connection, run_id: int) -> int | None:
+    """Return run `run_id`'s attempt number, as its dispatch numbered it.
+
+    A run of a kind counted per ticket is its place among the ticket's runs of that kind; any other, its place among
+    the runs of the kind it counts as in the unit it covers that has the most. Only one run works a ticket at a time,
+    so the runs before it are those its dispatch counted.
+
+    Returns:
+        The number, or None for a run the journal does not hold.
+    """
+    run = records.select(records.Run).where("id = ?", run_id).one(conn)
+    if run is None:
+        return None
+    if run.kind in TICKET_KINDS:
+        earlier = records.select(records.Run).where(
+            "ticket_key = ? AND kind = ? AND id <= ?",
+            run.ticket_key,
+            run.kind,
+            run_id,
+        )
+        return earlier.count(conn)
+    per_unit = (
+        sql.select("count(DISTINCT r.id)")
+        .from_("runs r")
+        .join("run_slots s ON s.run_id = r.id")
+        .join("run_slots mine ON mine.run_id = ? AND mine.repo IS s.repo", run_id)
+        .where("r.ticket_key = ? AND r.id <= ?", run.ticket_key, run_id)
+        .where_in("r.kind", [kind for kind in RunKind if counted_as(kind) == counted_as(run.kind)])
+        .group_by("s.repo")
+    )
+    return max(records.fetch_values(conn, int, per_unit), default=1)
 
 
 def ci_cooldowns(conn: sqlite3.Connection, config: Config, now: datetime) -> dict[Unit, datetime]:
@@ -289,20 +346,28 @@ def ci_cooldowns(conn: sqlite3.Connection, config: Config, now: datetime) -> dic
     until: dict[Unit, datetime] = {}
     for_ci = sql.select("1").from_("run_reasons w").where("w.run_id = r.id AND w.reason = ?", ResumeReason.CI)
     worked_on_ci = (
-        sql.select("r.ticket_key, s.repo, max(r.ended_at)")
+        records.view(_LastEnded, "r.ticket_key, s.repo, max(r.ended_at) AS ended_at")
         .from_("runs r")
         .join("run_slots s ON s.run_id = r.id")
         .where("r.ended_at IS NOT NULL")
         .where("r.kind = ? OR (r.kind = ? AND EXISTS ({}))", RETIRED, RunKind.RESUME, for_ci)
         .group_by("r.ticket_key, s.repo")
     )
-    rows = sql.execute(conn, worked_on_ci)
-    for row in rows:
-        ends = db.parse_time(str(row[2])) + window
-        name = unit(str(row[0]), row[1])
+    for row in worked_on_ci.all(conn):
+        ends = db.parse_time(row.ended_at) + window
+        name = unit(row.ticket_key, row.repo)
         if ends > now and (name not in until or ends > until[name]):
             until[name] = ends
     return until
+
+
+@dataclass(frozen=True)
+class _LastEnded(records.View):
+    """When the last of a unit's runs that worked on CI ended."""
+
+    ticket_key: str
+    repo: str | None
+    ended_at: str
 
 
 def blocked(

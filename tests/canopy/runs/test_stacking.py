@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -13,8 +14,11 @@ from tests.canopy.helpers import (
     READ_PR,
     WORKER_DONE,
     agent_runs,
+    commands_run,
     decisions,
+    planner_does,
     pool,
+    present,
     slot_of,
     waits,
     worker_does,
@@ -22,10 +26,11 @@ from tests.canopy.helpers import (
 from tests.canopy.scenario_helpers import Ran, Scenario, dispatches, pushes, sets_phase
 from tests.conftest import GitPool, git
 
-FIRST = "agent/PROJ-1-first"
-SECOND = "agent/PROJ-2-second"
+FIRST: Final = "agent/PROJ-1-first"
+SECOND: Final = "agent/PROJ-2-second"
 #: The PR of SECOND, one the tests' `vcs` source reads.
-SECOND_PR = "https://github.com/acme/repo/pull/2"
+SECOND_PR: Final = "https://github.com/acme/repo/pull/2"
+PLAN: Final = "# Plan for PROJ-2\n\n## repo\n\nBuild on the blocker's button.\n\n## Tests\n\nOne test.\n"
 
 
 def blocker(scenario: Scenario) -> Ran:
@@ -67,7 +72,7 @@ def test_implement_stacked_on_a_blocker_starts_from_its_branch_and_targets_it(
 
     slot = slot_of(scenario.conn, run.id)
     assert (run.status, run.branch, slot.base_branch) == ("done", "agent/PROJ-2-second", FIRST)
-    assert decisions(scenario.conn, int(run.row["tick_id"])) == [
+    assert decisions(scenario.conn, int(run.row.tick_id)) == [
         (
             "dispatch:implement",
             f"run 2: agent/PROJ-2-second on {FIRST} in repo at {slot.slot_path}; label {LABEL}",
@@ -111,7 +116,7 @@ def test_later_runs_on_a_stacked_ticket_take_the_base_they_are_given(scenario: S
         merged,
         worker=worker_does(
             ["git", "push", "--quiet", "origin", f"HEAD:refs/heads/{SECOND}"],
-            result=json.dumps(json.loads(WORKER_DONE) | {"branch": SECOND, "pr": SECOND_PR}),
+            result=json.dumps(json.loads(WORKER_DONE) | {"branch": SECOND, "prs": {"repo": SECOND_PR}}),
         ),
     )
     assert (retarget.status, slot_of(scenario.conn, retarget.id).base_branch) == ("done", "main")
@@ -127,6 +132,52 @@ def test_later_runs_on_a_stacked_ticket_take_the_base_they_are_given(scenario: S
     assert ["repos" in t["last_run"] for t in scenario.state()["tickets"]] == [False, False]
 
 
+def test_a_ticket_that_needs_a_plan_is_planned_at_its_blockers_branch_and_then_stacked(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    # A blocked ticket waited for its blocker to close before it was planned, so one that needs a plan never stacked.
+    blocker(scenario)
+    scenario.configures("workspace", policy={"plan": "approve"})
+    on_first = dispatches("PROJ-2", RunKind.PLAN, base=FIRST)
+    plan = scenario.run(on_first, worker=planner_does(["git", "-C", "repo", "log", "--format=%s"], plan=PLAN))
+
+    # The planner read the blocker's work, and was told whose it is.
+    slot = slot_of(scenario.conn, plan.id)
+    assert (plan.status, plan.branch, slot.base_branch) == ("done", "", FIRST)
+    [(action, rationale)] = decisions(scenario.conn, int(plan.row.tick_id))
+    assert action == "dispatch:plan"
+    assert rationale.startswith(f"run 2: plan PROJ-2 over repo at {FIRST} in repo at {slot.slot_path}; desk ")
+    *_, [_, log] = commands_run(scenario.agent_log)
+    assert log["stdout"].splitlines() == ["PROJ-1: the blocker", "initial"]
+    prompt = read(plan)
+    assert f"at `{FIRST}`." in prompt
+    assert f"This ticket is stacked: `{FIRST}` is the branch of another ticket's open PR, not yet merged" in prompt
+
+    # Its implement waits on the plan like any other, and once approved follows it on the blocker's branch.
+    stack = dispatches("PROJ-2", slug="second", base=FIRST)
+    [(guard, _)] = scenario.refuses(stack)
+    assert guard == "refused:unplanned"
+    scenario.operator("plan", "PROJ-2", "--approve")
+    run = scenario.run(stack, worker=pushes(SECOND, "PROJ-2: stacked"))
+    assert (run.status, slot_of(scenario.conn, run.id).base_branch) == ("done", FIRST)
+    assert subjects(git_pool, SECOND) == ["PROJ-2: stacked", "PROJ-1: the blocker", "initial"]
+
+
+def test_an_unstacked_plan_says_nothing_of_stacking(scenario: Scenario, git_pool: GitPool) -> None:
+    plan = scenario.run(dispatches(kind=RunKind.PLAN), worker=planner_does(plan=PLAN))
+    assert plan.status == "done"
+    assert "This ticket is stacked" not in plan.prompt
+
+
+def test_a_plans_bad_base_is_refused_before_leasing(scenario: Scenario, treehouse_state: Path) -> None:
+    # A plan's desk is checked out at its base, so it takes only another ticket's branch, as an implement does.
+    assert scenario.refuses(dispatches("PROJ-2", RunKind.PLAN, base="main")) == [("refused:bad_base", BAD_BASE)]
+    own = "PROJ-2's plan cannot be stacked on agent/PROJ-2-own, a branch of its own"
+    assert scenario.refuses(dispatches("PROJ-2", RunKind.PLAN, base="agent/PROJ-2-own")) == [("refused:bad_base", own)]
+    assert not treehouse_state.exists()
+
+
 def test_a_base_gone_from_origin_is_crashed_and_returns_the_slot(
     scenario: Scenario,
     git_pool: GitPool,
@@ -135,7 +186,7 @@ def test_a_base_gone_from_origin_is_crashed_and_returns_the_slot(
     # The blocker's PR merged and its branch was deleted between the overseer's look and the run.
     run = scenario.run(dispatches("PROJ-2", base=FIRST))
     assert run.status == "crashed"
-    note = json.loads(run.row["result_json"])["harness"]
+    note = json.loads(present(run.row.result_json))["harness"]
     assert note == f"repo: the base branch {FIRST} is not on origin; if it was stacked on, its PR may have merged"
     assert not scenario.agent_log.exists()  # the worker never ran
     assert all(s["status"] == "available" for s in pool(treehouse_state))
@@ -157,12 +208,14 @@ def test_a_continued_branch_whose_base_is_gone_is_crashed(
         worker=pushes(SECOND),
     )
     assert run.status == "crashed"
-    assert json.loads(run.row["result_json"])["harness"].startswith(f"repo: the base branch {FIRST} is not on origin")
+    assert json.loads(present(run.row.result_json))["harness"].startswith(
+        f"repo: the base branch {FIRST} is not on origin",
+    )
     assert len(agent_runs(scenario.agent_log)) == workers  # the worker never ran
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
 
-BAD_BASE = "base must be another ticket's branch, agent/<KEY>-<slug>"
+BAD_BASE: Final = "base must be another ticket's branch, agent/<KEY>-<slug>"
 
 
 @pytest.mark.parametrize(
@@ -222,7 +275,7 @@ def test_two_linked_tickets_are_worked_in_order(
     running = {"name": "build", "status": "in_progress", "run_id": 11}
     github_state.write_text(json.dumps({"prs": {READ_PR: {"checks": [running]}}}))
     # Both tickets' workers run this, so neither pushes: `_run`'s own push puts each branch on origin (DESIGN §8).
-    done = json.dumps(json.loads(WORKER_DONE) | {"pr": READ_PR})
+    done = json.dumps(json.loads(WORKER_DONE) | {"prs": {"repo": READ_PR}})
     commits = worker_does(["git", "commit", "--quiet", "--allow-empty", "-m", "the change"], result=done)
     first = scenario.tick(
         dispatches(slug="first"),

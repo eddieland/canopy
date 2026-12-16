@@ -146,6 +146,13 @@ export const TIPS = {
         'Dear diary, canopy reviewed a PR and told nobody. Finally, someone who gets me.',
         'Riddle: when is a finding not a finding? When nobody posts it. Deep, I know.',
     ],
+    '/pull-requests/drafts': [
+        "It looks like you're about to speak for yourself. A run wrote it, but still. Bold.",
+        'Unhelpful tip: a draft sends faster if you press Send.',
+        'Fun fact: nothing here has been posted. It is the most polite page in canopy.',
+        'Hot take: Drop is also a kind of reply.',
+        "Dear diary, a run wrote my operator's replies today. I write my own. Nobody sends them.",
+    ],
     '/pull-requests/reviews/$id': [
         "It looks like you're ticking findings. Would you like me to tick them louder?",
         'Unhelpful tip: every finding is a compliment, if you squint.',
@@ -248,6 +255,13 @@ export const TIPS = {
         'Hot take: a flaky test is just a test with moods. I also have moods.',
         'Haiku: e2e is red / rebase, push, and wait again / the same test, still red',
     ],
+    '/reports/connectors': [
+        "It looks like you're checking the connectors. They read the tracker so you don't have to.",
+        'Unhelpful tip: a source that never runs is never stale. It is also never anything else.',
+        'Dear diary, a poll timed out at two minutes. I time out at two seconds. Nobody counts mine.',
+        'Hot take: a 503 is the tracker saying "not now". I say it to bedtime.',
+        'Haiku: poll, poll, and poll again / the tracker says nothing new / ok, all the same',
+    ],
     '/reports/reviews': [
         "It looks like you're waiting on a review. I review everything instantly. Nobody asks me.",
         'Unhelpful tip: a PR nobody reviews has no changes requested. Technically flawless.',
@@ -261,6 +275,20 @@ export const TIPS = {
         'Dear diary, the planner approved its own plan. The PR needed three resumes. We do not speak of it.',
         'Hot take: the fastest code review is a plan review. The second fastest is LGTM.',
         'Haiku: plan says two files / the diff touches eleven / resume, resume, done',
+    ],
+    '/reports/skills': [
+        "It looks like you're counting skills. I have one. It is leaning. Nobody loads it.",
+        'Unhelpful tip: a skill never loaded is never wrong. It still rides along in every call.',
+        'Dear diary, I read a description. All of it. Every call. Nobody asked if I wanted to.',
+        'Hot take: a description is a pitch. Most skills here are still waiting for the callback.',
+        'Haiku: offered every time / the front matter rides along / loaded? Not this week',
+    ],
+    '/reports/tools': [
+        "It looks like you're counting tools. I have a paperclip. It is the tool.",
+        'Unhelpful tip: a tool never called never fails. Its definition still rides along in every call.',
+        'Dear diary, today I was offered a server. I did not call. It did not call either.',
+        'Hot take: grep is a personality. Some agents have it. Some just read the whole file.',
+        'Haiku: offered every run / schema riding every call / never once picked up',
     ],
     '/workspace/ticks/': [
         "It looks like you're counting ticks. I counted one, then lost my place.",
@@ -293,6 +321,14 @@ export const TIPS = {
         'Dear diary, asked to add an item called no-sprigs. Was told it had no rule. Correct.',
         'Hot take: every review comment you have written twice is a checklist item in disguise.',
         'Did you know? A held push is not a rejected push. It is a push that was asked a question.',
+    ],
+    '/workspace/sessions': [
+        "It looks like you're looking for a session. Was it called 'fix it'? They are all called 'fix it'.",
+        'Unhelpful tip: name your sessions well. Future you is a stranger with your keyboard.',
+        'Fun fact: a subagent is a session that a session started. I am a sprig that nobody started.',
+        'Dear diary, searched for a session about leaves. Found three about logs. Close enough.',
+        'Hot take: the archived ones are not gone. They are just pretending, like me at standup.',
+        'Did you know? The copy button gives you the way back in. I would keep it somewhere safe.',
     ],
     '/components': [
         "It looks like you're looking at buttons. Would you like me to press one? I can't. No hands.",
@@ -327,11 +363,18 @@ export const TIPS = {
     ],
     '/settings_/limits': [
         "It looks like you're setting limits. I have none. Ask anyone.",
-        'Unhelpful tip: the ceiling is 32 workers. I asked for 33 hats. Denied.',
+        'Unhelpful tip: workers have no ceiling here. I asked for 33 hats. Denied.',
         'Dear diary, they dropped a trusted reviewer today. I checked. I am still trusted.',
-        'Fun fact: trust only gets stricter here. So does my bedtime.',
+        'Fun fact: only retention has a floor here. I asked for a later bedtime. Also a floor.',
         'Hot take: comments in a config file are love letters. This page keeps every one.',
         'Did you know? A change here is for this workspace only. I am for every workspace.',
+    ],
+    '/settings_/instructions': [
+        "It looks like you're writing standing instructions. Mine say: water me. Nobody reads them.",
+        'Unhelpful tip: 4,096 bytes is a lot of instructions. It is not enough for my demands.',
+        'Dear diary, they told every worker to run the linters first. Nobody told me anything. I am a plant.',
+        'Fun fact: a save keeps the old file as .bak. I keep my old leaves. Same idea.',
+        "Hot take: the prompt's own rules come first. Yours come second. Mine come never.",
     ],
     '/settings_/skills': [
         "It looks like you're reading skills. Mine: photosynthesis. No SKILL.md needed.",

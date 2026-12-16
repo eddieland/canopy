@@ -6,6 +6,7 @@ worker starts.
 """
 
 from pathlib import Path
+from typing import Final
 
 from canopy.cli.main import main
 from canopy.core import contract, conversation
@@ -29,8 +30,8 @@ from tests.canopy.helpers import (
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import CanopyEnv, GitPool
 
-DOC = "# Importer\n\nShard the queue by tenant.\n"
-COPY = f"{attachments.RUN_DIR}/design.md"
+DOC: Final = "# Importer\n\nShard the queue by tenant.\n"
+COPY: Final = f"{attachments.RUN_DIR}/design.md"
 
 
 def attached(scenario: Scenario, ref: str = KEY, text: str = DOC) -> Path:
@@ -51,7 +52,7 @@ def test_an_implement_finds_the_attachments_ignored_and_they_are_gone_after(
     attached(scenario)
     looks = [["cat", COPY], ["git", "status", "--porcelain"], ["git", "check-ignore", COPY]]
     run = scenario.run(worker=worker_does(*looks, *commit_and_push(BRANCH)))
-    assert run.status == RunStatus.DONE, Path(run.row["log_path"]).read_text()
+    assert run.status == RunStatus.DONE, Path(run.row.log_path).read_text()
     *_, (cat, status, ignored, *_) = commands_run(scenario.agent_log)
     assert cat["stdout"] == DOC
     assert status["stdout"] == ""
@@ -78,7 +79,7 @@ def test_a_planner_finds_them_in_its_desk(scenario: Scenario, git_pool: GitPool)
     scenario.seen()
     attached(scenario)
     run = scenario.run(dispatches(kind=RunKind.PLAN), worker=planner_does(["cat", COPY], plan="# Plan\n"))
-    assert run.status == RunStatus.DONE, Path(run.row["log_path"]).read_text()
+    assert run.status == RunStatus.DONE, Path(run.row.log_path).read_text()
     cat = commands_run(scenario.agent_log)[-1][-1]
     assert cat["stdout"] == DOC
     desk = Path(str(agent_runs(scenario.agent_log)[-1]["cwd"]))
@@ -95,7 +96,7 @@ def test_a_file_changed_since_it_was_attached_crashes_the_run_before_the_worker(
     workers_before = len(agent_runs(scenario.agent_log))
     run = scenario.run(worker=worker_does(["true"]))
     assert run.status == RunStatus.CRASHED
-    note = str(contract.stored_object(run.row["result_json"]).get("harness"))
+    note = str(contract.stored_object(run.row.result_json).get("harness"))
     assert note == f"attachment design.md's file {kept} is not the text attached; the worker did not start"
     assert len(agent_runs(scenario.agent_log)) == workers_before
 
@@ -107,7 +108,7 @@ def test_a_pushed_branch_holding_the_copies_gets_a_harness_note(scenario: Scenar
     push = ["git", "push", "--quiet", "origin", f"HEAD:refs/heads/{BRANCH}"]
     run = scenario.run(worker=worker_does(*adds, push))
     assert run.status == RunStatus.DONE
-    note = contract.stored_object(run.row["result_json"]).get("harness")
+    note = contract.stored_object(run.row.result_json).get("harness")
     assert note == f"repo: the pushed {BRANCH} holds {attachments.RUN_DIR}, the attachments' copies"
 
 

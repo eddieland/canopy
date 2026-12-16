@@ -128,13 +128,21 @@ describe('outcomes', () => {
     })
 
     it("say what a task's stop did, as canopy stop task:N does", () => {
-        const stop = { already: false, dropped: false, running_run: null, ended: false }
+        const stop = { already: false, dropped: false, running_run: null, ended: false, kept: false }
         expect(taskStoppedText(7, { ...stop, dropped: true }, false)).toBe(
             'task:7 is stopped; it had not started, and nothing starts it now.',
         )
         expect(taskStoppedText(3, { ...stop, already: true }, false)).toBe('task:3 was already stopped.')
         expect(taskStoppedText(6, { ...stop, already: true, running_run: 6 }, true)).toBe(
             'task:6 was already stopped. Its run 6 had already ended.',
+        )
+        expect(taskStoppedText(6, { ...stop, running_run: 6, ended: true }, true)).toBe(
+            'task:6 is stopped; nothing starts it again. Its run 6 was ended and its slot returned.',
+        )
+        // A slot it could not tidy or return is said so, never reported returned.
+        expect(taskStoppedText(6, { ...stop, running_run: 6, ended: true, kept: true }, true)).toBe(
+            'task:6 is stopped; nothing starts it again. Its run 6 was ended, but its slot was not returned; the ' +
+                'next tick returns it, or one canopy could not tidy stays leased for you: canopy.log says which',
         )
     })
 
@@ -276,6 +284,7 @@ describe('outcomes', () => {
                 failed: [{ draft: draft({ number: 3 }), why: 'the post failed: 502' }],
                 unconfirmed: [draft({ number: 4, status: 'unconfirmed' })],
                 staged: [draft({ number: 5, status: 'staged' })],
+                joined: [],
             }),
         ).toBe(
             `Sent run 45's draft 1: ${url}. Run 45's draft 2 was sent already. ` +
@@ -286,7 +295,7 @@ describe('outcomes', () => {
     })
 
     it('say what a stage did: each draft in the review, and each reaction that went on its comment now', () => {
-        const none = { posted: [], already: [], failed: [], unconfirmed: [], staged: [] }
+        const none = { posted: [], already: [], failed: [], unconfirmed: [], staged: [], joined: [] }
         expect(
             draftsStagedText({
                 ...none,
@@ -304,7 +313,7 @@ describe('outcomes', () => {
 
     it('toast a stage: how many drafts wait in the review, where to finish it, and the reactions added now', () => {
         const pr = 'https://github.com/acme/web/pull/88'
-        const none = { posted: [], already: [], failed: [], unconfirmed: [], staged: [] }
+        const none = { posted: [], already: [], failed: [], unconfirmed: [], staged: [], joined: [] }
         const two = [draft({ status: 'staged' }), draft({ number: 2, status: 'staged' })]
         expect(draftsStagedToast({ ...none, staged: two }, pr)).toEqual({
             title: 'Staged 2 drafts in a review on GitHub',
@@ -317,6 +326,14 @@ describe('outcomes', () => {
             detail: `${pr}/files`,
             tone: 'done',
         })
+        expect(draftsStagedToast({ ...none, staged: two, joined: [pr] }, pr)).toEqual({
+            title: 'Added 2 drafts to your pending review on GitHub',
+            detail: `${pr}/files`,
+            tone: 'done',
+        })
+        expect(draftsStagedText({ ...none, staged: [draft({ status: 'staged' })], joined: [pr] })).toBe(
+            "Added run 45's draft 1 to your pending review on GitHub, for you to submit there.",
+        )
         expect(draftsStagedToast({ ...none, posted: [alone] }, pr)).toEqual({
             title: 'Added 1 reaction now',
             tone: 'done',
@@ -329,7 +346,7 @@ describe('outcomes', () => {
 
     it("toast a send: the one draft's fate, or how many of several reached the PR, and where they went", () => {
         const url = 'https://github.com/acme/web/pull/88#pullrequestreview-1'
-        const none = { posted: [], already: [], failed: [], unconfirmed: [], staged: [] }
+        const none = { posted: [], already: [], failed: [], unconfirmed: [], staged: [], joined: [] }
         expect(draftsSentToast({ ...none, posted: [draft({ status: 'sent', sent_url: url })] })).toEqual({
             title: "Sent run 45's draft 1",
             detail: url,
@@ -428,13 +445,17 @@ describe('outcomes', () => {
     })
 
     it('says what a stop did to an epic, as `canopy stop epic:N` does', () => {
-        const stopped = { already: false, running_run: null, ended: false }
+        const stopped = { already: false, running_run: null, ended: false, kept: false }
         expect(epicStoppedText(4, stopped, false)).toBe(
             'epic:4 is stopped; no plan run of it starts again. Its members are left as they are.',
         )
         expect(epicStoppedText(4, { ...stopped, already: true }, true)).toBe('epic:4 was already stopped.')
         expect(epicStoppedText(3, { ...stopped, already: true, running_run: 4 }, true)).toBe(
             'epic:3 was already stopped. Its plan run 4 had already ended.',
+        )
+        expect(epicStoppedText(3, { ...stopped, already: true, running_run: 4, ended: true, kept: true }, true)).toBe(
+            'epic:3 was already stopped. Its plan run 4 was ended, but a slot it held was not returned; the next ' +
+                'tick returns it, or one canopy could not tidy stays leased for you: canopy.log says which',
         )
     })
 
@@ -560,6 +581,7 @@ describe('reviewDraftPublishedToast', () => {
         draft: reviewDraft({ status, published_url: status === 'published' ? `${pr}#pullrequestreview-9` : null }),
         published: 2,
         failed: null,
+        joined: false,
     })
 
     it('says where a publish went, and crosses one whose outcome a read of the PR settles', () => {
@@ -571,6 +593,20 @@ describe('reviewDraftPublishedToast', () => {
         expect(reviewDraftPublishedToast(5, pr, published('unconfirmed'))).toEqual({
             title: "Version 2 of review run 5's draft may have been posted",
             tone: 'failed',
+        })
+    })
+
+    it('says a stage went into your own pending review on GitHub when it joined one', () => {
+        const staged = { draft: reviewDraft({ status: 'staged' }), published: 2, failed: null }
+        expect(reviewDraftPublishedToast(5, pr, { ...staged, joined: false })).toEqual({
+            title: "Staged version 2 of review run 5's draft in a review on GitHub",
+            detail: `${pr}/files`,
+            tone: 'done',
+        })
+        expect(reviewDraftPublishedToast(5, pr, { ...staged, joined: true })).toEqual({
+            title: "Added version 2 of review run 5's draft to your pending review on GitHub, keeping what it held",
+            detail: `${pr}/files`,
+            tone: 'done',
         })
     })
 

@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, assert_never
 
 import click
 
+from canopy.cli import attachments as attachments_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
 from canopy.core import conversation, epic_outline, epics, outbox, plans
@@ -20,15 +21,15 @@ from canopy.core.items import age
 from canopy.core.vocab import PlanStatus, RunStatus
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
-from canopy.runs import epic_runs
+from canopy.runs import ending, epic_runs
 
 if TYPE_CHECKING:
     from canopy.core import epic_changes, records
     from canopy.core.context import Context
 
-CLI = "cli"
+CLI: Final = "cli"
 #: How much of an epic's text `canopy epic list` shows on its line.
-LIST_TEXT = 80
+LIST_TEXT: Final = 80
 
 
 @click.group("epic")
@@ -189,7 +190,7 @@ def cmd_epic_remove(click_ctx: click.Context, ref: str, keys: tuple[str, ...]) -
 
 
 def show(ctx: Context, epic_id: int) -> None:
-    """Print epic `epic_id`: its text, repositories, project, tracker epic, and members.
+    """Print epic `epic_id`: its text, repositories, project, tracker epic, members, attachments, and plan.
 
     Raises:
         CliError: canopy has no such epic.
@@ -219,6 +220,8 @@ def show(ctx: Context, epic_id: int) -> None:
         )
     if not members:
         click.echo(f"  none yet: `canopy epic add epic:{found.id} KEY` adds one")
+    # Read by its plan runs and every run of its members (DESIGN §22, §43).
+    attachments_cli.listed(ctx, conversation.Ref(conversation.EPIC, str(found.id)))
     _show_plan(ctx, found)
 
 
@@ -301,10 +304,16 @@ def stop(ctx: Context, epic_id: int, *, now: bool) -> int:
         return 0
     if not now:
         click.echo(f"Its plan run {run.id} is still working and will finish; --now ends it.")
-    elif epic_runs.stop_now(ctx, run, log):
-        click.echo(f"Its plan run {run.id} was ended and its slots returned.")
     else:
-        click.echo(f"Its plan run {run.id} had already ended.")
+        match epic_runs.stop_now(ctx, run, log):
+            case ending.Ending.ENDED:
+                click.echo(f"Its plan run {run.id} was ended and its slots returned.")
+            case ending.Ending.KEPT:
+                click.echo(f"Its plan run {run.id} was ended, but a slot it held was not returned; {ending.KEPT_NOTE}")
+            case ending.Ending.GONE:
+                click.echo(f"Its plan run {run.id} had already ended.")
+            case _ as unreachable:
+                assert_never(unreachable)
     return 0
 
 
@@ -361,7 +370,7 @@ def _show_reached(reached: epic_changes.Reached) -> None:
     for what, keys in (
         ("Plans superseded as stale, to be planned again", reached.stale),
         ("Implements held until you approve the plan again or ask for a new one (epic_changed)", reached.held),
-        ("Left as they are, each told at its next plan", reached.told),
+        ("Left as they are, each told at its next run", reached.told),
     ):
         if keys:
             click.echo(f"{what}: {', '.join(keys)}")

@@ -6,12 +6,13 @@ model. It exits 1 when an agent's runs would be refused their model.
 
 import json
 from pathlib import Path
+from typing import Final
 
 from tests.canopy.helpers import model_list
 from tests.canopy.scenario_helpers import Scenario
 
-MODEL = "acme/fake-model-1"
-OTHER = "acme/fake-model-2"
+MODEL: Final = "acme/fake-model-1"
+OTHER: Final = "acme/fake-model-2"
 
 
 def test_canopy_models_lists_each_model_and_the_agents_config_gives_it(
@@ -38,7 +39,7 @@ def test_canopy_models_exits_1_when_an_agents_model_is_not_listed_or_the_list_ca
     opencode_state.write_text(json.dumps({"exit": 1, "stderr": "Error: something broke\n"}))
     assert scenario.operator("models", code=1).out == (
         "could not read the models OpenCode lists (model_list_failed): "
-        f"`{model_list(scenario.env.runtime, variants=True)[1]}` exited 1\n"
+        f"{model_list(scenario.env.runtime, variants=True)[1]}\n"
     )
 
 
@@ -70,7 +71,7 @@ def test_canopy_models_asks_opencode_2_its_own_way(scenario: Scenario, opencode_
     )
     opencode_state.write_text(json.dumps({"exit": 1, "stderr": "Error: something broke\n"}))
     assert scenario.operator("models", code=1).out == (
-        "could not read the models OpenCode lists (model_list_failed): `opencode api model.list` exited 1\n"
+        "could not read the models OpenCode lists (model_list_failed): `opencode serve` exited 1; run it to see why\n"
     )
 
 
@@ -88,4 +89,22 @@ def test_canopy_models_leaves_out_what_hide_models_hides_but_still_checks_it(
     assert scenario.operator("models", "--all").out == (
         f"OpenCode lists 3 models:\n  {MODEL}  variants: high, xhigh  (runtime.models: reviewer@xhigh)\n"
         f"  {OTHER}\n  {hidden}\n"
+    )
+
+
+def test_canopy_models_lists_and_checks_a_chores_own_model(scenario: Scenario, opencode_state: Path) -> None:
+    """A chore's own `model` is named beside `[runtime.models]`' agents, and checked as its runs check it."""
+    opencode_state.write_text(json.dumps({"models": [OTHER, MODEL], "variants": {MODEL: ["high"]}}))
+    prompt = scenario.env.home / "briefing.md"
+    prompt.write_text("Brief me.\n")
+    briefing = {"prompt": str(prompt), "every_minutes": 60, "model": f"{MODEL}@high"}
+    scenario.configures(runtime={"models": {"chore": OTHER}}, chores={"briefing": briefing})
+    assert scenario.operator("models").out == (
+        f"OpenCode lists 2 models:\n  {MODEL}  variants: high  (chores: briefing@high)\n"
+        f"  {OTHER}  (runtime.models: chore)\n"
+    )
+    scenario.configures(runtime={"models": {"chore": MODEL}}, chores={"briefing": {"model": "acme/gone"}})
+    assert scenario.operator("models", code=1).out == (
+        f"OpenCode lists 2 models:\n  {MODEL}  variants: high  (runtime.models: chore)\n  {OTHER}\n"
+        "chores.briefing.model names acme/gone, which OpenCode does not list: its runs refuse (model_missing).\n"
     )

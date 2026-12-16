@@ -8,15 +8,16 @@ overseer asks for is recorded, and the tick starts it once the overseer's run ha
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Final
 
 from pydantic import ConfigDict, Field, StrictInt, WithJsonSchema
 
 from canopy.core import conversation, db, recorded_runs, review_revisions, review_runs
 from canopy.core.vocab import RecordedStatus
 from canopy.infra import logs
-from canopy.loop import attention
+from canopy.loop import attention, harness_dispatches, harness_reviews
 from canopy.loop.tools import (
+    DECIDED,
     RECORDED_DESCRIPTION,
     STARTS_AFTER,
     Key,
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: The decision `review end` records: the overseer ended a review request no review of could answer.
-END_ACTION = "review:end"
+END_ACTION: Final = review_requests.END_ACTION
 
 
 class ReviewRun(Request):
@@ -115,6 +116,7 @@ def review_run(ctx: Context, request: ReviewRun) -> Outcome[ReviewsStarted]:
         Refused: Outside a running tick, or a guard refused the review, which is recorded.
     """
     current = running_tick(ctx)
+    _check_decided(ctx, current.id, request.pr, "review-run")
     asked = review_start.Request(pr=request.pr, sha=request.sha, ticket=request.ticket, repo=request.repo)
     try:
         due = review_start.due(ctx, asked)
@@ -144,6 +146,19 @@ def review_run(ctx: Context, request: ReviewRun) -> Outcome[ReviewsStarted]:
     )
 
 
+def _check_decided(ctx: Context, tick_id: int, pr: str, verb: str) -> None:
+    """Refuse `verb` about a PR whose review request the harness answers this tick (DESIGN §37).
+
+    The overseer was not shown the request, and the harness's answer stands: a steered overseer cannot overrule it
+    (TRUST_MODEL T1). The refusal is recorded, as a guard's is.
+
+    Raises:
+        Refused: The harness answers the request on `pr` this tick.
+    """
+    if (reason := harness_reviews.refuse_decided(ctx, tick_id, pr, verb)) is not None:
+        raise Refused(f"{verb} refused ({DECIDED}): {reason}; the refusal was recorded")
+
+
 def _review_one(
     ctx: Context,
     current: records.Tick,
@@ -161,8 +176,10 @@ def _review_one(
     tick_id = current.id
     in_persona = f" in {one.persona}" if one.persona is not None else ""
     on_context = f"; context={context}" if context else ""
+    # What the harness's runs and reviews to come hold ahead of this one, in §7's order (DESIGN §37).
+    reserved = harness_dispatches.reserved_for_review(ctx, tick_id, one.pr, one.ticket)
     if current.dry_run:
-        review_start.check(ctx, tick_id=tick_id, request=one)
+        review_start.check(ctx, tick_id=tick_id, request=one, reserved=reserved)
         rationale = truncate(f"dry run: not dispatched; would review {one.sha}{in_persona}{on_context}")
         db.record_decision(ctx.conn, tick_id, one.ticket, review_start.DISPATCH_ACTION, rationale, pr=one.pr)
         return Outcome(
@@ -170,7 +187,7 @@ def _review_one(
             StartedReview(persona=one.persona, recorded=None),
         )
     # The decision is recorded as the review starts, or with its refusal then (`spawn_review`).
-    recorded = review_start.record(ctx, tick_id=tick_id, request=one, context=context)
+    recorded = review_start.record(ctx, tick_id=tick_id, request=one, context=context, reserved=reserved)
     logs.for_tick(tick_id).info(
         "review recorded",
         extra={"pr": one.pr, "recorded_run_id": recorded, "persona": one.persona},
@@ -263,6 +280,8 @@ def review_wait(ctx: Context, request: ReviewWait) -> Outcome[ReviewWaitRecorded
         Refused: Outside a running tick, or reviews are off.
     """
     current = running_tick(ctx)
+    # Before whether reviews are on: the harness may have ended the only open request in this tick.
+    _check_decided(ctx, current.id, request.pr, "review-wait")
     if not review_requests.reviews_on(ctx.conn, ctx.config):
         raise Refused("reviews are off: no [review] agent_prs or query, and no open review request")
     db.record_decision(ctx.conn, current.id, request.ticket, "wait", request.rationale, pr=request.pr)
@@ -305,6 +324,7 @@ def review_end(ctx: Context, request: ReviewEnd) -> Outcome[ReviewEnded]:
     """
     current = running_tick(ctx)
     tick_id, dry_run, pr, reason = current.id, current.dry_run, request.pr, request.reason
+    _check_decided(ctx, tick_id, pr, "review-end")
     try:
         review_requests.end(ctx.conn, pr, reason, dry_run=dry_run)
     except conversation.Refused as r:

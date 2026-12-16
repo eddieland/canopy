@@ -7,7 +7,7 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 from unittest import mock
 
 import pytest
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 MINE, THEIRS = "deps", "build-health"
 #: What the fake overseer runs after its asks: how many runs of each kind the journal holds then, and how many are
 #: recorded and not yet started.
-COUNTS = (
+COUNTS: Final = (
     "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
     "print(*(c.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in ('runs', 'review_runs', 'chore_runs')), "
     "c.execute(\"SELECT count(*) FROM recorded_runs WHERE status = 'recorded'\").fetchone()[0])"
@@ -71,11 +71,11 @@ def test_a_dispatch_starts_once_the_overseer_has_exited_in_order_with_the_harnes
             (KEY, None, "dispatch:implement", Decider.OVERSEER),
             (None, MINE, "dispatch:chore", Decider.HARNESS),
         ]
-        assert [w.row["ticket_key"] for w in ticked.working] == ["PROJ-2", KEY]
+        assert [w.row.ticket_key for w in ticked.working] == ["PROJ-2", KEY]
         for working in ticked.working:
             # Each `_run` is the tick's child, not the overseer's descendant, and runs on now the overseer is gone.
-            assert ancestors(int(working.row["pid"]))[0] == os.getpid()
-            assert procs.alive(int(working.row["pid"]))
+            assert ancestors(present(working.row.pid))[0] == os.getpid()
+            assert procs.alive(present(working.row.pid))
         assert [r.status for r in recorded_of(scenario.conn, ticked.tick.id)] == [RecordedStatus.STARTED] * 2
         assert ticked.tick.status == TickStatus.OK
         for working in ticked.working:

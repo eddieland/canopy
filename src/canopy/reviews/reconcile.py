@@ -24,15 +24,21 @@ def run(ctx: Context, log: logs.TickAdapter) -> list[int]:
     """
     closed: list[int] = []
     for row in dead_runs.find(ctx.conn, "review_runs"):
-        # Read again as a typed row, for what returns its slot and builds its event.
-        run = review_runs.get_review_run(ctx.conn, int(row["id"]))
+        # Read again, for what returns its slot and builds its event: the run as it stands now.
+        run = review_runs.get_review_run(ctx.conn, row.id)
         if run is None:
             continue
         fields = {"review_run_id": run.id, "pr": run.pr_url, "pid": run.pid}
         dead_runs.kill_agent("review_runs", row, log, fields)
         execute.clean_up(ctx, run, log)
         note = json.dumps({"harness": "the review process is gone"})
-        ended = outbox.review_ended(ctx.config, run, ReviewRunStatus.CRASHED, note)
+        ended = outbox.review_ended(
+            ctx.config,
+            run,
+            ReviewRunStatus.CRASHED,
+            note,
+            repo=ctx.workspace.run_repo(run.repo),
+        )
         if dead_runs.crash(ctx.conn, "review_runs", row, note, event=ended):
             closed.append(run.id)
             log.warning("review process is gone; review run marked crashed", extra=fields)

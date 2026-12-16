@@ -13,7 +13,7 @@ or reopen it, without knowing. In practice that is one of:
 - a rule the trust boundary relies on, such as one `TRUST_MODEL.md` cites;
 - a toolchain choice, or a dependency that code across canopy is shaped around, that handles untrusted input, or
   that would otherwise be proposed again;
-- a direction the operator settled that would otherwise be proposed again (build rather than adopt, never PyPI).
+- a direction the operator settled that would otherwise be proposed again (build rather than adopt).
 
 Everything else goes where the next person to change that code will look:
 
@@ -53,7 +53,8 @@ such as a shipped migration, may still cite one, and git history has its text.
 - The harness imports no tracker or VCS client and holds no token. Agents reach trackers and GitHub through MCP.
 - Settled by the operator (2026-10-17, REQUIREMENTS C7): canopy ships separate programs, run as commands with their own
   credentials, that read the tracker and GitHub into the journal (DESIGN §30) and post what the operator approved word
-  for word (§29); the harness itself polls nothing.
+  for word (§29), and with `trust.done_comment` the harness's own fixed comment on a done ticket (§46); the harness
+  itself polls nothing.
 - Consequence: the harness can check what a connector observed, such as who wrote a comment (DESIGN §7), never more;
   a subject no source observes stays the agents' word.
 
@@ -92,9 +93,10 @@ such as a shipped migration, may still cite one, and git history has its text.
   implementations alone, `runtime/opencode/` (OpenCode 1's) and `runtime/opencode2/`, which only
   `runtime/implementation.py` imports; the rest of canopy calls the `runtime` package's surface. `test_layers.py` fails
   on a string naming OpenCode, or an import of it, anywhere else.
-- Config's `runtime.version` chooses the implementation every surface call goes to, 1 by default, and the default
-  templates are its. A new runtime, or a new major version, is a sibling implementation with its own definitions and
-  default templates; still no adapter interface, one runtime at a time.
+- Config's `runtime.version` chooses the implementation every surface call goes to, 2 by default, and the default
+  templates are its. 1 is deprecated, and is dropped once no test is marked `opencode1`. A new runtime, or a new major
+  version, is a sibling implementation with its own definitions and default templates; still no adapter interface,
+  one runtime at a time.
 - Rejected: an adapter interface over several runtimes at once (AGENTS.md, Do not build).
 - Revisit: when two runtimes must run side by side.
 
@@ -210,7 +212,7 @@ such as a shipped migration, may still cite one, and git history has its text.
 
 ## D035. Notification sinks are commands fed from the journal
 
-- One message on stdin per tick, derived with no model; an outbox cursor per sink lets a failing sink retry alone.
+- One message on stdin per delivery, derived with no model; an outbox cursor per sink lets a failing sink retry alone.
 - Presentation is the sink's: canopy sends fields, and each sink renders them in its channel's native form.
 - The harness makes no network call but its opt-in OTLP export (D132); Slack is a separate process with its own secret
   file. The desktop sink, holding no secret and needing no network, ships inside canopy.
@@ -248,22 +250,26 @@ such as a shipped migration, may still cite one, and git history has its text.
 - OpenCode deep-merges definitions keeping first-loaded key order, so a repository could put an `allow` before
   canopy's rules. JSONC and substitutions are not parsed (a T7 residual).
 
-## D046. MIT, installed from git, never from PyPI under this name
+## D046. MIT, on PyPI as `eddieland-canopy`
 
-- `canopy` on PyPI is unrelated; `Private :: Do Not Upload` blocks an upload. `make install-check` checks the install.
+- `canopy` on PyPI is unrelated, so each package canopy ships is published as `eddieland-` and its own name; commands
+  and modules keep theirs. Code names the distribution through `canopy.infra.distribution`, never `"canopy"`.
+- A `v*` tag publishes all of them (D085), each pinned to the others at its own version, by trusted publishing. The
+  review bench is not shipped: `Private :: Do Not Upload` keeps it off. `make install-check` checks the install.
 - MIT since 2026-10-13, when the repository went public; proprietary before. Unsupported: outside issues and PRs may
   go unanswered.
-- Revisit the name before a release meant for others to run.
+- Rejected: one wheel holding the workspace members (against D041).
 
 ## D050. Build canopy rather than adopt Symphony, agent-orchestrator, or Hermes Kanban
 
 - None offers any-tracker-via-MCP, never merging, no installed service, released worktrees, and a fresh overseer per tick
   (`PRIOR_ART.md`). Take lessons, not code.
 
-## D051. A dispatch names the queue label it relies on, and the worker checks it again
+## D051. A dispatch rests on a queue label the harness checks, and the worker checks it again
 
-- Where a `tracker` source observes the ticket, the label must be one it observed, checked in code (`unauthorized`,
-  DESIGN §7); without one, `--label` stays a claim. Either way the worker re-reads the labels and fails without changes.
+- Where a `tracker` source observes the ticket, a queue label must be among those it observed, checked in code
+  (`unauthorized`, DESIGN §7), and a dispatch that names none takes that one; without one, the label named stays a
+  claim. Either way the worker re-reads the labels and fails without changes.
 
 ## D053. State directories and snapshots must be private to the operator
 
@@ -549,12 +555,14 @@ such as a shipped migration, may still cite one, and git history has its text.
 - Rejected: a CLI verb for every web write (`canopy seen`, built and removed).
 - Revisit: before a page-only write that authorizes work, which T8 would then have to guard as the CLI's verbs are.
 
-## D128. The web channel writes only named config keys: limits within ceilings, trust only stricter
+## D128. The web channel writes only named config keys: any value the loader takes, retentions to a floor
 
 - An allowlist by key name in `serve/config_edit.py`, never a section; a new key is not writable until named. Only the
   workspace's private file (M49), never the workspace file or the user file. Settled by the operator (ROADMAP M41).
-- Why: a config write outlives the listener secret. A raised limit is spend, bounded by a ceiling; an added replier or
-  reviewer would steer workers after a new secret, so trust settings only tighten.
+- Why: a config write outlives the listener secret. A raised limit is spend, which the operator accepted unbounded
+  (2026-11-23: the page's ceilings got in the way); a shortened retention deletes history, so it keeps a floor.
+- Trust settings move either way too, a replier or reviewer added among them (operator, 2026-11-24: the only-stricter
+  rule made little sense for most keys). The log names each change; never add a one-way rule back unasked.
 - Nothing that runs a command, picks a prompt, is read as words, or moves the listener. No CLI verb: it would be in
   reach of the overseer's `canopy *` rule.
 
@@ -574,13 +582,15 @@ such as a shipped migration, may still cite one, and git history has its text.
 
 ## D131. A plan's or the guide's Mermaid diagram is drawn by mermaid, as an image, in the web UI alone
 
-- `mermaid`, pinned, draws a plan's or a guide page's ```` ```mermaid ```` fence (flowchart, sequence, and state
-  diagrams only); only `ui/src/lib/diagram.ts` imports it, on demand. Its code stays the document: comments, the diff,
-  and the file see it.
+- `mermaid`, pinned, draws a plan's or a guide page's ```` ```mermaid ```` fence (flowchart, sequence, state,
+  class, and entity relationship diagrams only); only `ui/src/lib/diagram.ts` imports it, on demand. Its code stays
+  the document: comments, the diff, and the file see it.
 - A plan is model text (T1), so mermaid runs `strict`, with SVG labels, and its config locked against the diagram's own.
 - What is shown is only ever an `<img>` of its SVG: an image runs no script, follows no link, and fetches nothing, so
   a gap in mermaid's sanitizer reaches nothing shown. While drawing, mermaid lays the SVG out off screen in the page,
   where `strict` is the guard.
+- It leaves the page only as a PNG, or as an SVG cut down to canopy's own lists (`ui/src/lib/diagram-svg.ts`): a saved
+  file opened on its own is a document, so nothing in it may run, link, or load from outside it.
 
 ## D132. Telemetry goes through OpenTelemetry in `infra` alone, and is off until the operator turns it on
 
@@ -592,3 +602,23 @@ such as a shipped migration, may still cite one, and git history has its text.
   linked to the tick's step that started it.
 - None of it leaves the machine unasked: canopy sends it only to the OTLP endpoint the operator names in private
   config, from `infra/otlp.py` alone, its one network call (T2); a scrape of it through a listener follows T8.
+
+## D133. An agent reports its result by a tool call, whose schema is the contract
+
+- Every agent but the overseer ends by calling canopy's `result` tool; the harness reads the call from the run's
+  events and validates it again. The tool's input schema describes each field, so a prompt never spells out JSON.
+- Why: a result written by hand as one JSON line was lost to a single wrong bracket, after the agent had exited.
+- So every agent template but the overseer's must print the runtime's events, and a new result field is a described
+  field of its contract's model (`core.run_result`), never prose in a prompt.
+- Rejected: repairing or re-asking for a printed line; a server that writes the result to a file, which would let an
+  agent's process write what canopy records.
+
+## D134. The web UI edits each agent's standing instructions file, and makes and deletes a default, never choosing one
+
+- The instructions page writes an agent's file through `core/standing.py`, with a plan edit's guards (TRUST_MODEL T8):
+  the one `paths.<agent>_instructions` names, else `<paths.instructions>/<agent>.md`, which a run reads only while it
+  is there. It makes and deletes that default, never deletes a keyed file, and writes no `paths.*` key (D128 holds).
+- Why: the operator (2026-11-12) asked to see, edit, create, and delete them there, keeping a few versions of edits.
+- Residual: a change outlives the secret and is read as words by every later run of its agent; the newest ten
+  versions in the state directory, the log's hashes, and the page itself show a change the operator did not make.
+- Rejected: choosing the file, or writing the key, from the page: a stolen session could point an agent at any file.

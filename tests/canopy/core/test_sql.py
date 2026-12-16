@@ -1,6 +1,7 @@
 # These tests are of the builders a write through a row type is made of.
 # ruff: noqa: TID251
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 from unittest import mock
 
@@ -46,7 +47,7 @@ def test_a_slot_inside_a_quoted_string_or_name_is_part_of_it() -> None:
 )
 def test_a_fragment_refuses_args_that_do_not_fit_its_slots(
     text: str,
-    args: tuple[sql.Arg, ...],
+    args: Iterable[sql.Arg],
     error: type[Exception],
 ) -> None:
     with pytest.raises(error):

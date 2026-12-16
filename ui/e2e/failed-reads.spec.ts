@@ -16,9 +16,12 @@ const PAGES = [
     { page: 'reports', read: '**/api/reports/monthly*' },
     { page: 'reports/spend', read: '**/api/spend/breakdown*' },
     { page: 'reports/checklist', read: '**/api/reports/checklist*' },
+    { page: 'reports/skills', read: '**/api/reports/skills*' },
+    { page: 'reports/tools', read: '**/api/reports/tools*' },
     { page: 'search?q=web', read: '**/api/search*' },
     { page: 'workspace/worktrees', read: '**/api/worktrees' },
     { page: 'workspace/checklists', read: '**/api/checklists' },
+    { page: 'workspace/sessions', read: '**/api/sessions*' },
 ] as const
 
 test.beforeEach(async ({ page }) => {

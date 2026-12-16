@@ -1,5 +1,7 @@
 """Reading the threads a run's drafts answer (DESIGN §29): once the run closes, and each tick until a read is whole.
 
+Once the run closes, its comment on its ticket is posted first, as the harness's, never held for the operator.
+
 A draft for a PR waits `unchecked` until a whole read of that PR says its thread exists. `_run` reads its own PRs as
 soon as it has closed the run, its slots already returned, and each tick's `vcs` connector run reads every PR a draft
 still waits on (DESIGN §30). A read that fails refuses nothing: the drafts stay unchecked, so an outage delays the
@@ -9,9 +11,9 @@ replies and never drops them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from canopy.core import observe, review_drafts_manage, sql
+from canopy.core import observe, records, review_drafts_manage
 from canopy.core.vocab import DraftStatus, PrState
 from canopy.runs import drafts, drafts_manage
 
@@ -24,16 +26,30 @@ if TYPE_CHECKING:
 
 
 def after_run(ctx: Context, run_id: int, log: logs.TickAdapter) -> None:
-    """Read the PRs run `run_id`'s drafts wait on, and check them against what was read."""
-    rows = sql.execute(
-        ctx.conn,
-        sql.select("pr_url")
+    """Post run `run_id`'s comment on its ticket, then read the PRs its drafts wait on and check them against the read.
+
+    The ticket's comment is the run's report or question, posted with the workers' marks rather than held for the
+    operator (`drafts_manage.post_ticket`); its PRs' drafts are the operator's to send.
+    """
+    sent = drafts_manage.post_ticket(ctx.conn, ctx.config, ctx.runner, run_id, log=log)
+    if sent.posted:
+        log.info("ticket comment posted", extra={"run_id": run_id, "drafts": [d.id for d in sent.posted]})
+    rows = (
+        records.view(_Pr)
         .unique()
         .from_("drafts")
         .where("run_id = ?", run_id)
-        .where("status = ?", DraftStatus.UNCHECKED),
+        .where("status = ?", DraftStatus.UNCHECKED)
+        .all(ctx.conn)
     )
-    _read_and_check(ctx, [str(r["pr_url"]) for r in rows], log)
+    _read_and_check(ctx, [str(r.pr_url) for r in rows], log)
+
+
+@dataclass(frozen=True)
+class _Pr(records.View):
+    """A PR some draft names, by its URL."""
+
+    pr_url: str | None
 
 
 def reconcile(ctx: Context, whole: Collection[str], log: logs.TickAdapter) -> None:
@@ -65,8 +81,12 @@ def _check(ctx: Context, whole: Collection[str], log: logs.TickAdapter) -> None:
         log.info("drafts checked", extra={"prs": sorted(whole), **counts})
 
 
-# The attention reason drafts waiting on the operator raise (DESIGN §14, §29): the harness's, and the operator's alone.
-WAITING_REASON = "drafts_waiting"
+#: The statuses of a draft that waits on the operator: to send it, once a read has checked it, or to submit on GitHub
+#: the review they staged it in.
+_UNSENT: Final = (DraftStatus.UNCHECKED, DraftStatus.WAITING, DraftStatus.STAGED)
+
+#: The attention reason drafts waiting on the operator raise (DESIGN §14, §29): the harness's, and the operator's alone.
+WAITING_REASON: Final = "drafts_waiting"
 
 
 @dataclass(frozen=True)
@@ -93,9 +113,9 @@ def waiting(conn: sqlite3.Connection) -> list[Item]:
     Returns:
         The items, by ticket, then repository, the ticket's own after its units'.
     """
-    rows = sql.execute(
-        conn,
-        sql.select(
+    rows = (
+        records.view(
+            _Unsent,
             "d.ticket_key, d.repo, d.pr_url, count(*) AS n, sum(d.status = ?) AS unchecked, "
             "sum(d.status = ?) AS staged, min(d.created_at) AS since",
             DraftStatus.UNCHECKED,
@@ -103,22 +123,51 @@ def waiting(conn: sqlite3.Connection) -> list[Item]:
         )
         .from_("drafts d")
         .left_join("observed_prs p ON p.url = d.pr_url")
-        .where_in("d.status", (DraftStatus.UNCHECKED, DraftStatus.WAITING, DraftStatus.STAGED))
+        .where_in("d.status", _UNSENT)
         .where("p.state IS NULL OR p.state = ?", PrState.OPEN)
         .group_by("d.ticket_key, d.repo, d.pr_url")
-        .order_by("d.ticket_key, d.repo IS NULL, d.repo, d.pr_url"),
-    ).fetchall()
+        .order_by("d.ticket_key, d.repo IS NULL, d.repo, d.pr_url")
+        .all(conn)
+    )
     found: list[Item] = []
     for r in rows:
-        n, unchecked, staged = int(r["n"]), int(r["unchecked"]), int(r["staged"])
-        what = f"{n} drafts wait on you" if n > 1 else "1 draft waits on you"
-        if r["pr_url"] is None:
-            found.append(Item(str(r["ticket_key"]), None, n, f"{what}, for the ticket", str(r["since"])))
+        what = f"{r.n} drafts wait on you" if r.n > 1 else "1 draft waits on you"
+        if r.pr_url is None:
+            found.append(Item(r.ticket_key, None, r.n, f"{what}, for the ticket", r.since))
             continue
-        detail = f"{what}, for {r['pr_url']}"
-        if staged:
-            detail += f"; {staged} in the review you staged there, for you to submit on GitHub"
-        if unchecked:
-            detail += f"; its threads could not be read yet, so {unchecked} cannot be sent until they are"
-        found.append(Item(str(r["ticket_key"]), str(r["repo"]), n, detail, str(r["since"])))
+        detail = f"{what}, for {r.pr_url}"
+        if r.staged:
+            detail += f"; {r.staged} in the review you staged there, for you to submit on GitHub"
+        if r.unchecked:
+            detail += f"; its threads could not be read yet, so {r.unchecked} cannot be sent until they are"
+        found.append(Item(r.ticket_key, str(r.repo), r.n, detail, r.since))
     return found
+
+
+@dataclass(frozen=True)
+class _Unsent(records.View):
+    """The unsent drafts of one ticket, repository, and PR, counted."""
+
+    ticket_key: str
+    repo: str | None
+    pr_url: str | None
+    n: int
+    #: How many of them wait on a whole read of the PR, and how many are in a review the operator staged.
+    unchecked: int
+    staged: int
+    #: When the oldest was written.
+    since: str
+
+
+def unsent(conn: sqlite3.Connection) -> list[records.Draft]:
+    """Return the drafts `waiting` counts, each whole, in its items' order, then by run and number.
+
+    Every one, as `waiting` counts every one: a cut list would count fewer than the attention list says wait.
+    """
+    return (
+        records.select(records.Draft, "d")
+        .where_in("d.status", _UNSENT)
+        .where("NOT EXISTS (SELECT 1 FROM observed_prs p WHERE p.url = d.pr_url AND p.state != ?)", PrState.OPEN)
+        .order_by("d.ticket_key, d.repo IS NULL, d.repo, d.pr_url, d.run_id, d.number")
+        .all(conn)
+    )

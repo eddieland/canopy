@@ -78,23 +78,26 @@ Below:
   named no model: the override's bill, itemized. At its foot, once the ticket has a branch, its **desk**: see
   [Editing the branch yourself](#editing-the-branch-yourself).
 - **Conversation**: every message, the box to reply in, and under it the ticket's actions.
-  [Attention](attention#replying) covers how a reply works. When one of the ticket's attention items clears while
+  [Attention](attention#replying) covers how a reply works, and [below](#a-message-to-a-running-run) how one reaches
+  a run while it works. When one of the ticket's attention items clears while
   you're here, a leaf drifts off the panel, the same one the attention list drops.
 - **Left feedback**: the reviewers' comments the loop read and chose not to send a worker, with how many. See
   [Feedback left with no worker](#feedback-left-with-no-worker).
 - **Runs**: every run on the ticket, each linking to its transcript ([Runs](runs#a-runs-page)), and naming the model
-  that served it beside its session.
+  that served it beside its session. A run that pushed names what it went from and to in each repository, in short
+  commits, and how many lines it added and removed, `web 5b1e0c4..c9d24f8 +21 −3`; click it for the run's page with
+  that diff open, which is how you tell which commits on the branch were whose without counting timestamps.
 - **Decisions**: what each tick decided about the ticket, and why, in the overseer's words. A `refused` decision names
   the [guard](how-the-loop-works#guards) that stopped it, and an `attention` decision the reason it reached your list.
 - **Memory**, while ticket notes are on: the notes its runs left for the runs after them. It arrives folded, since
   you'll read it far less often than you decide anything here: the band saying what reads the notes, then **Show 3
   notes**. Open, each note that keeps its text has Forget, and Promote while lessons are on, and **Show what its next
   run is served** at the foot shows the prompt section itself. See [Memory](memory#promoting-and-rejecting).
-- **Drafts for the ticket**, when its runs drafted comments for it: a question a blocked run would have asked there, or
-  what a run did, each with the issue it goes to, so you can check a worker didn't get creative with the URL. **Send**,
-  **Edit**, and **Drop** work as on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)).
-  This needs a `tracker` source with a post command; without one, workers post their ticket comments themselves,
-  marked.
+- **Drafts for the ticket**, when canopy could not post a run's comment there: a question a blocked run asked, or what
+  a run did, each with the issue it goes to. canopy posts these itself, marked, through a `tracker` source with a post
+  command, so one shows here only when that post was refused or could not run. **Send**, **Edit**, and **Drop** work as
+  on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Without such a source, workers
+  post their ticket comments themselves, marked.
 - **Plan**, when the ticket has or needs one: a card saying where the plan stands, with **Approve** while it can be
   approved and **Open plan**, which opens the plan on its own page. When a plan waits on your approval, the card leads
   the page. See [Plans](plans).
@@ -104,10 +107,34 @@ Below:
   you. See [The feedback plan](pull-requests#the-feedback-plan).
 
 A list with nothing in it is its header alone, counting `0`: a ticket no tick has decided anything about yet doesn't
-spend a panel telling you so. On a wide screen the conversation moves to the right, beside Work, Runs, Decisions, and
-Memory.
+spend a panel telling you so. On a wide screen the conversation moves to the right, beside Work, Runs, Decisions,
+Memory, and the plan's card. It stays put there while they scroll, as tall as the window allows, so on a ticket with
+forty runs behind it the reply box is still where you left it.
 
 A key canopy has never seen gets a page too, saying so, with the form to start it.
+
+## A message to a running run
+
+Scope moved while a worker was halfway through it? Tell it, without ending the run. While a worker or a planner works
+the ticket, the reply box has **Tell `run:41` now** beside **Reply**. Check it, write what changed, `only the parser,
+please`, and reply. From a terminal it's `canopy reply run:41 'only the parser, please'`, words rather than a letter.
+A review takes none, and a [task](tasks)'s reply already reaches its running run on its own.
+
+The box starts unchecked and clears after each send, and the page never remembers it for you. A reply mid-run is
+usually meant for the next run, and redirecting an agent halfway through an edit should be something you meant to
+do. It isn't offered while the box answers a question, since the run is waiting on a letter, not an essay.
+
+Either way it's one message in one conversation, recorded on the ticket. On its next tool call the agent hears that
+you wrote, never what: it reads your words through canopy's own tool, so a line dressed up as canopy's can at worst send
+it to check an empty inbox. Its head says `to run:41`, and in place of `waiting for the next tick` and `seen` it wears
+what `canopy show run:41` says: `not fetched yet` while the run works, `heard` once its agent fetched it, `never
+fetched` if the run ended first, and `next run reads it` when canopy couldn't write it where the agent reads it, usually
+because the run was in the middle of ending. One it reads and then reports on is handled. One it never reads, or reads
+just before falling over, waits for the next run's prompt like any reply, so nothing you said goes missing.
+
+If the run ends between you checking the box and sending, canopy refuses with `ended` and keeps what you wrote. The box
+goes as the run does, so **Reply** again sends the same words to the ticket, once: the retry is the same submission, so
+it never lands twice.
 
 ## Acting on a ticket
 
@@ -157,9 +184,10 @@ while it waits.
 ## Feedback left with no worker
 
 Sometimes the overseer reads a comment on the ticket's PR and decides it isn't worth a worker: a nit marked optional,
-a question rather than a change, something the head already does, or a change whose push would dismiss the approval
-you're about to merge on. When it moves past such a comment it has to say which one and why, and canopy refuses the
-move if it skips any without a reason. Those comments are listed in the ticket's **Left feedback** panel, above its
+a question rather than a change, something the head already does, or, in a repository whose map sets
+`push_dismisses_approval`, a change whose push would dismiss the approval you're about to merge on. When it moves past
+such a comment it has to say which one and why, and canopy refuses the move if it skips any without a reason.
+Those comments are listed in the ticket's **Left feedback** panel, above its
 runs, one row each: why it was left (`optional`, `would reset approval`, `a question`, `already done`, `out of scope`,
 `you said to leave it`), who wrote it, its first line, the file and line it's on (or `review` for a review's own
 text), linking out to it on GitHub with the whole path on hover, and the tick that decided, linking to that tick's
@@ -233,7 +261,8 @@ pick another.
 ## Choosing a model
 
 Beside each agent's persona, or under it when the panel is narrow, its row names the model its next run goes to, then
-where that comes from, as the persona does: **this ticket's override** or `[runtime.models]` in your config. An id
+where that comes from, as the persona does: **this ticket's override**, a `runtime.worker_model_rules` rule and the
+facts of the approved plan it matched, or `[runtime.models]` in your config. An id
 long enough to come through a gateway or two ends in an ellipsis; hover it for the whole thing. When
 nothing sets one, the button just says **runtime default**, which is honest but names nothing you could look up. So
 once canopy has read the session of that agent's latest run on this ticket, the row adds **last served** and the model
@@ -290,10 +319,14 @@ under it. Pick another, or set its provider up again.
 ## Attaching files
 
 Someone sends you a design doc and asks whether the code agrees with it. Attach it to the ticket and say what you want
-in a reply: **Attach a file**, under Stop at the foot of the conversation, uploads one file, the same as `canopy attach
-KEY FILE`. Every run of the ticket from then on, its planner's included, gets a copy beside its worktree, outside git,
-and its prompt names each copy. The ✕ beside a file removes it, as `canopy detach KEY NAME` does, and later runs no
-longer get it; a run already working keeps the copy it started with.
+in a reply: **Attach a file**, under Stop at the foot of the conversation, uploads the files you choose, each the same
+as `canopy attach KEY FILE`. Or skip the picker and drop them anywhere on the list, which lights up to say it's
+listening. Several files are taken one at a time, so one refusal doesn't hold up the rest: the page says what it
+attached and why it turned the first one down. Every run of the ticket from then on, its planner's included, gets a copy
+beside its worktree, outside git, and its prompt names each copy. The ✕ beside a file removes it, as `canopy detach KEY
+NAME` does, and later runs no longer get it; a run already working keeps the copy it started with. A ticket that is a
+member of an epic also gets the epic's files, in a folder of their own beside its own ([Epics](epics#an-epics-page));
+this list shows only the ticket's.
 
 An attachment is text, and canopy is strict about it. It takes UTF-8 text only, so export a PDF or a Word document as
 Markdown first: canopy would rather not grow a PDF parser that reads whatever strangers mail you. It holds each ticket

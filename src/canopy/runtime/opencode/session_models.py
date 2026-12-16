@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
 
@@ -46,21 +46,21 @@ from canopy.runtime.report import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from pathlib import Path
 
 #: How long one export may take: it starts OpenCode, which reads its config and plugins, then the session.
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS: Final = 60
 #: The command, as canopy's words for a failure name it.
-COMMAND = "opencode export --sanitize"
+COMMAND: Final = "opencode export --sanitize"
 #: What OpenCode prints on stderr for a session it does not have.
-NOT_FOUND = "Session not found"
+NOT_FOUND: Final = "Session not found"
 #: In a sandbox role's database, the version of OpenCode that made a session, by its id.
-SESSION_SQL = "SELECT version FROM session WHERE id = ?"
+SESSION_SQL: Final = "SELECT version FROM session WHERE id = ?"
 #: Its messages, by its id and at most how many, in the order OpenCode wrote them: each one's id, and of its info, as
 #: JSON, only the fields `_Info` reads. The run wrote the database, so SQLite takes those out of each message, and a
 #: message whose id or fields are longer than any OpenCode writes is left out, so the rows canopy holds stay small.
-MESSAGES_SQL = """
+MESSAGES_SQL: Final = """
 SELECT id, info FROM (
     SELECT id, time_created, json_object(
         'role', json_extract(data, '$.role'),
@@ -76,8 +76,8 @@ WHERE length(id) <= 64 AND length(info) <= 1024
 ORDER BY time_created, id
 LIMIT ?
 """
-# Where a JSON object starts a line.
-_OBJECT_RE = re.compile(r"^\{", re.MULTILINE)
+#: Where a JSON object starts a line.
+_OBJECT_RE: Final = re.compile(r"^\{", re.MULTILINE)
 
 
 class _Info(BaseModel):
@@ -193,7 +193,7 @@ def _export(runner: procs.Runner, cwd: Path, session_id: str) -> str | None:
 
 
 # Each model's replies, the most costly first, and the model of each reply whose id is a message's, by its id.
-def _models(messages: tuple[_Message, ...]) -> tuple[tuple[ModelUse, ...], dict[str, str]]:
+def _models(messages: Iterable[_Message]) -> tuple[tuple[ModelUse, ...], dict[str, str]]:
     found: dict[str, ModelUse] = {}
     replies: dict[str, str] = {}
     for message in messages:

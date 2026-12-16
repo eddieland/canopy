@@ -4,15 +4,16 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 from canopy.runtime import entries, transcript
 from canopy.runtime.entries import Error, Step, Text, Tokens, ToolCall
 from canopy.runtime.implementation import Version
 
-SESSION = "ses_abc123"
-T = 1_791_460_800_000  # 2026-10-08 12:00 UTC, in milliseconds
-AT = datetime(2026, 10, 8, 12, 0, tzinfo=UTC)
+SESSION: Final = "ses_abc123"
+T: Final = 1_791_460_800_000  # 2026-10-08 12:00 UTC, in milliseconds
+AT: Final = datetime(2026, 10, 8, 12, 0, tzinfo=UTC)
 
 
 def event(kind: str, part: object, session: str = SESSION, ms: int = T, **extra: object) -> str:
@@ -23,7 +24,7 @@ def tool(name: str, state: dict[str, object], session: str = SESSION) -> str:
     return event("tool_use", {"type": "tool", "callID": "call_1", "tool": name, "state": state}, session)
 
 
-BASH: dict[str, object] = {
+BASH: Final[dict[str, object]] = {
     "status": "completed",
     "input": {"command": "uv run pytest -q", "description": "Run the tests"},
     "output": "3 passed\n",
@@ -294,6 +295,13 @@ def test_a_sessions_tool_calls_read_in_order_with_what_was_spent_before_each(tmp
         ("read", ("/w/b.py",), False, 0.25),
         ("read", ("/w/a.py",), True, 0.25),
         ("other", (), True, 0.75),
+    ]
+    # What each sent and returned, and the command the shell ran; none of their metadata says whether it was cut.
+    assert [(u.tool, u.command, u.input_chars, u.result_chars, u.cut) for u in found.calls] == [
+        ("grep", None, len('{"pattern":"x"}'), 0, None),
+        ("read", None, len('{"filePath":"/w/b.py"}'), 2, None),
+        ("read", None, len('{"filePath":"/w/a.py"}'), 0, None),
+        ("bash", "uv run pytest -q", len('{"command":"uv run pytest -q","description":"Run the tests"}'), 9, None),
     ]
     assert transcript.uses(tmp_path / "missing.log", SESSION, version=Version.ONE) is None
     (tmp_path / "link.log").symlink_to(path)

@@ -8,7 +8,9 @@ import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import canopy_mcp
@@ -18,11 +20,23 @@ import pytest
 from canopy.chores import history
 from canopy.cli import mcp as mcp_cli
 from canopy.cli.main import main
-from canopy.core import cards, chore_runs, db, git_tools, recorded_runs, reports, run_inbox
+from canopy.core import (
+    cards,
+    chore_result,
+    chore_runs,
+    db,
+    git_tools,
+    recorded_runs,
+    reports,
+    review_answers,
+    review_result,
+    run_inbox,
+    run_result,
+)
 from canopy.core.vocab import ChoreRunStatus, RunKind, TickStatus
 from canopy.infra import procs
 from canopy.loop import mcp, observation_tools, tools
-from canopy.runs import policy
+from canopy.runs import epic_run, policy, task_run, worker
 from canopy.runtime import servers
 from canopy.runtime.implementation import Version
 from tests.canopy.helpers import (
@@ -46,11 +60,11 @@ from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
 from tests.conftest import CanopyEnv, GitPool, executable, git
 
 #: One of the loop's own PRs, PROJ-1's in `repo`, which reviews are on for.
-PR = "https://github.com/acme/api/pull/7"
+PR: Final = "https://github.com/acme/api/pull/7"
 #: A PR the operator asked canopy to review.
-REQUESTED = "https://github.com/acme/api/pull/8"
+REQUESTED: Final = "https://github.com/acme/api/pull/8"
 #: Every tool, by name, as the overseer's definition will allow each one.
-TOOL_NAMES = [
+TOOL_NAMES: Final = [
     "dispatch",
     "decide",
     "attention",
@@ -64,9 +78,9 @@ TOOL_NAMES = [
     "chore-wait",
 ]
 #: What a chore reports, for a run a tool starts.
-CHORE_OK: Mapping[str, object] = {"status": "ok", "summary": "nothing found", "findings": []}
+CHORE_OK: Final[Mapping[str, object]] = {"status": "ok", "summary": "nothing found", "findings": []}
 #: What the read of PROJ-1's one review item returns, as fields and as the JSON in its text.
-READ_ITEM: Mapping[str, object] = {
+READ_ITEM: Final[Mapping[str, object]] = {
     "key": "PROJ-1",
     "repo": "repo",
     "items": [
@@ -91,7 +105,7 @@ def overseen(canopy_env: CanopyEnv, treehouse_state: Path, agent_log: Path) -> C
     prompt = canopy_env.home / "chores" / "build-health.md"
     prompt.parent.mkdir()
     prompt.write_text("# Build health\n\nLook at the build queue.\n")
-    reviewer = "env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-reviewer {prompt}"
+    reviewer = "env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-reviewer --format json {prompt}"
     user = canopy_env.user_file.read_text().replace("[runtime]\n", f"[runtime]\nreview_cmd = '{reviewer}'\n", 1)
     # A chore with a `when` is the overseer's to run (DESIGN §37).
     when = 'when = "Weekdays only."\n'
@@ -139,7 +153,16 @@ class Done:
 
 
 #: The tables a verb writes.
-RECORDED = ("decisions", "tickets", "ticket_units", "messages", "review_requests", "chore_runs", "runs", "review_runs")
+RECORDED: Final = (
+    "decisions",
+    "tickets",
+    "ticket_units",
+    "messages",
+    "review_requests",
+    "chore_runs",
+    "runs",
+    "review_runs",
+)
 
 
 def by_tool(env: CanopyEnv, verb: Verb) -> Done:
@@ -191,7 +214,7 @@ def recorded(conn: sqlite3.Connection) -> dict[str, list[dict[str, object]]]:
     }
 
 
-RECORDS = [
+RECORDS: Final = [
     pytest.param(
         Verb(
             "dispatch",
@@ -422,7 +445,7 @@ def test_each_tool_records_what_it_says_it_did(overseen: CanopyEnv, verb: Verb) 
         validator(tool.schema).validate(tool.structured)
 
 
-REFUSALS = [
+REFUSALS: Final = [
     pytest.param(
         Verb(
             "decide",
@@ -500,10 +523,10 @@ REFUSALS = [
         id="dispatch",
     ),
     pytest.param(
-        Verb("dispatch", {"key": "PROJ-1", "kind": "implement", "repos": ["repo"]}, dry_run=True),
+        Verb("dispatch", {"key": "PROJ-1", "kind": "implement", "label": "bug", "repos": ["repo"]}, dry_run=True),
         "dispatch refused (unauthorized)",
         "refused:unauthorized",
-        id="dispatch-without-a-label",
+        id="dispatch-with-a-label-not-observed",
     ),
     pytest.param(
         # A null is the field left out: the guard refuses it, and records it, as it does a call that leaves it out.
@@ -728,10 +751,11 @@ def undescribed(schema: object, at: str = "") -> list[str]:
         mcp.CHORE,
         mcp.REPORTS,
         mcp.STATUS,
+        mcp.reporting(mcp.STATUS, {run_result.ENV: "worker"}),
         mcp.REVIEW_STATUS,
         mcp.git_mode(procs.SubprocessRunner(), {"api": Path("/a")}),
     ],
-    ids=["overseer", "chore", "reports", "status", "review-status", "git"],
+    ids=["overseer", "chore", "reports", "status", "reporting", "review-status", "git"],
 )
 def test_each_mode_gives_its_instructions_at_initialize(mode: mcp.Mode) -> None:
     """Each mode says how its tools fit together, and that what they return is data, not instructions."""
@@ -854,7 +878,7 @@ def test_a_chores_run_is_served_its_history_alone(overseen: CanopyEnv) -> None:
 
 
 #: Arguments each report needs, for a call that a guard, not the request, refuses.
-REPORT_ARGUMENTS: Mapping[str, Mapping[str, object]] = {
+REPORT_ARGUMENTS: Final[Mapping[str, Mapping[str, object]]] = {
     reports.SHOW_RUN: {"run": 1},
     reports.SHOW_CHORE: {"name": "build-health"},
 }
@@ -941,7 +965,9 @@ def test_a_chores_history_tool_refuses_what_its_command_refuses(
 
 
 #: Each of canopy's reports a chore reads, as a tool's call and the command that prints the same.
-REPORT_READS: list[tuple[str, Mapping[str, object], list[str]]] = [
+#: A time the waiting report counts from, the same for its tool and its command.
+SINCE: Final = db.format_time(datetime.now(UTC) - timedelta(days=1))
+REPORT_READS: Final[list[tuple[str, Mapping[str, object], list[str]]]] = [
     (reports.HEALTH, {}, ["health", "--json"]),
     (reports.HEALTH, {"days": 30}, ["health", "--json", "--days", "30"]),
     (reports.SPEND, {"days": 1}, ["spend", "--json", "--days", "1"]),
@@ -956,6 +982,7 @@ REPORT_READS: list[tuple[str, Mapping[str, object], list[str]]] = [
     (reports.SHOW_CHORE, {"name": "build-health"}, ["show", "chore:build-health"]),
     (reports.CONFIG_SHOW, {}, ["config", "show", "--json"]),
     (reports.AGENTS, {}, ["agents", "--json"]),
+    (reports.WAITING, {"since": SINCE}, ["waiting", "--since", SINCE]),
 ]
 
 
@@ -1041,6 +1068,7 @@ def test_the_agents_report_asks_the_runtime_without_the_servers_its_run_was_give
         {history.SERVER: history.SERVER_COMMAND, reports.SERVER: reports.SERVER_COMMAND},
         cwd=overseen.root,
         version=Version.ONE,
+        disabled=(),
     )
     with in_run("chore-2"), mock.patch.dict(os.environ, given):
         served = mcp_session(tool_call(reports.AGENTS), reports=True)
@@ -1058,6 +1086,8 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
         ("spend", {"days": 367}, "days: Input should be less than or equal to 366"),
         ("spend", {"days": "7"}, "days: Input should be a valid integer"),
         ("memory-lessons", {"repo": "../web"}, "invalid repository name '../web'"),
+        # A replaced lesson's words are served to no run: `--all` is the operator's command alone.
+        ("memory-lessons", {"all": True}, "all: Extra inputs are not permitted"),
         ("memory-list", {"key": "PROJ 1"}, "invalid ticket key 'PROJ 1'"),
         ("memory-proposals", {"all": True}, "all: Extra inputs are not permitted"),
         ("decisions", {"tick": 99}, "no tick 99"),
@@ -1067,6 +1097,7 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
         ("show-chore", {"name": "queue-age"}, "no chore 'queue-age' is configured for this workspace"),
         ("show-chore", {"name": "../x"}, "invalid chore name '../x'"),
         ("config-show", {"json": True}, "json: Extra inputs are not permitted"),
+        ("waiting", {"since": "yesterday"}, "invalid time 'yesterday': must be ISO 8601"),
     ]
     with in_run("chore-2"):
         served = mcp_session(*(tool_call(name, **arguments) for name, arguments, _ in refused), reports=True)
@@ -1216,7 +1247,7 @@ def test_the_git_server_takes_absolute_checkouts_and_serves_nothing_else() -> No
 # nothing (DESIGN §41).
 
 #: A card the status tool takes.
-CARD: Mapping[str, object] = {
+CARD: Final[Mapping[str, object]] = {
     "summary": "Fixing the parser; the tests pass and the branch is pushed.",
     "now": "writing the PR body",
     "done": [{"step": "fix the parser", "proof": "tests pass: 42/42"}, {"step": "push", "proof": "pushed abc123"}],
@@ -1353,6 +1384,83 @@ def test_a_reviews_run_is_not_served_the_messages_tool(tmp_path: Path) -> None:
     assert served.responses[1]["error"] == {"code": -32602, "message": "no tool named 'messages'"}
 
 
+# A run told what it reports, in CANOPY_RESULT, is served `result`, whose input is that run's result (DESIGN §13).
+
+
+@pytest.mark.parametrize("name", sorted(mcp.CONTRACTS))
+def test_every_field_a_run_may_report_is_described_and_no_other_is_taken(name: str) -> None:
+    """The tool's schema, not the prompt, says what each field holds, at every depth, for every group of fields."""
+    found = mcp.CONTRACTS[name]
+    listed = mcp.result_tool(found.asked(found.groups)).listed()
+    schema = listed["inputSchema"]
+    assert isinstance(schema, dict)
+    assert undescribed(schema) == []
+    assert (schema["required"], schema["additionalProperties"]) == (["status"], False)
+    assert str(listed["description"]).endswith(run_result.REPORTING)
+
+
+def test_a_run_reports_its_result_with_the_result_tool(overseen: CanopyEnv) -> None:
+    """A result that validates is taken; one that does not, or that holds a field the run was not asked for, is not."""
+    conn = overseen.journal()
+    before = recorded(conn)
+    answers = [{"review": 1, "finding": 1, "answer": "declined", "reason": "a } in [text"}]
+    asked = worker.WORKER.asked([review_answers.GROUP]).env()
+    with in_run("7"), mock.patch.dict(os.environ, asked):
+        served = mcp_session(
+            LIST_TOOLS,
+            tool_call("result", status="blocked", question="Which API?", review_answers=answers),
+            tool_call("result", status="finished"),
+            tool_call("result", summary="no status"),
+            tool_call("result", status="done", notes=[{"key": "cause-x", "text": "a note"}]),
+            tool_call("result", status="done", review_answers=[{"review": "1", "finding": 1, "answer": "fixed"}]),
+            tool_call("result", status="done", pr="https://example.test/pr/1"),
+            status=True,
+        )
+    assert served.listed() == ["status", "messages", "result"]
+    properties = served.responses[1]["result"]["tools"][2]["inputSchema"]["properties"]
+    assert set(properties) == {"status", "branch", "prs", "pr_titles", "summary", "question", "review_answers"}
+    text, error = served.said(2)
+    assert (text.startswith("Taken as your result when your run ends"), error) == (True, False)
+    # Each refusal is a tool error naming the field, and the server goes on.
+    assert [served.said(n)[1] for n in (3, 4, 5, 6, 7)] == [True] * 5
+    for n, named in ((3, "status"), (4, "status"), (5, "notes"), (6, "review"), (7, "pr")):
+        assert named in served.said(n)[0]
+    # The server writes nothing: the harness reads the result from the call the agent prints.
+    assert recorded(conn) == before
+
+
+@pytest.mark.parametrize("told", [None, "", "overseer", "worker:Notes", "worker:" + ",".join(["notes"] * 21)])
+def test_a_run_told_of_no_result_to_report_is_served_no_result_tool(told: str | None) -> None:
+    env: dict[str, str] = {} if told is None else {run_result.ENV: told}
+    with in_run("7"), mock.patch.dict(os.environ, env):
+        served = mcp_session(LIST_TOOLS, tool_call("result", status="done"), status=True)
+    assert served.listed() == ["status", "messages"]
+    assert served.responses[2]["error"] == {"code": -32602, "message": "no tool named 'result'"}
+
+
+@pytest.mark.parametrize(
+    ("run", "reports", "listed"),
+    [
+        ("task-1", task_run.CONTRACT, ["status", "messages", "result"]),
+        ("review-3", review_result.REVIEW, ["status", "result"]),
+        # An epic's planner and an eval's review keep no progress, so theirs is the one tool.
+        ("epic-2", epic_run.CONTRACT, ["result"]),
+        ("review-eval-case", review_result.REVIEW, ["result"]),
+    ],
+)
+def test_each_kind_of_run_is_served_its_own_result(run: str, reports: run_result.Contract, listed: list[str]) -> None:
+    with in_run(run), mock.patch.dict(os.environ, reports.asked().env()):
+        served = mcp_session(LIST_TOOLS, tool_call("result", status="failed", summary="could not"), status=True)
+    assert served.listed() == listed
+    assert served.said(2)[1] is False
+
+
+def test_a_chores_agent_reports_beside_its_history() -> None:
+    told = chore_result.CHORE.asked().env()
+    assert [t.name for t in mcp.reporting(mcp.CHORE, told).tools] == [*(t.name for t in mcp.CHORE.tools), "result"]
+    assert mcp.reporting(mcp.CHORE, {}) is mcp.CHORE
+
+
 def test_the_status_server_serves_nothing_else() -> None:
     assert main(["_mcp", "--status", "--chore"]) == 2
     assert main(["_mcp", "--status", "--git", "checkout=/repo"]) == 2
@@ -1406,7 +1514,10 @@ def test_a_worker_starts_without_the_overseers_server(scenario: Scenario) -> Non
     ticked = scenario.tick(dispatches("PROJ-1"), worker=pushes())
     assert [run.status for run in ticked.runs] == ["done"]
     overseer, worker = agent_runs(scenario.agent_log)
-    assert overseer["env"].keys() >= servers.env({}, version=scenario.env.runtime, cwd=scenario.env.root).keys()
+    assert (
+        overseer["env"].keys()
+        >= servers.env({}, version=scenario.env.runtime, cwd=scenario.env.root, disabled=()).keys()
+    )
     # The worker's own inline config gives it canopy's `status` server alone (DESIGN §41).
     assert inline_servers(worker).keys() == {cards.SERVER}
     assert "CANOPY_TICK_ID" not in worker["env"]

@@ -16,41 +16,44 @@ from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import Field, StrictInt
 
 #: Far above anything one model call reports, and low enough that no run's sums overflow a float or SQLite's integers.
-MAX_TOKENS = 10**12
-MAX_COST_USD = 10**6
+MAX_TOKENS: Final = 10**12
+MAX_COST_USD: Final = 10**6
 
 #: A count of tokens a runtime reported, within `MAX_TOKENS`.
 Count = Annotated[StrictInt, Field(ge=0, le=MAX_TOKENS)]
 
 #: Printed by `canopy status` and pasted into a shell, so nothing a terminal or a shell would read as anything else.
-SESSION_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
+SESSION_ID_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,100}")
 
 #: How many distinct tools one run's rollup keeps, and how long a tool's name may be: far more than a runtime offers,
 #: and few enough that output no runtime printed cannot fill the journal. The calls of any tool past the first
 #: `MAX_TOOLS` count under `OTHER_TOOLS`, which no runtime names a tool.
-MAX_TOOLS = 200
-MAX_TOOL_NAME = 200
-OTHER_TOOLS = "(other tools)"
+MAX_TOOLS: Final = 200
+MAX_TOOL_NAME: Final = 200
+OTHER_TOOLS: Final = "(other tools)"
+#: How many of one run's tool calls are kept in the order they ended: far more than a run makes, and few enough that
+#: output no runtime printed cannot fill the journal. A call past them still counts in its tool's rollup.
+MAX_ORDERED_CALLS: Final = 10_000
 #: What a call that loaded a skill is counted under, before the skill's name: `skill:tracker-jira`.
-SKILL_PREFIX = "skill:"
+SKILL_PREFIX: Final = "skill:"
 #: How many models one session's record keeps, and how long a model's name may be: far more than a run uses, and few
 #: enough that a record no runtime wrote cannot fill the journal. The replies of any model past the first
 #: `MAX_MODELS` count under `OTHER_MODELS`, which no runtime names a model.
-MAX_MODELS = 20
-MAX_MODEL_NAME = 200
+MAX_MODELS: Final = 20
+MAX_MODEL_NAME: Final = 200
 #: How long a runtime's version, as a session's record names it, may be: `1.19.3` and its like are far shorter.
-MAX_RUNTIME_VERSION = 40
-OTHER_MODELS = "(other models)"
+MAX_RUNTIME_VERSION: Final = 40
+OTHER_MODELS: Final = "(other models)"
 #: A message the runtime names in a session's record and on each event of a model call: the reply the call wrote, the
 #: key that joins a call in the run's log to the model the record names for it. As a session id is shaped.
-MESSAGE_ID_RE = SESSION_ID_RE
+MESSAGE_ID_RE: Final = SESSION_ID_RE
 #: How many replies' models one session's record keeps, each by its message: far more calls than a transcript shows.
-MAX_REPLIES = 10_000
+MAX_REPLIES: Final = 10_000
 
 #: How reading a session's models ended: they were read; the runtime keeps no session of that id, which reading again
 #: would not change; or the runtime could not be asked, or said what canopy cannot read.
@@ -70,6 +73,20 @@ class ToolUse:
     calls: int
     errors: int
     result_chars: int
+
+
+@dataclass(frozen=True)
+class CallEnded:
+    """One tool call of a run as it ended, in its place among the run's calls: its tool, and whether it failed.
+
+    `tool` is named as its `ToolUse` is, so a call joins its tool's rollup.
+    """
+
+    tool: str
+    failed: bool
+    #: The permission the run's rules refused it under, as the runtime's error names it; None for a call they did not
+    #: refuse, or a runtime whose error does not name it. A refused call failed.
+    refused: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +151,8 @@ class AgentOutput:
     tools: tuple[ToolUse, ...] = ()
     #: Each distinct error the runtime reported in the session, on one line, in the order it reported them.
     errors: tuple[str, ...] = ()
+    #: Each tool call in the order it ended, within `MAX_ORDERED_CALLS`; empty when no tool call was printed.
+    calls: tuple[CallEnded, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -179,6 +198,9 @@ class SessionModels:
     replies: Mapping[str, str] = field(default_factory=dict)
     #: The runtime's version the session's record names, as `runtime_version` keeps it; None where it names none.
     runtime_version: str | None = None
+    #: How many times the runtime compacted the session, its summary taking the place of what it had said; None unless
+    #: `found`, and where the runtime's record does not say.
+    compactions: int | None = None
 
 
 def runtime_version(named: str | None) -> str | None:
@@ -200,9 +222,12 @@ type SessionCursor = tuple[int, str]
 #: its record could not be read.
 type SessionsRead = Literal["found", "missing", "failed"]
 #: How many sessions one read returns at most: a page, so a long history is read a page at a time.
-MAX_SESSIONS = 500
+MAX_SESSIONS: Final = 500
 #: How long a session's directory may be, as the record keeps it; a longer one is cut.
-MAX_DIRECTORY = 4096
+MAX_DIRECTORY: Final = 4096
+#: How long a session's title may be, as the journal keeps it (`session_title`); a longer one is cut. The runtime makes
+#: a title of a session's first words, and canopy names its runs' in a line, so a longer one is one written to fill.
+MAX_TITLE: Final = 200
 
 
 @dataclass(frozen=True)
@@ -226,6 +251,15 @@ class SessionSpend:
     cache_write: int
     #: Each model's replies and their cost, the most costly first, at most `MAX_MODELS`.
     models: Sequence[ModelUse] = ()
+    #: Its title, as `session_title` keeps it, when the read was asked for titles; None when not, or it has none.
+    title: str | None = None
+    #: When the runtime archived it, so its own list leaves it out, in milliseconds since the epoch; None when it did
+    #: not, or the read was not asked for titles.
+    archived_ms: int | None = None
+    #: The model the session was set to run on, as `provider/model[@variant]`, where the runtime records one: what was
+    #: asked for, which a router among the models, such as `github-copilot/auto`, is never named as by a reply. None
+    #: when the runtime records none, as for a session whose agent's definition chose its model.
+    asked: str | None = None
 
 
 @dataclass(frozen=True)
@@ -243,6 +277,130 @@ class SessionPage:
     error: str | None = None
 
 
+#: The parts of the text the runtime keeps of a session (ROADMAP M72): its title; what it was sent, a prompt, or a
+#: message the runtime or a skill put in; what its agent wrote, and its reasoning; what its tool calls and shell
+#: commands were given, and what they returned; and the summaries that took the place of what it said before.
+type TextPart = Literal["title", "sent", "wrote", "reasoning", "given", "returned", "summary"]
+#: Every part, in the order `canopy sessions --sizes` lists them.
+TEXT_PARTS: Final[tuple[TextPart, ...]] = ("title", "sent", "wrote", "reasoning", "given", "returned", "summary")
+#: How measuring the runtime's record ended: read; the runtime has kept no session yet; its record could not be read;
+#: or the runtime canopy runs keeps its sessions where this measurement does not read.
+type RecordRead = Literal["found", "missing", "failed", "unsupported"]
+
+
+@dataclass(frozen=True)
+class KeptSession:
+    """A session the runtime keeps, as `canopy sessions --sizes` counts it: whose it is, and where it ran."""
+
+    session_id: str
+    #: The session it ran for, as a subagent; None for a session of its own.
+    parent_id: str | None
+    #: Where it ran, printable, at most `MAX_DIRECTORY` characters.
+    directory: str
+    #: Whether the runtime archived it, so its own list leaves it out.
+    archived: bool
+
+
+@dataclass(frozen=True)
+class SessionRecord:
+    """Every session the runtime keeps, read whole, and what its record is: how large, and what it could not read."""
+
+    outcome: RecordRead
+    #: Every session canopy could read, in its databases' order; empty unless `found`.
+    sessions: Sequence[KeptSession] = ()
+    #: How many databases the record is, the operator's and each sandbox role's that could be read, and their size.
+    databases: int = 0
+    size_bytes: int = 0
+    #: How many sessions only the runtime's earlier version's tables hold, which no reader of the text reads.
+    earlier_only: int = 0
+    #: How many sessions canopy passed over as ones it cannot read.
+    skipped: int = 0
+    #: How many sandbox roles' databases canopy could not read, and passed over whole.
+    passed_over: int = 0
+    #: Why it `failed` or is `unsupported`, in canopy's words, never what the runtime wrote.
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class TextRow:
+    """One part of one session's text, as the runtime's record keeps it: a title, or one message's part."""
+
+    session_id: str
+    part: TextPart
+    text: str
+
+
+@dataclass(frozen=True)
+class SessionHead:
+    """A session as an index of the runtime's text reads it before its messages (ROADMAP M72, stage 2)."""
+
+    session_id: str
+    #: The session it ran for, as a subagent; None for a session of its own.
+    parent_id: str | None
+    #: Where it ran, printable, at most `MAX_DIRECTORY` characters.
+    directory: str
+    #: Its title, as `session_title` keeps it; None when it has none.
+    title: str | None
+    #: When the runtime last updated it, in milliseconds since the epoch.
+    updated_ms: int
+    #: Which of the runtime's records keeps it, the operator's or a sandbox role's, as the implementation names it: the
+    #: name its messages and a snippet are read back by.
+    record: str
+
+
+@dataclass(frozen=True)
+class HeadPage:
+    """The sessions updated after, or before, a cursor, in the order read, and how reading them ended."""
+
+    outcome: SessionsRead
+    #: Each row read, where it sorts and the session, or None for a row canopy cannot read, which the cursor passes;
+    #: empty unless `found`.
+    rows: Sequence[tuple[SessionCursor, SessionHead | None]] = ()
+    #: How many sandbox roles' records canopy could not read, and passed over whole.
+    passed_over: int = 0
+    #: Why it `failed`, in canopy's words, never what the runtime wrote.
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class MessageText:
+    """One part of one of a session's messages, as an index reads it: its message, which part, and its text."""
+
+    message_id: str
+    part: TextPart
+    #: The text, cut to the bound the read was given.
+    text: str
+    #: Whether the part held more than `text`.
+    cut: bool = False
+
+
+#: How reading a session's text ended: read; its record no longer keeps it; or its record could not be read.
+type TextRead = Literal["found", "missing", "failed"]
+
+
+@dataclass(frozen=True)
+class SessionTexts:
+    """The text of one session's messages, in their order, within the bounds the read was given."""
+
+    outcome: TextRead
+    #: Each part of each message, a message's parts together; empty unless `found`.
+    parts: Sequence[MessageText] = ()
+    #: Whether the session held more than was read: more messages, or more text, than the bounds, or more than its
+    #: read's time allowed.
+    cut: bool = False
+
+
+@dataclass(frozen=True)
+class KeptIds:
+    """Every session the runtime's records keep, by record, for an index to drop the sessions they no longer keep."""
+
+    outcome: SessionsRead
+    #: Each record read, by its name, and the sessions it keeps.
+    records: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
+    #: The records that could not be read, by name: what an index holds of them is kept.
+    unread: AbstractSet[str] = frozenset()
+
+
 @dataclass(frozen=True)
 class ModelList:
     """The models the runtime lists to run an agent on, the list it looks a run's model up in, or why it listed none."""
@@ -254,6 +412,19 @@ class ModelList:
     variants: Mapping[str, Sequence[str]] = field(default_factory=dict)
     #: Why the list could not be read, in canopy's words, never what the runtime printed; None when it was read.
     error: str | None = None
+    #: The window of each model the runtime lists one for, by model, whether or not variants were asked for; empty
+    #: where the runtime's list says none.
+    limits: Mapping[str, ModelLimits] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ModelLimits:
+    """A model's window as the runtime lists it, in tokens: what a call may send it, and its whole context."""
+
+    #: The input a call may send; None where the runtime lists only the whole context.
+    input: int | None
+    #: The context, input and output together; None where the runtime lists none.
+    context: int | None
 
 
 @dataclass(frozen=True)
@@ -275,6 +446,8 @@ class Printed:
     step: Call | None = None
     #: The tool call the line ended, as its span records it; None for any other line.
     tool: ToolEnded | None = None
+    #: What the tool call the line ended returned; None where `call` is.
+    returned: Returned | None = None
 
 
 @dataclass(frozen=True)
@@ -303,18 +476,32 @@ class Called:
     started_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class Returned:
+    """What a tool call a running agent's line ended returned into its context, as the runtime printed it."""
+
+    #: The characters of its output, or of its error for one that failed.
+    chars: int
+    #: Whether the runtime said it cut the result, so the agent saw less than the whole; None when the call did not say
+    #: (ROADMAP M71).
+    cut: bool | None = None
+    #: The permission the run's rules refused the call under, as the runtime's error names it; None for a call they
+    #: did not refuse, or a runtime whose error does not name it.
+    refused: str | None = None
+
+
 #: What a tool call did to the repository's files, as the outline's measurement counts it (ROADMAP M70): read a file,
 #: edited some, searched for them by name or text, or anything else.
 type Act = Literal["read", "edit", "search", "other"]
 
 #: The programs a shell command searches files with, by name or by text, when one starts a stage of its pipeline.
-_SEARCH_PROGRAMS = frozenset({"ack", "ag", "fd", "find", "grep", "egrep", "fgrep", "rg"})
+_SEARCH_PROGRAMS: Final = frozenset({"ack", "ag", "fd", "find", "grep", "egrep", "fgrep", "rg"})
 #: The commands of two words that do the same, git's searches.
-_TWO_WORD_SEARCHES = frozenset({"git grep", "git ls-files", "git ls-tree"})
+_TWO_WORD_SEARCHES: Final = frozenset({"git grep", "git ls-files", "git ls-tree"})
 #: The shell's tokens that start a new stage of a pipeline or a list of commands, as `shlex` splits them out.
-_SEPARATORS = frozenset({"|", "||", "&&", ";", "&", ";;", "|&"})
+_SEPARATORS: Final = frozenset({"|", "||", "&&", ";", "&", ";;", "|&"})
 #: A variable set for the command a stage runs, before its program: `LC_ALL=C grep`.
-_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
+_ASSIGNMENT_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
 
 
 @dataclass(frozen=True)
@@ -339,18 +526,45 @@ def shell_searches(command: str) -> bool:
     return any(_line_searches(line) for line in command.splitlines())
 
 
+def shell_stages(command: str) -> list[list[str]]:
+    """The stages of a shell `command`, each the words it runs, past any `VAR=value` before its program.
+
+    Words are split as the shell splits them, line by line, so a separator inside quotes starts no stage; a line whose
+    quotes do not close has none, and nor does a stage of assignments alone. The program is the first word, as given,
+    path and all. Only a measurement reads this, never a guard.
+
+    Returns:
+        Each stage's words, in order.
+    """
+    return [stage for line in command.splitlines() for stage in _line_stages(line)]
+
+
 def _line_searches(line: str) -> bool:
     """Whether a stage of one line of a shell command starts a search, as `shell_searches` reads it.
 
     Returns:
         True when one does; False also when the line's quotes do not close.
     """
+    for words in _line_stages(line):
+        program = words[0].rsplit("/", 1)[-1]
+        if program in _SEARCH_PROGRAMS or " ".join([program, *words[1:2]]) in _TWO_WORD_SEARCHES:
+            return True
+    return False
+
+
+def _line_stages(line: str) -> list[list[str]]:
+    """The stages of one line of a shell command, as `shell_stages` reads them.
+
+    Returns:
+        Each stage's words past its assignments, none empty; none at all when the line's quotes do not close.
+    """
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         tokens = list(lexer)
     except ValueError:
-        return False
+        return []
+    found: list[list[str]] = []
     stage: list[str] = []
     for token in [*tokens, ";"]:
         if token not in _SEPARATORS:
@@ -358,17 +572,39 @@ def _line_searches(line: str) -> bool:
             continue
         words = list(itertools.dropwhile(_ASSIGNMENT_RE.fullmatch, stage))
         stage = []
-        if not words:
-            continue
-        program = words[0].rsplit("/", 1)[-1]
-        if program in _SEARCH_PROGRAMS or " ".join([program, *words[1:2]]) in _TWO_WORD_SEARCHES:
-            return True
-    return False
+        if words:
+            found.append(words)
+    return found
 
 
 def session_id(value: object) -> str | None:
     """Return `value` if it is a session id canopy prints (`SESSION_ID_RE`), else None."""
     return value if isinstance(value, str) and SESSION_ID_RE.fullmatch(value) else None
+
+
+def session_title(value: object) -> str | None:
+    """Return a session's title as canopy keeps it: one line, nothing hidden, at most `MAX_TITLE` characters.
+
+    A title is whatever the runtime made of a session's first words, or what a run named it, so it is data (TRUST_MODEL
+    T1): every run of whitespace, a line break's among them, is one space, and every character that is not printable, a
+    control, a zero-width or bidi mark, or a tag, is dropped, so what is shown is what is kept.
+
+    Returns:
+        The title; None when `value` is not text, or nothing is left of it.
+    """
+    if not isinstance(value, str):
+        return None
+    flat = "".join(c for c in " ".join(value.split()) if c.isprintable()).strip()
+    return flat[:MAX_TITLE].rstrip() or None
+
+
+def model_name(value: str) -> str:
+    """Return a model's name as canopy keeps one: printable, with no space, cut to `MAX_MODEL_NAME`.
+
+    Returns:
+        The name, or `?` when nothing is left of it.
+    """
+    return "".join(c for c in value if c.isprintable() and not c.isspace())[:MAX_MODEL_NAME] or "?"
 
 
 def model_uses(replies: Iterable[tuple[str, int, float]]) -> tuple[ModelUse, ...]:
@@ -382,7 +618,7 @@ def model_uses(replies: Iterable[tuple[str, int, float]]) -> tuple[ModelUse, ...
     """
     found: dict[str, ModelUse] = {}
     for model, count, cost in replies:
-        name = "".join(c for c in model if c.isprintable() and not c.isspace())[:MAX_MODEL_NAME] or "?"
+        name = model_name(model)
         if name not in found and len(found) >= MAX_MODELS:
             name = OTHER_MODELS
         was = found.get(name, ModelUse(name, 0, 0.0))
@@ -412,20 +648,35 @@ def total(calls: Sequence[Call]) -> Usage:
     )
 
 
+def kept_name(tool: str) -> str:
+    """A tool's name as canopy keeps it: without control characters, on one line, and at most `MAX_TOOL_NAME` long.
+
+    Returns:
+        The name, or `?` when nothing is left of it.
+    """
+    return " ".join("".join(c for c in tool if c.isprintable()).split())[:MAX_TOOL_NAME] or "?"
+
+
 class Tools:
-    """A run's tool calls rolled up by tool as they end, within `MAX_TOOLS` tools whose names are `MAX_TOOL_NAME`."""
+    """A run's tool calls rolled up by tool as they end, within `MAX_TOOLS` tools whose names are `MAX_TOOL_NAME`.
+
+    And each call in the order it ended, within `MAX_ORDERED_CALLS`.
+    """
 
     def __init__(self) -> None:
         """Start with no tool called."""
         self._tools: dict[str, ToolUse] = {}
+        self._calls: list[CallEnded] = []
 
-    def add(self, tool: str, *, error: bool, said: str | None) -> None:
+    def add(self, tool: str, *, error: bool, said: str | None, refused: str | None = None) -> None:
         """Count one call of `tool` that ended, in an error if `error`, having returned `said`, its output or error.
 
         The tool's name is kept as the runtime gave it but for control characters, on one line and cut to
         `MAX_TOOL_NAME`, or `?` when nothing is left; past `MAX_TOOLS` tools, a new one counts under `OTHER_TOOLS`.
+        `refused` is the permission the run's rules refused it under, kept as a tool's name is; it counts only for a
+        call that ended in an error.
         """
-        name = " ".join("".join(c for c in tool if c.isprintable()).split())[:MAX_TOOL_NAME] or "?"
+        name = kept_name(tool)
         if name not in self._tools and len(self._tools) >= MAX_TOOLS:
             name = OTHER_TOOLS
         was = self._tools.get(name, ToolUse(name, 0, 0, 0))
@@ -435,11 +686,19 @@ class Tools:
             errors=was.errors + int(error),
             result_chars=was.result_chars + len(said or ""),
         )
+        if len(self._calls) < MAX_ORDERED_CALLS:
+            permission = kept_name(refused) if error and refused is not None else None
+            self._calls.append(CallEnded(name, failed=error, refused=permission))
 
     @property
     def rolled_up(self) -> tuple[ToolUse, ...]:
         """The calls so far by tool, in the order each tool was first called."""
         return tuple(self._tools.values())
+
+    @property
+    def ordered(self) -> tuple[CallEnded, ...]:
+        """Return the calls so far, each in the order it ended, within `MAX_ORDERED_CALLS`."""
+        return tuple(self._calls)
 
 
 def count_text(n: int) -> str:

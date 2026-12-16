@@ -1,7 +1,7 @@
 """The tickets a one-off task's run reports it filed (DESIGN §36): checked on their text, and recorded against the task.
 
 A task whose submission names a tracker project may file tickets there, with no queue label, at most
-`policy.max_follow_ups` per run, and names them in its result line's `created`, a list of keys. `_task` checks each
+`policy.max_follow_ups` per run, and names them in its result's `created`, a list of keys. `_task` checks each
 entry alone, on its text, since the harness reads no tracker (D003): a ticket key, in the project as far as its shape
 shows (`follow_ups.project_of`), and among the first `limit` that pass. Those are recorded against the task, in
 `task_tickets`, never as a ticket of canopy's: no `tickets`, `follow_ups`, or `runs` row names one, and none is worked
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from canopy.core import contract, conversation, db, records, sql
 from canopy.runs import follow_ups
@@ -25,11 +25,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
 #: Where a task run's stored result keeps the entries `_task` refused: the valid keys, and how many others there were.
-STORED = "tickets_unrecorded"
+STORED: Final = "tickets_unrecorded"
 #: The attention item a refused entry raises, about the task (DESIGN §14, §36).
-REASON = "task_ticket_unrecorded"
+REASON: Final = "task_ticket_unrecorded"
 #: How many refused keys a note or a stored result names; the rest are counted.
-MAX_NAMED = follow_ups.MAX_NAMED
+MAX_NAMED: Final = follow_ups.MAX_NAMED
 
 
 @dataclass(frozen=True)

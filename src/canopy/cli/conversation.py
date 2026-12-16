@@ -19,7 +19,7 @@ import functools
 import json
 import sys
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 import click
 
@@ -39,6 +39,7 @@ from canopy.core import (
     passed_reviews,
     pause,
     personas,
+    plan_lengths,
     plan_threads,
     plans,
     prompts,
@@ -54,7 +55,7 @@ from canopy.infra.text import one_line
 from canopy.loop import attention, readback
 from canopy.loop.render import phase_of
 from canopy.reviews import grants, review_requests
-from canopy.runs import drafts, feedback_items, feedback_plans, halt, policy
+from canopy.runs import drafts, feedback_items, feedback_plans, follow_ups, halt, policy
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
@@ -64,12 +65,12 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
     from canopy.core.conversation import Ref
 
-CLI = "cli"
-# `canopy show` lists this many of a ticket's runs and messages.
-SHOW_RUNS = 5
-SHOW_MESSAGES = 100
-# How much of a commented passage `canopy show --plans` quotes, as a change request does (DESIGN §25).
-SHOW_QUOTE = 160
+CLI: Final = "cli"
+#: `canopy show` lists this many of a ticket's runs and messages.
+SHOW_RUNS: Final = 5
+SHOW_MESSAGES: Final = 100
+#: How much of a commented passage `canopy show --plans` quotes, as a change request does (DESIGN §25).
+SHOW_QUOTE: Final = 160
 
 
 def _ref(text: str, verb: str) -> Ref:
@@ -359,7 +360,7 @@ def cmd_stop(click_ctx: click.Context, ref: str, *, now: bool, wrap_up: bool) ->
     A ticket is not dispatched again until `canopy start`, and a task is not started again; one still queued is
     dropped. An epic gets no plan run again, and its members are left as they are. A running run finishes, unless
     --now ends it: its processes are killed, its slots returned, and it ends `stopped`. With --wrap-up, a ticket's
-    running run is told on its next tool call to keep its work (commit and push it), print its result line, and start
+    running run is told on its next tool call to keep its work (commit and push it), report its result, and start
     nothing new; it ends on its own, or at its timeout if it goes on. A PR's review request ends; a review of it
     already running finishes.
     """
@@ -978,6 +979,7 @@ def _show_ticket(ctx: Context, key: str, *, every_plan: bool) -> None:
         _show_passed(ctx, key)
         _show_plans(ctx, ticket, every=every_plan)
         _show_feedback_plan(ctx, key)
+        _show_follow_ups(ctx, key)
     _show_runs(ctx, key)
     attachments_cli.listed(ctx, conversation.Ref(conversation.TICKET, key))
     _show_conversation(ctx, key, record)
@@ -1001,6 +1003,33 @@ def _show_passed(ctx: Context, key: str) -> None:
         click.echo(f"    {p.url or p.pr_url}")
 
 
+def _show_follow_ups(ctx: Context, key: str) -> None:
+    """Print what became of each follow-up the ticket's runs filed, as the tracker source last read it (§18)."""
+    found = follow_ups.fates(ctx.conn, key)
+    if not found:
+        return
+    click.echo(f"\nFollow-ups ({len(found)}): each is worked only once labeled or started")
+    for f in found:
+        said = [f"filed {attention.age(f.at)} ago by run:{f.run_id}"]
+        if f.labeled_at is not None:
+            said.append(f"labeled {attention.age(f.labeled_at)} ago")
+        if f.first_run_id is not None and f.first_run_at is not None:
+            said.append(f"first run run:{f.first_run_id} {attention.age(f.first_run_at)} ago")
+        if f.labeled_at is None and f.first_run_id is None:
+            said.append("not labeled or started")
+        if f.closed_at is not None:
+            how = f" as {f.closed_as}" if f.closed_as is not None else ""
+            said.append(f"closed{how} {attention.age(f.closed_at)} ago")
+        elif f.misses >= follow_ups.MAX_MISSES:
+            said.append(f"the tracker source could not read it {f.misses} times in a row, so it is no longer asked for")
+        elif f.read_at is None:
+            said.append("not read yet")
+        else:
+            said.append(f"open when read {attention.age(f.read_at)} ago")
+        repo = f" ({f.repo})" if f.repo is not None else ""
+        click.echo(f"  {f.key}{repo}  {'; '.join(said)}")
+
+
 def _forget_line(forget: records.Forget) -> str:
     """One forget as `show` prints it: when, from where, and the branch and PRs it dropped."""
     line = f"forgotten {attention.age(forget.at)} ago"
@@ -1018,10 +1047,16 @@ def _show_plans(ctx: Context, ticket: records.Ticket, *, every: bool) -> None:
     key = ticket.key
     found = plans.history(ctx.conn, key)
     policy_plan = ctx.config.policy.plan
-    needed = plans.needed(policy_plan, ticket.plan_setting)
-    if not found and not needed:
+    trivial = epics.trivial(ctx.conn, ctx.state_dir, key, ctx.config.policy.planner_may_approve)
+    needed = plans.needed(policy_plan, ticket.plan_setting, trivial=trivial is not None)
+    if not found and not needed and trivial is None:
         return
-    why = f"your word, `{ticket.plan_setting}`" if ticket.plan_setting is not None else f"policy.plan {policy_plan}"
+    if ticket.plan_setting is not None:
+        why = f"your word, `{ticket.plan_setting}`"
+    elif trivial is not None and policy_plan == "approve":
+        why = f"its epic's approved plan, which marks it trivial ({conversation.printable(one_line(trivial))})"
+    else:
+        why = f"policy.plan {policy_plan}"
     click.echo(f"\nPlan: {'needed' if needed else 'not needed'}, by {why}")
     if not found:
         click.echo("  none yet: the next tick dispatches a planner")
@@ -1042,6 +1077,12 @@ def _show_plan(ctx: Context, plan: records.Plan) -> None:
     click.echo(f"\n  plan:{plan.id}  {plan.status}, written {attention.age(plan.created_at)} ago by run:{plan.run_id}")
     if plan.effort is not None:
         click.echo(f"  effort: {plan.effort}, as its planner judged")
+    if plan.split is not None:
+        reason = f": {conversation.printable(plan.split_reason)}" if plan.split_reason else ""
+        click.echo(f"  split: {plan.split}, as its planner judged{reason}")
+    measured = plan_lengths.read(ctx.conn, ctx.state_dir, [plan]).get(plan.id)
+    if measured is not None and measured.large():
+        click.echo(f"  large: {measured.steps} steps")
     if plan.approved_at is not None and plan.approved_channel == plans.PLANNER:
         reason = conversation.printable(plan.approved_reason or "")
         click.echo(f"  approved {attention.age(plan.approved_at)} ago by the planner: {reason}")
@@ -1109,7 +1150,7 @@ def _item_what(
         The words, the author's and the check's name each on one line.
     """
     match item.item:
-        case PlanItem.REVIEW | PlanItem.COMMENT:
+        case PlanItem.REVIEW | PlanItem.COMMENT | PlanItem.PR_COMMENT:
             author = who.get((item.pr_url, item.item, item.item_id))
             return one_line(author) if author else "no author recorded"
         case PlanItem.CHECK:
@@ -1142,10 +1183,10 @@ def _show_runs(ctx: Context, key: str) -> None:
     runs = db.runs_of(ctx.conn, key, SHOW_RUNS)
     click.echo(f"\nRecent runs ({len(runs)}):")
     for r in runs:
-        when = f"started {attention.age(str(r['started_at']))} ago"
-        if r["ended_at"]:
-            when = f"ended {attention.age(str(r['ended_at']))} ago"
-        click.echo(f"  run:{r['id']}  {r['kind']}  {r['status']}  {when}")
+        when = f"started {attention.age(str(r.started_at))} ago"
+        if r.ended_at:
+            when = f"ended {attention.age(str(r.ended_at))} ago"
+        click.echo(f"  run:{r.id}  {r.kind}  {r.status}  {when}")
     if not runs:
         click.echo("  none")
 
@@ -1171,7 +1212,7 @@ def _echo_message(m: records.Message) -> None:
 def _show_run(ctx: Context, run_id: int) -> None:
     try:
         # A run's progress is the operator's alone (DESIGN §41): not printed inside one of canopy's ticks or runs.
-        click.echo(readback.read_run(ctx, readback.ShowRun(run=run_id), card=conversation.is_operator()))
+        click.echo(readback.read_run(ctx, readback.ShowRun(run=run_id), operator=conversation.is_operator()))
     except reports.Refused as e:
         raise CliError(str(e)) from None
 
@@ -1180,7 +1221,7 @@ def _show_run_diff(ctx: Context, run_id: int) -> None:
     run = db.get_run(ctx.conn, run_id)
     if run is None:
         raise CliError(f"no run {run_id}")
-    changes_cli.echo(run_changes.of_run(ctx.conn, run_id), log_path=str(run["log_path"]), ref=f"run:{run_id}")
+    changes_cli.echo(run_changes.of_run(ctx.conn, run_id), log_path=str(run.log_path), ref=f"run:{run_id}")
 
 
 def _show_chore(ctx: Context, name: str) -> None:

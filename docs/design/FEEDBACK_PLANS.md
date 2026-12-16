@@ -26,7 +26,8 @@ a plan is written again (Planning again) is `policy.feedback_quiet_minutes`.
 ### What a plan covers
 
 Under `approve`, every `resume` but one whose only reason is `no_pr` (§8) waits on an approved feedback plan. An
-**item** is each new thing on the unit's PR that a `resume` would handle: a review or review comment from anyone,
+**item** is each new thing on the unit's PR that a `resume` would handle: a review, review comment, or person's comment
+on its conversation from anyone,
 canopy's review findings (§21), a failed check, a conflict with the base, a blocker that merged (§10), and an
 authorized reply on the ticket. Fixing CI is part of `resume` (§8), so one plan, and one run, covers a round's
 comments and its red CI together, and a round of red CI alone waits on its plan too. A worker's comments and the
@@ -46,7 +47,7 @@ them, so the operator weighs it, and `untrusted_review` is not raised for an ite
 A feedback plan is a run kind of its own, run as §25's are, within capacity: the same definition, a desk with the
 unit's slot at the PR's head, and one file written, its plan. It posts nothing and pushes nothing. Its prompt carries
 the PR's review items as the `vcs` source observed them and each check's conclusion at the head, all data to it (T1),
-and it reads the ticket as §25's planner does. Its plan has a section for each item, and its result line adds to §25's
+and it reads the ticket as §25's planner does. Its plan has a section for each item, and its result adds to §25's
 the items it covers, each by id with what it proposes, `change`, `decline`, `ask`, or `leave`, and for a change or a
 decline the reply it would draft (§29). A review item's id the source did not observe is refused, with a harness note
 on the run; an item no plan covers stays unhandled and goes to the next plan. Feedback plan runs are limited per unit,

@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
+from typing import Final, TypedDict
 from unittest import mock
 
 import canopy_sandbox
@@ -22,8 +22,8 @@ from canopy.infra.procs import SubprocessRunner
 from canopy.setup import sandbox
 from tests.conftest import CanopyEnv, executable
 
-# Records its arguments and working directory, prints $FAKE_STDOUT_<NAME>, then exits with $FAKE_EXIT_<NAME>, or 0.
-STUB = """\
+#: Records its arguments and working directory, prints $FAKE_STDOUT_<NAME>, then exits with $FAKE_EXIT_<NAME>, or 0.
+STUB: Final = """\
 #!{python}
 import json, os, sys
 from pathlib import Path
@@ -34,8 +34,8 @@ sys.stdout.write(os.environ.get("FAKE_STDOUT_" + name.upper(), ""))
 sys.stderr.write(os.environ.get("FAKE_STDERR", ""))
 sys.exit(int(os.environ.get("FAKE_EXIT_" + name.upper(), "0")))
 """
-# `npm ci`: replaces node_modules, as npm does, with an srt from the lockfile that answers its version to --version.
-NPM = STUB.replace(
+#: `npm ci`: replaces node_modules, as npm does, with an srt from the lockfile that answers its version to --version.
+NPM: Final = STUB.replace(
     "sys.stderr.write",
     """if sys.argv[1:2] == ["ci"] and os.environ.get("FAKE_EXIT_NPM", "0") == "0":
     import shutil
@@ -48,7 +48,9 @@ NPM = STUB.replace(
     srt.chmod(0o755)
 sys.stderr.write""",
 )
-LINUX_COMMANDS = ("bwrap", "socat", "rg", "npm", "canopy-sandbox")
+LINUX_COMMANDS: Final = ("bwrap", "socat", "rg", "npm", "canopy-sandbox")
+#: What os-release says on Ubuntu, of what setup reads.
+UBUNTU: Final = {"ID": "ubuntu", "ID_LIKE": "debian"}
 
 
 class Call(TypedDict):
@@ -62,8 +64,8 @@ class Call(TypedDict):
 class Machine:
     """The machine the stubs play.
 
-    The stubs' directory, which is all of PATH, the log of what they were run with, the user's id, uname, and whether
-    its kernel lacks IPv6.
+    The stubs' directory, which is all of PATH, the log of what they were run with, the user's id, uname, whether
+    its kernel lacks IPv6, and its os-release.
     """
 
     bin: Path
@@ -71,6 +73,7 @@ class Machine:
     geteuid: mock.NonCallableMock
     uname: mock.NonCallableMock
     ipv6_missing: mock.NonCallableMock
+    os_release: mock.NonCallableMock
 
     def install(self, *names: str) -> None:
         for name in names:
@@ -86,7 +89,7 @@ class Machine:
 
 @pytest.fixture
 def machine(canopy_env: CanopyEnv, tmp_path: Path) -> Iterator[Machine]:
-    """An x86_64 machine with IPv6 and nothing installed, run by a user who is not root, with HOME in `canopy_env`."""
+    """An x86_64 Ubuntu machine with IPv6 and nothing installed, run by a user not root, with HOME in `canopy_env`."""
     assert canopy_env.home.is_dir()
     (tmp_path / "bin").mkdir()
     with (
@@ -94,8 +97,9 @@ def machine(canopy_env: CanopyEnv, tmp_path: Path) -> Iterator[Machine]:
         mock.patch.object(os, "geteuid", autospec=True, return_value=1000) as geteuid,
         mock.patch.object(os, "uname", autospec=True, return_value=uname("x86_64")) as host,
         mock.patch.object(canopy_sandbox, "ipv6_missing", autospec=True, return_value=False) as ipv6_missing,
+        mock.patch.object(sandbox, "freedesktop_os_release", autospec=True, return_value=UBUNTU) as os_release,
     ):
-        yield Machine(tmp_path / "bin", tmp_path / "calls.jsonl", geteuid, host, ipv6_missing)
+        yield Machine(tmp_path / "bin", tmp_path / "calls.jsonl", geteuid, host, ipv6_missing, os_release)
 
 
 def uname(machine: str) -> os.uname_result:
@@ -124,7 +128,7 @@ def test_setup_installs_what_it_can_and_keeps_it_on_the_next_run(machine: Machin
     lock = canopy_sandbox.RUNTIME_SPEC / "package-lock.json"
     assert (runtime(canopy_env) / "package-lock.json").read_bytes() == lock.read_bytes()
     assert (runtime(canopy_env) / sandbox.INSTALLED_LOCK).read_bytes() == lock.read_bytes()
-    assert machine.calls("bwrap")[-1]["argv"] == ["bwrap", "--ro-bind", "/", "/", "true"]
+    assert machine.calls("bwrap")[-1]["argv"] == list(sandbox.USERNS_PROBE)
 
     again = sandbox.run_setup(SubprocessRunner(), "linux")
 
@@ -202,6 +206,47 @@ def test_a_template_kept_that_names_the_operators_opencode_data_is_to_be_changed
     assert "add @DATA@ to\nboth" in todo
 
 
+def test_a_template_kept_that_lets_a_run_read_a_directory_with_a_credential_is_to_be_changed(
+    machine: Machine,
+    canopy_env: CanopyEnv,
+) -> None:
+    """Templates before #2313 named `~/.cargo` and `~/.config/git` whole, and srt's allowRead outranks its denyRead."""
+    machine.install(*LINUX_COMMANDS)
+    templates = canopy_env.home / ".config" / "canopy" / "sandbox"
+    templates.mkdir(parents=True)
+    old = json.loads((canopy_sandbox.TEMPLATES / "worker.json").read_text())
+    old["filesystem"]["allowRead"] += [
+        "~/.cargo",
+        str(canopy_env.home / ".config" / "git"),
+        "~/.config/git/credentials",
+    ]
+    # What srt lets a run write it lets it read, and a path is the same however it is spelled.
+    old["filesystem"]["allowWrite"] += ["~/.local/../.cargo/"]
+    (templates / "worker.json").write_text(json.dumps(old))
+
+    report = sandbox.run_setup(SubprocessRunner(), "linux")
+
+    [todo] = report.todo
+    git_dir = canopy_env.home / ".config" / "git"
+    assert todo.startswith(
+        f"{templates / 'worker.json'} lets a sandboxed run read ~/.cargo, {git_dir}, ~/.local/../.cargo/, and "
+        "with them "
+        "~/.cargo/credentials.toml, ~/.config/git/credentials:",
+    )
+
+
+def test_the_shipped_templates_name_no_directory_with_a_credential(machine: Machine, canopy_env: CanopyEnv) -> None:
+    machine.install(*LINUX_COMMANDS)
+    assert sandbox.run_setup(SubprocessRunner(), "linux").todo == []
+
+    again = sandbox.run_setup(SubprocessRunner(), "linux")
+
+    assert again.kept == [
+        canopy_env.home / ".config" / "canopy" / "sandbox" / f"{r}.json" for r in canopy_sandbox.ROLES
+    ]
+    assert again.todo == []
+
+
 @pytest.mark.parametrize("key", ["allowRead", "allowWrite"])
 def test_a_template_kept_without_the_runs_own_data_is_to_be_changed(
     machine: Machine,
@@ -268,6 +313,34 @@ def test_what_is_missing_is_said_and_nothing_else_is_tried(machine: Machine, can
     assert not runtime(canopy_env).exists()
 
 
+@pytest.mark.parametrize(
+    ("release", "install"),
+    [
+        ({"ID": "fedora"}, "Install them:\n    sudo dnf install socat ripgrep"),
+        ({"ID": "rocky", "ID_LIKE": "rhel centos fedora"}, "Install them:\n    sudo dnf install socat ripgrep"),
+        ({"ID": "arch"}, "Install them:\n    sudo pacman -S socat ripgrep"),
+        ({"ID": "opensuse-tumbleweed", "ID_LIKE": "opensuse suse"}, "Install them:\n    sudo zypper install socat"),
+        ({"ID": "alpine"}, "Install them:\n    sudo apk add socat ripgrep"),
+        ({"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}, "Install them:\n    sudo apt-get install socat ripgrep"),
+        ({"ID": "nixos"}, "Install them with your package manager, such as:\n    sudo apt-get install socat"),
+        (OSError("no os-release"), "Install them with your package manager, such as:\n    sudo apt-get install"),
+    ],
+)
+def test_what_is_missing_is_installed_by_the_distributions_own_package_manager(
+    machine: Machine,
+    release: dict[str, str] | OSError,
+    install: str,
+) -> None:
+    machine.install("bwrap", "npm", "canopy-sandbox")
+    machine.os_release.side_effect = release if isinstance(release, OSError) else None
+    machine.os_release.return_value = release
+
+    report = sandbox.run_setup(SubprocessRunner(), "linux")
+
+    [todo] = [t for t in report.todo if t.startswith("srt needs socat, ripgrep. ")]
+    assert install in todo
+
+
 def test_a_failed_npm_install_is_reported(machine: Machine) -> None:
     machine.install(*LINUX_COMMANDS)
     with mock.patch.dict(os.environ, {"FAKE_EXIT_NPM": "1", "FAKE_STDERR": "npm error 404 Not Found\n"}):
@@ -278,25 +351,46 @@ def test_a_failed_npm_install_is_reported(machine: Machine) -> None:
     assert todo.endswith("npm error 404 Not Found")
 
 
-@pytest.mark.parametrize(("restricted", "says"), [("1", "AppArmor restricts unprivileged ones"), ("0", "no userns")])
+@pytest.mark.parametrize(
+    ("restricted", "profile", "says"),
+    [
+        ("1", None, "AppArmor restricts unprivileged ones"),
+        ("0", None, "no userns"),
+        ("1", "loaded", "bwrap-userns-restrict profile denies every"),
+        ("0", "loaded", "bwrap-userns-restrict profile denies every"),
+        ("1", "disabled", "AppArmor restricts unprivileged ones"),
+    ],
+)
 def test_bubblewrap_that_cannot_make_a_sandbox_says_why(
     machine: Machine,
     tmp_path: Path,
     restricted: str,
+    profile: str | None,
     says: str,
 ) -> None:
+    """Ubuntu 24.04 restricts user namespaces by a sysctl; 26.04 also by a profile for bwrap, which the fix disables."""
     machine.install(*LINUX_COMMANDS)
     setting = tmp_path / "apparmor_restrict_unprivileged_userns"
     setting.write_text(f"{restricted}\n")
+    apparmor = tmp_path / "apparmor.d"
+    (apparmor / "disable").mkdir(parents=True)
+    if profile is not None:
+        (apparmor / "bwrap-userns-restrict").touch()
+    if profile == "disabled":
+        (apparmor / "disable" / "bwrap-userns-restrict").symlink_to(apparmor / "bwrap-userns-restrict")
     with (
         mock.patch.object(sandbox, "APPARMOR_USERNS", setting),
+        mock.patch.object(sandbox, "BWRAP_PROFILE", apparmor / "bwrap-userns-restrict"),
+        mock.patch.object(sandbox, "BWRAP_PROFILE_DISABLED", apparmor / "disable" / "bwrap-userns-restrict"),
         mock.patch.dict(os.environ, {"FAKE_EXIT_BWRAP": "1", "FAKE_STDERR": "bwrap: no userns\n"}),
     ):
         report = sandbox.run_setup(SubprocessRunner(), "linux")
 
     [todo] = [t for t in report.todo if "bubblewrap" in t]
     assert says in todo
-    assert ("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" in todo) is (restricted == "1")
+    lifts = "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" in todo
+    assert lifts is (restricted == "1" or profile == "loaded")
+    assert ("sudo apparmor_parser -R" in todo) is (profile == "loaded")
 
 
 @pytest.mark.parametrize(

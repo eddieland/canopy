@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from canopy.serve.schema import Message, Model, RunState
+from canopy.serve.schema import Attachments, Message, Model, RunState
 
 type EpicStanding = Annotated[
     Literal["queued", "planning", "proposed", "approved", "unplanned", "stopped"],
@@ -57,6 +57,9 @@ class EpicSummary(Model):
     """Where it stands now."""
     members: int
     """How many tickets are its members now."""
+    planned: bool = False
+    """Whether it has a plan, proposed or approved, whether or not its outline can be read: what tells a breakdown
+    canopy cannot read from none at all, whatever the epic's standing."""
     entries: int | None = None
     """How many entries its outline's breakdown holds; None when it has no plan, or its outline cannot be read."""
     entries_with_members: int = 0
@@ -212,6 +215,8 @@ class EpicDetail(Model):
     """Every plan run of it, the oldest first."""
     messages: list[Message]
     """The operator's replies to it, the oldest first: each its next plan run's to read."""
+    attachments: Attachments
+    """What the operator attached to it, which its plan runs and every run of its members read, and the limits."""
     plan: EpicPlanSummary | None = None
     """Its current plan, the one waiting on the operator or approved; None while it has neither."""
     outline: EpicOutline | None = None
@@ -321,7 +326,9 @@ class EpicStopped(Model):
     running_run: int | None = None
     """A plan run of it still working, if one is: it finishes unless `now` ended it."""
     ended: bool = False
-    """Whether `now` ended that run and returned its slots."""
+    """Whether `now` ended that run."""
+    kept: bool = False
+    """Whether that run, ended, left a slot it held leased: it could not be tidied or returned."""
 
 
 class EpicMemberAdd(Model):

@@ -7,12 +7,12 @@ import contextlib
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
+from canopy.infra import distribution
 from canopy.serve import api, host, mock
 from canopy.serve.api import deps, refs
 from canopy.serve.audit import Audit
@@ -52,7 +52,7 @@ def create_app(options: ServeOptions, backend: Backend, sessions: Sessions) -> F
         title="canopy",
         summary="The web UI's API: what canopy's journal holds, and the operator's verbs on it.",
         description=api.__doc__,
-        version=version("canopy"),
+        version=distribution.version(),
         openapi_tags=api.TAGS,
         docs_url=None,
         redoc_url=None,

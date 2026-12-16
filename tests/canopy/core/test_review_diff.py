@@ -2,13 +2,14 @@
 
 import os
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
 
 from canopy.core import review_diff
 
-DIFF = """\
+DIFF: Final = """\
 diff --git a/src/retry.py b/src/retry.py
 index 1111111..2222222 100644
 --- a/src/retry.py
@@ -89,6 +90,16 @@ def test_a_deleted_line_is_not_an_anchor() -> None:
 def test_control_characters_become_spaces_and_tabs_stay() -> None:
     diff = review_diff.parse("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\x1b[2J\n+\tb\x07\n")
     assert [ln.text for ln in diff.files[0].hunks[0].lines] == ["a [2J", "\tb "]
+
+
+def test_numstat_counts_each_files_lines_a_renames_old_path_and_none_for_a_binary_file() -> None:
+    printed = "3\t1\tsrc/a.py\x00-\t-\tlogo.png\x00" + "0\t2\t\x00old\x1b.py\x00new.py\x00" + "7\t0\tcut/sho"
+    assert review_diff.counts(printed) == [
+        review_diff.Count("src/a.py", None, 3, 1),
+        review_diff.Count("logo.png", None, None, None),
+        review_diff.Count("new.py", "old .py", 0, 2),
+    ]
+    assert review_diff.counts("") == []
 
 
 def test_bounds_cut_a_diff_and_say_so() -> None:

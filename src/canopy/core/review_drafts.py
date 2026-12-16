@@ -23,9 +23,9 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from canopy.core import db, records, review_diff, review_result, review_runs, sql
+from canopy.core import db, records, review_diff, review_result, review_runs
 from canopy.core.memory_text import TextRefused, check_text
 from canopy.core.replies import MAX_DRAFT_CHARS, MAX_DRAFTS
 from canopy.core.vocab import ReviewDraftAuthor, ReviewDraftStatus, ReviewRunStatus
@@ -36,12 +36,12 @@ if TYPE_CHECKING:
 #: How many comments one version may carry: as many as one run's drafts, which one review canopy posts on a PR already
 #: holds (DESIGN §29), and more than a review reports findings, so the reviewer's first version always fits. A comment
 #: past it is refused, never cut.
-MAX_COMMENTS = MAX_DRAFTS
+MAX_COMMENTS: Final = MAX_DRAFTS
 #: How many hex characters of a version's SHA-256 name it, as a draft's text is named (`drafts_manage.HASH_CHARS`).
-HASH_CHARS = 12
+HASH_CHARS: Final = 12
 #: The purpose of a review of one of the loop's own PRs (DESIGN §21), which has no draft.
-OWN = "own"
-_DRAFTS = records.select(records.ReviewDraft)
+OWN: Final = "own"
+_DRAFTS: Final = records.select(records.ReviewDraft)
 
 
 @dataclass(frozen=True)
@@ -116,8 +116,7 @@ def draftable(conn: sqlite3.Connection, run: records.ReviewRun) -> bool:
     """
     if run.purpose == OWN or run.ticket_key is not None:
         return False
-    held = sql.select("1").from_("ticket_units").where("pr_url = ?", run.pr_url).limit(1)
-    return sql.execute(conn, held).fetchone() is None
+    return not records.select(records.TicketUnit).where("pr_url = ?", run.pr_url).exists(conn)
 
 
 def of_review(conn: sqlite3.Connection, run_id: int) -> records.ReviewDraft | None:

@@ -9,7 +9,7 @@ the operator sends. Sections are numbered across the whole design; the [README](
 A `resume` worker answers coworkers' review comments as the operator (D010), and the operator first reads what it said
 when their coworkers do. Every reply starts with `CANOPY:`, which tells the reader a model wrote it and the loop to
 read past it (D069), but it is still the operator's name on it. So under `trust.review_replies = "approve"`, the
-default, a worker drafts every comment it would have posted, canopy reads the PR's review threads itself, and the
+default, a worker drafts every PR comment it would have posted, canopy reads the PR's review threads itself, and the
 operator reads each draft on its thread, edits or drops it, and sends the ones they approve. canopy posts exactly that
 text, unmarked: the operator approved it word for word, so it is their comment. canopy ships its own GitHub program to
 post it (REQUIREMENTS R20, C7, D003).
@@ -19,18 +19,22 @@ post it (REQUIREMENTS R20, C7, D003).
 `trust.review_replies` is private (§12), since a shared file must not decide what is said in the operator's name
 (TRUST_MODEL T7). `post` keeps workers posting their own comments, marked. A run keeps the setting its prompt was
 rendered under (§8 step 3). The `vcs` source (§30) reads the threads and sends; unset, it is canopy's own programs, so
-`approve` needs nothing configured. A ticket's drafts need a `tracker` source that can post, which the operator names,
-since the harness never branches on `tracker.provider` (§17).
+`approve` needs nothing configured. canopy posts a run's ticket comment through a `tracker` source that can post, which
+the operator names, since the harness never branches on `tracker.provider` (§17).
 
 ### The drafts
 
 Under `approve`, an `implement` or `resume` worker, public or private, pushes as before and comments on no PR; a push
-never waits on the drafts. Its result line carries the drafts, parsed apart from the result:
+never waits on the drafts. Its result carries the drafts, checked apart from the rest of it:
 
 - a reply to a review thread, saying whether the run made the change, declined it, or answered a question. A decline is
   a draft too, and the run still reports `blocked`;
-- at most one comment a PR, and at most one a run on its ticket, only where a `tracker` source can post and never on a
-  private ticket (§22). Without one, the worker posts its ticket comments itself, marked;
+- at most one comment a PR;
+- at most one comment a run on its ticket, its report or its question, only where a `tracker` source can post and never
+  on a private ticket (§22). It is a report to the ticket's followers, not a reply to a coworker, so it is not held: once
+  the run closes (§8 step 7), the harness posts it at most once, marked, as §46's comment posts, by the ticket's key
+  alone, never where a worker's URL points. One the post refuses waits for the operator. Without such a source, the
+  worker posts it itself, marked;
 - a PR's title and body are not drafts: they describe the change, not the operator's words.
 
 Each draft is refused alone, never cut or cleaned: past a count or a length, with text §28's bounds refuse or a
@@ -81,6 +85,12 @@ submitted, dropped if its reply was taken out first, waiting again if the review
 operator's from the start, so the loop never reads their words as feedback. While a PR holds one, canopy posts nothing
 else on it.
 
+GitHub keeps one pending review a person on a PR. Where the operator has one there already, a stage adds to it instead
+of opening another: its comments and body stay, canopy's body goes below theirs, and a reply or comment it holds
+already, as a stage GitHub refused part of left it, is not added twice. canopy deletes only a pending review it opened,
+known by the node id it keeps for that one alone, so it never submits or deletes the operator's. A review whose
+comments sit on another commit, or a send that would submit it, is refused with nothing added.
+
 ### Reactions
 
 A thread's draft may stage a reaction, one of the eight GitHub offers, on the review comment it names, beside its reply
@@ -97,14 +107,18 @@ A draft and a thread are untrusted text and are shown as text, never Markdown, e
 
 ### canopy's GitHub program
 
-`packages/canopy-github` is a program of its own, which the harness may not import (§5). Its reader reads a PR's reviews
-and threads (§30); its poster posts or stages one PR's drafts as one review, or one ticket's comment, and
-reports whether it submitted.
+`packages/canopy-github` is a program of its own, which the harness may not import (§5). Its reader reads a PR's
+reviews, threads, and conversation comments (§30); its poster posts or stages one PR's drafts as one review, or one
+ticket's comment, and reports whether it submitted.
 
 The program, never the harness, reads the host from the PR's URL and uses the token `gh` holds for it, so GitHub
 Enterprise works as github.com does and the harness never holds a token (TRUST_MODEL T2). A URL is a worker's word, so
 it reads a token only for a host `gh` is logged in to, and follows no redirect. Rejected: posting through an agent (the
 text it posts is the model's last word, not the operator's); the harness calling GitHub (D003).
+
+With Jira as the tracker, a ticket's comment goes through `canopy-post-jira` (`packages/canopy-jira`), where the
+operator names it as the source's `post_cmd`: one comment on that ticket, at the site the operator names, as plain
+text, with the reader's credentials (§30), and nothing else written.
 
 ### Open
 

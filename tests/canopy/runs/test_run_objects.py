@@ -7,6 +7,7 @@ variables from `CANOPY_GIT_OBJECTS`, as `canopy-sandbox` does (`test_sandbox_wra
 
 import sqlite3
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -30,13 +31,13 @@ from tests.canopy.helpers import (
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import CanopyEnv, GitPool, git
 
-# What a sandbox wrapper does before git runs: new objects to the run's directory, the slot's shared ones read through.
-SANDBOXED = (
+#: What a sandbox wrapper does before git runs: new objects to the run's directory, the slot's shared ones read through.
+SANDBOXED: Final = (
     'export GIT_OBJECT_DIRECTORY="$CANOPY_GIT_OBJECTS" '
     'GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --path-format=absolute --git-common-dir)/objects"; '
 )
-# A worker that commits, leaves a ref of the worktree's own and a FETCH_HEAD naming its objects, and pushes nothing.
-WORKER = (
+#: A worker that commits, leaves a ref of the worktree's own and a FETCH_HEAD naming its objects, and pushes nothing.
+WORKER: Final = (
     SANDBOXED + "git -c core.hooksPath=/dev/null commit --quiet --allow-empty -m 'PROJ-1: work' && "
     "git update-ref refs/worktree/mine HEAD && git fetch --quiet --refmap= origin main"
 )
@@ -140,7 +141,7 @@ def test_reconcile_tidies_the_slots_of_a_killed_run(
     scenario.tick(*waits("PROJ-1"))
 
     run = present(db.get_run(conn, run_id))
-    assert run["status"] == "crashed"
+    assert run.status == "crashed"
     assert (slot / ".git").read_bytes() == link  # put back, from what `_run` recorded, before any git ran there
     assert (own / "commondir").read_bytes() == hostgit.COMMONDIR_CONTENT
     assert git("rev-parse", "HEAD", cwd=slot) == git_pool.remote_head("main")

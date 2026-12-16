@@ -14,12 +14,15 @@ import type {
     LeftSent,
     AgentModel,
     Answered,
+    AgentInstructions,
     AgentPersona,
     Attached,
     Detached,
     Dictated,
     ChoreTried,
+    ConfigModelSaved,
     ConfigReload,
+    ConfiguredModel,
     ConfigSaved,
     ConfigValue,
     DismissalReason,
@@ -29,6 +32,7 @@ import type {
     FeedbackPlanApproved,
     Forgot,
     Granted,
+    InstructionsAgent,
     Limit,
     LoopState,
     LessonEditRequest,
@@ -46,6 +50,7 @@ import type {
     PlanThreadView,
     Reaction,
     Replied,
+    RunMessaged,
     ReviewDetail,
     ReviewDismissed,
     ReviewDraft,
@@ -429,6 +434,18 @@ export async function refreshAnswered(client: QueryClient, target: AnswerTarget)
     ])
 }
 
+/**
+ * `canopy reply run:ID "..."`: the operator's message to a running worker or planner, in their own words (DESIGN §44),
+ * which the ticket's reply form sends when told to. It is recorded on the run's ticket, and its agent hears that it
+ * waits on its next tool call. Refused `ended` once the run has ended, whose ticket takes the reply instead.
+ * `submission` makes a resend a no-op, a resend to the ticket's reply included.
+ */
+export async function messageRun(id: number, body: string, submission: string): Promise<RunMessaged> {
+    return unwrap(
+        await api.POST('/api/runs/{run_id}/messages', { params: { path: { run_id: id } }, body: { body, submission } }),
+    )
+}
+
 /** A note to a chore, as `canopy reply chore:NAME`: its next runs read it (DESIGN §19). */
 export async function replyChore(name: string, body: string, submission: string): Promise<Replied> {
     return unwrap(
@@ -655,12 +672,13 @@ export async function reloadConfig(): Promise<ConfigReload> {
 /**
  * After the loop reads its config again, by Reload or a save: read the config's queries again, the agents' models among
  * them, and the runtime's model list, whose `hidden` is `runtime.hide_models` as the loop reads it, so a menu leaves
- * out what the file hides now rather than what it hid a minute ago.
+ * out what the file hides now rather than what it hid a minute ago, and the server's meta, which names the routers.
  */
 export async function refreshReloaded(client: QueryClient): Promise<void> {
     await Promise.all([
         client.invalidateQueries({ queryKey: keys.config }),
         client.invalidateQueries({ queryKey: keys.models }),
+        client.invalidateQueries({ queryKey: keys.meta }),
     ])
 }
 
@@ -734,11 +752,54 @@ export function refreshMemory(client: QueryClient): Promise<void> {
 
 /**
  * Writes the changed loop settings to the user config, then asks the loop to read it again. Refused,
- * writing nothing, past a limit's bound (`past_bound`), for a trust setting loosened (`not_stricter`), or when the
- * file changed since `hash` was read (`stale`).
+ * writing nothing, for a retention under its floor (`past_bound`), or
+ * when the file changed since `hash` was read (`stale`).
  */
 export async function saveConfig(hash: string, changes: Record<string, ConfigValue>): Promise<ConfigSaved> {
     return unwrap(await api.PATCH('/api/config', { body: { hash, changes } }))
+}
+
+/**
+ * Choose the model `[runtime.models]` gives one of canopy's agents, or drop its key with null, leaving the runtime's
+ * default: written to the workspace's private config, after which the loop is asked to read it again. Refused, writing
+ * nothing, for a model the runtime does not list, or a variant the model does not (`unknown_model`).
+ */
+export async function chooseConfigModel(
+    agent: ConfiguredModel['agent'],
+    model: string | null,
+): Promise<ConfigModelSaved> {
+    return unwrap(await api.PUT('/api/config/models/{agent}', { params: { path: { agent } }, body: { model } }))
+}
+
+/**
+ * Write the operator's `text` over an agent's standing instructions file, `path` as the page read it, over the version
+ * the edit began from (`sha256`, null for a file that was missing). Refused `stale` when the agent's file is another
+ * now or changed since, `too_large` past the bound a run takes, and `unsafe_file` for a link or a file not theirs.
+ */
+export async function saveInstructions(
+    agent: InstructionsAgent,
+    text: string,
+    path: string,
+    sha256: string | null,
+): Promise<AgentInstructions> {
+    return unwrap(
+        await api.PUT('/api/instructions/{agent}', { params: { path: { agent } }, body: { text, path, sha256 } }),
+    )
+}
+
+/**
+ * Delete an agent's default standing instructions file, `path` as the page read it, over the version it read, keeping
+ * it among its versions first: its runs then hear none. Refused `configured` for a file the agent's key names, and
+ * `stale` when the agent's file is another now or changed.
+ */
+export async function deleteInstructions(
+    agent: InstructionsAgent,
+    path: string,
+    sha256: string,
+): Promise<AgentInstructions> {
+    return unwrap(
+        await api.POST('/api/instructions/{agent}/delete', { params: { path: { agent } }, body: { path, sha256 } }),
+    )
 }
 
 /** After a pause, a resume, or a notice set or cleared: show the state it left now, rather than wait for the stream. */
@@ -813,6 +874,7 @@ export async function refreshThreads(client: QueryClient, url: string): Promise<
     await Promise.all([
         client.invalidateQueries({ queryKey: keys.pullRequestThreads(url) }),
         client.invalidateQueries({ queryKey: keys.attention }),
+        client.invalidateQueries({ queryKey: keys.unsentDrafts }),
     ])
 }
 
@@ -824,6 +886,7 @@ export async function refreshTicketDrafts(client: QueryClient, key: string): Pro
     await Promise.all([
         client.invalidateQueries({ queryKey: keys.ticket(key) }),
         client.invalidateQueries({ queryKey: keys.attention }),
+        client.invalidateQueries({ queryKey: keys.unsentDrafts }),
     ])
 }
 
@@ -841,8 +904,11 @@ export async function refreshTask(client: QueryClient, id: number): Promise<void
     ])
 }
 
-/** What an attachment is on: a ticket, by its key, or a task, by its id (DESIGN §22). */
-export type AttachmentSubject = { kind: 'ticket'; key: string } | { kind: 'task'; id: number }
+/** What an attachment is on: a ticket, by its key, or a task or an epic, by its id (DESIGN §22). */
+export type AttachmentSubject =
+    | { kind: 'ticket'; key: string }
+    | { kind: 'task'; id: number }
+    | { kind: 'epic'; id: number }
 
 /**
  * `canopy attach REF FILE --name NAME`: keep `text`, a file read as UTF-8, as NAME, for the subject's later runs to
@@ -854,6 +920,14 @@ export async function attachFile(subject: AttachmentSubject, name: string, text:
         return unwrap(
             await api.PUT('/api/tickets/{key}/attachments/{name}', {
                 params: { path: { key: subject.key, name } },
+                ...sent,
+            }),
+        )
+    }
+    if (subject.kind === 'epic') {
+        return unwrap(
+            await api.PUT('/api/epics/{epic_id}/attachments/{name}', {
+                params: { path: { epic_id: subject.id, name } },
                 ...sent,
             }),
         )
@@ -871,6 +945,13 @@ export async function detachFile(subject: AttachmentSubject, name: string): Prom
     if (subject.kind === 'ticket') {
         return unwrap(
             await api.DELETE('/api/tickets/{key}/attachments/{name}', { params: { path: { key: subject.key, name } } }),
+        )
+    }
+    if (subject.kind === 'epic') {
+        return unwrap(
+            await api.DELETE('/api/epics/{epic_id}/attachments/{name}', {
+                params: { path: { epic_id: subject.id, name } },
+            }),
         )
     }
     return unwrap(
@@ -895,9 +976,15 @@ export async function dictate(recording: Blob): Promise<Dictated> {
     )
 }
 
-/** After an attachment changed: read its ticket or task again now. */
-export function refreshSubject(client: QueryClient, subject: AttachmentSubject): Promise<void> {
-    return subject.kind === 'ticket' ? refreshTicket(client, subject.key) : refreshTask(client, subject.id)
+/** After an attachment changed: read its ticket, task, or epic again now. */
+export async function refreshSubject(client: QueryClient, subject: AttachmentSubject): Promise<void> {
+    if (subject.kind === 'ticket') {
+        return refreshTicket(client, subject.key)
+    }
+    if (subject.kind === 'task') {
+        return refreshTask(client, subject.id)
+    }
+    await client.invalidateQueries({ queryKey: keys.epic(subject.id) })
 }
 
 /** A submission id for a reply form, drawn when the form is rendered and kept until the reply is recorded. */

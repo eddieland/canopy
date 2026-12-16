@@ -138,7 +138,11 @@ function CiPage() {
                 }
                 links={!failed && <ReadoutTiles tiles={ciTiles(data)} against={windowBefore(shown)} testId="ci" />}
             >
-                {data === undefined ? (query.isPending ? 'reading the check runs' : null) : ciLine(data)}
+                {data === undefined
+                    ? query.isPending
+                        ? 'reading the check runs'
+                        : null
+                    : ciLine({ ...data, kicks: data.kicks.length })}
             </PageHeader>
             <Panel data-testid="ci-checks">
                 <PanelHeader label="Checks by name" />

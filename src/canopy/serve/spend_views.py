@@ -9,12 +9,15 @@ from __future__ import annotations
 
 from datetime import timedelta
 from itertools import starmap
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 from canopy.core import db, runtime_sessions
 from canopy.core import spend as spending
+from canopy.core.vocab import RunKind
 from canopy.serve.schema.spend import (
     Spend,
+    SpendAsked,
+    SpendAskedTicket,
     SpendBreakdown,
     SpendCosts,
     SpendDay,
@@ -25,12 +28,15 @@ from canopy.serve.schema.spend import (
     SpendPullRequest,
     SpendSessions,
     SpendShare,
+    SpendSummary,
     SpendTicket,
     SpendTicks,
     SpendTool,
     SpendUnpriced,
     SpendWindow,
     SpendWoken,
+    SpendWorkerKind,
+    SpendWorkerRunKind,
 )
 from canopy.serve.tick_views import tick_of
 from canopy.serve.views import SPEND_DAY_HOURS, SPEND_MONTH_HOURS, spend_model
@@ -85,6 +91,23 @@ def spend_breakdown(backend: Backend, ctx: Context, days: int, *, ticket: str | 
         return _spend_breakdown(ctx, found, now)
 
 
+def spend_summary(backend: Backend, ctx: Context, days: int) -> SpendSummary:
+    """What the last `days` local days cost, by day and in total, and the tickets done in them, as a breakdown's.
+
+    Returns:
+        The figures alone: none of the breakdown's lists, and nothing of the window before read.
+    """
+    found = spending.daily(ctx.conn, backend.clock(), days, state_dir=ctx.state_dir)
+    return SpendSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        per_day=[_spend_day(d) for d in found.per_day],
+        totals=_spend_costs(found.totals),
+        done=found.done,
+    )
+
+
 def spend_breakdown_hours(
     backend: Backend,
     ctx: Context,
@@ -117,10 +140,7 @@ def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> 
         since=db.parse_time(found.since),
         days=found.days,
         hours=found.hours,
-        per_day=[
-            SpendDay(day=d.day, start=db.parse_time(d.start), costs=_spend_costs(d.costs), done=d.done)
-            for d in found.per_day
-        ],
+        per_day=[_spend_day(d) for d in found.per_day],
         totals=_spend_costs(found.totals),
         ticks=[
             SpendTicks(group=g.group, ticks=g.ticks, cost_usd=g.cost_usd, without_overseer=g.without_overseer)
@@ -187,6 +207,40 @@ def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> 
             )
             for w in found.first_call_weeks
         ],
+        worker_kinds=[
+            SpendWorkerKind(
+                kind=_worker_run_kind(w.kind),
+                runs=w.runs,
+                priced=w.priced,
+                cost_usd=w.cost_usd,
+                per_run_usd=w.per_run_usd,
+                share=w.share,
+            )
+            for w in found.worker_kinds
+        ],
+        asked=[
+            SpendAsked(
+                kind=a.kind,
+                asked=a.asked,
+                runs=a.runs,
+                replies=a.replies,
+                cost_usd=a.cost_usd,
+                ended=a.ended,
+                failed=a.failed,
+            )
+            for a in found.asked
+        ],
+        asked_tickets=[
+            SpendAskedTicket(
+                kind=t.kind,
+                asked=t.asked,
+                ticket_key=t.ticket,
+                run_kind=t.run_kind,
+                runs=t.runs,
+                cost_usd=t.cost_usd,
+            )
+            for t in found.asked_tickets
+        ],
         previous=SpendPrevious(
             since=earlier,
             until=start,
@@ -225,6 +279,10 @@ def _spend_month(found: spending.Month) -> SpendMonth:
     )
 
 
+def _spend_day(found: spending.Day) -> SpendDay:
+    return SpendDay(day=found.day, start=db.parse_time(found.start), costs=_spend_costs(found.costs), done=found.done)
+
+
 def _spend_costs(costs: spending.Costs) -> SpendCosts:
     return SpendCosts(
         overseer=costs.overseer,
@@ -238,3 +296,22 @@ def _spend_costs(costs: spending.Costs) -> SpendCosts:
         outside=costs.outside,
         total=costs.total,
     )
+
+
+# A worker run's kind as the API names it: `spend` folds a retired `fix-ci` into `resume` and counts no plan run
+# among the workers, so neither of those reaches here.
+def _worker_run_kind(kind: RunKind) -> SpendWorkerRunKind:
+    match kind:
+        case RunKind.IMPLEMENT:
+            return "implement"
+        case RunKind.RESUME | RunKind.FIX_CI:
+            return "resume"
+        case RunKind.SPLIT:
+            return "split"
+        case RunKind.FEEDBACK_PLAN:
+            return "feedback-plan"
+        case RunKind.PLAN | RunKind.NEEDS_PLAN:
+            msg = f"a {kind} run is not a worker's"
+            raise ValueError(msg)
+        case _:
+            assert_never(kind)
