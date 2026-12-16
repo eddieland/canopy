@@ -200,14 +200,13 @@ def test_the_worktree_has_no_files_checked_out_and_no_other_worktrees_record_is_
 
 
 def test_a_wrapper_that_cannot_sandbox_is_an_error_not_a_pass(canopy_env: CanopyEnv, primary: Path) -> None:
-    (canopy_env.home / ".config" / "canopy" / "sandbox" / "worker.json").unlink()
+    (canopy_env.home / ".config" / "canopy" / "sandbox" / "worker.json").write_text("{")
 
     report = sandbox_check.run_check(SubprocessRunner(), primary, network=False)
 
     assert not report.ok
     assert report.attempts == ()
-    assert "no policy template at" in report.error
-    assert "run `canopy sandbox setup`" in report.error
+    assert "worker.json could not be read" in report.error
     assert left_behind(canopy_env) == []
 
 

@@ -152,13 +152,13 @@ def _check(runner: procs.Runner, repo: Path, *, network: bool) -> Report:
 
 
 def _config_file() -> Path:
-    """Return the file of canopy's config the script tries to read: the user file, or else the worker's template.
+    """Return the file of canopy's config the script tries to read: the user file, or else the operator's overlay.
 
-    The template is always there, since the wrapper refuses to run without it; the user file is the one a worker that
-    read it would learn the most from.
+    The user file is the one a worker that read it would learn the most from. The overlay is there once
+    `canopy sandbox setup` has run, as the check asks first.
     """
     user = config.user_config_path()
-    return user if user.is_file() else canopy_sandbox.template_path(ROLE)
+    return user if user.is_file() else canopy_sandbox.overlay_path()
 
 
 @dataclass(frozen=True)

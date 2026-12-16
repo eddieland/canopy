@@ -751,7 +751,8 @@ Controls now:
 - Opt-in: an OS sandbox around each agent run (HOST_ISOLATION, docs/SANDBOX.md, D117, D118), the overseer's below. The
   operator prefixes `worker_cmd`, `private_worker_cmd`, `plan_cmd`, `runtime.setup_cmd`, `chore_cmd` and
   each chore's `cmd`, and `review_cmd` with `canopy-sandbox <role>`, which runs the command under `srt` with a policy
-  it writes for the run from the operator's template for that role; or sets `runtime.sandbox`, and canopy starts every
+  it writes for the run from the template for that role, canopy's or a whole one of the operator's, with the
+  operator's overlay merged over it; or sets `runtime.sandbox`, and canopy starts every
   run in the wrapper itself, each with its role, the overseer and chores included; or names repositories in
   `runtime.sandbox_repos`, and canopy starts their worker runs, setup, and reviews in the wrapper itself, by its
   absolute path, refusing a joint run whose repositories disagree. Under the shipped templates a sandboxed run reads,

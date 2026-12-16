@@ -4,9 +4,10 @@ A prefix on a command template in canopy's user config:
 
     canopy-sandbox ROLE [--read PATH]... [--] COMMAND [ARG]...
 
-ROLE is `worker`, `setup`, `chore`, `review`, or `overseer`, and picks the policy template `ROLE.json` in
-`$XDG_CONFIG_HOME/canopy/sandbox/` (`~/.config/canopy/sandbox/` when that is unset), where `canopy sandbox setup`
-copies the templates in `templates/`.
+ROLE is `worker`, `setup`, `chore`, `review`, or `overseer`, and picks the policy template: the operator's own
+`ROLE.json` in `$XDG_CONFIG_HOME/canopy/sandbox/` (`~/.config/canopy/sandbox/` when that is unset), when they keep one
+whole, or else the one in `templates/`, so a fix to it reaches every run. Over either goes the operator's overlay,
+`overlay.json` beside their templates, which `canopy sandbox setup` writes (Overlay, below).
 `--read PATH`, which may repeat, names a path the command may read: pass the template's `{definitions_dir}`, so the
 agent can load canopy's agent definitions. COMMAND and its arguments reach `srt` unchanged, after a `--`, so none of
 them is ever read as an option of the wrapper's or of `srt`'s.
@@ -99,6 +100,11 @@ The directory a run killed with SIGKILL leaves behind (canopy kills a timed-out 
 by the next run, once the process that made it is gone, and the next run of its role copies back the tokens it
 refreshed.
 
+Overlay: `network` and `filesystem` add to every role's template, then `roles.ROLE.network` and
+`roles.ROLE.filesystem` to that role's alone. A list gains each entry it lacks, and loses each one the overlay names
+with a `!` before it, such as `"!10.0.0.0/8"` in `network.deniedResolvedAddresses` for an internal host; an object
+is merged key by key, and any other value replaces the template's. The policy it makes is checked as any template is.
+
 A program of its own, installed beside canopy, not part of the harness: canopy sees only the command template (D041).
 Stdlib only.
 """
@@ -131,6 +137,12 @@ ROLES: Final = ("worker", "setup", "chore", "review", "overseer")
 COMMITTING: Final = ("worker", "setup")
 #: The policy templates `canopy sandbox setup` copies for each role, and the package and lockfile it installs srt from.
 TEMPLATES: Final = Path(__file__).resolve().parent / "templates"
+#: The operator's file of additions beside their templates, and the start `canopy sandbox setup` writes it from.
+OVERLAY: Final = "overlay.json"
+#: The keys an overlay takes, at its top and under each role in its `roles`.
+OVERLAY_KEYS: Final = ("network", "filesystem")
+#: What an overlay's list entry starts with to take that entry out of the template's list.
+REMOVE: Final = "!"
 RUNTIME_SPEC: Final = Path(__file__).resolve().parent / "runtime"
 OBJECTS_ENV: Final = "CANOPY_GIT_OBJECTS"
 #: The run's answers directory, which canopy passes a run that keeps its progress, and the roles that run one.
@@ -600,21 +612,45 @@ def answers_dir(role: str) -> Path | None:
 
 
 def load_template(role: str) -> object:
-    """Read the policy template for `role`.
+    """Read the policy template for `role`: the operator's own, or else the shipped one, with their overlay over it.
 
     Returns:
         The template, as JSON.
 
     Raises:
-        SandboxError: it is missing, unreadable, or not JSON.
+        SandboxError: a file is unreadable or not JSON, or the overlay is not one the wrapper takes (`overlay`).
     """
-    path = template_path(role)
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise SandboxError(f"no policy template at {path}; run `canopy sandbox setup`") from None
-    except (OSError, ValueError) as e:
-        raise SandboxError(f"the policy template {path} could not be read: {e}") from None
+    own = template_path(role)
+    template = _read_json(own if own.exists() else TEMPLATES / f"{role}.json")
+    path = overlay_path()
+    if not path.exists():
+        return template
+    return overlay(template, _read_json(path), role, path)
+
+
+def overlay(template: object, extra: object, role: str, path: Path) -> object:
+    """Merge the operator's overlay `extra`, read from `path`, into `role`'s `template` (Overlay, in the docstring).
+
+    Returns:
+        The template with the overlay's additions for every role, then for `role`.
+
+    Raises:
+        SandboxError: the overlay is not an object, has a key it does not take, names a role the wrapper does not know,
+            or gives a list or object where the template has another kind of value.
+    """
+    if not isinstance(extra, dict):
+        raise SandboxError(f"the overlay {path} is not a JSON object")
+    top: dict[str, object] = extra
+    roles = top.get("roles", {})
+    if not isinstance(roles, dict):
+        raise SandboxError(f"the overlay {path}'s roles is not an object")
+    by_role: dict[str, object] = roles
+    if unknown := [name for name in by_role if not name.startswith("#") and name not in ROLES]:
+        raise SandboxError(f"the overlay {path} names a role canopy-sandbox does not know, {unknown[0]!r}")
+    merged = _merged(template, _additions(top, path, "", allowed=(*OVERLAY_KEYS, "roles")), path, "")
+    if role in by_role:
+        merged = _merged(merged, _additions(by_role[role], path, f"roles.{role}.", allowed=OVERLAY_KEYS), path, "")
+    return merged
 
 
 def validate_template(role: str) -> None:
@@ -637,13 +673,105 @@ def validate_template(role: str) -> None:
 
 
 def template_path(role: str) -> Path:
-    """Return where the policy template for `role` is read from: `$XDG_CONFIG_HOME/canopy/sandbox/ROLE.json`.
+    """Return where the operator keeps a whole policy template for `role`: `$XDG_CONFIG_HOME/canopy/sandbox/ROLE.json`.
 
     Returns:
-        The file, under `~/.config` when XDG_CONFIG_HOME is unset or empty. It may not exist.
+        The file, under `~/.config` when XDG_CONFIG_HOME is unset or empty. It may not exist, and then the shipped
+        template is used.
+    """
+    return templates_dir() / f"{role}.json"
+
+
+def overlay_path() -> Path:
+    """Return where the operator's overlay is read from: `overlay.json` beside their templates.
+
+    Returns:
+        The file. It may not exist, and then each role's template is used as it is.
+    """
+    return templates_dir() / OVERLAY
+
+
+def templates_dir() -> Path:
+    """Return the operator's directory of sandbox policy: `$XDG_CONFIG_HOME/canopy/sandbox/`.
+
+    Returns:
+        The directory, under `~/.config` when XDG_CONFIG_HOME is unset or empty. It may not exist.
     """
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "canopy" / "sandbox" / f"{role}.json"
+    return Path(base) / "canopy" / "sandbox"
+
+
+def _read_json(path: Path) -> object:
+    """Read `path` as JSON.
+
+    Returns:
+        What it holds.
+
+    Raises:
+        SandboxError: it is unreadable or not JSON.
+    """
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise SandboxError(f"the policy file {path} could not be read: {e}") from None
+
+
+def _additions(node: object, path: Path, where: str, *, allowed: Collection[str]) -> dict[str, object]:
+    """Return the part of an overlay's object `node` that adds to a template: its `allowed` keys, `roles` left out.
+
+    Raises:
+        SandboxError: `node` is not an object, or has a key that is neither a comment nor `allowed`.
+    """
+    if not isinstance(node, dict):
+        raise SandboxError(f"the overlay {path}'s {where.rstrip('.') or 'top'} is not an object")
+    keys: dict[str, object] = node
+    if unknown := [key for key in keys if not key.startswith("#") and key not in allowed]:
+        raise SandboxError(
+            f"the overlay {path} has {where}{unknown[0]}, which it does not take: it takes {', '.join(allowed)}",
+        )
+    return {key: value for key, value in keys.items() if key in OVERLAY_KEYS}
+
+
+def _merged(base: object, extra: object, path: Path, where: str) -> object:
+    """Return `base` with `extra` merged in: objects key by key, lists by entry, and anything else replaced.
+
+    Raises:
+        SandboxError: one of the two is a list or object and the other is not the same kind.
+    """
+    if isinstance(base, dict) and isinstance(extra, dict):
+        into: dict[str, object] = dict(base)
+        adding: dict[str, object] = extra
+        for key, value in adding.items():
+            if key.startswith("#"):
+                continue
+            into[key] = _merged(into[key], value, path, f"{where}{key}.") if key in into else value
+        return into
+    if isinstance(base, list) and isinstance(extra, list):
+        entries: list[object] = list(base)
+        listed: list[object] = extra
+        removals = [e for e in listed if isinstance(e, str) and e.startswith(REMOVE)]
+        removed = [e.removeprefix(REMOVE) for e in removals]
+        added: list[object] = []
+        for entry in listed:
+            if entry not in entries and entry not in added and entry not in removals:
+                added.append(entry)
+        return [e for e in entries if e not in removed] + added
+    if isinstance(base, (dict, list)) or isinstance(extra, (dict, list)):
+        raise SandboxError(
+            f"the overlay {path}'s {where.rstrip('.')} is {_kind(extra)}, where the template's is {_kind(base)}",
+        )
+    return extra
+
+
+def _kind(value: object) -> str:
+    """Name the kind of JSON `value` is, for a sentence.
+
+    Returns:
+        A phrase: "a list", "an object", or "a value".
+    """
+    if isinstance(value, list):
+        return "a list"
+    return "an object" if isinstance(value, dict) else "a value"
 
 
 def find_srt() -> Path:

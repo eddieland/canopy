@@ -7,6 +7,7 @@ These tests check what the wrapper asks of the sandbox, not that the sandbox hol
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -292,6 +293,82 @@ def test_every_template_keeps_allowed_names_out_of_the_private_network(role: str
     template = json.loads((canopy_sandbox.TEMPLATES / f"{role}.json").read_text(encoding="utf-8"))
 
     assert template["network"]["deniedResolvedAddresses"] == list(PRIVATE_RANGES)
+
+
+def test_with_no_template_of_the_operators_the_shipped_one_runs_with_their_overlay_over_it(
+    sandbox: Sandbox,
+    tmp_path: Path,
+) -> None:
+    """A fix canopy makes to a role's template reaches the run, with the operator's hosts and paths added to it."""
+    (sandbox.templates / "worker.json").unlink()
+    overlay = {
+        "#": "A comment, left out of the policy.",
+        "network": {"allowedDomains": ["mcp.internal.example"], "deniedResolvedAddresses": ["!10.0.0.0/8"]},
+        "roles": {
+            "worker": {"filesystem": {"allowRead": ["~/.config/gh"]}, "network": {"allowedDomains": ["pypi.org"]}},
+            "review": {"network": {"allowedDomains": ["review-only.example"]}},
+        },
+    }
+    (sandbox.templates / canopy_sandbox.OVERLAY).write_text(json.dumps(overlay))
+    shipped = json.loads((canopy_sandbox.TEMPLATES / "worker.json").read_text(encoding="utf-8"))
+    _, slot = linked_worktree(tmp_path, "repo")
+
+    done = wrap("worker", "--", "true", cwd=slot, env={"CANOPY_GIT_OBJECTS": str(objects_dir(tmp_path))})
+
+    assert done.ok, done.stderr
+    settings = sandbox.only_call()["settings"]
+    domains = shipped["network"]["allowedDomains"]
+    assert settings["network"]["allowedDomains"] == [*domains, "mcp.internal.example", "pypi.org"]
+    assert settings["network"]["deniedResolvedAddresses"] == list(PRIVATE_RANGES[1:])
+    assert "~/.config/gh" in settings["filesystem"]["allowRead"]
+    assert "#" not in json.dumps(settings)
+
+
+def test_an_overlay_goes_over_a_whole_template_of_the_operators_too(sandbox: Sandbox) -> None:
+    (sandbox.templates / "chore.json").write_text(json.dumps({"network": {"allowedDomains": ["mine.example"]}}))
+    (sandbox.templates / canopy_sandbox.OVERLAY).write_text(
+        json.dumps({"network": {"allowedDomains": ["mcp.example"]}}),
+    )
+
+    template = canopy_sandbox.load_template("chore")
+
+    assert template == {"network": {"allowedDomains": ["mine.example", "mcp.example"]}}
+
+
+@pytest.mark.parametrize(
+    ("overlay", "error"),
+    [
+        ("{", "could not be read"),
+        ([], "is not a JSON object"),
+        ({"network": ["a.example"]}, "network is a list, where the template's is an object"),
+        ({"network": {"allowedDomains": "a.example"}}, "allowedDomains is a value, where the template's is a list"),
+        ({"filesystem": {"denyRead": {}}}, "denyRead is an object, where the template's is a list"),
+        ({"proxy": {}}, "has proxy, which it does not take: it takes network, filesystem, roles"),
+        ({"roles": {"builder": {}}}, "names a role canopy-sandbox does not know, 'builder'"),
+        ({"roles": {"chore": {"roles": {}}}}, "has roles.chore.roles, which it does not take"),
+        ({"roles": {"chore": []}}, "roles.chore is not an object"),
+        # What the policy then holds is checked as any template is.
+        ({"filesystem": {"denyRead": ["!~"]}}, "denies no reads"),
+        ({"roles": {"chore": {"filesystem": {"allowRead": ["~"]}}}}, "names ~,"),
+    ],
+)
+def test_an_overlay_the_wrapper_cannot_take_runs_nothing(
+    sandbox: Sandbox,
+    tmp_path: Path,
+    overlay: object,
+    error: str,
+) -> None:
+    (sandbox.templates / "chore.json").unlink()
+    path = sandbox.templates / canopy_sandbox.OVERLAY
+    path.write_text(overlay if isinstance(overlay, str) else json.dumps(overlay))
+
+    done = wrap("chore", "true", cwd=chore_dir(tmp_path))
+
+    assert done.returncode == 2
+    assert error in done.stderr
+    assert not sandbox.log.exists()
+    with pytest.raises(canopy_sandbox.SandboxError, match=re.escape(error)):
+        canopy_sandbox.validate_template("chore")
 
 
 def test_a_joint_runs_desk_names_every_worktree_it_links_to(sandbox: Sandbox, tmp_path: Path) -> None:
@@ -1048,7 +1125,6 @@ def test_a_worker_outside_a_linked_worktree_runs_nothing(sandbox: Sandbox, tmp_p
 @pytest.mark.parametrize(
     ("template", "error"),
     [
-        (None, "no policy template at"),
         ("{", "could not be read"),
         ({"network": {"allowedDomains": []}, "filesystem": {"denyRead": ["@HOME@"]}}, "unknown placeholder, @HOME@"),
         ({"network": {"allowedDomains": []}, "filesystem": {"denyRead": ["@CWD@/x"]}}, "must be a whole string"),

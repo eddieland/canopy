@@ -21,13 +21,14 @@ allowlist. It is a beta, so canopy pins the version this section was checked aga
 ### The wrapper
 
 The prefix runs `canopy-sandbox`, a program canopy installs beside itself, not harness code (D041, D117), with a role
-that picks the operator's policy template. The prefix is private config (§12, T7), so no repository can remove it, and
-the sandbox denies writes to canopy's config, so no worker can; nothing canopy runs writes it. The wrapper strips the
-environment that would point git elsewhere or run a startup file; refuses a run outside the place its role starts in,
-and a template with no read denials, no network allowlist, or an allowance over what it denies every run; and gives
-each run a policy, a private temp directory, the role's cache and data, and, for a worker or setup, its own `git`. The
-prompt passes through `srt`'s quoted shell string byte for byte (D023's revisit clause). Timeouts end everything; on
-macOS a process that calls `setsid` escapes.
+that picks the policy template: the one canopy ships, so a fix to it reaches every run, or a whole one the operator
+keeps in its place, with the operator's overlay, beside them, merged over either and checked as any template is. The
+prefix is private config (§12, T7), so no repository can remove it, and the sandbox denies writes to canopy's config, so
+no worker can; nothing canopy runs writes it. The wrapper strips the environment that would point git elsewhere or run a
+startup file; refuses a run outside the place its role starts in, and a template with no read denials, no network
+allowlist, or an allowance over what it denies every run; and gives each run a policy, a private temp directory, the
+role's cache and data, and, for a worker or setup, its own `git`. The prompt passes through `srt`'s quoted shell string
+byte for byte (D023's revisit clause). Timeouts end everything; on macOS a process that calls `setsid` escapes.
 
 ### What is wrapped
 
