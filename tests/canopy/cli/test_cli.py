@@ -5,6 +5,7 @@ import pkgutil
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import click
@@ -13,10 +14,13 @@ import pytest
 from canopy import cli as cli_package
 from canopy.cli import launcher
 from canopy.cli import main as cli_main
-from canopy.cli.main import main
+from canopy.cli.main import COMMANDS, main
 from canopy.infra import distribution, procs, resources
 from tests.canopy.helpers import present
 from tests.conftest import CanopyEnv
+
+#: Top-level commands the skill's command reference need not name: canopy's own, which its runs call.
+UNLISTED_COMMANDS: Final = frozenset({"_run", "_task", "_epic", "_chore", "_review", "_mcp"})
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -143,19 +147,50 @@ def test_skill_install_saves_it_in_the_home_skills_directory(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    saved = tmp_path / ".agents" / "skills" / "canopy" / "SKILL.md"
+    saved = tmp_path / ".agents" / "skills" / "canopy"
     with mock.patch.dict(os.environ, {"HOME": str(tmp_path)}):
         assert main(["skill", "--install"]) == 0
-    assert saved.read_text(encoding="utf-8") == resources.operator_skill().read_text(encoding="utf-8")
-    assert capsys.readouterr().out == f"wrote {saved}\n"
+    assert _files(saved) == _files(resources.operator_skill_dir())
+    assert capsys.readouterr().out == f"wrote {saved / 'SKILL.md'} and its references\n"
 
 
-def test_skill_install_saves_it_in_the_directory_given_over_an_older_one(tmp_path: Path) -> None:
-    saved = tmp_path / "skills" / "canopy" / "SKILL.md"
-    saved.parent.mkdir(parents=True)
-    saved.write_text("an older canopy's skill\n", encoding="utf-8")
+def test_skill_install_replaces_an_older_copy_whole(tmp_path: Path) -> None:
+    saved = tmp_path / "skills" / "canopy"
+    (saved / "references").mkdir(parents=True)
+    (saved / "SKILL.md").write_text("an older canopy's skill\n", encoding="utf-8")
+    (saved / "references" / "gone.md").write_text("a reference this canopy no longer has\n", encoding="utf-8")
     assert main(["skill", "--install", str(tmp_path / "skills")]) == 0
-    assert saved.read_text(encoding="utf-8") == resources.operator_skill().read_text(encoding="utf-8")
+    assert _files(saved) == _files(resources.operator_skill_dir())
+    assert sorted(p.name for p in tmp_path.joinpath("skills").iterdir()) == ["canopy"]
+
+
+def test_skill_prints_one_reference_by_name(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["skill", "attention"]) == 0
+    reference = resources.operator_skill_dir() / "references" / "attention.md"
+    assert capsys.readouterr().out == reference.read_text(encoding="utf-8")
+    assert main(["skill", "nothing-such"]) == 2
+    assert "no reference 'nothing-such': the skill's references are attention, checklists" in capsys.readouterr().err
+
+
+def test_the_skill_stays_short_and_links_each_reference() -> None:
+    skill = resources.operator_skill().read_text(encoding="utf-8")
+    # About 5,000 tokens at four characters a token, the body the Agent Skills spec recommends; detail goes in a
+    # reference, which an agent reads only when its task needs it.
+    assert len(skill.encode()) < 20_000
+    references = sorted((resources.operator_skill_dir() / "references").glob("*.md"))
+    assert references
+    for reference in references:
+        assert f"](references/{reference.name})" in skill
+
+
+def test_every_command_is_in_the_skill_s_command_reference() -> None:
+    listed = (resources.operator_skill_dir() / "references" / "commands.md").read_text(encoding="utf-8")
+    missing = [name for name in COMMANDS if name not in UNLISTED_COMMANDS and f"`canopy {name}" not in listed]
+    assert missing == [], "add each to .agents/operator-skill/references/commands.md"
+
+
+def _files(root: Path) -> dict[str, str]:
+    return {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in sorted(root.rglob("*")) if p.is_file()}
 
 
 def test_skill_install_reports_a_directory_it_cannot_write(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:

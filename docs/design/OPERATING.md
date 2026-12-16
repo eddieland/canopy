@@ -586,8 +586,10 @@ Under OpenCode 1, or a SQLite too old to delete from an index of no text, `text`
 ### The operator's skill
 
 `canopy skill` prints a skill that teaches an agent in the operator's own session the canopy CLI and how to read the
-journal read-only. canopy installs it only when asked; it is not in the snapshot and grants nothing, and every agent
-canopy ships denies it by name, wherever it is installed. Shell completion leaves out ticket keys, which would open
+journal read-only: a short `SKILL.md` every session reads, and references, one per job, it reads only when a task needs
+one, as the Agent Skills spec's progressive disclosure has it. A test holds every command to the command reference, so
+none ships unknown to the skill. canopy installs it only when asked, whole, replacing an older copy; it is not in the
+snapshot and grants nothing, and every agent canopy ships denies it by name, wherever it is installed. Shell completion leaves out ticket keys, which would open
 the journal on every Tab. `--help` and completion leave out the commands only the overseer runs, though each still
 answers its own `--help`.
 

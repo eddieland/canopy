@@ -55,7 +55,12 @@ def plugins_dir() -> Path:
 
 def operator_skill() -> Path:
     """Return the skill for the operator's own agent sessions, which `canopy skill` prints. Agent runs never load it."""
-    return _find("operator-skill", ".agents/operator-skill") / "SKILL.md"
+    return operator_skill_dir() / "SKILL.md"
+
+
+def operator_skill_dir() -> Path:
+    """Return the operator skill's directory: its `SKILL.md` and the `references/` it links, read on demand."""
+    return _find("operator-skill", ".agents/operator-skill")
 
 
 def example_chores_dir() -> Path:
