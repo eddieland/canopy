@@ -43,9 +43,9 @@ type Attribute = str | int | float | bool | None
 #: The file spans are appended to, as OTLP JSON, a line per span, in the state directory.
 TRACES_FILE_NAME: Final = "traces.jsonl"
 #: The semantic conventions whose attributes a span may carry by their own names: the database's, for slow journal
-#: queries, generative AI's, for model calls, HTTP's, for the web UI's requests, and process's, for the commands canopy
-#: runs.
-STANDARD_PREFIXES: Final = ("db.", "gen_ai.", "http.", "process.")
+#: queries, generative AI's, for model calls, HTTP's, for the web UI's requests and the requests of the programs canopy
+#: ships, with the server's and the error's that HTTP's client spans name, and process's, for the commands canopy runs.
+STANDARD_PREFIXES: Final = ("db.", "error.", "gen_ai.", "http.", "process.", "server.")
 #: Where an OTLP/HTTP endpoint takes spans, under its base URL.
 TRACES_PATH: Final = "/v1/traces"
 #: The variable a child process finds its parent's span in, as OpenTelemetry names it for an environment.
@@ -211,10 +211,13 @@ def interval(
     start_ns: int,
     end_ns: int,
     failed: bool = False,
+    client: bool = False,
     standard: Mapping[str, Attribute] | None = None,
     **attributes: Attribute,
 ) -> None:
     """Record a span of what already happened, from `start_ns` to `end_ns`, under the span `here` gave.
+
+    `client` makes it a client span, as a request canopy's programs sent is.
 
     `standard` holds attributes OpenTelemetry's semantic conventions name, such as `gen_ai.usage.input_tokens`, which
     keep their names; the rest are named `canopy.<keyword>`, as `span`'s are. Nothing is recorded while tracing is off.
@@ -225,10 +228,11 @@ def interval(
     tracer = _tracing.tracer
     if tracer is None or under is None:
         return
-    from opentelemetry.trace import StatusCode  # noqa: PLC0415
+    from opentelemetry.trace import SpanKind, StatusCode  # noqa: PLC0415
 
     named = {**_named(attributes), **_standard(standard or {})}
-    inner = tracer.start_span(name, context=under.context, start_time=start_ns, attributes=named)  # pyrefly: ignore[bad-argument-type]
+    kind = SpanKind.CLIENT if client else SpanKind.INTERNAL
+    inner = tracer.start_span(name, context=under.context, kind=kind, start_time=start_ns, attributes=named)  # pyrefly: ignore[bad-argument-type]
     if failed:
         inner.set_status(StatusCode.ERROR)
     inner.end(end_time=end_ns)
