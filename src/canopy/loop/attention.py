@@ -61,7 +61,7 @@ from canopy.loop import archive, relabel
 from canopy.notify import deliver
 from canopy.reviews import impact as review_impact
 from canopy.reviews import waiting as review_waiting
-from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, task_tickets, tasks
+from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, remaining_work, task_tickets, tasks
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
@@ -179,6 +179,7 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         drafted.WAITING_REASON,
         *review_waiting.REASONS,
         follow_ups.REASON,
+        remaining_work.REASON,
         task_tickets.REASON,
         artifact_authority.REASON,
         cards.REASON,

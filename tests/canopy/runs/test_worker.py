@@ -79,6 +79,7 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
         "flaky_cause": None,
         "flaky_detail": None,
         "flaky_cause_other": None,
+        "remaining": [],
     }
     [w] = agent_runs(scenario.agent_log)
     assert w["cwd"] == slot_of(scenario.conn, run.id).slot_path

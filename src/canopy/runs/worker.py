@@ -93,6 +93,7 @@ from canopy.runs import (
     follow_ups,
     plan_guards,
     policy,
+    remaining_work,
     tidy,
 )
 from canopy.runs.checkpoint import SetupError
@@ -202,6 +203,8 @@ Split = Annotated[
 ]
 #: A planner's one line on why its work should be split or not: model text, kept with the plan for the operator.
 SplitReason = Annotated[str | None, _line_within(MAX_SPLIT_REASON)]
+#: Each part of the ticket a worker said its PR does not do (DESIGN §8): model text, a bad entry dropped alone.
+Remaining = Annotated[tuple[str, ...], BeforeValidator(remaining_work.lines_of)]
 
 
 class WorkerResult(BaseModel):
@@ -229,6 +232,8 @@ class WorkerResult(BaseModel):
     flaky_detail: FlakyDetail = None
     #: The worker's `flaky_cause` when it was not one of `FlakyCause`'s, as it said it; set from that field alone.
     flaky_cause_other: OtherCause = None
+    #: Each part of the ticket the worker said its PR does not do, which holds the ticket open (`remaining_work`).
+    remaining: Remaining = ()
 
     @model_validator(mode="before")
     @classmethod
@@ -394,6 +399,13 @@ class Report(BaseModel):
     question: StrictStr | None = Field(
         default=None,
         description=f"Only when `blocked`: what you need the operator to answer. {_MARKDOWN}",
+    )
+    remaining: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=remaining_work.MAX_LINES,
+        description="Each part of the ticket, or of its approved plan, that your PR does not do, one line each, "
+        "whatever your status: canopy keeps the ticket open for the operator while any remains. Leave out what you "
+        "filed as a follow-up, and leave the field out when your PR does the whole ticket.",
     )
 
 

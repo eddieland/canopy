@@ -47,20 +47,20 @@ from canopy.core import (
     overseer_runs,
     passed_reviews,
     recorded_runs,
+    records,
     vocab,
 )
-from canopy.core.vocab import RecordedStatus, ResumeReason, RunKind, TickStatus
+from canopy.core.vocab import RecordedStatus, ResumeReason, RunKind, TicketState, TickStatus
 from canopy.infra import logs
 from canopy.loop import attention, claims, done_comments, harness, harness_dispatches
 from canopy.reviews import findings
-from canopy.runs import dispatch, policy
+from canopy.runs import dispatch, policy, remaining_work
 
 if TYPE_CHECKING:
     import sqlite3
 
     from pydantic.config import JsonDict
 
-    from canopy.core import records
     from canopy.core.context import Context
 
 #: A ticket key; keys reach branch names, lease holders, paths, and argv (DESIGN §17).
@@ -86,6 +86,8 @@ RAISED: Final = "raised"
 UNNAMED: Final = "unnamed"
 #: The guard that refuses what the overseer records about a ticket the journal has no record of (DESIGN §30).
 UNKNOWN: Final = "unknown"
+#: The guard that refuses `done` on a ticket whose run said work remains, until the operator answers (DESIGN §8).
+WORK_REMAINS: Final = remaining_work.REASON
 #: The phases the overseer sets. `split` is retired (M46): old tickets may still hold it, and nothing sets it.
 SETTABLE_PHASES: Final = tuple(p.value for p in vocab.Phase if p is not vocab.Phase.SPLIT)
 #: Why the overseer may say a `review` cursor passed feedback with no worker: all but `resolved`, the harness's alone.
@@ -737,15 +739,20 @@ def decide(ctx: Context, request: Decisions) -> Outcome[Decided]:
 
     Raises:
         Refused: Outside a running tick, or about a ticket the journal has no record of or the harness decided this
-            tick, whose refusal is recorded and leaves every decision of the call unrecorded.
+            tick, or `done` on one whose run said work remains, whose refusal is recorded and leaves every decision of
+            the call unrecorded.
     """
     current = running_tick(ctx)
     keys = [d.key for d in request.decisions]
     _refuse_unknown(ctx, current.id, keys, "decide")
+    recorded = "the refusal was recorded"
+    unrecorded = "" if len(request.decisions) == 1 else ", and nothing else in the call: decide the rest again"
     if refused := [r for key in keys if (r := _decided_elsewhere(ctx, current.id, key, "decide")) is not None]:
-        recorded = "the refusal was recorded" if len(refused) == 1 else "the refusals were recorded"
-        unrecorded = "" if len(request.decisions) == 1 else ", and nothing else in the call: decide the rest again"
+        recorded = recorded if len(refused) == 1 else "the refusals were recorded"
         raise Refused(f"decide refused ({DECIDED}): {'; '.join(refused)}; {recorded}{unrecorded}")
+    if remains := _work_remains(ctx, current.id, [d.key for d in request.decisions if d.action == "done"]):
+        recorded = recorded if len(remains) == 1 else "the refusals were recorded"
+        raise Refused(f"decide refused ({WORK_REMAINS}): {'; '.join(remains)}; {recorded}{unrecorded}")
     with db.transaction(ctx.conn):
         for d in request.decisions:
             db.touch_ticket(ctx.conn, d.key, ctx.repo)
@@ -1220,6 +1227,31 @@ def _refuse_decided(ctx: Context, tick_id: int, key: str, verb: str) -> None:
     """
     if (reason := _decided_elsewhere(ctx, tick_id, key, verb)) is not None:
         raise Refused(f"{verb} refused ({DECIDED}): {reason}; the refusal was recorded")
+
+
+def _work_remains(ctx: Context, tick_id: int, keys: Collection[str]) -> list[str]:
+    """Record the refusal of `done` on each of `keys` whose run said work remains, and the operator has not answered.
+
+    A ticket the tracker says is closed is let through: closing it is the operator's answer, as the harness's `done`
+    for a closed ticket reads it (DESIGN §37).
+
+    Returns:
+        Each refusal's reason, by key; none when every ticket may be marked done.
+    """
+    reasons: list[str] = []
+    for held in remaining_work.outstanding(ctx.conn, keys):
+        key = held.ticket_key
+        seen = records.select(records.ObservedTicket).where("key = ?", key).one(ctx.conn)
+        if seen is not None and seen.state is TicketState.CLOSED:
+            continue
+        reason = (
+            f"{key} is not done: run:{held.run_id} said work remains, and the operator has not answered its "
+            f"`{remaining_work.REASON}` item; record wait"
+        )
+        db.record_decision(ctx.conn, tick_id, key, f"refused:{WORK_REMAINS}", reason)
+        logs.for_tick(tick_id).info("refused: work remains", extra={"ticket": key, "run_id": held.run_id})
+        reasons.append(reason)
+    return reasons
 
 
 def _decided_elsewhere(ctx: Context, tick_id: int, key: str, verb: str) -> str | None:
