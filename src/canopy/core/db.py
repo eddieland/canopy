@@ -414,12 +414,12 @@ def set_tick_query(conn: sqlite3.Connection, tick_id: int, *, due: bool) -> None
     records.update(records.Tick).set(query_due=int(due)).where("id = ?", tick_id).run(conn)
 
 
-def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool, left: int | None = None) -> None:
-    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39).
+def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, runs: int, left: int | None = None) -> None:
+    """Record how many runs of its overseer a tick made (DESIGN §40): none when halted, or with nothing left to it.
 
     `left` is how many kinds of work its state block left the overseer; None where the caller did not count them.
     """
-    records.update(records.Tick).set(overseer_ran=int(ran), left=left).where("id = ?", tick_id).run(conn)
+    records.update(records.Tick).set(overseer_ran=runs, left=left).where("id = ?", tick_id).run(conn)
 
 
 def last_query_at(conn: sqlite3.Connection) -> str | None:
@@ -1029,6 +1029,7 @@ def insert_run(
     persona_digest: str | None = None,
     persona_text: str | None = None,
     model: str | None = None,
+    model_rule: str | None = None,
     plan_review: PlannerApproval | None = None,
 ) -> int:
     """Insert a `running` run with no pid yet, logging to `<runs_dir>/<id>.log`, and return its id.
@@ -1044,7 +1045,8 @@ def insert_run(
     `feedback_plan_id` is the approved feedback plan a `resume` follows in place of a ticket's plan (DESIGN §32).
     `persona` and `persona_digest` are the name and text digest of the persona its prompt carries, or None for a kind
     no persona reaches (DESIGN §31); `persona_text` is that text, kept once per digest (`record_persona_text`).
-    `model` is the model canopy chose for the run's agent, or None for the runtime's default (DESIGN §13).
+    `model` is the model canopy chose for the run's agent, or None for the runtime's default (DESIGN §13), and
+    `model_rule` the `runtime.worker_model_rules` rule that chose it, None for none.
     `plan_review` is the level of `policy.planner_may_approve` a plan run's prompt offered, None for another kind (§25).
 
     Returns:
@@ -1067,6 +1069,7 @@ def insert_run(
             persona=persona,
             persona_digest=persona_digest,
             model=model,
+            model_rule=model_rule,
             plan_review=plan_review,
         )
         run_id = rowid(run.run(conn))

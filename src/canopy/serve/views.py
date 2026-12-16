@@ -802,7 +802,7 @@ def ticket(backend: Backend, ctx: Context, key: str) -> TicketDetail | None:
         drafts=draft_views.of_ticket(ctx.conn, key),
         personas=[agent_persona(n) for n in personas.next_for(ctx.conn, ctx.config, key)],
         persona_names=[p.name for p in personas.listed(ctx.config)],
-        models=[agent_model(n, served) for n in ticket_models.next_for(ctx.conn, ctx.config, key)],
+        models=[agent_model(n, served) for n in ticket_models.next_for(ctx.conn, ctx.config, key, ctx.state_dir)],
         worker_models=_worker_models(backend, ctx, key),
         attachments=attachments_of(ctx, conversation.Ref(conversation.TICKET, key)),
         left_feedback=[left_feedback(p) for p in _left(ctx, key)],
@@ -937,6 +937,7 @@ def agent_model(found: ticket_models.Next, served: Mapping[ticket_models.Agent, 
         source=found.source,
         variant=variant,
         dropped_variant=found.dropped_variant,
+        rule=found.rule,
         last_served=served.get(found.agent) if served is not None else None,
     )
 

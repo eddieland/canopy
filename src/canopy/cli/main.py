@@ -47,6 +47,7 @@ COMMANDS: Final[dict[str, tuple[str, str]]] = {
     "orientation": ("orientation", "cmd_orientation"),
     "tool-results": ("tool_results", "cmd_tool_results"),
     "plans": ("plan_report", "cmd_plans"),
+    "trial": ("trials", "trial_group"),
     "gc": ("gc", "cmd_gc"),
     "pause": ("conversation", "cmd_pause"),
     "resume": ("conversation", "cmd_resume"),
