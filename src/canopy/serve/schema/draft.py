@@ -70,7 +70,7 @@ class Draft(Model):
     thread_id: str | None = None
     """For a thread's draft, the thread a read found that comment on; None until one did."""
     issue_url: str | None = None
-    """For a ticket's draft, the issue it goes to, as the worker named it: shown for the operator to check."""
+    """For a ticket's draft, the issue it goes to: the tracker's page for it, or the worker's URL without one."""
     why: str | None = None
     """The harness's words for its latest change of status, such as why it was refused."""
     text: str

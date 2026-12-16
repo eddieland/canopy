@@ -3,7 +3,7 @@
 canopy marks a ticket done in its journal and leaves the tracker's own transition to a person (§7), so a ticket whose
 PRs merged stays open with nothing on it saying so. With the key on, the transaction that marks a ticket done also
 notes one comment for it (`note`), and the same live tick posts it (`post`) through the `tracker` source's `post_cmd`,
-the program that posts a ticket's drafts (§29); the harness opens no connection itself (D003).
+the program that posts a run's comment on its ticket (§29); the harness opens no connection itself (D003).
 
 What is posted is the harness's own fixed words, naming the PRs, with the workers' marks (D069): no model writes it,
 and a comment carrying the marks is never authority, though it posts as the operator (D010). The done mark is the
@@ -141,8 +141,7 @@ def text(trust: Trust, prs: Sequence[str]) -> str:
     else:
         said = f"This looks done: its pull requests have all merged ({', '.join(prs)})."
     said += " canopy closes no ticket, so this one is left open for a person to close."
-    marked = f"{trust.comment_prefix} {said}" if trust.comment_prefix else said
-    return f"{marked}\n\n{trust.comment_suffix}" if trust.comment_suffix else marked
+    return conversation.mark(said, trust.comment_prefix, trust.comment_suffix)
 
 
 class _Outcome(BaseModel):

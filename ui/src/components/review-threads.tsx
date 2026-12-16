@@ -486,7 +486,7 @@ export function ThreadCard({
  * has checked yet, Edit and Drop; a dropped one, Undo. Send reads Sending… until the post returns, and a toast says
  * what it did as well as the line under the card. Its hash is the one a send carries, so what posts is the text shown.
  * A draft superseded by this one that carried the operator's edits is named, since they are not carried over. A
- * ticket's draft names the issue it goes to, as the worker read it, for the operator to check. A draft that started
+ * ticket's draft names the issue it goes to, as text, for the operator to check. A draft that started
  * from a feedback plan's proposed reply (DESIGN §32) wears `as planned`, or `changed from the plan` when canopy found
  * the run's text, or what it says it did, other than the plan proposed, with that reply to read beside it. Each verb
  * calls `onChange` once done, to read again what shows the draft.
@@ -552,8 +552,7 @@ export function DraftCard({ draft, onChange }: { draft: Draft; onChange: () => v
             {draft.from_plan?.departs === true && <FromPlan from={draft.from_plan} />}
             {draft.issue_url !== null && (
                 <p className="mt-1 text-xs text-muted-foreground" data-testid="draft-issue">
-                    To <span className="font-mono break-all text-foreground">{draft.issue_url}</span>, as the worker
-                    named it
+                    To <span className="font-mono break-all text-foreground">{draft.issue_url}</span>
                 </p>
             )}
             {editing ? (

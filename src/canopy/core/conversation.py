@@ -1083,6 +1083,16 @@ def record_operator_comment(conn: sqlite3.Connection, key: str, comment: db.Comm
     return True
 
 
+def mark(text: str, prefix: str, suffix: str) -> str:
+    """Return `text` with the marks workers put on their comments (D069): the prefix before it, the suffix below it.
+
+    Returns:
+        The text, starting with `prefix` and ending with `suffix`, whichever are set.
+    """
+    marked = f"{prefix} {text}" if prefix else text
+    return f"{marked}\n\n{suffix}" if suffix else marked
+
+
 def worker_marked(body: str, prefix: str, suffix: str) -> bool:
     """Whether a comment carries every mark workers put on theirs (D069).
 
