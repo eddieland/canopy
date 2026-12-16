@@ -21,17 +21,19 @@ direction is stricter. `load` enforces scopes and the tighten rule per file, mer
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import ipaddress
 import os
 import re
 import shlex
 import stat
 import tomllib
+import types
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Final, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Union, get_args, get_origin
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -87,6 +89,8 @@ REMOVED_KEYS: Final = {
     "runtime.plan_triage_temperature": _PLANNED,
     "runtime.plan_triage_timeout_minutes": _PLANNED,
 }
+#: How alike an unknown key's name must be to a known one, as difflib measures it, for an error to offer the known one.
+_CLOSE: Final = 0.8
 PROMPT: Final = "{prompt}"
 #: Replaced with the snapshot of canopy's agent definitions and skills (D040).
 DEFINITIONS_DIR: Final = "{definitions_dir}"
@@ -2389,6 +2393,27 @@ def check_untracked(runner: procs.Runner, root: Path) -> None:
         )
 
 
+def nearest_key(name: str) -> str | None:
+    """Return the config key an unknown `name` most likely meant, built only from canopy's own key names.
+
+    First the right key in the wrong section: `policy.max_workers` is `capacity.max_workers` when exactly one other
+    section has that key, which is also how a key written above any `[section]` finds its home. Then a close spelling
+    of the whole name, which catches a misspelled section too. A removed key is never offered.
+
+    Returns:
+        The key, as its `section.key` name, or None when nothing is near enough to offer.
+    """
+    known = [n for n in SPECS if "." in n and n not in REMOVED_KEYS]
+    section, _, key = name.partition(".") if "." in name else ("", "", name)
+    homes = [n for n in known if n.partition(".")[2] == key and n.partition(".")[0] != section]
+    if len(homes) == 1:
+        return homes[0]
+    if not section:
+        return None
+    close = difflib.get_close_matches(name, known, n=1, cutoff=_CLOSE)
+    return close[0] if close else None
+
+
 def _layers(
     root: Path,
     files: tuple[Path, Path, Path],
@@ -2524,7 +2549,7 @@ def _keys(path: Path, doc: Mapping[str, object], skip: Collection[str] = ()) -> 
         if section in skip:
             continue
         if not isinstance(table, dict):
-            raise ConfigError(f"{path}: unknown key {section}")
+            raise ConfigError(f"{path}: unknown key {section}{_did_you_mean(nearest_key(section))}")
         if section in TABLE_SECTIONS:
             values[section] = table
             continue
@@ -2533,9 +2558,13 @@ def _keys(path: Path, doc: Mapping[str, object], skip: Collection[str] = ()) -> 
             if name in REMOVED_KEYS:
                 raise ConfigError(f"{path}: {name} was removed: {REMOVED_KEYS[name]}")
             if name not in SPECS:
-                raise ConfigError(f"{path}: unknown key {name}")
+                raise ConfigError(f"{path}: unknown key {name}{_did_you_mean(nearest_key(name))}")
             values[name] = raw
     return values
+
+
+def _did_you_mean(suggestion: str | None) -> str:
+    return f"; did you mean {suggestion}?" if suggestion is not None else ""
 
 
 def _stricter(spec: KeySpec, value: object) -> bool:
@@ -2559,6 +2588,10 @@ def _describe(error: ValidationError, origin: Mapping[str, Path], files: tuple[P
     shared_file, user_file, private_file = files
     lines: list[str] = []
     for e in error.errors():
+        if e["type"] == "extra_forbidden":
+            # A key inside a model's table, such as `[chores.NAME]`, that `_keys` cannot see: said as it says its own.
+            lines.append(_unknown_in_table(e["loc"], origin))
+            continue
         loc = [str(p) for p in e["loc"] if p != "[key]"]
         if not loc:
             # A check across sections, whose message names its keys.
@@ -2584,6 +2617,65 @@ def _describe(error: ValidationError, origin: Mapping[str, Path], files: tuple[P
             prefix = f"{source}: " if source is not None else ""
             lines.append(f"{prefix}{where}: {e['msg']}")
     return "\n".join(lines)
+
+
+def _unknown_in_table(loc: Sequence[int | str], origin: Mapping[str, Path]) -> str:
+    """Say a key pydantic refused as extra as `_keys` says an unknown key.
+
+    Returns:
+        The error's line: the file, the key's dotted name, and the nearest key of its table when one is near enough.
+    """
+    parts = [p for p in loc if p != "[key]"]
+    head = str(parts[0]) if parts else ""
+    source = origin.get(head if head in TABLE_SECTIONS else ".".join(str(p) for p in parts[:2]))
+    prefix = f"{source}: " if source is not None else ""
+    *table, key = parts
+    close = difflib.get_close_matches(str(key), _table_keys(table), n=1, cutoff=_CLOSE)
+    suggestion = _dotted([*table, close[0]]) if close else None
+    return f"{prefix}unknown key {_dotted(parts)}{_did_you_mean(suggestion)}"
+
+
+def _table_keys(loc: Sequence[int | str]) -> list[str]:
+    """Return the keys a table at `loc` under the whole config may hold: its model's fields, or none if not a model."""
+    found: list[object] = [Config]
+    for part in loc:
+        found = [step for tp in found for arm in _arms(tp) for step in _step(arm, part)]
+    return [
+        name
+        for tp in found
+        for arm in _arms(tp)
+        if isinstance(arm, type) and issubclass(arm, BaseModel)
+        for name in arm.model_fields
+    ]
+
+
+def _arms(tp: object) -> list[object]:
+    """Return what a field's annotation may hold: `Annotated` unwrapped, and each arm of a union."""
+    origin = get_origin(tp)
+    if origin is Annotated:
+        return _arms(get_args(tp)[0])
+    if origin is Union or origin is types.UnionType:
+        return [arm for arg in get_args(tp) for arm in _arms(arg)]
+    return [tp]
+
+
+def _step(tp: object, part: int | str) -> list[object]:
+    """Return what one step of a validation error's location reaches from `tp`: a model's field, or an item's type."""
+    if isinstance(tp, type) and issubclass(tp, BaseModel):
+        field = tp.model_fields.get(str(part))
+        return [field.annotation] if field is not None else []
+    origin, args = get_origin(tp), get_args(tp)
+    if origin in {dict, Mapping} and args:
+        # A table of named tables, such as `[chores.NAME]`: the step is the name.
+        return [args[-1]]
+    if origin in {tuple, list, Sequence} and args:
+        return [args[0]]
+    return []
+
+
+def _dotted(loc: Sequence[int | str]) -> str:
+    """Return a location as the operator writes it in TOML: keys joined by dots, a list's index in brackets."""
+    return "".join(f"[{p}]" if isinstance(p, int) else f"{'.' if i else ''}{p}" for i, p in enumerate(loc))
 
 
 def changed(old: Config, new: Config) -> list[str]:
