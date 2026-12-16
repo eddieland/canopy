@@ -688,7 +688,7 @@ def _record_reported(ctx: Context, run: db.ShownRun, outcome: Outcome) -> None:
     """
     run_id = run.id
     memory.record_run(ctx.conn, run_id, outcome.memory, head=outcome.head)
-    drafts.record_run(ctx.conn, run_id, outcome.drafts)
+    drafts.record_run(ctx.conn, run_id, outcome.drafts, ticket_page=ctx.config.tracker.page_of(run.ticket_key))
     checklist_answers.record(ctx.conn, run_id, outcome.checklist)
     run_changes.record(ctx.conn, run_id, outcome.changes)
     if outcome.status in (RunStatus.DONE, RunStatus.BLOCKED):

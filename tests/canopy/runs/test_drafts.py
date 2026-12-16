@@ -192,9 +192,11 @@ def test_drafts_that_are_not_a_list_are_refused(scenario: Scenario) -> None:
 
 
 @pytest.mark.usefixtures("git_pool")
-def test_with_a_tracker_that_posts_a_ticket_draft_waits_at_once(scenario: Scenario) -> None:
+def test_with_a_tracker_that_posts_a_ticket_draft_waits_at_once(scenario: Scenario, github_state: Path) -> None:
     conn = scenario.conn
     scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
+    # The tracker refuses canopy's own post at the run's end, so the comment is left waiting for the operator.
+    github_state.write_text(json.dumps({"post": "refused"}))
     ticket = {"on": "ticket", "url": ISSUE, "text": "Which base?"}
     run = scenario.run(
         WORK,
@@ -212,7 +214,22 @@ def test_with_a_tracker_that_posts_a_ticket_draft_waits_at_once(scenario: Scenar
         (1, "its `url` is not the ticket's https:// URL"),
         (3, "a second draft for the ticket; a run takes one"),
     ]
-    assert "on its PRs and its ticket goes in your result's `drafts`" in run.prompt
+    assert "and so does your comment on its ticket, which canopy posts there for you, marked" in run.prompt
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_with_the_tickets_page_known_a_ticket_drafts_own_url_is_set_aside(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    conn = scenario.conn
+    scenario.configures("private", trust=APPROVE, connect=TRACKER_POSTS)
+    scenario.configures("workspace", tracker={"ticket_url": "https://jira.example/browse/{key}"})
+    github_state.write_text(json.dumps({"post": "refused"}))
+    run = scenario.run(WORK, worker=sends_drafts([{"on": "ticket", "url": "http://x/1", "text": "Which base?"}]))
+    [draft] = all_drafts(conn)
+    assert (draft.issue_url, draft.status) == ("https://jira.example/browse/PROJ-1", DraftStatus.WAITING)
+    assert refused(conn, run) == []
 
 
 @pytest.mark.usefixtures("git_pool")

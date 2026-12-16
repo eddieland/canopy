@@ -267,7 +267,8 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   ticket, as you, opening with `trust.comment_prefix`, the PR in it a link; the ticket not moved; its `done_comments`
   row `sent`, with the comment's URL; and the next tick reading the comment back as a worker's, not as your reply.
   `canopy forget` the ticket and let a tick mark it done again: expect no second comment. With
-  `trust.review_replies = "approve"`, approve a ticket's draft too: expect it posted on the ticket word for word.
+  `trust.review_replies = "approve"`, let a run ask a question on a ticket: expect canopy to post it there, marked,
+  with nothing sent; with the poster refusing, expect it to wait as a draft, and posted word for word once you send it.
   Run it once with GitHub Issues as the tracker, `post_cmd = "canopy-post-github --repo <owner>/<name>"`, and again
   after a change to either poster.
 

@@ -122,7 +122,7 @@ Under its head, an item leads with whatever its reason asks of you, so the thing
   you approve it; a plan nobody approves is a very patient way to stall a PR.
 - **Replies waiting on you** (`drafts waiting`), all of which [Drafts](pull-requests#the-drafts-page) lists in one
   place: a button to the PR's page, where each reply a run drafted sits on the
-  thread it answers, or for a comment on the ticket itself, the draft right here, with **Send**. See
+  thread it answers, or for a ticket comment canopy could not post, the draft right here, with **Send**. See
   [Pull requests](pull-requests#replying-to-your-coworkers-reviews).
 - **A review's draft** (`review waiting`, `review unsettled`): a button to the review's page, where its draft is
   read, edited, and published or staged ([Publishing your review](pull-requests#publishing-your-review)). A review

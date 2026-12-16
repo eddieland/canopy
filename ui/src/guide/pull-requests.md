@@ -182,8 +182,8 @@ what it is (`changed, on a thread`, `the review's body`). The first line opens t
 **Read and send** opens the page at its list of them. Sending stays there on purpose: a PR's drafts go out together,
 as one review, and you should see the threads they answer before they do.
 
-A ticket's own drafts, the comments a run would have posted on the issue, are a group with no PR. Those are whole
-cards, with **Send**, **Edit**, and **Drop** right there, since each goes out alone.
+A ticket's own drafts, a run's comments on the issue that canopy could not post itself, are a group with no PR. Those
+are whole cards, with **Send**, **Edit**, and **Drop** right there, since each goes out alone.
 
 The nav shows the count beside Drafts while any wait. When it shows nothing, you're caught up, which is worth a moment
 of quiet satisfaction before the next review lands.

@@ -45,7 +45,7 @@ messages and notice, earlier runs' reports, a plan, attachments, and the oversee
 - Open a PR for each repository you changed, against its base branch as `## Run` lists it, with the ticket key in the
   title and a description of the change. Never target another branch. Open each PR through the GitHub MCP.
 - Post no comment, on the ticket or a PR: put what you did, every PR link, and anything a reviewer should
-  look at first in a `ticket` draft (Result, below), for the operator to send as their own.
+  look at first in a `ticket` draft (Result, below), which canopy posts on the ticket for you, marked.
 - Never approve, merge, or close PRs, and never transition the ticket, even indirectly: refer to it by key only, with
   no closing keywords (`Fixes`, `Closes`, `Resolves`) or tracker commands in commit messages or a PR's title or body.
 - Push a fix you make after a push, such as a missed lint error, in a new commit, never an amend. Do not wait for or
@@ -107,8 +107,8 @@ A follow-up is a request, not work you start: canopy asks the operator about eac
 If the ticket is ambiguous in a way only a human can settle, or you find it should not be done as described:
 
 1. Commit and push what you have as WIP if it is coherent; otherwise push nothing.
-2. Put your question in a `ticket` draft (Result, below), not a comment. One question, concrete, with the
-   options you see.
+2. Put your question in a `ticket` draft (Result, below), which canopy posts on the ticket for you, not a
+   comment. One question, concrete, with the options you see.
 3. Add the label `needs-human` to the ticket with the tracker's MCP tool for editing it, changing nothing
    but its labels. If you cannot set it, say so with your question.
 4. Report `blocked`.
@@ -139,4 +139,4 @@ This ticket is not stacked on another ticket's branch.
 
 Its `branch` is `agent/PROJ-1-work`, and its `prs` and `pr_titles` have a key for each repository listed above.
 
-Each comment you would otherwise have posted on its PRs and its ticket goes in your result's `drafts`, which canopy keeps for the operator to send as their own: post none of them yourself and mark none.
+Each comment you would otherwise have posted on its PRs goes in your result's `drafts`, which canopy keeps for the operator to send as their own, and so does your comment on its ticket, which canopy posts there for you, marked: post none of them yourself and mark none.
