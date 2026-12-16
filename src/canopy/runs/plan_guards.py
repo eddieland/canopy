@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from canopy.core import db, epic_changes, epics, plans, prompts, sql
+from canopy.core import db, epic_changes, epics, plans, prompts, records, sql
 from canopy.core.vocab import PlanStatus, ReplyMode, RunKind
 from canopy.runs import feedback_plans, policy
 
@@ -22,17 +22,15 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 
-def plan_refusal(ctx: Context, key: str, *, slug: str | None, base: str | None) -> tuple[str, str] | None:
+def plan_refusal(ctx: Context, key: str, *, slug: str | None) -> tuple[str, str] | None:
     """Refuse a plan that would describe work already started or handed on, or that could not read its ticket (§25).
 
     Returns:
-        The guard and reason that refuse it, or None: a slug (`bad_slug`) or a base (`bad_base`) is given; the ticket
-        (`bad_plan`) already has a branch; or (`no_read_tools`) no tracker read tools are known for the planner.
+        The guard and reason that refuse it, or None: a slug (`bad_slug`) is given; the ticket (`bad_plan`) already has
+        a branch; or (`no_read_tools`) no tracker read tools are known for the planner.
     """
     if slug is not None:
         return "bad_slug", "a plan writes down the work and names no branch; leave out slug"
-    if base is not None:
-        return "bad_base", "a plan writes down the work and starts from no branch; leave out base"
     ticket = db.get_ticket(ctx.conn, key)
     if ticket is not None and ticket.branch:
         # Its first implement recorded the branch: a plan now would describe work already started (DESIGN §25, Open).
@@ -210,14 +208,13 @@ def planner_model(ctx: Context, plan_id: int | None, feedback_plan_id: int | Non
         return _model_of(ctx, feedback.run_id) if feedback is not None else None
     if plan_id is None:
         return None
-    row = sql.execute(ctx.conn, sql.select("run_id").from_("plans").where("id = ?", plan_id)).fetchone()
-    return None if row is None else _model_of(ctx, int(row[0]))
+    run_id = records.fetch_value(ctx.conn, int, sql.select("run_id").from_("plans").where("id = ?", plan_id))
+    return None if run_id is None else _model_of(ctx, run_id)
 
 
 def _model_of(ctx: Context, run_id: int) -> str | None:
     # The model a run asked for (`runs.model`), not the ones its session says served it, which canopy reads later.
-    row = sql.execute(ctx.conn, sql.select("model").from_("runs").where("id = ?", run_id)).fetchone()
-    return None if row is None or row[0] is None else str(row[0])
+    return records.fetch_value(ctx.conn, str, sql.select("model").from_("runs").where("id = ?", run_id))
 
 
 def planner_may_approve(ctx: Context, key: str, kind: str) -> bool:
@@ -256,8 +253,11 @@ def feedback_repositories_note(
     return "\n".join(lines)
 
 
-def plan_repositories_note(ctx: Context, slots: Sequence[db.RunSlot], desk: Path | None) -> str:
-    """Return a plan's `{{REPOSITORIES}}` section: each repository it reads, checked out at its base."""
+def plan_repositories_note(ctx: Context, slots: Sequence[db.RunSlot], desk: Path | None, base: str | None) -> str:
+    """Return a plan's `{{REPOSITORIES}}` section: each repository it reads, checked out at its base.
+
+    `base` is the branch the ticket is to be stacked on, another ticket's (DESIGN §10), which the planner is told.
+    """
     lines = [
         (
             f"`{desk}` is a desk, a directory holding one link per repository's worktree, each checked out at its base "
@@ -271,4 +271,13 @@ def plan_repositories_note(ctx: Context, slots: Sequence[db.RunSlot], desk: Path
         summary = f" {found.summary}" if found is not None and found.summary else ""
         where = desk / name if desk is not None else s.slot_path
         lines.append(f"- `{name}` at `{where}`, at `{s.base_branch}`.{summary}")
+    if base is not None:
+        lines += [
+            "",
+            (
+                f"This ticket is stacked: `{base}` is the branch of another ticket's open PR, not yet merged, and this "
+                "ticket's work will build on it and its PR target it. What you read holds that ticket's work: plan "
+                "only what this ticket adds to it, and never a change to that work."
+            ),
+        ]
     return "\n".join(lines)

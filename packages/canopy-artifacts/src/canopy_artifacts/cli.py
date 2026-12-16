@@ -20,7 +20,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Final, cast
 
@@ -212,7 +212,7 @@ def _run_origin(value: str) -> dict[str, str]:
 def _scope(
     namespace: str,
     agent_name: str,
-    origin: tuple[str, ...],
+    origin: Iterable[str],
     *,
     read_only: bool,
     run: Mapping[str, str] | None = None,

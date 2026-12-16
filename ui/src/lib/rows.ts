@@ -330,6 +330,15 @@ export const ROW_COLUMNS = {
         ['item', FREE],
     ],
     /**
+     * A gate at a PR's head, a check its repository calls `human` or `merge`, on the PR's page: where it stands, as a
+     * chip, then what it waits on, then its name, linking out to it. What it says of itself goes under its name.
+     */
+    gate: [
+        ['state', fit(5)],
+        ['kind', fit(6)],
+        ['name', FREE],
+    ],
+    /**
      * A comment on a ticket's PR its review cursors passed with no worker: why it was left first, as a state leads a
      * row, so the left edge says whether any of it is risky; who wrote it and its first line, in the free column;
      * where it is, linking out to it; the tick that left it; and its button to send it to a worker. Beside a ticket's

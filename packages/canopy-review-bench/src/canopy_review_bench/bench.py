@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -272,7 +273,7 @@ def load(path: Path) -> Loaded:
     return Loaded(bench, path.resolve().parent)
 
 
-def chosen(cases: tuple[Case, ...], names: tuple[str, ...], split: str | None) -> list[Case]:
+def chosen(cases: Collection[Case], names: Collection[str], split: str | None) -> list[Case]:
     """Return the cases `names` names, or every one without, in the file's order, of `split` when it is given.
 
     Returns:

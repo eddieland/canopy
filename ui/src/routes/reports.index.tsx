@@ -3,16 +3,16 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 
 import {
-    checklistCountsQuery,
-    ciReportQuery,
-    connectorsReportQuery,
-    healthReportQuery,
+    checklistSummaryQuery,
+    ciSummaryQuery,
+    connectorsSummaryQuery,
+    healthSummaryQuery,
     monthlyReportQuery,
-    plansReportQuery,
-    skillsReportQuery,
-    reviewsReportQuery,
-    spendBreakdownQuery,
-    toolsReportQuery,
+    plansSummaryQuery,
+    reviewsSummaryQuery,
+    skillsSummaryQuery,
+    spendSummaryQuery,
+    toolsSummaryQuery,
 } from '@/api/queries'
 import type { ReportKind, ReportModel, ReportMonth, ReportTicket, ReportTokens } from '@/api/types'
 import { ChartTable } from '@/components/chart-table'
@@ -31,7 +31,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { UnnamedModel } from '@/components/unnamed-model'
 import { barPercent } from '@/lib/chart'
-import { checklistLine } from '@/lib/checklist'
+import { checklistSummaryLine } from '@/lib/checklist'
 import { ciLine } from '@/lib/ci'
 import { useClock } from '@/lib/clock'
 import { connectorsLine, shortSum } from '@/lib/connectors'
@@ -277,19 +277,20 @@ function spanText(months: readonly ReportMonth[], picked: number | undefined): s
 /**
  * A card for each page under Reports, in the nav's order, each a link to the page over the same 30 days: its name,
  * its description line as the page itself gives it (`$41.20 over 30 days · 3 tickets done`), and a sparkline of its
- * by-day series where it has one. The nav's hint for the page is the card's hover. Each reads its own report, so one
- * slow or failed read leaves the others standing.
+ * by-day series where it has one. The nav's hint for the page is the card's hover. Each reads its own report's
+ * summary, the figures the card shows and none of the report's lists, so the page reads little, and one slow or failed
+ * read leaves the others standing.
  */
 function ReportCards() {
-    const spend = useQuery(spendBreakdownQuery({ days: CARD_DAYS }))
-    const checklist = useQuery(checklistCountsQuery(CARD_DAYS))
-    const health = useQuery(healthReportQuery(CARD_DAYS))
-    const ci = useQuery(ciReportQuery(CARD_DAYS))
-    const connectors = useQuery(connectorsReportQuery(CARD_DAYS))
-    const reviews = useQuery(reviewsReportQuery(CARD_DAYS))
-    const plans = useQuery(plansReportQuery(CARD_DAYS))
-    const skills = useQuery(skillsReportQuery(CARD_DAYS))
-    const tools = useQuery(toolsReportQuery(CARD_DAYS))
+    const spend = useQuery(spendSummaryQuery(CARD_DAYS))
+    const checklist = useQuery(checklistSummaryQuery(CARD_DAYS))
+    const health = useQuery(healthSummaryQuery(CARD_DAYS))
+    const ci = useQuery(ciSummaryQuery(CARD_DAYS))
+    const connectors = useQuery(connectorsSummaryQuery(CARD_DAYS))
+    const reviews = useQuery(reviewsSummaryQuery(CARD_DAYS))
+    const plans = useQuery(plansSummaryQuery(CARD_DAYS))
+    const skills = useQuery(skillsSummaryQuery(CARD_DAYS))
+    const tools = useQuery(toolsSummaryQuery(CARD_DAYS))
     const [
         spendPage,
         checklistPage,
@@ -309,11 +310,7 @@ function ReportCards() {
                 line={spendLine}
                 series={(found) => found.per_day.map((day) => ({ key: day.day, value: day.costs.total ?? 0 }))}
             />
-            <ReportCard
-                page={checklistPage}
-                query={checklist}
-                line={(found) => checklistLine(found.items, found.days)}
-            />
+            <ReportCard page={checklistPage} query={checklist} line={checklistSummaryLine} />
             <ReportCard
                 page={healthPage}
                 query={health}
@@ -324,7 +321,7 @@ function ReportCards() {
                 page={ciPage}
                 query={ci}
                 line={ciLine}
-                series={(found) => found.per_day.map((day) => ({ key: day.day, value: sum(day.red) }))}
+                series={(found) => found.per_day.map((day) => ({ key: day.day, value: day.red }))}
             />
             <ReportCard
                 page={connectorsPage}

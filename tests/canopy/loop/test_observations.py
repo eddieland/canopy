@@ -143,7 +143,7 @@ def test_a_unit_shows_the_checks_at_its_head_and_new_review_items_by_who_wrote_t
     }
 
 
-def test_a_check_that_gates_the_merge_or_is_ignored_is_in_none_of_a_units_checks(
+def test_a_units_gates_are_shown_apart_from_ci_and_an_ignored_check_nowhere(
     canopy_env: CanopyEnv,
     tracked: sqlite3.Connection,
 ) -> None:
@@ -163,6 +163,64 @@ def test_a_check_that_gates_the_merge_or_is_ignored_is_in_none_of_a_units_checks
         "pending": [],
         "failed": [],
         "human": [{"name": "owners", "status": "completed", "conclusion": "failure"}],
+        "merge": [{"name": "merge-queue", "status": "pending", "conclusion": None}],
+    }
+
+
+def test_a_units_advisory_checks_are_shown_apart_from_ci_and_a_failure_ci_s_in_failed_too(
+    canopy_env: CanopyEnv,
+    tracked: sqlite3.Connection,
+) -> None:
+    roles = {"manual/*": "advisory", "manual/e2e": {"role": "advisory", "failure": "ci"}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": roles}}})
+    observe_ticket(tracked)
+    db.set_unit(tracked, KEY, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(tracked)
+    check(tracked, "build", "completed", "success")
+    check(tracked, "manual/perf", "pending", None, run_id=12)
+    check(tracked, "manual/soak", "completed", "failure", run_id=13)
+    check(tracked, "manual/smoke", "completed", "success", run_id=14)
+    check(tracked, "manual/e2e", "completed", "failure", run_id=15)
+    [unit] = observed(canopy_env, tracked)["tickets"][0].get("units", [])
+    # Pending, none is; failed, only the one whose failure the map says is CI's is a failure as CI's are.
+    assert unit.get("checks") == {
+        "passed": 1,
+        "pending": [],
+        "failed": [
+            {
+                "number": number_of(tracked, NumberedItem.CHECK_RUN, 15),
+                "name": "manual/e2e",
+                "conclusion": "failure",
+                "run_id": 15,
+                "url": "https://github.com/acme/repo/actions/runs/15",
+            },
+        ],
+        "advisory": [
+            {"name": "manual/e2e", "status": "completed", "conclusion": "failure"},
+            {"name": "manual/perf", "status": "pending", "conclusion": None},
+            {"name": "manual/smoke", "status": "completed", "conclusion": "success"},
+            {"name": "manual/soak", "status": "completed", "conclusion": "failure"},
+        ],
+    }
+
+
+def test_a_pattern_gives_checks_their_role_and_a_required_check_not_reported_is_pending(
+    canopy_env: CanopyEnv,
+    tracked: sqlite3.Connection,
+) -> None:
+    roles = {"review/*": "human", "e2e": {"required": True}, "build": {"required": True}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": roles}}})
+    observe_ticket(tracked)
+    db.set_unit(tracked, KEY, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(tracked)
+    check(tracked, "build", "completed", "success")
+    check(tracked, "review/owners", "pending", None)
+    [unit] = observed(canopy_env, tracked)["tickets"][0].get("units", [])
+    assert unit.get("checks") == {
+        "passed": 1,
+        "pending": ["e2e"],
+        "failed": [],
+        "human": [{"name": "review/owners", "status": "pending", "conclusion": None}],
     }
 
 

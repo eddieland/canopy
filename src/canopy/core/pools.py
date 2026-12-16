@@ -37,6 +37,10 @@ class PoolError(Exception):
     """A pool could not do what it was asked, or said something canopy cannot parse."""
 
 
+class RefusedError(PoolError):
+    """A pool declined, on purpose, to do what it was asked: something could be lost, or a bound passed."""
+
+
 def _null_is_empty(value: object) -> object:
     return "" if value is None else value
 

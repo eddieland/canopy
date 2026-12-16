@@ -38,6 +38,9 @@ SESSION_ID_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,100}")
 MAX_TOOLS: Final = 200
 MAX_TOOL_NAME: Final = 200
 OTHER_TOOLS: Final = "(other tools)"
+#: How many of one run's tool calls are kept in the order they ended: far more than a run makes, and few enough that
+#: output no runtime printed cannot fill the journal. A call past them still counts in its tool's rollup.
+MAX_ORDERED_CALLS: Final = 10_000
 #: What a call that loaded a skill is counted under, before the skill's name: `skill:tracker-jira`.
 SKILL_PREFIX: Final = "skill:"
 #: How many models one session's record keeps, and how long a model's name may be: far more than a run uses, and few
@@ -76,6 +79,20 @@ class ToolUse:
     calls: int
     errors: int
     result_chars: int
+
+
+@dataclass(frozen=True)
+class CallEnded:
+    """One tool call of a run as it ended, in its place among the run's calls: its tool, and whether it failed.
+
+    `tool` is named as its `ToolUse` is, so a call joins its tool's rollup.
+    """
+
+    tool: str
+    failed: bool
+    #: The permission the run's rules refused it under, as the runtime's error names it; None for a call they did not
+    #: refuse, or a runtime whose error does not name it. A refused call failed.
+    refused: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,6 +157,8 @@ class AgentOutput:
     tools: tuple[ToolUse, ...] = ()
     #: Each distinct error the runtime reported in the session, on one line, in the order it reported them.
     errors: tuple[str, ...] = ()
+    #: Each tool call in the order it ended, within `MAX_ORDERED_CALLS`; empty when no tool call was printed.
+    calls: tuple[CallEnded, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -185,6 +204,9 @@ class SessionModels:
     replies: Mapping[str, str] = field(default_factory=dict)
     #: The runtime's version the session's record names, as `runtime_version` keeps it; None where it names none.
     runtime_version: str | None = None
+    #: How many times the runtime compacted the session, its summary taking the place of what it had said; None unless
+    #: `found`, and where the runtime's record does not say.
+    compactions: int | None = None
 
 
 def runtime_version(named: str | None) -> str | None:
@@ -396,6 +418,9 @@ class ModelList:
     variants: Mapping[str, Sequence[str]] = field(default_factory=dict)
     #: Why the list could not be read, in canopy's words, never what the runtime printed; None when it was read.
     error: str | None = None
+    #: The window of each model the runtime lists one for, by model, whether or not variants were asked for; empty
+    #: where the runtime's list says none.
+    limits: Mapping[str, ModelLimits] = field(default_factory=dict)
     #: Whether asking again may read it: the runtime's command ran, then exited non-zero or timed out, as it does for a
     #: cause that passes (a slow provider, a network blip). False when the list was read, or the command could not
     #: start, or printed what canopy cannot read, which asking again would not change.
@@ -413,6 +438,16 @@ class ModelList:
             most `STDERR_CHARS` characters, control characters dropped.
         """
         return cls(error=error, transient=True, stderr=text.tail(stderr, lines=STDERR_LINES, chars=STDERR_CHARS))
+
+
+@dataclass(frozen=True)
+class ModelLimits:
+    """A model's window as the runtime lists it, in tokens: what a call may send it, and its whole context."""
+
+    #: The input a call may send; None where the runtime lists only the whole context.
+    input: int | None
+    #: The context, input and output together; None where the runtime lists none.
+    context: int | None
 
 
 @dataclass(frozen=True)
@@ -473,6 +508,9 @@ class Returned:
     #: Whether the runtime said it cut the result, so the agent saw less than the whole; None when the call did not say
     #: (ROADMAP M71).
     cut: bool | None = None
+    #: The permission the run's rules refused the call under, as the runtime's error names it; None for a call they
+    #: did not refuse, or a runtime whose error does not name it.
+    refused: str | None = None
 
 
 #: What a tool call did to the repository's files, as the outline's measurement counts it (ROADMAP M70): read a file,
@@ -643,17 +681,23 @@ def kept_name(tool: str) -> str:
 
 
 class Tools:
-    """A run's tool calls rolled up by tool as they end, within `MAX_TOOLS` tools whose names are `MAX_TOOL_NAME`."""
+    """A run's tool calls rolled up by tool as they end, within `MAX_TOOLS` tools whose names are `MAX_TOOL_NAME`.
+
+    And each call in the order it ended, within `MAX_ORDERED_CALLS`.
+    """
 
     def __init__(self) -> None:
         """Start with no tool called."""
         self._tools: dict[str, ToolUse] = {}
+        self._calls: list[CallEnded] = []
 
-    def add(self, tool: str, *, error: bool, said: str | None) -> None:
+    def add(self, tool: str, *, error: bool, said: str | None, refused: str | None = None) -> None:
         """Count one call of `tool` that ended, in an error if `error`, having returned `said`, its output or error.
 
         The tool's name is kept as the runtime gave it but for control characters, on one line and cut to
         `MAX_TOOL_NAME`, or `?` when nothing is left; past `MAX_TOOLS` tools, a new one counts under `OTHER_TOOLS`.
+        `refused` is the permission the run's rules refused it under, kept as a tool's name is; it counts only for a
+        call that ended in an error.
         """
         name = kept_name(tool)
         if name not in self._tools and len(self._tools) >= MAX_TOOLS:
@@ -665,11 +709,19 @@ class Tools:
             errors=was.errors + int(error),
             result_chars=was.result_chars + len(said or ""),
         )
+        if len(self._calls) < MAX_ORDERED_CALLS:
+            permission = kept_name(refused) if error and refused is not None else None
+            self._calls.append(CallEnded(name, failed=error, refused=permission))
 
     @property
     def rolled_up(self) -> tuple[ToolUse, ...]:
         """The calls so far by tool, in the order each tool was first called."""
         return tuple(self._tools.values())
+
+    @property
+    def ordered(self) -> tuple[CallEnded, ...]:
+        """Return the calls so far, each in the order it ended, within `MAX_ORDERED_CALLS`."""
+        return tuple(self._calls)
 
 
 def count_text(n: int) -> str:

@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 import threading
-from collections.abc import Generator, Iterable, Mapping, Sequence
+from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, ClassVar, Final, Protocol, override
@@ -779,7 +779,7 @@ def test_the_token_file_and_channel_are_checked(
 )
 def test_the_name_and_icon_are_checked(
     tmp_path: Path,
-    flags: list[str],
+    flags: Iterable[str],
     message: str,
 ) -> None:
     argv = ["--channel", "C0123ABCD", "--token-file", str(token_file(tmp_path)), *flags]
@@ -935,7 +935,7 @@ def test_threads_hold_tickets_and_reviews_for_a_day_chores_stay_out(threaded: _T
 )
 def test_a_reply_is_shown_in_the_channel_only_for_what_broadcast_names(
     threaded: _Threaded,
-    flags: list[str],
+    flags: Collection[str],
     shown: Iterable[bool],
 ) -> None:
     started = [_run("PROJ-1", 1), _run("PROJ-2", 2), _run("PROJ-3", 3)]

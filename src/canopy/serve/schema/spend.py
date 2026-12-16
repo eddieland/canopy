@@ -213,6 +213,10 @@ class SpendModel(Model):
     cost_usd: float | None = None
     """What the sessions priced those replies at, in US dollars; for the runs no session named a model for, what the
     runs reported, None when none did."""
+    ended: int
+    """Of `runs`, how many have ended."""
+    failed: int
+    """Of those, how many ended in a status their kind fails in, as the Health page counts them."""
     workspace_runs: int | None = None
     """For a row narrowed to a ticket, the workspace's runs of its kind on its model in the window, the ticket's among
     them, to compare with; None for a row of the whole workspace."""
@@ -225,6 +229,50 @@ class SpendModel(Model):
     """For a row of no model, whether canopy has yet to read its runs' sessions: running, not read yet, or a read that
     failed. False for the rest, read that named none (no longer kept, no session to read, or no model call), and for a
     model's row."""
+
+
+class SpendAsked(Model):
+    """What one kind's runs that asked for one model and were served by another spent, by what they asked for.
+
+    A router's runs, or those of a model that did not serve: the runs `SpendModel` lists under each model that served
+    them, its `asked` set, here each counted once, so a router at one variant reads against the same router at another.
+    """
+
+    kind: SpendKind
+    """The kind of run; the overseer's include dry runs."""
+    asked: str
+    """The model the runs asked for, as `provider/model` or `provider/model@variant`."""
+    runs: int
+    """How many runs asked for it and were served by another, each counted once whatever it was sent on to."""
+    replies: int
+    """How many replies the models that served them wrote."""
+    cost_usd: float
+    """What their sessions priced those replies at, in US dollars."""
+    ended: int
+    """Of `runs`, how many have ended."""
+    failed: int
+    """Of those, how many ended in a status their kind fails in, as the Health page counts them."""
+
+
+class SpendAskedTicket(Model):
+    """What one ticket's runs of one sort that asked for one model and were served by another spent.
+
+    A part of a `SpendAsked` row, for the kinds whose runs name a ticket: so what a ticket cost at a router's variant,
+    over however many runs it took, reads beside what a run cost, and a first run apart from a resume.
+    """
+
+    kind: SpendKind
+    """The kind of run: workers, plans, or reviews."""
+    asked: str
+    """The model the runs asked for, as `SpendAsked.asked` is."""
+    ticket_key: str
+    """The ticket the runs name."""
+    run_kind: str | None = None
+    """What the runs did, as a worker run's kind is named, `implement` or `resume` among them; None for a review's."""
+    runs: int
+    """How many of the ticket's runs, each counted once."""
+    cost_usd: float
+    """What their sessions priced the replies of the models that served them at, in US dollars."""
 
 
 class SpendFirstCallWeek(Model):
@@ -297,6 +345,34 @@ class SpendUnpriced(Model):
     """How many ended in the window."""
     unpriced: int
     """How many of them reported no cost."""
+
+
+type SpendWorkerRunKind = Annotated[
+    Literal["implement", "resume", "split", "feedback-plan"],
+    Field(
+        description="What a worker run did, as `runs.kind` names it: an implement, a resume (a retired fix-ci among "
+        "them), a split, or a feedback plan.",
+    ),
+]
+
+
+class SpendWorkerKind(Model):
+    """What one kind of worker run cost of the window's `workers`, so an implement reads apart from a resume."""
+
+    kind: SpendWorkerRunKind
+    """What its runs did, as `runs.kind` names it (DESIGN §8); a fix-ci from before a resume fixed CI counts as a
+    resume."""
+    runs: int
+    """How many started in the window, running ones included."""
+    priced: int
+    """How many of them reported a cost."""
+    cost_usd: float | None = None
+    """What they cost, in US dollars; None when none reported a cost."""
+    per_run_usd: float | None = None
+    """What a run of them cost, over those that reported a cost; None when none did."""
+    share: float | None = None
+    """Their share of the window's whole spend, `totals.total`, from 0 to 1; None when nothing reported a cost, or it
+    all cost nothing."""
 
 
 class SpendMonth(Model):
@@ -388,7 +464,7 @@ class SpendBreakdown(Model):
     """What each kind spent on each model, a row per kind and model: the kinds in a fixed order, overseer, workers,
     plans, chores, reviews, tasks, each kind's models the most costly first, and its runs no session named a model for
     last. Asked for a ticket, its runs alone, its workers', plans', and reviews', each row with the workspace's beside
-    it; every other figure is the workspace's still."""
+    it; every other figure but `asked` is the workspace's still."""
     month: SpendMonth | None = None
     """The local calendar month so far against the operator's monthly budget, whatever the window; None when no budget
     is set."""
@@ -398,5 +474,35 @@ class SpendBreakdown(Model):
     """Each kind's first model calls by local ISO week: the kinds in a fixed order, overseer, workers, plans, chores,
     reviews, tasks, each kind's series its own first, then its chores' and its models' by name, the runs no single
     model served last, and each series' weeks oldest first."""
+    worker_kinds: list[SpendWorkerKind] = []
+    """The `workers` kind's runs by what each did, a row per kind of worker run with a run in the window, in a fixed
+    order: implement, resume, split, feedback-plan."""
+    asked: list[SpendAsked] = []
+    """What each kind's runs another model served than they asked for spent, a row per kind and model asked for, a
+    variant apart from another: the kinds in a fixed order, each kind's the most costly first. Asked for a ticket, its
+    runs alone, as `models` is."""
+    asked_tickets: list[SpendAskedTicket] = []
+    """The runs `asked` counts that name a ticket, a row per kind, model asked for, ticket, and sort of run. Asked for
+    a ticket, its runs alone, as `asked` is."""
     previous: SpendPrevious
     """The window before this one, as many days or hours, for a page to say how this one compares."""
+
+
+class SpendSummary(Model):
+    """What a window of whole local days cost, by day and in total, and the tickets marked done in it: a card's figures.
+
+    The breakdown's own over the same days, read without its lists or the window before.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    per_day: list[SpendDay]
+    """Every day in it, oldest first, those with nothing spent included."""
+    totals: SpendCosts
+    """The whole window's costs."""
+    done: int
+    """How many tickets the loop marked done in the window, merged or closed."""

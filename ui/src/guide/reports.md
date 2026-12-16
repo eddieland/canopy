@@ -154,10 +154,15 @@ rail's. Then:
   each model summed over every kind of run; the **kind** filter in its header narrows it to the overseer's, the
   workers', or any other kind the window has runs of. A run that switched models counts under both, with its share
   of the cost under each, so the runs column won't add up to the kind's. **per run** is what a model spent over its
-  runs, which is how you compare a model that ran twice with one that ran twenty times. A model's runs that asked
-  for something else get a row of their own, marked with what they asked for: `via github-copilot/auto` for a router,
-  which is how you learn what your router has been buying on your behalf, and `asked X` for a model that simply
-  didn't serve. The runs no session named a
+  runs, which is how you compare a model that ran twice with one that ran twenty times. **failed** is how many of its
+  runs that ended failed, as [Health](#the-health-page) counts them; hover it for `2 of 14 runs failed, 14%`. Read it
+  with the sample size, and with the tickets in mind: a model you tried on the three gnarliest tickets of the month
+  will look worse than it is, and one that only ever did dependency bumps will look like a genius. A model's runs that
+  asked for something else get a row of their own, marked with what they asked for: `via github-copilot/auto` for a
+  router, one you [named](runs#the-runs-page) included, which is how you learn what your router has been buying on
+  your behalf, and `asked X` for a model that simply
+  didn't serve. That scatters a router over every model it picked, so **By router** below adds it back up. The runs
+  no session named a
   model for sit last, at what they reported costing, in two rows. **unread** is the ones whose sessions canopy hasn't
   read yet: still running, waiting for a tick to read them, or a read that failed and will be tried again. The header
   says how much of the table that is (`43% unread`), since a big **unread** quietly flatters every model above it.
@@ -173,6 +178,19 @@ rail's. Then:
   ticket's own runs and adds **workspace per run**, what every run of that kind on that model cost each, the ticket's
   included. **all** brings its plan and review runs back, and **every ticket** drops the ticket again. Only this table
   narrows: the rest of the page is still the whole workspace's.
+- **By router**: what the runs that asked for a router cost, by router, the dearest first. It shows up once a run in
+  the window asked for one, and follows By model's **kind** filter and its ticket. By model counts a run under each
+  model that served it; here a run counts once, so **runs**, **per run**, and **failed** are the router's own. A
+  router you asked for at more than one variant gets a row for each under its total, `@high` over `@low` and
+  **default** for the runs that named none, which is the comparison you want before deciding the expensive setting
+  earns its keep. **per ticket** is the number to trust for that: what each ticket those runs name cost at that
+  variant, resumes and all, because a cheap run that needs three more is not cheap. Hover it for the tickets and the
+  runs each took. Narrow the kind to **workers** and **per run** splits in two, **implement** and **resume**, since
+  a ticket's first run costs more than one that picks it back up and a variant that got more of one will look
+  dearer for it. **sent on to** is the models it picked, each with its share of that row's spend; hover it for the
+  ids whole and the dollars. If `@high` and `@low` send everything to the same model, you have learned something
+  about your router. The same caution as By model applies: a variant you saved for the hard tickets will look
+  worse than it is.
 - **By tool**: which tools put the most into the runs' context, by the characters their calls returned, every kind
   summed or one kind's, with the same filter. Every later model call of the run reads those again, so a chatty tool
   costs more than once. The filters stay put when you switch the window, so you can watch the workers' `bash` habit
@@ -209,16 +227,19 @@ A [checklist](checklists) is your list of rules for a repository that no linter 
 item and answer it. The checklist page, which **Checklist** on [Reports](/reports) opens, counts those answers so you
 can tell which items earn their place. It's what `canopy checklist` prints; [Tuning the
 list](checklists#tuning-the-list) says what to do with the numbers. The figures under the title are the window's
-headline over every repository: how many times runs were given an item, and how many of those were held or unanswered.
+headline over every repository: how many times runs were asked an item, and how many of those were held or unanswered.
 
 **By item** is one table, a group of rows per repository under its name and how many items it has. **reminded** is how
-many worker runs were given the item, a task's among them, by when they started. **answers** is the same runs as a
-bar, each answer its share in its own color: green for **pass** (the diff already held to it), blue for **fixed** (it
-didn't, and the worker committed the fix), red for **held** (it doesn't, and the worker left it so for a reason it
-gave), grey for **n/a** (the diff touches nothing the item is about), and amber for **unanswered** (the run said
-nothing of it). The legend is under the table, and the counts follow the bar, one column per answer, for when you want
-the numbers rather than the gist. A run still running hasn't answered yet, so it isn't counted. A zero is dimmed, so
-the answers that happened stand out. Hover a column's name for what it counts, or a bar for its answers in words.
+many worker runs were asked the item, a task's among them, by when they started. Runs given the item whose pushes
+changed none of its `paths:` were never asked it, and show beside the count, dimmed, as **+N unasked**: they aren't in
+the bar or the columns, so an n/a there is a diff that touched the item's paths and still had nothing for it.
+**answers** is the same runs as a bar, each answer its share in its own color: green for **pass** (the diff already held
+to it), blue for **fixed** (it didn't, and the worker committed the fix), red for **held** (it doesn't, and the worker
+left it so for a reason it gave), grey for **n/a** (the diff touches nothing the item is about), and amber for
+**unanswered** (the run said nothing of it). The legend is under the table, and the counts follow the bar, one column
+per answer, for when you want the numbers rather than the gist. A run still running hasn't answered yet, so it isn't
+counted. A zero is dimmed, so the answers that happened stand out. Hover a column's name for what it counts, or a bar
+for its answers in words.
 
 You read the bars before the numbers: an item that's one grey bar is about diffs your workers don't make, one solid
 green bar is a rule they keep without being asked, and a red band is a rule they keep declining.
@@ -314,7 +335,9 @@ Red means `failure`, `error`, `timed_out`, or `startup_failure`; green means `su
 `neutral`, `stale`, and `action_required` count as neither, so a check you cancelled never passes for one that broke.
 A check your workspace map gives a role other than CI under `[repos.<repo>.checks]` is in no count here, as it holds no
 PR in the loop: a sign-off (`human`), a merge queue's status (`merge`), a job that only waits on the others and goes
-red when one of them does (`rollup`), or one you ignore. So a rollup's red counts once, in the job that failed.
+red when one of them does (`rollup`), an optional test that only recommends itself (`advisory`), unless you set its
+`failure = "ci"`, which makes its red CI's and so counts it here, or one you ignore. So a rollup's red counts once, in
+the job that failed.
 
 - **Checks by name**: each check, the worst first, with its failure rate (red out of red and green) as a red bar, its
   red runs and its runs, and how often the next run on a new head of the same PR passed after a red one. **Same-head
@@ -403,6 +426,17 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   median, and the table folded under it holds the same numbers. The median for the whole window is the **median first
   review** tile above. A PR canopy read before it kept GitHub's times, or one still a draft, has no start, so its
   reviews are counted apart rather than drag the median somewhere imaginary; the tile's tip says how many.
+- **Who did what by day**: a lane for each reviewer, their name over the window's days, with a bar on every day they
+  left something, stacked by what it was: an approval, a review that asked for changes, a review that only commented,
+  or a plain comment. The days line up with the first reviews chart above, so you can drop your eye from a slow first
+  review to who was around that day. Every lane shares one scale, so a tall bar is a busy day whoever's lane it's in,
+  and the tallest says its count. A day far busier than the rest, the reviewer who left forty comments in one sitting,
+  is drawn to the top with a notch through it and its real count, rather than squash everyone else's week into a row
+  of dashes. Each lane's total is at the end of its line; hover a bar for its counts. The eight busiest reviewers get
+  a lane each and the rest share one, because a chart with forty lanes is a spreadsheet with ambitions. **Export** in
+  the panel's header takes it with you: the picture as a PNG or an SVG, in the theme you're looking at, or copied as
+  an image, and the numbers as CSV, a row for each reviewer's day. The files are made in your browser; nothing is sent
+  anywhere.
 - **Who reviews**: each reviewer with their reviews, the ones that asked for changes and the ones that **approved**,
   comments, the PRs they reviewed, and their median wait from a PR's start to their own first review of it. Their
   reviews have a bar against the busiest reviewer's and their wait one against the slowest's, so you can tell the
@@ -413,8 +447,10 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   keep needing three resumes, the planner is an optimist, and now you have the receipts.
 - **Feedback rounds**: each feedback plan written in the window, with its ticket, who approved it (you on the web, you
   from the CLI, or the planner when it judged the plan needs no review), its effort, the resumes that went ahead on it
-  with what the round spent, and its **turnaround**. Hover a turnaround for its parts, or a dash for the step its clock
-  still waits on.
+  with what the round spent, and its **turnaround**. With `policy.feedback_plan` off, canopy answers feedback with no
+  plan, so each resume that started for a review or a reply is a round of its own, marked **no plan**; a resume for red
+  checks or a conflict alone is not a round. Hover a turnaround for its parts, or a dash for the step its clock still
+  waits on.
 - **canopy's reviewer**: its review **runs**, what they **cost**, the **findings dismissed**, and the **drafts
   published** as figures across the top; hover the last for where every draft stands. Under them, its runs by purpose
   (`own` for a ticket's PR, `request` for one you asked for) and how they ended, with what they cost, and the findings
@@ -422,12 +458,14 @@ than the PR's author, bots left out. canopy posts as you, so its own replies nev
   `trust.trusted_reviewers`, which decides whether workers act on its findings without you.
 - **By pull request**: each PR with its ticket, time to first review with a bar against the slowest PR's, reviews,
   changes requested, **approved**, comments, feedback rounds, the **rounds to approval**, what those rounds cost, and
-  the time from ready to merge. Rounds to approval counts the feedback plans approved before its first approval: `0`
-  means a reviewer approved it before canopy had to answer anything, and a dash that nobody has approved it yet.
+  the time from ready to merge. Rounds to approval counts the rounds that went ahead before its first approval, a plan
+  approved or a resume without one: `0` means a reviewer approved it before canopy had to answer anything, and a dash
+  that nobody has approved it yet.
 
 The rest of the page times your reviewers; **turnaround** times canopy. It runs from the review that started a round
 to the push that answered it, in four parts: review to plan, plan to your approval (or the planner's), approval to
-the resume starting, and the resume to its push. A push is seen as the first check run on a new head, so a PR whose
+the resume starting, and the resume to its push. A round with no plan has two: review to the resume starting, and the
+resume to its push. A push is seen as the first check run on a new head, so a PR whose
 checks no source watches never stops the clock, and its round goes untimed rather than guessed at. The tile is the
 median of the rounds answered in the window, and its tip has each part's own median, which is where you learn
 whether a round takes four hours because the planner is slow or because the plan sat waiting on you over lunch. Each
@@ -444,7 +482,11 @@ or **90 days** were approved, and whether the PR that followed each one needed a
 without a word says little about the plan, and a lot about your Tuesday. Whether its PR then needed three resumes says
 more. The line under the title is the window at a glance, `9 plans · 5 approved, 2
 by the planner · 2 of 5 PRs needed a resume over 30 days`. `canopy plans` prints the same tables in the terminal, and
-`canopy plans --json` every plan as data, for when the numbers are going into a write-up rather than a glance.
+`canopy plans --json` every plan as data, for when the numbers are going into a write-up rather than a glance. The
+terminal goes further than the page: it counts resumes over done tickets alone, so an open ticket's still-growing count
+doesn't flatter its row; it counts a plan you sent back by a reply on its ticket, not only by a comment on the plan;
+and, at a level where the planner approved any, it splits the first plans by the planner's effort estimate. The planner
+mostly approves small plans, and small plans need fewer resumes whoever approves them, so compare at equal effort.
 
 Each plan went one of six ways: approved **by the planner**, on its word that it needs no review; approved by you
 **as written**, the ticket's first plan with no edit and no comment; **revised**, approved after you edited it,
@@ -454,8 +496,10 @@ commented on it, or sent an earlier plan back; **sent back**, replaced by a newe
 - **Approvals by level**: the approved plans, by the level of `policy.planner_may_approve` their plan run was offered
   and how each went ahead, with the median time from written to approved, the median length and words, how many of the
   PRs that followed needed at least one resume, every resume after them, and how many of their tickets are done. A
-  planner's approval takes no time, so it shows a dash. The level is the one the planner was actually asked at: a plan
-  that replaced one you had a word on was asked nothing, so it counts as `off` whatever the key said. Under the table,
+  planner's approval takes no time, so it shows a dash. The level is the one the planner was actually asked at. A
+  replan, written after an earlier plan of its ticket, was asked nothing while that plan was current, so replans get
+  rows of their own, `off, replan`, after the first plans: otherwise they would pad out `off` and make it look like the
+  days before you set the key. Under the table,
   the level the key is at now, and how many plans were sent back or wait on you.
 - **Time to approve by length**: the plans you approved, by length (under a page, one to two, two to four, four to
   six, six to eight, eight to ten, and ten and up), with the median time you took and how many went as written. If the

@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Final, Literal, NotRequired, TypedDict, assert
 from canopy.core import conversation, db, item_numbers, observe, records, sql
 from canopy.core.items import ACTION_PREFIX
 from canopy.core.vocab import CheckStatus, Phase, ReviewItem, ReviewState, SourceKind, TicketState
-from canopy.core.workspace import CheckRole
+from canopy.core.workspace import CheckRole, CheckRules
 from canopy.loop import attention, harness_items, harness_reviews, phases
 from canopy.reviews import review_requests
 
@@ -195,16 +195,20 @@ class PrObservation(TypedDict):
 class ChecksState(TypedDict):
     """The named checks at a PR's head, summarized: CI that passed is only counted, so a busy repository's stay short.
 
-    `stale` only when a check ended neither passing nor failing, and `human` only when a check at the head is one its
-    repository says waits on a person: those are not CI, and count in none of the others. A check its repository says
-    gates the merge, or ignores, is in none of them (DESIGN §30).
+    `stale` only when a check ended neither passing nor failing, `human` only when a check at the head is one its
+    repository says waits on a person, and `merge` only when one is one it says gates the merge itself: those gates are
+    not CI, and count in none of the others. `advisory` only when one is one it says only recommends: not CI either, but
+    its failure is in `failed` as well when its repository counts it as CI's. A check its repository calls a rollup, or
+    ignores, is in none of them (DESIGN §30).
     """
 
     passed: int
     pending: list[str]
     failed: list[FailedCheck]
     stale: NotRequired[list[str]]
-    human: NotRequired[list[HumanCheck]]
+    human: NotRequired[list[GateCheck]]
+    merge: NotRequired[list[GateCheck]]
+    advisory: NotRequired[list[GateCheck]]
 
 
 class FailedCheck(TypedDict):
@@ -217,8 +221,8 @@ class FailedCheck(TypedDict):
     url: str | None
 
 
-class HumanCheck(TypedDict):
-    """A check its repository says waits on a person, at a PR's head, as it stands."""
+class GateCheck(TypedDict):
+    """A check its repository says waits on a person, gates the merge, or only advises, at a PR's head, as it stands."""
 
     name: str
     status: str
@@ -478,7 +482,7 @@ class Reader:
         cutoff = _cutoff(ctx, now)
         listed = {t.key: t for t in tickets}
         stopped = set(conversation.stopped(conn))
-        done = {str(r[0]) for r in sql.execute(conn, sql.select("key").from_("tickets").where("done = 1"))}
+        done = set(records.fetch_values(conn, str, sql.select("key").from_("tickets").where("done = 1")))
         runs = _query_runs(conn)
         tracker = runs.get(SourceKind.TRACKER)
         queried = [] if tracker is None else _result(tracker.query_result)
@@ -554,7 +558,7 @@ class Reader:
             "observed": "fresh",
             "observed_at": pr.observed_at,
             "pr": _pr(url, pr),
-            "checks": _checks([c for c in self.checks.get(url, []) if c.head_sha == pr.head_sha], {}),
+            "checks": _checks([c for c in self.checks.get(url, []) if c.head_sha == pr.head_sha], CheckRules()),
         }
 
     # A ticket
@@ -600,7 +604,7 @@ class Reader:
             "title": seen.title,
             "state": seen.state,
             "labels": [{"name": str(x["name"]), "added_at": x.get("added_at")} for x in labels],
-            "blockers": [{"key": b, "state": self.observed[b].state} for b in phases.blockers_of(seen)],
+            "blockers": [{"key": b, "state": self.observed[b].state} for b in observe.blockers_of(seen)],
         }
         # The repository and the slug are chosen from the body; once the ticket has a unit, its work says the rest.
         if not self.units_of.get(key):
@@ -625,7 +629,7 @@ class Reader:
         Returns:
             What, or None when all of it is fresh.
         """
-        for blocker in phases.blockers_of(seen):
+        for blocker in observe.blockers_of(seen):
             why = self._age(f"blocker {blocker}", self.observed.get(blocker))
             if why is not None:
                 return why
@@ -836,46 +840,69 @@ def _result(stored: str | None) -> list[str]:
     return [str(x) for x in json.loads(stored)] if stored is not None else []
 
 
-def _checks(checks: Iterable[records.ObservedCheck], roles: Mapping[str, CheckRole]) -> ChecksState:
+def _checks(checks: Collection[records.ObservedCheck], roles: CheckRules) -> ChecksState:
     """Summarize the checks at a PR's head as the phase table reads them (DESIGN §7): passed, pending, or failed.
 
     Args:
         checks: The checks at the head.
-        roles: The role its repository gives each check it names; every other one is CI (DESIGN §30).
+        roles: The role its repository gives each check, and the checks it requires (DESIGN §30).
 
     Returns:
-        How many passed, the names of those pending, each failure whole, and the stale and human checks when any.
+        How many passed, the names of those pending, a required one not reported among them, each failure whole, and
+        the stale, human, merge, and advisory checks when any.
     """
     found: ChecksState = {"passed": 0, "pending": [], "failed": []}
     stale: list[str] = []
-    people: list[HumanCheck] = []
+    shown: dict[CheckRole, list[GateCheck]] = {CheckRole.HUMAN: [], CheckRole.MERGE: [], CheckRole.ADVISORY: []}
+    found["pending"].extend(sorted(roles.required - {c.name for c in checks}))
     for c in checks:
-        role = roles.get(c.name, CheckRole.CI)
+        role = roles.role(c.name)
         match role:
             case CheckRole.CI:
+                _count_ci(found, stale, c)
+            case CheckRole.HUMAN | CheckRole.MERGE | CheckRole.ADVISORY:
+                shown[role].append({"name": c.name, "status": c.status, "conclusion": c.conclusion})
+                # Only an advisory check's failure is ever CI's, and only where its map says so.
+                _count_shown(found, c, as_ci=roles.fails_ci(c.name))
+            case CheckRole.IGNORE | CheckRole.ROLLUP:
                 pass
-            case CheckRole.HUMAN:
-                people.append({"name": c.name, "status": c.status, "conclusion": c.conclusion})
-                continue
-            case CheckRole.MERGE | CheckRole.IGNORE | CheckRole.ROLLUP:
-                continue
             case _:
                 assert_never(role)
-        if c.status is not CheckStatus.COMPLETED:
-            found["pending"].append(c.name)
-        elif c.conclusion in observe.PASSED:
-            found["passed"] += 1
-        elif c.conclusion is not None and c.conclusion in observe.FAILED:
-            found["failed"].append(
-                {"number": c.number, "name": c.name, "conclusion": c.conclusion, "run_id": c.run_id, "url": c.url},
-            )
-        else:
-            stale.append(c.name)
     if stale:
         found["stale"] = stale
-    if people:
-        found["human"] = people
+    if shown[CheckRole.HUMAN]:
+        found["human"] = shown[CheckRole.HUMAN]
+    if shown[CheckRole.MERGE]:
+        found["merge"] = shown[CheckRole.MERGE]
+    if shown[CheckRole.ADVISORY]:
+        found["advisory"] = shown[CheckRole.ADVISORY]
     return found
+
+
+def _count_ci(found: ChecksState, stale: list[str], c: records.ObservedCheck) -> None:
+    """Count CI check `c` in `found` as pending, passed, or failed, or name it in `stale` if it ended neither way."""
+    if c.status is not CheckStatus.COMPLETED:
+        found["pending"].append(c.name)
+    elif c.conclusion in observe.PASSED:
+        found["passed"] += 1
+    elif c.conclusion is not None and c.conclusion in observe.FAILED:
+        found["failed"].append(_failure(c, c.conclusion))
+    else:
+        stale.append(c.name)
+
+
+def _count_shown(found: ChecksState, c: records.ObservedCheck, *, as_ci: bool) -> None:
+    """Count check `c`, shown apart from CI, in `found` as failed if it failed and its map says that is CI's (`as_ci`).
+
+    Pending, it is never CI's, an advisory one included; passed, or failed as the operator's, it is only shown apart.
+    """
+    if as_ci and c.status is CheckStatus.COMPLETED and c.conclusion is not None and c.conclusion in observe.FAILED:
+        found["failed"].append(_failure(c, c.conclusion))
+
+
+def _failure(c: records.ObservedCheck, conclusion: str) -> FailedCheck:
+    """Return check `c`, which failed with `conclusion`, as a `resume` for `ci` names it."""
+    return {"number": c.number, "name": c.name, "conclusion": conclusion, "run_id": c.run_id, "url": c.url}
 
 
 def _verdicts(reviews: Collection[records.ObservedReview], trusted: AbstractSet[str]) -> list[VerdictState]:

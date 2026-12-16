@@ -22,7 +22,6 @@ import os
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
-from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, override
 from urllib.error import HTTPError
@@ -32,6 +31,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+
+from canopy.infra import distribution
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.trace import ReadableSpan
@@ -129,7 +130,7 @@ def resource(state_dir: Path, extra: Mapping[str, str]) -> Resource:
     """
     own = {
         "service.name": SERVICE,
-        "service.version": version("canopy"),
+        "service.version": distribution.version(),
         "service.instance.id": instance_id(state_dir) or _PROCESS_INSTANCE,
     }
     return Resource.create({**extra, **own})

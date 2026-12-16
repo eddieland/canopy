@@ -179,3 +179,24 @@ class ConnectorsReport(Model):
     """The kinds of line canopy refused, by source in `runs` order, then the most lines first."""
     previous: ConnectorsPrevious
     """The window before this one, as many days, for a page to say how this one compares."""
+
+
+class ConnectorsSummary(Model):
+    """How each source's runs ended over the window, in the figures a card shows: the report's, without its lists.
+
+    Without the newest short runs, the refused lines, or the window before; each figure is the full report's over the
+    same days.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    sources: list[ConnectorsSource]
+    """Each source that reads, in the order a tick runs them."""
+    runs: list[ConnectorsSourceRuns]
+    """Each source that ran in the window, in the order a tick runs them, then any no longer configured, by name."""
+    per_day: list[ConnectorsDay]
+    """Every day of the window, oldest first."""

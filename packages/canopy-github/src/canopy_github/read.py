@@ -66,6 +66,8 @@ BATCH: Final = 20
 MAX_LABELS: Final = 100
 #: The longest link a `check` line carries: canopy refuses a line with a longer one.
 MAX_URL: Final = 2000
+#: A check's description is cut to this, so its writer cannot make the line too long to read; canopy cuts it shorter.
+MAX_DESCRIPTION: Final = 1000
 
 _REVIEW: Final = """
 fragment Review on PullRequestReview {
@@ -101,8 +103,8 @@ fragment Contexts on StatusCheckRollupContextConnection {
   pageInfo { hasNextPage endCursor }
   nodes {
     __typename
-    ... on CheckRun { name status conclusion databaseId detailsUrl url }
-    ... on StatusContext { context state targetUrl }
+    ... on CheckRun { name status conclusion databaseId detailsUrl url title }
+    ... on StatusContext { context state targetUrl description }
   }
 }
 """
@@ -546,6 +548,8 @@ def _context(ref: Ref, sha: str, node: Mapping[str, object]) -> tuple[int, Mappi
         status, conclusion = _STATUS_STATES.get(state, (state.lower(), None))
         line |= {"name": name, "status": status, "conclusion": conclusion, "run_id": None}
         line["url"] = _url(node.get("targetUrl"))
+        # Its writer's text, which canopy cuts to one line; for display only, as a merge queue's or a sign-off's state.
+        line["description"] = _description(node.get("description"))
         rank = 0
     else:
         name, status, conclusion = text(node.get("name")), text(node.get("status")), text(node.get("conclusion"))
@@ -556,6 +560,8 @@ def _context(ref: Ref, sha: str, node: Mapping[str, object]) -> tuple[int, Mappi
             "conclusion": conclusion.lower() if conclusion else None,
             "run_id": run_id,
             "url": _url(node.get("detailsUrl")) or _url(node.get("url")),
+            # Its output's title, its writer's text, which canopy cuts to one line; for display only.
+            "description": _description(node.get("title")),
         }
         rank = run_id or 0
     return None if name is None else (rank, line)
@@ -567,6 +573,11 @@ def _url(value: object) -> str | None:
     if found is None or not found.startswith("https://") or len(found) > MAX_URL or any(c.isspace() for c in found):
         return None
     return found
+
+
+def _description(value: object) -> str | None:
+    found = text(value)
+    return None if found is None else found[:MAX_DESCRIPTION]
 
 
 def _review(ref: Ref, node: Mapping[str, object]) -> Mapping[str, object]:

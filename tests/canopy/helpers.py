@@ -9,6 +9,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import time
@@ -24,6 +25,7 @@ from rich.console import Console
 
 from canopy.cli.main import main
 from canopy.core import (
+    agent_env,
     checklist_answers,
     config,
     connector_runs,
@@ -53,6 +55,7 @@ from canopy.core.vocab import (
     RunKind,
     RunStatus,
     SourceKind,
+    TicketState,
     TickStatus,
 )
 from canopy.infra import logs, procs, resources
@@ -189,6 +192,42 @@ PRIVATE_PROMPT_VALUES: Final = {
 # Ticks and the journal
 
 
+#: The operator's home, where `permission_rules` expands a pattern's `~/`.
+OPERATOR_HOME: Final = "/home/op"
+
+
+def permission_rules(definition: str) -> list[tuple[str, str, str]]:
+    """The definition's permission rules as OpenCode's `Permission.fromConfig` makes them, in order.
+
+    Each is (permission, path pattern, action): a scalar is its permission's rule for `*`, and a table one rule per
+    pattern, with a leading `~/` expanded to `OPERATOR_HOME`, as OpenCode expands it to the operator's home. Only the
+    frontmatter's two levels canopy writes are read, not YAML in general.
+    """
+    frontmatter = definition.split("---")[1]
+    rules: list[tuple[str, str, str]] = []
+    section = ""
+    inside = False
+    for line in frontmatter.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if line.startswith("permission:"):
+            inside = True
+            continue
+        if not inside or not line.startswith("  "):
+            inside = inside and line.startswith("  ")
+            continue
+        key, _, value = stripped.rpartition(":") if stripped.startswith('"') else stripped.partition(":")
+        key, value = key.strip().strip('"'), value.strip()
+        if line.startswith("    "):
+            rules.append((section, OPERATOR_HOME + key.removeprefix("~") if key.startswith("~/") else key, value))
+        elif value:
+            rules.append((key, "*", value))
+        else:
+            section = key
+    return rules
+
+
 def present[T](value: T | None) -> T:
     """`value`, failing the test if it is None: what a lookup returns when the test knows the row is there."""
     assert value is not None
@@ -260,6 +299,17 @@ def _vcs_read_lately(conn: sqlite3.Connection, minutes: int) -> bool:
         since,
     )
     return bool(query.all(conn))
+
+
+def tracker_unlabels(state: Path, *keys: str) -> None:
+    """The tests' tracker holds `keys` open with no label from its next read on, as a follow-up is filed (DESIGN §18).
+
+    `state` is the `connector_state` fixture's file, which this replaces: the `tracker` source answers for `keys` so,
+    and holds every other ticket labeled, as before.
+    """
+    none: list[dict[str, str]] = []
+    lines = [{"kind": "ticket", "key": key, "title": key, "state": "open", "labels": none} for key in keys]
+    state.write_text(json.dumps({TRACKER_SOURCE: {"lines": lines}}))
 
 
 def tick_starts(runner: procs.Runner | None = None, *, tick_id: int | None = None) -> None:
@@ -460,7 +510,7 @@ def journal_of_answers(conn: sqlite3.Connection, now: datetime) -> None:
     answered(conn, earlier(now, 2), "api", general_types=a.PASSED, newspaper=a.HELD, doc_comments=a.UNANSWERED)
     answered(conn, earlier(now, 1), "api", general_types=a.FIXED, newspaper=a.NOT_APPLICABLE, doc_comments=a.PASSED)
     answered(conn, earlier(now, 0), "web", no_any=a.HELD)
-    answered(conn, earlier(now, 0), "api", general_types=a.PASSED, newspaper=a.FIXED, doc_comments=a.UNANSWERED)
+    answered(conn, earlier(now, 0), "api", general_types=a.PASSED, newspaper=a.FIXED, doc_comments=a.UNASKED)
 
 
 def check_ran(conn: sqlite3.Connection, pr: str, head: str, name: str, conclusion: CheckConclusion, at: str) -> None:
@@ -655,6 +705,21 @@ def tools_of(conn: sqlite3.Connection, table: db.RunTable | Literal["ticks"], ru
     return [(t.tool, t.calls, t.errors, t.result_chars) for t in db.run_tools(conn, table, run_id)]
 
 
+def calls_of(
+    conn: sqlite3.Connection,
+    table: db.RunTable | Literal["ticks"],
+    run_id: int,
+) -> list[tuple[str, bool, str | None]]:
+    """Return a run's tool calls in the order they ended, as (tool, failed, the permission that refused it)."""
+    called = (
+        records.select(records.RunToolCall)
+        .where("run_table = ? AND run_id = ?", table, run_id)
+        .order_by("position")
+        .all(conn)
+    )
+    return [(c.tool, c.failed, c.refused) for c in called]
+
+
 def tools_printed(agent_log: Path, agent: str) -> list[ToolRow]:
     """The rollup of what the fake `agent` (`canopy-worker`, ...) ran: each command a `bash` call returning its stdout.
 
@@ -698,7 +763,7 @@ def proposed(conn: sqlite3.Connection, state_dir: Path, text: str = PLAN, key: s
 
 def plan_prompt(conn: sqlite3.Connection, run_id: int) -> Path:
     """Where a plan run's prompt is: beside its log, as dispatch writes it."""
-    return Path(present(db.get_run(conn, run_id))["log_path"]).with_suffix(".prompt")
+    return Path(present(db.get_run(conn, run_id)).log_path).with_suffix(".prompt")
 
 
 def prompted(conn: sqlite3.Connection, state_dir: Path, prompt: str = PLAN_PROMPT, key: str = KEY) -> int:
@@ -713,18 +778,18 @@ def prompt_of(env: CanopyEnv, run_id: int) -> str:
     return (env.state_dir / "runs" / f"{run_id}.prompt").read_text()
 
 
-def wait_for_run(conn: sqlite3.Connection, run_id: int, timeout: float = 30) -> sqlite3.Row:
+def wait_for_run(conn: sqlite3.Connection, run_id: int, timeout: float = 30) -> db.ShownRun:
     """Wait for a detached run to close its row."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         row = present(db.get_run(conn, run_id))
-        if row["status"] != "running":
+        if row.status is not RunStatus.RUNNING:
             return row
         time.sleep(0.05)
     raise AssertionError(f"run {run_id} still running after {timeout}s")
 
 
-def lifelock_left(row: sqlite3.Row | records.Row, timeout: float = 30) -> bool:
+def lifelock_left(row: records.Row, timeout: float = 30) -> bool:
     """Whether the lifelock file of a closed run is still there once its process has exited.
 
     The process closes its row, then removes the file, then exits, so the file is looked for only after the exit.
@@ -876,7 +941,7 @@ def dispatch_in_tick(conn: sqlite3.Connection, move: Called, *, runner: procs.Ru
         return Dispatched(said, decisions(conn, tick_id))
 
 
-def dispatch_and_run(conn: sqlite3.Connection, move: Called, *, runner: procs.Runner | None = None) -> sqlite3.Row:
+def dispatch_and_run(conn: sqlite3.Connection, move: Called, *, runner: procs.Runner | None = None) -> db.ShownRun:
     """Dispatch as `dispatch_in_tick` does, then do the run in this process, as the detached one would.
 
     Returns:
@@ -928,8 +993,10 @@ class InlineRunner:
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
         if self.timeout_agent and "agent" in args[:3]:
             # As the real runner does, each line goes to `on_line` as it is printed.
@@ -945,8 +1012,10 @@ class InlineRunner:
             timeout=timeout,
             on_start=on_start,
             on_line=on_line,
+            on_err_line=on_err_line,
             stdout_to_file=stdout_to_file,
             max_stdout=max_stdout,
+            unset=unset,
         )
 
     def spawn(self, args: Sequence[str], *, cwd: Path, log_path: Path) -> int:  # noqa: ARG002  (starts nothing)
@@ -1051,6 +1120,7 @@ class Behavior(TypedDict, total=False):
     session: str  # the `sessionID` on each event, with `--format json`
     step_cost: str  # each model call's cost, verbatim JSON, so a test can make it invalid
     errors: str  # a JSON list, each the `error` of an `error` event it prints at the end, with `--format json`
+    resent: str  # the result it reports when canopy continues its session to ask for one again
 
 
 #: The fake's name for each of Behavior's keys, after its FAKE_<ROLE>_ prefix.
@@ -1061,6 +1131,7 @@ BEHAVIOR_SETTINGS: Final = {
     "session": "SESSION",
     "step_cost": "STEP_COST",
     "errors": "ERRORS",
+    "resent": "RESENT",
 }
 
 
@@ -1247,7 +1318,7 @@ def memories(conn: sqlite3.Connection) -> list[records.Memory]:
     return records.fetch_all(conn, records.Memory, sql.frag("SELECT * FROM memories ORDER BY id"))
 
 
-def run_with(conn: sqlite3.Connection, move: Called, **fields: object) -> sqlite3.Row:
+def run_with(conn: sqlite3.Connection, move: Called, **fields: object) -> db.ShownRun:
     """Dispatch and run the dispatch `move`, its worker committing, pushing, and sending `fields`."""
     branch = f"agent/{move.arguments['key']}-work"
     line = worker_result(**fields).replace(BRANCH, branch)
@@ -1346,6 +1417,7 @@ def planner_does(
     result: Mapping[str, object] | None = None,
     tools: Sequence[Called] = (),
     then_tools: Sequence[Called] = (),
+    **behavior: Unpack[Behavior],
 ) -> Iterator[None]:
     """Until the block ends, the fake planner makes the calls `tools` names, writes `plan`, and reports.
 
@@ -1356,7 +1428,7 @@ def planner_does(
     script = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])"
     write = [["python3", "-c", script, plans.WRITTEN, plan]] if plan is not None else []
     line = json.dumps(result if result is not None else {"status": "done", "summary": "planned it"})
-    with scripted("PLANNER", reported(line, [*write, *commands], tools, then_tools)):
+    with scripted("PLANNER", reported(line, [*write, *commands], tools, then_tools), behavior):
         yield
 
 
@@ -1392,6 +1464,28 @@ def blocked_result() -> dict[str, object]:
         "summary": "half done",
         "question": QUESTION,
     }
+
+
+def branch_behind_main(git_pool: GitPool, branch: str = "agent/PROJ-1-work") -> None:
+    """Put `branch` on origin with two commits of its own, and then a commit on `main` it lacks."""
+    seed = git_pool.slots[1]
+    git("checkout", "--quiet", "-b", branch, "origin/main", cwd=seed)
+    for name in ("a", "b"):
+        (seed / f"{name}.txt").write_text(f"{name}\n")
+        git("add", f"{name}.txt", cwd=seed)
+        git("commit", "--quiet", "-m", f"PROJ-1: {name}", cwd=seed)
+    git("push", "--quiet", "origin", branch, cwd=seed)
+    git("checkout", "--quiet", "--detach", "origin/main", cwd=seed)
+    (seed / "m.txt").write_text("m\n")
+    git("add", "m.txt", cwd=seed)
+    git("commit", "--quiet", "-m", "main moves on", cwd=seed)
+    git("push", "--quiet", "origin", "HEAD:refs/heads/main", cwd=seed)
+    git("checkout", "--quiet", "--detach", cwd=seed)
+
+
+def commit_file(name: str) -> list[str]:
+    """The worker's commit that adds `NAME.txt`, holding its name, as `PROJ-1: NAME`."""
+    return ["sh", "-c", f"echo {name} > {name}.txt && git add {name}.txt && git commit --quiet -m 'PROJ-1: {name}'"]
 
 
 def commit_and_push(branch: str, message: str = "PROJ-1: the change") -> list[list[str]]:
@@ -1485,6 +1579,47 @@ def overseer_titles(agent_log: Path) -> list[str]:
 def commands_run(agent_log: Path) -> list[list[dict[str, Any]]]:
     """The commands each fake agent run ran, in order: each one's argv, exit code, stdout, and stderr."""
     return [run["commands"] for run in agent_runs(agent_log)]
+
+
+#: What a loop started from an editor's integrated terminal hands each process it starts (TRUST_MODEL T4): the editor's
+#: askpass and sockets, the operator's terminal and display, and their editor and pager.
+EDITORS_TERMINAL: Final = {
+    "GIT_ASKPASS": "/editor/askpass.sh",
+    "SSH_ASKPASS": "/editor/ssh-askpass.sh",
+    "VSCODE_GIT_IPC_HANDLE": "/run/user/1000/vscode-git.sock",
+    "VSCODE_IPC_HOOK_CLI": "/run/user/1000/vscode-ipc.sock",
+    "TERM_PROGRAM": "vscode",
+    "TERM_PROGRAM_VERSION": "1.99.0",
+    "TERM": "xterm-256color",
+    "COLORTERM": "truecolor",
+    "GPG_TTY": "/dev/pts/3",
+    "DISPLAY": ":0",
+    "WAYLAND_DISPLAY": "wayland-0",
+    "EDITOR": "vi",
+    "PAGER": "less",
+}
+#: What `saw` gives for a process canopy starts, as an agent or as the operator's command in a slot, in a loop started
+#: with `EDITORS_TERMINAL`: canopy's variables that keep it from prompting, paging, or starting an editor, and none of
+#: the editor's, the terminal's, or the display's. The operator's `EDITOR` is answered as any other editor is.
+AS_AN_AGENT: Final[Mapping[str, str | None]] = {**dict.fromkeys(EDITORS_TERMINAL), **agent_env.ENV}
+#: A command that prints the whole environment it runs with, as one line of JSON, for `saw`.
+PRINTS_ENV: Final = ["python3", "-c", "import json, os; print(json.dumps(dict(os.environ)))"]
+
+
+def writes_env(path: Path) -> str:
+    """A command line, for config, that writes the whole environment it runs with to `path`, as JSON, for `saw`."""
+    script = "import json, os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(os.environ)))"
+    return shlex.join(["python3", "-c", script, str(path)])
+
+
+def saw(printed: str) -> dict[str, str | None]:
+    """What a process saw of the variables `AS_AN_AGENT` names, from what `PRINTS_ENV` or `writes_env` gave of it.
+
+    Returns:
+        Each variable's value, None for one it did not have.
+    """
+    environ: dict[str, str] = json.loads(printed.strip().splitlines()[-1])
+    return {name: environ.get(name) for name in AS_AN_AGENT}
 
 
 def state_block(agent_log: Path) -> dict[str, Any]:
@@ -1919,3 +2054,33 @@ def main_moves(git_pool: GitPool, name: str) -> None:
     git("add", f"{name}.txt", cwd=seed)
     git("commit", "--quiet", "-m", f"main: {name}", cwd=seed)
     git("push", "--quiet", "origin", "HEAD:refs/heads/main", cwd=seed)
+
+
+def done_and_merged(conn: sqlite3.Connection, *prs: str, key: str = KEY, state: PrState = PrState.MERGED) -> None:
+    """Ticket `key` is done, open in the tracker, with a unit for each of `prs`, `READ_PR` if none, read as `state`."""
+    now = db.format_time(datetime.now(UTC))
+    with db.transaction(conn):
+        db.set_ticket(conn, key, "acme", done=True)
+        records.insert(
+            records.ObservedTicket,
+            key=key,
+            title=key,
+            body="",
+            state=TicketState.OPEN,
+            labels="[]",
+            blockers="[]",
+            observed_at=now,
+        ).or_replace().run(conn)
+        for n, url in enumerate(prs or (READ_PR,)):
+            repo = f"repo{n}"
+            records.insert(records.TicketUnit, ticket_key=key, repo=repo, pr_url=url).or_replace().run(conn)
+            records.insert(
+                records.ObservedPr,
+                url=url,
+                repository="acme/repo",
+                number=int(url.rsplit("/", 1)[-1]),
+                state=state,
+                draft=False,
+                author="op",
+                observed_at=now,
+            ).or_replace().run(conn)

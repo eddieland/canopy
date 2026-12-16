@@ -35,6 +35,7 @@ from canopy.core.pools import (
     Lease,
     PoolError,
     Process,
+    RefusedError,
     ReturnOutcome,
     Slot,
     given_back,
@@ -211,23 +212,24 @@ class CanopyPool:
             The slot's new path.
 
         Raises:
-            PoolError: It is not a worktree of this clone canopy can vouch for, has changes or a process in it, the
-                pool is at its bound, or git could not move it.
+            RefusedError: It is not a worktree of this clone canopy can vouch for, has changes or a process in it, or
+                the pool is at its bound.
+            PoolError: Whether a process is in it could not be told, or git could not move it.
         """
         with self._locked():
             if not _sound(self.clone, path):
-                raise PoolError(f"{path} is not a worktree of {self.clone} whose git link canopy can vouch for")
+                raise RefusedError(f"{path} is not a worktree of {self.clone} whose git link canopy can vouch for")
             if self._dirty(path):
-                raise PoolError(f"{path} has changes")
+                raise RefusedError(f"{path} has changes")
             try:
                 if cwds.inside(self.runner, path):
-                    raise PoolError(f"{path} has a process in it")
+                    raise RefusedError(f"{path} has a process in it")
             except cwds.CwdError as e:
                 raise PoolError(str(e)) from e
             rows = self._rows()
             bound = self.slots if self.slots is not None else MAX_SLOTS
             if len(rows) >= bound:
-                raise PoolError(self._full(len(rows), bound))
+                raise RefusedError(self._full(len(rows), bound))
             number = max((int(r.name) for r in rows if r.name.isdigit()), default=0) + 1
             while (self.directory / str(number)).exists():
                 number += 1

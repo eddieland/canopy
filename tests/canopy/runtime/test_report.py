@@ -1,7 +1,9 @@
 """What any runtime reports, built the same way whatever printed it: the model calls' total and the tools' rollup."""
 
+from unittest import mock
+
 from canopy.runtime import report
-from canopy.runtime.report import Call, ToolUse, Usage
+from canopy.runtime.report import Call, CallEnded, ToolUse, Usage
 
 
 def test_the_calls_total_is_their_sum_with_the_peak_and_the_first_call() -> None:
@@ -42,6 +44,37 @@ def test_a_tools_name_is_one_printable_line_and_their_number_is_bounded() -> Non
     assert len(rolled) == report.MAX_TOOLS + 1
     # The calls of every tool past the bound count together, under a name no runtime gives a tool.
     assert rolled[-1] == ToolUse(report.OTHER_TOOLS, calls=8, errors=0, result_chars=8)
+
+
+def test_each_tool_call_is_kept_in_the_order_it_ended_with_the_permission_that_refused_it() -> None:
+    tools = report.Tools()
+    tools.add("bash", error=False, said="ok")
+    tools.add("bash", error=True, said="Permission denied: external_directory", refused="external_directory")
+    tools.add("edit", error=True, said="old text not found")
+    # A refusal counts only on a call that failed, and its name is kept as a tool's is.
+    tools.add("read", error=False, said="x", refused="external_directory")
+    tools.add("webfetch", error=True, said="no", refused="web\x1b[31m\nfetch")
+    assert tools.ordered == (
+        CallEnded("bash", failed=False),
+        CallEnded("bash", failed=True, refused="external_directory"),
+        CallEnded("edit", failed=True),
+        CallEnded("read", failed=False),
+        CallEnded("webfetch", failed=True, refused="web[31mfetch"),
+    )
+
+
+def test_the_calls_kept_in_order_are_bounded_and_each_still_counts_in_its_rollup() -> None:
+    tools = report.Tools()
+    with mock.patch.object(report, "MAX_ORDERED_CALLS", 3):
+        for name in ("a", "b", "c", "d", "e"):
+            tools.add(name, error=False, said="")
+    assert [c.tool for c in tools.ordered] == ["a", "b", "c"]
+    assert sum(t.calls for t in tools.rolled_up) == 5
+    # A call past `MAX_TOOLS` is named in order as its rollup names it.
+    many = report.Tools()
+    for i in range(report.MAX_TOOLS + 1):
+        many.add(f"mcp_{i}", error=False, said="")
+    assert many.ordered[-1].tool == report.OTHER_TOOLS
 
 
 def test_a_session_id_is_one_canopy_prints() -> None:

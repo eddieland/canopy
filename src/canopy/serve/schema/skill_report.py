@@ -187,3 +187,33 @@ class SkillsReport(Model):
     """Each agent that ran, canopy's own first, then any other by name."""
     previous: SkillsPrevious
     """The window before this one, as many days, for a page to say how this one compares."""
+
+
+class SkillsSummary(Model):
+    """Which skills the window's runs were offered and loaded, in the figures a card shows: the report's, no lists.
+
+    Nor the window before; each figure is the full report's over the same days, every count of tokens an estimate.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    offered: int
+    """How many skills a run was offered."""
+    unused: int
+    """How many of those no run loaded."""
+    uncountable: int
+    """How many of those a load of is not counted under its name, so none of them is known never loaded: the full
+    report's skills offered and not `countable`."""
+    loads: int
+    """The loads, of every skill canopy could name."""
+    listed: int
+    """The runs the runtime answered for that were offered a skill: what a front matter cost could be counted over."""
+    counted: int
+    """Of those, the runs a front matter cost is counted over."""
+    est_call_tokens: int | None
+    """About how many tokens the skills' front matter added to one model call of a run offered a skill, the counted
+    runs' mean: an estimate, characters over 4. None when no model call is counted."""

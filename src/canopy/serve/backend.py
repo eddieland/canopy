@@ -8,7 +8,8 @@ SIGHUP does) or for a tick now (`loop.tick_now`, as `t` does), the attempt and r
 theirs, so `canopy loop` passes them in, and `python -m canopy.serve --mock` passes stand-ins over its seeded journal.
 Reading a pool is the pool's own `status` unless told otherwise, and the models and the skills the runtime lists its
 own answers: the mock has no pool or runtime to ask. The server keeps the model list it read for a
-few minutes (`Backend.model_list`), since each read starts the runtime; a run's dispatch reads its own.
+few minutes (`Backend.model_list`), since each read starts the runtime; a run's dispatch reads its own. It keeps the
+monthly report's months that have ended too (`closed_months`), since each costs seconds to read on a long journal.
 
 The loop's config and workspace map are read by each request as it opens, and replaced when the loop reads them again
 (`use`), so a request runs on one config throughout, the one the loop runs on.
@@ -19,7 +20,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -36,8 +37,10 @@ from canopy.runtime import models as runtime_models
 from canopy.runtime import offerings
 from canopy.runtime.agents import Skills
 from canopy.serve import host
+from canopy.serve.closed_months import ClosedMonths
 from canopy.serve.host import Samples
 from canopy.serve.processes import ProcessWatch
+from canopy.serve.single_flight import SingleFlight
 
 if TYPE_CHECKING:
     from canopy.core import records
@@ -51,6 +54,9 @@ if TYPE_CHECKING:
 #: Seconds the server serves a model list the runtime gave before it asks the runtime again: long enough that opening
 #: the ticket page's menus one after another starts it once, short enough to see a provider set up meanwhile.
 MODEL_LIST_SECONDS: Final = 300.0
+#: How many heavy reads, such as the monthly report, compute at once (`Backend.heavy_read`): more under one GIL finish
+#: none sooner, and slow the loop's own threads.
+HEAVY_READS_AT_ONCE: Final = 2
 
 
 def _status(ctx: Context, repo: str) -> Sequence[pools.Slot]:
@@ -216,11 +222,21 @@ class Backend:
     #: The machine's processes, for the system resources page, each measured against the read before (processes.py).
     #: The mock's are a fixed list, as its machine is.
     processes: Callable[[], HostProcesses] = field(default_factory=lambda: ProcessWatch().read)
-    #: Seconds on a clock that only moves forward, for how long a model list read from the runtime is served.
+    #: Seconds on a clock that only moves forward, for how long a model list read from the runtime, and a month the
+    #: monthly report read, are served.
     monotonic: Callable[[], float] = field(default=time.monotonic)
     #: Held while a recording is transcribed (dictation.py), so a second is refused rather than started beside it: a
     #: speech model is the heaviest thing the server runs, and the operator records one field at a time.
     dictating: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
+    #: The heavy reads computing now, each joined by the requests that ask for it meanwhile (`heavy_read`).
+    _heavy: SingleFlight = field(
+        default_factory=lambda: SingleFlight(HEAVY_READS_AT_ONCE),
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    #: The months the monthly report read that had ended, each served again while nothing it was read from changed.
+    closed_months: ClosedMonths = field(default_factory=ClosedMonths, init=False, repr=False, compare=False)
     #: Held while `config` and `workspace` are read or replaced, so a request never gets one of each.
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
     #: Held while the model list is looked up or read, so requests that find none kept start one runtime, not one each.
@@ -274,6 +290,24 @@ class Backend:
         """Serve `config` and `workspace` from the next request on: the loop read its config again."""
         with self._lock:
             self.config, self.workspace = config, workspace
+
+    def heavy_read[T](self, key: Hashable, read: Callable[[Context], T]) -> T:
+        """`read` on a Context of its own, computed once for every request that asks for `key` while it runs.
+
+        A request that finds `key` computing waits for that computation's result, or its exception, rather than
+        starting another: a sync handler runs on after its browser gives up, so a reload would otherwise add one. At
+        most HEAVY_READS_AT_ONCE compute at once, the rest waiting their turn without a connection open. Nothing is
+        kept once one ends.
+
+        Returns:
+            What `read` returned, for this request or the one that started the computation.
+        """
+
+        def opened() -> T:
+            with self.open() as ctx:
+                return read(ctx)
+
+        return self._heavy.run(key, opened)
 
     def read_host(self) -> HostResources:
         """The machine the loop runs on, read now on the config and workspace served now.

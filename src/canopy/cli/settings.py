@@ -39,7 +39,8 @@ def cmd_show(click_ctx: click.Context, *, as_json: bool) -> int:
     """Print each number, switch, and choice in the config, each chore's too, with its default and the file that set it.
 
     A key that holds text, a command, a path, or a table of those is left out: it may name a host or carry a token, and
-    an agent may read what this prints. Bounds and choices are the schema's.
+    an agent may read what this prints. `trust.trusted_reviewers` is shown all the same, so you can see whether it
+    lists `canopy:review`. Bounds and choices are the schema's.
     """
     ctx = open_context(click_ctx)
     if as_json:
@@ -99,7 +100,10 @@ def render(found: Collection[Setting], files: tuple[Path, Path, Path]) -> list[s
         Its lines, without line ends.
     """
     lines = [
-        "Numbers, switches, and choices, each chore's too; text, commands, and paths are left out. Later files win:",
+        (
+            "Numbers, switches, and choices, each chore's too, and the trusted reviewers; other text, commands, and "
+            "paths are left out. Later files win:"
+        ),
         *(
             f"  {layer} file: {path}{'' if path.exists() else ' (none)'}"
             for layer, path in zip(settings.Layer, files, strict=True)

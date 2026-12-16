@@ -7,7 +7,8 @@ a decision, as every guard's is:
 
 - `stale`: a subject the dispatch rests on was not observed within `connect.max_age_minutes`: a public ticket, the PR of
   each unit a `resume` names, and the PRs of the ticket a stacked dispatch's `base` is the branch of.
-- `unauthorized`: the label was not observed on the ticket; a `resume` for `reply` covers no new comment by an
+- `unauthorized`: the ticket carried no queue label when last observed, or the label the dispatch names was not observed
+  on it; a `resume` for `reply` covers no new comment by an
   authorized replier that is not a worker's, nor a new operator message or comment on one of the ticket's artifacts
   that is authority (DESIGN §38); a `resume` for `review` covers no
   feedback by a trusted reviewer, nor the canopy review it names with `canopy:review` trusted, or covers someone else's
@@ -18,6 +19,9 @@ a decision, as every guard's is:
 - `handled`: a `resume` for `ci` alone has no failure at its PR's head that a worker has not had: each is at or behind
   the unit's `ci` cursor, or repeats, at the same head and context, one that is, so a re-run that went red to red
   starts nothing (PRIOR_ART, CI newness).
+
+A dispatch that names no label takes the first of `tracker.labels` observed on the ticket (`check`), so the overseer
+need not copy one from the block; one it names is kept, and §8's guard holds it to the configured ones.
 
 A `resume` moves each cursor of its reasons it leaves out to the newest item of that kind the block showed, short of the
 first one these checks would refuse it to cover (`default_cursors`, DESIGN §37): an item past the block's bound, or an
@@ -56,7 +60,6 @@ from typing import TYPE_CHECKING
 from canopy.core import conversation, db, item_numbers, notice, observe, passed_reviews, records, review_runs
 from canopy.core.config import CANOPY_REVIEWER
 from canopy.core.vocab import CheckStatus, Decider, PassReason, ResumeReason, ReviewItem, RunKind
-from canopy.core.workspace import CheckRole
 from canopy.loop import observations, phases
 from canopy.runs import artifact_authority, drafts
 from canopy.runs.dispatch import Refusal
@@ -81,24 +84,28 @@ def check(
     cursors: Mapping[str, str],
     review_run: int | None,
     base: str | None,
-) -> None:
-    """Refuse a dispatch whose claims the observations at `now` do not bear out.
+) -> str | None:
+    """Refuse a dispatch whose claims the observations at `now` do not bear out, and return the label it rests on.
 
     `cursors` are the ones the dispatch moves, by name; a unit's (`review`, `ci`) is of the one repository in `repos`.
-    A label left out, a reason on another kind, and a cursor without its reason are left to §8's guards.
+    A label not configured, a reason on another kind, and a cursor without its reason are left to §8's guards.
+
+    Returns:
+        The queue label for §8's guard: `label` if named, else the first of `tracker.labels` observed on the ticket;
+        `label` as given for a private ticket, or one the journal does not hold.
 
     Raises:
         Refusal: `stale`, `unauthorized`, `unobserved`, or `handled`, as the module says.
     """
     if conversation.start_of(ctx.conn, key) is not None:
         # Private, or stopped, which the dispatch guard refuses: its start record, not an observation, authorizes it.
-        return
+        return label
     record = db.get_ticket(ctx.conn, key)
     if record is None:
-        return
+        return label
     reader = observations.Reader.read(ctx, phases.recorded(ctx.conn, tick_id), now, [record])
     units = {u["repo"]: u for u in reader.units(key)}
-    _check_subjects(ctx, reader, key, kind=kind, label=label, repos=repos, units=units, base=base)
+    label = _check_subjects(ctx, reader, key, kind=kind, label=label, repos=repos, units=units, base=base)
     one = repos[0] if len(set(repos)) == 1 else None
     pr = _fresh_pr(units.get(one)) if one is not None else None
     _check_comment(reader, record, cursors.get("comment"))
@@ -108,7 +115,7 @@ def check(
     review = _Review.read(reader, pr, unit, cursors.get("review"), review_run)
     review.check_named()
     if kind != RunKind.RESUME:
-        return
+        return label
     if set(reasons) == {ResumeReason.CI} and pr is not None and unit is not None:
         _check_handled(ctx, reader, pr, unit)
     if ResumeReason.REPLY in reasons:
@@ -116,6 +123,7 @@ def check(
     gated = ResumeReason.REVIEW in reasons and ctx.config.policy.feedback_plan != "approve"
     if gated and pr is not None:
         review.check_authority(ctx, record, cursors.get("message"))
+    return label
 
 
 def check_cursors(
@@ -348,8 +356,11 @@ def _check_subjects(
     repos: Sequence[str],
     units: Mapping[str, observations.UnitObservation],
     base: str | None,
-) -> None:
-    """Refuse a dispatch that rests on a stale subject, or names a label not observed on its ticket.
+) -> str:
+    """Refuse a dispatch that rests on a stale subject, or on a queue label not observed on its ticket.
+
+    Returns:
+        The queue label the dispatch rests on (`_check_label`).
 
     Raises:
         Refusal: `stale` or `unauthorized`.
@@ -357,12 +368,12 @@ def _check_subjects(
     ticket = reader.ticket(key)
     if ticket["observed"] != "fresh":
         raise Refusal("stale", _stale(key, ticket.get("why")))
-    if label is not None:
-        _check_label(reader.observed[key], key, label)
+    found = _check_label(ctx.config.tracker.labels, reader.observed[key], key, label)
     if kind == RunKind.RESUME:
         _check_units(reader, key, repos, units)
     if base is not None:
         _check_blocker(ctx, reader, key, base)
+    return found
 
 
 def _stale(what: str, why: str | None) -> str:
@@ -373,20 +384,32 @@ def _stale(what: str, why: str | None) -> str:
     )
 
 
-def _check_label(seen: records.ObservedTicket, key: str, label: str) -> None:
-    """Refuse a label the tracker source did not observe on the ticket, matched case-insensitively (D051).
+def _check_label(labels: Iterable[str], seen: records.ObservedTicket, key: str, label: str | None) -> str:
+    """Return the queue label observed on the ticket that a dispatch rests on, matched case-insensitively (D051).
 
-    The refusal names no label, as the guard against config names none: the overseer reads them in the block.
+    `labels` are `tracker.labels`. A label named must be one the tracker source observed; with none named, one of
+    `labels` must be. Neither refusal names a configured label, as the guard against config does not: the overseer
+    reads them in the block. It names when the observation was read instead.
+
+    Returns:
+        `label` if named, else the configured spelling of the first of `labels` observed.
 
     Raises:
         Refusal: `unauthorized`.
     """
     observed = {str(x["name"]).casefold() for x in phases.labels_of(seen)}
+    read = f"when the tracker source last read it, at {seen.observed_at}"
+    if label is None:
+        found = next((c for c in labels if c.casefold() in observed), None)
+        if found is None:
+            raise Refusal("unauthorized", f"{key} carried no queue label {read}; nothing authorizes a run of it")
+        return found
     if label.casefold() not in observed:
         raise Refusal(
             "unauthorized",
-            f"{label!r} was not on {key} when the tracker source last read it; name a queue label observed on it",
+            f"{label!r} was not on {key} {read}; name a queue label observed on it, or leave label out",
         )
+    return label
 
 
 def _check_units(
@@ -460,7 +483,7 @@ def _check_comment(reader: observations.Reader, record: records.Ticket, cursor: 
 
 
 def _check_ci(reader: observations.Reader, pr: observations.PrObservation, cursor: str | None) -> None:
-    """Refuse a `ci` cursor that is the number of no check run observed at the PR's head, as the block shows its checks.
+    """Refuse a `ci` cursor that is the number of no check's run observed at the PR's head, as the block shows them.
 
     Raises:
         Refusal: `unobserved`.
@@ -485,11 +508,11 @@ def _check_handled(
     """Refuse a `resume` for CI alone when every failure at the PR's head is one a worker already had (DESIGN §35).
 
     A failure was had when its run is at or behind the unit's `ci` cursor, a journal number, or when a failure of the
-    same context at the same head is, as `observed_check_runs` keeps them: a re-run that went red again. Every failure
-    is new while the cursor is empty, as the derivation reads them. One with no run, a commit status, is new here too,
-    though the derivation shows it only while the cursor is empty: with no run to compare, the guard lets it through
-    rather than refuse what it cannot tell had. A check its repository gives a role other than CI is not CI, and a
-    head with no failure is not refused here.
+    same context at the same head is, as `observed_check_runs` and `observed_status_runs` keep them: a re-run that went
+    red again. Every failure is new while the cursor is empty, as the derivation reads them. One with no number, a
+    status run that ended before runs were numbered, is new here too, though the derivation shows it only while the
+    cursor is empty: with no run to compare, the guard lets it through rather than refuse what it cannot tell had. A
+    check its repository gives a role other than CI is not CI, and a head with no failure is not refused here.
 
     Raises:
         Refusal: `handled`.
@@ -498,13 +521,15 @@ def _check_handled(
     if cursor is None:
         return
     failed = _failed_at_head(ctx, reader, pr, unit.repo)
-    query = records.select(records.ObservedCheckRun).where(
-        "pr_url = ? AND head_sha = ? AND number <= ?",
-        pr["url"],
-        pr["head"],
-        cursor,
-    )
-    runs = query.all(ctx.conn)
+    url, head = pr["url"], pr["head"]
+    runs = [
+        *records.select(records.ObservedCheckRun)
+        .where("pr_url = ? AND head_sha = ? AND number <= ?", url, head, cursor)
+        .all(ctx.conn),
+        *records.select(records.ObservedStatusRun)
+        .where("pr_url = ? AND head_sha = ? AND number <= ?", url, head, cursor)
+        .all(ctx.conn),
+    ]
     behind = {r.name for r in runs if r.conclusion in observe.FAILED}
     if not failed or any(c.number is None or (c.number > cursor and c.name not in behind) for c in failed):
         return
@@ -524,7 +549,8 @@ def _failed_at_head(
 ) -> list[records.ObservedCheck]:
     """The CI checks that failed at a PR's head: those its repository gives no other role (DESIGN §30).
 
-    A check that waits on a person, gates the merge, or is ignored is not CI.
+    A check that waits on a person, gates the merge, or is ignored is not CI. An advisory one's failure is CI's only
+    where its repository says so.
 
     Returns:
         The checks, in the order the block reads them.
@@ -534,7 +560,7 @@ def _failed_at_head(
         c
         for c in reader.checks.get(pr["url"], [])
         if c.head_sha == pr["head"]
-        and roles.get(c.name, CheckRole.CI) is CheckRole.CI
+        and roles.fails_ci(c.name)
         and c.status is CheckStatus.COMPLETED
         and c.conclusion in observe.FAILED
     ]

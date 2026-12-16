@@ -148,3 +148,27 @@ class ToolsReport(Model):
     """Each agent that ran, canopy's own first, then any other by name."""
     previous: ToolsPrevious
     """The window before this one, as many days, for a page to say how this one compares."""
+
+
+class ToolsSummary(Model):
+    """Which MCP servers and tools the window's runs were offered and called, in the figures a card shows: no lists.
+
+    Nor the window before; each figure is the full report's over the same days.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    servers: int
+    """How many MCP servers a run was offered."""
+    tools: int
+    """How many of the runtime's own tools a run was offered."""
+    unused: int
+    """How many of those servers and tools no run called."""
+    calls: int
+    """The tool calls, of every tool, in every run."""
+    errors: int
+    """Of those, the calls that failed."""

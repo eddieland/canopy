@@ -5,16 +5,16 @@
 //
 // The agent runtime loads it from canopy's snapshot of its definitions, inside every agent process, sandboxed or not
 // (TRUST_MODEL T4). So it is plain JavaScript that imports nothing but the runtime's own `node:fs`, and that only when
-// a job reads a file canopy wrote, so it loads with no network; and each job does as little as it can: it reads only
-// what it is handed for that job (the clock, CANOPY_DEADLINE, the time, and a shell call's timeout; the nudge,
-// CANOPY_RUN_ID and each call's tool and session, and in a run that follows a plan, CANOPY_PLAN and the steps of each
-// `status` call; the answer, the wrap-up, and the message, CANOPY_RUN_ID and each its one file canopy writes in the
-// directory CANOPY_ANSWERS names; the directory, a shell call's command and working directory; the wait, the MCP
-// servers' names and states and the tools' names; the model, the session's agent, its model, and the models the
-// runtime lists; the refusal, a refused call's permission and resources), changes only
-// what its hook is handed, writes no file, refuses no call, and grants no tool. Each job's hooks run in its own try, in
-// the order of `JOBS`, so a job that throws neither fails a call that has already run nor keeps the jobs after it from
-// theirs.
+// a job reads a file canopy wrote or looks a directory up, so it loads with no network; and each job does as little as
+// it can: it reads only what it is handed for that job (the clock, CANOPY_DEADLINE, the time, and a shell call's
+// timeout; the nudge, CANOPY_RUN_ID and each call's tool and session, and in a run that follows a plan, CANOPY_PLAN and
+// the steps of each `status` call; the answer, the wrap-up, and the message, CANOPY_RUN_ID and each its one file canopy
+// writes in the directory CANOPY_ANSWERS names; the directory, a shell call's command and working directory, and
+// whether a directory its leading `mkdir -p` names is there; the wait, the MCP servers' names and states and the tools'
+// names; the model, the session's agent, its model, and the models the runtime lists; the refusal, a refused call's
+// permission and resources, and a refused shell call's command), changes only what its hook is handed, writes no file,
+// refuses no call, and grants no tool. Each job's hooks run in its own try, in the order of `JOBS`, so a job that
+// throws neither fails a call that has already run nor keeps the jobs after it from theirs.
 //
 // Its second is the nudge (DESIGN §41): in a worker's, planner's, reviewer's, or one-off task's run, after a number of
 // tool calls with no call of canopy's `status` tool, one line on the next tool call's result asks the agent to post an
@@ -26,7 +26,7 @@
 //
 // Its fourth is the directory (DESIGN §33): a shell command that opens with `cd <dir> &&` runs with that directory as
 // its working directory instead, which the runtime checks as it checks the `cd`, so the rest of the command is checked
-// from where it runs.
+// from where it runs; so does one that opens `mkdir -p <dir> && cd <dir> &&` when the directory is already there.
 //
 // Its fifth is the wrap-up (DESIGN §22): in a run that keeps its progress, once the operator stops its ticket and asks
 // it to wrap up, one line on the next tool call's result asks the agent to keep its work and report its result.
@@ -46,8 +46,8 @@
 //
 // Its eighth is the refusal (DESIGN §33): a call the run's permission rules refuse, which the runtime reports to the
 // agent as no more than `Permission denied:` and the permission, also says what it asked for and that the refusal is
-// on purpose, not to be tried another way (`explain`); it reads the refusal's permission and resources, and changes
-// only the reason the agent is told.
+// on purpose, not to be tried another way (`explain`); it reads the refusal's permission and resources, and a refused
+// shell call's command, and changes only the reason the agent is told.
 //
 // OpenCode loads it by its one export, the default: its id, and `setup`, which registers the jobs' hooks. It calls no
 // other export, so the file has none.
@@ -129,10 +129,23 @@ const LETTER = /^[A-E]$/;
 /** The shell tool, by its name and by the other the runtime takes a call of it under. */
 const SHELL_TOOLS = new Set(["shell", "bash"]);
 /**
- * A command's leading `cd` and the `&&` after it: its directory written plainly, in single quotes, or in double quotes
- * with nothing the shell would expand, and the space after the `&&`, a newline included.
+ * A directory as the directory's job reads one: written plainly, in single quotes, or in double quotes with nothing the
+ * shell would expand, as three groups, of which one matches.
  */
-const LEADING_CD = /^\s*cd[ \t]+(?:([\w./@%+=:,][\w./@%+=:,-]*)|'([^'\n]*)'|"([^"$`\\\n]*)")[ \t]*&&\s*/;
+const DIR = /(?:([\w./@%+=:,][\w./@%+=:,-]*)|'([^'\n]*)'|"([^"$`\\\n]*)")/.source;
+/**
+ * A command's leading `cd` and the `&&` after it: its directory, as `DIR` reads it, and the space after the `&&`, a
+ * newline included.
+ */
+const LEADING_CD = new RegExp(String.raw`^\s*cd[ \t]+${DIR}[ \t]*&&\s*`);
+/** A command's leading `mkdir -p` of one directory, as `DIR` reads it, and the `&&` and space after it. */
+const LEADING_MKDIR = new RegExp(String.raw`^\s*mkdir[ \t]+-p[ \t]+${DIR}[ \t]*&&\s*`);
+/**
+ * A `cd` where a command of the shell starts: the command's start, after `;`, `&`, `|`, `(`, `{`, `!`, or a line's
+ * end, or after `then`, `do`, or `else`. Not a parse: a `cd` in quotes or a comment matches too, which only gives a
+ * call refused anyway the more specific line.
+ */
+const A_CD = /(?:^|[;&|({!\n]|(?:^|\s)(?:then|do|else))\s*cd(?=$|[\s;&|)])/;
 /** The longest a session's first prompt waits on MCP servers still connecting, in milliseconds. */
 const MCP_WAIT_MS = 30_000;
 /** The longest it waits, once none is connecting, for a connected server's tools to be registered. */
@@ -156,6 +169,14 @@ const REFUSED = new Map([
     ["execute", "This agent has no code mode, which can reach the web."],
     ["task", "This agent starts no subagents."],
 ]);
+/** What the reason says instead of the line every refusal ends with, for a shell command refused as leaving the
+ * agent's directory that holds a `cd` past its leading ones: the runtime checks it from where it starts. */
+const CD_REFUSED =
+    `${MARK} Every path in a shell command is checked from where the command starts, its \`workdir\`, not from` +
+    " where a `cd` earlier in it went, so one inside once that `cd` is followed can still be refused as outside. Run" +
+    " what follows the `cd` as a call of its own, with that directory as its `workdir` or given to a tool's `-C`;" +
+    " make a directory the command creates first, in a call of its own. A path outside the directories this run may" +
+    " reach is refused on purpose: do not try it another way.";
 
 /**
  * Each job the plugin does, in the order its hooks run: a function that returns its hooks.
@@ -627,7 +648,9 @@ function answerLine(text) {
  * from it, as it checks any call's. So it reaches nothing the `cd` could not, and a `cd` out of the agent's directory
  * is refused as before. Only a directory written plainly moves, letters, digits, and `._/@%+=:,-`, or quoted with none
  * of `$`, `` ` ``, `\`, or a quote inside; anything else, `cd -`, `cd ~`, and a `cd` with an option among them, leaves
- * the command as it is. It reads and changes only the shell call's command and working directory.
+ * the command as it is. A `mkdir -p <dir> &&` before a `cd` into the same directory does nothing once the directory is
+ * there, so then the job drops it and moves the `cd` (`withoutMade`). It reads and changes only the shell call's
+ * command and working directory, and reads only whether that one directory is there.
  *
  * @returns {Job} The directory's hooks.
  */
@@ -642,18 +665,93 @@ function workdir() {
             if (typeof call.command !== "string") {
                 return;
             }
-            const moved = leadingCd(call.command);
+            const named = typeof call.workdir === "string" && call.workdir !== "" ? call.workdir : null;
+            const moved = leadingCd(await withoutMade(call.command, named));
             if (moved === null) {
                 return;
             }
-            let dir = typeof call.workdir === "string" && call.workdir !== "" ? call.workdir : null;
+            let dir = named;
             for (const each of moved.dirs) {
-                dir = dir === null || each.startsWith("/") ? each : `${dir.replace(/\/+$/, "")}/${each}`;
+                dir = joined(dir, each);
             }
             call.command = moved.rest;
             call.workdir = dir;
         },
     };
+}
+
+/**
+ * The command without its leading `mkdir -p <dir> &&` when a `cd` into that same directory follows it and the directory
+ * is already there, the command as it is otherwise.
+ *
+ * Such a `mkdir` does nothing, so the command runs the same without it, and the `cd` after it can move; a directory the
+ * `mkdir` would make stays in the command, since a call cannot start in a directory that is not there yet, and the job
+ * writes no file to make it. The directory is looked up from `workdir`, the working directory the call names, or from
+ * where the agent runs when it names none, as the shell would make it, and only when it is inside where the agent runs
+ * (`inside`); a name that opens with `-`, which `mkdir` would read as an option, stays too.
+ *
+ * @param {string} command
+ * @param {string | null} workdir
+ * @returns {Promise<string>}
+ */
+async function withoutMade(command, workdir) {
+    const found = LEADING_MKDIR.exec(command);
+    if (found === null) {
+        return command;
+    }
+    const [whole, plain, single, double] = found;
+    const made = plain ?? single ?? double ?? "";
+    const rest = command.slice(whole.length);
+    const cd = leadingCds(rest).dirs[0];
+    const target = joined(workdir, made);
+    if (made === "" || made.startsWith("-") || cd !== made || !inside(target) || !(await isDirectory(target))) {
+        return command;
+    }
+    return rest;
+}
+
+/**
+ * Whether `path` is in the agent's directory as written, with no `..` in it: relative, or under where the agent runs.
+ * The job looks up no other path, so whether a directory outside is there never changes what the agent is told.
+ *
+ * @param {string} path
+ * @returns {boolean}
+ */
+function inside(path) {
+    if (path.split("/").includes("..")) {
+        return false;
+    }
+    if (!path.startsWith("/")) {
+        return true;
+    }
+    const here = process.cwd().replace(/\/+$/, "");
+    return path === here || path.startsWith(`${here}/`);
+}
+
+/**
+ * `dir` joined onto `base`, as a `cd` into it from `base` goes: `dir` itself when it is absolute or there is no `base`.
+ *
+ * @param {string | null} base
+ * @param {string} dir
+ * @returns {string}
+ */
+function joined(base, dir) {
+    return base === null || dir.startsWith("/") ? dir : `${base.replace(/\/+$/, "")}/${dir}`;
+}
+
+/**
+ * Whether `path` is a directory now, read from where the agent runs when it is relative; false when it cannot be read.
+ *
+ * @param {string} path
+ * @returns {Promise<boolean>}
+ */
+async function isDirectory(path) {
+    try {
+        const { stat } = await import("node:fs/promises");
+        return (await stat(path)).isDirectory();
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -664,6 +762,21 @@ function workdir() {
  * @returns {{ dirs: string[], rest: string } | null}
  */
 function leadingCd(command) {
+    const { dirs, rest } = leadingCds(command);
+    if (dirs.length === 0 || rest.trim() === "" || dirs.includes("")) {
+        return null;
+    }
+    return { dirs, rest };
+}
+
+/**
+ * The directories of every leading `cd` of a command that `LEADING_CD` takes, each joined by `&&`, and the command
+ * after them, the whole command when it opens with none.
+ *
+ * @param {string} command
+ * @returns {{ dirs: string[], rest: string }}
+ */
+function leadingCds(command) {
     /** @type {string[]} */
     const dirs = [];
     let rest = command;
@@ -671,9 +784,6 @@ function leadingCd(command) {
         const [whole, plain, single, double] = found;
         dirs.push(plain ?? single ?? double ?? "");
         rest = rest.slice(whole.length);
-    }
-    if (dirs.length === 0 || rest.trim() === "" || dirs.includes("")) {
-        return null;
     }
     return { dirs, rest };
 }
@@ -917,6 +1027,11 @@ async function untilListed(ctx, providerID, id) {
  * the repository or the operator set (TRUST_MODEL T7) is explained as canopy's are: the line names the rules the run
  * is under, not whose they are.
  *
+ * A shell command refused as leaving the agent's directory may not leave it at all: the runtime checks each path in it
+ * from where the command starts, not from where a `cd` earlier in it went, and the directory's job moves only its
+ * leading `cd <dir> &&`. So `mkdir -p d && cd d && touch ../x`, or `cd sub; ls ..`, is refused though it stays inside.
+ * For a refused command that holds a `cd` past the leading ones, the line says so instead, and how to run it.
+ *
  * @returns {Job} The refusal's hooks.
  */
 function explain() {
@@ -938,9 +1053,26 @@ function explain() {
                 return;
             }
             const permission = typeof refused.permission === "string" ? refused.permission : "";
-            refused.reason = `${said}${askedFor(refused.resources)}\n${refusal(permission)}`;
+            const line = permission === "external_directory" && cdsLater(event) ? CD_REFUSED : refusal(permission);
+            refused.reason = `${said}${askedFor(refused.resources)}\n${line}`;
         },
     };
+}
+
+/**
+ * Whether a call is of the shell with a command that holds a `cd` past those it opens with that the directory's job
+ * moves: a `cd` the runtime does not follow as it checks the paths after it.
+ *
+ * @param {AfterEvent} event
+ * @returns {boolean}
+ */
+function cdsLater(event) {
+    const input = event.input;
+    if (!SHELL_TOOLS.has(event.tool) || input === null || typeof input !== "object") {
+        return false;
+    }
+    const command = /** @type {{ command?: unknown }} */ (input).command;
+    return typeof command === "string" && A_CD.test(leadingCds(command).rest);
 }
 
 /**

@@ -213,7 +213,13 @@ def test_each_move_of_the_overseers_agrees_with_its_derivation_or_says_why_not(c
     with in_tick(conn) as tick_id:
         requested_reviews.record(conn, tick_id, [one])
         db.record_decision(conn, tick_id, None, "wait", "busy", pr=PR)
-    assert compared(conn, tick_id) == [(PR, "disagrees", f"derived start at {HEAD}; decided wait")]
+        db.record_decision(conn, tick_id, None, "refused:not_requested", "ended", pr=PR)
+    assert compared(conn, tick_id) == [
+        (PR, "disagrees", f"derived start at {HEAD}; decided wait, end, refused not_requested"),
+    ]
+    # The same words as lists, which the prose's commas run together: the overseer's moves, and the one derived.
+    [found] = requested_reviews.compare(conn, tick_id)
+    assert (found.decided, found.allowed) == (("wait", "end, refused not_requested"), (f"start at {HEAD}",))
 
 
 def test_a_decision_about_a_tickets_own_pr_is_the_requests_too(ctx: Context) -> None:
@@ -309,13 +315,14 @@ def test_canopy_agreement_counts_the_requests_row_and_lists_its_disagreements(
     [disagreed] = [d for d in found.disagreements if d.ticket_key == PR]
     assert (disagreed.ticket_key, disagreed.rows, disagreed.last_tick) == (PR, (agreement.REQUEST,), waited.tick.id)
     assert disagreed.why == f"derived start at {HEAD}; decided wait"
+    assert (disagreed.decided, disagreed.allowed) == (("wait",), (f"start at {HEAD}",))
     assert disagreed.rationale == "the author is still pushing"
     out = scenario.operator("agreement", "--days", "1").out
     # Its line in the table of every row, then in the table of each row alone.
     counted, _ = (line.split() for line in out.splitlines() if line.startswith("review_request"))
     assert counted == ["review_request", "2", "1", "1", "0", "1", "1", "0"]
-    assert f"  {PR}  review_request  [action]  tick {waited.tick.id}: derived start at {HEAD}; decided wait\n" in out
-    assert "      the author is still pushing\n" in out
+    assert f"  review_request  [action]  decided wait: 1 decision, 1 situation ({PR})\n" in out
+    assert f"      {PR}, tick {waited.tick.id}: the author is still pushing\n" in out
 
 
 @pytest.mark.usefixtures("watching")

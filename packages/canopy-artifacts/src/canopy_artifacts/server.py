@@ -22,6 +22,8 @@ from canopy_artifacts.tools import TOOLS, Answer, Tool
 
 #: The server's name, as `initialize` gives it.
 NAME: Final = "canopy-artifacts"
+#: Its distribution, whose version `initialize` gives: its name on PyPI (D046).
+DISTRIBUTION: Final = "eddieland-canopy-artifacts"
 #: How the tools fit together, which `initialize` gives the client.
 INSTRUCTIONS: Final = (
     "Pages people read and comment on, and the comments on them. Publish a page with artifact_publish, and a revision "
@@ -103,6 +105,6 @@ def _version() -> str:
     from importlib import metadata  # noqa: PLC0415  (read once, at initialize)
 
     try:
-        return metadata.version(NAME)
+        return metadata.version(DISTRIBUTION)
     except metadata.PackageNotFoundError:
         return "0.0.0"

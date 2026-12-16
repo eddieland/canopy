@@ -1,12 +1,14 @@
-import { Cobweb, Spider } from '@/components/season-pieces'
+import { Cobweb, PaperFlake, Spider } from '@/components/season-pieces'
+import { along, wire } from '@/components/season-shapes'
+import type { Swag } from '@/components/season-shapes'
 import type { SeasonId } from '@/lib/seasons'
 import { cn } from '@/lib/utils'
 
 /**
  * What a season hangs over the header's logo (src/lib/seasons.ts), in the logo's own box: at Halloween a cobweb strung
  * across it from the header's corner, a spider resting at its edge; in winter, from the day after Thanksgiving, a
- * string of lights swagged over it, twinkling. Other seasons leave it bare. Decoration only: it takes no pointer, and
- * a screen reader skips it.
+ * string of lights swagged over it, twinkling, a paper snowflake off each of its pins. Other seasons leave it bare.
+ * Decoration only: it takes no pointer, and a screen reader skips it.
  */
 export function LogoDecoration({ id }: { id: SeasonId }) {
     const over = OVER_LOGO[id]
@@ -17,20 +19,8 @@ export function LogoDecoration({ id }: { id: SeasonId }) {
     )
 }
 
-/** A point on a quadratic curve from `from` to `to`, bent toward `bend`, `t` of the way along. */
-function along(from: Point, bend: Point, to: Point, t: number): Point {
-    const u = 1 - t
-    return [
-        u * u * from[0] + 2 * u * t * bend[0] + t * t * to[0],
-        u * u * from[1] + 2 * u * t * bend[1] + t * t * to[1],
-    ]
-}
-
-/** A point in a drawing, across and down. */
-type Point = readonly [x: number, y: number]
-
 /** The lights' wire, two swags across the logo: each one's ends and the point it sags toward. */
-const SWAGS: readonly (readonly [from: Point, bend: Point, to: Point])[] = [
+const SWAGS: readonly Swag[] = [
     [
         [2, 3],
         [25, 11],
@@ -63,8 +53,14 @@ const BULB_PACES = [
     '[animation-delay:-1s]',
 ]
 
+/** When each paper snowflake swings, so no two swing together. */
+const SWING_PACES = ['', '[animation-delay:-1.7s]', '[animation-delay:-3.1s]']
+
 /** Where each bulb hangs: a quarter, half, and three quarters along each swag. */
-const BULBS = SWAGS.flatMap(([from, bend, to]) => [0.22, 0.5, 0.78].map((t) => along(from, bend, to, t)))
+const BULBS = SWAGS.flatMap((swag) => [0.22, 0.5, 0.78].map((t) => along(swag, t)))
+
+/** Where a paper snowflake hangs: off each of the wire's three pins, its ends and its middle. */
+const PINS = [SWAGS[0]?.[0], SWAGS[0]?.[2], SWAGS[1]?.[2]].filter((pin) => pin !== undefined)
 
 const OVER_LOGO: Record<SeasonId, React.JSX.Element | null> = {
     newyear: null,
@@ -84,12 +80,18 @@ const OVER_LOGO: Record<SeasonId, React.JSX.Element | null> = {
     winter: (
         <svg viewBox="0 0 96 16" className="absolute -top-2.5 -left-1.5 h-4 w-24 overflow-visible">
             <path
-                d={SWAGS.map(([from, bend, to]) => `M${from.join(' ')} Q${bend.join(' ')} ${to.join(' ')}`).join(' ')}
+                d={wire(SWAGS)}
                 fill="none"
                 strokeWidth="0.7"
                 strokeLinecap="round"
                 className="stroke-buddy-leaf-shade"
             />
+            {/* A paper snowflake on a thread off each pin, swinging a little, each in its own time. */}
+            <g data-testid="logo-flakes">
+                {PINS.map(([x, y], i) => (
+                    <PaperFlake key={`${x} ${y}`} x={x} y={y} drop={2} size={2.6} pace={SWING_PACES[i % 3] ?? ''} />
+                ))}
+            </g>
             {BULBS.map(([x, y], i) => (
                 <g
                     key={`${x} ${y}`}

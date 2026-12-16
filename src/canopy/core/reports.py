@@ -161,15 +161,24 @@ class MemoryList(Request):
 
 
 class ConfigShow(Request):
-    """`config-show`: each number, switch, and choice in the config, with its default and the file that set it."""
+    """`config-show`: each number, switch, and choice in the config, and `trust.trusted_reviewers`.
+
+    Each with its default and the file that set it.
+    """
 
 
 class Agents(Request):
     """`agents`: the MCP servers, skills, and tools each of canopy's agents is offered, after the operator's config."""
 
 
-def read_health(ctx: Context, request: Health) -> str:
+def read_health(ctx: Context, request: Health, *, operator: Mapping[str, object] | None = None) -> str:
     """Report how the last `request.days` days' ticks and runs ended, as `canopy health --json` prints it.
+
+    Args:
+        ctx: The workspace's context.
+        request: What to report.
+        operator: Keys only the operator's command adds, such as where a git install stands, which no run's report
+            holds.
 
     Returns:
         The report's JSON, with how long each sort of run took against its timeout.
@@ -178,7 +187,7 @@ def read_health(ctx: Context, request: Health) -> str:
     with db.read_snapshot(ctx.conn):
         found = dataclasses.asdict(health.report(ctx.conn, now, request.days))
         durations = health.durations(ctx.conn, now, request.days, ctx.config)
-    return report_json({**found, "durations": [dataclasses.asdict(d) for d in durations]})
+    return report_json({**found, "durations": [dataclasses.asdict(d) for d in durations], **(operator or {})})
 
 
 def read_spend(ctx: Context, request: Spend) -> str:
@@ -192,13 +201,20 @@ def read_spend(ctx: Context, request: Spend) -> str:
     return report_json(spend_dict(spend.breakdown(ctx.conn, now, request.days, state_dir=ctx.state_dir), month))
 
 
-def read_lessons(ctx: Context, request: MemoryLessons) -> str:
+def read_lessons(ctx: Context, request: MemoryLessons, *, every: bool = False) -> str:
     """List the lessons in force, of `request.repo` if it names one, as `canopy memory lessons --json` prints them.
+
+    Args:
+        ctx: The workspace's context.
+        request: What to list.
+        every: The lessons replaced and forgotten too, as `--all` lists them. The operator's alone: the report tool
+            takes no such field, since a replaced lesson's words are served to no run.
 
     Returns:
         The tiers' modes and the lessons, as JSON.
     """
-    lessons = [m for m in memory.active_lessons(ctx.conn) if request.repo is None or m.repo in (None, request.repo)]
+    found = memory.lessons(ctx.conn, every=every)
+    lessons = [m for m in found if request.repo is None or m.repo in (None, request.repo)]
     seen = memory.reads(ctx.conn, [m.id for m in lessons])
     return report_json({"modes": _modes(ctx), "lessons": [_lesson_json(ctx, m, read_of(seen, m)) for m in lessons]})
 
@@ -229,8 +245,8 @@ def read_notes(ctx: Context, request: MemoryList) -> str:
 def read_config(ctx: Context, request: ConfigShow) -> str:  # noqa: ARG001  (a listing takes no field)
     """List the config's settings, as `canopy config show --json` prints them.
 
-    A key that holds text, a command, a path, or a table of those is left out (`core.settings`): it may name a host or
-    carry a token.
+    A key that holds text, a command, a path, or a table of those is left out (`core.settings`), but for
+    `settings.TEXT_LISTS`: it may name a host or carry a token.
 
     Returns:
         The config's files by layer, and its settings, as JSON.
@@ -383,6 +399,8 @@ def _lesson_json(ctx: Context, lesson: records.Memory, read: memory.Reads) -> di
         "id": lesson.id,
         "key": lesson.key,
         "repo": lesson.repo,
+        "status": lesson.status,
+        "why": lesson.why,
         "made": "edited" if memory.edited(lesson) else "promoted",
         "renamed_from": _renamed_from(ctx, lesson),
         "approved_at": lesson.approved_at,
@@ -434,8 +452,8 @@ def _proposal_json(ctx: Context, p: records.Memory, seconds: Iterable[records.Pr
         "repo": p.repo,
         "ticket": p.ticket_key,
         "run_id": p.run_id,
-        "run_kind": run["kind"] if run is not None else None,
-        "run_status": run["status"] if run is not None else None,
+        "run_kind": run.kind.value if run is not None else None,
+        "run_status": run.status.value if run is not None else None,
         "private": memory_manage.from_private_run(ctx.conn, p),
         "ticket_done": ticket is not None and ticket.done,
         "created_at": p.created_at,

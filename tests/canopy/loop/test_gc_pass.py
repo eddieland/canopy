@@ -16,7 +16,7 @@ import pytest
 from canopy.cli.main import main
 from canopy.core import db, memory_manage, memory_search, records, sql
 from canopy.core.context import Context
-from canopy.core.vocab import GcPassStatus, MemoryStatus
+from canopy.core.vocab import GcPassStatus, MemoryStatus, PoolKind
 from canopy.infra import lock, logs
 from canopy.loop import attention, gc, gc_pass
 from canopy.notify import journal
@@ -26,7 +26,15 @@ from tests.conftest import CanopyEnv
 
 MIB: Final = 1024 * 1024
 #: The kinds of file a pass removes, as the dry run names them.
-FILE_KINDS: Final = ("run files", "tick files", "chore run files", "review files", "unrecorded files")
+FILE_KINDS: Final = (
+    "run files",
+    "task run files",
+    "kept diffs",
+    "tick files",
+    "chore run files",
+    "review files",
+    "unrecorded files",
+)
 #: The tables whose rows a test counts before and after a pass.
 type Table = Literal["decisions", "connector_runs", "derivations", "ticks"]
 TABLES: Final[tuple[Table, ...]] = ("decisions", "connector_runs", "derivations", "ticks")
@@ -82,6 +90,18 @@ def test_a_pass_removes_what_the_dry_run_predicted_and_never_a_live_runs_files_a
     recent = run_with_files(conn, canopy_env, old_ok, earlier(now, 2))
     running = run_with_files(conn, canopy_env, old_ok, None)
     live = run_with_files(conn, canopy_env, old_ok, earlier(now, 40))
+    kept_diffs = []
+    for run in (old, live):
+        records.insert(
+            records.RunSlot,
+            run_id=int(run.stem),
+            repo="api",
+            slot_path="/s",
+            lease_id="l",
+            lease_holder="h",
+            pool=PoolKind.CANOPY,
+        ).run(conn)
+        kept_diffs.append(write_file(run.with_name(f"{run.stem}.api.diff"), 30, hours_old=2))
     unrecorded = write_file(canopy_env.state_dir / "reviews" / "9.prompt", 5, hours_old=2)
     write_file(canopy_env.state_dir / "reviews" / "10.prompt", 5)
     link = canopy_env.state_dir / "reviews" / "11.prompt"
@@ -99,13 +119,20 @@ def test_a_pass_removes_what_the_dry_run_predicted_and_never_a_live_runs_files_a
     finally:
         os.close(held)
 
-    assert expected == {"run files": (2, 110), "tick files": (1, 7), "unrecorded files": (1, 5)}
+    assert expected == {
+        "run files": (2, 110),
+        "kept diffs": (1, 30),
+        "tick files": (1, 7),
+        "unrecorded files": (1, 5),
+    }
     assert removed_by_kind(row) == expected
     assert (row.status, row.failures, row.error) == (GcPassStatus.OK, 0, None)
-    gone = {old, old.with_suffix(".prompt"), canopy_env.state_dir / "ticks" / f"{old_ok}.log", unrecorded}
+    old_diff, live_diff = kept_diffs
+    gone = {old, old.with_suffix(".prompt"), old_diff, canopy_env.state_dir / "ticks" / f"{old_ok}.log", unrecorded}
     assert before - files_under(canopy_env.state_dir) == gone
     # What it kept: a live run's files, a running run's, a running tick's, a failed tick's, and every link.
-    for kept in (live, running, recent, canopy_env.state_dir / "ticks" / f"{running_tick}.log", link, old_link):
+    running_tick_log = canopy_env.state_dir / "ticks" / f"{running_tick}.log"
+    for kept in (live, live_diff, running, recent, running_tick_log, link, old_link):
         assert kept.is_symlink() or kept.is_file(), kept
     assert recent.read_bytes() == b"x" * 100, "a link's target is not touched"
     # A dry run after it finds nothing more to remove of what the pass removed.

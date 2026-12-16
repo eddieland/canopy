@@ -46,8 +46,9 @@ when.
 Under a title sits the session's model, when anything recorded one: the model it was asked to run on, and, when
 something else answered, what did. A session set to a router reads `github-copilot/auto → github-copilot/gpt-5`,
 which is the only place the runtime admits `auto` was ever involved, since every reply names the model it was routed
-to. For one of canopy's, what was asked is what canopy asked for its run. `canopy sessions --model github-copilot/auto`
-lists just the sessions asked for a model or served by it, which is how you find out where your router has been.
+to. A router by another name gets the same arrow once you [name it](runs#the-runs-page). For one of canopy's, what
+was asked is what canopy asked for its run. `canopy sessions --model github-copilot/auto` lists just the sessions asked
+for a model or served by it, which is how you find out where your router has been.
 
 **Outside canopy**, the default, is yours, in any directory, and other workspaces' canopy runs, which this workspace
 doesn't know. A row shows the end of the directory the session ran in, `…/acme/infra`, the whole on hover, and under
@@ -79,6 +80,23 @@ to a directory, switch to canopy's, include the archived, and the words stay put
 for, "the one in `…/acme/infra` where I mentioned the lockfile", and the only place you can ask it. A subagent's
 session that matches gets a row of its own here, marked `subagent`, since its parent may not match at all. The words
 live in the address as `?q=`, so a search is a link.
+
+At `text` you don't need to remember how a name was spelled. `validation manager` finds `ValidationManager`,
+`validationManager`, `validation_manager`, and `validation-manager`, and so does any one of those typed whole, which
+asks for the two words side by side. Sessions where your words sit close together rank higher than ones where they
+are scattered through a long message.
+
+## Filtering by cost
+
+At the end of the same row sits `cost`: four comparisons, `less than`, `at most`, `more than`, and `at least`, and an
+amount in dollars. Type `5` under `at least` and the list holds only the sessions that cost at least five dollars,
+which is the fastest way to find out where the money went. Leave the amount empty and it filters nothing, whichever
+comparison is picked. It works with everything else on the page: the words, the directory, `archived`, and whose.
+
+The cost is each session's own, the figure on its row. A subagent's spend is not rolled into the session it ran for,
+so while a cost is set each subagent gets a row of its own, marked `subagent`, as it does when you search: the
+forty-cent parent of a nine-dollar subagent shouldn't get to hide it. canopy narrows the list before it picks the
+newest, so the count and the link to the newest 500 follow. The bound lives in the address as `?cost=gte:5`.
 
 Search, the box at the top of every page, finds sessions too, among everything else in the journal, 20 of each kind:
 see [Search](overview#search). Each of its session panels has a `find in Sessions` link that brings the same words

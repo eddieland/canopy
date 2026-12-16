@@ -89,6 +89,11 @@ class Compared:
     verdict: Verdict
     #: Why it disagrees, or what is stale; None when it agrees.
     why: str | None = None
+    #: On a disagreement, the overseer's moves about the PR as the comparison says them, in the order recorded; empty
+    #: otherwise, or when it made none.
+    decided: Sequence[str] = ()
+    #: On a disagreement, the one move the derivation allows, as the comparison says it; empty otherwise.
+    allowed: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -171,8 +176,9 @@ def _compared(row: records.RequestDerivation, moves: Sequence[_Move]) -> Compare
             assert_never(row.action)
     if agrees:
         return Compared(row.pr_url, "agrees")
-    decided = ", ".join(m.said for m in moves) or "nothing"
-    return Compared(row.pr_url, "disagrees", f"derived {derived}; decided {decided}")
+    decided = tuple(m.said for m in moves)
+    why = f"derived {derived}; decided {', '.join(decided) or 'nothing'}"
+    return Compared(row.pr_url, "disagrees", why, decided=decided, allowed=(derived,))
 
 
 def _derived(ctx: Context, request: records.ReviewRequest, cutoff: datetime) -> Derived:

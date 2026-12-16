@@ -13,9 +13,9 @@ keeps it across reads (`item_numbers`): what a cursor passes. A run with no `end
 
 An observation is a dated copy of what a connector saw, never authority (DESIGN §22): in M36 it decides which thread a
 draft answers and what the PR's page shows, and nothing the overseer or a worker is told to do. Each comment is also
-recorded in its ticket's conversation when first observed, as data (§35). A comment `connect.ignore_comments` names is
-recorded marked ignored, and every reader that derives from review items or hands them to an agent reads them through
-`heeded`.
+recorded in its ticket's conversation when first observed, as data (§35), and what a read sees of a follow-up's labels
+and close is recorded with it, as its fate (§18). A comment `connect.ignore_comments` names is recorded marked ignored,
+and every reader that derives from review items or hands them to an agent reads them through `heeded`.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from canopy.core.config import REPO_NAME_RE, notify_words
 from canopy.core.vocab import (
     CheckConclusion,
     CheckStatus,
+    ClosedAs,
     ConnectorRunStatus,
     MergeState,
     NumberedItem,
@@ -414,6 +415,15 @@ def conflicts(pr: records.ObservedPr) -> bool | None:
     return None
 
 
+def blockers_of(seen: records.ObservedTicket) -> list[str]:
+    """The keys an observed ticket names as blocking it.
+
+    Returns:
+        The keys, in the tracker's order.
+    """
+    return [str(b) for b in json.loads(seen.blockers)]
+
+
 def _pr_url(value: str) -> str:
     if not is_pr_url(value):
         raise ValueError("must be a PR's URL")
@@ -458,6 +468,10 @@ class _Ticket(_Line):
     labels: Annotated[list[_Label], Field(max_length=MAX_LIST)] = []
     updated_at: Time | None = None
     blockers: Annotated[list[_Key], Field(max_length=MAX_LIST)] = []
+    #: When a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
+    closed_at: Time | None = None
+    #: How a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
+    closed_as: ClosedAs | None = None
 
     @property
     def of(self) -> str:
@@ -548,6 +562,8 @@ class _Check(_Line):
     conclusion: CheckConclusion | None = None
     run_id: Annotated[int, Field(ge=0)] | None = None
     url: _Url | None = None
+    #: What its writer says of it, cut to one line as a title is: shown to the operator, never read by the loop.
+    description: _Title | None = None
 
     @property
     def of(self) -> str:
@@ -694,7 +710,7 @@ def _record(
         if kind is SourceKind.TRACKER:
             for key in sorted(whole.tickets):
                 records.delete(records.ObservedTicket).where("key = ?", key).run(conn)
-            known = {str(r[0]) for r in sql.execute(conn, sql.select("key").from_("tickets"))}
+            known = set(records.fetch_values(conn, str, sql.select("key").from_("tickets")))
         else:
             known = set[str]()
             for url in sorted(whole.prs):
@@ -756,6 +772,7 @@ def _insert(
                 blockers=json.dumps(line.blockers),
                 observed_at=now,
             ).or_replace().run(conn)
+            _follow_up_seen(conn, line, now, queue=frozenset(config.tracker.labels))
         case _Comment():
             if line.ticket not in known:
                 return False
@@ -785,9 +802,7 @@ def _insert(
         case _Review():
             _insert_review(conn, line, now, ignored=_ignores(config, line))
         case _Check():
-            number = _keep_check_run(conn, line, now)
-            if line.run_id is None:
-                _keep_status_run(conn, line, now)
+            number = _keep_check_run(conn, line, now) if line.run_id is not None else _keep_status_run(conn, line, now)
             records.insert(
                 records.ObservedCheck,
                 pr_url=line.pr,
@@ -799,6 +814,7 @@ def _insert(
                 url=line.url,
                 observed_at=now,
                 number=number,
+                description=line.description or None,
             ).or_replace().run(conn)
         case _Branch():
             records.insert(
@@ -809,6 +825,29 @@ def _insert(
                 observed_at=now,
             ).or_replace().run(conn)
     return True
+
+
+def _follow_up_seen(conn: sqlite3.Connection, line: _Ticket, now: str, *, queue: AbstractSet[str]) -> None:
+    """Record what a read of a follow-up saw of its fate (§18): when it first carried a queue label, and its close.
+
+    `queue` is `tracker.labels`. The label's time is the earliest the reads gave, each the label's own where the
+    tracker says, else the read's, `now`. A close is kept from the read that first saw it, at the tracker's time or
+    `now`, and how where the tracker says; a read that sees the ticket open clears it. A ticket no run reported as a
+    follow-up changes nothing.
+    """
+    found = records.select(records.FollowUp).where("key = ?", line.key).one(conn)
+    if found is None:
+        return
+    labeled = [label.added_at or now for label in line.labels if label.name in queue]
+    labeled_at = min([*labeled, *([found.labeled_at] if found.labeled_at is not None else [])], default=None)
+    closed_at, closed_as = found.closed_at, found.closed_as
+    if line.state is TicketState.OPEN:
+        closed_at, closed_as = None, None
+    elif closed_at is None:
+        closed_at, closed_as = line.closed_at or now, line.closed_as
+    if (labeled_at, closed_at, closed_as) != (found.labeled_at, found.closed_at, found.closed_as):
+        fate = records.update(records.FollowUp).set(labeled_at=labeled_at, closed_at=closed_at, closed_as=closed_as)
+        fate.where("key = ?", line.key).run(conn)
 
 
 def _record_comment(
@@ -973,11 +1012,12 @@ def _keep_check_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | N
     """Keep a completed check run in `observed_check_runs`, once per run id, as it was first observed (DESIGN §35).
 
     A later read replaces the PR's `observed_checks` with the newest run of each context, so this is what tells a
-    re-run at the same head from the run it repeats. A commit status has no run to keep. The run takes its journal
-    number when first observed completed, what a `ci` cursor passes: a run still going is no failure to hand a worker.
+    re-run at the same head from the run it repeats. A commit status's run is kept apart (`_keep_status_run`). The run
+    takes its journal number when first observed completed, what a `ci` cursor passes: a run still going is no failure
+    to hand a worker.
 
     Returns:
-        The run's number; None for a run still going, or a commit status.
+        The run's number; None for a run still going.
     """
     if line.status is not CheckStatus.COMPLETED or line.run_id is None or line.conclusion is None:
         return None
@@ -995,12 +1035,17 @@ def _keep_check_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | N
     return number
 
 
-def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> None:
+def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | None:
     """Keep the run of a commit status that `line` shows, in `observed_status_runs` (DESIGN §35).
 
     A status has no run id, so its runs are told apart by what canopy saw of its context at its head: seen running
     after it ended, it started a new run; seen ended with no run open, or with another conclusion than its last run's,
-    it ended a new one. A rerun that went the same way with no read between seeing it running is not seen at all.
+    it ended a new one. A rerun that went the same way with no read between seeing it running is not seen at all. A run
+    takes its journal number, of kind `status_run` by its row's id, when first observed ended, as a check run does: so
+    a `ci` cursor passes it, and it is no newer at the next read.
+
+    Returns:
+        The number of the run `line` shows; None while it runs, and for one that ended before runs were numbered.
     """
     last = (
         records.select(records.ObservedStatusRun)
@@ -1011,28 +1056,34 @@ def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> None:
     )
     if line.status is not CheckStatus.COMPLETED:
         if last is None or last.conclusion is not None:
-            _insert_status_run(conn, line, None, now)
-        return
-    if line.conclusion is None or (last is not None and last.conclusion is line.conclusion):
-        return
-    if last is not None and last.conclusion is None:
-        records.update(records.ObservedStatusRun).set(conclusion=line.conclusion, observed_at=now).where(
-            "id = ?",
-            last.id,
-        ).run(conn)
-        return
-    _insert_status_run(conn, line, line.conclusion, now)
-
-
-def _insert_status_run(conn: sqlite3.Connection, line: _Check, conclusion: CheckConclusion | None, now: str) -> None:
-    records.insert(
-        records.ObservedStatusRun,
-        pr_url=line.pr,
-        name=line.name,
-        head_sha=line.head_sha,
-        conclusion=conclusion,
-        observed_at=now,
+            records.insert(
+                records.ObservedStatusRun,
+                pr_url=line.pr,
+                name=line.name,
+                head_sha=line.head_sha,
+                conclusion=None,
+                observed_at=now,
+            ).run(conn)
+        return None
+    if line.conclusion is None:
+        return None
+    if last is not None and last.conclusion is line.conclusion:
+        return last.number
+    if last is None or last.conclusion is not None:
+        [last] = records.insert(
+            records.ObservedStatusRun,
+            pr_url=line.pr,
+            name=line.name,
+            head_sha=line.head_sha,
+            conclusion=line.conclusion,
+            observed_at=now,
+        ).returned(conn)
+    number = item_numbers.take(conn, NumberedItem.STATUS_RUN, line.pr, last.id, at=now)
+    records.update(records.ObservedStatusRun).set(conclusion=line.conclusion, observed_at=now, number=number).where(
+        "id = ?",
+        last.id,
     ).run(conn)
+    return number
 
 
 #: How many subjects a run's `missed` names before it counts the rest.

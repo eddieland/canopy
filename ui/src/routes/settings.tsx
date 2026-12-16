@@ -59,8 +59,8 @@ import { useTheme } from '@/theme/use-theme'
 
 /**
  * What this browser keeps (the theme, the clock, a plan's text size, the send key, chores' findings on the attention
- * list, the review personas, the fun, the session), the loop settings of the workspace's config, the standing
- * instructions files it names, and reloading the loop's config.
+ * list, the review personas, the fun, the session), the loop settings of the workspace's config and its agents'
+ * models, the standing instructions files it names, and reloading the loop's config.
  */
 export const Route = createFileRoute('/settings')({
     component: SettingsPage,
@@ -111,7 +111,8 @@ function SettingsPage() {
             <PageHeader title="Settings">
                 The theme, the clock, a plan&apos;s text size, the send key, chores&apos; findings on the attention
                 list, your review personas, and the fun are kept in this browser. Everything else canopy reads from its
-                config files, whose loop settings, and the standing instructions files they name, can be changed here.
+                config files, whose loop settings and agents&apos; models, and the standing instructions files they
+                name, can be changed here.
             </PageHeader>
             <ThemePanel />
             <ClockPanel />
@@ -871,8 +872,8 @@ function SkillsPanel() {
 }
 
 /**
- * The model config chooses for each agent and each chore, read only: the operator chooses one in the file alone, and a
- * ticket's override on its own page.
+ * The model config chooses for each agent, picked from a menu and written to the workspace's own config, and each
+ * chore's, read only; a ticket's override is on its own page.
  */
 function ModelsPanel() {
     return (

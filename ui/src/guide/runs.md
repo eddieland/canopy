@@ -49,7 +49,9 @@ Hover it for each one whole, with its cost. Until canopy reads the session it na
 plan's, names no model at all. A run that got none of what it asked for says so, asked first,
 `asked claude-opus-4-1 ≠ claude-sonnet-4-5`, as [its page](#a-runs-page) does. A router is the exception: ask for
 `github-copilot/auto` and something else serving is the whole idea, so that reads `asked auto → gpt-5`, an arrow
-rather than a complaint. A run that got what it asked for and switched partway
+rather than a complaint. canopy takes any model whose id ends in `/auto` for a router; one that goes by another name
+you list yourself, `routers = ["github-copilot/fusion"]` under `[runtime]` in your private config, and it gets the
+arrow here and everywhere else a router does. A run that got what it asked for and switched partway
 leads with it and sets the `+1` apart. Neither is amber: a run that went elsewhere waits on nothing, it just bears
 knowing. Asking for `openai/gpt-5@medium`, the default effort, and being served `openai/gpt-5` is no surprise either,
 since the session names a variant only when it isn't the default. A ticket's Runs panel shows the same line, so a
@@ -168,7 +170,8 @@ The **Transcript** is the run's session, from its log, oldest first, strung on o
 is something the agent said, a dot a tool call, cyan when it worked and red when it didn't, and a diamond the end of a
 model call, whose darker band closes the turn above it:
 
-- its text, with its reasoning set in italics and marked `thinking`. Long thinking shows its first four lines and
+- its text, with its reasoning set in italics and marked `thinking`, its **bold**, *emphasis*, ~~struck~~, and
+  `code` drawn as such rather than left as asterisks. Long thinking shows its first four lines and
   **show N more lines** for the rest, since a model that thinks out loud rarely thinks briefly. **All open**, or a
   search that finds a line in the folded part, shows it whole;
 - each tool call, with an icon for the kind of thing it did (ran a command, read, wrote, searched), what it did, and
@@ -208,8 +211,12 @@ the minute, whatever the agent makes of the warning.
 The tally above it counts the tool calls, how many failed or were refused, the model calls, and any runtime errors. It
 also says when the log holds more than the page shows, `cut`, and how many events couldn't be read, so a short
 transcript never passes for a short session. **Find lines** searches the transcript and opens the calls that match;
-Escape clears it. **By call** groups the events by model call instead, each call
-one row that opens to the same input and output; a session of one call has nothing to group, so it has no By call.
+Escape clears it. On a long session the rows take a moment to catch up with what you typed: until they do, the count
+says `searching…` and the last search's rows stay, dimmed, so an old count never answers a new question. **By call**
+groups the events by model call instead, each call one row that opens to the same input and output; a session of one
+call has nothing to group, so it has no By call. **Thinking** keeps only the agent's thinking, in order, for when you
+want the reasoning without the tool calls between it; Find lines then searches the thoughts alone. It and By call
+take turns, and a session that never thought, or did nothing else, doesn't offer it.
 **All open** opens every call at once, for when you'd rather scroll than click.
 
 A long session draws its first 1,000 rows in a box that scrolls on its own, so the panels below the transcript don't
@@ -326,7 +333,9 @@ how many are done and the stage under way. The step under way fills only halfway
 sweeps across its segment while the run runs: the meter's way of saying "working on it" without claiming credit. A
 worker with an approved plan takes its steps from the plan, so you watch the plan you approved being done, or not. A
 step working longer than a fifth of the run's time limit reads `stuck`. Each update replaces the last. It's the agent's
-own account, so read it as you'd read a colleague's standup: useful, and checked against the diff.
+own account, so read it as you'd read a colleague's standup: useful, and checked against the diff. Its lines,
+and its question's, take a little Markdown, `code`, **bold**, *italics*, and ~~strikethrough~~, and nothing more: a
+status update with headings would be a memo.
 
 It reads as one checklist: the steps, the working one pulsing with what the agent says it's doing now under it, or,
 for a job without steps, what's done, what it's doing, and what's next, in that order. With steps, what it wrote is

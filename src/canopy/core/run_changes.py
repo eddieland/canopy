@@ -4,7 +4,8 @@
 started from, the commit it left on origin, and the merge base with its base, and keeps two diffs beside the run's
 log, as a review keeps its one: the run's own change (`change_path`) and the branch against its base
 (`review_diff.run_path_for`, with the commit it was taken at beside it). It counts the run's own change's lines too,
-per file, so a page names its size without reading a diff, and logs the commits in the range, with canopy's marks on
+per file, so a page names its size without reading a diff, with who wrote each file (`file_kinds`) and the lines written
+by hand totalled apart, and logs the commits in the range, with canopy's marks on
 each and whether the harness's own push put it on origin. This records them, a row per repository, one per file
 counted, and one per commit, in the transaction that closes the run, and reads them back. The commits are the harness's
 own reads, never the agent's word; the diffs, the paths counted, and the commits' subjects are the branch's text,
@@ -14,11 +15,13 @@ others after `run_files_days` (§26).
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, LiteralString, assert_never
 
 from canopy.core import records, review_diff
+from canopy.core.vocab import FileKind
 
 if TYPE_CHECKING:
     import sqlite3
@@ -46,19 +49,32 @@ class Counted:
     lines_added: int
     #: The lines it removed.
     lines_removed: int
+    #: Who wrote each of `files`, in their order (`file_kinds`); None when canopy could not tell.
+    kinds: Sequence[FileKind] | None = None
+    #: The lines added in the files written by hand, over every file, those past the bound included; None as `kinds`.
+    hand_added: int | None = None
+    #: The lines removed in the files written by hand; None as `kinds` is.
+    hand_removed: int | None = None
 
 
-def counted(found: Sequence[review_diff.Count]) -> Counted:
+def counted(found: Sequence[review_diff.Count], kinds: Sequence[FileKind] | None = None) -> Counted:
     """Total what git counted of each file, keeping the files a review diff would.
+
+    `kinds` says who wrote each of `found`, in its order, when canopy could tell; the lines of the files written by
+    hand are totalled apart.
 
     Returns:
         The files within the bound, and the totals over every one.
     """
+    hand = None if kinds is None else [c for c, k in zip(found, kinds, strict=True) if k is FileKind.HAND]
     return Counted(
         files=tuple(found[: review_diff.MAX_FILES]),
         files_changed=len(found),
         lines_added=sum(c.added or 0 for c in found),
         lines_removed=sum(c.removed or 0 for c in found),
+        kinds=None if kinds is None else tuple(kinds[: review_diff.MAX_FILES]),
+        hand_added=None if hand is None else sum(c.added or 0 for c in hand),
+        hand_removed=None if hand is None else sum(c.removed or 0 for c in hand),
     )
 
 
@@ -93,9 +109,13 @@ class Change:
     end: str | None = None
     #: Where the diffed commit leaves the base, as the slot last fetched it.
     merge_base: str | None = None
+    #: Whether the run rewrote its branch, `start` no longer an ancestor of the diffed commit, as a rebase leaves it;
+    #: None when canopy could not tell.
+    rebased: bool | None = None
     #: For a slot the run left unpushed, the last commit the run made there, whose diffs are of work not on origin.
     unpushed: str | None = None
-    #: Whether the run's own change was kept, at `change_path`.
+    #: Whether the run's own change was kept, at `own_path`: `change_path`, or the branch's diff for a run that
+    #: started where its branch leaves the base.
     change_kept: bool = False
     #: Whether the branch against its base was kept, at `review_diff.run_path_for`.
     branch_kept: bool = False
@@ -121,13 +141,29 @@ def crashed(repos: Iterable[str]) -> tuple[Change, ...]:
 def change_path(log_path: str | Path, repo: str) -> Path:
     """Where a run keeps the diff of its own change to `repo`: from the commit it started from to the one it left.
 
-    Without what a base the run brought in, by a rebase or a merge, changed between the two.
+    Without what a base the run brought in, by a rebase or a merge, changed between the two. A run whose own change
+    is its branch's diff keeps none here (`own_path`).
 
     Returns:
         `<id>.<repo>.change.diff` beside `log_path`. The file may not exist.
     """
     log = Path(log_path)
     return log.with_name(f"{log.stem}.{repo}.change.diff")
+
+
+def own_path(log_path: str | Path, change: records.RunChange) -> Path:
+    """Where a run keeps the diff of its own change to `change.repo`, as `runs.changes` kept it.
+
+    A run that started where its branch leaves the base, as an `implement` on a base that has not moved, changed the
+    branch from its base and nothing else, so its own change is the branch against its base, byte for byte, and the
+    one file is kept for both.
+
+    Returns:
+        The branch's diff for such a run, else `change_path`. The file may not exist.
+    """
+    if change.start_sha is not None and change.start_sha == change.merge_base_sha:
+        return review_diff.run_path_for(log_path, change.repo)
+    return change_path(log_path, change.repo)
 
 
 def files(log_path: str | Path, repos: Iterable[str]) -> list[Path]:
@@ -157,6 +193,7 @@ def record(conn: sqlite3.Connection, run_id: int, changes: Iterable[Change], *, 
             c.start_on_base,
             c.end,
             c.merge_base,
+            c.rebased,
             c.unpushed,
             c.change_kept,
             c.branch_kept,
@@ -165,6 +202,8 @@ def record(conn: sqlite3.Connection, run_id: int, changes: Iterable[Change], *, 
             c.counted.lines_added if c.counted is not None else None,
             c.counted.lines_removed if c.counted is not None else None,
             c.commit_count,
+            c.counted.hand_added if c.counted is not None else None,
+            c.counted.hand_removed if c.counted is not None else None,
         )
         for c in changes
     ]
@@ -177,6 +216,7 @@ def record(conn: sqlite3.Connection, run_id: int, changes: Iterable[Change], *, 
         "start_on_base",
         "end_sha",
         "merge_base_sha",
+        "rebased",
         "unpushed_sha",
         "change_kept",
         "branch_kept",
@@ -185,16 +225,18 @@ def record(conn: sqlite3.Connection, run_id: int, changes: Iterable[Change], *, 
         "lines_added",
         "lines_removed",
         "commit_count",
+        "hand_added",
+        "hand_removed",
     ]
     records.insert_rows(records.RunChange, columns).many(conn, rows)
     files = [
-        (run_id, c.repo, f.path, f.old_path, f.added, f.removed)
+        (run_id, c.repo, f.path, f.old_path, f.added, f.removed, kind)
         for c in changes
         if c.counted is not None
-        for f in c.counted.files
+        for f, kind in zip(c.counted.files, c.counted.kinds or itertools.repeat(None), strict=False)
     ]
     if files:
-        file_columns: list[LiteralString] = [_column(table), "repo", "path", "old_path", "added", "removed"]
+        file_columns: list[LiteralString] = [_column(table), "repo", "path", "old_path", "added", "removed", "kind"]
         records.insert_rows(records.RunChangeFile, file_columns).many(conn, files)
     commits = [
         (

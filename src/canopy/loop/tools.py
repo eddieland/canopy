@@ -40,7 +40,7 @@ from pydantic_core import PydanticUndefined
 from canopy.core import config, contract, conversation, db, kept_items, memory, passed_reviews, recorded_runs, vocab
 from canopy.core.vocab import RecordedStatus, ResumeReason, RunKind, TickStatus
 from canopy.infra import logs
-from canopy.loop import attention, claims, harness, harness_dispatches
+from canopy.loop import attention, claims, done_comments, harness, harness_dispatches
 from canopy.reviews import findings
 from canopy.runs import dispatch, policy
 
@@ -341,12 +341,12 @@ class Dispatch(Request):
             "on a unit's PR, before the resume that acts on it.",
         ),
     ]
-    #: The queue label read on the ticket just now; none for a ticket the operator started.
+    #: The queue label read on the ticket just now; left out, the one observed on it. None for a started ticket.
     label: Annotated[
         str | None,
         Field(
-            description="The configured queue label you read on the ticket just now. Required for a public ticket; "
-            "a ticket the operator started needs none.",
+            description="The configured queue label you read on the ticket just now, if you name one. Left out, the "
+            "harness takes it from the ticket's fresh observation; a ticket the operator started needs none.",
         ),
     ] = None
     #: The repositories the run works in, a unit each; several for a joint run.
@@ -463,8 +463,9 @@ def dispatch_run(ctx: Context, request: Dispatch) -> Outcome[Dispatched]:
     try:
         dispatch.check_kind(kind)
         _review_findings(ctx.conn, key, kind, repos, request.review_run)
-        # The claims, checked against what the connectors observed, before §8's other guards (DESIGN §35).
-        claims.check(
+        # The claims, checked against what the connectors observed, before §8's other guards (DESIGN §35); a label
+        # left out is the one observed on the ticket.
+        label = claims.check(
             ctx,
             tick_id,
             now,
@@ -484,7 +485,7 @@ def dispatch_run(ctx: Context, request: Dispatch) -> Outcome[Dispatched]:
                 tick_id=tick_id,
                 key=key,
                 kind=kind,
-                label=request.label,
+                label=label,
                 slug=request.slug,
                 base=request.base,
                 repos=repos,
@@ -499,7 +500,7 @@ def dispatch_run(ctx: Context, request: Dispatch) -> Outcome[Dispatched]:
                 tick_id=tick_id,
                 key=key,
                 kind=kind,
-                label=request.label,
+                label=label,
                 slug=request.slug,
                 base=request.base,
                 # With its default cursors, so the spawn moves what the block showed at the ask (DESIGN §37, §40).
@@ -574,7 +575,7 @@ def spawn_dispatch(ctx: Context, recorded: records.RecordedRun) -> None:
     try:
         review = _review_findings(ctx.conn, key, kind, repos, request.review_run)
         # The claims again too: an observation fresh at the ask may have aged past its bound since (DESIGN §35, §40).
-        claims.check(
+        label = claims.check(
             ctx,
             tick_id,
             datetime.now(UTC),
@@ -592,7 +593,7 @@ def spawn_dispatch(ctx: Context, recorded: records.RecordedRun) -> None:
             tick_id=tick_id,
             key=key,
             kind=kind,
-            label=request.label,
+            label=label,
             slug=request.slug,
             base=request.base,
             context=request.context,
@@ -1051,6 +1052,9 @@ def _record_setting(ctx: Context, tick_id: int, checked: _Checked, *, dry_run: b
     if done and not dry_run:
         # A done ticket's notes are invalidated: its work merged or was closed (DESIGN §28, Retention).
         memory.end_ticket_notes(ctx.conn, key, "ticket done")
+        # With `trust.done_comment`, the ticket's one comment is noted with the mark, where the harness saw its PRs
+        # merged, and posted as the tick ends (DESIGN §46).
+        done_comments.note(ctx, key)
     unit_cursors: dict[str, str] = {} if dry_run else {n: v for n, v in cursor_pairs if n in db.UNIT_CURSORS}
     if unit is not None and (unit_phase is not None or unit_cursors):
         db.set_unit(ctx.conn, key, ctx.repo, unit, phase=unit_phase, cursors=unit_cursors)
@@ -1295,13 +1299,14 @@ def _would(kind: str, work: str, in_repo: str) -> str:
 def _work(key: str, kind: str, branch: str, base: str | None, repos: Sequence[str]) -> str:
     """Return what a dispatch's decision says the run works on: its branch, or for a kind counted per ticket, its key.
 
-    A plan works on no branch: it reads its repositories, and writes a plan. A feedback plan reads its branch, and
-    writes the plan its `resume` waits on (DESIGN §32).
+    A plan works on no branch: it reads its repositories, at `base` for a ticket to be stacked (DESIGN §10), and writes
+    a plan. A feedback plan reads its branch, and writes the plan its `resume` waits on (DESIGN §32).
     """
     if kind == policy.FEEDBACK_PLAN:
         return f"plan the feedback on {branch}"
     if kind == policy.PLAN:
-        return f"plan {key} over {', '.join(repos)}"
+        over = f"plan {key} over {', '.join(repos)}"
+        return f"{over} at {base}" if base is not None else over
     return f"{branch} on {base}" if base is not None else branch
 
 

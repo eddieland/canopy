@@ -16,7 +16,7 @@ import click
 
 from canopy.cli.common import Obj
 from canopy.core import config, db
-from canopy.infra import procs
+from canopy.infra import distribution, procs
 
 #: Each top-level command's module under canopy.cli and the attribute that holds it. A new command goes here; a test
 #: fails on one defined in a command module but listed nowhere.
@@ -148,7 +148,7 @@ def main(argv: Sequence[str] | None = None, runner: procs.Runner | None = None) 
 
 
 @click.group(cls=LazyGroup, invoke_without_command=True, context_settings={"help_option_names": ["-h", "--help"]})
-@click.version_option(package_name="canopy", prog_name="canopy", message="%(prog)s %(version)s")
+@click.version_option(package_name=distribution.NAME, prog_name="canopy", message="%(prog)s %(version)s")
 @click.pass_context
 def cli(ctx: click.Context) -> None:
     """Unattended, local agent loop driven by your issue tracker."""

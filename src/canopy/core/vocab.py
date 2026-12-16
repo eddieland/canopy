@@ -231,6 +231,18 @@ class PlanEffort(StrEnum):
     LARGE = "large"
 
 
+class PlanSplit(StrEnum):
+    """Whether a plan's planner recommends splitting its work into pieces, each its own PR (DESIGN §25).
+
+    `plans.split`; NULL when the planner said neither. Only `none` lets its planner's approval count.
+    """
+
+    #: The work is one piece: the plan's `## Split` says `None.`
+    NONE = "none"
+    #: The plan's `## Split` lists the pieces the work divides into.
+    RECOMMENDED = "recommended"
+
+
 class FlakyCause(StrEnum):
     """Where a failed check a `resume` worker left as flaky failed, as it judged from evidence (DESIGN §23).
 
@@ -430,6 +442,21 @@ class DraftStatus(StrEnum):
     SENT = "sent"
 
 
+class DoneCommentStatus(StrEnum):
+    """Where the comment canopy posts on a ticket it marked done stands, `done_comments.status` (DESIGN §46)."""
+
+    #: Noted with the done mark, and the next live tick's to post.
+    WAITING = "waiting"
+    #: Claimed by a tick that is posting it now.
+    POSTING = "posting"
+    #: Posted: the post said the tracker has it.
+    SENT = "sent"
+    #: Every post it was allowed said nothing was posted.
+    FAILED = "failed"
+    #: A post ended without saying whether it posted, so it is never posted again.
+    UNKNOWN = "unknown"
+
+
 class DraftAuthor(StrEnum):
     """Who wrote a version of a draft's text, `draft_versions.author`: the run its first, the operator any later."""
 
@@ -500,6 +527,9 @@ class ItemAnswer(StrEnum):
     NOT_APPLICABLE = "n/a"
     #: The run was given the item and its result said nothing of it: recorded by the harness, never the worker's word.
     UNANSWERED = "unanswered"
+    #: canopy's `pre-push` never asked the item, as no push the run made changed a path it names, and the run gave it
+    #: no answer of its own but `n/a`: recorded by the harness, never the worker's word.
+    UNASKED = "unasked"
 
 
 class HoldKind(StrEnum):
@@ -509,6 +539,8 @@ class HoldKind(StrEnum):
     REBUTTAL = "rebuttal"
     #: A later review's finding on a line unchanged since the PR's first reviewed commit, which the first review read.
     LATE = "late"
+    #: A finding less severe than `review.min_severity`: the operator reads it when they read the PR, and no item asks.
+    SEVERITY = "severity"
 
 
 class Reaction(StrEnum):
@@ -574,6 +606,8 @@ class NumberedItem(StrEnum):
     REVIEW_COMMENT = "review_comment"
     PR_COMMENT = "pr_comment"
     CHECK_RUN = "check_run"
+    #: A commit status's run, by its row in `observed_status_runs`: numbered when first observed ended, not started.
+    STATUS_RUN = "status_run"
     REVIEW_RUN = "review_run"
 
 
@@ -614,6 +648,15 @@ class TicketState(StrEnum):
 
     OPEN = "open"
     CLOSED = "closed"
+
+
+class ClosedAs(StrEnum):
+    """How a closed ticket was closed, as the tracker says, `follow_ups.closed_as` (DESIGN §18, §30)."""
+
+    #: Its work was done, whoever did it.
+    DONE = "done"
+    #: It was closed without its work: not planned, or a duplicate.
+    DECLINED = "declined"
 
 
 class CheckStatus(StrEnum):
@@ -779,3 +822,17 @@ class RequestAction(StrEnum):
     WAIT = "wait"
     #: End the request, for the reason it names: the PR merged, closed, in no repository here, or already reviewed.
     END = "end"
+
+
+class FileKind(StrEnum):
+    """Who wrote a file a run changed, as canopy classed it, `run_change_files.kind` (DESIGN §45)."""
+
+    #: Written by hand: what nothing below names.
+    HAND = "hand"
+    #: Written by a tool, or vendored from elsewhere, as the repository's `.gitattributes`, canopy's own list, or the
+    #: map's `generated_paths` say.
+    GENERATED = "generated"
+    #: A package manager's lockfile.
+    LOCKFILE = "lockfile"
+    #: A test's recorded snapshot.
+    SNAPSHOT = "snapshot"

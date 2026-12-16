@@ -13,7 +13,7 @@ or reopen it, without knowing. In practice that is one of:
 - a rule the trust boundary relies on, such as one `TRUST_MODEL.md` cites;
 - a toolchain choice, or a dependency that code across canopy is shaped around, that handles untrusted input, or
   that would otherwise be proposed again;
-- a direction the operator settled that would otherwise be proposed again (build rather than adopt, never PyPI).
+- a direction the operator settled that would otherwise be proposed again (build rather than adopt).
 
 Everything else goes where the next person to change that code will look:
 
@@ -53,7 +53,8 @@ such as a shipped migration, may still cite one, and git history has its text.
 - The harness imports no tracker or VCS client and holds no token. Agents reach trackers and GitHub through MCP.
 - Settled by the operator (2026-10-17, REQUIREMENTS C7): canopy ships separate programs, run as commands with their own
   credentials, that read the tracker and GitHub into the journal (DESIGN §30) and post what the operator approved word
-  for word (§29); the harness itself polls nothing.
+  for word (§29), and with `trust.done_comment` the harness's own fixed comment on a done ticket (§46); the harness
+  itself polls nothing.
 - Consequence: the harness can check what a connector observed, such as who wrote a comment (DESIGN §7), never more;
   a subject no source observes stays the agents' word.
 
@@ -249,22 +250,26 @@ such as a shipped migration, may still cite one, and git history has its text.
 - OpenCode deep-merges definitions keeping first-loaded key order, so a repository could put an `allow` before
   canopy's rules. JSONC and substitutions are not parsed (a T7 residual).
 
-## D046. MIT, installed from git, never from PyPI under this name
+## D046. MIT, on PyPI as `eddieland-canopy`
 
-- `canopy` on PyPI is unrelated; `Private :: Do Not Upload` blocks an upload. `make install-check` checks the install.
+- `canopy` on PyPI is unrelated, so each package canopy ships is published as `eddieland-` and its own name; commands
+  and modules keep theirs. Code names the distribution through `canopy.infra.distribution`, never `"canopy"`.
+- A `v*` tag publishes all of them (D085), each pinned to the others at its own version, by trusted publishing. The
+  review bench is not shipped: `Private :: Do Not Upload` keeps it off. `make install-check` checks the install.
 - MIT since 2026-10-13, when the repository went public; proprietary before. Unsupported: outside issues and PRs may
   go unanswered.
-- Revisit the name before a release meant for others to run.
+- Rejected: one wheel holding the workspace members (against D041).
 
 ## D050. Build canopy rather than adopt Symphony, agent-orchestrator, or Hermes Kanban
 
 - None offers any-tracker-via-MCP, never merging, no installed service, released worktrees, and a fresh overseer per tick
   (`PRIOR_ART.md`). Take lessons, not code.
 
-## D051. A dispatch names the queue label it relies on, and the worker checks it again
+## D051. A dispatch rests on a queue label the harness checks, and the worker checks it again
 
-- Where a `tracker` source observes the ticket, the label must be one it observed, checked in code (`unauthorized`,
-  DESIGN §7); without one, `--label` stays a claim. Either way the worker re-reads the labels and fails without changes.
+- Where a `tracker` source observes the ticket, a queue label must be among those it observed, checked in code
+  (`unauthorized`, DESIGN §7), and a dispatch that names none takes that one; without one, the label named stays a
+  claim. Either way the worker re-reads the labels and fails without changes.
 
 ## D053. State directories and snapshots must be private to the operator
 
@@ -550,12 +555,14 @@ such as a shipped migration, may still cite one, and git history has its text.
 - Rejected: a CLI verb for every web write (`canopy seen`, built and removed).
 - Revisit: before a page-only write that authorizes work, which T8 would then have to guard as the CLI's verbs are.
 
-## D128. The web channel writes only named config keys: limits within ceilings, trust only stricter
+## D128. The web channel writes only named config keys: any value the loader takes, retentions to a floor
 
 - An allowlist by key name in `serve/config_edit.py`, never a section; a new key is not writable until named. Only the
   workspace's private file (M49), never the workspace file or the user file. Settled by the operator (ROADMAP M41).
-- Why: a config write outlives the listener secret. A raised limit is spend, bounded by a ceiling; an added replier or
-  reviewer would steer workers after a new secret, so trust settings only tighten.
+- Why: a config write outlives the listener secret. A raised limit is spend, which the operator accepted unbounded
+  (2026-11-23: the page's ceilings got in the way); a shortened retention deletes history, so it keeps a floor.
+- Trust settings move either way too, a replier or reviewer added among them (operator, 2026-11-24: the only-stricter
+  rule made little sense for most keys). The log names each change; never add a one-way rule back unasked.
 - Nothing that runs a command, picks a prompt, is read as words, or moves the listener. No CLI verb: it would be in
   reach of the overseer's `canopy *` rule.
 

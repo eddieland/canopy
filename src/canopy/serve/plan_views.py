@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from canopy.core import db, epics, personas, plan_export, plan_threads, plans, records
+from canopy.core import db, epics, personas, plan_export, plan_lengths, plan_threads, plans, records
 from canopy.core.vocab import PlanStatus, RunKind
 from canopy.serve.schema.persona import RunPersona
 from canopy.serve.schema.plan import (
@@ -24,6 +24,7 @@ from canopy.serve.schema.plan import (
 if TYPE_CHECKING:
     import sqlite3
 
+    from canopy.core import plan_metrics
     from canopy.core.context import Context
 
 
@@ -41,6 +42,7 @@ def ticket_plans(ctx: Context, key: str) -> TicketPlans | None:
     running = db.running_run_of(ctx.conn, key)
     planning = running.id if running is not None and running.kind == RunKind.PLAN else None
     asked = plans.changes_asked(ctx.conn, ticket)
+    measured = plan_lengths.read(ctx.conn, ctx.state_dir, found)
     return TicketPlans(
         needed=epics.plan_needed(ctx.conn, ctx.state_dir, ctx.config.policy, key, ticket.plan_setting),
         trivial=epics.trivial(ctx.conn, ctx.state_dir, key, ctx.config.policy.planner_may_approve),
@@ -49,7 +51,7 @@ def ticket_plans(ctx: Context, key: str) -> TicketPlans | None:
         planning=planning,
         changes_asked=db.parse_time(asked) if asked is not None else None,
         newest=plan_file(ctx, found[-1]) if found else None,
-        plans=[plan_summary(ctx.conn, p) for p in found],
+        plans=[plan_summary(ctx.conn, p, measured.get(p.id)) for p in found],
         threads=[thread_view(t) for t in plan_threads.threads(ctx.conn, key)],
     )
 
@@ -64,8 +66,9 @@ def plan_file(ctx: Context, plan: records.Plan) -> PlanFile:
     path = plans.path_for(ctx.state_dir, plan.ticket_key, plan.run_id)
     reading = plans.read(path)
     title = db.ticket_titles(ctx.conn, [plan.ticket_key]).get(plan.ticket_key)
+    measured = plan_lengths.read(ctx.conn, ctx.state_dir, [plan]).get(plan.id)
     return PlanFile(
-        plan=plan_summary(ctx.conn, plan),
+        plan=plan_summary(ctx.conn, plan, measured),
         persona=run_persona(ctx, plan.run_id),
         path=str(path),
         archive_name=plan_export.name("plan", plan, reading.text or "", ticket_title=title),
@@ -107,8 +110,14 @@ def run_persona(ctx: Context, run_id: int) -> RunPersona | None:
     return RunPersona(name=run.persona, digest=run.persona_digest, text=now.text)
 
 
-def plan_summary(conn: sqlite3.Connection, plan: records.Plan) -> PlanSummary:
+def plan_summary(
+    conn: sqlite3.Connection,
+    plan: records.Plan,
+    measured: plan_metrics.Metrics | None,
+) -> PlanSummary:
     """A plan's status and approval, and the epic plan it was written against, never its text.
+
+    `measured` is its measurements, from which it is marked large; None when it could not be measured.
 
     Returns:
         The plan, as the API sends it.
@@ -122,6 +131,10 @@ def plan_summary(conn: sqlite3.Connection, plan: records.Plan) -> PlanSummary:
         approved_channel=plan.approved_channel,
         approved_reason=plan.approved_reason,
         effort=plan.effort.value if plan.effort is not None else None,
+        split=plan.split.value if plan.split is not None else None,
+        split_reason=plan.split_reason,
+        steps=measured.steps if measured is not None else None,
+        large=measured is not None and measured.large(),
         epic_plan=followed(conn, plan.epic_plan_id) if plan.epic_plan_id is not None else None,
     )
 

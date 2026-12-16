@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := help
 
 .PHONY: help all check fmt lint test coverage snapshots ui-fmt ui-gen ui-check ui-e2e ui-build install-check
-.PHONY: sandbox-canary
+.PHONY: sandbox-canary linters lint-ruff-format lint-ruff lint-brash lint-pyrefly lint-rumdl lint-ec lint-shellcheck
+.PHONY: lint-actionlint lint-zizmor lint-tsc
 .PHONY: hooks screenshots test-plugin pool-contract treehouse prompt-sizes burn-in burn-in-py burn-in-ui ui-e2e-burn-in
 
 ##@ General
@@ -17,9 +18,9 @@ check: lint test ui-check ## Verify without modifying files: lint, test, the UI'
 
 ##@ Development
 
-# The codemods (packages/canopy-codemods) go first: ruff then sorts an import one added and formats what it wrote.
+# The codemods (brash, with canopy's own in codemods/) go first: ruff then sorts an import one added and formats it.
 fmt: ui-fmt ## Run autoformatters (codemods, ruff imports and trailing commas, ruff format, rumdl, oxfmt for ui/)
-	uv run canopy-codemods .
+	uv run brash .
 	uv run ruff check --select I,COM812 --fix .
 	uv run ruff format .
 	uv run rumdl fmt .
@@ -27,17 +28,45 @@ fmt: ui-fmt ## Run autoformatters (codemods, ruff imports and trailing commas, r
 # ruff owns Python and rumdl Markdown; editorconfig-checker holds every other file to .editorconfig.
 # zizmor runs offline, so the lint needs no GitHub token and gives the same answer on every machine.
 # tsc checks the JSDoc types of the plugin canopy ships for its agents against the pinned OpenCode's (tests/plugins).
-# canopy-codemods --check prints the diff a codemod would make and fails on one; `make fmt` applies it.
-lint: tests/plugins/node_modules ## Lint and type check: ruff, codemods, pyrefly, rumdl, ec, shellcheck, actionlint, ...
+# brash --check prints the diff a codemod would make and fails on one; `make fmt` applies it.
+# Each linter is a target of its own, `make lint-pyrefly`, so CI runs them all and names the ones that failed, where
+# `make lint` stops at the first. On GitHub Actions pyrefly also prints each error as an annotation on its line; ruff
+# and rumdl take the same from the variables CI's lint job sets.
+LINTERS := ruff-format ruff brash pyrefly rumdl ec shellcheck actionlint zizmor tsc
+
+lint: $(LINTERS:%=lint-%) ## Lint and type check: ruff, codemods, pyrefly, rumdl, ec, shellcheck, actionlint, ...
+
+linters: ## Print the name of each linter `make lint` runs, each a target of its own: `make lint-ruff`
+	@echo $(LINTERS)
+
+lint-ruff-format:
 	uv run ruff format --check .
+
+lint-ruff:
 	uv run ruff check .
-	uv run canopy-codemods --check .
-	uv run pyrefly check
+
+lint-brash:
+	uv run brash --check .
+
+lint-pyrefly:
+	uv run pyrefly check$(if $(GITHUB_ACTIONS), --output-format=full-text-with-github)
+
+lint-rumdl:
 	uv run rumdl check .
+
+lint-ec:
 	uv run ec
+
+lint-shellcheck:
 	uv run shellcheck $$(git ls-files '*.sh')
+
+lint-actionlint:
 	uv run actionlint
+
+lint-zizmor:
 	uv run zizmor --offline --quiet .
+
+lint-tsc: tests/plugins/node_modules
 	npm --prefix tests/plugins exec -- tsc -p tests/plugins
 
 # One worker per CPU. For one test or a debugger, run `uv run pytest` without -n: it stays serial.

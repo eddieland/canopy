@@ -523,10 +523,10 @@ REFUSALS: Final = [
         id="dispatch",
     ),
     pytest.param(
-        Verb("dispatch", {"key": "PROJ-1", "kind": "implement", "repos": ["repo"]}, dry_run=True),
+        Verb("dispatch", {"key": "PROJ-1", "kind": "implement", "label": "bug", "repos": ["repo"]}, dry_run=True),
         "dispatch refused (unauthorized)",
         "refused:unauthorized",
-        id="dispatch-without-a-label",
+        id="dispatch-with-a-label-not-observed",
     ),
     pytest.param(
         # A null is the field left out: the guard refuses it, and records it, as it does a call that leaves it out.
@@ -1086,6 +1086,8 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
         ("spend", {"days": 367}, "days: Input should be less than or equal to 366"),
         ("spend", {"days": "7"}, "days: Input should be a valid integer"),
         ("memory-lessons", {"repo": "../web"}, "invalid repository name '../web'"),
+        # A replaced lesson's words are served to no run: `--all` is the operator's command alone.
+        ("memory-lessons", {"all": True}, "all: Extra inputs are not permitted"),
         ("memory-list", {"key": "PROJ 1"}, "invalid ticket key 'PROJ 1'"),
         ("memory-proposals", {"all": True}, "all: Extra inputs are not permitted"),
         ("decisions", {"tick": 99}, "no tick 99"),

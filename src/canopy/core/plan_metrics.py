@@ -22,7 +22,11 @@ if TYPE_CHECKING:
 
 #: The model's version, kept with each plan's cached measurements (`plan_lengths`): raise it when a change to the model
 #: below, or to where a plan's text is found, would measure a plan differently, and every plan is measured again.
-VERSION: Final = 2
+VERSION: Final = 3
+#: A plan of this many `### Step` headings or more is large (DESIGN §25): marked so where the operator reviews it, and
+#: never approved on its planner's word alone. Three steps held 25 of the 31 plans whose PR passed 400 hand-written
+#: lines, and marked about one plan in three (MEASUREMENTS 2026-12-01). The planner's prompts name it in words.
+LARGE_STEPS: Final = 3
 #: The characters of body text the plan editor fits on a line, at its widest.
 LINE_CHARS: Final = 100
 #: The characters of a table's row the editor fits on a line: its smaller type takes more.
@@ -60,13 +64,26 @@ class Metrics:
     tables: int
     #: Its Mermaid diagrams.
     diagrams: int
+    #: Its `### Step` headings: the work, as its planner divided it.
+    steps: int
+    #: Its `### Decision` headings: the choices its planner left to the operator.
+    decisions: int
+
+    def large(self) -> bool:
+        """Whether the plan is large, by the steps its planner divided the work into.
+
+        Returns:
+            True for `LARGE_STEPS` steps or more.
+        """
+        return self.steps >= LARGE_STEPS
 
 
 def measure(text: str) -> Metrics:
     """Measure the plan `text`.
 
     Returns:
-        Its words, its estimated lines in the plan editor, and its code blocks, tables, and diagrams.
+        Its words, its estimated lines in the plan editor, its code blocks, tables, and diagrams, and its steps and
+        decisions.
     """
     blocks = _parse(text)
     lines = 0.0
@@ -82,7 +99,18 @@ def measure(text: str) -> Metrics:
         code_blocks=sum(1 for b in blocks if b.kind == "code"),
         tables=sum(1 for b in blocks if b.kind == "table"),
         diagrams=sum(1 for b in blocks if b.kind == "diagram"),
+        steps=sum(1 for b in blocks if b.level == 3 and _STEP.match(b.texts[0])),  # noqa: PLR2004
+        decisions=sum(1 for b in blocks if b.level == 3 and _DECISION.match(b.texts[0])),  # noqa: PLR2004
     )
+
+
+def pieces(text: str) -> int:
+    """Count the `### Piece` headings of the plan `text`: the PRs its `## Split` divides the work into.
+
+    Returns:
+        How many there are, whatever its planner's result said of a split.
+    """
+    return sum(1 for b in _parse(text) if b.level == 3 and _PIECE.match(b.texts[0]))  # noqa: PLR2004
 
 
 # The characters a block's text fits on a line: a top heading's larger type fits fewer, and an item or a quote is
@@ -108,6 +136,11 @@ _RULE: Final = re.compile(r"^ {0,3}([-*_])(?:\s*\1){2,}\s*$")
 _TABLE_SEPARATOR: Final = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
 _LINK: Final = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _MARKS: Final = re.compile(r"\*\*|__|\*|_|`|~~")
+#: A step's or a decision's heading as the planner writes it, `### Step 2: <what it does>`, by its shown text.
+_STEP: Final = re.compile(r"Step\b")
+#: A piece's heading under `## Split`, `### Piece 2: <what it delivers>`, by its shown text.
+_PIECE: Final = re.compile(r"Piece\b")
+_DECISION: Final = re.compile(r"Decision\b")
 
 
 @dataclass(frozen=True)
@@ -119,6 +152,8 @@ class _Block:
     texts: Sequence[str]
     #: How deep an item's list is nested; 0 for any other block.
     depth: int = 0
+    #: A heading's level, 1 to 6; 0 for any other block.
+    level: int = 0
 
 
 def _parse(text: str) -> list[_Block]:
@@ -132,7 +167,8 @@ def _parse(text: str) -> list[_Block]:
         elif fence := _FENCE.match(line):
             i = _fenced(lines, i, fence, blocks)
         elif heading := _HEADING.match(line):
-            blocks.append(_Block("h12" if len(heading.group(1)) <= 2 else "h34", [_shown(heading.group(2))]))  # noqa: PLR2004
+            level = len(heading.group(1))
+            blocks.append(_Block("h12" if level <= 2 else "h34", [_shown(heading.group(2))], level=level))  # noqa: PLR2004
             i += 1
         elif _RULE.match(line):
             blocks.append(_Block("rule", []))

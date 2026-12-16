@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { Middleware } from 'openapi-fetch'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import { mockNoAttachments } from '@/api/mocks'
 import type { AttachmentSubject } from '@/api/mutations'
 import type { Attachments as AttachmentsData } from '@/api/types'
@@ -60,8 +60,13 @@ function renderSection(attachments: AttachmentsData = HELD, closed = false, subj
     )
 }
 
-function choose(file: File) {
-    fireEvent.change(screen.getByLabelText('File to attach'), { target: { files: [file] } })
+function choose(...files: File[]) {
+    fireEvent.change(screen.getByLabelText('Files to attach'), { target: { files } })
+}
+
+// What a drag of `files` over the section carries, as a browser sends it.
+function dragged(...files: File[]) {
+    return { dataTransfer: { files, types: ['Files'], dropEffect: 'none' } }
 }
 
 describe('Attachments', () => {
@@ -80,6 +85,99 @@ describe('Attachments', () => {
         expect(sent).toEqual([
             { method: 'PUT', path: '/api/tasks/7/attachments/Importer-design-v2.md', type: 'text/plain', body: DOC },
         ])
+    })
+
+    it('uploads each of several files chosen at once, in turn, and says how many it attached', async () => {
+        renderSection(mockNoAttachments)
+        expect(screen.getByLabelText('Files to attach').hasAttribute('multiple')).toBe(true)
+        choose(new File([DOC], 'design.md'), new File(['Notes.\n'], 'notes.txt'))
+        expect(await screen.findByText('Attached 2 files (78 bytes) to task:7; its next run reads them.')).toBeTruthy()
+        expect(sent.map((s) => [s.method, s.path, s.body])).toEqual([
+            ['PUT', '/api/tasks/7/attachments/design.md', DOC],
+            ['PUT', '/api/tasks/7/attachments/notes.txt', 'Notes.\n'],
+        ])
+    })
+
+    it('takes files dropped on the section, and says where they would go while they are over it', async () => {
+        renderSection(mockNoAttachments)
+        const section = screen.getByRole('region', { name: 'Attachments' })
+        const files = [new File([DOC], 'design.md'), new File(['Notes.\n'], 'notes.txt')]
+        fireEvent.dragEnter(section, dragged(...files))
+        expect(screen.getByText('Drop to attach to task:7.')).toBeTruthy()
+        // Crossing onto a row inside it leaves nothing: it goes by where the pointer is.
+        vi.spyOn(section, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100))
+        fireEvent(section, new MouseEvent('dragleave', { bubbles: true, clientX: 20, clientY: 20 }))
+        expect(screen.getByText('Drop to attach to task:7.')).toBeTruthy()
+        fireEvent(section, new MouseEvent('dragleave', { bubbles: true, clientX: 20, clientY: 140 }))
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        fireEvent.dragEnter(section, dragged(...files))
+        fireEvent.drop(section, dragged(...files))
+        expect(await screen.findByText('Attached 2 files (78 bytes) to task:7; its next run reads them.')).toBeTruthy()
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        expect(sent.map((s) => [s.path, s.body])).toEqual([
+            ['/api/tasks/7/attachments/design.md', DOC],
+            ['/api/tasks/7/attachments/notes.txt', 'Notes.\n'],
+        ])
+    })
+
+    it('leaves a drag that carries no files alone, and takes no drop on a stopped task', () => {
+        renderSection(mockNoAttachments)
+        const section = screen.getByRole('region', { name: 'Attachments' })
+        fireEvent.dragEnter(section, { dataTransfer: { files: [], types: ['text/plain'] } })
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        cleanup()
+        renderSection(HELD, true)
+        const closed = screen.getByRole('region', { name: 'Attachments' })
+        fireEvent.dragEnter(closed, dragged(new File([DOC], 'notes.txt')))
+        fireEvent.drop(closed, dragged(new File([DOC], 'notes.txt')))
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        expect(sent).toEqual([])
+    })
+
+    it('attaches the files it can of several, and says the first refusal and how many more', async () => {
+        renderSection({ ...HELD, max_files: 2 })
+        choose(
+            new File([DOC], 'design.md'),
+            new File([DOC], 'notes.txt'),
+            new File([DOC], 'more.txt'),
+            new File([DOC], 'most.txt'),
+        )
+        expect(await screen.findByText('Attached notes.txt (39 bytes) to task:7; its next run reads it.')).toBeTruthy()
+        expect(screen.getByRole('alert').textContent).toBe(
+            'refused (taken): task:7 already has an attachment named design.md; remove it first, or rename the file',
+        )
+        expect(screen.getByText('2 more were refused too.')).toBeTruthy()
+        expect(sent.map((s) => s.path)).toEqual(['/api/tasks/7/attachments/notes.txt'])
+    })
+
+    it("sends no file after one canopy fails without refusing, and leaves the failure the mutation's", async () => {
+        answer = Response.json({ detail: 'Not signed in' }, { status: 401 })
+        const client = new QueryClient()
+        const failures: unknown[] = []
+        const stop = client.getMutationCache().subscribe((event) => {
+            if (event.type === 'updated' && event.action.type === 'error') {
+                failures.push(event.action.error)
+            }
+        })
+        render(
+            <QueryClientProvider client={client}>
+                <Attachments subject={{ kind: 'task', id: 7 }} attachments={mockNoAttachments} />
+            </QueryClientProvider>,
+        )
+        choose(new File([DOC], 'design.md'), new File([DOC], 'notes.txt'))
+        expect(await screen.findByRole('alert')).toBeTruthy()
+        stop()
+        expect(failures.map((f) => f instanceof ApiError && f.status)).toEqual([401])
+        expect(sent.map((s) => s.path)).toEqual(['/api/tasks/7/attachments/design.md'])
+    })
+
+    it('takes no drop on a list that holds as many as it may, and does not say it would', () => {
+        renderSection({ ...HELD, max_files: 1 })
+        const section = screen.getByRole('region', { name: 'Attachments' })
+        fireEvent.dragEnter(section, dragged(new File([DOC], 'notes.txt')))
+        expect(screen.queryByText('Drop to attach to task:7.')).toBeNull()
+        fireEvent.drop(section, dragged(new File([DOC], 'notes.txt')))
+        expect(sent).toEqual([])
     })
 
     it('refuses a file that is not UTF-8 before sending it, naming the guard as the CLI does', async () => {
@@ -132,6 +230,7 @@ describe('Attachments', () => {
         cleanup()
         renderSection({ ...HELD, max_files: 1 })
         expect(screen.getByRole('button', { name: 'Attach a file' }).hasAttribute('disabled')).toBe(true)
+        expect(screen.getByText(/It holds the most it may: remove one first\.$/u)).toBeTruthy()
         cleanup()
         renderSection({ ...mockNoAttachments, max_files: 0 })
         expect(screen.queryByRole('button', { name: 'Attach a file' })).toBeNull()

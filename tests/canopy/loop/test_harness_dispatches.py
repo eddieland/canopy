@@ -48,7 +48,7 @@ from tests.canopy.scenario_helpers import dispatches, pushes
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
     from tests.canopy.scenario_helpers import Scenario
     from tests.conftest import CanopyEnv, GitPool
@@ -262,6 +262,7 @@ def test_its_runs_are_made_after_a_failed_overseer_run_too(pushed: Scenario) -> 
         failed = pushed.tick(exit_code=1, code=1)
     assert failed.tick.status == TickStatus.OVERSEER_FAILED
     assert [(d.ticket_key, d.action) for d in failed.decisions if d.decider is Decider.HARNESS] == [
+        (None, "queried"),
         (KEY, "dispatch:resume"),
     ]
     assert [r.key for r in failed.runs] == [KEY]
@@ -271,6 +272,7 @@ def test_a_dry_run_starts_none_of_its_runs(pushed: Scenario) -> None:
     with enabled(), derived(*unit_at(KEY, Phase.CONFLICTED)):
         dry = pushed.tick(*waits("PROJ-2", "PROJ-3"), dry_run=True)
     assert [(d.action, d.rationale) for d in dry.decisions if d.decider is Decider.HARNESS] == [
+        ("queried", "the query returned no open ticket"),
         ("dispatch:resume", f"dry run: not dispatched; resume {KEY} in repo, for conflicted"),
     ]
     assert dry.runs == []
@@ -404,6 +406,7 @@ def test_a_dry_run_names_the_cursors_it_would_move_and_moves_none(red: Scenario)
         dry = red.tick(dry_run=True)
     failed = number_of(red.conn, NumberedItem.CHECK_RUN, 11)
     assert [(d.action, d.rationale) for d in dry.decisions if d.decider is Decider.HARNESS] == [
+        ("queried", "the query returned no open ticket"),
         ("dispatch:resume", f"dry run: not dispatched; resume {KEY} in repo, for ci_red; cursor ci={failed}"),
     ]
     assert dry.runs == []
@@ -421,6 +424,38 @@ def test_a_resume_the_claims_refuse_moves_no_cursor(red: Scenario, github_state:
     ]
     assert ticked.runs == []
     assert unit_cursors(red.conn) == (None, None)
+
+
+def test_a_status_failure_is_handled_once_and_new_again_on_a_new_head(red: Scenario, github_state: Path) -> None:
+    """A commit status has no run id, but its run takes a journal number: the `ci` cursor passes it as a check run's."""
+    status = {**FAILED, "name": "jenkins", "run_id": None}
+    github_state.write_text(json.dumps({"prs": {PR: {"checks": [status]}}}))
+    with enabled(WITH_CURSORS):
+        first = red.tick()
+        [run] = first.runs
+        assert run.reasons == (ResumeReason.CI,)
+        [had] = red.conn.execute("SELECT number FROM observed_status_runs").fetchall()
+        assert unit_cursors(red.conn) == (None, had["number"])
+        # Still red at the same head, past the cooldown: the worker had it, so nothing resumes it again.
+        red.time_passes(minutes=31)
+        again = red.tick(*waits(KEY))
+        assert again.runs == []
+        assert Phase.CI_RED not in unit_phases(red.conn, again.tick.id)
+        # A push the status fails at again is a new run, newer than the cursor.
+        github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": "def5678"}, "checks": [status]}}}))
+        red.time_passes(minutes=31)
+        pushed = red.tick()
+    assert Phase.CI_RED in unit_phases(red.conn, pushed.tick.id)
+    assert [r.reasons for r in pushed.runs] == [(ResumeReason.CI,)]
+    newest = number_of(red.conn, NumberedItem.STATUS_RUN, 2)
+    assert newest > had["number"]
+    assert unit_cursors(red.conn) == (None, newest)
+
+
+def unit_phases(conn: sqlite3.Connection, tick_id: int) -> Sequence[Phase]:
+    """The phases tick `tick_id` derived for KEY's unit in `repo`."""
+    [unit] = [d for d in phases.recorded(conn, tick_id) if d.ticket_key == KEY and d.repo == "repo"]
+    return unit.phases
 
 
 def unit_cursors(conn: sqlite3.Connection) -> tuple[int | None, int | None]:

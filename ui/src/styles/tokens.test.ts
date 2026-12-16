@@ -109,6 +109,10 @@ const SERIES = [
     'wait-2',
     'wait-3',
     'wait-4',
+    // The Reviews page's feedback by kind, the same kind of fill.
+    'feedback-approved',
+    'feedback-changes',
+    'feedback-reviewed',
     // The checklist page's answers, the same kind of fill.
     'answer-pass',
     'answer-fixed',
@@ -211,6 +215,18 @@ describe.each(Object.entries(THEMES))('%s theme', (themeName, colors) => {
                     below(`${name} on ${line} 12%`, token(name), over(token(line), 0.12, token('surface'))),
                 ),
             )
+            .filter((line) => line !== null)
+        expect(low).toEqual([])
+    })
+
+    it("reads the words that changed within a diff's line on their own tint", () => {
+        // A second layer of the line's color, 25%, over its 12% (`WORD` in src/components/review-diff.tsx). No code
+        // color reads on it, so those words are in `foreground` alone.
+        const low = ['diff-add', 'diff-del']
+            .map((line) => {
+                const row = over(token(line), 0.12, token('surface'))
+                return below(`foreground on ${line}'s changed words`, token('foreground'), over(token(line), 0.25, row))
+            })
             .filter((line) => line !== null)
         expect(low).toEqual([])
     })

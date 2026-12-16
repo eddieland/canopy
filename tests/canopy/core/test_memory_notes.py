@@ -32,6 +32,8 @@ from tests.canopy.helpers import (
 from tests.canopy.scenario_helpers import Ran, Scenario, dispatches, pushes
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
     from pydantic import JsonValue
 
     from tests.conftest import CanopyEnv, GitPool
@@ -40,6 +42,8 @@ if TYPE_CHECKING:
 WORK: Final = dispatches(slug="work")
 #: The overseer dispatches a resume of KEY to fix CI.
 FIX_CI: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CI])
+#: A resume for review, which no cooldown holds back, so one may follow another.
+FOR_REVIEW: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.REVIEW])
 #: Ticket notes at `record`, in the workspace's private file.
 RECORDING: Final = {"ticket_notes": "record"}
 NOTE: Final = "The lint job fails on a cold cache: run `make lint` twice before trusting it."
@@ -56,7 +60,7 @@ def test_with_memory_off_a_note_a_worker_sends_is_stored_nowhere(
     scenario: Scenario,
     git_pool: GitPool,
     agent_log: Path,
-    sent: dict[str, object],
+    sent: Mapping[str, object],
 ) -> None:
     """A run no tier reaches is asked for no memory field, so its tool refuses a result that carries one."""
     conn = scenario.conn
@@ -65,7 +69,7 @@ def test_with_memory_off_a_note_a_worker_sends_is_stored_nowhere(
     assert (run.status, harness_note(run)) == (RunStatus.UNKNOWN, NO_RESULT)
     assert memories(conn) == []
     assert memory.run_memory(conn, run.id) is None
-    assert "notes" not in str(run.row["result_json"])
+    assert "notes" not in str(run.row.result_json)
     assert conn.execute("SELECT count(*) FROM memory_reads").fetchone()[0] == 0
 
 
@@ -78,10 +82,10 @@ def test_at_record_a_note_is_stored_and_reaches_no_prompt(
     first = scenario.run(WORK, worker=pushes(notes=[{"key": "lint", "text": f"  {NOTE} "}]))
     [note] = memories(scenario.conn)
     assert (note.ticket_key, note.key, note.body, note.status) == (KEY, "lint", NOTE, MemoryStatus.ACTIVE)
-    assert (note.run_id, note.tick_id, note.author) == (first.id, first.row["tick_id"], "worker")
+    assert (note.run_id, note.tick_id, note.author) == (first.id, first.row.tick_id, "worker")
     assert note.head is not None
     assert len(note.head) == 12
-    assert "notes" not in str(first.row["result_json"])
+    assert "notes" not in str(first.row.result_json)
     # The run's `result` tool asked for notes, and the next one's does too, without serving the one written.
     assert "notes" in asked_of(agent_log)
     text = scenario.run(FIX_CI).prompt
@@ -97,6 +101,8 @@ def test_at_record_a_run_is_journaled_with_its_modes_and_no_ids(scenario: Scenar
     rendered = present(memory.run_memory(scenario.conn, second.id))
     assert (rendered.ticket_notes, rendered.proposals) == (MemoryMode.RECORD, MemoryMode.OFF)
     assert memory.read_by(scenario.conn, second.id) == []
+    # Served no digest, it was left nothing out of one.
+    assert (rendered.notes_left_out, rendered.lessons_left_out) == (None, None)
 
 
 @pytest.mark.parametrize("field", ["memory_used", "memory_wrong", "drop_notes"])
@@ -155,7 +161,7 @@ def test_notes_from_a_failed_run_are_kept(scenario: Scenario, git_pool: GitPool)
     ],
     ids=["the-result", "the-note"],
 )
-def test_a_result_cannot_name_a_notes_ticket(named: dict[str, object]) -> None:
+def test_a_result_cannot_name_a_notes_ticket(named: Mapping[str, object]) -> None:
     """A note is its own run's ticket's: the tool's input has no field that names another."""
     asked = worker.WORKER.input(["notes"])
     asked.model_validate({"status": "done", "notes": [{"key": "lint", "text": NOTE}]})
@@ -309,7 +315,7 @@ def asked_of(agent_log: Path) -> list[str]:
 
 def harness_note(run: Ran) -> str | None:
     """What the harness said of how `run` ended, in its recorded result."""
-    note: str | None = json.loads(run.row["result_json"] or "{}").get("harness")
+    note: str | None = json.loads(run.row.result_json or "{}").get("harness")
     return note
 
 
@@ -451,6 +457,33 @@ def test_the_digest_keeps_the_most_recently_used_within_its_cap(conn: sqlite3.Co
     assert len(digest.text.encode()) < memory.MAX_TICKET_DIGEST + 1024
 
 
+def test_a_run_journals_how_many_notes_the_digests_cap_left_out_of_its_prompt(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`run_memory.notes_left_out` is the digest's count as the run's prompt was rendered (#2227)."""
+    scenario.configures("private", memory={"ticket_notes": "use"})
+    scenario.run(WORK, worker=pushes(notes=long_notes("a")))
+    fits = scenario.run(FIX_CI, worker=pushes(notes=long_notes("b")))
+    capped = scenario.run(FOR_REVIEW, worker=pushes())
+    served = [len(memory.read_by(scenario.conn, run.id)) for run in (fits, capped)]
+    assert served[0] == memory.MAX_NOTES_PER_RUN
+    assert 0 < served[1] < 2 * memory.MAX_NOTES_PER_RUN
+    left_out = [present(memory.run_memory(scenario.conn, run.id)) for run in (fits, capped)]
+    assert [(r.notes_left_out, r.lessons_left_out) for r in left_out] == [
+        (0, None),
+        (2 * memory.MAX_NOTES_PER_RUN - served[1], None),
+    ]
+
+
+def long_notes(prefix: str) -> list[dict[str, str]]:
+    """As many notes as a run may write, each near the longest a note may be, under keys starting `prefix`."""
+    return [
+        {"key": f"{prefix}{i}", "text": f"{prefix}{i} " + "y" * (memory.MAX_NOTE_CHARS - 10)}
+        for i in range(memory.MAX_NOTES_PER_RUN)
+    ]
+
+
 def test_ticket_notes_counts_each_tickets_notes_in_force_the_newest_first(conn: sqlite3.Connection) -> None:
     used, _, replaced = (hand_written(conn, f"note {i}", key=f"k{i}") for i in range(3))
     conn.execute("UPDATE memories SET use_count = 2 WHERE id = ?", (used,))
@@ -473,7 +506,7 @@ def test_ticket_notes_counts_each_tickets_notes_in_force_the_newest_first(conn: 
 
 
 @pytest.mark.parametrize("args", [["forget", "1"], ["purge", "--all"]])
-def test_forget_and_purge_refuse_inside_a_run(canopy_env: CanopyEnv, args: list[str]) -> None:
+def test_forget_and_purge_refuse_inside_a_run(canopy_env: CanopyEnv, args: Iterable[str]) -> None:
     with_memory(canopy_env, ticket_notes="record")
     with in_run(7):
         assert main(["memory", *args]) == 1

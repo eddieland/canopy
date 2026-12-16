@@ -26,6 +26,7 @@ from canopy.runs import drafts, drafts_manage
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterable
 
 #: The channel a send or an edit from the shell is recorded with (DESIGN §22).
 CLI: Final = "cli"
@@ -42,7 +43,7 @@ def _run_ref(value: str) -> int:
     return int(found.group(1))
 
 
-def _wanted(run_id: int, wanted: tuple[str, ...]) -> list[drafts_manage.Wanted]:
+def _wanted(run_id: int, wanted: Iterable[str]) -> list[drafts_manage.Wanted]:
     named: list[drafts_manage.Wanted] = []
     for item in wanted:
         found = _WANTED.fullmatch(item)
@@ -212,9 +213,10 @@ def cmd_send(click_ctx: click.Context, run_ref: str, wanted: tuple[str, ...]) ->
 def cmd_stage(click_ctx: click.Context, run_ref: str, wanted: tuple[str, ...]) -> int:
     """Start a review on GitHub holding drafts of run:ID, for you to finish and submit there, each N@HASH as for send.
 
-    The drafts for one PR go into one pending review, which only you see until you submit it. GitHub has no pending
-    reaction, so the drafts' reactions are added at once, and a draft that is a reaction alone is sent. Each read of
-    the PR after you submit or delete the review settles its drafts: sent, or waiting on you again.
+    The drafts for one PR go into one pending review, which only you see until you submit it: your own, if you have one
+    on the PR already, which keeps its comments and body, yours above canopy's. GitHub has no pending reaction, so the
+    drafts' reactions are added at once, and a draft that is a reaction alone is sent. Each read of the PR after you
+    submit or delete the review settles its drafts: sent, or waiting on you again.
     """
     run_id = _run_ref(run_ref)
     named = _wanted(run_id, wanted)
@@ -228,7 +230,13 @@ def cmd_stage(click_ctx: click.Context, run_ref: str, wanted: tuple[str, ...]) -
     attention.write(ctx, log)
     for pr in dict.fromkeys(d.pr_url for d in staged.staged):
         numbers = ", ".join(str(d.number) for d in staged.staged if d.pr_url == pr)
-        click.echo(f"Staged run {run_id}'s drafts {numbers} in a review on {pr}; finish it at {pr}/files")
+        if pr in staged.joined:
+            click.echo(
+                f"Added run {run_id}'s drafts {numbers} to your pending review on {pr}, keeping what it held; finish "
+                f"it at {pr}/files",
+            )
+        else:
+            click.echo(f"Staged run {run_id}'s drafts {numbers} in a review on {pr}; finish it at {pr}/files")
     for draft in (*staged.posted, *staged.staged):
         if draft.reacted is not None:
             click.echo(

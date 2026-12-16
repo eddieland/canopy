@@ -45,6 +45,8 @@ from tests.canopy.scenario_helpers import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from tests.conftest import CanopyEnv, GitPool
 
 #: The overseer dispatches KEY's implement on its `work` branch.
@@ -143,7 +145,7 @@ def test_with_proposals_off_a_proposal_is_stored_nowhere(scenario: Scenario, git
     scenario.configures("private", memory=memory_modes(ticket_notes="record"))
     run = scenario.run(WORK, worker=pushes(proposals=[{"key": "api-tests", "text": LESSON}]))
     # The run is asked for notes alone, so its tool refuses a result that proposes.
-    assert (run.status, json.loads(run.row["result_json"])["harness"]) == (RunStatus.UNKNOWN, NO_RESULT)
+    assert (run.status, json.loads(present(run.row.result_json))["harness"]) == (RunStatus.UNKNOWN, NO_RESULT)
     assert memories(scenario.conn) == []
 
 
@@ -246,6 +248,24 @@ def test_the_lessons_digest_keeps_those_last_vouched_for_in_key_order(
     assert left_out in digest.text
 
 
+def test_a_run_journals_how_many_lessons_the_digests_cap_left_out_of_its_prompt(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`run_memory.lessons_left_out` is the digest's count as the run's prompt was rendered (#2227)."""
+    conn = scenario.conn
+    scenario.configures("private", memory=memory_modes(ticket_notes="use", proposals="use"))
+    count = memory.MAX_LESSONS_DIGEST // 500 + 2
+    for i in range(count):
+        promoted(conn, scenario.env, f"lesson {i} " + "z" * 500, key=f"k{i:02}")
+    run = scenario.run(WORK, worker=pushes())
+    served = len(memory.read_by(conn, run.id))
+    assert 0 < served < count
+    rendered = present(memory.run_memory(conn, run.id))
+    # The ticket has no note, so its digest left none out.
+    assert (rendered.notes_left_out, rendered.lessons_left_out) == (0, count - served)
+
+
 def test_with_notes_in_use_and_lessons_recording_a_cited_lesson_changes_nothing(
     scenario: Scenario,
     git_pool: GitPool,
@@ -317,7 +337,7 @@ def test_while_lessons_record_a_plan_is_asked_for_no_memory_and_its_tool_refuses
     sent = {"memory_used": [lesson.id]}
     planner = planner_does(plan="# Plan\n\nDo it.\n", result={"status": "done", "summary": "planned it", **sent})
     run = scenario.run(dispatches(kind=RunKind.PLAN), worker=planner)
-    assert (run.status, json.loads(run.row["result_json"])["harness"]) == (
+    assert (run.status, json.loads(present(run.row.result_json))["harness"]) == (
         RunStatus.UNKNOWN,
         "the planner reported no result",
     )
@@ -388,11 +408,62 @@ def test_memory_lessons_counts_the_runs_that_read_a_lesson_apart_from_those_that
     quiet = scenario.run(dispatches("PROJ-2", slug="work"), worker=pushes())
     cited = present(memory.get(conn, lesson.id))
     assert cited.review_at == vouched
-    started = present(db.get_run(conn, quiet.id))["started_at"]
+    started = present(db.get_run(conn, quiet.id)).started_at
     out = scenario.operator("memory", "lessons").out
     assert f"read by 2 runs (last at {started}), cited by 1 (last at {cited.last_used_at})" in out
     [found] = json.loads(scenario.operator("memory", "lessons", "--json").out)["lessons"]
     assert (found["read_count"], found["last_read_at"], found["use_count"]) == (2, started, 1)
+
+
+def test_memory_lessons_all_lists_replaced_and_forgotten_lessons_with_their_reads_and_citations(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`--all` lists each lesson out of force too, a forgotten one as a tombstone, each with its reads and citations."""
+    conn, canopy_env = scenario.conn, scenario.env
+    scenario.configures("private", memory=memory_modes(proposals="use"))
+    old = promoted(conn, canopy_env)
+    gone = promoted(conn, canopy_env, "Lint first.", key="lint", ticket="PROJ-2")
+    ran = scenario.run(WORK, worker=pushes(memory_used=[old.id]))
+    started = present(db.get_run(conn, ran.id)).started_at
+    cited = present(memory.get(conn, old.id)).last_used_at
+    scenario.operator("memory", "edit", str(old.id), "--text", "Newer words.")
+    scenario.operator("memory", "forget", str(gone.id))
+    [new] = memory.active_lessons(conn)
+    assert [m["id"] for m in json.loads(scenario.operator("memory", "lessons", "--json").out)["lessons"]] == [new.id]
+    in_force = (
+        f"\n  {new.id}  `api-tests`; edited from lesson {old.id} at {new.approved_at} from proposal "
+        f"{old.promoted_from}; review at {new.review_at}; read by no run\n      Newer words.\n"
+    )
+    shown = scenario.operator("memory", "lessons").out
+    assert in_force in shown
+    assert f"\n  {old.id}  " not in shown
+    assert "`lint`" not in shown
+    out = scenario.operator("memory", "lessons", "--all").out
+    # The lesson in force first, its line as the listing without --all prints it, then the version it replaced.
+    assert in_force in out
+    assert (
+        f"\n  {old.id}  `api-tests`  superseded, edited into lesson {new.id}; promoted at {old.approved_at} from "
+        f"proposal {old.promoted_from}; read by 1 run (last at {started}), cited by 1 (last at {cited})\n"
+    ) in out
+    assert f"\n  {gone.id}  `lint`  invalid, forgotten; promoted at {gone.approved_at} from proposal " in out
+    assert f"read by 1 run (last at {started}), cited by none\n      (text deleted)\n" in out
+    listed = json.loads(scenario.operator("memory", "lessons", "--all", "--json").out)["lessons"]
+    fields = ("id", "status", "why", "read_count", "use_count", "text")
+    assert [{k: m[k] for k in fields} for m in listed] == [
+        {"id": new.id, "status": "active", "why": None, "read_count": 0, "use_count": 0, "text": "Newer words."},
+        {
+            "id": old.id,
+            "status": "superseded",
+            "why": f"edited into lesson {new.id}",
+            "read_count": 1,
+            "use_count": 1,
+            "text": LESSON,
+        },
+        {"id": gone.id, "status": "invalid", "why": "forgotten", "read_count": 1, "use_count": 0, "text": None},
+    ]
+    refused = scenario.operator("memory", "lessons", "--all", "--digest", code=2)
+    assert "--all lists lessons: give it without --digest" in refused.err
 
 
 def test_review_dates_raise_one_lesson_review_once_lessons_are_in_use(
@@ -430,7 +501,7 @@ def test_review_dates_raise_one_lesson_review_once_lessons_are_in_use(
 def test_promote_reject_renew_pin_and_edit_refuse_inside_a_run(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,
-    args: list[str],
+    args: Iterable[str],
 ) -> None:
     with_memory(canopy_env, proposals="use")
     proposed(conn)
@@ -710,7 +781,7 @@ def test_edit_refuses_what_changes_nothing_or_breaks_the_bounds(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,
     capsys: pytest.CaptureFixture[str],
-    args: list[str],
+    args: Iterable[str],
     refusal: str,
 ) -> None:
     with_memory(canopy_env, proposals="record")

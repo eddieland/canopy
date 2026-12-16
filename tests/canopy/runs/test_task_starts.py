@@ -2,10 +2,11 @@
 
 import io
 import json
+import os
 import sqlite3
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,8 +39,11 @@ from canopy.loop import attention
 from canopy.notify import message
 from canopy.runs import ending, reconcile, task_run, task_starts, task_tickets, tasks, tidy
 from tests.canopy.helpers import (
+    AS_AN_AGENT,
     DEAD_PID,
+    EDITORS_TERMINAL,
     KEY,
+    PRINTS_ENV,
     InlineRunner,
     agent_runs,
     calls,
@@ -58,6 +62,7 @@ from tests.canopy.helpers import (
     present,
     private_worker_does,
     running_run,
+    saw,
     told,
     tools_of,
     trailers_on,
@@ -165,7 +170,7 @@ def test_a_dash_reads_the_text_from_stdin(conn: sqlite3.Connection) -> None:
 
 @pytest.mark.usefixtures("canopy_env")
 @pytest.mark.parametrize("args", [["-"], []], ids=["a dash", "no text"])
-def test_a_reply_reads_its_text_from_stdin_with_a_dash_or_none(conn: sqlite3.Connection, args: list[str]) -> None:
+def test_a_reply_reads_its_text_from_stdin_with_a_dash_or_none(conn: sqlite3.Connection, args: Iterable[str]) -> None:
     submit()
     with mock.patch.object(sys, "stdin", io.StringIO("Cache the dependencies.\n")):
         assert operator("reply", "task:1", *args) == 0
@@ -186,7 +191,7 @@ def test_a_reply_reads_its_text_from_stdin_with_a_dash_or_none(conn: sqlite3.Con
 def test_a_submission_canopy_cannot_use_is_refused(
     capsys: pytest.CaptureFixture[str],
     conn: sqlite3.Connection,
-    args: tuple[str, ...],
+    args: Iterable[str],
     said: str,
 ) -> None:
     submit(*args, code=1)
@@ -290,6 +295,19 @@ def test_the_worker_is_the_private_one_and_its_prompt_carries_the_text(inline: C
     assert "Push only to your branch" in prompt
     assert worker["env"]["CANOPY_RUN_ID"] == f"task-{started.run_id}"
     assert "`Co-authored-by: canopy worker <noreply@canopy.invalid>`" in prompt
+
+
+def test_a_tasks_worker_runs_with_no_prompt_and_none_of_the_operators_editor_or_terminal(
+    inline: Context,
+    agent_log: Path,
+) -> None:
+    submit()
+    [started] = start(inline)
+    with mock.patch.dict(os.environ, EDITORS_TERMINAL), private_worker_does(PRINTS_ENV, result=DONE):
+        run_task(inline, started.run_id)
+    [worker] = agent_runs(agent_log)
+    [printed] = worker["commands"]
+    assert saw(printed["stdout"]) == AS_AN_AGENT
 
 
 def test_two_tasks_in_one_project_share_their_workers_body_and_are_sent_only_their_own(
@@ -440,6 +458,12 @@ def test_a_task_run_s_models_and_tool_calls_are_recorded_as_it_ends(
     [reporting, *ran] = tools_of(inline.conn, "task_runs", run.id)
     assert reporting[:3] == ("canopy_run_result", 1, 0)
     assert ran == [("bash", 1, 0, len("read it\n"))]
+    # And what its log and prompt held as it closed (DESIGN §26).
+    [files] = records.select(records.RunFiles).where("run_table = 'task_runs' AND run_id = ?", run.id).all(inline.conn)
+    prompt = Path(run.log_path).with_suffix(".prompt")
+    # Run in this process, it wrote no log: its detached process's output is what fills one.
+    assert (files.log_bytes, files.prompt_bytes) == (None, prompt.stat().st_size)
+    assert present(files.prompt_bytes) > 0
     spent = spend.breakdown(inline.conn, datetime.now(UTC), 1, state_dir=inline.state_dir)
     assert [(m.model, m.runs, m.cost_usd) for m in spent.models if m.kind == "tasks"] == [
         ("anthropic/claude-x", 1, 0.25),
@@ -720,7 +744,9 @@ def test_a_tasks_first_push_is_held_for_its_checklist_and_the_next_goes_through(
     _, held, _, sent = worker["commands"]
     assert held["returncode"] != 0
     assert str(held["stderr"]).startswith("[canopy] Push held, not rejected: nothing was sent.")
-    assert f"\n\n{CHECKLIST}" in str(held["stderr"])
+    # Its commits change nothing under `src/`, so it is asked the item about every path alone.
+    assert "This push changes none of the paths of general-types, so only the items below" in str(held["stderr"])
+    assert "\n\n## newspaper\n\nPublic names first.\nerror: " in str(held["stderr"])
     assert sent["returncode"] == 0
     assert (run.status, run.head) == (RunStatus.DONE, git_pool.remote_head(BRANCH))
     assert run.head is not None
@@ -730,9 +756,10 @@ def test_a_tasks_first_push_is_held_for_its_checklist_and_the_next_goes_through(
         records.ChecklistPush(None, run.id, "repo", shown, run.head),
     ]
     assert "+fixed\n" in checklist_answers.diff_path(run.log_path, "repo", shown).read_text()
-    # A result that answers nothing is never refused: its push is made, and each item counted unanswered.
+    # A result that answers nothing is never refused: its push is made, and each item asked counted unanswered, the
+    # one never asked unasked.
     assert [(a.item, a.answer) for a in checklist_answers.of_run(checking.conn, run.id, table="task_runs")] == [
-        ("general-types", ItemAnswer.UNANSWERED),
+        ("general-types", ItemAnswer.UNASKED),
         ("newspaper", ItemAnswer.UNANSWERED),
     ]
 
@@ -1302,9 +1329,23 @@ def test_a_task_with_no_project_is_not_asked_for_the_tickets_it_filed_and_record
     assert run.status is RunStatus.UNKNOWN
     assert json.loads(present(run.result_json)) == {"harness": "the worker reported no result"}
     assert task_tickets.of_task(inline.conn, 1) == []
-    [worker] = agent_runs(agent_log)
+    # Its start, and the one that asks it again for the result it did not report.
+    worker, _ = agent_runs(agent_log)
     assert "File no tickets in the tracker: the operator submitted this task with no tracker project" in (told(worker))
     assert worker["env"]["CANOPY_RESULT"] == "task"
+
+
+def test_a_task_that_ends_without_a_result_is_asked_once_more_in_its_session(inline: Context, agent_log: Path) -> None:
+    """As a worker's run is (DESIGN §13): what it reports when asked again is the task's result."""
+    submit()
+    [started] = start(inline)
+    with private_worker_does(result={"status": "finished"}, resent=json.dumps(DONE), session="ses_task"):
+        run = run_task(inline, started.run_id)
+    assert run.status is RunStatus.DONE
+    assert json.loads(present(run.result_json))["summary"] == "found it"
+    first, again = agent_runs(agent_log)
+    assert again["argv"][:-2] == first["argv"][:-1]
+    assert again["argv"][-1] == "--session=ses_task"
 
 
 def test_no_row_a_task_that_files_tickets_writes_names_a_ticket(inline: Context) -> None:

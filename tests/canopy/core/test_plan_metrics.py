@@ -64,5 +64,30 @@ def test_code_tables_and_diagrams_are_counted_and_their_code_is_not_words() -> N
 
 def test_an_empty_plan_and_a_bare_line_are_measured() -> None:
     """No text measures nothing; a line no rule takes, such as a lone pipe, is a paragraph."""
-    assert measure("") == Metrics(words=0, lines=0, code_blocks=0, tables=0, diagrams=0)
-    assert measure("|") == Metrics(words=1, lines=1, code_blocks=0, tables=0, diagrams=0)
+    assert measure("") == Metrics(words=0, lines=0, code_blocks=0, tables=0, diagrams=0, steps=0, decisions=0)
+    assert measure("|") == Metrics(words=1, lines=1, code_blocks=0, tables=0, diagrams=0, steps=0, decisions=0)
+
+
+def test_a_plans_steps_and_decisions_are_its_third_level_headings_that_name_them() -> None:
+    """A `### Step N` or `### Decision N` heading counts, however marked; a section's or a deeper heading does not."""
+    plan = """\
+# Plan: ABC-1 Export
+
+## Decisions
+
+### Decision 1: Which encoding the file is in
+
+### **Decision 2**: Where the file is written
+
+## Steps
+
+### Step 1: Add the route
+
+#### Step 1a: not a step of its own
+
+### Step 2: Write the file ###
+
+### Steps left out
+"""
+    found = measure(plan)
+    assert (found.steps, found.decisions) == (2, 2)

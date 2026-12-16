@@ -1,12 +1,12 @@
 """The plans before September's landed tickets (DESIGN §25), for the Plans report: how each was approved.
 
-The workspace planned every ticket from September on. ABC-076's plan was written before canopy kept the level a plan
-run was offered; the operator approved it as written. ABC-079's they edited first. Then they set
-`policy.planner_may_approve` to `strict` for a while: the planner approved ABC-082's plan and ABC-088's itself, and
-said ABC-085's needed review, which the operator approved as written; ABC-091's first plan drew a comment and was sent
-back, and its second was approved four hours after it was written. ABC-105's two plans, the fixtures' own, were
-written at `strict` too, after which the operator turned the key off again. ABC-082's and ABC-091's PRs each needed a
-`resume`, and ABC-076's a `fix-ci` from before resumes took it over.
+The workspace planned every ticket from September on. ABC-076's plan was written before canopy kept the level a plan run
+was offered; the operator approved it as written. ABC-079's they edited first. Then they set
+`policy.planner_may_approve` to `strict` for a while: the planner approved ABC-082's plan and ABC-088's itself, and said
+ABC-085's needed review, which the operator approved as written; ABC-091's first plan drew a comment and was sent back,
+and its second, a replan offered nothing while the first was current, was approved four hours after it was written.
+ABC-105's two plans, the fixtures' own, were written at `strict` too, after which the operator turned the key off again.
+ABC-082's and ABC-091's PRs each needed a `resume`, and ABC-076's a `fix-ci` from before resumes took it over.
 
 The plan runs report no cost, so the months' spend and each landed ticket's cost are what they were without them, and
 each started before October, so the spend page's week holds none.
@@ -55,7 +55,7 @@ _PLANNED: Final = (
     _Planned("ABC-085", PlannerApproval.STRICT, "web", 2, 0.8, 6_300, PlanEffort.MEDIUM),
     _Planned("ABC-088", PlannerApproval.STRICT, plans.PLANNER, 1, 1, 1_500, PlanEffort.SMALL),
     _Planned("ABC-091", PlannerApproval.STRICT, None, 9, 9, 11_800, PlanEffort.LARGE, comment=7),
-    _Planned("ABC-091", PlannerApproval.STRICT, "web", 6, 2, 14_600, PlanEffort.LARGE),
+    _Planned("ABC-091", PlannerApproval.OFF, "web", 6, 2, 14_600, PlanEffort.LARGE),
 )
 #: A comment's passage, which each plan's text holds.
 _QUOTE: Final = "the existing patterns"

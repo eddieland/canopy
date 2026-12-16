@@ -2,7 +2,8 @@
 
 Part of the canopy design, normative like all of it: what a worker's or a task's run leaves of its push, the commits
 its branch went from and to and the diff between them, kept for the operator. Sections are numbered across the whole
-design; the [README](README.md) has the map. Previous: [Messages to running agents](MESSAGES.md).
+design; the [README](README.md) has the map. Previous: [Messages to running agents](MESSAGES.md). Next:
+[The comment on a done ticket](DONE_COMMENTS.md).
 
 ## 45. What a run changed
 
@@ -15,16 +16,24 @@ its summary.
 
 As a worker's or a task's run ends, after its push and before a flaky kick rewrites the branch (§8 step 5), the harness
 records, per slot: the commit origin's branch held when the run started, or the base's commit the run started from when
-origin had no branch yet; the commit the run left on origin, or none, for a run that left no branch there; and the merge
-base with its base branch as the slot last fetched it, since nothing here fetches. A joint run (§18) records one per
-repository. The commits are the harness's own reads of origin and of the slot, never the agent's word. The rows are
+origin had no branch yet; the commit the run left on origin, or none, for a run that left no branch there; the merge
+base with its base branch as the slot last fetched it, since nothing here fetches; and whether the run rewrote the
+branch, its start no longer in the history of the commit it left, as a rebase leaves it. A joint run (§18) records one
+per repository. The commits are the harness's own reads of origin and of the slot, never the agent's word. The rows are
 never removed (§26): a later run, a kick, or the operator tells by them which commits were whose.
+
+The lines a run changed are counted per file, and each file is marked as written by hand or by a tool: a lockfile, a
+snapshot, or other generated code, by the repository's `.gitattributes` at the commit counted to, canopy's own short
+list, and the paths the map names for the repository. The lines written by hand are totalled apart, since a size counted
+on raw lines is mostly lockfile and snapshot churn on the largest branches, which no plan predicts. The attributes are
+the branch's text, so a mark measures a run for the operator and gates nothing.
 
 ### The kept diffs
 
 Beside the run's log, the harness keeps two diffs per slot, as a review keeps its one (§21, The diff): the run's own
 change, from the commit it started from to the one it left, and the branch against its base, which §29 keeps for its
-threads and which every run now keeps, with or without drafts. A run that brought its base in, by a rebase or a merge,
+threads and which every run now keeps, with or without drafts; a run that started where its branch leaves the base
+changed nothing else, so the two are the same diff, kept once. A run that brought its base in, by a rebase or a merge,
 keeps none of the base's changes as its own, and a conflict with the base as the run resolved it. A slot the run left
 unpushed keeps the diff of the last commit the run made there, found as the push check finds what a push left behind,
 marked as work not on origin, so what it did can be read though its commits go with it, and a joint run's slot that
@@ -56,6 +65,16 @@ fallback push, not the worker, put it on origin. The run shows them with its dif
 by run, with the flaky kicks between them (§23) and the harness's own pushes marked, so the operator reads who put what
 on the branch without leaving canopy. The note §8 step 5 writes about a commit that lacks a mark stays, for the report.
 A subject is the operator's alone: an agent reading the run is told how many commits there were.
+
+### The branch as it ended
+
+A run's range runs from its start to its end, so a ticket's runs summed count a rebase or a revert twice. Once a unit's
+PR is seen merged or closed, a live tick counts its branch whole, once: files and lines, those written by hand apart as
+a run's are, from where the PR's last head left its base, at the merge that took it for a merge commit, to that head, by
+the harness's git in the primary clone, a row per unit's PR beside `ticket_units`. A merged PR waits for a fetch of its
+base since the merge, as a base read before it may lack what the branch was rebased onto. It is counted then because a
+squash, a deleted branch, or a pruned clone loses the commits later; a head the clone lacks is recorded as why, never
+fetched. A report or a size bar reads a ticket's size from it without git.
 
 ### What holds it (TRUST_MODEL T1, T4, T5)
 

@@ -86,8 +86,8 @@ def review_dismissals(conn: sqlite3.Connection, run_id: int) -> dict[int, Dismis
     Returns:
         Each dismissed finding's number, with why it was dismissed: None for a dismissal from before canopy asked.
     """
-    query = sql.select("finding, reason").from_("review_dismissals").where("review_run_id = ?", run_id)
-    return {int(r[0]): DismissalReason(r[1]) if r[1] is not None else None for r in sql.execute(conn, query)}
+    dismissed = records.select(records.ReviewDismissal).where("review_run_id = ?", run_id).all(conn)
+    return {d.finding: d.reason for d in dismissed}
 
 
 def set_review_dismissal(
@@ -140,17 +140,24 @@ def withheld(conn: sqlite3.Connection, run_id: int) -> frozenset[int]:
     return frozenset(review_dismissals(conn, run_id)) | frozenset(held(conn, run_id))
 
 
-def hold(conn: sqlite3.Connection, run_id: int, finding: int, *, rebuts: tuple[int, int] | None) -> None:
-    """Hold review run `run_id`'s finding number `finding` for the operator: a rebuttal of `rebuts`'s finding, or late.
+def hold(
+    conn: sqlite3.Connection,
+    run_id: int,
+    finding: int,
+    kind: HoldKind,
+    *,
+    rebuts: tuple[int, int] | None = None,
+) -> None:
+    """Hold review run `run_id`'s finding number `finding` for the operator, as a hold of `kind`.
 
-    `rebuts` is the earlier review run, and its finding, that the worker declined; None holds the finding as `late`, on
-    code unchanged since the PR's first reviewed commit. A finding already held keeps its first hold.
+    `rebuts` is the earlier review run, and its finding, that the worker declined, which a `rebuttal` names and no
+    other kind does. A finding already held keeps its first hold.
     """
     records.insert(
         records.ReviewHold,
         review_run_id=run_id,
         finding=finding,
-        kind=HoldKind.LATE if rebuts is None else HoldKind.REBUTTAL,
+        kind=kind,
         rebuts_run_id=rebuts[0] if rebuts is not None else None,
         rebuts_finding=rebuts[1] if rebuts is not None else None,
         held_at=db.now(),
@@ -228,10 +235,10 @@ def revision_runs_of(conn: sqlite3.Connection, draft_id: int) -> list[records.Re
 
 def is_unit_pr(conn: sqlite3.Connection, key: str, pr_url: str, *, repo: str | None = None) -> bool:
     """Return whether `pr_url` is the PR of one of ticket `key`'s units, or its unit in `repo`: one the loop opened."""
-    query = sql.select("1").from_("ticket_units").where("ticket_key = ? AND pr_url = ?", key, pr_url)
+    query = records.select(records.TicketUnit).where("ticket_key = ? AND pr_url = ?", key, pr_url)
     if repo is not None:
         query = query.where("repo = ?", repo)
-    return sql.execute(conn, query).fetchone() is not None
+    return query.exists(conn)
 
 
 def review_runs_of_prs(conn: sqlite3.Connection, pr_urls: Sequence[str]) -> dict[str, list[records.ReviewRun]]:

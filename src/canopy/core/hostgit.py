@@ -4,9 +4,10 @@ Every slot of a pool shares one git directory with the others and with the prima
 git the harness runs there afterwards runs on the host, outside any worker: in `_run` after the worker, in the next run
 or review on the pool, or in a sync. So every git the harness runs goes through `argv`, which turns off what git would
 otherwise run from that directory unasked: hooks and the filesystem monitor. Submodule fetches and the `ext::` transport
-are off too, as a URL from that directory's config could name either. A command the config names for a filter driver
-or a transport (`remote.<name>.uploadpack`) still runs; only a git directory the worker cannot write closes that
-(DESIGN §24).
+are off too, as a URL from that directory's config could name either, and so is a rebase moving the other branches that
+point into what it rewrites (`rebase.updateRefs`), which in that shared directory are other slots'. A command the
+config names for a filter driver or a transport (`remote.<name>.uploadpack`) still runs; only a git directory the
+worker cannot write closes that (DESIGN §24). `ENV` keeps git from asking anyone for credentials.
 
 `argv` also turns off git's automatic maintenance, which a fetch or a commit otherwise starts in the background on that
 shared directory while other slots' runs use it. The flags cover only the harness's own git; `canopy workspace sync`
@@ -19,7 +20,8 @@ it back if it changed. The `commondir` file in the slot's own git directory name
 that rewrites it does the same to every git in the slot; it is checked against where git put it, and put back.
 
 `tracked` asks git which of a workspace's own paths it tracks, so that config can refuse a state directory that came
-out of a checkout (DESIGN §12, TRUST_MODEL T7).
+out of a checkout (DESIGN §12, TRUST_MODEL T7). `merge_file` merges three texts as `git merge-file` does, outside any
+repository, for `canopy chore install --merge` (DESIGN §19).
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ import os
 import re
 import shutil
 import stat
+import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -46,6 +50,8 @@ SAFE_FLAGS: Final = (
     "fetch.recurseSubmodules=false",
     "-c",
     "protocol.ext.allow=never",
+    "-c",
+    "rebase.updateRefs=false",
 )
 #: git's automatic maintenance, as config keys and values: `maintenance.auto` for what a fetch or a commit starts, and
 #: `gc.auto` for `gc --auto`, which older git runs instead. Run in the background on a pool's shared git directory, it
@@ -53,8 +59,19 @@ SAFE_FLAGS: Final = (
 #: locked. Maintenance an operator runs on purpose is unaffected.
 AUTO_MAINTENANCE_OFF: Final = (("maintenance.auto", "false"), ("gc.auto", "0"))
 _MAINTENANCE_FLAGS: Final = tuple(arg for key, value in AUTO_MAINTENANCE_OFF for arg in ("-c", f"{key}={value}"))
-#: Never let git wait for credentials on a terminal nobody is watching.
-ENV: Final = {"GIT_TERMINAL_PROMPT": "0"}
+#: Never let git wait for credentials: not on a terminal nobody is watching, nor through an askpass, such as an
+#: editor's, or Git Credential Manager's window, that asks the operator in a window of theirs. `false` as the askpass
+#: fails at once, as the disabled prompt then does. Another credential helper the operator configured still runs as it
+#: would: canopy cannot know what one shows.
+ENV: Final = {
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_ASKPASS": "false",
+    "SSH_ASKPASS_REQUIRE": "never",
+    "GCM_INTERACTIVE": "never",
+}
+#: Flags before a subcommand that makes commits, for one the harness makes unsigned whatever the operator's config says,
+#: as a signature could ask a pinentry nobody is there to answer.
+UNSIGNED: Final = ("-c", "commit.gpgsign=false")
 LINK: Final = ".git"
 COMMONDIR: Final = "commondir"
 #: What `git worktree add` writes in `commondir`: the common directory is the one that holds `worktrees/<slot>/`.
@@ -62,10 +79,23 @@ COMMONDIR_CONTENT: Final = b"../..\n"
 _LINK_PREFIX: Final = b"gitdir:"
 _LS_FILES_TIMEOUT_SECONDS: Final = 30
 _CONFIG_TIMEOUT_SECONDS: Final = 30
+_MERGE_FILE_TIMEOUT_SECONDS: Final = 30
+#: The most conflicts `git merge-file` counts in its exit code; a higher code is an error.
+_MERGE_FILE_MOST_CONFLICTS: Final = 127
+
+
+@dataclass(frozen=True)
+class Merge:
+    """Three texts merged by `merge_file`."""
+
+    #: The merged text, with conflict markers where there are conflicts.
+    text: str
+    #: How many conflicts the merge has, 127 standing for at least that many as git counts them; 0 when it is clean.
+    conflicts: int
 
 
 def argv(*args: str) -> list[str]:
-    """Return the command line for `git <args>` with hooks, fsmonitor, submodule fetches, and maintenance off."""
+    """Return the command line for `git <args>` with hooks, fsmonitor, submodule fetches, update-refs, upkeep off."""
     return [PROGRAM, *SAFE_FLAGS, *_MAINTENANCE_FLAGS, *args]
 
 
@@ -88,6 +118,38 @@ def tracked(runner: procs.Runner, root: Path, path: str) -> list[str] | None:
     if not result.ok:
         return None
     return [name for name in result.stdout.split("\0") if name]
+
+
+def merge_file(
+    runner: procs.Runner,
+    ours: str,
+    base: str,
+    theirs: str,
+    *,
+    labels: tuple[str, str, str],
+) -> Merge | None:
+    """Merge the change from `base` to `theirs` into `ours`, as `git merge-file` does, in no repository.
+
+    `labels` name ours, base, and theirs in the conflict markers. The texts are written to a temporary directory only
+    the operator can read, and gone when it returns.
+
+    Returns:
+        The merge, or None when git could not merge them: it is missing, or failed, as on a binary text.
+    """
+    with tempfile.TemporaryDirectory(prefix="canopy-merge-") as scratch:
+        files: list[str] = []
+        for name, text in (("ours", ours), ("base", base), ("theirs", theirs)):
+            path = Path(scratch) / name
+            path.write_text(text, encoding="utf-8")
+            files.append(str(path))
+        args = argv("merge-file", "-p", "--diff3", *(arg for label in labels for arg in ("-L", label)), *files)
+        try:
+            result = runner.run(args, cwd=Path(scratch), env=ENV, timeout=_MERGE_FILE_TIMEOUT_SECONDS)
+        except procs.ProcError:
+            return None
+    if result.timed_out or not 0 <= result.returncode <= _MERGE_FILE_MOST_CONFLICTS:
+        return None
+    return Merge(result.stdout, result.returncode)
 
 
 def maintenance_left_on(runner: procs.Runner, clone: Path) -> list[str] | None:

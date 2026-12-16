@@ -106,6 +106,19 @@ export function PlanCard({
                         {newest.effort}
                     </Field>
                 )}
+                {newest?.large === true && newest.steps !== null && (
+                    <Field
+                        label="size"
+                        title="canopy counts a plan of three steps or more large: a note, which refuses nothing"
+                    >
+                        large, {newest.steps} steps
+                    </Field>
+                )}
+                {newest?.split === 'recommended' && (
+                    <Field label="split" title="Its planner recommends landing the work as more than one PR">
+                        recommended
+                    </Field>
+                )}
                 {newest?.approved_channel === 'planner' && (
                     <Field label="approved by">
                         the planner: <LinkedText text={newest.approved_reason ?? ''} />

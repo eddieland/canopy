@@ -129,6 +129,12 @@ _FEEDBACK_DATA: Final = (
     "review is reason to say the plan needs one."
 )
 _UNSURE: Final = "When unsure, it needs review."
+#: What a ticket's plan waits on the operator for whatever its planner says (DESIGN §25), as `plan_metrics.LARGE_STEPS`
+#: and the result's `split` set it.
+_SPLIT_WAITS: Final = (
+    "A plan of three steps or more, or one whose `## Split` is not `None.`, waits on the operator whatever you say "
+    "here."
+)
 _REVIEW_RESULT: Final = (
     "Say which in your result's `review`, and with `not_needed`, why in its `review_reason`, one sentence the operator "
     "reads beside the plan."
@@ -445,7 +451,8 @@ def plan_review(level: PlannerApproval, *, feedback: bool) -> str:
     # `lenient`'s bar is the planner's confidence, so being unsure needs no sentence of its own there.
     unsure = () if level is PlannerApproval.LENIENT else (_UNSURE,)
     data = _FEEDBACK_DATA if feedback else _PLAN_DATA
-    body = " ".join([_REVIEW_INTRO, *bar, data, *unsure, _REVIEW_RESULT])
+    waits = () if feedback else (_SPLIT_WAITS,)
+    body = " ".join([_REVIEW_INTRO, *bar, data, *unsure, *waits, _REVIEW_RESULT])
     return f"\n\n## Whether the operator reviews this plan\n\n{body}"
 
 

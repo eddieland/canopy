@@ -11,7 +11,8 @@ most fields are 1's; canopy reads four kinds of event and one field of every eve
   prompt, is the run's fixed overhead, and its cache write says whether that came from the cache.
 - `tool_use`: one tool call, printed once it ended, `completed` or `error`. Rolled up by tool, the calls, the errors,
   and the characters of what they returned are what each tool put into the run's context. A call of the `skill` tool
-  is counted under the skill it loaded, `skill:<name>`.
+  is counted under the skill it loaded, `skill:<name>`. Each call is also kept in the order it ended, with whether it
+  failed and, where its error opens `Permission denied:`, the permission the run's rules refused it under.
 - `error`: the session failed, its `error` a type and a message (OpenCode 1's was a name and `data`). Each distinct one
   is kept, in order; the last is what ended the run.
 - `sessionID`, on every event: the session OpenCode kept, which the operator opens with OpenCode's own tools.
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from collections.abc import Mapping
 from typing import Annotated, Final, Literal, cast
 
@@ -37,7 +39,17 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, Stric
 
 from canopy.runtime import entries, report
 from canopy.runtime.opencode2.definitions import MAX_SKILL_NAME, SKILL_NAME_RE
-from canopy.runtime.report import MAX_COST_USD, SKILL_PREFIX, AgentOutput, Call, Count, ToolEnded, ToolUse, Usage
+from canopy.runtime.report import (
+    MAX_COST_USD,
+    SKILL_PREFIX,
+    AgentOutput,
+    Call,
+    CallEnded,
+    Count,
+    ToolEnded,
+    ToolUse,
+    Usage,
+)
 
 #: The event that starts a model call, the one that ends it, and the one that ends a tool call.
 STEP_START: Final = "step_start"
@@ -47,6 +59,9 @@ TOOL_USE: Final = "tool_use"
 ERROR: Final = "error"
 #: OpenCode's tool that loads a skill.
 SKILL_TOOL: Final = "skill"
+#: How a call's error opens when the run's permission rules refused it: the permission, `external_directory` or a
+#: tool's name, after it, whatever canopy's plugin adds (DESIGN §33).
+REFUSED_RE: Final = re.compile(r"Permission denied: ([\w.:*-]+)")
 
 
 class _Text(BaseModel):
@@ -152,8 +167,8 @@ def read(stdout: str) -> AgentOutput:
     Returns:
         `stdout` as it is, as both the text and the final message, when it holds no event. Otherwise the events' text
         parts joined by newlines, the last of them, the first valid session id, the steps' total usage, or None for
-        usage when a step could not be read or was never finished, the tool calls rolled up by tool, and the errors
-        the runtime reported.
+        usage when a step could not be read or was never finished, the tool calls rolled up by tool, the errors the
+        runtime reported, and the tool calls in the order they ended.
     """
     texts: list[str] = []
     tally = Tally()
@@ -172,7 +187,7 @@ def read(stdout: str) -> AgentOutput:
         return AgentOutput(stdout, stdout)
     last = texts[-1] if texts else ""
     usage = tally.usage if tally.settled else None
-    return AgentOutput("\n".join(texts), last, tally.session_id, usage, tally.tools, tally.errors)
+    return AgentOutput("\n".join(texts), last, tally.session_id, usage, tally.tools, tally.errors, tally.calls)
 
 
 class Tally:
@@ -232,6 +247,11 @@ class Tally:
         """The tool calls so far, rolled up by tool, in the order each tool was first called."""
         return self._tools.rolled_up
 
+    @property
+    def calls(self) -> tuple[CallEnded, ...]:
+        """Return the tool calls so far, each in the order it ended (`report.Tools.ordered`)."""
+        return self._tools.ordered
+
     def _add_step(self, event: Mapping[str, object]) -> None:
         try:
             step = _StepFinish.model_validate(event.get("part"))
@@ -264,7 +284,13 @@ class Tally:
         if tool == SKILL_TOOL:
             skill = _skill_name(state)
             tool = f"{SKILL_PREFIX}{skill}" if skill is not None else tool
-        self._tools.add(tool, error=error, said=state.error if error else state.output)
+        refused = REFUSED_RE.match(state.error or "") if error else None
+        self._tools.add(
+            tool,
+            error=error,
+            said=state.error if error else state.output,
+            refused=refused[1] if refused is not None else None,
+        )
         times = state.time
         self.tool = ToolEnded(tool, error, times.start if times else None, times.end if times else None)
 

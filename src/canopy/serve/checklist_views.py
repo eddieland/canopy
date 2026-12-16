@@ -24,6 +24,7 @@ from canopy.serve.schema.checklist import (
     ChecklistList,
     ChecklistPrevious,
     ChecklistRun,
+    ChecklistSummary,
     ChecklistWeek,
     RepoChecklist,
 )
@@ -93,6 +94,7 @@ def checklist_counts(backend: Backend, ctx: Context, days: int, *, repo: str | N
                 held=c.held,
                 not_applicable=c.not_applicable,
                 unanswered=c.unanswered,
+                unasked=c.unasked,
                 held_by=c.held_by,
                 paths=paths.get((c.repo, c.item)),
                 held_runs=_runs(runs[c.repo, c.item].held),
@@ -111,6 +113,7 @@ def checklist_counts(backend: Backend, ctx: Context, days: int, *, repo: str | N
                 held=w.counts.held,
                 not_applicable=w.counts.not_applicable,
                 unanswered=w.counts.unanswered,
+                unasked=w.counts.unasked,
             )
             for w in grouped.weeks
         ],
@@ -121,6 +124,24 @@ def checklist_counts(backend: Backend, ctx: Context, days: int, *, repo: str | N
             held=before.held,
             unanswered=before.unanswered,
         ),
+    )
+
+
+def checklist_summary(backend: Backend, ctx: Context, days: int) -> ChecklistSummary:
+    """How many items the worker and task runs of the last `days` local days answered, as `checklist_counts` counts.
+
+    Returns:
+        The items, their repositories, and the `held` answers, over every repository; none of the rows behind them,
+        and nothing of the window before read.
+    """
+    found = checklist_answers.counts(ctx.conn, backend.clock(), days)
+    return ChecklistSummary(
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        days=found.days,
+        items=len(found.items),
+        repositories=len({c.repo for c in found.items}),
+        held=sum(c.held for c in found.items),
     )
 
 
@@ -224,6 +245,8 @@ def _word(answer: ItemAnswer) -> AnswerWord:
             return "n/a"
         case ItemAnswer.UNANSWERED:
             return "unanswered"
+        case ItemAnswer.UNASKED:
+            return "unasked"
         case _:
             assert_never(answer)
 

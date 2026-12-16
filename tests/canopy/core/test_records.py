@@ -181,6 +181,38 @@ def test_a_view_reads_a_joins_columns_converted_as_a_rows_are(conn: sqlite3.Conn
     assert isinstance(read.status, TickStatus)
 
 
+def test_a_view_starts_its_own_query_of_its_fields_or_of_columns_written_out(conn: sqlite3.Connection) -> None:
+    dry = db.start_tick(conn, dry_run=True)
+    for key in ("PROJ-1", "PROJ-2"):
+        db.record_decision(conn, dry, key, "wait", "checks running")
+    named = records.view(Keyed).from_("decisions").where("ticket_key != ?", "PROJ-1")
+    assert named.all(conn) == [Keyed(ticket_key="PROJ-2", action="wait")]
+    counted = records.view(Counted, "tick_id, count(*) AS decisions").from_("decisions").group_by("tick_id")
+    assert counted.one(conn) == Counted(tick_id=dry, decisions=2)
+    # A view's columns may make its rows what they are, so its count and existence read the query as written.
+    total = records.view(Total, "count(*) AS decisions").from_("decisions").where("ticket_key = ?", "PROJ-9")
+    assert (total.count(conn), total.exists(conn)) == (1, True)
+    with pytest.raises(records.RowError, match=r"^query does not fit Keyed: missing action$"):
+        records.view(Keyed, "ticket_key").from_("decisions").all(conn)
+
+
+@dataclass(frozen=True)
+class Keyed(records.View):
+    ticket_key: str
+    action: str
+
+
+@dataclass(frozen=True)
+class Counted(records.View):
+    tick_id: int
+    decisions: int
+
+
+@dataclass(frozen=True)
+class Total(records.View):
+    decisions: int
+
+
 def test_a_views_refusal_names_the_view(conn: sqlite3.Connection) -> None:
     tick = db.start_tick(conn, dry_run=True)
     db.record_decision(conn, tick, "PROJ-1", "wait", "checks running")
@@ -202,8 +234,113 @@ def test_columns_are_matched_by_name_not_position(conn: sqlite3.Connection) -> N
     assert (row.ticket_key, row.action, row.rationale) == ("PROJ-1", "wait", "checks running")
 
 
+def test_rows_are_read_one_at_a_time_and_the_statement_ends_when_the_read_is_closed(conn: sqlite3.Connection) -> None:
+    tick = db.start_tick(conn, dry_run=True)
+    for key in ("PROJ-1", "PROJ-2", "PROJ-3"):
+        db.record_decision(conn, tick, key, "wait", "checks running")
+    query = records.select(records.Decision).order_by("id")
+    assert [d.ticket_key for d in records.fetch_each(conn, records.Decision, query)] == ["PROJ-1", "PROJ-2", "PROJ-3"]
+    rows = records.fetch_each(conn, records.Decision, query)
+    assert present(next(rows)).ticket_key == "PROJ-1"
+    rows.close()
+    # The read no longer holds the journal: a write that would wait on an open statement's snapshot goes through.
+    sql.execute(conn, sql.frag("PRAGMA wal_checkpoint(TRUNCATE)"))
+    with pytest.raises(records.RowError, match=r"^query does not fit Decision: missing"):
+        next(records.fetch_each(conn, records.Decision, sql.select("id").from_("decisions")))
+
+
 def test_fetch_one_is_none_when_the_query_returns_nothing(conn: sqlite3.Connection) -> None:
     assert records.fetch_one(conn, records.Decision, sql.frag("SELECT * FROM decisions WHERE id = ?", 1)) is None
+
+
+def test_a_query_says_whether_it_matches_a_row_and_how_many(conn: sqlite3.Connection) -> None:
+    tick = db.start_tick(conn, dry_run=True)
+    for key in ("PROJ-1", "PROJ-2", "PROJ-2"):
+        db.record_decision(conn, tick, key, "wait", "checks running")
+    decisions = records.select(records.Decision)
+    assert decisions.exists(conn)
+    assert not decisions.where("ticket_key = ?", "PROJ-9").exists(conn)
+    assert decisions.count(conn) == 3
+    assert decisions.where("ticket_key = ?", "PROJ-2").count(conn) == 2
+    assert decisions.where("ticket_key = ?", "PROJ-9").count(conn) == 0
+    # Within its LIMIT, as its rows would be; and a DISTINCT counts each row once.
+    assert decisions.order_by("id").limit(2).count(conn) == 2
+    assert decisions.limit(5, offset=2).count(conn) == 1
+    assert decisions.unique().count(conn) == 3
+    # A query whose rows depend on its columns keeps them: a DISTINCT past its OFFSET, a GROUP BY of one by position.
+    assert decisions.unique().limit(5, offset=2).exists(conn)
+    assert not decisions.unique().limit(5, offset=3).exists(conn)
+    assert decisions.group_by("3").count(conn) == 2
+    assert decisions.group_by("3").having("count(*) > 1").exists(conn)
+    # An ORDER BY may name a column by position, and changes neither answer.
+    assert decisions.order_by("3 DESC").exists(conn)
+    assert decisions.order_by("3 DESC").limit(2).count(conn) == 2
+
+
+def test_any_query_says_whether_it_returns_a_row_and_how_many(conn: sqlite3.Connection) -> None:
+    tick = db.start_tick(conn, dry_run=True)
+    for key in ("PROJ-1", "PROJ-2", "PROJ-2"):
+        db.record_decision(conn, tick, key, "wait", "checks running")
+    keys = sql.select("ticket_key").unique().from_("decisions")
+    assert records.exists(conn, keys)
+    assert not records.exists(conn, keys.where("tick_id > ?", tick))
+    assert records.count(conn, keys) == 2
+    assert records.count(conn, sql.union(keys, sql.select("'PROJ-3'"))) == 3
+    assert records.count(conn, keys.where("tick_id > ?", tick)) == 0
+
+
+def test_a_query_of_one_column_reads_its_values_as_the_type_named(conn: sqlite3.Connection) -> None:
+    tick = db.start_tick(conn, dry_run=True)
+    for key in ("PROJ-1", "PROJ-2"):
+        db.record_decision(conn, tick, key, "wait", "checks running")
+    keys = sql.select("ticket_key").from_("decisions").order_by("id")
+    assert records.fetch_values(conn, str, keys) == ["PROJ-1", "PROJ-2"]
+    assert records.fetch_value(conn, str, keys) == "PROJ-1"
+    assert records.fetch_value(conn, int, sql.select("max(id)").from_("ticks")) == tick
+    # A vocabulary, a flag, and a whole REAL are converted as a record's field is.
+    assert records.fetch_values(conn, Decider, sql.select("decider").unique().from_("decisions")) == [Decider.OVERSEER]
+    assert records.fetch_value(conn, bool, sql.select("dry_run").from_("ticks")) is True
+    whole = records.fetch_value(conn, float, sql.select("1"))
+    assert (whole, type(whole)) == (1.0, float)
+
+
+def test_a_value_is_none_for_no_row_and_for_a_null(conn: sqlite3.Connection) -> None:
+    assert records.fetch_value(conn, int, sql.select("id").from_("ticks")) is None
+    assert records.fetch_value(conn, int, sql.select("max(id)").from_("ticks")) is None
+    assert records.fetch_values(conn, int, sql.select("id").from_("ticks")) == []
+
+
+@pytest.mark.parametrize(
+    ("columns", "value_type", "error"),
+    [
+        ("id, tick_id", int, "a query read for one int returns 2 columns: id, tick_id"),
+        ("ticket_key", int, "a value read as int is str, not int"),
+        ("chore", str, "a value read as str is NoneType, not str"),
+        ("'nobody'", Decider, "a value read as Decider holds 'nobody', which is not a Decider"),
+    ],
+)
+def test_a_value_that_does_not_fit_the_type_named_is_refused(
+    conn: sqlite3.Connection,
+    columns: str,
+    value_type: type,
+    error: str,
+) -> None:
+    tick = db.start_tick(conn, dry_run=True)
+    db.record_decision(conn, tick, "PROJ-1", "wait", "checks running")
+    with pytest.raises(records.RowError, match=f"^{re.escape(error)}$"):
+        records.fetch_values(conn, value_type, made(f"SELECT {columns} FROM decisions"))  # noqa: S608
+
+
+def test_a_type_no_column_holds_is_refused(conn: sqlite3.Connection) -> None:
+    with pytest.raises(records.RowError, match="a row's fields are int, float, str"):
+        records.fetch_value(conn, list, sql.select("1"))
+
+
+def test_a_value_is_not_read_as_a_type_or_none(conn: sqlite3.Connection) -> None:
+    # A NULL would pass as the None of `int | None`, where `fetch_values` promises none.
+    optional = typing.cast("type[int]", int | None)
+    with pytest.raises(records.RowError, match=re.escape("a value is read as a type, not as int | None")):
+        records.fetch_values(conn, optional, sql.select("NULL"))
 
 
 @pytest.mark.parametrize(

@@ -169,16 +169,18 @@ def check(
     *,
     run_id: int = 11,
     head: str = HEAD,
+    description: str | None = None,
 ) -> None:
     """Record a check of PR at `head` as a read does: the newest run of its context, and the run kept once it ends.
 
-    A completed run takes its journal number, what a `ci` cursor names; see `number_of`.
+    A completed run takes its journal number, what a `ci` cursor names; see `number_of`. `description` is what the
+    check says of itself.
     """
     done = status == "completed" and conclusion is not None
     number = item_numbers.take(conn, NumberedItem.CHECK_RUN, PR, run_id, at=FRESH) if done else None
     conn.execute(
         "INSERT OR REPLACE INTO observed_checks (pr_url, name, head_sha, status, conclusion, run_id, url, observed_at, "
-        "number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "number, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             PR,
             name,
@@ -189,6 +191,7 @@ def check(
             f"https://github.com/acme/repo/actions/runs/{run_id}",
             FRESH,
             number,
+            description,
         ),
     )
     if done:
@@ -197,6 +200,26 @@ def check(
             "number) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (PR, run_id, name, head, conclusion, FRESH, number),
         )
+
+
+def status_run(conn: sqlite3.Connection, name: str, conclusion: str, *, head: str = HEAD) -> int:
+    """Record a commit status of PR at `head` that ended as a read does: a new run of its context, numbered as it ends.
+
+    Returns:
+        The run's journal number, what a `ci` cursor names.
+    """
+    cur = conn.execute(
+        "INSERT INTO observed_status_runs (pr_url, name, head_sha, conclusion, observed_at) VALUES (?, ?, ?, ?, ?)",
+        (PR, name, head, conclusion, FRESH),
+    )
+    number = item_numbers.take(conn, NumberedItem.STATUS_RUN, PR, int(cur.lastrowid or 0), at=FRESH)
+    conn.execute("UPDATE observed_status_runs SET number = ? WHERE id = ?", (number, cur.lastrowid))
+    conn.execute(
+        "INSERT OR REPLACE INTO observed_checks (pr_url, name, head_sha, status, conclusion, run_id, url, observed_at, "
+        "number) VALUES (?, ?, ?, 'completed', ?, NULL, NULL, ?, ?)",
+        (PR, name, head, conclusion, FRESH, number),
+    )
+    return number
 
 
 def review(

@@ -6,12 +6,13 @@ The commands for one pool's slots, `slots`, `release`, and `remove-slot`, are `c
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Final, assert_never
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, assert_never
 
 import click
 
-from canopy.cli import slots
+from canopy.cli import slots, sync_view
 from canopy.cli.common import CliError, between_ticks, open_context, require_workspace
 from canopy.core import pool, workspace
 from canopy.core.vocab import PoolKind
@@ -21,9 +22,6 @@ from canopy.setup import workspace as setup_workspace
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
-
-#: What sync reports for a repository it could not bring to what is declared; any of them makes it exit 1.
-_UNMET: Final = ("failed", "kept")
 
 
 @click.group("workspace")
@@ -38,19 +36,29 @@ workspace_group.add_command(slots.cmd_remove_slot)
 
 @workspace_group.command("sync")
 @click.option("--dry-run", is_flag=True, help="Say what sync would clone, make, and remove, and change nothing.")
+@click.option(
+    "--seed",
+    "seeds",
+    metavar="NAME=PATH",
+    multiple=True,
+    help="Clone repository NAME taking what it can from the clone you already have at PATH, so only what that lacks "
+    "is fetched; the clone made does not depend on it. Repeatable.",
+)
 @click.pass_context
-def cmd_sync(click_ctx: click.Context, *, dry_run: bool) -> int:
+def cmd_sync(click_ctx: click.Context, *, dry_run: bool, seeds: tuple[str, ...]) -> int:
     """Make the workspace match the map and the slots declared for its pools.
 
-    Clones the map's repositories that have no clone, and reports an origin that differs from the map. Fetches each
+    Clones the map's repositories that have no clone, each from the clone --seed names for it, if any, and reports an
+    origin that differs from the map. Fetches each
     clone already there, and fast-forwards its default branch when that is checked out, clean, and behind. With
     capacity.slots_per_repo or capacity.repo_slots set, makes or removes idle slots until each pool has its declared
     size. Removes a clone under repos/ that the map no longer lists, with its slots, when nothing in either would be
     lost. Prints each clone before it runs. Never changes an existing clone's remotes, and never moves a branch with
-    local changes or commits. Waits for a running tick to end.
+    local changes or commits. Waits for a running tick to end. What it keeps because something there could be lost is
+    a warning; a step that fails exits 1.
     """
     require_workspace()
-    check_synced(sync(click_ctx, dry_run=dry_run))
+    check_synced(sync(click_ctx, dry_run=dry_run, seeds=_seeds(seeds)))
     return 0
 
 
@@ -69,8 +77,10 @@ def cmd_add(click_ctx: click.Context, repos: tuple[str, ...]) -> int:
     return 0
 
 
-def add_repos(ws: workspace.Workspace, repos: Sequence[str]) -> None:
-    """Add each `[NAME=]URL` in `repos` to the map, and print what was added. Nothing is written if one is refused.
+def add_repos(ws: workspace.Workspace, repos: Sequence[str], view: sync_view.SyncView) -> None:
+    """Add each `[NAME=]URL` in `repos` to the map, and print to `view` what was added.
+
+    Nothing is written if one is refused.
 
     Raises:
         CliError: An argument's name or URL is not valid, or the map already has a repository by its name.
@@ -80,58 +90,113 @@ def add_repos(ws: workspace.Workspace, repos: Sequence[str]) -> None:
         added = setup_workspace.add(ws, entries)
     except ValueError as e:
         raise CliError(f"{e}; nothing was added to {ws.map_file}") from e
+    view.widen(a.name for a in added)
     for a in added:
-        detail = f": {a.detail}" if a.detail else ""
-        click.echo(f"{a.name}: {a.outcome}{detail}")
+        view.step(a.name, a.outcome, a.detail)
 
 
-def sync(click_ctx: click.Context, *, dry_run: bool, add: Sequence[str] = ()) -> list[setup_workspace.Checked]:
+def sync(
+    click_ctx: click.Context,
+    *,
+    dry_run: bool,
+    add: Sequence[str] = (),
+    seeds: Mapping[str, Path] | None = None,
+) -> list[setup_workspace.Checked]:
     """Add the `[NAME=]URL`s in `add` to the map, then make the workspace match its map and declared slots.
 
-    Both happen between ticks, under the tick lock, which also serializes two of these.
+    Both happen between ticks, under the tick lock, which also serializes two of these. A repository named in `seeds`
+    is cloned taking what objects it can from the clone at its path.
 
     Returns:
         What each sync step found or did.
+
+    Raises:
+        CliError: `seeds` names a repository the map does not list.
     """
     ctx = open_context(click_ctx)
     with between_ticks(ctx, "sync"):
+        ws = workspace.load(ctx.repo_root)
+        view = sync_view.SyncView(r.name for r in (*ws.repos, *setup_workspace.undeclared(ws)))
         if add:
-            # Read again under the lock: another add may have written the map since this command opened it.
-            add_repos(workspace.load(ctx.repo_root), add)
-            ctx = dataclasses.replace(ctx, ws=workspace.load(ctx.repo_root))
-        return _sync(ctx, dry_run=dry_run)
+            add_repos(ws, add, view)
+        # Read again under the lock: an add may have written the map since this command opened it.
+        ctx = dataclasses.replace(ctx, ws=workspace.load(ctx.repo_root))
+        seeds = seeds or {}
+        if unknown := sorted(set(seeds) - {r.name for r in ctx.workspace.repos}):
+            raise CliError(f"sync: --seed names {', '.join(unknown)}, which the map does not list")
+        return _sync(ctx, view, dry_run=dry_run, seeds=seeds)
 
 
 def check_synced(results: Sequence[setup_workspace.Checked]) -> None:
-    """Refuse, exit 1, if any step did not reach what is declared.
+    """Warn of the steps that kept what they would have removed or moved, and refuse, exit 1, if any step failed.
+
+    A step `kept` is sync declining, on purpose, to lose something: the operator resolves it, and it is no failure.
 
     Raises:
-        CliError: A step ended `failed` or `kept`.
+        CliError: A step ended `failed`.
     """
-    unmet = sum(r.outcome in _UNMET for r in results)
-    if unmet:
-        raise CliError(f"{unmet} of {len(results)} steps did not reach what is declared; see above")
+    kept = sum(r.outcome == "kept" for r in results)
+    if kept:
+        sync_view.warn(
+            f"Warning: {kept} of {len(results)} steps kept what they would have removed or moved, since something "
+            "there could be lost; see above",
+        )
+    failed = sum(r.outcome == "failed" for r in results)
+    if failed:
+        raise CliError(f"{failed} of {len(results)} steps did not reach what is declared; see above")
 
 
-def _sync(ctx: Context, *, dry_run: bool) -> list[setup_workspace.Checked]:
+def _seeds(args: Iterable[str]) -> dict[str, Path]:
+    """Read each `NAME=PATH` of `--seed` into the clone it names, by repository.
+
+    Returns:
+        Each PATH made absolute, by NAME.
+
+    Raises:
+        CliError: an argument is not `NAME=PATH`, names one repository twice, or its PATH is not a directory.
+    """
+    found: dict[str, Path] = {}
+    for arg in args:
+        name, sep, path = arg.partition("=")
+        if not sep or not name or not path:
+            raise CliError(f"sync: --seed {arg!r} is not NAME=PATH")
+        if name in found:
+            raise CliError(f"sync: --seed names {name} twice")
+        try:
+            seed = Path(path).expanduser().absolute()
+        except RuntimeError as e:  # a `~user` with no home
+            raise CliError(f"sync: --seed {name}: {e}") from None
+        if not seed.is_dir():
+            raise CliError(f"sync: --seed {name}: {seed} is not a directory")
+        found[name] = seed
+    return found
+
+
+def _sync(
+    ctx: Context,
+    view: sync_view.SyncView,
+    *,
+    dry_run: bool,
+    seeds: Mapping[str, Path],
+) -> list[setup_workspace.Checked]:
     ws = ctx.workspace
     results: list[setup_workspace.Checked] = []
     if not ws.repos:
-        click.echo(f"The map lists no repositories; add them under [repos.<name>] in {ws.map_file}.")
+        view.say(f"The map lists no repositories; add them under [repos.<name>] in {ws.map_file}.")
     for repo in ws.repos:
-        checked = _report(_clone_or_check(ctx, ws, repo, dry_run=dry_run))
+        checked = view.report(_clone_or_check(ctx, ws, repo, view, dry_run=dry_run, seed=seeds.get(repo.name)))
         results.append(checked)
         if repo.cloned and not dry_run and (failed := setup_workspace.turn_off_auto_maintenance(ctx.runner, repo)):
-            results.append(_report(failed))
+            results.append(view.report(failed))
         if checked.outcome == "present":
-            results.append(_report(_fast_forward(ctx, repo, dry_run=dry_run)))
+            results.append(view.report(_fast_forward(ctx, repo, dry_run=dry_run)))
         # What git pushes to, after the operator's `insteadOf` and `pushInsteadOf` rewrites, not the map's URL. Only a
         # warning, refusing nothing: HTTPS is recommended because a sandboxed worker cannot reach the SSH agent socket.
         if repo.cloned and (urls := init.ssh_push_urls(ctx.runner, repo.path)):
-            click.echo(f"{repo.name}: warning: origin pushes over SSH ({', '.join(urls)}); canopy recommends HTTPS")
+            view.step(repo.name, "warning", f"origin pushes over SSH ({', '.join(urls)}); canopy recommends HTTPS")
         switched = _switch(ctx, repo, dry_run=dry_run) if repo.cloned else None
         if switched is not None:
-            results.append(_report(switched))
+            results.append(view.report(switched))
         want = ctx.config.capacity.slots_for(repo.name)
         if want is not None and repo.cloned:
             incoming = _incoming(ctx, repo, dry_run=dry_run)
@@ -142,14 +207,33 @@ def _sync(ctx: Context, *, dry_run: bool) -> list[setup_workspace.Checked]:
                 dry_run=dry_run,
                 incoming=incoming,
             )
-            results.append(_report(converged))
+            results.append(view.report(converged))
         elif want is not None and dry_run:
             # Not cloned yet, so it has no pool: a real sync clones it, then makes every slot.
-            results.append(_report(setup_workspace.Checked(repo, "slots", f"0 of {want}, would make {want}")))
-    results += [
-        _report(setup_workspace.remove(ctx.runner, ctx.pool(r.name), r, dry_run=dry_run))
-        for r in setup_workspace.undeclared(ws)
-    ]
+            results.append(view.report(setup_workspace.Checked(repo, "slots", f"0 of {want}, would make {want}")))
+    results += _remove_undeclared(ctx, seeds, view, dry_run=dry_run)
+    return results
+
+
+def _remove_undeclared(
+    ctx: Context,
+    seeds: Mapping[str, Path],
+    view: sync_view.SyncView,
+    *,
+    dry_run: bool,
+) -> list[setup_workspace.Checked]:
+    """Remove each clone the map no longer lists, unless this sync was told to seed from it: the operator wants it.
+
+    Returns:
+        What removing each came to.
+    """
+    seeded = {seed.resolve() for seed in seeds.values()}
+    results: list[setup_workspace.Checked] = []
+    for r in setup_workspace.undeclared(ctx.workspace):
+        if r.path.resolve() in seeded:
+            view.step(r.name, "kept", "it is a seed this sync was given; remove it when you are done with it")
+            continue
+        results.append(view.report(setup_workspace.remove(ctx.runner, ctx.pool(r.name), r, dry_run=dry_run)))
     return results
 
 
@@ -202,19 +286,18 @@ def _clone_or_check(
     ctx: Context,
     ws: workspace.Workspace,
     repo: workspace.Repo,
+    view: sync_view.SyncView,
     *,
     dry_run: bool,
+    seed: Path | None,
 ) -> setup_workspace.Checked:
     if repo.cloned:
+        if seed is not None:
+            view.step(repo.name, "--seed not used", "it is cloned already")
         return setup_workspace.check_origin(ctx.runner, repo)
     url = setup_workspace.shown(str(repo.url))
+    seeded = f", seeded from {seed}" if seed is not None else ""
     if dry_run:
-        return setup_workspace.Checked(repo, "to clone", f"{url} into {repo.path}")
-    click.echo(f"{repo.name}: cloning {url} into {repo.path}")
-    return setup_workspace.clone(ctx.runner, ws, repo)
-
-
-def _report(checked: setup_workspace.Checked) -> setup_workspace.Checked:
-    detail = f": {checked.detail}" if checked.detail else ""
-    click.echo(f"{checked.repo.name}: {checked.outcome}{detail}")
-    return checked
+        return setup_workspace.Checked(repo, "to clone", f"{url} into {repo.path}{seeded}")
+    with view.cloning(repo.name, f"{url} into {repo.path}{seeded}") as on_progress:
+        return setup_workspace.clone(ctx.runner, ws, repo, seed=seed, on_progress=on_progress)

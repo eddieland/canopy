@@ -1,7 +1,9 @@
 [project]
-name = "canopy"
-# From the latest v* tag (D085): a tag is the only place a release's version is written.
-dynamic = ["version"]
+# Its name on PyPI, where `canopy` is another project's (D046). The `canopy` command and package keep theirs.
+name = "eddieland-canopy"
+# From the latest v* tag (D085): a tag is the only place a release's version is written. The dependencies are dynamic
+# too, listed under [tool.hatch.metadata.hooks.uv-dynamic-versioning] below.
+dynamic = ["version", "dependencies"]
 description = "Unattended, local agent loop driven by your issue tracker."
 readme = "README.md"
 license = "MIT"
@@ -18,8 +20,6 @@ classifiers = [
     "Natural Language :: English",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
-    # Makes PyPI refuse an upload, where `canopy` is another project's name (D046).
-    "Private :: Do Not Upload",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
@@ -29,25 +29,6 @@ classifiers = [
     "Topic :: Utilities",
 ]
 requires-python = ">=3.12"
-dependencies = [
-    "anyio>=4.16.0",
-    "canopy-artifacts",
-    "canopy-github",
-    "canopy-jira",
-    "canopy-mcp",
-    "canopy-notify-slack",
-    "canopy-sandbox",
-    "click>=8.5.0",
-    "fastapi>=0.162.0",
-    "opentelemetry-api>=1.45.2",
-    "opentelemetry-sdk>=1.45.1",
-    "pydantic>=2.14.3",
-    "rich>=15.0.0",
-    # FastAPI's own foundation; canopy.serve's middleware and responses import it directly, so it is declared too.
-    "starlette>=1.10.0",
-    "tomlkit>=0.15.1",
-    "uvicorn>=0.54.0",
-]
 
 [project.scripts]
 canopy = "canopy.cli.launcher:main"
@@ -60,8 +41,10 @@ canopy-connect-slack = "canopy_notify_slack.connect:main"
 # canopy's GitHub reader and poster, a workspace member too: commands, so the harness holds no token (DESIGN §29).
 canopy-connect-github = "canopy_github.connect:main"
 canopy-post-github = "canopy_github.post:main"
-# canopy's Jira connector, a workspace member too: a `tracker` source's command, with credentials of its own (§30).
+# canopy's Jira connector and poster, a workspace member too: a `tracker` source's commands, with credentials of
+# their own (§30, §29).
 canopy-connect-jira = "canopy_jira.connect:main"
+canopy-post-jira = "canopy_jira.post:main"
 # The sandbox wrapper, a workspace member too: the prefix on a sandboxed run's command template (DESIGN §24).
 canopy-sandbox = "canopy_sandbox:main"
 # The local artifact store, a workspace member too: an MCP server the runtime's config names (DESIGN §38).
@@ -88,6 +71,29 @@ style = "pep440"
 bump = true
 fallback-version = "0.0.0"
 
+# canopy's dependencies, set here, not in [project], so that each package it ships is pinned to canopy's own version:
+# a release is built and published as one (D046). Under uv they are the workspace members, by [tool.uv.sources].
+[tool.hatch.metadata.hooks.uv-dynamic-versioning]
+dependencies = [
+    "anyio>=4.16.0",
+    "click>=8.5.1",
+    "eddieland-canopy-artifacts=={{ version }}",
+    "eddieland-canopy-github=={{ version }}",
+    "eddieland-canopy-jira=={{ version }}",
+    "eddieland-canopy-mcp=={{ version }}",
+    "eddieland-canopy-notify-slack=={{ version }}",
+    "eddieland-canopy-sandbox=={{ version }}",
+    "fastapi>=0.165.0",
+    "opentelemetry-api>=1.45.2",
+    "opentelemetry-sdk>=1.45.1",
+    "pydantic>=2.14.4",
+    "rich>=15.0.0",
+    # FastAPI's own foundation; canopy.serve's middleware and responses import it directly, so it is declared too.
+    "starlette>=1.10.0",
+    "tomlkit>=0.15.1",
+    "uvicorn>=0.54.0",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/canopy"]
 
@@ -107,9 +113,12 @@ packages = ["src/canopy"]
 [tool.hatch.build.targets.wheel.hooks.custom]
 path = "hatch_build.py"
 
-# ui/ ships as source; its dependencies and build output are not part of it.
+# What building the wheel needs, and no more: the package, the files it bundles, and ui/ as source (the guide shows the
+# examples whole). The sdist goes to PyPI beside the wheel, so nothing else from a checkout, tests and their
+# node_modules among it, gets in.
 [tool.hatch.build.targets.sdist]
-exclude = ["ui/node_modules", "ui/dist", "ui/test-results", "ui/playwright-report"]
+only-include = [".agents", "LICENSE", "README.md", "examples", "hatch_build.py", "migrations", "src", "ui"]
+exclude = ["ui/coverage", "ui/dist", "ui/e2e", "ui/node_modules", "ui/playwright-report", "ui/test-results"]
 
 # The public demo over mock data (D122): Vercel installs canopy from uv.lock, whose wheel bundles the UI, and serves
 # this app. vercel.json sets the framework and turns deployments off, of main too, so pull requests get no Vercel
@@ -127,46 +136,47 @@ members = ["packages/*"]
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.uv.sources]
-canopy-artifacts = { workspace = true }
-canopy-codemods = { workspace = true }
-canopy-github = { workspace = true }
-canopy-http = { workspace = true }
-canopy-jira = { workspace = true }
-canopy-mcp = { workspace = true }
-canopy-notify-slack = { workspace = true }
 canopy-review-bench = { workspace = true }
-canopy-sandbox = { workspace = true }
+eddieland-canopy-artifacts = { workspace = true }
+eddieland-canopy-github = { workspace = true }
+eddieland-canopy-http = { workspace = true }
+eddieland-canopy-jira = { workspace = true }
+eddieland-canopy-mcp = { workspace = true }
+eddieland-canopy-notify-slack = { workspace = true }
+eddieland-canopy-sandbox = { workspace = true }
 
 [dependency-groups]
 dev = [
     "actionlint-py>=1.7.12.25",
-    # The codemods canopy's own code is held to (packages/canopy-codemods): `make fmt` applies them and `make lint`
-    # fails on a file one would change. A program of its own that canopy never runs, so it is here, not a dependency.
-    "canopy-codemods",
+    # The codemods canopy's own code is held to: `make fmt` applies them and `make lint` fails on a file one would
+    # change. It also runs canopy's own, in codemods/, which [tool.brash.codemods] below registers.
+    "brash>=0.2.0",
     # A program of its own that scores another code review bot on blind PRs (packages/canopy-review-bench); canopy
     # never runs it, so it is here for its tests and type checks, not among canopy's dependencies.
     "canopy-review-bench",
     "editorconfig-checker>=3.11.1",
-    "httpx2>=2.16.0",
-    "hypothesis>=6.170.14",
+    "httpx2>=2.16.2",
+    "hypothesis>=6.170.17",
     # Holds what an MCP tool returns to the schema it lists, as a client would check it (tests/canopy/loop/test_mcp.py).
     "jsonschema>=4.26.0",
+    # What canopy's own codemods are written in (codemods/); brash's too, so it is installed with it either way.
+    "libcst>=1.9.0",
     # Git hooks (prek.toml) that run the formatters and linters on a commit: `make hooks` installs them.
-    "prek>=0.5.10",
-    "pyrefly>=1.4.1",
+    "prek>=0.5.11",
+    "pyrefly>=1.5.0",
     "pytest>=9.2.0",
     # Line and branch coverage: `make coverage`, and `make check COVERAGE=1`, whose coverage.xml CI sends to Codecov.
     "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",
-    "ruff>=0.17.4",
-    "rumdl>=0.3.2",
+    "ruff>=0.17.6",
+    "rumdl>=0.3.5",
     "shellcheck-py>=0.11.0.1",
     # Snapshot tests: what canopy renders whole, held to a file under a test's `__snapshots__/` (AGENTS.md, Testing).
-    "syrupy>=6.1.1",
+    "syrupy>=7.0.3",
     # Security lint for the GitHub workflows, beside actionlint's correctness checks: pins, triggers, token handling.
     # jsonschema's types, for the type checker.
     "types-jsonschema>=4.26.0.20261006",
-    "zizmor>=1.32.0",
+    "zizmor>=1.33.1",
 ]
 
 [tool.ruff]
@@ -177,7 +187,7 @@ extend-include = ["tests/fakes/agent", "tests/fakes/github", "tests/fakes/srt", 
 
 [tool.ruff.format]
 # The codemods' test cases are Python snippets held as a codemod writes them, before ruff formats them.
-exclude = ["tests/canopy_codemods/cases/*.md"]
+exclude = ["tests/codemods/cases/*.md"]
 
 [tool.ruff.lint]
 # Every stable rule (D018). Opt out below with a reason, never by narrowing `select`. Preview rules stay off, except
@@ -296,8 +306,6 @@ banned-from = ["unittest.mock"]
 "packages/canopy-review-bench/**" = ["TID251"]
 # Its commands' docstrings are their --help text, so a Raises section would print there.
 "packages/canopy-review-bench/src/canopy_review_bench/__init__.py" = ["DOC501"]
-# The codemods' command's docstring is its --help text too.
-"packages/canopy-codemods/src/canopy_codemods/__init__.py" = ["DOC501"]
 # FastAPI reads a route's annotations at runtime to validate and to build the schema, so its models and dependencies
 # are imported for real (TC001). A route's docstring is its description in the schema, and the errors it answers are
 # its decorator's `responses`, so Returns, Yields, and Raises sections would only repeat them there.
@@ -327,23 +335,29 @@ branch = true
 source_pkgs = [
     "canopy",
     "canopy_artifacts",
-    "canopy_codemods",
     "canopy_github",
     "canopy_jira",
     "canopy_notify_slack",
     "canopy_review_bench",
     "canopy_sandbox",
+    "codemods",
 ]
 
 [tool.coverage.report]
 skip_empty = true
 exclude_also = ["if TYPE_CHECKING:", "assert_never\\("]
 
+# canopy's own codemods, which brash runs after its own, each by the name its command line takes: the module that holds
+# it, imported from the repository's root, and the class's name there.
+[tool.brash.codemods]
+vocab-members = "codemods.vocab_members:VocabMembers"
+
 # Strict preset (D017). The fakes are extensionless, so list them explicitly.
 [tool.pyrefly]
 preset = "strict"
 project-includes = [
     "src",
+    "codemods",
     "vercel_app.py",
     "packages",
     "tests",
@@ -356,7 +370,6 @@ project-includes = [
 search-path = [
     "src",
     "packages/canopy-artifacts/src",
-    "packages/canopy-codemods/src",
     "packages/canopy-github/src",
     "packages/canopy-jira/src",
     "packages/canopy-notify-slack/src",

@@ -7,7 +7,7 @@ from typing import Final
 import pytest
 
 from canopy.runtime.opencode2 import events
-from canopy.runtime.report import AgentOutput, ToolUse, Usage
+from canopy.runtime.report import AgentOutput, CallEnded, ToolUse, Usage
 
 #: What OpenCode 2.1.2 printed for canopy's worker on a stand-in model, its paths replaced (2026-10-22): a shell call,
 #: a skill loaded, a forced push and a read outside the worktree denied, and two texts.
@@ -170,6 +170,23 @@ def test_a_skill_call_is_counted_under_the_skill_it_loaded() -> None:
     )
 
 
+def test_each_call_is_kept_in_order_with_the_permission_its_error_says_refused_it() -> None:
+    lines = [
+        tool("read", output="x"),
+        tool("bash", "error", error="Permission denied: external_directory (/home/x)\n[canopy] stay in the worktree"),
+        # An error that does not open with the refusal is a failure, not a refusal.
+        tool("edit", "error", error="oldString not found. Permission denied: edit"),
+        tool("skill", input={"id": "tracker-jira"}, output="y"),
+        text(RESULT),
+    ]
+    assert events.read("\n".join(lines)).calls == (
+        CallEnded("read", failed=False),
+        CallEnded("bash", failed=True, refused="external_directory"),
+        CallEnded("edit", failed=True),
+        CallEnded("skill:tracker-jira", failed=False),
+    )
+
+
 def test_a_tally_says_what_read_would_of_the_lines_so_far() -> None:
     lines = (RECORDED / "run.jsonl").read_text().splitlines()
     tally = events.Tally()
@@ -178,6 +195,7 @@ def test_a_tally_says_what_read_would_of_the_lines_so_far() -> None:
         assert found is not None
         tally.add(found)
     assert tally.tools == events.read("\n".join(lines)).tools
+    assert tally.calls == events.read("\n".join(lines)).calls != ()
     # The four calls whose cost was printed, so far, while the fifth is still open.
     assert tally.usage is not None
     assert not tally.settled

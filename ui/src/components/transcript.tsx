@@ -1,4 +1,5 @@
 import {
+    Brain,
     ChevronRight,
     ChevronsUpDown,
     FilePen,
@@ -11,7 +12,7 @@ import {
     Wrench,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import type {
@@ -24,6 +25,7 @@ import type {
     TranscriptTool,
 } from '@/api/types'
 import { CanopyBody, CanopyLine, DiffBlock } from '@/components/canopy-call'
+import { Code } from '@/components/code'
 import { ContextChart } from '@/components/context-chart'
 import { Copyable } from '@/components/copy-button'
 import { Cost } from '@/components/cost'
@@ -32,11 +34,11 @@ import { SearchField } from '@/components/input'
 import { JsonTokens } from '@/components/json-text'
 import { LetteredOption } from '@/components/lettered-option'
 import { LinkedText } from '@/components/linked-text'
-import { MarkedText } from '@/components/marked-text'
+import { Mark, MarkedText } from '@/components/marked-text'
 import { MoreLines } from '@/components/more-lines'
 import { OrderToggle } from '@/components/order-toggle'
 import { Empty, Panel, PanelHeader, PanelScroll, PanelSkeleton } from '@/components/panel'
-import { RichText } from '@/components/rich-text'
+import { InlineText, Mark as RunMark, RichText } from '@/components/rich-text'
 import { RowGrid, RowLine } from '@/components/rows'
 import { RunProgress } from '@/components/run-progress'
 import { Chip, RunDot } from '@/components/status'
@@ -53,6 +55,8 @@ import { tokenize } from '@/lib/json-lines'
 import { LETTERS } from '@/lib/lettered-options'
 import { ordered, useListOrder } from '@/lib/list-order'
 import { removedAfter } from '@/lib/retention'
+import { textOf } from '@/lib/rich-text'
+import type { Inline, Line } from '@/lib/rich-text'
 import { rowLineFrom } from '@/lib/rows'
 import { marked, markedTokens } from '@/lib/search'
 import { localTime } from '@/lib/time'
@@ -66,7 +70,7 @@ import {
     duration,
     elapsed,
     findQueryOf,
-    foldText,
+    foldThought,
     heardOf,
     hitsIn,
     moreLabel,
@@ -119,7 +123,8 @@ const NO_WORKTREES: readonly RunWorktree[] = []
  * of each model call's context and what grew it, whose entries show their rows; `page` is the kind of page it sits
  * on, each of which keeps the chart open or closed (src/lib/context-chart-open.ts). With two model calls or more, By
  * call, the same entries are grouped by the model call they came from, each opening to what it was sent and what it
- * did. A run more than one model served names the model on its first call's line, and on each later call's whose
+ * did. With thinking among other events, Thinking keeps only the agent's thinking, in order, searched as the rest are.
+ * A run more than one model served names the model on its first call's line, and on each later call's whose
  * model is not the call before's (`namedModels`), so the switch shows where it happened. In order, a search keeps the
  * rows with a line that holds it, its matches marked, and opens a tool call whose input or output holds it. A long
  * transcript draws a page of its rows, or of its calls By call, and a fold after them draws more (`TRANSCRIPT_BUDGET`),
@@ -144,7 +149,7 @@ export function TranscriptPanel({
     worktrees?: readonly RunWorktree[]
 }) {
     const own = useTranscriptView()
-    const { grouped, setGrouped, typed, found, setTyped, target, show } = view ?? own
+    const { grouped, setGrouped, thinking, setThinking, typed, found, setTyped, target, show } = view ?? own
     const entries = transcript?.entries ?? []
     const counts = tally(entries)
     const calls = byCall(entries)
@@ -154,9 +159,18 @@ export function TranscriptPanel({
     // One model call grouped is the events in order again.
     const groups = counts.calls > 1
     const callView = grouped && groups
+    // Thinking is offered only where it leaves something out, and is the events in order, so By call wins over it. A
+    // page keeps its view from one session to the next, so Thinking holds only while it is offered: a session with no
+    // thinking never opens empty, its toggle gone.
+    const thinkingOffered = entries.some((e) => isThought(e)) && entries.some((e) => !isThought(e))
+    const thinkingView = thinking && thinkingOffered && !callView
     // The search is the events' in order: By call keeps its own, whole.
     const query = callView ? null : findQueryOf(found)
     const words = query === null ? [] : [query]
+    // The rows catch up with the search typed behind the field (`found`), which on a long transcript takes a while:
+    // until they do, they are the last search's, dimmed, and the count says the next is still being searched.
+    const next = callView ? null : findQueryOf(typed)
+    const searching = next !== query
     // Bumped by All open, on or off: each call remounts open or closed, then toggles on its own. It wins over the
     // search it was made under; a new search opens the calls it finds again.
     const [opened, setOpened] = useState<{ open: boolean; round: number; query: string | null }>({
@@ -172,13 +186,15 @@ export function TranscriptPanel({
         order,
         entries.map((entry, i) => ({ entry, i, hits: query === null ? null : hitsIn(entry, query) })),
     )
-    const shown = numbered.filter((n) => n.hits === null || n.hits.row + n.hits.body > 0)
+    const shown = numbered.filter(
+        (n) => (!thinkingView || isThought(n.entry)) && (n.hits === null || n.hits.row + n.hits.body > 0),
+    )
     // By call's rows: the entries before the first call, then the calls.
     const callRows = calls.before.length + calls.calls.length
     // The rows drawn (TRANSCRIPT_BUDGET): a page of them, and each step a fold was asked for, until the transcript,
     // its view, or its search changes; and on through a row just shown, so it is drawn before it is scrolled to. The
     // draw-through is the showing's alone: a later search, view, or session starts again at a page.
-    const budget = JSON.stringify([transcript?.session_id ?? null, callView, query])
+    const budget = JSON.stringify([transcript?.session_id ?? null, callView, thinkingView, query])
     const round = target?.round ?? 0
     const [asked, setAsked] = useState({ budget, round: 0, rows: 0, through: 0 })
     const fresh = asked.budget !== budget || asked.round !== round
@@ -239,7 +255,18 @@ export function TranscriptPanel({
                                     By call
                                 </Toggle>
                             )}
-                            {(tools || callView) && (
+                            {thinkingOffered && (
+                                <Toggle
+                                    size="xs"
+                                    pressed={thinkingView}
+                                    onPressedChange={setThinking}
+                                    title={thinkingView ? 'Show every event' : 'Show only the agent’s thinking'}
+                                >
+                                    <Brain />
+                                    Thinking
+                                </Toggle>
+                            )}
+                            {(tools || callView || thinkingView) && (
                                 <Toggle
                                     size="xs"
                                     pressed={allOpen}
@@ -297,8 +324,10 @@ export function TranscriptPanel({
                                 <Find
                                     value={typed}
                                     onChange={setTyped}
-                                    lines={query === null ? null : lines}
+                                    // Cleared, it says nothing, though the rows still hold the last search.
+                                    lines={query === null || next === null ? null : lines}
                                     rows={shown.length}
+                                    searching={searching && next !== null}
                                 />
                             )}
                         </div>
@@ -312,7 +341,7 @@ export function TranscriptPanel({
                             label="transcript rows"
                             // Most of the window, so a page of rows scrolls under the header, its counts, and its
                             // search.
-                            className="max-h-[max(24rem,80dvh)]"
+                            className={cn('max-h-[max(24rem,80dvh)] transition-opacity', searching && 'opacity-60')}
                             data-testid="transcript-scroll"
                         >
                             {callView ? (
@@ -346,7 +375,11 @@ export function TranscriptPanel({
                                     )}
                                 </ol>
                             ) : shown.length === 0 ? (
-                                <Empty>no line holds “{query}”</Empty>
+                                <Empty>
+                                    {query === null
+                                        ? 'no thinking in this session'
+                                        : `no ${thinkingView ? 'thought' : 'line'} holds “${query}”`}
+                                </Empty>
                             ) : (
                                 <ol data-testid="transcript-entries">
                                     {shown.slice(0, drawn).map(({ entry, i, hits }) => {
@@ -382,6 +415,11 @@ export function TranscriptPanel({
             </Panel>
         </RunWorktreesContext>
     )
+}
+
+/** Whether an entry is the agent's thinking, which Thinking keeps. */
+function isThought(entry: TranscriptEntry): boolean {
+    return entry.kind === 'text' && entry.reasoning
 }
 
 /** The rows the page does not draw yet (`TRANSCRIPT_BUDGET`), and a button to draw the next of them. */
@@ -421,18 +459,21 @@ function empty(transcript: Transcript, running: boolean): { short: string; reaso
 
 /**
  * The transcript's search field: a magnifier, the field, how many lines and rows hold the query once there is one,
- * and a clear button. Escape empties it.
+ * or `searching…` while the rows are still being searched for what was typed, so the last search's count never reads
+ * as the answer to this one, and a clear button. Escape empties it.
  */
 function Find({
     value,
     onChange,
     lines,
     rows,
+    searching,
 }: {
     value: string
     onChange: (value: string) => void
     lines: number | null
     rows: number
+    searching: boolean
 }) {
     return (
         <search className="ml-auto w-full @lg:w-72">
@@ -450,15 +491,27 @@ function Find({
                 onClear={() => onChange('')}
                 clearLabel="Clear the transcript's search"
                 end={
-                    lines !== null && (
-                        <span className="shrink-0 readout text-xs text-muted-foreground" data-testid="transcript-found">
-                            {lines} {lines === 1 ? 'line' : 'lines'}, {rows} {rows === 1 ? 'row' : 'rows'}
-                        </span>
-                    )
+                    // A live region from the first render, so a screen reader hears the count, and that the next is
+                    // being searched, as they change; `contents`, so it takes no gap in the field while empty.
+                    <output className="contents">
+                        {(searching || lines !== null) && (
+                            <span
+                                className="shrink-0 readout text-xs text-muted-foreground"
+                                data-testid="transcript-found"
+                            >
+                                {searching || lines === null ? 'searching…' : foundCount(lines, rows)}
+                            </span>
+                        )}
+                    </output>
                 }
             />
         </search>
     )
+}
+
+/** How many lines and rows hold a search: `5 lines, 2 rows`. */
+function foundCount(lines: number, rows: number): string {
+    return `${lines} ${lines === 1 ? 'line' : 'lines'}, ${rows} ${rows === 1 ? 'row' : 'rows'}`
 }
 
 /**
@@ -565,31 +618,66 @@ function Said({ text, words }: { text: string; words: readonly string[] }) {
 }
 
 /**
- * The agent's reasoning, muted and italic under its `thinking` label. Past `THINKING_LINES` it shows its first lines
- * and a toggle for the rest (`foldText`), whole from the start when the row is opened (All open, or shown from the
- * chart) or the search holds a line the fold would hide. The toggle, once clicked, wins over both.
+ * The agent's reasoning, muted and italic under its `thinking` label, its inline Markdown set as rich text sets it
+ * (`ThoughtText`). Past `THINKING_LINES` it shows its first lines and a toggle for the rest (`foldThought`), whole from
+ * the start when the row is opened (All open, or shown from the chart) or the search holds a line the fold would hide.
+ * The toggle, once clicked, wins over both.
  */
 function Thinking({ text, open, words }: { text: string; open: boolean; words: readonly string[] }) {
     const [toggled, setToggled] = useState<boolean | null>(null)
-    // A model's thinking often ends on a blank line, and a fold can too; pre-wrap would show it as an empty line.
-    const said = text.trimEnd()
-    const fold = foldText(said, THINKING_LINES)
-    const shown = fold.shown.trimEnd()
-    const whole = toggled ?? (open || matches(said, words) > matches(shown, words))
+    const fold = foldThought(text, THINKING_LINES)
+    const whole = toggled ?? (open || matches(fold.lines, words) > matches(fold.shown, words))
     return (
         <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-muted-foreground italic">
             <p className="max-w-[96ch] text-sm wrap-break-word whitespace-pre-wrap">
                 <span className="mr-2 panel-label not-italic">thinking</span>
-                <MarkedText text={whole ? said : shown} words={words} />
+                <ThoughtText lines={whole ? fold.lines : fold.shown} words={words} />
             </p>
             {fold.hidden > 0 && <MoreLines hidden={fold.hidden} open={whole} onToggle={() => setToggled(!whole)} />}
         </div>
     )
 }
 
-// How many matches of `words` `text` holds.
-function matches(text: string, words: readonly string[]): number {
-    return marked(text, words).filter((piece) => piece.mark).length
+// Thinking's lines, their breaks kept and each line's `code`, **strong**, *emphasis*, and ~~struck~~ runs set as rich
+// text sets them, emphasis upright in the italic. The rest of Markdown stays as written, as a thought is rarely a
+// document. A search is marked in each line as it reads (`markedTokens`), so a match across a marker is marked on
+// both sides of it.
+function ThoughtText({ lines, words }: { lines: readonly Line[]; words: readonly string[] }) {
+    // A text's lines and a line's pieces never reorder, so their index is their key.
+    return lines.map((line, i) => (
+        <Fragment key={i}>
+            {i > 0 && '\n'}
+            {markedTokens(line, words).map((piece, j) => (
+                <ThoughtPiece key={j} piece={piece} />
+            ))}
+        </Fragment>
+    ))
+}
+
+function ThoughtPiece({ piece }: { piece: Inline & { mark: boolean } }) {
+    const said = piece.mark ? <Mark>{piece.text}</Mark> : piece.text
+    switch (piece.kind) {
+        case 'text': {
+            return said
+        }
+        case 'code': {
+            const code = <Code className="not-italic">{said}</Code>
+            return piece.within === undefined ? code : <RunMark run={piece.within}>{code}</RunMark>
+        }
+        case 'em': {
+            // Thinking is italic already, so emphasis inside it stands upright, as it does in print.
+            return <em className="not-italic">{said}</em>
+        }
+        case 'strong':
+        case 'del': {
+            return <RunMark run={piece.kind}>{said}</RunMark>
+        }
+    }
+}
+
+// How many matches of `words` thinking's `lines` hold, each line searched as it reads.
+function matches(lines: readonly Line[], words: readonly string[]): number {
+    return lines.reduce((sum, line) => sum + marked(textOf(line), words).filter((piece) => piece.mark).length, 0)
 }
 
 /**
@@ -886,7 +974,7 @@ function Posted({ call }: { call: CallCard }) {
                     <div className="flex max-w-3xl flex-col gap-2">
                         <p className="text-xs text-status-blocked">asks the operator</p>
                         <p className="text-sm font-medium text-pretty">
-                            <LinkedText text={question.ask} />
+                            <InlineText text={question.ask} />
                         </p>
                         <ol className="flex flex-col gap-1">
                             {/* A question's options never reorder. */}
@@ -897,7 +985,7 @@ function Posted({ call }: { call: CallCard }) {
                                         chosen={false}
                                         recommended={LETTERS[i] === question.recommend}
                                     >
-                                        <LinkedText text={option} />
+                                        <InlineText text={option} />
                                     </LetteredOption>
                                 </li>
                             ))}

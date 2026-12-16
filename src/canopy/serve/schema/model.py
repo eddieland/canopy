@@ -1,8 +1,8 @@
 """The API's types for each agent's model (DESIGN §13): the model each of a ticket's agents runs on, and its override.
 
-Also the models the runtime lists, which the operator chooses from, and the model config chooses for each agent and
-each chore, which the settings page shows. Built on `schema.Model`, as every API type is
-(schema/__init__.py).
+Also the models the runtime lists, which the operator chooses from, the model config chooses for each agent and each
+chore, which the settings page shows, and the choice of an agent's model it makes there. Built on `schema.Model`, as
+every API type is (schema/__init__.py).
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from canopy.serve.schema import Model
+from canopy.serve.schema import ConfigReload, Model
 
 type ModelAgent = Annotated[
     Literal["worker", "planner", "reviewer"],
@@ -131,3 +131,25 @@ class ConfigModels(Model):
     """The user config file, which serves every workspace."""
     private_file: str
     """The workspace's private file (M49), which serves this workspace alone."""
+
+
+class ConfigModelRequest(Model):
+    """A choice of model for one of canopy's agents in `[runtime.models]`, as the settings page makes it."""
+
+    model: Annotated[str | None, Field(max_length=200)] = None
+    """The model, as `provider/model`, one `GET /models` lists, or `provider/model@variant` at one of its variants;
+    None drops the role's key, leaving the runtime's default."""
+
+
+class ConfigModelSaved(Model):
+    """What choosing an agent's model wrote, apart from what the reload it asked for did (DESIGN §13)."""
+
+    agent: ConfiguredModel
+    """The agent's model as the files say now, which the loop runs on once it has read them again."""
+    changed: bool
+    """Whether the private file was written; False when the files already chose that model."""
+    reload: ConfigReload | None
+    """What asking the loop to read its config again found; None when nothing changed or the reload was refused. A
+    run already running keeps the model it started with either way."""
+    reload_refused: str | None
+    """Why the reload was refused, when it was: the choice stands, and takes effect at the next reload."""

@@ -47,6 +47,7 @@ export const ROUTES = [
     'pull-requests',
     `pull-requests/pr?url=${encodeURIComponent('https://github.com/acme/web/pull/88')}`,
     'pull-requests/reviews',
+    'pull-requests/drafts',
     'pull-requests/reviews/4',
     'pull-requests/reviews/4/run',
     'pull-requests/reviews/5',
@@ -316,6 +317,20 @@ async function growToPage(page: Page): Promise<void> {
         }
         expect(scrolls).toBe(false)
     }).toPass()
+    // The window just grew, and a palette that paints the canvas through masks (Komorebi's light and shade) draws
+    // the taller one in a frame that takes a second here and several on a busy runner. A screenshot waits for the
+    // page to hold still within its own five seconds, which that one frame used up: wait for it here, outside them.
+    await page.evaluate(nextPaint)
+}
+
+/** Resolves once the page has drawn a frame and started the next: what it laid out is on screen. Run in the page. */
+async function nextPaint(): Promise<void> {
+    await new Promise((resolve) => {
+        requestAnimationFrame(resolve)
+    })
+    await new Promise((resolve) => {
+        requestAnimationFrame(resolve)
+    })
 }
 
 /**
@@ -609,7 +624,7 @@ export async function clickIn(target: Locator): Promise<void> {
 
 // Whether the plan's editor holds its cursor inside `element`.
 function holdsCursor(element: Element): boolean {
-    const root = element.closest('[contenteditable]') as (Element & { editor: { view: PlanView } }) | null
+    const root = element.closest<Element & { editor: { view: PlanView } }>('[contenteditable]')
     if (root === null) {
         return false
     }
@@ -666,7 +681,7 @@ function startPoint(element: Element): { x: number; y: number } {
 
 // Whether the plan's editor holds its cursor, and nothing selected, at the start of `element`'s content.
 function holdsCursorAtStart(element: Element): boolean {
-    const root = element.closest('[contenteditable]') as (Element & { editor: { view: PlanView } }) | null
+    const root = element.closest<Element & { editor: { view: PlanView } }>('[contenteditable]')
     if (root === null) {
         return false
     }
@@ -698,7 +713,7 @@ function endPoint(element: Element): { x: number; y: number } {
 
 // Whether the plan's editor holds its cursor, and nothing selected, at the end of `element`'s content.
 function holdsCursorAtEnd(element: Element): boolean {
-    const root = element.closest('[contenteditable]') as (Element & { editor: { view: PlanView } }) | null
+    const root = element.closest<Element & { editor: { view: PlanView } }>('[contenteditable]')
     if (root === null) {
         return false
     }

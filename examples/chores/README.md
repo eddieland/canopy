@@ -176,7 +176,9 @@ timeout_minutes = 15
   12-hour floor over a 3-hour window allows one run each morning, and does not drift the way 1440 would: a run at
   10:30 today does not push tomorrow's past the window. Monday's run starts its window at Friday's, so the weekend is
   covered.
+
 - **No `when`.** The days and hours are the whole schedule, so the overseer has nothing to weigh.
+
 - **Its own agent.** Copy `canopy-chore` to `~/.config/opencode/agent/sentry-triage.md`, keep every other rule, and
   replace `bash: deny` with the two commands the prompt uses, after a catch-all deny (D021). Everything else the CLI
   does stays refused: resolving, archiving, merging, Seer (`issue explain`, `issue plan`), and `sentry api`, which
@@ -192,10 +194,12 @@ timeout_minutes = 15
 - **A read-only sign-in.** Install the CLI on the `PATH` of the shell that runs canopy and sign in with
   `sentry auth login --read-only`, as an account that can see the projects. Its token has only read scopes, so even a
   command the bash rules missed cannot change anything in Sentry.
+
 - **The skill is optional.** `sentry cli setup` installs Sentry's `sentry-cli` skill in `~/.claude/skills/` and
   `~/.agents/skills/`, where OpenCode finds it. The chore does not need it, since the prompt names every command and
   flag, but it does no harm: the agent can load the skill's `SKILL.md`, not the reference files beside it
   (`external_directory: deny`), and the bash rules refuse the commands it suggests that are not allowed.
+
 - **Acted on means gone.** A finding stays until someone assigns, resolves, or archives the issue in Sentry. If your
   ownership rules assign issues as they arrive, drop that condition from the prompt or nothing will be reported.
 
@@ -249,16 +253,20 @@ timeout_minutes = 15
 - **No MCP servers needed.** Neither prompt calls one. Deny your servers' tools for the agent by name in
   `~/.config/opencode/opencode.json`, `"agent": {"canopy-introspect": {"permission": {"github_*": "deny"}}}`, so a
   steered run cannot reach them.
+
 - **Not sandboxed.** The sandbox wrapper hides the workspace's `.canopy/` from a run whose directory is in the
   workspace ([SANDBOX.md](../../docs/SANDBOX.md)), and these chores read the journal in it. Leave the `canopy-sandbox`
   prefix off their `cmd`.
+
 - **Fill in the lists.** `canopy-efficiency.md` names your MCP servers and which agents need each, so that a server an
   agent needs but seldom calls is not reported unused for it. `canopy agents` shows what you have, and what each of
   canopy's agents is offered of it.
+
 - **Disable for some agents.** A `Disable:` finding names canopy's agents to deny a server or skill for, and the rule
   to add to `~/.config/opencode/opencode.json`, which leaves it on for your own sessions and canopy's other agents:
   `"agent": {"canopy-overseer": {"permission": {"sentry_*": "deny", "skill": {"*": "deny"}}}}`. `canopy agents` then
   shows the server's reach as `none` for that agent.
+
 - **A finding is a recommendation.** Its title says which kind (`Tune:`, `Disable:`, `Fix:`, `Feature:`), and its
   detail the figures it rests on. Act on it, or answer it with `canopy reply chore:canopy-efficiency '<note>'` ("keep
   the jira server for workers; it is for private tickets"), and the next run leaves it out.
@@ -322,6 +330,7 @@ timeout_minutes = 20
 
 - **Memory on.** It reads what `[memory]` records, so at least one tier must be `record` or `use`; with both off it
   finds nothing, and says so.
+
 - **Its agent comes with it.** [`canopy-memory-tickets`](agents/canopy-memory-tickets.md) is `canopy-chore` with the
   three listings the prompt uses allowed as canopy's tools, each of which only reads, and no shell; `canopy chore
   install` copies it into the workspace as for canopy's own chores. If you made a copy of your own in
@@ -343,12 +352,16 @@ timeout_minutes = 20
   in `~/.config/opencode/opencode.json`
   (`"agent": {"canopy-memory-tickets": {"permission": {"jira_addCommentToJiraIssue": "deny"}}}`). Deny the servers it
   does not need there too (`"sentry_*": "deny"`).
+
 - **Not sandboxed.** It reads the journal in `.canopy/`, which the sandbox hides, as for canopy's own chores.
+
 - **Fill in the lists.** The prompt names the tracker project and the repositories to search.
+
 - **A finding is a ticket to file.** Its title is the ticket's title and its detail the ticket's body, naming the
   memories by id. File it by hand, or `canopy reply chore:memory-tickets '<note>'` to say why not; once it is filed,
   the next run finds it and leaves the finding out. After a `graduate/` ticket's PR merges, forget the lesson with
   `canopy memory forget ID`.
+
 - **Private tickets.** A note can hold what you kept off the tracker. The prompt skips proposals from private tickets'
   runs and keeps memory text out of findings and searches, but a steered run could still put it in a finding, which
   reaches your sinks. Leave this chore out of a workspace where that matters.

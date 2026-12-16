@@ -11,7 +11,8 @@ import type {
 } from '@/api/types'
 import { foldWords } from '@/lib/fold'
 import { indent, tokenize } from '@/lib/json-lines'
-import { WRAP } from '@/lib/rich-text'
+import { clampLines, inline, textOf } from '@/lib/rich-text'
+import type { Line } from '@/lib/rich-text'
 import { literal } from '@/lib/search'
 
 // A value longer than this is left out of a call's summary; a summary or outcome line is cut at `MAX_LINE`.
@@ -913,39 +914,27 @@ export function shownOutput(entry: TranscriptTool): string {
 export const THINKING_LINES = 4
 
 /**
- * The first `max` lines of `text` and how many lines are left out, a line longer than `WRAP` counted as the lines it
- * wraps to, as rich text's are (`clamp`). Text one line over is shown whole: a toggle to show a single line would take
- * the line it saves. A line cut short ends where a word does, in an ellipsis.
+ * An agent's thinking as lines (`thoughtLines`), and the first `max` of them as rich text folds a paragraph
+ * (`clampLines`), with how many lines are left out. A line is cut
+ * after it is read, so a cut never leaves a run's opening marker showing, and a line counts its text as it reads.
  */
-export function foldText(text: string, max: number): { shown: string; hidden: number } {
-    const lines = text.split('\n')
-    const total = lines.reduce((sum, line) => sum + wraps(line), 0)
-    if (total <= max + 1) {
-        return { shown: text, hidden: 0 }
+export function foldThought(text: string, max: number): { lines: Line[]; shown: Line[]; hidden: number } {
+    const lines = thoughtLines(text)
+    const fold = clampLines(lines, max)
+    const shown = [...fold.lines]
+    // A fold can end on a blank line too, which pre-wrap would show as an empty one.
+    while (shown.length > 0 && textOf(shown.at(-1) ?? []).trim() === '') {
+        shown.pop()
     }
-    const kept: string[] = []
-    let room = max
-    for (const line of lines) {
-        if (room <= 0) {
-            break
-        }
-        kept.push(wraps(line) <= room ? line : cutWords(line, room * WRAP))
-        room -= wraps(line)
-    }
-    return { shown: kept.join('\n'), hidden: total - max }
+    return { lines, shown, hidden: fold.hidden }
 }
 
-function wraps(line: string): number {
-    return Math.max(1, Math.ceil(line.length / WRAP))
-}
-
-// The first `chars` characters of `line`, the ellipsis among them, cut where a word ends when one does. A line whose
-// only break is its indent, before one long word, is cut mid-word rather than to the ellipsis alone.
-function cutWords(line: string, chars: number): string {
-    const head = line.slice(0, chars - 1)
-    const end = head.search(/\s\S*$/u)
-    const words = end > 0 ? head.slice(0, end).trimEnd() : ''
-    return `${words === '' ? head.trimEnd() : words}…`
+/** An agent's thinking as lines of rich text's inline pieces (`inline`), the blank lines it ends on dropped. */
+export function thoughtLines(text: string): Line[] {
+    return text
+        .trimEnd()
+        .split('\n')
+        .map((line) => inline(line))
 }
 
 /**
@@ -1031,7 +1020,9 @@ function searchedOf(entry: TranscriptEntry): Searched {
 function layOut(entry: TranscriptEntry): Searched {
     switch (entry.kind) {
         case 'text': {
-            return { row: linesOf([entry.text]), body: [] }
+            // Thinking is searched as it reads, its markers gone, so a phrase across one (`**fix** now`) is found.
+            const row = entry.reasoning ? thoughtLines(entry.text).map((line) => textOf(line)) : linesOf([entry.text])
+            return { row, body: [] }
         }
         case 'tool': {
             const row = [entry.tool, summary(entry), outcome(entry).line ?? '']

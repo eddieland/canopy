@@ -39,6 +39,7 @@ Four, each in its own PRs, in order. The milestone is done when the box answers,
   - and, as a fact, that the runtime can be pointed at the proxy as a provider of its own, which the operator says it
     can (2026-11-12). That is outside this milestone and no reason to stop: a chore's own `model` key can already put
     a chore there with no code, but a runtime still starts for each question.
+
 - **Stage 1, `canopy ask`, with no tools.** The seam the web UI is built on, and what the fakes test without a
   browser.
   - *The keys.* An `[ask]` table, private (T7, D016): the provider's base URL, its model, and the command that prints
@@ -66,6 +67,7 @@ Four, each in its own PRs, in order. The milestone is done when the box answers,
   - *Bounds (T3).* The size of everything a request sends, the REF's page among it, the tokens of an answer, and the
     time a question may run, each with a default the `[ask]` table may lower. Past one, the program says which and
     stops.
+
 - **Stage 2, the box in the web UI.** The feature. On the status page, a ticket's page, and a plan's page, a box
   that puts the operator's question, the page's subject as its REF, the status page's with none.
   - With no `[ask]` table there is no box, and the API has no ask to serve: the UI of anyone who has not opted in is
@@ -83,6 +85,7 @@ Four, each in its own PRs, in order. The milestone is done when the box answers,
     stage 1's bounds.
   - `ui/AGENTS.md` holds what the stage owes: unit tests and a spec for the box, `ui/DESIGN.md` for where it sits,
     and a guide page in the guide's voice.
+
 - **Stage 3, tools, for questions that span tickets.** What the operator asked for, after the box rather than before
   it: tool calling is where a lower-tier model is least reliable, and a page's question is mostly answered from its
   subject in the prompt. Mainly the status page's gain.
@@ -98,10 +101,12 @@ Four, each in its own PRs, in order. The milestone is done when the box answers,
     and `canopy status` already print to any such process, and nothing more.
   - A tool is offered by exact name, and anything else a model calls is answered as an error. Two more bounds: the
     rounds of tool calls a question may take, and the size of a tool's result as the model is given it.
+
 - **Not in this milestone:** any role of the loop on the provider (the overseer, workers, planners, reviewers, and
   chores stay on the runtime, D009); the operator's other MCP servers, the tracker's or GitHub's, whose tokens the
   runtime holds (T2); an ask that acts, by any tool that writes; a conversation in the terminal; and answers kept,
   searched, or counted in `canopy spend`, which has no price for a provider the company runs.
+
 - **Rejected:** the call from the harness (§4: the core never calls a model, and T2: it opens no connection); the
   runtime pointed at the proxy with a lean agent (it saves the subscription, not the runtime's start-up or its
   prompt, and gives no answer within a page's patience); the provider's SDK or the `mcp` SDK (each its own HTTP
@@ -110,6 +115,7 @@ Four, each in its own PRs, in order. The milestone is done when the box answers,
   roles could run on either (AGENTS.md, Do not build); the provider's URL in the workspace file (one commit would send
   the journal's text to another host, T7); and the call from the browser (the token and the provider's address would
   reach the page).
+
 - **TRUST_MODEL**, changed by the PRs that build stages 1 and 2, each saying what it lets canopy do: send what the
   journal holds to a provider the operator names, and start that from the web UI.
   - T1: the model reads ticket, plan, and run text, all of it data. It has no tool in stages 1 and 2 and read tools
@@ -135,6 +141,7 @@ Four, each in its own PRs, in order. The milestone is done when the box answers,
   on it. The design gains a short section for the command, the box, and their promises, a line in §5 for the member,
   a sentence in §27 for the server with stage 3, and §12 the keys, with `examples/config.toml`; the operator's skill a
   row.
+
 - **Tests with the fakes:** a fake provider played through `canopy-http`, as the Slack sink's tests play Slack, and a
   fake token command.
   - Stage 1: with no `[ask]` table, the command refuses and the journal, the config report, and a dry tick are as

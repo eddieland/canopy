@@ -2,21 +2,22 @@
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 from unittest import mock
 
 import pytest
 
-from canopy.core import agent_models, config
+from canopy.core import agent_models, config, db, model_limits
 from canopy.core.config import ConfigError
-from canopy.infra import procs
+from canopy.infra import procs, resources
 from canopy.runtime import agents
 from canopy.runtime.agents import Model
 from canopy.runtime.implementation import Version
 from canopy.runtime.report import ModelList
 from tests.canopy.helpers import listed, lists_asked, model_list, untimed
-from tests.conftest import CanopyEnv
+from tests.conftest import CanopyEnv, Journals
 
 MODEL: Final = "acme/fake-model-1"
 OTHER: Final = "acme/fake-model-2"
@@ -185,6 +186,28 @@ def test_a_listed_model_passes_the_check(opencode_state: Path, tmp_path: Path) -
     agent_models.check(procs.SubprocessRunner(), tmp_path, Model(MODEL), version=Version.ONE)
 
 
+def test_a_check_keeps_the_window_of_each_model_the_list_gives_one_for(
+    opencode_state: Path,
+    tmp_path: Path,
+    journals: Journals,
+) -> None:
+    """A run records the window its model was listed with, not a later listing's (DESIGN §13)."""
+    conn = journals.open(tmp_path / db.DB_FILE_NAME)
+    db.migrate(conn, resources.migrations_dir())
+    limits = {MODEL: {"context": 128000, "input": 64000, "output": 16000}, OTHER: {"context": 200000}}
+    opencode_state.write_text(json.dumps({"models": [MODEL, OTHER, "acme/limitless"], "limits": limits}))
+    agent_models.check(procs.SubprocessRunner(), tmp_path, Model(MODEL), version=Version.TWO, conn=conn)
+    kept = model_limits.of_models(conn, [MODEL, OTHER, "acme/limitless"])
+    assert {m: (k.input_limit, k.context_limit) for m, k in kept.items()} == {
+        MODEL: (64000, 128000),
+        OTHER: (None, 200000),
+    }
+    # With no journal, as a check outside a workspace runs, nothing is kept.
+    opencode_state.write_text(json.dumps({"models": [MODEL], "limits": {MODEL: {"context": 8000}}}))
+    agent_models.check(procs.SubprocessRunner(), tmp_path, Model(MODEL), version=Version.TWO)
+    assert model_limits.of_models(conn, [MODEL])[MODEL].context_limit == 128000
+
+
 def test_a_variant_is_looked_up_among_its_models_variants(opencode_state: Path, tmp_path: Path) -> None:
     """The runtime drops a variant its model lacks without a word, so canopy looks it up first (DESIGN §13)."""
     opencode_state.write_text(
@@ -338,7 +361,7 @@ def test_a_chore_with_a_model_of_its_own_runs_its_own_copy_of_the_chore_agent(ca
 )
 def test_a_chore_whose_model_and_command_could_disagree_is_refused(
     canopy_env: CanopyEnv,
-    keys: dict[str, object],
+    keys: Mapping[str, object],
     error: str,
 ) -> None:
     canopy_env.configure(canopy_env.user_file, {"chores": chore(**keys)})

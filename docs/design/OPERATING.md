@@ -20,8 +20,9 @@ back. The schema is in `migrations/`. A journal at the last migration squashed i
 What it records, and why:
 
 - **Ticks**: each tick's status, summary, what it read up to (§6 step 3), whether it ran the overseer (step 5), and,
-  for a tick `canopy loop` ran, what woke it (§6), so spend can be split by what it bought. A tick that cannot take the
-  lock writes nothing.
+  for a tick `canopy loop` ran, what woke it (§6), so spend can be split by what it bought. Each names the settings it
+  ran under, kept once per digest: what `canopy config show` lists, and each role's and chore's model, so a query
+  dates a setting's change. A tick that cannot take the lock writes nothing.
 - **Tickets and units**: each ticket seen, with its derived phase, its branch, whether it is done or forgotten (§22),
   and its cursors; each unit, a ticket's work in one repository (§18), with its branch, PR, phase, and cursors (§7).
 - **Runs**: every worker, plan, review, and chore run (§19, §21), with its status, a summary of its result, and
@@ -57,7 +58,10 @@ people other than its PR's author left, and how long it took: to its PR's merge,
 ready, or asked for review after, to the first review, each on GitHub's clock as the `vcs` source read it (§30). Where
 a PR has no such time, read before canopy kept them, a proxy stands in, the tick that marked the ticket done and its
 first worker run that ended `done`; the page says which a figure used, rather than pass a proxy off as GitHub's own
-clock. The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
+clock. A month that has ended is read once and kept in memory, read again when one of its runs or sessions is added,
+reports, ends, or has its cost read late, when a ticket it marked done is reopened or done again, when the config is
+read again, and hourly, so what canopy learns later of its tickets' PRs shows within the hour.
+The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
 with each day's failed runs by kind, and the CI page: each check's red runs from the check runs canopy keeps (§35),
 whether a `resume` for `ci` turned them green on the next head, whether a rerun on the same head did, which tells a
 flaky check without anyone's say-so, how long each PR stayed red, approximate because it runs on when a source
@@ -67,10 +71,12 @@ The Connectors page reads the sources' runs (§30) over the same local days, a t
 source's runs ended, how long they took against its timeout, the lines canopy refused, and each source now, as
 `canopy status` names it. It counts runs the attention list never shows, since only a tick's raises `connector_failed`.
 The Reviews page counts feedback as the monthly report does, by reviewer, trusted or not, with each first review's wait
-on GitHub's clock alone: a PR with no such time is counted apart, never given a proxy. Beside it, the feedback plans
-(§32) with how each was approved and the planner's estimate beside the resumes that followed, and canopy's own
-reviewer's runs, dismissals, and drafts. The Plans page sorts each ticket plan by how it went (the planner's approval,
-the operator's as written or after a change, sent back) and by the level of `policy.planner_may_approve` its run was
+on GitHub's clock alone: a PR with no such time is counted apart, never given a proxy. Beside it, the feedback rounds:
+each feedback plan (§32) with how it was approved and the planner's estimate beside the resumes that followed, and,
+where no plan covers it, each `resume` for a review or a reply, so `policy.feedback_plan = "off"` still has rounds; and
+canopy's own reviewer's runs, dismissals, and drafts.
+The Plans page sorts each ticket plan by how it went (the planner's approval, the operator's as written or after a
+change, sent back) and by the level of `policy.planner_may_approve` its run was
 offered (§25), which the run keeps, with the time to approve against the plan's length and the `resume` runs its ticket
 needed after, so the key is loosened on what each level let through. A length is measured from the plan's file as its
 planner wrote it, never the operator's edit: its words, and the lines it fills in the plan editor, an estimate fitted
@@ -99,15 +105,19 @@ failure is a run that did not do what it was started for: a tick not closed `ok`
 `unpushed`, `crashed`, or `timeout`. With `canopy spend --json`, it is what a chore that looks at canopy itself reads
 (`examples/chores/`). Its text ends, for the operator alone, with where the sandbox stands (§24): each command in it
 or not, and, when any is, whether `srt` is the pinned one and the templates load. It flags nothing when none is, since
-the sandbox is opt-in.
+the sandbox is opt-in. When canopy was installed from git, it then asks the install source with `git ls-remote` which
+commit the branch installed from is at, and flags another than the one installed, with the command that reinstalls;
+without a fetch it cannot tell newer from older, so it says only that they differ. An install pinned to a tag or a
+commit follows no branch, and is said so unflagged. It is the operator's alone, as the sandbox's is, so no run's report
+reaches the network.
 
 Two more read-only commands serve those chores. `canopy config show` lists each number, switch, and choice in the
-merged config with its default, bounds, and the file that set it; text, commands, and paths are left out, since they
-may carry a host or a token and an agent reports what it reads. `canopy config commands` shows those commands,
-rendered as a run would start them, to the operator alone: it is refused inside a tick or a run. `canopy agents` asks
-the runtime what each of canopy's agents is offered, MCP servers, skills, and its own tools, once it has merged the
-operator's own runtime config into canopy's definitions, so a recommendation to deny one rests on the merge the
-runtime makes, not on canopy's files alone.
+merged config with its default, bounds, and the file that set it, and the list of trusted reviewers; other text,
+commands, and paths are left out, since they may carry a host or a token and an agent reports what it reads.
+`canopy config commands` shows those commands, rendered as a run would start them, to the operator alone: it is
+refused inside a tick or a run. `canopy agents` asks the runtime what each of canopy's agents is offered, MCP servers,
+skills, and its own tools, once it has merged the operator's own runtime config into canopy's definitions, so a
+recommendation to deny one rests on the merge the runtime makes, not on canopy's files alone.
 The Skills page under Settings (§22) asks the runtime for its skills alone, with each one's file, description, and
 text, and not which agent is offered each, which would start the runtime again for every agent.
 
@@ -143,46 +153,32 @@ symlink, that no one else can write (§18, D053). A sandboxed run can neither re
 Secrets (the listener secret, Slack credentials) and the sandbox templates are files in the user config directory, not
 keys, shared by every workspace's runs.
 
-**From the web UI.** The Loop settings page under Settings (§22) edits a few keys of the workspace's private file
-in place, and no others (D128, TRUST_MODEL T8). They are named one by one in `canopy/serve/config_edit.py`, never by
-section, so a key added to a section later is not editable until it is named there. A limit may be raised or
-lowered, but the page cannot loosen it past its bound; the file can set any value, and the page may still tighten a
-value the file set past the bound. A trust key moves only toward stricter: a config write outlives the listener
-secret, and a replier added through a stolen session would go on steering workers after a new secret ended it.
+**From the web UI.** The Loop settings page under Settings (§22) edits a few keys of the workspace's private file in
+place, and no others (D128, TRUST_MODEL T8). They are named one by one in `canopy/serve/config_edit.py`, never by
+section, so a key added to a section later is not editable until it is named there. A named key may be set to anything
+the loader takes: the page's own ceilings, and then its rule that a trust key only tightens, got in the operator's way
+more than they held back a stolen session, whose changes the log names. A retention alone keeps a floor, since what a
+shorter one removes is gone; the file can set any value, and the page may still lengthen one the file set under it.
 
 | Key | From the page |
 |---|---|
-| `capacity.max_workers`, `capacity.slots_per_repo`, each `capacity.repo_slots` entry | at most 32; an unmanaged pool's first count is bounded too |
-| `capacity.max_chores`, `capacity.max_reviews`, `capacity.max_tasks` | at most 16 |
-| `capacity.max_reviews_per_day` | at most 500 |
-| `loop.min_free_disk_mib` | at least 512 |
-| `policy.max_implement_attempts`, `policy.max_resume_attempts`, `policy.max_plan_attempts`, `policy.max_revisions_per_draft` | at most 10 |
-| `policy.max_feedback_plan_attempts`, `policy.max_follow_ups` | at most 20 |
-| `policy.max_reviews_per_pr` | at most 25 |
-| `policy.max_epic_tickets` | at most 50 |
-| `policy.ci_cooldown_minutes`, `policy.feedback_ci_wait_minutes` | at least 5 |
-| `policy.feedback_quiet_minutes`, `loop.interval_minutes`, `loop.idle_max_minutes` | at least 2 |
-| `loop.min_gap_minutes`, `connect.every_minutes` | at least 1 |
-| `tracker.query_every_minutes`, `review.settle_minutes` | anything the loader takes |
-| `connect.max_age_minutes` | at most 240 |
-| `runtime.worker_timeout_minutes`, `runtime.review_timeout_minutes`, `runtime.overseer_timeout_minutes`, `runtime.setup_timeout_minutes` | at most 240, 120, 60, 120 |
+| the counts in `capacity`, `loop.min_free_disk_mib`, and `policy`'s attempt, follow-up, epic, and attachment limits | anything the loader takes |
+| the paces and waits in `loop`, `policy`, `tracker`, `connect`, and `review`, and `runtime`'s timeouts | anything the loader takes |
+| `pools`' upkeep: `git_maintenance`, its thresholds and spacing, and an idle slot's age and timeout | anything the loader takes |
+| `review.agent_prs`, `paths.plan_archive_every_minutes`, and the archive's prompts, conversations, and comments | anything the loader takes |
+| `spend.monthly_budget_usd`, `spend.budget_alerts` | anything the loader takes; the 100% alert is sent whatever the alerts hold |
+| `policy.stacking`, `policy.plan`, `policy.feedback_plan`, `policy.planner_may_approve` | any value, looser or stricter |
+| `trust.authorized_repliers`, `trust.trusted_reviewers`, `artifacts.authorized_authors`, `artifacts.publish_roles` | entries added or removed |
+| `trust.review_replies`, `trust.rebase`, `trust.max_flaky_kicks`, `trust.commit_trailer` | any value, looser or stricter |
+| `memory.ticket_notes`, `memory.proposals`, `sessions.search` | any value |
 | `retention.run_files_days`, `retention.tick_files_days`, `retention.journal_days`, `retention.memory_days` | at least 7, 1, 30, 7, or 0 (forever) |
-| `spend.monthly_budget_usd` | at most 10000; raising it keeps a sink from hearing the month reached it |
-| `spend.budget_alerts` | any list the loader takes; the 100% alert is sent whatever it holds |
-| `policy.stacking` | to `"never"` only |
-| `policy.plan`, `policy.feedback_plan` | to `"approve"` only |
-| `policy.planner_may_approve` | toward `"off"` only: `lenient`, `normal`, `strict`, `off` |
-| `trust.authorized_repliers`, `trust.trusted_reviewers` | entries removed, never added |
-| `trust.review_replies` | to `"approve"` only |
-| `trust.rebase` | to `false` only |
-| `trust.max_flaky_kicks` | lowered only |
-| `trust.commit_trailer` | to `true` only |
+| `retention.log_max_mib`, `retention.log_keep` | at least 50, 3, or 0 (forever) |
+| `runtime.models`, a role at a time, from Settings' Models panel | a model the runtime lists, at a variant it lists, or none |
 
-The bounds sit well above what one machine runs today, so the page serves the operator's real changes; what they stop
-is a stolen session turning spend up without limit. A raise within them outlives a new secret, and that residual is
-spend, which the page and the log show. `capacity.repo_slots` is edited as its entries: the page lists the
-repositories with a count of their own and takes a name to give another one, so a workspace of many repositories
-shows the few that differ from `capacity.slots_per_repo`. A save:
+With no ceiling of the page's own, a stolen session can turn spend up as far as the file could. That raise outlives a
+new secret, and the residual is spend, which the page and the log show. `capacity.repo_slots` is edited as its entries:
+the page lists the repositories with a count of their own and takes a name to give another one, so a workspace of many
+repositories shows the few that differ from `capacity.slots_per_repo`. A save:
 
 - writes the private file only, never the workspace file (T7), a shared `policy.*` key included, nor the user file,
   which serves every workspace. A key whose value comes from the user file is written to the private file whole, where
@@ -206,6 +202,9 @@ shows the few that differ from `capacity.slots_per_repo`. A save:
 - logs each change with channel `web`, the key, and its old and new values, then asks the loop to read its config
   again through the same path as Reload (§6). A save whose reload is refused, or never asked for because the server
   stopped between the two, takes effect at the next reload.
+
+A model picked in Settings' Models panel is saved the same way, once it is checked against the runtime's list, as a
+ticket's override is (§13): a session can choose only among the providers the operator already set up.
 
 There is no CLI verb for it: the operator's editor is the CLI's way, and a `canopy config set` would be in reach of
 the overseer's `canopy *` bash rule. Pools: a changed `capacity.slots_per_repo` or `capacity.repo_slots` bounds leases
@@ -380,7 +379,9 @@ while a tier is on (§28). It refuses any other field, and a result that does no
 send it again. The server writes nothing: the harness reads the last call the server took from the events the run
 prints, as it reads an update, holds it to the same input, and then checks it as untrusted (D026). So config refuses a
 template of these agents that does not ask for the runtime's events, and nothing an agent prints is its result. The
-definitions allow the tool by exact name (§27). A run that reports none is `unknown`.
+definitions allow the tool by exact name (§27). A worker's, planner's, or task's run that exits cleanly with none, with
+no error in its session and time left, is asked for it once more in that session, in canopy's own words that name the
+tool and nothing else. A run that reports none is `unknown`.
 
 A chore that runs the operator's own command or agent prints its result instead, one JSON line, the last of its text
 that starts with `{`: a line that is not JSON only for a few closing brackets, outside any string, is read with them
@@ -388,7 +389,9 @@ put right. The overseer's done token is a plain line anywhere in its final messa
 
 From the events the harness also reads, each validated (D026), the session id, the cost, the context used, and the
 tool calls by tool, a skill's by the skill it loaded, and records them on the tick or run (§11) with the digest of the
-definitions it loaded, so a prompt or definition change splits runs into before and after. Figures that do not
+definitions it loaded, so a prompt or definition change splits runs into before and after. Each call is also recorded
+in the order it ended, so what followed a failed or refused call is a query rather than a read of a log retention
+deletes. Figures that do not
 validate make the run report no cost rather than too little, and a template that asks for no events records no cost.
 Either takes the cost its session's record gives once that is read (Each agent's model), as every OpenCode 2 run does,
 since 2 never prints its last call's.
@@ -465,15 +468,19 @@ promises:
   the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is. A model
   may name the variant it runs at, such as a reasoning effort, as
   `provider/model@variant`. `runtime.models` is private (T7): a model
-  is what the operator's spend buys, and its provider is sent the ticket and the code. The override is set only by the
+  is what the operator's spend buys, and its provider is sent the ticket and the code. The web UI's settings page
+  sets a role's default there, in the private file alone (§12). The override is set only by the
   operator's `canopy model`, the ticket's page, or the web UI's start of the ticket, with the start or not at all,
   through one function refused inside an agent run (T1); the overseer, a dispatch, and ticket text choose none.
 - **What is recorded is what served.** No event names the model a call went to, so canopy reads each run's session
   from the runtime's own record once the run ends: the process that ran it reads it as it closes the run, and the wait
   after a live tick reads the rest, one at a time, never-read runs the newest first, past ones among them. A read
   records each model that wrote a run's replies, a variant other than its default named with it, and what they cost;
-  for a run more than one model served, also which wrote each reply, keyed as the log's events key each call.
-  `canopy spend` breaks each kind's cost down by model, and the web UI names each run's models on its page, and a
+  for a run more than one model served, also which wrote each reply, keyed as the log's events key each call. It
+  records how many times the runtime compacted the session, and each model's window as the list a run's model is
+  checked against last gave it, so a run's peak reads against the window it ran in, not a later listing's.
+  `canopy spend` breaks each kind's cost down by model, with how many of each model's runs failed, as `canopy health`
+  counts them, and the web UI names each run's models on its page, and a
   split run's on its transcript, at each call where the model changed. One read of that breakdown narrows to a
   ticket, beside the workspace's, so a model tried on one ticket's workers reads against what it costs elsewhere. A
   sandboxed run's session is in its role's own data (§24), where the host's runtime is never pointed, so canopy reads
@@ -501,7 +508,8 @@ promises:
   own, the model the runtime says it was set to, where it says. So where a router was used is told from what it
   routed to: the list of sessions names both, and narrows to a model asked for or served, a run on a router reads
   as sent on, not as served by the wrong model, and spend by model sets a model's runs that asked for another apart,
-  under what they asked for.
+  under what they asked for, and sums them by what they asked for too, each run once, so a router at one variant reads
+  against another. A router is a model whose id ends in `/auto`, or one `runtime.routers` names.
 - **Hiding narrows only what is shown.** `runtime.hide_models` leaves models and variants matching its globs out of the
   lists canopy shows, `canopy models` and the web UI's menus, never out of the check above: config or a ticket may
   still name a hidden one, and its runs run.
@@ -549,7 +557,9 @@ it never holds what one was sent, the journal's text rendered, which the journal
 keeping it is bounded in time, never in a tick, a dry run, or a pause: what changed since the last read, then, until the
 first build is done, older sessions newest first; once a day it drops the sessions the runtime no longer keeps. Each
 message and session is indexed up to a bound, and a hit past one says so. A session is found when its title and one
-message hold every word between them, each matched as a word, so no query is an error; a word in a title weighs more.
+message hold every word between them, each matched as a word, so no query is an error; a word in a title weighs more,
+and words close together more than the same words apart. A name is found however it is written: `ValidationManager` by
+`validation manager`, and by `validation_manager`, which asks for the two next to each other.
 Under OpenCode 1, or a SQLite too old to delete from an index of no text, `text` searches titles and says why.
 
 ### The operator's skill

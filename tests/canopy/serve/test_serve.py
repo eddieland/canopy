@@ -15,7 +15,6 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
-from importlib.metadata import version
 from pathlib import Path
 from typing import Final, override
 from unittest import mock
@@ -29,7 +28,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from canopy.core import conversation, db, epics, review_runs
 from canopy.core.context import Context, db_path
-from canopy.infra import logs
+from canopy.infra import distribution, logs
 from canopy.runs import tasks
 from canopy.serve import live, secret, server, views
 from canopy.serve import mock as serve_mock
@@ -619,7 +618,7 @@ def test_the_stream_reads_every_list_from_one_snapshot(backend: Backend) -> None
     recent = db.recent_tickets
     replied: list[bool] = []
 
-    def then_a_reply(conn: sqlite3.Connection, limit: int, *, key: str | None = None) -> list[sqlite3.Row]:
+    def then_a_reply(conn: sqlite3.Connection, limit: int, *, key: str | None = None) -> list[db.ActiveTicket]:
         rows = recent(conn, limit, key=key)
         if not replied:
             replied.append(True)
@@ -1177,15 +1176,24 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/tickets/{key}/memory",
         "/api/spend",
         "/api/spend/breakdown",
+        "/api/spend/breakdown/summary",
         "/api/reports/monthly",
         "/api/reports/checklist",
+        "/api/reports/checklist/summary",
         "/api/reports/health",
+        "/api/reports/health/summary",
         "/api/reports/ci",
+        "/api/reports/ci/summary",
         "/api/reports/connectors",
+        "/api/reports/connectors/summary",
         "/api/reports/reviews",
+        "/api/reports/reviews/summary",
         "/api/reports/plans",
+        "/api/reports/plans/summary",
         "/api/reports/skills",
+        "/api/reports/skills/summary",
         "/api/reports/tools",
+        "/api/reports/tools/summary",
         "/api/tick",
         "/api/tickets",
         "/api/tickets/{key}",
@@ -1274,6 +1282,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/checklists",
         "/api/runs/{run_id}/drafts/{number}/edit",
         "/api/runs/{run_id}/drafts/{number}/drop",
+        "/api/drafts",
         "/api/drafts/send",
         "/api/drafts/stage",
         "/api/loop/pause",
@@ -1284,6 +1293,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/loop/tick",
         "/api/config",
         "/api/config/models",
+        "/api/config/models/{agent}",
         "/api/instructions",
         "/api/instructions/{agent}",
         "/api/instructions/{agent}/delete",
@@ -1294,7 +1304,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
 
 def test_openapi_describes_every_route_parameter_error_and_field() -> None:
     schema = json.loads(invoke(main, ["openapi"]).stdout)
-    assert schema["info"]["version"] == version("canopy")
+    assert schema["info"]["version"] == distribution.version()
     assert schema["info"]["description"]
     tags = {t["name"] for t in schema["tags"] if t["description"]}
     assert len(tags) == len(schema["tags"])

@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import hostgit, plan_export, sql
+from canopy.core import hostgit, plan_export, records, sql
 from canopy.core.items import ACTION_PREFIX
 from canopy.infra import procs
 
@@ -99,8 +99,8 @@ def _raised(conn: Connection) -> bool:
         True when it did, so a failed push or a history left for the next tick is not held back.
     """
     newest = sql.select("max(id)").from_("ticks").where("status = 'ok'")
-    query = sql.select("1").from_("decisions").where("tick_id = ({}) AND action = ?", newest, ACTION_PREFIX + REASON)
-    return sql.execute(conn, query).fetchone() is not None
+    raised = records.select(records.Decision).where("tick_id = ({}) AND action = ?", newest, ACTION_PREFIX + REASON)
+    return raised.exists(conn)
 
 
 def _archive(ctx: Context, git: _Git, place: _Place, log: logs.TickAdapter) -> str | None:
@@ -179,7 +179,7 @@ def _catch_up(git: _Git, log: logs.TickAdapter, refused: procs.Result) -> str | 
     if not fetched.ok or not git.behind():
         return git.failed("push", refused)
     # Never the operator's autostash: changes of theirs in the clone refuse the rebase, rather than being set aside.
-    rebased = git.run("rebase", "--quiet", "--no-autostash", "@{upstream}")
+    rebased = git.run(*hostgit.UNSIGNED, "rebase", "--quiet", "--no-autostash", "@{upstream}")
     if not rebased.ok:
         log.warning("plan archive not rebased", extra={"error": rebased.stderr.strip()[:_MAX_ERROR]})
         if git.rebasing():
@@ -234,7 +234,7 @@ def _commit(git: _Git, place: _Place, paths: Sequence[str]) -> str | None:
     if others.returncode not in {0, 1}:
         return git.failed("diff", others)
     named = ("--", *paths) if others.returncode == 1 else ()
-    committed = git.run("commit", "--quiet", "-m", _message(git, place, paths), *named)
+    committed = git.run(*hostgit.UNSIGNED, "commit", "--quiet", "-m", _message(git, place, paths), *named)
     return None if committed.ok else git.failed("commit", committed)
 
 
