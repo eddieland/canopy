@@ -13,7 +13,7 @@ import { Leaf } from '@/components/leaf'
  */
 export function ApprovedBand({ text, children }: { text: string; children?: ReactNode }) {
     return (
-        <div className="stagger flex flex-col gap-2">
+        <div className="flex stagger flex-col gap-2">
             <div
                 data-testid="plan-approved"
                 className="relative flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-accent/14 px-2.5 py-1.5"

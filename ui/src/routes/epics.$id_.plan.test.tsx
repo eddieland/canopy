@@ -318,7 +318,8 @@ describe("an epic's plan page", () => {
         }
 
         it("asks each under the plan, the planner's choice picked, and approves as planned", async () => {
-            answers['POST /api/epics/2/plan/approval'] = () => Response.json({ plan: 3, run_id: 3, change: null })
+            answers['POST /api/epics/2/plan/approval'] = () =>
+                Response.json({ plan: 3, run_id: 3, change: null, reached: { stale: [], held: [], told: [] } })
             await renderPage('2', deciding())
             const decisions = await screen.findByRole('region', { name: 'Open decisions' })
             expect(decisions.textContent).toContain('the answer goes with Ask for changes, to the planner.')
