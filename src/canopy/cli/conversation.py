@@ -49,13 +49,23 @@ from canopy.core import (
     review_runs,
     run_changes,
 )
-from canopy.core.vocab import Decider, DismissalReason, PlanItem, PlanSetting, PlanStatus, ReviewRunStatus, RunKind
+from canopy.core.vocab import (
+    Decider,
+    DismissalReason,
+    FollowUpReason,
+    PlanItem,
+    PlanSetting,
+    PlanSplit,
+    PlanStatus,
+    ReviewRunStatus,
+    RunKind,
+)
 from canopy.infra import lock, logs
 from canopy.infra.text import one_line
 from canopy.loop import attention, readback
 from canopy.loop.render import phase_of
 from canopy.reviews import grants, review_requests
-from canopy.runs import drafts, feedback_items, feedback_plans, follow_ups, halt, policy
+from canopy.runs import attachments, drafts, feedback_items, feedback_plans, follow_ups, halt, policy
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
@@ -71,6 +81,12 @@ SHOW_RUNS: Final = 5
 SHOW_MESSAGES: Final = 100
 #: How much of a commented passage `canopy show --plans` quotes, as a change request does (DESIGN §25).
 SHOW_QUOTE: Final = 160
+
+#: How `show` says why a follow-up was filed, by its worker's word; nothing for one filed before canopy asked.
+_FILED_AS: Final[Mapping[FollowUpReason | None, str]] = {
+    FollowUpReason.PIECE: "as a piece of this ticket ",
+    FollowUpReason.FOUND: "as work found outside it ",
+}
 
 
 def _ref(text: str, verb: str) -> Ref:
@@ -194,8 +210,11 @@ def cmd_notice(click_ctx: click.Context, text: str | None, duration: str | None,
 )
 @click.option(
     "--model",
+    "models",
     metavar="MODEL",
-    help="With --review: the model its reviews run on, provider/model[@variant]. Default: the reviewer's.",
+    multiple=True,
+    help="With --review: the model its reviews run on, provider/model[@variant]. Default: the reviewer's. "
+    "Give it again for a review on each, side by side.",
 )
 @click.option("--plan", is_flag=True, help="Plan it first: its implement waits on a plan you approve.")
 @click.pass_context
@@ -206,14 +225,15 @@ def cmd_start(
     review: bool,
     notes: str | None,
     chosen: tuple[str, ...],
-    model: str | None,
+    models: tuple[str, ...],
     plan: bool,
 ) -> int:
     """Work a ticket privately, or with --review have canopy review someone else's PR.
 
     A ticket started here has no queue label, and nothing canopy writes reaches it. Its conversation, the workers'
     reports and questions and your replies, stays in canopy's journal: read it with `canopy show`, answer with
-    `canopy reply`.
+    `canopy reply`. It stays private whatever labels it carries, and `canopy stop` does not change that: a ticket to be
+    worked publicly is labeled, never started. To give its first run a file, `canopy attach` it first.
 
     With --plan, a planner writes down how the work will be done first, and nothing is implemented until you approve
     it with `canopy plan KEY --approve`, whatever `policy.plan` says.
@@ -229,18 +249,20 @@ def cmd_start(
     its review is written in; given more than once, canopy reviews the PR once in each, side by side, and each review
     keeps its own draft. On a PR already requested, they replace the request's personas. --model MODEL, one
     `canopy models` lists, is the model every review the request makes runs on, in place of the reviewer's in
-    [runtime.models] or the ticket's override; on a PR already requested, it replaces the request's model.
+    [runtime.models] or the ticket's override; given more than once, canopy reviews the PR's head once on each, side
+    by side, each review keeping its own draft and counting against the PR's reviews. Several models go with one
+    persona at most. On a PR already requested, they replace the request's models.
     """
     _operator("start")
     subject = _ref(ref, "start")
     if notes is not None and not review:
         raise click.UsageError("--notes is for a PR's review, with --review")
-    if model is not None and not review:
+    if models and not review:
         raise click.UsageError("--model is for a PR's review, with --review; a ticket's is `canopy model KEY MODEL`")
     if review:
         if plan:
             raise click.UsageError("--plan is for a ticket; a PR's review has no plan")
-        return _start_review(click_ctx, subject, notes, chosen, model)
+        return _start_review(click_ctx, subject, notes, chosen, models)
     if len(chosen) > 1:
         raise click.UsageError("a ticket's run takes one --persona; several are for a PR's reviews, with --review")
     return _start_ticket(click_ctx, subject, chosen[0] if chosen else None, plan=plan)
@@ -291,7 +313,7 @@ def _start_review(
     subject: Ref,
     notes: str | None,
     chosen: tuple[str, ...],
-    model: str | None,
+    models: tuple[str, ...],
 ) -> int:
     ctx = open_context(click_ctx)
     try:
@@ -302,7 +324,7 @@ def _start_review(
             channel=CLI,
             notes=notes,
             chosen=chosen,
-            model=model,
+            models=models,
             listing=lambda variants: runtime_models.listed(
                 ctx.runner,
                 version=ctx.config.runtime.version,
@@ -320,7 +342,7 @@ def _start_review(
             "already": requested.already,
             "notes": noted,
             "personas": chosen,
-            "model": model,
+            "models": models,
             "channel": CLI,
         },
     )
@@ -330,17 +352,21 @@ def _start_review(
         if len(names) == 1
         else f"It is reviewed once in each of {', '.join(names)}, side by side."
     )
-    on = f"Its reviews run on {model}."
+    on = (
+        f"Its reviews run on {models[0]}."
+        if len(set(models)) == 1
+        else f"It is reviewed once on each of {', '.join(dict.fromkeys(models))}, side by side."
+    )
     if requested.already:
         replaced = " Its notes are replaced." if (notes or "").strip() else ""
         replaced += f" {written}" if chosen else ""
-        replaced += f" {on}" if model is not None else ""
+        replaced += f" {on}" if models else ""
         click.echo(f"{subject} was already requested for review.{replaced}")
         return 0
     click.echo(f"{subject} is requested for review. The next tick reviews its head, once. Nothing is posted on the PR.")
     if chosen:
         click.echo(written)
-    if model is not None:
+    if models:
         click.echo(on)
     return 0
 
@@ -921,12 +947,15 @@ def _show_pr(ctx: Context, url: str) -> None:
         click.echo("  no review request: reviewed as one of the loop's own PRs or a review.query match")
     else:
         _show_request(ctx, request)
+    # Reviews on several models of one head tell apart by their model alone.
+    several = request is not None and bool(review_requests.models_of(ctx.conn, request.id))
     click.echo(f"\nReviews ({len(runs)}):")
     for r in runs:
         when = f"started {attention.age(r.started_at)} ago"
         if r.ended_at:
             when = f"ended {attention.age(r.ended_at)} ago"
-        click.echo(f"  review:{r.id}  {r.sha[:12]}  {r.status}  {when}{f'  in {r.persona}' if r.persona else ''}")
+        on = f"  on {r.model}" if several and r.model else ""
+        click.echo(f"  review:{r.id}  {r.sha[:12]}  {r.status}  {when}{f'  in {r.persona}' if r.persona else ''}{on}")
     if not runs:
         click.echo("  none yet")
     else:
@@ -944,6 +973,9 @@ def _show_request(ctx: Context, request: records.ReviewRequest) -> None:
         click.echo(f"  {'persona' if len(chosen) == 1 else 'personas'}: {', '.join(chosen)}")
     if request.model is not None:
         click.echo(f"  model: {request.model}")
+    several = review_requests.models_of(ctx.conn, request.id)
+    if several:
+        click.echo(f"  models: {', '.join(several)}")
     if request.notes is not None:
         click.echo("  notes:")
         for line in conversation.printable(request.notes).splitlines():
@@ -954,7 +986,15 @@ def _show_ticket(ctx: Context, key: str, *, every_plan: bool) -> None:
     ticket = db.get_ticket(ctx.conn, key)
     record = conversation.start_of(ctx.conn, key)
     if ticket is None and record is None:
-        raise CliError(f"canopy has no record of {key}")
+        held = conversation.Ref(conversation.TICKET, key)
+        if not attachments.of(ctx.conn, held):
+            raise CliError(f"canopy has no record of {key}")
+        # Attached before any tick saw it (DESIGN §22): a mistyped key shows here, and `canopy detach` takes it back.
+        click.echo(
+            f"{key}: not seen yet; its first run gets these, once its queue label or `canopy start` brings it in",
+        )
+        attachments_cli.listed(ctx, held)
+        return
     if record is None:
         how = "public: its queue label authorizes it; its conversation is on the ticket, and copied here"
     else:
@@ -1010,7 +1050,7 @@ def _show_follow_ups(ctx: Context, key: str) -> None:
         return
     click.echo(f"\nFollow-ups ({len(found)}): each is worked only once labeled or started")
     for f in found:
-        said = [f"filed {attention.age(f.at)} ago by run:{f.run_id}"]
+        said = [f"filed {_FILED_AS.get(f.reason, '')}{attention.age(f.at)} ago by run:{f.run_id}"]
         if f.labeled_at is not None:
             said.append(f"labeled {attention.age(f.labeled_at)} ago")
         if f.first_run_id is not None and f.first_run_at is not None:
@@ -1069,6 +1109,8 @@ def _show_plans(ctx: Context, ticket: records.Ticket, *, every: bool) -> None:
     newest = found[-1] if found else None
     if newest is not None and newest.status is PlanStatus.PROPOSED:
         click.echo(f"\nApprove it with `canopy plan {key} --approve`, or ask for changes with `canopy reply {key}`.")
+        if newest.split is PlanSplit.RECOMMENDED:
+            click.echo(f"Its planner recommends a split: `canopy plan {key} --approve --split` approves that instead.")
 
 
 def _show_plan(ctx: Context, plan: records.Plan) -> None:
@@ -1087,7 +1129,8 @@ def _show_plan(ctx: Context, plan: records.Plan) -> None:
         reason = conversation.printable(plan.approved_reason or "")
         click.echo(f"  approved {attention.age(plan.approved_at)} ago by the planner: {reason}")
     elif plan.approved_at is not None:
-        click.echo(f"  approved {attention.age(plan.approved_at)} ago via {plan.approved_channel}")
+        split = ", its split: its implement does the first piece and files the rest" if plan.approved_split else ""
+        click.echo(f"  approved {attention.age(plan.approved_at)} ago via {plan.approved_channel}{split}")
     state = f"its file is {reading.problem}" if reading.problem is not None else ""
     if not state and reading.sha256 != plan.sha256:
         state = "edited since the planner wrote it"

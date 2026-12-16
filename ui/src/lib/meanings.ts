@@ -15,6 +15,8 @@ export const REASON_MEANINGS: Readonly<Record<string, string>> = {
     plan_changed: 'An approved plan’s file changed: approve it again, plan anew, or skip the plan.',
     ticket_changed:
         'A ticket changed since you approved its plan, which goes ahead: approve it again, plan anew, or skip.',
+    epic_changed:
+        'Its epic’s plan changed since you approved its plan, so its implement waits: approve it again, or plan anew.',
     epic_drift:
         'A member’s plan departs from its epic’s plan: approve it as written, or reply to either for a new one.',
     drafts_waiting: 'A run drafted replies for you: edit, drop, or send each.',

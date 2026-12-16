@@ -343,6 +343,7 @@ def _run_agent(
         version=runtime.version,
         cwd=ctx.workspace.root.absolute(),
         disabled=runtime.mcp_servers.disabled_for("planner"),
+        cache_ttl=runtime.cache_ttl,
     )
     reports = CONTRACT.asked()
     env |= reports.env()

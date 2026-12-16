@@ -227,7 +227,8 @@ prompts/         the overseer's, workers', and the reviewer's prompts
 personas/        the voices a planner, a reviewer, or a worker writes in (§31), `canopy.md` among them
 agents/          agent definitions in the runtime's format, one per kind of run
 skills/          tracker-<provider>/: optional per-tracker guides (§17)
-operator-skill/  SKILL.md: the canopy skill, for the operator's own agent sessions (§13); agent runs never load it
+operator-skill/  SKILL.md and references/: the canopy skill, for the operator's own agent sessions (§13); agent runs
+                 never load it
 migrations/      NNNN_name.sql
 packages/        uv workspace members: separate programs canopy ships, run only as commands, such as the Slack sink
                  (§20) and the sandbox wrapper (§24); canopy-http, the HTTP client those programs share (D130);

@@ -98,9 +98,9 @@ def test_the_ticket_digest_of_a_ticket_without_notes(
 
 
 @pytest.mark.parametrize(
-    ("repos", "cite"),
-    [(("api",), True), (("web",), False)],
-    ids=["a-run-in-api-that-cites", "the-operators-digest-of-web"],
+    ("repos", "cite", "repo_only"),
+    [(("api",), True, False), (("web",), False, False), (("api",), True, True)],
+    ids=["a-run-in-api-that-cites", "the-operators-digest-of-web", "a-plan-in-api"],
 )
 def test_the_lessons_digest(
     conn: sqlite3.Connection,
@@ -108,6 +108,7 @@ def test_the_lessons_digest(
     repos: tuple[str, ...],
     *,
     cite: bool,
+    repo_only: bool,
 ) -> None:
     lesson(conn, "tests-need-docker", "Start Docker before the tests. Why: they fail without it. When: any test run.")
     lesson(conn, "api-schema-first", "Change the schema before the client. Why: CI checks it. When: API work.", "api")
@@ -117,7 +118,7 @@ def test_the_lessons_digest(
         "'worker', ?, '2026-10-16T09:00:00Z')",
         (KEY, run(conn, RunKind.IMPLEMENT, RunStatus.DONE)),
     )
-    assert memory.lessons_digest(conn, repos, cite=cite).text == markdown_snapshot
+    assert memory.lessons_digest(conn, repos, cite=cite, repo_only=repo_only).text == markdown_snapshot
 
 
 def memory_fields(asked: type[BaseModel], bare: type[BaseModel]) -> str:

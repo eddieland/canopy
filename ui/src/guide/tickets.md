@@ -67,7 +67,7 @@ At the top, the key, the title, and whether the ticket is public or private, wit
 and its branches. The line under the title is where the ticket stands: the run working it, a question waiting on you,
 its plan's status, and when it was last active. Hover the `public` or `private` chip for what that means: a public
 ticket's comments stay on the tracker, and a reply you send from here stays in canopy either way, for its next worker.
-Below:
+A ticket a [model trial](#a-model-trial) drew wears a chip for it too, `trial arm` or `trial control`. Below:
 
 - **Work**: the ticket's phase, its branch, for a member of an [epic](epics#its-members) `member of epic:2 · B1, B3`,
   the epic opening its page and the entries the ticket fulfils, or `of no entry`, each PR with its own phase (a ticket
@@ -93,11 +93,6 @@ Below:
   you'll read it far less often than you decide anything here: the band saying what reads the notes, then **Show 3
   notes**. Open, each note that keeps its text has Forget, and Promote while lessons are on, and **Show what its next
   run is served** at the foot shows the prompt section itself. See [Memory](memory#promoting-and-rejecting).
-- **Drafts for the ticket**, when canopy could not post a run's comment there: a question a blocked run asked, or what
-  a run did, each with the issue it goes to. canopy posts these itself, marked, through a `tracker` source with a post
-  command, so one shows here only when that post was refused or could not run. **Send**, **Edit**, and **Drop** work as
-  on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Without such a source, workers
-  post their ticket comments themselves, marked.
 - **Plan**, when the ticket has or needs one: a card saying where the plan stands, with **Approve** while it can be
   approved and **Open plan**, which opens the plan on its own page. When a plan waits on your approval, the card leads
   the page. See [Plans](plans).
@@ -111,6 +106,16 @@ spend a panel telling you so. On a wide screen the conversation moves to the rig
 Memory, and the plan's card. It stays put there while they scroll, as tall as the window allows, so on a ticket with
 forty runs behind it the reply box is still where you left it.
 
+When canopy couldn't post a run's comment on the ticket (a question a blocked run asked, or what a run did), a
+**2 drafts** chip sits beside the `public` chip. canopy posts these itself, marked, through a `tracker` source with a
+post command, so a draft shows up only when that post was refused or couldn't run; without such a source, workers post
+their ticket comments themselves. The chip is in the blocked color while any wait on you, and counts every draft,
+plainly, once none does. Click it and the drafts slide in from the right, each naming the issue it goes to: check that
+before you send, since a worker named it. **Send**, **Edit**, and **Drop** work as on a PR's threads
+([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Drafts already sent or dropped fold under **Show 1
+sent and 2 dropped**, and one you drop while the panel is open stays put with its **Undo**, in case your finger was
+faster than your judgment. Escape closes the panel.
+
 A key canopy has never seen gets a page too, saying so, with the form to start it.
 
 ## A message to a running run
@@ -123,6 +128,10 @@ A review takes none, and a [task](tasks)'s reply already reaches its running run
 The box starts unchecked and clears after each send, and the page never remembers it for you. A reply mid-run is
 usually meant for the next run, and redirecting an agent halfway through an edit should be something you meant to
 do. It isn't offered while the box answers a question, since the run is waiting on a letter, not an essay.
+
+Hit Enter before you checked it? The line that says your reply was recorded offers **Tell `run:41` now instead**.
+Click it and the same message goes to the run, exactly as if the box had been checked: it isn't recorded twice, and the
+next run reads it only if this one never does. The offer lasts until your next reply or the run ends.
 
 Either way it's one message in one conversation, recorded on the ticket. On its next tool call the agent hears that
 you wrote, never what: it reads your words through canopy's own tool, so a line dressed up as canopy's can at worst send
@@ -197,8 +206,9 @@ worker has answered on its thread. While the ticket is approved and waits on you
 to read them before you merge.
 
 The attention item `ready_to_merge`, or `needs_reviewer`, counts them too, for example "2 feedback items left with no
-worker (optional, would_reset_approval)". Read them before you merge. "Optional" is the reviewer's word, and "would
-reset approval" is the overseer's guess at what you'd rather avoid, and you may see it differently.
+worker (optional, would_reset_approval)", and `ready_to_merge` shows the oldest three on its PR under its link out,
+each with its send button, linking here for the rest. Read them before you merge. "Optional" is the reviewer's word,
+and "would reset approval" is the overseer's guess at what you'd rather avoid, and you may see it differently.
 
 To overrule it, use the send button at the end of the comment's row, or `canopy send KEY N` with the number
 `canopy show KEY` lists. With two or more left to send, **send all N** in the panel's header sends every one in a
@@ -291,8 +301,9 @@ ticket's models change again; a pick canopy refuses says why in that agent's row
 The override holds for every run of that agent on this ticket, a `resume` after review comments included, until you pick
 **Clear the override**, below the list, where no amount of scrolling hides it. One ticket can run on a different model
 from the rest, which makes it a cheap canary, and the page keeps score. Once more than one model has served this
-ticket's workers in the last 30 days, or the workers' override is set, a line under the models gives each model its
-worker runs and what they cost each, beside what the whole workspace's worker runs on that model cost each:
+ticket's workers in the last 30 days, or the workers' override or a trial's arm sets theirs, a line under the models
+gives each model its worker runs and what they cost each, beside what the whole workspace's worker runs on that model
+cost each:
 `gpt-5@high: 2 runs, $1.10/run · workspace $0.88/run`. Workers only, so the reviewer's model stays out of it, which the
 split under the total cost can't say. Two runs are an anecdote, not a benchmark, so weigh them as one. Its **worker
 spend, 30 days** label opens [By model](reports#the-spend-page) on the spend page narrowed to this ticket, for the
@@ -316,6 +327,22 @@ page sees it first: once it has read the list, which it does as it opens, the ag
 the attention item, since a model that refuses every run is broken rather than merely waiting. Open it and the pinned
 model is greyed out, with **no longer listed**, or **variant no longer listed** for a variant the model lost, in red
 under it. Pick another, or set its provider up again.
+
+### A model trial
+
+With `[runtime.trials.worker]` in your private config, canopy draws a share of tickets at random, at their first
+implement, into the trial's arms, and leaves the rest to its control. A drawn ticket says so beside its title, so a
+model you didn't pick never sneaks up on you: **trial arm** when its workers run on one of the arms, and **trial
+control** when they run on what they would have without the trial, the baseline the arms are measured against. Hover
+the chip for what that means: the model the ticket keeps for its life, the trial named by its last day, and the
+`canopy trial report worker --until DAY` that compares the arms. An arm's worker row says so too, as
+`runtime.trials.worker: until=DAY`; a control's names whatever chose its model as usual, which is the point of a
+control.
+
+The draw sticks, even past the trial's last day. Set an override afterwards and the ticket's runs leave their arm, but
+the chip stays and its tip says the override now chooses: the report still counts the ticket, so an override on a
+trial ticket is a thumb on the scale. The workers' model menu warns you before you pick, and clearing the override
+puts the runs back where the trial drew them. Use one when the ticket needs it, not to rescue the arm's numbers.
 
 ## Attaching files
 

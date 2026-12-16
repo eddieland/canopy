@@ -55,6 +55,9 @@ class PlanSummary(Model):
     none when it said neither. A plan that recommends one, or says neither, waits on the operator."""
     split_reason: str | None = None
     """Its planner's one line on why, given with `split`."""
+    split_approved: bool = False
+    """Whether the operator approved its split rather than the plan whole: its implement does the first piece and
+    files the rest as follow-ups. Never the planner's."""
     steps: int | None = None
     """Its `### Step` headings as its planner wrote it, which canopy counts; none when it could not be measured."""
     large: bool = False
@@ -92,6 +95,10 @@ class PlanFile(Model):
     """For an approved plan, what of its ticket's text, as last observed, differs from when it was approved: `title`,
     `description`, or both; empty when neither, or for a plan not approved. A warning, which refuses nothing: approving
     the plan again says it still fits (`ticket_changed`)."""
+    epic_changed: list[str] = []
+    """For a member ticket's approved plan, the ids of its epic's plan whose change reached it since, while they hold
+    its implement, its ticket having no branch yet: until the operator approves the plan again or asks for a new one
+    (`epic_changed`, DESIGN §43). Empty while nothing holds it."""
 
 
 class PlanReplyView(Model):
@@ -161,6 +168,10 @@ class PlanAction(Model):
     message: Annotated[str, Field(max_length=plans.MAX_NOTE + 1000)] | None = None
     """With `approve`, the operator's note for its implement, written on the ticket with the approval, as `--message`.
     Bounded again in code."""
+    split: bool | None = None
+    """With `approve` and true, approve the plan's split rather than the plan whole, as `--split`: its implement does
+    the first piece its `## Split` lists and files the rest as follow-ups. Refused `bad_plan` for a plan that lists
+    fewer than two pieces. None or false approves it whole."""
 
 
 class PlanChanged(Model):

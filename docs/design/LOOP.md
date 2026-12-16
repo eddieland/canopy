@@ -348,7 +348,10 @@ Worker result contract, the arguments of its `result` call (§13), shown here as
 `implement` or `resume` may add `"created"`, the
 follow-up tickets it filed, each with its repository or null, which authorize nothing (§18). `flaky` is a `resume`'s
 for `ci`, true when it left a failed check a rerun would pass, and `flaky_cause` (`test`, `runner`, or `service`) is
-where it judged the check failed, left out when unsure, with `flaky_detail` one line on why (§23):
+where it judged the check failed, left out when unsure, with `flaky_detail` one line on why (§23). `remaining` names
+each part of the ticket its PR does not do: the newest run that names any holds the ticket open, raising `work_remains`
+and refusing the overseer's `done`, until the operator replies on it, closes it in the tracker, or forgets its work, so
+a PR that did a part never marks the whole ticket done:
 
 ```json
 {"status":"done|blocked|failed","branch":"agent/KEY-slug","prs":{"api":"https://...|null"},

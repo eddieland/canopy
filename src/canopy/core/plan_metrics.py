@@ -113,6 +113,28 @@ def pieces(text: str) -> int:
     return sum(1 for b in _parse(text) if b.level == 3 and _PIECE.match(b.texts[0]))  # noqa: PLR2004
 
 
+def split_pieces(text: str) -> int:
+    """Count the distinct pieces the plan `text`'s `## Split` section lists, by its `### Piece N` headings.
+
+    What the operator approves as a split, and its worker divides the work by (ROADMAP M74): a `### Piece` heading
+    outside that section is none of its pieces, and one repeated, by its number or, with none, its text, counts once.
+    `pieces`, which counts every one anywhere, is what holds a plan from its planner's approval.
+
+    Returns:
+        How many it lists; 0 for a plan with no such section.
+    """
+    seen: set[str] = set()
+    inside = False
+    for b in _parse(text):
+        if 0 < b.level <= 2:  # noqa: PLR2004
+            inside = b.level == 2 and _SPLIT.match(b.texts[0]) is not None  # noqa: PLR2004
+        elif inside and b.level == 3 and _PIECE.match(b.texts[0]):  # noqa: PLR2004
+            shown = " ".join(b.texts[0].split()).casefold()
+            numbered = _PIECE_NUMBER.match(shown)
+            seen.add(numbered.group(1) if numbered is not None else shown)
+    return len(seen)
+
+
 # The characters a block's text fits on a line: a top heading's larger type fits fewer, and an item or a quote is
 # indented, an item three characters more for each list it is nested in.
 def _width(block: _Block) -> int:
@@ -140,6 +162,10 @@ _MARKS: Final = re.compile(r"\*\*|__|\*|_|`|~~")
 _STEP: Final = re.compile(r"Step\b")
 #: A piece's heading under `## Split`, `### Piece 2: <what it delivers>`, by its shown text.
 _PIECE: Final = re.compile(r"Piece\b")
+#: A piece's number in its heading's shown text, casefolded: `piece 2: <what it delivers>`.
+_PIECE_NUMBER: Final = re.compile(r"piece\s+0*(\d+)\b")
+#: The plan's `## Split` heading, by its shown text.
+_SPLIT: Final = re.compile(r"Split\s*$")
 _DECISION: Final = re.compile(r"Decision\b")
 
 

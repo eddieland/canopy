@@ -22,6 +22,7 @@ const WORKER: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/deep-2',
+    trial: null,
 }
 const PLANNER: AgentModel = {
     agent: 'planner',
@@ -31,6 +32,7 @@ const PLANNER: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/old-0',
+    trial: null,
 }
 const MODELS: AgentModel[] = [
     WORKER,
@@ -43,6 +45,7 @@ const MODELS: AgentModel[] = [
         dropped_variant: null,
         rule: null,
         last_served: 'acme/fast-1',
+        trial: null,
     },
 ]
 /** Each listed model's variants, as the server sends them, in the runtime's order: acme/fast-1 has none. */
@@ -56,6 +59,7 @@ const AT_HIGH: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/deep-2',
+    trial: null,
 }
 /** The server's answer to the reviewer's choice of acme/deep-2. */
 const CHOSEN: AgentModel = {
@@ -66,6 +70,7 @@ const CHOSEN: AgentModel = {
     dropped_variant: null,
     rule: null,
     last_served: 'acme/fast-1',
+    trial: null,
 }
 
 // Every request the panel sends, and what the server stand-in answers each: the list for a read, `answer` for a write.
@@ -282,6 +287,7 @@ describe('TicketModels', () => {
             dropped_variant: null,
             rule: null,
             last_served: null,
+            trial: null,
         })
         renderModels()
         const list = openPicker('worker model: acme/deep-2')
@@ -343,6 +349,7 @@ describe('TicketModels', () => {
                 dropped_variant: null,
                 rule: null,
                 last_served: null,
+                trial: null,
             },
         ])
         // Nothing is known gone until the list is read, which the row does as it shows, with no menu open.
@@ -539,6 +546,31 @@ describe('TicketModels', () => {
         const list = openPicker(`planner model: ${long}@high`)
         expect(pinned(list).getAttribute('title')).toBe(`${long}@high`)
         expect((await offered(list)).map((o) => o.getAttribute('title'))).toEqual([long, `${long}@high`])
+    })
+
+    it("warns in the workers' menu of a ticket a trial drew what a choice does to its draw", () => {
+        const drawn: AgentModel = {
+            ...WORKER,
+            model: 'acme/fast-1',
+            source: 'trial',
+            trial: { arm: 'acme/fast-1', until: '2026-12-31' },
+        }
+        const { reads } = renderModels([drawn, PLANNER])
+        openPicker('worker model: acme/fast-1')
+        expect(screen.getByText(/takes its worker runs off it/u).textContent).toBe(
+            "Drawn into the trial's arm: a model chosen here takes its worker runs off it, though the trial still " +
+                'counts it.',
+        )
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+        reads([{ ...drawn, model: 'acme/deep-2', source: 'ticket' }, PLANNER])
+        openPicker('worker model: acme/deep-2')
+        expect(screen.getByText(/clearing the override puts its worker runs back/u)).toBeDefined()
+    })
+
+    it("warns of no trial in a menu other than the workers', nor for a ticket never drawn", () => {
+        renderModels()
+        openPicker('worker model: acme/deep-2')
+        expect(screen.queryByText(/^Drawn into/u)).toBeNull()
     })
 
     it('shows nothing for a ticket the server sent no models for', () => {

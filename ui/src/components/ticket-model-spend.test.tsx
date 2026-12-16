@@ -33,6 +33,7 @@ function worker(source: AgentModel['source']): AgentModel {
         dropped_variant: null,
         rule: null,
         last_served: null,
+        trial: null,
     }
 }
 
@@ -77,5 +78,10 @@ describe('TicketModelSpend', () => {
         cleanup()
         await renderRouted(<TicketModelSpend ticketKey="ABC-1" spend={[OPUS, UNREAD]} models={[worker('config')]} />)
         expect(screen.queryByTestId('ticket-model-spend')).toBeNull()
+    })
+
+    it("shows one model when a model trial drew the ticket into an arm, as an override's", async () => {
+        await renderRouted(<TicketModelSpend ticketKey="ABC-1" spend={[OPUS, UNREAD]} models={[worker('trial')]} />)
+        expect(screen.getByTestId('ticket-model-spend').textContent).toContain('claude-opus-4-1: 2 runs')
     })
 })

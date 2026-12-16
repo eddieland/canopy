@@ -31,7 +31,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, assert_never
 
-from canopy.core import conversation, db, observe, records, sql
+from canopy.core import agent_models, conversation, db, observe, records, run_models, sql
 from canopy.core.config import notify_words
 from canopy.core.memory_text import TextRefused
 from canopy.core.replies import run_replies
@@ -46,6 +46,7 @@ from canopy.core.vocab import (
 )
 from canopy.infra import logs, procs
 from canopy.runs import drafts
+from canopy.runtime.definitions import MODEL_RE
 
 if TYPE_CHECKING:
     from canopy.core.config import Config, Source
@@ -296,7 +297,8 @@ def post_ticket(
     marks added (D069), since it is the run's word, not the operator's. It names the ticket by its key alone, so the
     poster puts it on that ticket at the site the operator named, and never where a worker's URL points. It is claimed
     as a send is, so it is posted at most once. A comment the post refused, or that cannot be posted now, waits for the
-    operator to send, edit, or drop, as any draft does; one whose post ended without saying is `unconfirmed`.
+    operator to send, edit, or drop, as any draft does; one whose post ended without saying is `unconfirmed`. A run on a
+    router posts it naming the models that served the run (`_routed`), so call it once the run's session is read.
 
     Returns:
         What was posted, failed, or left unconfirmed; nothing for a run with no ticket comment waiting.
@@ -319,7 +321,8 @@ def post_ticket(
         if found is None:
             return outcome
         version = drafts.text_of(conn, found.id)
-        body = conversation.mark(version.body, trust.comment_prefix, trust.comment_suffix)
+        text = version.body + _routed(conn, config, run_id)
+        body = conversation.mark(text, trust.comment_prefix, trust.comment_suffix)
         said = {"run_id": run_id, "draft": found.number, "ticket": found.ticket_key}
         left = _not_postable(conn, config, found, body)
         if left is not None:
@@ -350,6 +353,25 @@ def post_ticket(
     if outcome.failed:
         log.warning("ticket comment left for the operator", extra={**said, "why": outcome.failed[0][1]})
     return outcome
+
+
+def _routed(conn: sqlite3.Connection, config: Config, run_id: int) -> str:
+    """Return what the harness adds to run `run_id`'s ticket comment of the models that served it, when a router did.
+
+    Its commits' trailer names the router canopy asked for, as a router, since it is written before the run
+    (`prompts.commit_trailer`); which models it routed to is known only once the run's session is read (`run_models`),
+    so the comment, posted after, names them, in the harness's own words. A name not shaped as a model's is left out.
+
+    Returns:
+        A paragraph to append, or "" for a run on no router, or whose session named no model.
+    """
+    run = records.select(records.Run).where("id = ?", run_id).one(conn)
+    if run is None or run.model is None or not agent_models.is_router(run.model, config.runtime.routers):
+        return ""
+    served = [m.model for m in run_models.of_run(conn, "runs", run_id) if MODEL_RE.fullmatch(m.model)]
+    if not served:
+        return ""
+    return f"\n\nThe router {run.model} served this run with {', '.join(served)}."
 
 
 def _not_postable(conn: sqlite3.Connection, config: Config, draft: records.Draft, body: str) -> str | None:

@@ -1,4 +1,4 @@
-import type { AttentionItem, TicketSummary } from '@/api/types'
+import type { AttentionItem, LeftFeedback, TicketSummary } from '@/api/types'
 import { splitLinks } from '@/lib/links'
 import { pullRequestUrl } from '@/lib/pull-request-label'
 import { codeSpans } from '@/lib/rich-text'
@@ -37,8 +37,9 @@ const REVIEW_DRAFT_REASONS = new Set(['review_waiting', 'review_unsettled'])
 
 // Reasons that wait on the operator's own answer: a private ticket's question or a planner's, an untrusted review's
 // go-ahead (D089), an unlisted author's comment on an artifact to send on (§38), a review's rebuttal of a worker's
-// decline or its late finding (DESIGN §21), a plan to approve (§25) or one that departs from its epic's (§43), the
-// replies a run drafted (§29), or a review's draft (§34), or a running run's question in its progress (§41).
+// decline or its late finding (DESIGN §21), a plan to approve (§25), one that departs from its epic's, or one to
+// approve again once its epic's plan changed (§43), the replies a run drafted (§29), or a review's draft (§34), or a
+// running run's question in its progress (§41).
 const WAITING = new Set([
     'awaiting_reply',
     'run_question',
@@ -47,6 +48,7 @@ const WAITING = new Set([
     'review_rebuttal',
     'review_late',
     'plan_review',
+    'epic_changed',
     'epic_drift',
     'drafts_waiting',
     ...REVIEW_DRAFT_REASONS,
@@ -241,8 +243,9 @@ export function ask(item: AttentionItem, ticket?: TicketSummary): Ask {
     if (ANSWERED_BY_REPLY.has(item.reason)) {
         return 'reply'
     }
-    // A ticket changed since its plan was approved: the plan's card answers it, approving the plan again.
-    if (item.reason === 'ticket_changed') {
+    // A ticket, or its epic's plan, changed since its plan was approved: the plan's card answers it, approving the plan
+    // again.
+    if (item.reason === 'ticket_changed' || item.reason === 'epic_changed') {
         return 'plan'
     }
     if (item.reason !== 'plan_review') {
@@ -301,6 +304,19 @@ const REVIEW_REF = /\breview:(\d+)\b/u
 export function reviewOf(item: AttentionItem): number | null {
     const match = REVIEW_REF.exec(item.detail)
     return match?.[1] === undefined ? null : Number(match[1])
+}
+
+/**
+ * The feedback an item's detail counts as left with no worker, for its operator to read before the merge: on a
+ * `ready_to_merge` item, the ticket's `left` items on the PR its detail names, or all of them when it names none; on
+ * any other item, none.
+ */
+export function leftBeforeMerge(item: AttentionItem, left: readonly LeftFeedback[]): LeftFeedback[] {
+    if (item.reason !== 'ready_to_merge') {
+        return []
+    }
+    const url = pullRequestOf(item)
+    return left.filter((l) => url === null || l.pr_url === url)
 }
 
 /**

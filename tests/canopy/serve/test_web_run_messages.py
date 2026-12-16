@@ -162,6 +162,59 @@ def test_a_message_is_refused_inside_a_run(backend: Backend) -> None:
         assert run_inbox.sent_to(ctx.conn, "runs", 41) == []
 
 
+def test_a_reply_sent_to_the_ticket_is_told_to_its_running_run_after_and_recorded_once(backend: Backend) -> None:
+    c = client(None, backend)
+    headers = signed_in(c)
+    with backend.open() as ctx:
+        answers = cards.answers_dir(ctx.state_dir, "41")
+    cards.make_answers(answers)
+    replied = c.post("/api/tickets/ABC-101/replies", json=MESSAGE, headers=headers).json()
+
+    told = c.put(f"/api/runs/41/messages/{replied['message_id']}", headers=headers).json()
+    assert told == {"message_id": replied["message_id"], "new": True, "told": True}
+    again = c.put(f"/api/runs/41/messages/{replied['message_id']}", headers=headers).json()
+    assert again == {**told, "new": False, "told": False}
+    # The same message, now the run's: written where its agent reads it, and once in the ticket's conversation.
+    written = json.loads((answers / run_inbox.TEXTS_FILE).read_text())
+    assert [m["id"] for m in written["messages"]] == [replied["message_id"]]
+    assert _message(c, replied["message_id"])["to_run"] == 41
+    assert _count(c, "ABC-101", MESSAGE["body"]) == 1
+
+
+def test_a_reply_is_told_to_a_run_only_when_it_is_the_tickets_own_still_meant_for_its_next_run(
+    backend: Backend,
+) -> None:
+    c = client(None, backend)
+    headers = signed_in(c)
+    replied = c.post("/api/tickets/ABC-101/replies", json=MESSAGE, headers=headers).json()
+    message_id = replied["message_id"]
+    with backend.open() as ctx:
+        other = present(records.select(records.Run).where("id = ?", 39).one(ctx.conn)).ticket_key
+    elsewhere = c.post(f"/api/tickets/{other}/replies", json=MESSAGE, headers=headers).json()
+
+    assert refused(c.put(f"/api/runs/41/messages/{elsewhere['message_id']}", headers=headers)).startswith("unknown")
+    assert refused(c.put(f"/api/runs/99/messages/{message_id}", headers=headers)).startswith("unknown")
+    assert refused(c.put(f"/api/runs/39/messages/{elsewhere['message_id']}", headers=headers)).startswith("ended")
+    with in_run(7):
+        assert refused(c.put(f"/api/runs/41/messages/{message_id}", headers=headers)).startswith("inside_run")
+    for change, guard in (
+        ({"answers": 1}, "answers"),
+        ({"at": "2020-01-01T00:00:00.000Z"}, "before"),
+        ({"to_run_id": 39}, "sent"),
+    ):
+        with backend.open() as ctx, db.transaction(ctx.conn):
+            records.update(records.Message).where("id = ?", message_id).set(**change).run(ctx.conn)
+        assert refused(c.put(f"/api/runs/41/messages/{message_id}", headers=headers)).startswith(guard)
+        with backend.open() as ctx, db.transaction(ctx.conn):
+            records.update(records.Message).where("id = ?", message_id).set(
+                answers=None,
+                at=db.now(),
+                to_run_id=None,
+            ).run(ctx.conn)
+    with backend.open() as ctx:
+        assert run_inbox.sent_to(ctx.conn, "runs", 41) == []
+
+
 def _message(c: TestClient, message_id: int) -> dict[str, object]:
     """Message `message_id` as ABC-101's page reads it."""
     [found] = [m for m in c.get("/api/tickets/ABC-101").json()["messages"] if m["id"] == message_id]

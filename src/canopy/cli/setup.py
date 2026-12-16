@@ -7,6 +7,7 @@ web UI, and `canopy sandbox setup` and `check` for sandboxed runs.
 from __future__ import annotations
 
 import contextlib
+import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -37,6 +38,12 @@ COMPLETE_VAR: Final = "_CANOPY_COMPLETE"
 #: Where `canopy skill --install` saves the skill when given no directory: the home skills directory shared by agent
 #: runtimes (DESIGN §13).
 SKILLS_DIR: Final = "~/.agents/skills"
+#: The directory the operator skill is saved as, inside the skills directory.
+SKILL_NAME: Final = "canopy"
+#: The skill's own file, which `canopy skill` prints and every session reads whole.
+SKILL_FILE: Final = "SKILL.md"
+#: The directory of the skill's references, beside SKILL.md, each read only when a task needs it.
+REFERENCES: Final = "references"
 
 
 @click.command("init")
@@ -289,35 +296,42 @@ def _runtime(runner: procs.Runner, user_file: Path) -> config.Runtime:
 
 
 @click.command("skill")
+@click.argument("reference", metavar="[NAME]", required=False)
 @click.option(
     "--install",
     "skills_dir",
     is_flag=False,
     flag_value=SKILLS_DIR,
     metavar="[DIR]",
-    help="Save the skill as canopy/SKILL.md in DIR, where your agent runtime reads skills, instead of printing it. "
-    f"DIR defaults to {SKILLS_DIR}.",
+    help="Save the whole skill as canopy/ in DIR, where your agent runtime reads skills, replacing an older copy, "
+    f"instead of printing it. DIR defaults to {SKILLS_DIR}.",
 )
-def cmd_skill(skills_dir: str | None) -> int:
-    """Print the canopy skill for your own agent sessions, or save it with --install.
+def cmd_skill(reference: str | None, skills_dir: str | None) -> int:
+    """Print the canopy skill for your own agent sessions, or one of its references by NAME, or save it with --install.
 
-    Save it where your agent runtime reads skills, and again after upgrading canopy:
+    The skill is a short SKILL.md and the references it links, which an agent reads when a task needs one. NAME is a
+    reference's name, such as `attention` or `commands`, for pasting into a session. Save the skill where your agent
+    runtime reads skills, and again after upgrading canopy:
 
     \b
         canopy skill --install
         canopy skill --install ~/.claude/skills
     """  # noqa: D301  (\b is click's marker for a paragraph it must not rewrap)
-    text = resources.operator_skill().read_text(encoding="utf-8")
-    if skills_dir is None:
-        click.echo(text, nl=False)
+    source = resources.operator_skill_dir()
+    if reference is not None and skills_dir is not None:
+        raise click.UsageError("--install saves the whole skill: name no reference")
+    if reference is not None:
+        click.echo(_reference(source, reference), nl=False)
         return 0
-    path = Path(skills_dir).expanduser() / "canopy" / "SKILL.md"
+    if skills_dir is None:
+        click.echo((source / SKILL_FILE).read_text(encoding="utf-8"), nl=False)
+        return 0
+    target = Path(skills_dir).expanduser() / SKILL_NAME
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        _install_skill(source, target)
     except OSError as e:
         raise CliError(f"could not save the skill: {e}") from None
-    click.echo(f"wrote {path}")
+    click.echo(f"wrote {target / SKILL_FILE} and its references")
     return 0
 
 
@@ -363,3 +377,44 @@ def cmd_secret(*, rotate: bool) -> int:
         click.echo("Every browser is signed out once the loop restarts.", err=True)
     click.echo(value)
     return 0
+
+
+def _reference(source: Path, name: str) -> str:
+    """Return the text of the skill's reference `name`, as `canopy skill NAME` prints it.
+
+    Returns:
+        The reference's Markdown.
+
+    Raises:
+        UsageError: no reference has that name.
+    """
+    known = sorted(p.stem for p in (source / REFERENCES).glob("*.md"))
+    if name.removesuffix(".md") not in known:
+        raise click.UsageError(f"no reference {name!r}: the skill's references are {', '.join(known)}")
+    return (source / REFERENCES / f"{name.removesuffix('.md')}.md").read_text(encoding="utf-8")
+
+
+def _install_skill(source: Path, target: Path) -> None:
+    """Write the skill's files into `target`, replacing an older copy whole, so a reference since removed goes too.
+
+    The new copy is written beside the old one and moved into place, so a failed write leaves the old copy as it was.
+
+    Raises:
+        OSError: a file could not be written, or the old copy removed.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged = target.with_name(f".{target.name}.new")
+    old = target.with_name(f".{target.name}.old")
+    for leftover in (staged, old):
+        if leftover.exists():
+            shutil.rmtree(leftover)
+    files = [source / SKILL_FILE, *sorted((source / REFERENCES).glob("*.md"))]
+    for f in files:
+        dest = staged / f.relative_to(source)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+    if target.exists():
+        target.rename(old)
+    staged.rename(target)
+    if old.exists():
+        shutil.rmtree(old)

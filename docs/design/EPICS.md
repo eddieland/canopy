@@ -22,7 +22,8 @@ tickets, the tracker project; `epic:N` names it afterwards (D075). Like a task (
 never touches the tracker, and it never reaches the overseer. The submission authorizes its plan runs, and its text is
 the operator's instruction; replies, approvals, stopping it, adding or removing a member, and its attachments (§22),
 which its plan runs and every run of its members read as data, take the same channels, each refused inside a tick or
-any run (TRUST_MODEL T1).
+any run (TRUST_MODEL T1). A retried submission from a form records one epic, as a retried reply records one message
+(§22).
 
 A **member** is a ticket the operator added, or one a filing run filed for it, at any time, before its plan or after.
 A ticket is a member of at most one epic, and at most `policy.max_epic_tickets` are members of one. Membership
@@ -88,7 +89,7 @@ member, of no entry. Each reached member, by where it stands:
 
 - a plan still `proposed` is superseded as stale, and the next `plan` is told the changed ids;
 - an approved plan with no branch yet has its `implement` refused, `epic_changed`, until the operator approves it again
-  or asks for a new one;
+  or asks for a new one; the harness raises `epic_changed` (§14) about it while it holds, from the guard's own test;
 - a run in flight, or a ticket with a branch or a PR, is never touched: its next run is told the changed ids once, as
   data. Nothing built is rewritten;
 - a trivial member with no branch yet is approved again while the new plan still marks it trivial.

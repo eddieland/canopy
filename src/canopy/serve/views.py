@@ -77,7 +77,7 @@ from canopy.serve.schema import (
     TicketSummary,
     WorkerNotice,
 )
-from canopy.serve.schema.model import AgentModel
+from canopy.serve.schema.model import AgentModel, TrialDraw
 from canopy.serve.schema.persona import AgentPersona, PersonaChoice
 from canopy.serve.schema.spend import SpendModel
 from canopy.serve.schema.ticket import LeftFeedback, TicketDetail, TicketForget, TicketMembership, Unit
@@ -927,8 +927,8 @@ def agent_model(found: ticket_models.Next, served: Mapping[ticket_models.Agent, 
             when it is not wanted, which sends none.
 
     Returns:
-        The agent, its model, or None for the runtime's default, where that comes from, the model's variant, and the
-        model that last served it.
+        The agent, its model, or None for the runtime's default, where that comes from, the model's variant, the
+        model that last served it, and the ticket's draw into a workers' trial.
     """
     variant = agent_models.parse(found.model).variant if found.model is not None else None
     return AgentModel(
@@ -939,6 +939,7 @@ def agent_model(found: ticket_models.Next, served: Mapping[ticket_models.Agent, 
         dropped_variant=found.dropped_variant,
         rule=found.rule,
         last_served=served.get(found.agent) if served is not None else None,
+        trial=TrialDraw(arm=found.trial.arm, until=found.trial.until) if found.trial is not None else None,
     )
 
 

@@ -63,6 +63,9 @@ class Plan(Row):
     split: PlanSplit | None
     #: Its planner's one line on why, kept only with `split`.
     split_reason: str | None
+    #: Whether the operator approved its split rather than the plan whole, set or cleared by each approval: its
+    #: `implement` then does the first piece and files the rest as follow-ups (DESIGN §25, §18). Never the planner's.
+    approved_split: bool
 
 
 @dataclass(frozen=True)

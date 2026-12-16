@@ -22,7 +22,9 @@ let answers: (Response | Error)[] = []
 
 const server: Middleware = {
     async onRequest({ request }) {
-        sent.push({ path: new URL(request.url).pathname, body: (await request.json()) as never })
+        // A run told a reply already sent carries no body: the path names the message.
+        const text = await request.text()
+        sent.push({ path: new URL(request.url).pathname, body: (text ? JSON.parse(text) : null) as never })
         const answer = answers.shift() ?? Response.json({ message_id: sent.length, answers: null, new: true })
         if (answer instanceof Error) {
             throw answer
@@ -256,6 +258,51 @@ describe('ReplyForm', () => {
             ['/api/runs/41/messages', 'Drop the logout half'],
             ['/api/tickets/ABC-1/replies', 'And keep the old form'],
         ])
+    })
+
+    it('tells the running run a reply sent to the ticket with the box unchecked, until the next send', async () => {
+        answers = [
+            Response.json({ message_id: 7, answers: null, new: true }),
+            Response.json({ message_id: 7, new: true, told: true }),
+        ]
+        const { client } = renderForm(TICKET, null, false, [RUNNING])
+        type('Reply', 'Drop the logout half')
+        fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
+        await screen.findByText('Recorded message 7 on ABC-1. The next tick reads it.')
+        fireEvent.click(screen.getByRole('button', { name: 'Tell run:41 now instead' }))
+        expect((await screen.findByRole('status')).textContent).toBe(
+            "Sent message 7 to run:41, rather than its ticket's next run. Its agent hears that it waits on its next " +
+                "tool call, and reads it through canopy's tool.",
+        )
+        expect(screen.queryByRole('button', { name: 'Tell run:41 now instead' })).toBeNull()
+        expect(sent.map((request) => request.path)).toEqual(['/api/tickets/ABC-1/replies', '/api/runs/41/messages/7'])
+
+        // Offered again for the next reply, and gone once its run ends.
+        type('Reply', 'And keep the old form')
+        fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
+        await screen.findByText('Recorded message 3 on ABC-1. The next tick reads it.')
+        expect(screen.getByRole('button', { name: 'Tell run:41 now instead' })).toBeDefined()
+        client.setQueryData(keys.runs, [{ ...RUNNING, status: 'done', state: 'done' }])
+        await waitFor(() => {
+            expect(screen.queryByRole('button', { name: 'Tell run:41 now instead' })).toBeNull()
+        })
+    })
+
+    it('offers to tell no run a reply sent with none working the ticket, or sent to the run already', async () => {
+        answers = [Response.json({ message_id: 9, new: true, told: true })]
+        renderForm(TICKET, null, false, [RUNNING])
+        type('Reply', 'Drop the logout half')
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Tell run:41 now' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
+        await screen.findByRole('status')
+        expect(screen.queryByRole('button', { name: /now instead$/u })).toBeNull()
+        cleanup()
+
+        renderForm(TICKET)
+        type('Reply', 'Use the v2 API')
+        fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
+        await screen.findByRole('status')
+        expect(screen.queryByRole('button', { name: /now instead$/u })).toBeNull()
     })
 
     it('keeps the draft when the run ended first, and sends it to the ticket as the same submission', async () => {
