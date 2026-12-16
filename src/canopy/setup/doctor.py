@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
-from canopy.core import agent_models, commit_hooks, config, definitions, treehouse, workspace
+from canopy.core import agent_models, commit_hooks, config, definitions, hostgit, treehouse, workspace
 from canopy.core.vocab import PoolKind
 from canopy.infra import logs, procs
 from canopy.runtime import definitions as runtime_definitions
@@ -126,17 +126,17 @@ def _git(runner: procs.Runner, cfg: Config | None) -> Finding:
     try:
         found = commit_hooks.git_version(runner)
     except procs.CommandNotFoundError:
-        return Finding("git", "fail", "git is not on PATH", fix)
+        return Finding(hostgit.PROGRAM, "fail", "git is not on PATH", fix)
     except procs.ProcError as e:
-        return Finding("git", "fail", f"git could not be run: {e}", fix)
+        return Finding(hostgit.PROGRAM, "fail", f"git could not be run: {e}", fix)
     if found is None:
-        return Finding("git", "fail", "`git --version` said no version", fix)
+        return Finding(hostgit.PROGRAM, "fail", "`git --version` said no version", fix)
     version = ".".join(map(str, found))
     if found >= commit_hooks.MIN_GIT:
-        return Finding("git", "ok", f"git {version}")
+        return Finding(hostgit.PROGRAM, "ok", f"git {version}")
     said = f"git {version} on PATH is older than {least}, which canopy's commit hooks need to mark workers' commits"
     marks = cfg is None or bool(cfg.trust.commit_trailer or cfg.trust.commit_prefix)
-    return Finding("git", "fail" if marks else "warn", said, fix)
+    return Finding(hostgit.PROGRAM, "fail" if marks else "warn", said, fix)
 
 
 def _pools(runner: procs.Runner, cfg: Config, ws: Workspace) -> Finding:
