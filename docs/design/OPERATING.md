@@ -227,8 +227,11 @@ Rules:
 - The commit trailer keys set the `Co-authored-by` trailer git adds to a worker's commits, through canopy's hooks (§8,
   TRUST_MODEL T5). It names agent work, never a person: it is how a reader tells the work is an agent's.
   Left as the default, its name credits the model canopy chose for the worker (§13, Each agent's model), and a
-  second trailer that of the planner whose approved plan it follows (§25). `trust.commit_prefix`, private too, is
-  text git puts before each subject, `{key}` naming the ticket.
+  second trailer that of the planner whose approved plan it follows (§25). A router is named as one,
+  `provider/auto (router, canopy worker)`, so it does not read as the model that wrote the code: the trailer is
+  written before the run, and what the router sent it on to is known only once its session is read, so the run's
+  ticket comment canopy posts (§29) names those models instead. `trust.commit_prefix`, private too, is text git puts
+  before each subject, `{key}` naming the ticket.
 - `trust.rebase` lets workers rebase and push with `--force-with-lease` instead of merging a base in, for hosts that
   refuse merge commits; `_run`'s own push leases the commit the run started from (§8, TRUST_MODEL T1).
   `trust.max_flaky_kicks` lets `_run` rebase and lease a branch to rerun checks a worker judged flaky, that many times
