@@ -1563,7 +1563,7 @@ def _memory_groups(ctx: Context, run_id: int, *, writes: bool) -> list[str]:
     return memory.asked_groups(memory.Modes(rendered.ticket_notes, rendered.proposals), writes=writes)
 
 
-def _check_follow_ups(ctx: Context, run: db.ShownRun, created: object) -> follow_ups.Checked:
+def _check_follow_ups(ctx: Context, run: db.ShownRun, reported: follow_ups.Reported) -> follow_ups.Checked:
     """Check the tickets a worker reported it created against the journal, the workspace, and the policy (§18).
 
     Returns:
@@ -1571,7 +1571,8 @@ def _check_follow_ups(ctx: Context, run: db.ShownRun, created: object) -> follow
     """
     return follow_ups.check(
         ctx.conn,
-        created,
+        reported.created,
+        pieces=reported.pieces,
         parent=run.ticket_key,
         repos={r.name for r in ctx.workspace.repos},
         limit=ctx.config.policy.max_follow_ups,
