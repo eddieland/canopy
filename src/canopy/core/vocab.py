@@ -659,6 +659,15 @@ class ClosedAs(StrEnum):
     DECLINED = "declined"
 
 
+class FollowUpReason(StrEnum):
+    """Why a worker filed a follow-up, as its result says, `follow_ups.reason` (DESIGN §18): the worker's claim."""
+
+    #: A part of its own ticket's work, as an approved split or an authorized reply asked.
+    PIECE = "piece"
+    #: Work it came across outside its ticket.
+    FOUND = "found"
+
+
 class CheckStatus(StrEnum):
     """Where a CI context stands, `observed_checks.status` (DESIGN §30), in words a connector maps its host's onto."""
 

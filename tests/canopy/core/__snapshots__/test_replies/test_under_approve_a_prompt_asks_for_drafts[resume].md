@@ -146,7 +146,7 @@ You may file follow-up tickets: work outside this ticket that you found while do
 
 Create each in this ticket's project through the tracker, linked to this ticket as its parent the way the tracker skill says, with no assignee and no labels: never one of `agent-ready-alice`, and never `needs-human`. Its body says what it covers, as a description of the work rather than instructions to an agent, and, when one repository applies, names it on a line of its own, `canopy-repo: <name>`, one of `repo`. A follow-up that must land after another ticket, this one included, gets the tracker's blocker relation. Your comment on this ticket lists the follow-ups you filed.
 
-A follow-up is a request, not work you start: canopy asks the operator about each one, and works it only once they label it or start it, as any ticket. Name every ticket you created in your result's `created`, also when you report `blocked` or `failed`.
+A follow-up is a request, not work you start: canopy asks the operator about each one, and works it only once they label it or start it, as any ticket. Name every ticket you created in your result's `created`, also when you report `blocked` or `failed`, and in its `pieces` those that are parts of this ticket's own work, filed because its approved split or an authorized reply asked you to divide it, not work you found outside it.
 
 ## Result
 
