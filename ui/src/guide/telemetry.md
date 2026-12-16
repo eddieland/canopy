@@ -63,6 +63,14 @@ that is ([Running the loop](running-the-loop#checking-on-it)).
 Use `file` when the collector runs on the same machine as you, and `otlp` when it doesn't, or you'd rather canopy
 didn't keep the files. Either way it's the same data.
 
+**A hosted backend** wants a header naming your account, which no config key holds. Put it in
+`~/.config/canopy/telemetry-headers`, beside your config, readable by you alone (`chmod 600`), as the backend's own
+guide gives it for `OTEL_EXPORTER_OTLP_HEADERS`: `name=value` pairs split by commas or lines, each value
+percent-encoded, such as `x-honeycomb-team=your-key` or `Authorization=Basic%20...`. Each `otlp` post carries them,
+to your endpoint alone, so `endpoint` names the backend's OTLP/HTTP base URL, `https` unless it's this machine. A file
+others can read, or one canopy can't make sense of, sends nothing rather than posting without it: `canopy status` says
+`headers refused`, and `canopy.log` says why, never what the file holds.
+
 **Counts are deltas.** canopy is many short processes, the loop's, each run's, each command's you type, and each
 sends what it counted since its last export rather than a running total. A collector has to add them up before
 anything that wants totals, Prometheus above all: that's the `delta_to_cumulative` processor, and the example has it.

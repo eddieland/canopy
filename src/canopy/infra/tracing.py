@@ -264,10 +264,12 @@ def configure(
     endpoint: str | None = None,
     *,
     resource: Mapping[str, str] | None = None,
+    headers_file: Path | None = None,
 ) -> None:
     """Turn this process's tracing on or off, as `traces` says, as every command does when it opens its workspace.
 
-    `otlp` sends spans to `endpoint`, an OTLP/HTTP endpoint's base URL, which config requires for it. Every span's
+    `otlp` sends spans to `endpoint`, an OTLP/HTTP endpoint's base URL, which config requires for it, each post
+    carrying the headers in `headers_file`, if there is one (`otlp_headers`). Every span's
     resource names this workspace (`otlp.resource`), with the operator's own `resource` attributes. Turned on, the
     process's first span continues the trace `TRACEPARENT` names, if its parent passed one. A second call with the same
     settings, as each of `canopy _mcp`'s tool calls makes, changes nothing.
@@ -277,7 +279,9 @@ def configure(
     """
     target = destination(state_dir, traces, endpoint)
     # The resource is a setting only while spans go somewhere: off is off, whatever workspace it is in.
-    settings = _Settings(traces, target, state_dir, dict(resource or {})) if target is not None else None
+    # The headers file is read only while posting: a file the operator keeps for `otlp` changes nothing else.
+    headers = headers_file if traces == "otlp" else None
+    settings = _Settings(traces, target, state_dir, dict(resource or {}), headers) if target is not None else None
     # Held across the check and the change: the web server's threads may each open a workspace at once.
     with _CONFIGURING:
         if settings == _tracing.settings:
@@ -319,6 +323,8 @@ class _Settings:
     state_dir: Path
     #: The operator's own resource attributes.
     resource: Mapping[str, str]
+    #: The file of headers each post carries (`otlp_headers`), or None while nothing is posted.
+    headers_file: Path | None = None
 
 
 @dataclass
@@ -354,7 +360,9 @@ class _Tracing:
         if settings.traces == "otlp":
             # Sent in batches, by a thread of the SDK's, so no step waits on the network; what is left is sent as the
             # process exits, within the exporter's timeout, so an endpoint that is down delays an exit by that alone.
-            provider.add_span_processor(otlp.SpanBatcher(otlp.HttpExporter(settings.target, ledger)))
+            provider.add_span_processor(
+                otlp.SpanBatcher(otlp.HttpExporter(settings.target, ledger, settings.headers_file)),
+            )
         else:
             # Each span is written as it ends: a detached run may be killed before a batch would have been.
             provider.add_span_processor(SimpleSpanProcessor(otlp.FileExporter(Path(settings.target), ledger)))
