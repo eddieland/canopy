@@ -54,10 +54,10 @@ describe('ci', () => {
     })
 
     it("says the window's state: the heads green first time and the kicks", () => {
-        expect(ciLine({ days: 7, heads: 7, green_first: 5, kicks: [] })).toBe(
+        expect(ciLine({ days: 7, heads: 7, green_first: 5, kicks: 0 })).toBe(
             '71% of PR heads green first time · no flaky kicks over 7 days',
         )
-        expect(ciLine({ days: 30, heads: 0, green_first: 0, kicks: [] })).toBe(
+        expect(ciLine({ days: 30, heads: 0, green_first: 0, kicks: 0 })).toBe(
             'no PR head checked · no flaky kicks over 30 days',
         )
     })

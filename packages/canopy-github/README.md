@@ -15,7 +15,8 @@ config, only the one `gh` answers for that host, once `gh auth status` names it;
 
 Unset, canopy uses both for its `vcs` source. Naming them, in `~/.config/canopy/config.toml`, looks like this; with
 GitHub Issues as the tracker, a `tracker` source given the repository reads its issues, and its `post_cmd` lets canopy
-post a ticket's drafts to them too ([examples/config.toml](../../examples/config.toml)):
+post a ticket's drafts to them too, and with `--repo` its own comment on a ticket it marked done
+(`trust.done_comment`) ([examples/config.toml](../../examples/config.toml)):
 
 ```toml
 [connect.sources.github]
@@ -26,7 +27,7 @@ post_cmd = "canopy-post-github"
 [connect.sources.issues]
 kind = "tracker"
 cmd = "canopy-connect-github --repo acme/api"
-post_cmd = "canopy-post-github"
+post_cmd = "canopy-post-github --repo acme/api"
 ```
 
 ## `canopy-connect-github`
@@ -65,7 +66,8 @@ the query returns, PRs passed over, and for each blocker one of them names; last
 whole. A blocker is an issue GitHub's issue dependencies say blocks it, or one a line of its body names,
 `Blocked by #N`. A key names an issue of this repository alone, so a query that returns another repository's issue is
 not read, and a ticket an open issue of another repository blocks is not read whole: it stays stale, and canopy
-dispatches nothing on it. A comment's author is its login, a bot's ending `[bot]`.
+dispatches nothing on it. A comment's author is its login, a bot's ending `[bot]`. A closed issue's line says when it
+closed, and how, as GitHub says: `done` for completed, `declined` for not planned or a duplicate.
 
 The same exit codes, 2 also when `--repo` is not a repository's name or `gh` holds no token for its host.
 
@@ -78,7 +80,8 @@ one JSON object:
 - a PR's: `{"pr": URL, "body": TEXT | null, "replies": [{"comment": ID, "text": TEXT | null, "reaction": REACTION |
   null}, ...], "delete_pending": ID | null}`, with `commit` and `comments` for a review of a PR canopy reviewed (§34),
   and `"submit": false` to leave the review pending for the operator to submit on GitHub;
-- an issue's: `{"issue": URL, "ticket": KEY, "body": TEXT}`.
+- an issue's: `{"issue": URL, "ticket": KEY, "body": TEXT}`, or with no `issue`, as canopy sends its done comment,
+  the issue the key numbers in the repository `--repo OWNER/NAME` names.
 
 On stdout, one JSON line for each thing it posts, then `end`, which says whether it submitted. No `end` line means the
 outcome is unknown: the submit may have reached GitHub. The module docstring in

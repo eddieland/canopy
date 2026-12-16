@@ -138,6 +138,26 @@ class ChecklistCounts(Model):
     compares."""
 
 
+class ChecklistSummary(Model):
+    """How many items the window's runs answered, in how many repositories, and how often they held one: a card's.
+
+    `ChecklistCounts`' figures over the same days, read without its rows or the window before.
+    """
+
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    days: int
+    """How many days it spans."""
+    items: int
+    """The repository and item pairs a run of the window was given: how many rows `ChecklistCounts.items` holds."""
+    repositories: int
+    """The repositories those items are of."""
+    held: int
+    """How many times a run answered one of them `held`."""
+
+
 type ChecklistSeverity = Annotated[
     Literal["blocking", "major", "minor"],
     Field(description="How much an item that fails weighs in a checklist review, as a review's finding does."),

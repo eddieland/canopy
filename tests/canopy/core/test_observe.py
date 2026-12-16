@@ -15,6 +15,7 @@ from canopy.infra import logs, resources
 from tests.canopy.helpers import context
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from canopy.core.context import Context
@@ -176,7 +177,7 @@ def test_a_comment_the_operator_ignores_is_recorded_marked_and_unnumbered_and_he
 def test_a_comment_on_the_prs_conversation_on_a_thread_or_in_a_review_is_refused(
     ctx: Context,
     connector_state: Path,
-    where: dict[str, Any],
+    where: Mapping[str, Any],
 ) -> None:
     prints(connector_state, {"kind": "review", "pr": PR, "item": "pr_comment", "id": 5, "body": "x", **where})
     found = run(ctx)

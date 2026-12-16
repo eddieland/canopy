@@ -486,3 +486,23 @@ class SpendBreakdown(Model):
     a ticket, its runs alone, as `asked` is."""
     previous: SpendPrevious
     """The window before this one, as many days or hours, for a page to say how this one compares."""
+
+
+class SpendSummary(Model):
+    """What a window of whole local days cost, by day and in total, and the tickets marked done in it: a card's figures.
+
+    The breakdown's own over the same days, read without its lists or the window before.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    per_day: list[SpendDay]
+    """Every day in it, oldest first, those with nothing spent included."""
+    totals: SpendCosts
+    """The whole window's costs."""
+    done: int
+    """How many tickets the loop marked done in the window, merged or closed."""

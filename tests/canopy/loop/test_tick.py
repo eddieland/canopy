@@ -5,6 +5,7 @@ import errno
 import json
 import os
 import re
+import sqlite3
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -17,6 +18,7 @@ import pytest
 
 from canopy.cli.main import main
 from canopy.core import commit_hooks, config, db, definitions, plans, records
+from canopy.core.context import Context
 from canopy.core.vocab import Phase, RunKind, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention, duties, mcp, tick
@@ -301,6 +303,33 @@ def test_only_a_live_ok_tick_counts_as_having_run_the_query(scenario: Scenario) 
     ticks = [scenario.tick(*waits("PROJ-2"), dry_run=True), scenario.tick(exit_code=3, code=1)]
     ticks += [scenario.tick(*waits("PROJ-2")) for _ in range(2)]
     assert [t.tick.query_due for t in ticks] == [True, True, True, False]
+
+
+def test_each_tick_names_the_settings_it_ran_under_kept_once_per_digest(scenario: Scenario) -> None:
+    scenario.configures(runtime={"models": {"worker": "acme/fake-model-1"}, "setup_cmd": "make setup TOKEN=s3cret"})
+    ticks = [scenario.tick(*waits(KEY), dry_run=True), scenario.tick(*waits(KEY))]
+    scenario.configures(connect={"every_minutes": 3})
+    ticks.append(scenario.tick(*waits(KEY)))
+    dry, live, changed = (t.tick.config_digest for t in ticks)
+    assert dry == live != changed
+    kept = {c.digest: c.settings for c in records.select(records.EffectiveConfig).all(scenario.conn)}
+    assert set(kept) == {live, changed}
+    assert all("s3cret" not in text for text in kept.values())
+    before, after = (json.loads(kept[present(d)]) for d in (live, changed))
+    assert (before["connect"]["every_minutes"], after["connect"]["every_minutes"]) == (2, 3)
+    assert before["runtime"]["models"] == after["runtime"]["models"] == {"worker": "acme/fake-model-1"}
+
+
+def test_a_tick_that_fails_to_start_keeps_no_settings(ctx: Context) -> None:
+    """The settings are kept with the tick that names them, so a tick row that is never written leaves no settings."""
+    disk_full = sqlite3.OperationalError("database or disk is full")
+    with (
+        mock.patch.object(db, "start_tick", autospec=True, side_effect=disk_full),
+        pytest.raises(sqlite3.OperationalError, match="disk is full"),
+    ):
+        tick.run(ctx, dry_run=True)
+    assert not records.select(records.EffectiveConfig).exists(ctx.conn)
+    assert not records.select(records.Tick).exists(ctx.conn)
 
 
 def test_a_tick_from_before_the_spacing_was_recorded_ran_the_query(scenario: Scenario) -> None:

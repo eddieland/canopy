@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, LiteralString
@@ -479,7 +480,7 @@ def seed(directory: Path) -> Backend:
         # After every run, whose sessions it records as the loop's read of the runtime's record would.
         sessions.seed(ctx.conn, T0, root)
     transcripts.write(ws.state_dir, T0, lambda repo, n: slot_path(root, repo, n))
-    return backend
+    return _rereading(backend, user_file)
 
 
 #: The review comments on ABC-103's PR 91 tick 2 passed with no worker: id, author, path, line, why, and the words.
@@ -623,8 +624,30 @@ def _end_run(ctx: Context, run: records.Run) -> bool:
 
 
 def _reload(_ctx: Context) -> Reloading:
-    # No loop runs on the mock's config, so there is nothing to read again, a save from the settings page included.
+    # Stands in until `seed` has a Backend for `_rereading` to serve the files' config from.
     return Reloading(changed=(), restart=(), after_tick=False)
+
+
+def _rereading(backend: Backend, user_file: Path) -> Backend:
+    """Give the mock a reload: no loop runs on its config, so the server reads the files again itself.
+
+    A model chosen on the settings page then shows there, as it does once a loop has read its config again.
+
+    Returns:
+        `backend`, whose reload serves what the files say now and names the keys that changed.
+    """
+    # One at a time, so a reload that read the files earlier never serves over one that read them later.
+    reading = threading.Lock()
+
+    def reload(ctx: Context) -> Reloading:
+        with reading:
+            new = config.load(ctx.repo_root, user_file)
+            changed = tuple(config.changed(backend.config, new))
+            backend.use(new, ctx.ws)
+        return Reloading(changed=changed, restart=(), after_tick=False)
+
+    backend.reload = reload
+    return backend
 
 
 def _tick_now() -> bool:

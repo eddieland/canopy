@@ -9,15 +9,17 @@ name: Release
 # like a token are dropped before they are uploaded. If Claude fails, the release still goes out with GitHub's own
 # generated notes. Beside the notes, it builds the packages canopy ships from the tag and publishes them to PyPI
 # (D046), whatever becomes of the notes.
-# Run it by hand with a tag to write, or rewrite, the notes of a release already made; that publishes nothing.
+# The Tag workflow makes the tag and starts this one on it by hand, since a tag its token pushes starts nothing: a run
+# on a tag is the whole release, as a push is. Run it by hand from a branch, with a tag, to write, or rewrite, the notes
+# of a release already made; that publishes nothing.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: The tag to release, or whose release notes to rewrite, such as v0.2.0
-        required: true
+        description: The tag whose release notes to rewrite, such as v0.2.0; empty, the tag the run is on
+        required: false
 
 permissions:
   contents: read
@@ -101,7 +103,7 @@ jobs:
 
       # No package cache: a release job restores nothing a run on another ref could have written.
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           package-manager-cache: false
@@ -241,9 +243,10 @@ jobs:
           fi
 
   # The packages canopy ships, built from the tag for PyPI (D046): canopy and each workspace member it requires, never
-  # the review bench. Only a tag push builds them; a manual run rewrites a release's notes and publishes nothing.
+  # the review bench. Only a run on the tag builds them, pushed or started by the Tag workflow; a manual run from a
+  # branch rewrites a release's notes and publishes nothing.
   build:
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.ref_type == 'tag' && (!inputs.tag || inputs.tag == github.ref_name) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -259,14 +262,14 @@ jobs:
 
       # No cache: a release job restores nothing a run on another ref could have written.
       - name: Set up uv and Python 3.12
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: false
 
       # canopy's wheel bundles the web UI, which its build hook builds with npm (D079).
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           package-manager-cache: false
@@ -324,7 +327,7 @@ jobs:
           path: dist
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 

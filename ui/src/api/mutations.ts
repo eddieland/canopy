@@ -20,7 +20,9 @@ import type {
     Detached,
     Dictated,
     ChoreTried,
+    ConfigModelSaved,
     ConfigReload,
+    ConfiguredModel,
     ConfigSaved,
     ConfigValue,
     DismissalReason,
@@ -755,6 +757,18 @@ export function refreshMemory(client: QueryClient): Promise<void> {
  */
 export async function saveConfig(hash: string, changes: Record<string, ConfigValue>): Promise<ConfigSaved> {
     return unwrap(await api.PATCH('/api/config', { body: { hash, changes } }))
+}
+
+/**
+ * Choose the model `[runtime.models]` gives one of canopy's agents, or drop its key with null, leaving the runtime's
+ * default: written to the workspace's private config, after which the loop is asked to read it again. Refused, writing
+ * nothing, for a model the runtime does not list, or a variant the model does not (`unknown_model`).
+ */
+export async function chooseConfigModel(
+    agent: ConfiguredModel['agent'],
+    model: string | null,
+): Promise<ConfigModelSaved> {
+    return unwrap(await api.PUT('/api/config/models/{agent}', { params: { path: { agent } }, body: { model } }))
 }
 
 /**

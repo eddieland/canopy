@@ -55,6 +55,7 @@ from canopy.core.vocab import (
     RunKind,
     RunStatus,
     SourceKind,
+    TicketState,
     TickStatus,
 )
 from canopy.infra import logs, procs, resources
@@ -701,6 +702,21 @@ type ToolRow = tuple[str, int, int, int]
 def tools_of(conn: sqlite3.Connection, table: db.RunTable | Literal["ticks"], run_id: int) -> list[ToolRow]:
     """A run's tool rollup, as (tool, calls, errors, result characters), the most characters first."""
     return [(t.tool, t.calls, t.errors, t.result_chars) for t in db.run_tools(conn, table, run_id)]
+
+
+def calls_of(
+    conn: sqlite3.Connection,
+    table: db.RunTable | Literal["ticks"],
+    run_id: int,
+) -> list[tuple[str, bool, str | None]]:
+    """Return a run's tool calls in the order they ended, as (tool, failed, the permission that refused it)."""
+    called = (
+        records.select(records.RunToolCall)
+        .where("run_table = ? AND run_id = ?", table, run_id)
+        .order_by("position")
+        .all(conn)
+    )
+    return [(c.tool, c.failed, c.refused) for c in called]
 
 
 def tools_printed(agent_log: Path, agent: str) -> list[ToolRow]:
@@ -2007,3 +2023,33 @@ def main_moves(git_pool: GitPool, name: str) -> None:
     git("add", f"{name}.txt", cwd=seed)
     git("commit", "--quiet", "-m", f"main: {name}", cwd=seed)
     git("push", "--quiet", "origin", "HEAD:refs/heads/main", cwd=seed)
+
+
+def done_and_merged(conn: sqlite3.Connection, *prs: str, key: str = KEY, state: PrState = PrState.MERGED) -> None:
+    """Ticket `key` is done, open in the tracker, with a unit for each of `prs`, `READ_PR` if none, read as `state`."""
+    now = db.format_time(datetime.now(UTC))
+    with db.transaction(conn):
+        db.set_ticket(conn, key, "acme", done=True)
+        records.insert(
+            records.ObservedTicket,
+            key=key,
+            title=key,
+            body="",
+            state=TicketState.OPEN,
+            labels="[]",
+            blockers="[]",
+            observed_at=now,
+        ).or_replace().run(conn)
+        for n, url in enumerate(prs or (READ_PR,)):
+            repo = f"repo{n}"
+            records.insert(records.TicketUnit, ticket_key=key, repo=repo, pr_url=url).or_replace().run(conn)
+            records.insert(
+                records.ObservedPr,
+                url=url,
+                repository="acme/repo",
+                number=int(url.rsplit("/", 1)[-1]),
+                state=state,
+                draft=False,
+                author="op",
+                observed_at=now,
+            ).or_replace().run(conn)

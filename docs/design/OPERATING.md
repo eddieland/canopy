@@ -20,8 +20,9 @@ back. The schema is in `migrations/`. A journal at the last migration squashed i
 What it records, and why:
 
 - **Ticks**: each tick's status, summary, what it read up to (§6 step 3), whether it ran the overseer (step 5), and,
-  for a tick `canopy loop` ran, what woke it (§6), so spend can be split by what it bought. A tick that cannot take the
-  lock writes nothing.
+  for a tick `canopy loop` ran, what woke it (§6), so spend can be split by what it bought. Each names the settings it
+  ran under, kept once per digest: what `canopy config show` lists, and each role's and chore's model, so a query
+  dates a setting's change. A tick that cannot take the lock writes nothing.
 - **Tickets and units**: each ticket seen, with its derived phase, its branch, whether it is done or forgotten (§22),
   and its cursors; each unit, a ticket's work in one repository (§18), with its branch, PR, phase, and cursors (§7).
 - **Runs**: every worker, plan, review, and chore run (§19, §21), with its status, a summary of its result, and
@@ -57,7 +58,10 @@ people other than its PR's author left, and how long it took: to its PR's merge,
 ready, or asked for review after, to the first review, each on GitHub's clock as the `vcs` source read it (§30). Where
 a PR has no such time, read before canopy kept them, a proxy stands in, the tick that marked the ticket done and its
 first worker run that ended `done`; the page says which a figure used, rather than pass a proxy off as GitHub's own
-clock. The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
+clock. A month that has ended is read once and kept in memory, read again when one of its runs or sessions is added,
+reports, ends, or has its cost read late, when a ticket it marked done is reopened or done again, when the config is
+read again, and hourly, so what canopy learns later of its tickets' PRs shows within the hour.
+The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
 with each day's failed runs by kind, and the CI page: each check's red runs from the check runs canopy keeps (§35),
 whether a `resume` for `ci` turned them green on the next head, whether a rerun on the same head did, which tells a
 flaky check without anyone's say-so, how long each PR stayed red, approximate because it runs on when a source
@@ -101,7 +105,11 @@ failure is a run that did not do what it was started for: a tick not closed `ok`
 `unpushed`, `crashed`, or `timeout`. With `canopy spend --json`, it is what a chore that looks at canopy itself reads
 (`examples/chores/`). Its text ends, for the operator alone, with where the sandbox stands (§24): each command in it
 or not, and, when any is, whether `srt` is the pinned one and the templates load. It flags nothing when none is, since
-the sandbox is opt-in.
+the sandbox is opt-in. When canopy was installed from git, it then asks the install source with `git ls-remote` which
+commit the branch installed from is at, and flags another than the one installed, with the command that reinstalls;
+without a fetch it cannot tell newer from older, so it says only that they differ. An install pinned to a tag or a
+commit follows no branch, and is said so unflagged. It is the operator's alone, as the sandbox's is, so no run's report
+reaches the network.
 
 Two more read-only commands serve those chores. `canopy config show` lists each number, switch, and choice in the
 merged config with its default, bounds, and the file that set it, and the list of trusted reviewers; other text,
@@ -165,6 +173,7 @@ shorter one removes is gone; the file can set any value, and the page may still 
 | `memory.ticket_notes`, `memory.proposals`, `sessions.search` | any value |
 | `retention.run_files_days`, `retention.tick_files_days`, `retention.journal_days`, `retention.memory_days` | at least 7, 1, 30, 7, or 0 (forever) |
 | `retention.log_max_mib`, `retention.log_keep` | at least 50, 3, or 0 (forever) |
+| `runtime.models`, a role at a time, from Settings' Models panel | a model the runtime lists, at a variant it lists, or none |
 
 With no ceiling of the page's own, a stolen session can turn spend up as far as the file could. That raise outlives a
 new secret, and the residual is spend, which the page and the log show. `capacity.repo_slots` is edited as its entries:
@@ -193,6 +202,9 @@ repositories shows the few that differ from `capacity.slots_per_repo`. A save:
 - logs each change with channel `web`, the key, and its old and new values, then asks the loop to read its config
   again through the same path as Reload (§6). A save whose reload is refused, or never asked for because the server
   stopped between the two, takes effect at the next reload.
+
+A model picked in Settings' Models panel is saved the same way, once it is checked against the runtime's list, as a
+ticket's override is (§13): a session can choose only among the providers the operator already set up.
 
 There is no CLI verb for it: the operator's editor is the CLI's way, and a `canopy config set` would be in reach of
 the overseer's `canopy *` bash rule. Pools: a changed `capacity.slots_per_repo` or `capacity.repo_slots` bounds leases
@@ -377,7 +389,9 @@ put right. The overseer's done token is a plain line anywhere in its final messa
 
 From the events the harness also reads, each validated (D026), the session id, the cost, the context used, and the
 tool calls by tool, a skill's by the skill it loaded, and records them on the tick or run (§11) with the digest of the
-definitions it loaded, so a prompt or definition change splits runs into before and after. Figures that do not
+definitions it loaded, so a prompt or definition change splits runs into before and after. Each call is also recorded
+in the order it ended, so what followed a failed or refused call is a query rather than a read of a log retention
+deletes. Figures that do not
 validate make the run report no cost rather than too little, and a template that asks for no events records no cost.
 Either takes the cost its session's record gives once that is read (Each agent's model), as every OpenCode 2 run does,
 since 2 never prints its last call's.
@@ -454,9 +468,17 @@ promises:
   the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is. A model
   may name the variant it runs at, such as a reasoning effort, as
   `provider/model@variant`. `runtime.models` is private (T7): a model
-  is what the operator's spend buys, and its provider is sent the ticket and the code. The override is set only by the
+  is what the operator's spend buys, and its provider is sent the ticket and the code. The web UI's settings page
+  sets a role's default there, in the private file alone (§12). The override is set only by the
   operator's `canopy model`, the ticket's page, or the web UI's start of the ticket, with the start or not at all,
   through one function refused inside an agent run (T1); the overseer, a dispatch, and ticket text choose none.
+- **A worker's model can follow its plan's size.** Rules in private config choose a ticket's worker model, the first
+  that matches, between the ticket's override and `runtime.models.worker`. A rule matches only facts of the ticket's
+  approved plan: its step count, which the harness measures, and its planner's effort, which counts only on a plan
+  the operator approved, so no agent's word picks a model (T1). It chooses once, at the plan's first implement, and
+  the ticket's later worker runs on that plan keep the model and the rule it recorded, so one ticket's runs read as
+  one model's work; a new approved plan chooses again. Rejected: a resume stepping up to a stronger model for a large
+  review round, which would mix models within a ticket.
 - **What is recorded is what served.** No event names the model a call went to, so canopy reads each run's session
   from the runtime's own record once the run ends: the process that ran it reads it as it closes the run, and the wait
   after a live tick reads the rest, one at a time, never-read runs the newest first, past ones among them. A read

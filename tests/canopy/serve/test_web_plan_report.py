@@ -44,12 +44,15 @@ def test_the_plans_report_reads_the_mocks_week_and_months(backend: Backend) -> N
         "dropped": 0,
         "waiting": 1,
     }
-    rows = [(g["level"], g["outcome"], g["plans"], g["implemented"], g["with_resume"]) for g in month["groups"]]
+    rows = [
+        (g["level"], g["replan"], g["outcome"], g["plans"], g["implemented"], g["with_resume"]) for g in month["groups"]
+    ]
+    # ABC-079's, edited, is a first plan; ABC-091's second, which replaced one sent back, a replan, after them all.
     assert rows == [
-        ("off", "revised", 1, 1, 0),
-        ("strict", "planner", 2, 2, 1),
-        ("strict", "as_written", 2, 2, 0),
-        ("strict", "revised", 1, 1, 1),
+        ("off", False, "revised", 1, 1, 0),
+        ("strict", False, "planner", 2, 2, 1),
+        ("strict", False, "as_written", 2, 2, 0),
+        ("off", True, "revised", 1, 1, 1),
     ]
     # ABC-091's second plan replaced one sent back with a comment; approved four hours after it was written.
     # Each plan measured from its original; the operator's approvals by length, cut at whole pages.
@@ -64,7 +67,7 @@ def test_the_plans_report_reads_the_mocks_week_and_months(backend: Backend) -> N
     quarter = c.get("/api/reports/plans", params={"days": 90}).json()
     [old] = [p for p in quarter["plans"] if p["ticket_key"] == "ABC-076"]
     assert (old["level"], old["outcome"], old["resumes"], old["reasons"]) == (None, "as_written", 1, {"ci": 1})
-    assert quarter["groups"][-1]["level"] is None
+    assert [g["level"] for g in quarter["groups"] if not g["replan"]][-1] is None
     assert c.get("/api/reports/plans", params={"days": 0}).status_code == 422
     assert c.get("/api/reports/plans", params={"days": spend.MAX_DAYS + 1}).status_code == 422
 

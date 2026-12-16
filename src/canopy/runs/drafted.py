@@ -1,5 +1,7 @@
 """Reading the threads a run's drafts answer (DESIGN §29): once the run closes, and each tick until a read is whole.
 
+Once the run closes, its comment on its ticket is posted first, as the harness's, never held for the operator.
+
 A draft for a PR waits `unchecked` until a whole read of that PR says its thread exists. `_run` reads its own PRs as
 soon as it has closed the run, its slots already returned, and each tick's `vcs` connector run reads every PR a draft
 still waits on (DESIGN §30). A read that fails refuses nothing: the drafts stay unchecked, so an outage delays the
@@ -24,7 +26,14 @@ if TYPE_CHECKING:
 
 
 def after_run(ctx: Context, run_id: int, log: logs.TickAdapter) -> None:
-    """Read the PRs run `run_id`'s drafts wait on, and check them against what was read."""
+    """Post run `run_id`'s comment on its ticket, then read the PRs its drafts wait on and check them against the read.
+
+    The ticket's comment is the run's report or question, posted with the workers' marks rather than held for the
+    operator (`drafts_manage.post_ticket`); its PRs' drafts are the operator's to send.
+    """
+    sent = drafts_manage.post_ticket(ctx.conn, ctx.config, ctx.runner, run_id, log=log)
+    if sent.posted:
+        log.info("ticket comment posted", extra={"run_id": run_id, "drafts": [d.id for d in sent.posted]})
     rows = (
         records.view(_Pr)
         .unique()

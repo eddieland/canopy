@@ -87,19 +87,8 @@ const REPORT: PlansReport = {
     ],
     groups: [
         {
-            level: 'off',
-            outcome: 'revised',
-            plans: 1,
-            median_hours_to_approve: 3,
-            median_lines: 340,
-            median_words: 2_900,
-            implemented: 1,
-            with_resume: 0,
-            resumes: 0,
-            done: 1,
-        },
-        {
             level: 'strict',
+            replan: false,
             outcome: 'planner',
             plans: 1,
             median_hours_to_approve: 0,
@@ -112,11 +101,26 @@ const REPORT: PlansReport = {
         },
         {
             level: null,
+            replan: false,
             outcome: 'as_written',
             plans: 1,
             median_hours_to_approve: 1,
             median_lines: null,
             median_words: null,
+            implemented: 1,
+            with_resume: 0,
+            resumes: 0,
+            done: 1,
+        },
+        // PROJ-3's second plan, which replaced one sent back: a replan, on a row of its own after the first plans.
+        {
+            level: 'off',
+            replan: true,
+            outcome: 'revised',
+            plans: 1,
+            median_hours_to_approve: 3,
+            median_lines: 340,
+            median_words: 2_900,
             implemented: 1,
             with_resume: 0,
             resumes: 0,
@@ -176,13 +180,13 @@ describe('the Plans page', () => {
         await renderPage(REPORT)
         const groups = within(await screen.findByTestId('plans-group-table')).getAllByTestId('plans-group')
         expect(groups.map((g) => texts(g))).toEqual([
-            ['off', 'revised', '1', '3.0h', '≈ 7 pages', '2,900', '0 of 1', '0', '1'],
             ['strict', 'by the planner', '1', '–', '≈ ½ page', '300', '1 of 1', '2', '0'],
             // None of them could be measured.
             ['not recorded', 'as written', '1', '1.0h', '–', '–', '0 of 1', '0', '1'],
+            ['off, replan', 'revised', '1', '3.0h', '≈ 7 pages', '2,900', '0 of 1', '0', '1'],
         ])
         // The lines behind a length are on its hover.
-        expect(tipOf(within(groups[0] as HTMLElement).getByText('≈ 7 pages'))).toBe('340 lines')
+        expect(tipOf(within(groups[2] as HTMLElement).getByText('≈ 7 pages'))).toBe('340 lines')
     })
 
     it('tables the time you took to approve by length', async () => {

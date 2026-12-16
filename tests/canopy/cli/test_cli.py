@@ -3,7 +3,7 @@ import importlib
 import os
 import pkgutil
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -46,7 +46,7 @@ def test_python_m_canopy_answers_version_as_the_console_script_does() -> None:
 @pytest.mark.parametrize("argv", [["--help"], ["--version", "--help"], ["--help", "--version"]])
 def test_the_console_script_hands_anything_but_version_alone_to_the_cli(
     capsys: pytest.CaptureFixture[str],
-    argv: list[str],
+    argv: Sequence[str],
 ) -> None:
     with mock.patch.object(sys, "argv", ["canopy", *argv]):
         assert launcher.main() == 0

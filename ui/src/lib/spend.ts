@@ -4,7 +4,6 @@
 import type { SpendBreakdownRange } from '@/api/queries'
 import { SPEND_KINDS } from '@/api/types'
 import type {
-    SpendBreakdown,
     SpendCosts,
     SpendDay,
     SpendGroup,
@@ -12,6 +11,7 @@ import type {
     SpendModel,
     SpendMonth,
     SpendSessions,
+    SpendSummary,
     SpendTicket,
     SpendTool,
     SpendUnpriced,
@@ -134,9 +134,12 @@ export const GROUP_HINT: Record<SpendGroup, string> = {
 
 /**
  * The spend page's description, the window's state: what it cost and what it got done, as
- * `$10.51 over 7 days · 2 tickets done`. What the page shows on every visit is its title's help.
+ * `$10.51 over 7 days · 2 tickets done`. What the page shows on every visit is its title's help. Its card's summary
+ * says it in days alone.
  */
-export function spendLine(found: Pick<SpendBreakdown, 'days' | 'hours' | 'done' | 'totals'>): string {
+export function spendLine(
+    found: Pick<SpendSummary, 'done' | 'totals'> & { days: number | null; hours?: number | null },
+): string {
     return `${costText(found.totals.total)} over ${windowName(found)} · ${counted(found.done, 'ticket')} done`
 }
 

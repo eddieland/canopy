@@ -155,7 +155,11 @@ function ReviewsPage() {
                     )
                 }
             >
-                {data === undefined ? (query.isPending ? 'reading the reviews' : null) : reviewsLine(data)}
+                {data === undefined
+                    ? query.isPending
+                        ? 'reading the reviews'
+                        : null
+                    : reviewsLine({ ...data, pull_requests: data.pull_requests.length })}
             </PageHeader>
             <Panel data-testid="reviews-waits">
                 <PanelHeader label="First reviews by day" />

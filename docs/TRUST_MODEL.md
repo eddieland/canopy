@@ -98,6 +98,16 @@ Controls:
   PR; neither has a narrower name to deny: where they are granted, keeping them to labels and the PR's own text is the
   prompt's. Jira's issue edit cannot change status. Label writes replace the whole set and are not atomic; the
   tracker skills read the set immediately before writing it.
+- With `trust.done_comment` (private, off by default; DESIGN §46), the harness posts one comment of its own on a
+  public ticket it marks done, as the operator (T5): the one text canopy posts that the operator did not send word for
+  word. It is fixed words in code, naming the ticket's PRs, with the workers' marks, so no reader, canopy's or another
+  loop's, takes it for an authorized reply (D069); no model writes it, and it holds nothing the tracker acts on. The
+  done mark is the overseer's word, so the comment is noted only where the harness's own journal agrees: the `tracker`
+  source last saw the ticket open, and the `vcs` source saw each of its units' PRs merged. It goes through the
+  `tracker` source's `post_cmd` (T2), never an agent, at most once a ticket: a post whose outcome is unknown is not run
+  again. Residual: a unit's PR is a worker's word until a source reads it, so a steered worker that names someone
+  else's merged PR as its own, with an overseer that then marks the ticket done, gets the comment posted on a ticket
+  whose work did not merge; it says only that the PR merged, names it, and closes nothing.
 - Authorized repliers are matched on the tracker's stable account id, never a display name, whatever the tracker.
 - The overseer's state block carries what canopy's connectors observed (DESIGN §30): each ticket marked a candidate or
   not in code from its observed labels and state, a non-candidate by key and why with none of its text, and a
@@ -372,15 +382,19 @@ Controls:
   line that looks like the hook's, and a forged one can only ask the agent to check its own diff against a list it
   already holds.
 - Each agent's model (DESIGN §13, M58), and the variant it runs at, is the operator's choice alone: `runtime.models`
-  and a chore's `model`, both private (T7), which canopy writes into the agent's definition, or for one ticket's worker,
+  and a chore's `model`, both private (T7), which canopy writes into the agent's definition, the first also set a
+  role at a time from the web UI's settings page (T8), or for one ticket's worker,
   planner, or reviewer an override of the model, at one of its variants or none, set with `canopy model` or the
   ticket's page (T8), or for the reviews of a PR they requested `canopy start URL --review --model` or the web UI
   (T8), each of which refuses inside a tick or a run and refuses a model the runtime does not list, or a variant
-  the model lacks. The overseer, a dispatch, ticket text, and labels choose none, the overseer's own included, and a
-  `runtime` template, prefix, or suffix that passes a model or a variant is a config error, as is a chore's command
-  that does while it runs canopy's chore agent, so no agent's command line overrides it unseen. A worker run whose
-  model or variant the runtime does not list, or whose list cannot be read, is refused with an attention item, never
-  run on config's model or the runtime's default instead.
+  the model lacks. `runtime.worker_model_rules`, private too, choose a worker's model among those the operator listed
+  by facts of the ticket's approved plan: the steps the harness counts, and the planner's effort only on a plan the
+  operator approved, so a planner approving its own plan under `planner_may_approve` cannot raise its effort to get
+  a costlier model or another provider. The overseer, a dispatch, ticket text, and labels choose none, the
+  overseer's own included, and a `runtime` template, prefix, or suffix that passes a model or a variant is a config
+  error, as is a chore's command that does while it runs canopy's chore agent, so no agent's command line overrides
+  it unseen. A worker run whose model or variant the runtime does not list, or whose list cannot be read, is refused
+  with an attention item, never run on config's model or the runtime's default instead.
 - Tracker comments in a ticket's conversation (DESIGN §22, §30) are what the tracker source observed, each recorded
   once in code, as the connector printed it, when first observed, and authorize nothing. They are recorded with source
   `tracker`, or `worker` when the harness finds the workers' marks (D069), never `operator`, and phases,
@@ -521,7 +535,12 @@ Controls:
   `telemetry.resource` or as `OTEL_RESOURCE_ATTRIBUTES` in canopy's own environment, to the OTLP/HTTP endpoint they
   name, from
   `infra/otlp.py` alone, through no proxy, following no redirect and carrying no credential; a shared workspace file
-  can set none of these keys.
+  can set none of these keys. `canopy health`, when the operator runs it and never in a tick or a run, asks the git
+  URL canopy was installed from, as its own install metadata records it, which commit a branch is at (`git
+  ls-remote`, through `procs`, from an empty directory outside any repository, so no repository's config applies,
+  with no credential helper, no redirect followed, and git asking no one for credentials, so over HTTPS it carries no
+  credential): it sends nothing of canopy's and reads only commit ids, and no config, journal, or agent can name that
+  URL.
   canopy ships programs that make the others, each a separate distribution it runs only as a command.
   The Slack sink (DESIGN §20) runs only as a sink the operator configured, and reads its webhook or bot token from an
   operator-only file of its own, never from canopy's config, argv, journal, or logs; `canopy-connect-slack`, which
@@ -534,7 +553,11 @@ Controls:
   never reads it.
   `canopy-connect-jira` (DESIGN §30) reads an email and API token from an operator-only file of its own, held to the
   Slack sink's checks, never from canopy's config, argv, journal, or logs, and sends them only to the Jira site the
-  operator names, over https, following no redirect, through `canopy-http` (D130). Lint bans network modules in the
+  operator names, over https, following no redirect, through `canopy-http` (D130). `canopy-post-jira`, a Jira
+  `tracker` source's `post_cmd` where the operator sets one, reads the same file and sends it the same way: its one
+  write is a comment on the ticket its request names, at that site, never a transition, an edit, or a label, and one
+  that may have reached Jira is never sent again. An API token carries the whole account, so what keeps the write to
+  a comment is this program, not the token. Lint bans network modules in the
   harness (`urllib.request`, `http.client`, `socket`) but for `infra/otlp.py`'s one import of `urllib.request`, and
   `test_layers.py` bans `canopy-http`, httpx2, and any import of these programs, so the process that holds the journal
   and enforces the guards opens no connection but that export, and reads no token or sink's secret.
@@ -660,15 +683,17 @@ Controls now:
   session, the step titles of a `status` call in a run that follows a plan, which the nudge restates with the plan's
   path, so its line carries only canopy's words and the worker's own, three files, the answer, the ask to wrap up, and
   the mark of the newest message, an id and nothing of its text, canopy writes in the run's answers directory, through
-  the runtime's own `node:fs`, the runtime's MCP servers' states and its tools' names, and a refused call's permission
-  and resources, whose reason, what the agent is told of the refusal, it sets; it writes no file, refuses no call,
-  grants no tool, and catches its own errors. The one call it changes is a shell call, in two ways. One whose command
-  opens with `cd <dir> &&` has that directory made the call's working directory, which the runtime's
-  `external_directory` rule then checks, with the rest of the command from it, as it checks any call's: so the plugin
-  reaches nothing the `cd` could not. And one that names a timeout its command would outlast the run by has that timeout
-  cut, so that the runtime ends the command before canopy's kill would: the plugin only ever shortens a timeout the call
-  names, so the command runs no longer than it would have and reaches nothing more (T3). A repository's own plugins
-  already load in the same process (T7). The answers directory is the run's own, in the state directory beside its other
+  the runtime's own `node:fs`, whether a directory a shell command's leading `mkdir -p` names, inside the agent's
+  directory, is there, the runtime's MCP servers' states and its tools' names, and a refused call's permission and
+  resources, whose reason, what the agent is told of the refusal, it sets; it writes no file, refuses no call, grants no
+  tool, and catches its own errors. The one call it changes is a shell call, in two ways. One whose command opens with
+  `cd <dir> &&` has that directory made the call's working directory, which the runtime's `external_directory` rule then
+  checks, with the rest of the command from it, as it checks any call's: so the plugin reaches nothing the `cd` could
+  not. A `mkdir -p <dir> &&` before that `cd` is dropped only when the directory is already there, so the command does
+  what it did. And one that names a timeout its command would outlast the run by has that timeout cut, so that the
+  runtime ends the command before canopy's kill would: the plugin only ever shortens a timeout the call names, so the
+  command runs no longer than it would have and reaches nothing more (T3). A repository's own plugins already load in
+  the same process (T7). The answers directory is the run's own, in the state directory beside its other
   files, made before the agent starts and removed once it ends; a sandboxed run may read it and nothing else of the
   state directory, and write none of it (§24); a one-off task's run has one too, for the operator's messages to it. An
   unsandboxed run could write the ask to wrap up, as it could any of the operator's files; it could only tell itself to
@@ -896,11 +921,14 @@ Controls:
   anyone who can read that remote reads every plan, prompt, comment, and conversation there, so the operator keeps it
   private; the clone's own git config, such as its remote or `core.sshCommand`, is the operator's to keep, as their
   home directory is.
-- With `trust.review_replies = "approve"`, a worker's comments and reactions leave the machine only as the operator
+- With `trust.review_replies = "approve"`, a worker's PR comments and reactions leave the machine only as the operator
   sent them: its prompt says to post none and to draft each instead (DESIGN §29), and both worker definitions deny the
   GitHub server's reply and review-comment tools and `gh pr comment` by name, as defense in depth; where a tracker
-  source posts the ticket's drafts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied
-  whatever the setting. canopy posts what the operator sent through `canopy-post-github` (T2), never through an agent.
+  source posts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied whatever the setting.
+  canopy posts what the operator sent through `canopy-post-github`, and a Jira ticket's comments through
+  `canopy-post-jira` (T2), never through an agent, and its own comment on a done ticket (T1) the same way. A run's
+  comment on its public ticket, its report or its question, is not held: once it passes the drafts' bounds and secret
+  checks, the harness posts it that way too, marked (D069), naming the ticket by its key alone.
 - A private ticket's worker (DESIGN §22) runs `canopy-worker-private`, whose definition canopy renders from the user
   config: every tool of the tracker's MCP server (`tracker.mcp_server`) is denied by a wildcard, then only
   `tracker.read_tools`, the provider's tools that create a ticket (`issue_write` on GitHub, `createJiraIssue` on
@@ -1062,8 +1090,8 @@ carries their version. Unlike build scripts a worker runs (T4), this file is rea
 worktree and before any agent starts. If it could set the runtime commands, the overseer's bash allows,
 `notify.cmd`, chores, the review query, the connectors and how old an observation may be before a dispatch on it is
 refused, prompt paths, capacity, queue labels, authorized repliers, agent memory's tiers, the agents' personas or
-models, the checklists, which agents publish artifacts and whose comments on them count, or which of the runtime's
-sessions canopy lists by title, one commit would be enough
+models or the rules that choose a worker's, the checklists, which agents publish artifacts and whose comments on them
+count, or which of the runtime's sessions canopy lists by title, one commit would be enough
 to run commands on operators' machines, raise their spend, send what workers read off the machine, or pick who steers their
 workers.
 
@@ -1307,7 +1335,11 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   `policy.planner_may_approve`, the entries of `trust.authorized_repliers` and `trust.trusted_reviewers`, added as
   well as removed, `trust.review_replies`, `trust.rebase`, `trust.max_flaky_kicks`, `trust.commit_trailer`, the
   `memory` tiers, `sessions.search`, the entries of `artifacts.authorized_authors` and `artifacts.publish_roles`, and
-  whether the plan archive takes prompts, conversations, and comments. The retentions alone keep a floor: the day
+  whether the plan archive takes prompts, conversations, and comments. And each agent's model, `runtime.models`, a
+  role at a time (DESIGN §13): only a model the runtime lists, at a variant it lists, checked in code before anything
+  is written, so a session chooses among the providers the operator set up and can name no other. A ticket's page
+  already chose so for one ticket's agents; this adds every ticket's, the overseer's, and the chores'. The retentions
+  alone keep a floor: the day
   counts in `retention` may be lengthened, set to 0 (forever), or shortened to a floor, never past it, since a shorter
   one removes the transcripts that show what a run did, and a removal cannot be undone. The log's rotation
   (`retention.log_max_mib`, `retention.log_keep`) is held the same way, to its defaults as floors, since the log names
@@ -1355,7 +1387,8 @@ read the UI, and write with it only by also reading the token, which takes a sam
 cannot be ended alone before its 30 days: a new secret ends them all. Whoever holds a session can set that
 workspace's limits and trust settings as the file could, and that outlives a new secret until the operator reads the
 private file or the log, which names each change with its old and new values: the residual is spend, which no ceiling
-of the page's bounds, and authority over workers, since it can add an authorized replier or a trusted reviewer, turn
+of the page's bounds, a model chosen among those the runtime lists, so which of the operator's providers is sent the
+tickets and the code, and authority over workers, since it can add an authorized replier or a trusted reviewer, turn
 plan approval off, or let workers post their replies and rebase. The operator accepted both (D128). It can also
 shorten a
 retention to its floor, so a tick removes history older than that, the floor's worth always kept. Plain HTTP on a

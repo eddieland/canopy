@@ -119,6 +119,18 @@ worker_timeout_minutes = 45
 # overseer = "provider/model"
 # chore = "provider/model"      # every chore without a model of its own
 
+# Optional: a ticket's workers on a model chosen by the size of its approved plan, in place of runtime.models.worker.
+# The first rule whose every fact holds chooses, once, at the ticket's first implement after its plan is approved; its
+# resumes keep that model, and the run records the rule. A ticket's override comes first. Facts: steps_at_least and
+# steps_at_most, the plan's `### Step` headings as canopy counts them, and effort (small, medium, large), the planner's
+# judgment, which counts only on a plan you approved. A model not listed refuses the run, as runtime.models' does.
+# [[runtime.worker_model_rules]]
+# when = { steps_at_least = 3 }
+# model = "provider/strong-model@high"
+# [[runtime.worker_model_rules]]
+# when = { effort = "small" }
+# model = "provider/cheap-model"
+
 # Optional: MCP servers of your runtime config that canopy's runs never start, such as ones an agent never uses that
 # are slow to start; your own sessions still start them. `disabled` holds for every role; a role's own table, with the
 # roles of [runtime.models], takes its place for that role. Not the tracker's server but for the overseer, nor the
@@ -186,6 +198,10 @@ comment_suffix = ""
 # How replies to review comments, and every other comment a worker would post, reach GitHub (DESIGN §29): "post" has
 # workers post them, marked; "approve" has them draft each one for you to read, edit, and send as your own words.
 # review_replies = "post"
+# Whether canopy comments once on a public ticket it marks done, when it saw every PR of it merged (DESIGN §46): its
+# own fixed words, marked as a worker's comment is, posted as you through the tracker source's post_cmd. It closes
+# nothing: the ticket is left for a person to close.
+# done_comment = true
 
 [paths]
 prompt_overrides = "~/.config/canopy/prompts"
@@ -268,17 +284,19 @@ cmd = ""
 # Required: the program that reads your tracker into canopy's journal, a tracker source (DESIGN §30). canopy reads no
 # ticket any other way, so config refuses a workspace without one. Exactly one, canopy's Jira Cloud reader here. It
 # reads your email and an API token, one line EMAIL:API_TOKEN, from ~/.config/canopy/jira-credentials, mode 600, and
-# sends them to this site alone.
+# sends them to this site alone. Its post_cmd, optional, lets canopy comment on a ticket as you, with the same
+# credentials: a ticket's drafts you approve (trust.review_replies), and its done comment (trust.done_comment).
 [connect.sources.jira]
 kind = "tracker"
 cmd = "canopy-connect-jira --site acme.atlassian.net"
+# post_cmd = "canopy-post-jira --site acme.atlassian.net"
 
 # Or, with GitHub Issues as the tracker, a tracker source given the repository reads its issues, GH-12 being issue 12,
-# and its post_cmd lets canopy post a ticket's drafts too.
+# and its post_cmd lets canopy post a ticket's drafts too, and with --repo its done comment (trust.done_comment).
 # [connect.sources.issues]
 # kind = "tracker"
 # cmd = "canopy-connect-github --repo acme/api"  # HOST/OWNER/NAME on GitHub Enterprise
-# post_cmd = "canopy-post-github"
+# post_cmd = "canopy-post-github --repo acme/api"
 
 # Optional: the programs canopy reads GitHub with and posts your approved replies through (DESIGN §29). Unset, the
 # vcs source is canopy's own, which use the token `gh` holds for each PR's and repository's host.

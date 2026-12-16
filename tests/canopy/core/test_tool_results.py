@@ -1,8 +1,9 @@
 """What each role's tool calls put into its context (ROADMAP M71, stage 0's measurement).
 
 Over a hand-written journal whose runs' logs hold the events of the runtime `--runtime` names: a shell command counted
-as the program it runs, a cut result counted, a repeated read counted, `status` characters summed, a log past the bound
-read and marked, and `canopy tool-results`.
+as the program it runs, a failed call counted, a cut result counted, a repeated read counted whether its path is written
+in full or from the run's worktree, `status` characters summed, a log past the bound read and marked, and
+`canopy tool-results`.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from unittest import mock
 from canopy.cli import tool_results as tool_results_cli
 from canopy.cli.main import main
 from canopy.core import cards, db, overseer_runs, records, review_runs, tool_results
-from canopy.core.vocab import ChoreRunStatus, ReviewRunStatus, RunKind, RunStatus
+from canopy.core.vocab import ChoreRunStatus, PoolKind, ReviewRunStatus, RunKind, RunStatus
 from canopy.runtime import transcript
 from canopy.runtime.implementation import Version
 from tests.canopy.helpers import in_tick, in_zone, present
@@ -91,8 +92,19 @@ def at(start: datetime, minutes: float) -> str:
     return db.format_time(start + timedelta(minutes=minutes))
 
 
-def worker(conn: sqlite3.Connection, log: Path, start: datetime, calls: Sequence[Made] | None, version: Version) -> int:
-    """An implement run that started at `start` and ended, its log at `log` making `calls`, or none when None."""
+def worker(
+    conn: sqlite3.Connection,
+    log: Path,
+    start: datetime,
+    calls: Sequence[Made] | None,
+    version: Version,
+    *,
+    slots: Sequence[tuple[str, str]] = (),
+) -> int:
+    """An implement run that started at `start` and ended, its log at `log` making `calls`, or none when None.
+
+    It leased each of `slots`, a repository and its worktree's path.
+    """
     db.touch_ticket(conn, "PROJ-1", "/ws")
     path = log_of(log, calls, version) if calls is not None else str(log)
     with in_tick(conn) as tick_id:
@@ -108,7 +120,18 @@ def worker(conn: sqlite3.Connection, log: Path, start: datetime, calls: Sequence
             log_path=path,
             session_id=SESSION,
         ).run(conn)
-    return present(run.lastrowid)
+    run_id = present(run.lastrowid)
+    for n, (repo, slot) in enumerate(slots):
+        records.insert(
+            records.RunSlot,
+            run_id=run_id,
+            repo=repo,
+            slot_path=slot,
+            lease_id=f"l{n}",
+            lease_holder="canopy",
+            pool=PoolKind.CANOPY,
+        ).run(conn)
+    return run_id
 
 
 #: The first implement run's calls: two reads of one file, a cut read, a cut `gh run view` behind a `cd`, a `gh pr
@@ -188,35 +211,45 @@ def test_a_shell_command_counts_as_the_program_it_runs() -> None:
 
 
 def test_runs_are_measured_per_role_and_tool(tmp_path: Path, journals: Journals, runtime: Version) -> None:
-    """Each tool's calls, characters, median, share, cuts, and repeated reads; each role's `status` characters."""
+    """Each tool's calls, errors, characters, median, share, cuts, and repeats; each role's `status` characters."""
     conn = journals.open(tmp_path / "canopy.db")
     journal_of_runs(conn, tmp_path, tmp_path, NOW, runtime)
-    found = tool_results.measure(conn, NOW, 14, state_dir=tmp_path, version=runtime)
+    found = tool_results.measure(conn, NOW, 14, root=tmp_path, state_dir=tmp_path, version=runtime)
     assert [r.role for r in found.roles] == ["implement", "review", "chore", "overseer"]
     implement = found.roles[0]
     assert (implement.runs, implement.read, implement.cut_logs, implement.calls) == (3, 2, 0, 10)
-    assert (implement.chars, implement.repeated) == (1496, 1)
+    assert (implement.chars, implement.repeated, implement.errors) == (1496, 1, 1)
     status_sent = [sent(FIRST[5]) + sent(FIRST[7]), sent(SECOND[0])]
     assert (implement.status_runs, implement.status_calls, implement.status_chars) == (2, 3, sum(status_sent))
     assert implement.status_median == sum(status_sent) / 2
-    rows = [(t.tool, t.calls, t.chars, t.median, t.cut, t.unknown, t.repeated) for t in implement.tools]
+    rows = [(t.tool, t.calls, t.errors, t.chars, t.median, t.cut, t.unknown, t.repeated) for t in implement.tools]
     assert rows == [
-        ("$ gh run view", 1, 1000, 1000, 1, 0, 0),
-        ("read", 4, 280, 75, 1, 0, 1),
-        ("$ gh pr view", 1, 200, 200, 0, 0, 0),
-        ("grep", 1, 10, 10, 0, 1, 0),
-        ("canopy_run_status", 3, 6, 2, 0, 3, 0),
+        ("$ gh run view", 1, 0, 1000, 1000, 1, 0, 0),
+        ("read", 4, 0, 280, 75, 1, 0, 1),
+        ("$ gh pr view", 1, 0, 200, 200, 0, 0, 0),
+        ("grep", 1, 1, 10, 10, 0, 1, 0),
+        ("canopy_run_status", 3, 0, 6, 2, 0, 3, 0),
     ]
     assert implement.tools[0].share == 1000 / 1496
     review, chore, overseer = found.roles[1:]
-    assert [(t.tool, t.calls, t.repeated) for t in review.tools] == [("read", 2, 0)]
+    assert [(t.tool, t.calls, t.errors, t.repeated) for t in review.tools] == [("read", 2, 1, 0)]
     assert review.status_runs == 0
     assert review.status_median is None
     assert [(t.tool, t.chars) for t in chore.tools] == [("$ rg", 20)]
     assert [(t.tool, t.chars) for t in overseer.tools] == [("canopy_decide", 2)]
-    month = tool_results.measure(conn, NOW, 60, state_dir=tmp_path, version=runtime)
+    month = tool_results.measure(conn, NOW, 60, root=tmp_path, state_dir=tmp_path, version=runtime)
     assert month.roles[0].runs == 4
-    assert tool_results.measure(conn, NOW - timedelta(days=60), 1, state_dir=tmp_path, version=runtime).roles == ()
+    assert (
+        tool_results.measure(
+            conn,
+            NOW - timedelta(days=60),
+            1,
+            root=tmp_path,
+            state_dir=tmp_path,
+            version=runtime,
+        ).roles
+        == ()
+    )
 
 
 def test_a_shell_call_the_agent_named_bash_counts_as_its_program(
@@ -228,8 +261,40 @@ def test_a_shell_call_the_agent_named_bash_counts_as_its_program(
     conn = journals.open(tmp_path / "canopy.db")
     calls = [Made("bash", {"command": "gh pr view 3 --json comments"}, "s" * 40), shell("gh run view 7", 60)]
     worker(conn, tmp_path / "named.log", NOW - timedelta(hours=1), calls, runtime)
-    [implement] = tool_results.measure(conn, NOW, 1, state_dir=tmp_path, version=runtime).roles
+    [implement] = tool_results.measure(conn, NOW, 1, root=tmp_path, state_dir=tmp_path, version=runtime).roles
     assert [(t.tool, t.calls, t.chars) for t in implement.tools] == [("$ gh run view", 1, 60), ("$ gh pr view", 1, 40)]
+
+
+def test_a_read_matches_a_path_in_its_run_s_worktree_however_written(
+    tmp_path: Path,
+    journals: Journals,
+    runtime: Version,
+) -> None:
+    """In full or from the worktree, or a joint run's desk; only the run's own worktree and desk are stripped."""
+    conn = journals.open(tmp_path / "canopy.db")
+    alone = [
+        read("/pool/web/1/src/a.py", 10),
+        read("src/a.py", 10),
+        read("./src/x/../a.py", 10),
+        # Another slot whose path starts as this one's does, and a directory the run did not lease.
+        read("/pool/web/10/src/a.py", 10),
+        read("/elsewhere/src/b.py", 10),
+        read("src/b.py", 10),
+    ]
+    worker(conn, tmp_path / "alone.log", NOW - timedelta(hours=2), alone, runtime, slots=[("web", "/pool/web/1")])
+    desk = tmp_path / "desks" / "PROJ-1"
+    joint = [
+        read("/pool/web/2/README.md", 10),
+        read("web/README.md", 10),
+        read(f"{desk}/web/README.md", 10),
+        # The same name in the other repository, and in the desk itself.
+        read("/pool/api/2/README.md", 10),
+        read("README.md", 10),
+    ]
+    slots = [("web", "/pool/web/2"), ("api", "/pool/api/2")]
+    worker(conn, tmp_path / "joint.log", NOW - timedelta(hours=1), joint, runtime, slots=slots)
+    [implement] = tool_results.measure(conn, NOW, 1, root=tmp_path, state_dir=tmp_path, version=runtime).roles
+    assert (implement.calls, implement.repeated) == (11, 4)
 
 
 def test_a_log_past_the_bound_is_read_to_it_and_marked(tmp_path: Path, journals: Journals, runtime: Version) -> None:
@@ -239,7 +304,7 @@ def test_a_log_past_the_bound_is_read_to_it_and_marked(tmp_path: Path, journals:
     # Room for the first two events of the log, its first call and its model call, and no more.
     bound = sum(len(line) + 1 for line in Path(log).read_text().splitlines()[:2])
     with mock.patch.object(transcript, "MAX_BYTES", bound):
-        found = tool_results.measure(conn, NOW, 1, state_dir=tmp_path, version=runtime)
+        found = tool_results.measure(conn, NOW, 1, root=tmp_path, state_dir=tmp_path, version=runtime)
     [implement] = found.roles
     assert (implement.read, implement.cut_logs, implement.calls, implement.chars) == (1, 1, 1, 100)
     assert found.bound == bound
@@ -257,10 +322,17 @@ def test_the_report_is_printed_as_tables_and_as_json(
     conn = journals.open(tmp_path / "canopy.db")
     journal_of_runs(conn, tmp_path, tmp_path, NOW, runtime)
     with in_zone("UTC"):
-        found = tool_results.measure(conn, NOW, 14, state_dir=tmp_path, version=runtime)
+        found = tool_results.measure(conn, NOW, 14, root=tmp_path, state_dir=tmp_path, version=runtime)
         assert "\n".join(tool_results_cli.render(found)) == snapshot(name="text")
         assert json.dumps(found.as_json(), indent=2) == snapshot(name="json")
-        empty = tool_results.measure(conn, NOW - timedelta(days=60), 1, state_dir=tmp_path, version=runtime)
+        empty = tool_results.measure(
+            conn,
+            NOW - timedelta(days=60),
+            1,
+            root=tmp_path,
+            state_dir=tmp_path,
+            version=runtime,
+        )
         assert tool_results_cli.render(empty)[2:] == ["", "No run started and ended in the window."]
 
 
@@ -286,6 +358,7 @@ def test_canopy_tool_results_reads_the_last_two_weeks(
     assert found["roles"][0]["tools"][0] == {
         "tool": "$ gh run view",
         "calls": 1,
+        "errors": 0,
         "result_chars": 1000,
         "median_chars": 1000.0,
         "share": 1000 / 1501,
@@ -313,7 +386,7 @@ def test_refused_calls_are_counted_by_the_permission_the_runtime_names(
         Made("grep", {"pattern": "x"}, "it failed", failed=True),
     ]
     worker(conn, tmp_path / "refused.log", NOW - timedelta(hours=1), calls, runtime)
-    found = tool_results.measure(conn, NOW, 1, state_dir=tmp_path, version=runtime)
+    found = tool_results.measure(conn, NOW, 1, root=tmp_path, state_dir=tmp_path, version=runtime)
     [implement] = found.roles
     if runtime is Version.ONE:
         assert implement.refused == {}

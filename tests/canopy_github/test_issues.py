@@ -55,6 +55,9 @@ class Issue:
     #: Where GitHub says it is: another repository's for one moved there.
     repository: str = REPO
     updated: str = "2026-10-18T09:00:00Z"
+    #: How and when it closed, as GitHub says: None where it says nothing.
+    state_reason: str | None = None
+    closed: str | None = None
 
 
 @dataclass
@@ -132,6 +135,8 @@ class GitHub:
             "title": issue.title,
             "body": issue.body,
             "state": issue.state,
+            "stateReason": issue.state_reason,
+            "closedAt": issue.closed,
             "updatedAt": issue.updated,
             "repository": {"nameWithOwner": issue.repository},
             "labels": {
@@ -294,6 +299,28 @@ def test_a_ticket_asked_prints_its_line_with_its_labels_times_then_each_comment(
         "body": "Which branch?",
     }
     assert lines[-1] == {"kind": "end", "tickets": ["GH-12"]}
+
+
+def test_a_closed_issue_says_when_it_closed_and_how_as_github_says(github: tuple[GitHub, str]) -> None:
+    fake, url = github
+    fake.add(
+        Issue(12, state="CLOSED", state_reason="COMPLETED", closed="2026-10-19T09:00:00Z"),
+        Issue(13, state="CLOSED", state_reason="NOT_PLANNED", closed="2026-10-19T10:00:00Z"),
+        Issue(14, state="CLOSED", state_reason="DUPLICATE"),
+        Issue(15, state="CLOSED"),
+        Issue(16, state_reason="REOPENED", closed="2026-10-19T11:00:00Z"),
+    )
+
+    code, lines, _ = read(url, {"tickets": [{"key": f"GH-{n}"} for n in range(12, 17)]})
+
+    assert code == 0
+    assert lines[:-1] == [
+        ticket(12, state="closed", closed_at="2026-10-19T09:00:00+00:00", closed_as="done"),
+        ticket(13, state="closed", closed_at="2026-10-19T10:00:00+00:00", closed_as="declined"),
+        ticket(14, state="closed", closed_as="declined"),
+        ticket(15, state="closed"),
+        ticket(16),
+    ], "an open issue says nothing of a close, even one GitHub still remembers"
 
 
 def test_comments_are_read_back_only_to_the_first_one_older_than_asked(github: tuple[GitHub, str]) -> None:

@@ -78,6 +78,14 @@ def configure(state_dir: Path) -> None:
     logger.propagate = False
 
 
+def current_file() -> Path | None:
+    """Return the file the `canopy` logger writes to, as `configure` set it, or None when nothing configured one."""
+    for handler in logging.getLogger(_LOGGER).handlers:
+        if isinstance(handler, logging.FileHandler):
+            return Path(handler.baseFilename)
+    return None
+
+
 def rotate(state_dir: Path, *, max_bytes: int, keep: int, name: str = LOG_FILE_NAME) -> list[Path]:
     """Rotate `canopy.log`, or the file `name`, once past `max_bytes`, and drop rotated ones past the newest `keep`.
 

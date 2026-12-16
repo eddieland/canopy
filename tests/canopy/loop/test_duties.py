@@ -1,6 +1,7 @@
 """The overseer's duties, checked when a tick ends (DESIGN §6 step 5), and the query the harness records for it."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -99,7 +100,7 @@ def test_each_ticket_a_source_read_query_returned_is_owed_a_decision(scenario: S
 def test_a_query_no_source_read_this_tick_is_not_run_and_stays_due(
     scenario: Scenario,
     tracker: Path,
-    run: dict[str, Any],
+    run: Mapping[str, Any],
 ) -> None:
     """The overseer reads no tracker (DESIGN §39): a query the source did not read is not run, and owes it nothing."""
     reads(tracker, **run)

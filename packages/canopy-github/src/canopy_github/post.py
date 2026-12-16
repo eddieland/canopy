@@ -4,7 +4,10 @@ On stdin, one JSON object: one PR's drafts, `{"pr": URL, "delete_pending": ID | 
 "replies": [{"comment": ID, "text": TEXT | null, "reaction": REACTION | null}, ...]}`, posted as one review: a pending
 review, each reply's text added to the thread of the review comment it names, the body as the review's, submitted as
 `COMMENT`; or one ticket's, `{"issue": URL, "ticket": KEY, "body": TEXT}`, posted as one comment on that issue, which
-must be numbered as the key is. A review of a PR canopy reviewed (§34) names the commit it read, `"commit": SHA`, and
+must be numbered as the key is. A ticket's comment that names no `issue`, `{"ticket": KEY, "body": TEXT}`, as canopy
+sends its own comment on a ticket it marked done (§46), goes on the issue the key numbers in the repository `--repo
+OWNER/NAME` names, as `canopy-connect-github --repo` reads it, and is refused without one. A review of a PR canopy
+reviewed (§34) names the commit it read, `"commit": SHA`, and
 its comments, `"comments": [{"path": PATH, "line": N, "text": TEXT}, ...]`: the pending review is opened on that
 commit, and each comment starts a thread of its own on line N of PATH, on the commit's side, before the submit. A
 PR's drafts with `"submit": false` are staged instead: the pending review is opened with the body as its own and each
@@ -37,7 +40,8 @@ is left as it is, never deleted: the `comment` lines name each reply and comment
 only when nothing but the reactions its `reaction` lines name was posted, with `pending` naming a pending review it
 could not delete; a pending review GitHub may have opened without saying so is looked for and deleted. No `end` line
 means the outcome is unknown: the submit may have reached GitHub. A reaction GitHub already holds is not added twice, so
-a reaction whose outcome is unknown is one to send again, never one that can post twice.
+a reaction whose outcome is unknown is one to send again, never one that can post twice. A ticket's comment that names
+no issue and is refused before anything is sent, as without `--repo`, prints `end` with `"submitted": false`.
 
 It never approves, requests changes, resolves a thread, or deletes a review but the pending one it is handed, or one it
 opened and could not fill; never one it joined.
@@ -74,6 +78,7 @@ from canopy_github import (
     read_input,
     text,
 )
+from canopy_github.issues import PREFIX, issue_number, parse_repo
 from canopy_github.read import threads
 
 #: GitHub's own limit on a comment's body.
@@ -275,19 +280,32 @@ class Out:
 
 
 @click.command("canopy-post-github", context_settings={"help_option_names": ["-h", "--help"]})
+@click.option(
+    "--repo",
+    default=None,
+    metavar="OWNER/NAME",
+    help="The repository whose issues are the tickets, for a ticket's comment that names no issue.",
+)
 @click.pass_context
-def main(ctx: click.Context) -> None:
-    """Post what the operator approved in canopy, word for word (DESIGN §29, §34).
+def main(ctx: click.Context, repo: str | None) -> None:
+    """Post what the operator approved in canopy, word for word (DESIGN §29, §34), or canopy's own done comment (§46).
 
     What to post is one JSON object on stdin; what was posted is JSON lines on stdout, the `end` line last.
     """
     hosts = ctx.find_object(Hosts) or Hosts()
     out = Out(sys.stdout)
+    own = False
     try:
-        request = parse_request(read_input(sys.stdin))
+        raw = read_input(sys.stdin)
+        own = "issue" not in raw and "pr" not in raw and "ticket" in raw
+        request = parse_request(raw, repo)
         ref = request.pr if isinstance(request, Review) else request.issue
         client = client_for(ref.host, hosts.endpoint_of, hosts.token_of)
     except InputError as e:
+        if own:
+            # canopy's own comment is posted at most once, so a refusal says outright that nothing was: without an
+            # `end` line canopy could not tell, and would record an outcome it does not know rather than why.
+            out.line({"kind": "end", "submitted": False})
         print(f"canopy-post-github: {e}", file=sys.stderr)  # noqa: T201
         ctx.exit(2)
     try:
@@ -310,15 +328,18 @@ def main(ctx: click.Context) -> None:
         ctx.exit(1)
 
 
-def parse_request(request: Mapping[str, object]) -> Review | IssueComment:
-    """Read one PR's or one ticket's drafts from what stdin held.
+def parse_request(request: Mapping[str, object], repo: str | None = None) -> Review | IssueComment:
+    """Read one PR's or one ticket's drafts from what stdin held, `repo` being `--repo`.
 
     Returns:
         What to post.
 
     Raises:
-        InputError: It is neither shape, a text is empty or too long, or a reaction is not one GitHub offers.
+        InputError: It is neither shape, a text is empty or too long, a reaction is not one GitHub offers, or a
+            ticket's comment names no issue and `repo` names no repository, or its key is not one of that tracker's.
     """
+    if "issue" not in request and "pr" not in request and "ticket" in request:
+        return IssueComment(issue=_issue_of(request.get("ticket"), repo), body=_text(request.get("body"), "body"))
     if "issue" in request:
         issue = parse_issue(request.get("issue"))
         key = request.get("ticket")
@@ -350,6 +371,26 @@ def parse_request(request: Mapping[str, object]) -> Review | IssueComment:
         commit=commit,
         comments=comments,
     )
+
+
+def _issue_of(key: object, repo: str | None) -> Ref:
+    """The issue ticket `key` is in the repository `--repo` names: `GH-12` is its issue 12 (DESIGN §17).
+
+    Returns:
+        The issue.
+
+    Raises:
+        InputError: There is no `--repo`, it names no repository, or `key` is not a key of a GitHub Issues tracker.
+    """
+    if repo is None:
+        raise InputError("a ticket's comment that names no issue needs --repo OWNER/NAME, the tickets' repository")
+    at = parse_repo(repo)
+    # The connector's own reading of a key, so the poster comments on no issue the tracker source would not read.
+    issue = issue_number(key) if isinstance(key, str) else None
+    if issue is None:
+        raise InputError(f"ticket {key!r} is not a key of {at.full}'s issues, {PREFIX}-N")
+    url = f"https://{at.host}/{at.owner}/{at.name}/issues/{issue}"
+    return Ref(url=url, host=at.host, owner=at.owner, name=at.name, number=issue)
 
 
 def _comments(request: Mapping[str, object]) -> tuple[str | None, tuple[NewComment, ...]]:

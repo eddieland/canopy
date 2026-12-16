@@ -186,7 +186,7 @@ def test_each_edit_drop_addition_and_dismissal_is_a_new_version(scenario: Scenar
 def test_an_edit_canopy_would_not_keep_is_refused(
     scenario: Scenario,
     reviewed: int,
-    args: list[str],
+    args: Iterable[str],
     guard: str,
 ) -> None:
     refused = scenario.operator("review", "edit", str(reviewed), *args, code=1)

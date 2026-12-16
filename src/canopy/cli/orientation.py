@@ -123,7 +123,7 @@ def _number(value: float | None) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:.1f}"
 
 
-def _line(cells: tuple[str, ...], widths: Sequence[int]) -> str:
+def _line(cells: Sequence[str], widths: Sequence[int]) -> str:
     """One line of the table, the role and the repository left-aligned and the rest right-aligned.
 
     Returns:

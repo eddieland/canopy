@@ -12,14 +12,14 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import db, recorded_runs, sql
-from canopy.core.vocab import Phase, TickStatus
+from canopy.core import chore_runs, db, recorded_runs, records, sql
+from canopy.core.vocab import ChoreRunStatus, Phase, TickStatus
 from canopy.infra import distribution, resources
 from canopy.reviews import review_requests
 from canopy.runs import policy
-from canopy.runtime.report import ToolUse, Usage
+from canopy.runtime.report import CallEnded, ToolUse, Usage
 from canopy.serve import pr_list
-from tests.canopy.helpers import DEAD_PID, journal_at, old_ticket, present, shipped_through
+from tests.canopy.helpers import DEAD_PID, calls_of, journal_at, old_ticket, present, shipped_through
 from tests.conftest import Journals
 
 #: Each migration has a companion here, named by its version alone, that opens with the migration's sha256 over LF line
@@ -280,6 +280,32 @@ def test_a_report_keeps_the_first_call_and_the_snapshot_only_with_what_the_runti
     assert (usage.first_call, usage.first_cache_write, usage.first_cache_read) == (None, None, None)
 
 
+def test_a_run_records_the_bytes_its_log_and_prompt_held_as_it_closed(tmp_path: Path, journals: Journals) -> None:
+    conn = fresh(journals, tmp_path)
+    db.migrate(conn, resources.migrations_dir())
+    logs_dir = tmp_path / "chores"
+    logs_dir.mkdir()
+    wrote = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    (logs_dir / f"{wrote}.log").write_text("hello")
+    (logs_dir / f"{wrote}.prompt").write_text("do the chore")
+    # A run whose files were never written, and one whose prompt is a link: neither is a file it wrote.
+    unwritten = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    linked = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    (logs_dir / f"{linked}.log").write_text("")
+    (logs_dir / f"{linked}.prompt").symlink_to(logs_dir / f"{wrote}.prompt")
+    for run_id in (wrote, unwritten, linked):
+        assert db.finish_run(conn, "chore_runs", run_id, ChoreRunStatus.OK, None)
+    # A second close changes nothing, though the log has grown since.
+    (logs_dir / f"{wrote}.log").write_text("hello again")
+    assert not db.finish_run(conn, "chore_runs", wrote, ChoreRunStatus.FAILED, None)
+    found = records.select(records.RunFiles).order_by("run_id").all(conn)
+    assert [(f.run_table, f.run_id, f.log_bytes, f.prompt_bytes) for f in found] == [
+        ("chore_runs", wrote, 5, 12),
+        ("chore_runs", unwritten, None, None),
+        ("chore_runs", linked, 0, None),
+    ]
+
+
 def test_a_report_replaces_the_tools_a_run_recorded(tmp_path: Path, journals: Journals) -> None:
     conn = fresh(journals, tmp_path)
     db.migrate(conn, resources.migrations_dir())
@@ -295,6 +321,21 @@ def test_a_report_replaces_the_tools_a_run_recorded(tmp_path: Path, journals: Jo
     assert [t.calls for t in db.run_tools(conn, "ticks", tick)] == [3]
     db.set_tick_report(conn, tick, None, None)
     assert db.run_tools(conn, "ticks", tick) == []
+
+
+def test_a_report_replaces_the_calls_a_run_recorded_in_their_order(tmp_path: Path, journals: Journals) -> None:
+    conn = fresh(journals, tmp_path)
+    db.migrate(conn, resources.migrations_dir())
+    tick = db.start_tick(conn, dry_run=True)
+    usage = Usage(0.25, 10, 2, 0, 400, 50)
+    refused = CallEnded("bash", failed=True, refused="external_directory")
+    db.set_tick_report(conn, tick, "s", usage, calls=[CallEnded("read", failed=False), refused])
+    assert calls_of(conn, "ticks", tick) == [("read", False, None), ("bash", True, "external_directory")]
+    assert calls_of(conn, "runs", tick) == []  # another table's run of the same id called none
+    db.set_tick_report(conn, tick, "s", usage, calls=[CallEnded("edit", failed=True)])
+    assert calls_of(conn, "ticks", tick) == [("edit", True, None)]
+    db.set_tick_report(conn, tick, None, None)
+    assert calls_of(conn, "ticks", tick) == []
 
 
 #: The closed columns of the tables made before M36, which list their values in comments: their schema was kept when

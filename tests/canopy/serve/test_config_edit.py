@@ -807,3 +807,95 @@ def test_a_file_that_would_not_write_back_exactly_is_refused(ctx: Context, canop
     with mock.patch.object(tomlkit, "dumps", autospec=True, side_effect=lossy):
         assert refused(save(c, headers, {"capacity.max_workers": 3})).startswith("not_roundtrip: ")
     assert canopy_env.private_file.read_text() == "# a comment tomlkit would change\n"
+
+
+def lists(state: Path, *models: str, variants: Mapping[str, list[str]] | None = None) -> None:
+    """Have the fake runtime list `models` from now on, each with the `variants` named for it."""
+    state.write_text(json.dumps({"models": list(models), "variants": dict(variants or {})}))
+
+
+def choose(c: TestClient, headers: dict[str, str], agent: str, model: str | None) -> httpx2.Response:
+    return c.put(f"/api/config/models/{agent}", json={"model": model}, headers=headers)
+
+
+def test_choosing_an_agents_model_writes_runtime_models_in_the_private_file_and_asks_for_a_reload(
+    ctx: Context,
+    canopy_env: CanopyEnv,
+    opencode_state: Path,
+) -> None:
+    lists(opencode_state, "acme/fake-model-1", "acme/fake-model-2", variants={"acme/fake-model-2": ["high"]})
+    canopy_env.write_private(COMMENTED)
+    reload = reread.Reload()
+    c, headers = signed_in_client(ctx, reload)
+    assert c.put("/api/config/models/worker", json={"model": "acme/fake-model-1"}).status_code == 403
+
+    saved = choose(c, headers, "reviewer", "acme/fake-model-2@high")
+
+    assert saved.status_code == 200, saved.text
+    found = saved.json()
+    assert found["agent"] == {"agent": "reviewer", "model": "acme/fake-model-2", "variant": "high", "source": "config"}
+    assert (found["changed"], found["reload_refused"], found["reload"]["after_tick"]) == (True, None, False)
+    # The reload names every key the private file changed since the loop read it, the model's among them.
+    assert "runtime.models" in found["reload"]["changed"]
+    assert reload.requested
+    # Every line the operator wrote stays, and the table is added under them.
+    added = '\n[runtime.models]\nreviewer = "acme/fake-model-2@high"\n'
+    assert canopy_env.private_file.read_text() == COMMENTED + added
+    assert Path(f"{canopy_env.private_file}.bak").read_text() == COMMENTED
+    assert canopy_env.user_file.read_text() == user_toml(canopy_env.runtime)
+
+    # A second role joins the table; the same choice again writes nothing and asks for no reload.
+    assert choose(c, headers, "worker", "acme/fake-model-1").json()["changed"] is True
+    worker = 'worker = "acme/fake-model-1"\n'
+    assert canopy_env.private_file.read_text() == COMMENTED + added + worker
+    reload.requested = False
+    again = choose(c, headers, "worker", "acme/fake-model-1").json()
+    assert (again["changed"], again["reload"], reload.requested) == (False, None, False)
+
+    # Cleared, the role's key is dropped: the runtime's default.
+    cleared = choose(c, headers, "reviewer", None).json()
+    assert cleared["agent"] == {"agent": "reviewer", "model": None, "variant": None, "source": "default"}
+    assert canopy_env.private_file.read_text() == COMMENTED + "\n[runtime.models]\n" + worker
+
+
+def test_a_model_chosen_over_the_user_files_keeps_its_other_roles_for_this_workspace(
+    ctx: Context,
+    canopy_env: CanopyEnv,
+    opencode_state: Path,
+) -> None:
+    """`runtime.models` is one key: the private file's table shadows the user file's whole, so it starts from it."""
+    lists(opencode_state, "acme/fake-model-1", "acme/fake-model-2")
+    models = {"worker": "acme/fake-model-1", "chore": "acme/fake-model-2"}
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"models": models}})
+    user = canopy_env.user_file.read_text()
+    c, headers = signed_in_client(ctx)
+
+    assert choose(c, headers, "worker", None).json()["changed"] is True
+
+    assert canopy_env.user_file.read_text() == user
+    assert canopy_env.private_file.read_text() == '[runtime.models]\nchore = "acme/fake-model-2"\n'
+    assert config.load(canopy_env.root, canopy_env.user_file).runtime.models == {"chore": "acme/fake-model-2"}
+    assert stat_mode(canopy_env.private_file) == 0o600
+
+
+def test_a_model_the_runtime_does_not_list_is_refused_and_nothing_is_written(
+    ctx: Context,
+    canopy_env: CanopyEnv,
+    opencode_state: Path,
+) -> None:
+    lists(opencode_state, "acme/fake-model-1", variants={"acme/fake-model-1": ["high"]})
+    reload = reread.Reload()
+    c, headers = signed_in_client(ctx, reload)
+
+    assert refused(choose(c, headers, "worker", "acme/gone")).startswith("unknown_model: ")
+    assert refused(choose(c, headers, "worker", "acme/fake-model-1@max")).startswith("unknown_model: ")
+    # No agent of canopy's, so no key of the table: refused before anything is read.
+    assert choose(c, headers, "janitor", "acme/fake-model-1").status_code == 422
+    with mock.patch.dict(os.environ, {conversation.RUN_ID_ENV: "7"}):
+        assert refused(choose(c, headers, "worker", "acme/fake-model-1")).startswith("inside_run: ")
+    assert not canopy_env.private_file.exists()
+    assert not reload.requested
+
+
+def stat_mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777

@@ -390,7 +390,7 @@ def _session_lines(session: Listed, reopen: dict[str, str], *, depth: int, flat:
 # session was indexed in part.
 def _hit_lines(hit: session_search.Hit) -> list[str]:
     lines = [f'"{session_search.marked_text(hit.snippet)}"'] if hit.snippet else []
-    said = []
+    said: list[str] = []
     if hit.more:
         said.append(f"{_count(hit.more, 'more message')} {'holds' if hit.more == 1 else 'hold'} them")
     if hit.cut:

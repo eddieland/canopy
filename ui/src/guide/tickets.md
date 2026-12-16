@@ -93,11 +93,11 @@ Below:
   you'll read it far less often than you decide anything here: the band saying what reads the notes, then **Show 3
   notes**. Open, each note that keeps its text has Forget, and Promote while lessons are on, and **Show what its next
   run is served** at the foot shows the prompt section itself. See [Memory](memory#promoting-and-rejecting).
-- **Drafts for the ticket**, when its runs drafted comments for it: a question a blocked run would have asked there, or
-  what a run did, each with the issue it goes to, so you can check a worker didn't get creative with the URL. **Send**,
-  **Edit**, and **Drop** work as on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)).
-  This needs a `tracker` source with a post command; without one, workers post their ticket comments themselves,
-  marked.
+- **Drafts for the ticket**, when canopy could not post a run's comment there: a question a blocked run asked, or what
+  a run did, each with the issue it goes to. canopy posts these itself, marked, through a `tracker` source with a post
+  command, so one shows here only when that post was refused or could not run. **Send**, **Edit**, and **Drop** work as
+  on a PR's threads ([Pull requests](pull-requests#replying-to-your-coworkers-reviews)). Without such a source, workers
+  post their ticket comments themselves, marked.
 - **Plan**, when the ticket has or needs one: a card saying where the plan stands, with **Approve** while it can be
   approved and **Open plan**, which opens the plan on its own page. When a plan waits on your approval, the card leads
   the page. See [Plans](plans).
@@ -261,7 +261,8 @@ pick another.
 ## Choosing a model
 
 Beside each agent's persona, or under it when the panel is narrow, its row names the model its next run goes to, then
-where that comes from, as the persona does: **this ticket's override** or `[runtime.models]` in your config. An id
+where that comes from, as the persona does: **this ticket's override**, a `runtime.worker_model_rules` rule and the
+facts of the approved plan it matched, or `[runtime.models]` in your config. An id
 long enough to come through a gateway or two ends in an ellipsis; hover it for the whole thing. When
 nothing sets one, the button just says **runtime default**, which is honest but names nothing you could look up. So
 once canopy has read the session of that agent's latest run on this ticket, the row adds **last served** and the model
@@ -318,12 +319,14 @@ under it. Pick another, or set its provider up again.
 ## Attaching files
 
 Someone sends you a design doc and asks whether the code agrees with it. Attach it to the ticket and say what you want
-in a reply: **Attach a file**, under Stop at the foot of the conversation, uploads one file, the same as `canopy attach
-KEY FILE`. Every run of the ticket from then on, its planner's included, gets a copy beside its worktree, outside git,
-and its prompt names each copy. The ✕ beside a file removes it, as `canopy detach KEY NAME` does, and later runs no
-longer get it; a run already working keeps the copy it started with. A ticket that is a member of an epic also gets
-the epic's files, in a folder of their own beside its own ([Epics](epics#an-epics-page)); this list shows only the
-ticket's.
+in a reply: **Attach a file**, under Stop at the foot of the conversation, uploads the files you choose, each the same
+as `canopy attach KEY FILE`. Or skip the picker and drop them anywhere on the list, which lights up to say it's
+listening. Several files are taken one at a time, so one refusal doesn't hold up the rest: the page says what it
+attached and why it turned the first one down. Every run of the ticket from then on, its planner's included, gets a copy
+beside its worktree, outside git, and its prompt names each copy. The ✕ beside a file removes it, as `canopy detach KEY
+NAME` does, and later runs no longer get it; a run already working keeps the copy it started with. A ticket that is a
+member of an epic also gets the epic's files, in a folder of their own beside its own ([Epics](epics#an-epics-page));
+this list shows only the ticket's.
 
 An attachment is text, and canopy is strict about it. It takes UTF-8 text only, so export a PDF or a Word document as
 Markdown first: canopy would rather not grow a PDF parser that reads whatever strangers mail you. It holds each ticket

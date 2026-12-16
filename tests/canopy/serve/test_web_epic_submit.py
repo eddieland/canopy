@@ -4,6 +4,7 @@ A submission writes through the function `canopy epic submit` calls, with channe
 they refuse the CLI's: inside a tick or a run, and, in a workspace of several repositories, for naming none.
 """
 
+from collections.abc import Mapping
 from typing import Final
 
 import pytest
@@ -69,7 +70,7 @@ def test_a_workspace_of_one_repository_reads_it_when_none_is_named(ctx: Context)
 )
 def test_a_submission_canopy_cannot_use_is_refused_as_the_cli_refuses_it(
     ctx: Context,
-    body: dict[str, str],
+    body: Mapping[str, str],
     said: str,
 ) -> None:
     c, headers = signed_in_client(ctx)

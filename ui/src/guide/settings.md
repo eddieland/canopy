@@ -1,8 +1,8 @@
 # Settings
 
 A handful of things you set from the browser: how the UI looks and sends, a notice for every worker, each agent's
-standing instructions, your loop settings, reloading your config, and the fun. It also shows, read only, which model
-each agent runs on and the skills the runtime finds. It opens from the rail's foot, beside the guide. The theme, the
+standing instructions, your loop settings, which model each agent runs on, reloading your config, and the fun. It also
+shows, read only, the skills the runtime finds. It opens from the rail's foot, beside the guide. The theme, the
 clock, a plan's text size, the send key, whether attention lists chore findings, your review personas, and the fun are
 kept in this browser; everything else canopy reads from its config files, as it always did.
 
@@ -263,10 +263,14 @@ Reload. If the file changed since the page read it, the save is refused rather t
 
 Which model each agent runs on, as `[runtime.models]` chooses it: a row each for the worker (both workers, and a
 task's runs), the planner, the reviewer, the overseer, and `chore`, which covers every chore without a model of its
-own, then a row for each chore. Each row names the model at the variant it runs at, `provider/model@high`, as the file
-spells it, or says `runtime default` when nothing sets one and the runtime picks, which is a choice, just not yours.
-A chore with a `model` in its own table is marked **own model**; one whose command runs an agent of your own names
-that agent instead, since its own definition chooses (see [chores](chores#setting-one-up)).
+own. Each row is a menu naming the model at the variant it runs at, `provider/model@high`, as the file spells it, or
+`runtime default` when nothing sets one and the runtime picks, which is a choice, just not yours.
+
+Open a menu and pick. It's the same menu a ticket's page has ([choosing a model](tickets#choosing-a-model)): the
+models the runtime lists, less what `[runtime] hide_models` hides, each one's variants under it, and a field to narrow
+them. The row says **saved** once the file holds it. **Use the runtime's default**, at the menu's foot, drops the
+key; the table stays in the workspace's file even when it's empty, so the user file's models don't come back on their
+own. A model the runtime doesn't list is refused, and nothing is written.
 
 ```toml
 [runtime.models]
@@ -275,14 +279,24 @@ reviewer = "openai/gpt-5@high"
 chore = "anthropic/claude-haiku-4-5"
 ```
 
-The panel only reads. The line under it names the file to edit: the user file serves every workspace, and
-`.canopy/config.toml` this one alone; the workspace file can't choose a model, since a model is what your spend buys
-and which provider sees the code. It shows what the loop runs on, so an edit appears after **Reload**, and applies from
-each agent's next run; a run already going keeps its model. One ticket's override is set on
-[its page](tickets#choosing-a-model) and never shows here. **Show the runtime's models** lists what you can name, as
-`canopy models` prints it, less what `[runtime] hide_models` hides (see [choosing a model](tickets#choosing-a-model)),
-read only when you open it, since asking starts the runtime; canopy then keeps that list for five minutes, or until the
-loop reads its config again.
+A pick writes that table in `.canopy/config.toml`, this workspace's own file, the way [Loop settings](#loop-settings)
+saves: in place, your comments kept, the file as it was left beside it as `config.toml.bak`, and the loop reloaded.
+It never touches `~/.config/canopy/config.toml`. If your models live there, the first pick copies the table into the
+workspace's file, where it wins for this workspace alone, so your other workspaces don't change models because you got
+curious in this one. The workspace file can't choose a model at all, since a model is what your spend buys and which
+provider sees the code.
+
+A pick applies from each agent's next run; a run already going keeps its model, and if a tick is running the row says
+the loop takes it up when the tick ends. One ticket's override is set on [its page](tickets#choosing-a-model), wins
+over these, and never shows here.
+
+Under the agents, a row for each chore, read only. One with a `model` in its own table is marked **own model**; one
+whose command runs an agent of your own names that agent instead, since its own definition chooses (see
+[chores](chores#setting-one-up)). The rest follow `chore`, so they change when you pick there. A chore's own `model`
+is still edited in its `[chores.NAME]` table, in the file the line under the rows names, then **Reload**.
+
+**Show the runtime's models** lists what you can name, as `canopy models` prints it, read only when you open it, since
+asking starts the runtime; canopy then keeps that list for five minutes, or until the loop reads its config again.
 
 ## Skills
 

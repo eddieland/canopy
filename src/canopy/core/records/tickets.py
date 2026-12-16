@@ -13,6 +13,8 @@ from canopy.core.orm import Row
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is
 # read.
 from canopy.core.vocab import (
+    ClosedAs,
+    DoneCommentStatus,
     Phase,
     PlanSetting,
     PrState,
@@ -70,6 +72,17 @@ class FollowUp(Row):
     #: The repository the worker named for it, the only one it is dispatched in; None leaves that to the overseer.
     repo: str | None
     at: str
+    #: When the tracker source first saw it carry a queue label: the label's time where the tracker gave one, else
+    #: the read's. None until then.
+    labeled_at: str | None = None
+    #: When it closed, as the tracker says, else when a read first saw it closed; None while open or never read.
+    closed_at: str | None = None
+    #: How it closed, where the tracker says; None while open, or closed and the tracker does not say.
+    closed_as: ClosedAs | None = None
+    #: When canopy last asked the tracker source for it, whether or not the read came back; None if never.
+    asked_at: str | None = None
+    #: How many reads in a row it was asked for and not read whole: past a few, it is no longer asked for.
+    misses: int = 0
 
 
 @dataclass(frozen=True)
@@ -128,6 +141,33 @@ class UnitChange(Row):
     missing: str | None
     #: When the harness counted it.
     recorded_at: str
+
+
+@dataclass(frozen=True)
+class DoneComment(Row):
+    """The one comment canopy posts on a public ticket it marked done as merged (DESIGN §46), with `trust.done_comment`.
+
+    Noted with the done mark and posted by the same tick, at most once a ticket, ever. Never removed.
+    """
+
+    TABLE: ClassVar[LiteralString] = "done_comments"
+
+    ticket_key: str
+    status: DoneCommentStatus
+    #: The comment's text as noted: the harness's own words, with the workers' marks (D069).
+    body: str
+    #: How many posts said nothing was posted.
+    attempts: int
+    #: What the latest post that did not post it said, or one whose outcome is unknown; None otherwise.
+    why: str | None
+    #: The comment's id in the tracker, as the post named it; None until it is sent, or when the post named none.
+    comment_id: str | None
+    #: The comment's URL, as the post named it.
+    url: str | None
+    #: When the done mark noted it.
+    noted_at: str
+    #: When it was posted; None unless it is sent.
+    posted_at: str | None
 
 
 @dataclass(frozen=True)

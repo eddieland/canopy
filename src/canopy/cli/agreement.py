@@ -126,7 +126,7 @@ def _patterns(patterns: Sequence[Pattern]) -> list[str]:
     )
     lines = [head]
     for p in patterns:
-        shared = []
+        shared: list[str] = []
         if p.mismatch != "phase":
             shared.append(f"decided {', '.join(p.decided) or 'nothing'}")
         if p.mismatch != "action":

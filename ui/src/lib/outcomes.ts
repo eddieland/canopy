@@ -9,6 +9,7 @@ import type {
     AgentPersona,
     ChoreTried,
     ConfigReload,
+    ConfiguredModel,
     Dismissed,
     EpicMemberAdded,
     EpicMemberRemoved,
@@ -48,7 +49,7 @@ import type {
 } from '@/api/types'
 import { currentClock } from '@/lib/clock'
 import { REACTION_LOOKS } from '@/lib/drafts'
-import { RUNTIME_DEFAULT } from '@/lib/models'
+import { RUNTIME_DEFAULT, withVariant } from '@/lib/models'
 import { epicRef, runRef, taskRef } from '@/lib/refs'
 import { localTime } from '@/lib/time'
 import type { NewToast } from '@/lib/toasts'
@@ -203,8 +204,15 @@ export function personaText(ticketKey: string, now: AgentPersona): string {
  */
 export const MODEL_SOURCES: Record<AgentModel['source'], string> = {
     ticket: "this ticket's override",
+    rule: 'runtime.worker_model_rules',
     config: '[runtime.models]',
     default: RUNTIME_DEFAULT,
+}
+
+/** Where an agent's model comes from, as `canopy model` names it: a rule by the facts of the plan it matched. */
+export function modelSource(now: Pick<AgentModel, 'source' | 'rule'>): string {
+    const source = now.source === 'default' ? 'nothing sets one' : MODEL_SOURCES[now.source]
+    return now.rule === null ? source : `${source}: ${now.rule}`
 }
 
 /** An agent's model as a ticket's page names it: its id, or the runtime's default when nothing sets one. */
@@ -217,11 +225,22 @@ export function modelName(model: string | null): string {
  * sets it aside.
  */
 export function modelText(ticketKey: string, now: AgentModel): string {
-    const source = now.source === 'default' ? 'nothing sets one' : MODEL_SOURCES[now.source]
+    const source = modelSource(now)
     const model = now.model ?? "the runtime's default"
     const dropped =
         now.dropped_variant === null ? '' : ` (config's variant \`${now.dropped_variant}\` no longer applies)`
     return `${ticketKey}'s ${now.agent} runs use ${model} from their next run: ${source}${dropped}.`
+}
+
+/**
+ * What choosing an agent's model on the settings page did, as `modelText` says a ticket's: the model its runs use from
+ * their next, and where that now comes from. A run already going keeps its model, and a ticket's override still wins.
+ */
+export function configModelText(now: ConfiguredModel): string {
+    if (now.model === null) {
+        return `${now.agent} runs use the runtime's default from their next run: nothing sets one.`
+    }
+    return `${now.agent} runs use ${withVariant(now.model, now.variant)} from their next run: ${MODEL_SOURCES.config}.`
 }
 
 /**
@@ -964,10 +983,18 @@ export function memoryForgottenText(forgot: MemoryForgotten): string {
     )
 }
 
-/** What an upload did, as `canopy attach` says it (canopy/cli/attachments.py): the name, its size, and the subject. */
-export function attachedText(ref: string, attached: Attached): string {
-    const { name, size } = attached.attachment
-    return `Attached ${name} (${size} bytes) to ${ref}; its next run reads it.`
+/**
+ * What an upload did, as `canopy attach` says it (canopy/cli/attachments.py): the name, its size, and the subject. Of
+ * several files at once, how many and what they hold together.
+ */
+export function attachedText(ref: string, attached: readonly Attached[]): string {
+    const [first] = attached
+    if (first !== undefined && attached.length === 1) {
+        const { name, size } = first.attachment
+        return `Attached ${name} (${size} bytes) to ${ref}; its next run reads it.`
+    }
+    const total = attached.reduce((sum, a) => sum + a.attachment.size, 0)
+    return `Attached ${attached.length} files (${total} bytes) to ${ref}; its next run reads them.`
 }
 
 /** What a removal did, as `canopy detach` says it. */

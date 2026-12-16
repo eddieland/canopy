@@ -48,6 +48,7 @@ from canopy.core.records.agents import (
     ModelLimit,
     NextRunPersona,
     PersonaText,
+    RunFiles,
     RunModel,
     RunModelRead,
     RunOffer,
@@ -60,6 +61,7 @@ from canopy.core.records.agents import (
     RuntimeSessionModel,
     RuntimeSessionRead,
     RunTool,
+    RunToolCall,
     TicketOverride,
 )
 from canopy.core.records.chores import (
@@ -166,6 +168,7 @@ from canopy.core.records.tasks import (
     TaskTicket,
 )
 from canopy.core.records.tickets import (
+    DoneComment,
     FollowUp,
     SplitChild,
     Ticket,
@@ -175,6 +178,7 @@ from canopy.core.records.tickets import (
 from canopy.core.records.ticks import (
     Decision,
     Derivation,
+    EffectiveConfig,
     GcPass,
     OverseerRun,
     RecordedRun,
@@ -194,8 +198,10 @@ __all__ = [
     "Decision",
     "Delete",
     "Derivation",
+    "DoneComment",
     "Draft",
     "DraftVersion",
+    "EffectiveConfig",
     "Epic",
     "EpicMember",
     "EpicMemberEntry",
@@ -270,6 +276,7 @@ __all__ = [
     "RunChange",
     "RunChangeFile",
     "RunCommit",
+    "RunFiles",
     "RunMemory",
     "RunModel",
     "RunModelRead",
@@ -284,6 +291,7 @@ __all__ = [
     "RunReplyModel",
     "RunSlot",
     "RunTool",
+    "RunToolCall",
     "RuntimeSession",
     "RuntimeSessionModel",
     "RuntimeSessionRead",

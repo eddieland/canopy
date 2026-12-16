@@ -6,6 +6,7 @@ import re
 import signal
 import sqlite3
 import time
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, TextIO
@@ -922,7 +923,7 @@ def test_a_chores_agent_runs_with_no_prompt_and_none_of_the_operators_editor_or_
     canopy_env: CanopyEnv,
     chores: Path,
     agent_log: Path,
-    record: tuple[str, ...],
+    record: Iterable[str],
 ) -> None:
     with mock.patch.dict(os.environ, EDITORS_TERMINAL), chore_reports(OK, PRINTS_ENV):
         assert main(["chore", "try", "build-health", *record]) == 0

@@ -442,6 +442,21 @@ class DraftStatus(StrEnum):
     SENT = "sent"
 
 
+class DoneCommentStatus(StrEnum):
+    """Where the comment canopy posts on a ticket it marked done stands, `done_comments.status` (DESIGN §46)."""
+
+    #: Noted with the done mark, and the next live tick's to post.
+    WAITING = "waiting"
+    #: Claimed by a tick that is posting it now.
+    POSTING = "posting"
+    #: Posted: the post said the tracker has it.
+    SENT = "sent"
+    #: Every post it was allowed said nothing was posted.
+    FAILED = "failed"
+    #: A post ended without saying whether it posted, so it is never posted again.
+    UNKNOWN = "unknown"
+
+
 class DraftAuthor(StrEnum):
     """Who wrote a version of a draft's text, `draft_versions.author`: the run its first, the operator any later."""
 
@@ -633,6 +648,15 @@ class TicketState(StrEnum):
 
     OPEN = "open"
     CLOSED = "closed"
+
+
+class ClosedAs(StrEnum):
+    """How a closed ticket was closed, as the tracker says, `follow_ups.closed_as` (DESIGN §18, §30)."""
+
+    #: Its work was done, whoever did it.
+    DONE = "done"
+    #: It was closed without its work: not planned, or a duplicate.
+    DECLINED = "declined"
 
 
 class CheckStatus(StrEnum):

@@ -29,12 +29,13 @@ workspace members importing nothing from canopy (§5), each holding its own cred
 
 ### The contract
 
-On stdin, one JSON object naming what to observe, and a connector reads only what it is given: the tracker query and
-the tickets the state block lists (§6 step 4); the PRs the loop follows (§21, §29) and any last observed open, so none
-stays open unread; a feed's cursor; or the sink's threads and the `operators` whose replies alone it prints. On stdout,
-one JSON line per observation, naming its kind, and last an `end` line naming what the run read whole, every page of
-it (REQUIREMENTS R1), or for a feed the cursor its next run reads from; the exit code is not read. A connector of the
-operator's own speaks this contract and nothing else: it is all the harness knows of any of them.
+On stdin, one JSON object naming what to observe, and a connector reads only what it is given: the tracker query, the
+tickets the state block lists (§6 step 4), and the follow-ups not yet seen closed (§18); the PRs the loop follows (§21,
+§29) and any last observed open, so none stays open unread; a feed's cursor; or the sink's threads and the `operators`
+whose replies alone it prints. On stdout, one JSON line per observation, naming its kind, and last an `end` line naming
+what the run read whole, every page of it (REQUIREMENTS R1), or for a feed the cursor its next run reads from; the exit
+code is not read. A connector of the operator's own speaks this contract and nothing else: it is all the harness knows
+of any of them.
 
 - Ids, states, times, and bounded text; never logs, diffs, PR descriptions, or a credential.
 - CI is observed by named context, never the combined status, which read green PRs as pending (MEASUREMENTS 2026-10-15).

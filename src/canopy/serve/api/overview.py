@@ -1,4 +1,7 @@
-"""What every page reads beside its own resource: the server's meta, the attention list, the spend, and its days."""
+"""What every page reads beside its own resource: the server's meta, the attention list, the spend, and its days.
+
+And the spend's summary, the figures the Reports page's card shows.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +14,7 @@ from canopy.infra import distribution
 from canopy.serve import spend_views, views
 from canopy.serve.api.deps import BackendDep, SpaDep
 from canopy.serve.schema import AttentionItem, Meta
-from canopy.serve.schema.spend import Spend, SpendBreakdown
+from canopy.serve.schema.spend import Spend, SpendBreakdown, SpendSummary
 
 TAG: Final = "overview"
 router = APIRouter(tags=[TAG])
@@ -102,3 +105,27 @@ def spend_breakdown(
             spending.DEFAULT_DAYS if days is None else days,
             ticket=ticket,
         )
+
+
+@router.get(
+    "/spend/breakdown/summary",
+    operation_id="getSpendSummary",
+    summary="Get the spend's figures for a card",
+)
+def spend_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> SpendSummary:
+    """What each day of the window cost, its total, and the tickets done in it, as the breakdown has them, and no more.
+
+    The Reports page's card for the spend reads it rather than the breakdown, whose lists it shows none of.
+    """
+    with backend.open() as ctx:
+        return spend_views.spend_summary(backend, ctx, days)

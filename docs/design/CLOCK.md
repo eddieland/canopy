@@ -25,11 +25,12 @@ timeout gets none, not even one its parent had. The variable reaches a sandboxed
 
 canopy ships one OpenCode plugin, `canopy.js`, in the snapshot, beside its definitions (§13, D040), so every run that
 loads canopy's definitions loads it, and the snapshot's digest splits runs into before and after it. It is plain
-JavaScript that imports only the runtime's own `node:fs`, and that only when it reads a run's answer (§41), so it loads
-with no network, inside the sandbox too. It holds each job canopy asks of the agent process, the clock its first: each
-job reads only what it is handed for that job, and its hooks run in a try of their own, so one that throws fails
-neither the call nor the jobs after it. A later job joins this file rather than shipping a plugin of its own, as the
-nudge for a stale update, the answer to its question, and a stop's wrap-up ask have (§22, §41), and the word that a
+JavaScript that imports only the runtime's own `node:fs`, and that only when it reads a run's answer (§41) or looks up a
+directory (below), so it loads with no network, inside the sandbox too. It holds each job canopy asks of the agent
+process, the clock its first: each job reads only what it is handed for that job, and its hooks run in a try of their
+own, so one that throws fails neither the call nor the jobs after it. A later job joins this file rather than shipping a
+plugin of its own, as the nudge for a stale update, the answer to its question, and a stop's wrap-up ask have (§22,
+§41), and the word that a
 message waits (§44). OpenCode loads the file by its default export: an id, and a `setup` that registers the jobs'
 hooks.
 
@@ -84,12 +85,13 @@ a call changes the input the tool runs with (read 2026-11-02).
 
 ### A shell command's leading `cd`
 
-OpenCode refuses a shell command that leads out of the agent's directory, and checks each `cd` and path in it from
-where the command starts, not from where an earlier `cd` in it went: `cd app && cat ../README.md`, which stays inside,
-is refused, and the refusal does not say why. Before each shell call, the plugin moves the command's leading
-`cd <dir> &&` into the call's working directory, where the shell would have run the rest. The runtime checks that
-directory, and the rest from it, as it checks any call's, so the job reaches nothing the `cd` could not, and a `cd` out
-is refused as before. A directory the shell would expand is left in the command.
+OpenCode checks each `cd` and path in a shell command from where the command starts, not from where an earlier `cd`
+in it went, so `cd app && cat ../README.md`, which stays inside, is refused as leaving the agent's directory. Before
+each shell call, the plugin moves the command's leading `cd <dir> &&` into the call's working directory, where the
+shell would have run the rest. The runtime checks that directory, and the rest from it, as it checks any call's, so
+the job reaches nothing the `cd` could not. A directory the shell would expand is left in the command. A
+`mkdir -p <dir> &&` before a `cd` into it is dropped only when the directory, inside the agent's, is already there;
+one it would make stays, since a call cannot start in a directory not yet made, and the plugin writes no file.
 
 ### A refusal, explained
 

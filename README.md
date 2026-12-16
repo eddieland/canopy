@@ -1,6 +1,12 @@
 # canopy
 
+[![CI](https://github.com/eddieland/canopy/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/eddieland/canopy/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/eddieland/canopy/graph/badge.svg)](https://codecov.io/gh/eddieland/canopy)
+[![PyPI](https://img.shields.io/pypi/v/eddieland-canopy)](https://pypi.org/project/eddieland-canopy/)
+[![Python](https://img.shields.io/pypi/pyversions/eddieland-canopy)](https://pypi.org/project/eddieland-canopy/)
+[![License: MIT](https://img.shields.io/github/license/eddieland/canopy)](LICENSE)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 An unattended, local agent loop that takes a ticket from your issue tracker to a green, reviewed PR, and keeps it there
 until you merge it.

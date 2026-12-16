@@ -1,7 +1,7 @@
 // The Skills report: which skills the agents were offered and loaded, and what each one's front matter cost.
 // The numbers are the server's; this lays them out.
 
-import type { SkillsAgent, SkillsPrevious, SkillsReport, SkillsSkill, SkillsUse } from '@/api/types'
+import type { SkillsAgent, SkillsPrevious, SkillsReport, SkillsSkill, SkillsSummary, SkillsUse } from '@/api/types'
 import { counted } from '@/lib/descriptions'
 import { pickWindow, windowName } from '@/lib/report-window'
 import type { ReportWindow } from '@/lib/report-window'
@@ -199,8 +199,8 @@ export function loadsTip(row: Pick<SkillRow, 'unoffered'>): string | undefined {
  */
 export function skillsLine(
     found: Pick<
-        SkillsReport,
-        'days' | 'offered' | 'unused' | 'loads' | 'listed' | 'counted' | 'est_call_tokens' | 'skills'
+        SkillsSummary,
+        'days' | 'offered' | 'unused' | 'uncountable' | 'loads' | 'listed' | 'counted' | 'est_call_tokens'
     >,
 ): string {
     const over = windowName(found)
@@ -210,17 +210,25 @@ export function skillsLine(
     }
     return [
         `${counted(found.offered, 'skill')} offered over ${over}`,
-        found.unused === 0 ? everyLoaded(found.skills) : `${found.unused} never loaded`,
+        found.unused === 0 ? everyLoaded(found.uncountable) : `${found.unused} never loaded`,
         frontMatterWords(found),
     ].join(' · ')
 }
 
-// No skill is known never loaded: each was loaded, unless the loads of one the runtime cannot name are not counted.
-function everyLoaded(skills: readonly Pick<SkillsSkill, 'countable' | 'offered'>[]): string {
-    return skills.some((s) => !s.countable && s.offered > 0) ? 'none known never loaded' : 'each one loaded'
+/**
+ * How many of the skills offered a load of is not counted under its name, so none of them is known never loaded: the
+ * summary's `uncountable`, from the report's skills.
+ */
+export function uncountableSkills(skills: readonly Pick<SkillsSkill, 'countable' | 'offered'>[]): number {
+    return skills.filter((s) => !s.countable && s.offered > 0).length
 }
 
-function frontMatterWords(found: Pick<SkillsReport, 'listed' | 'counted' | 'est_call_tokens'>): string {
+// No skill is known never loaded: each was loaded, unless the loads of one the runtime cannot name are not counted.
+function everyLoaded(uncountable: number): string {
+    return uncountable > 0 ? 'none known never loaded' : 'each one loaded'
+}
+
+function frontMatterWords(found: Pick<SkillsSummary, 'listed' | 'counted' | 'est_call_tokens'>): string {
     if (found.est_call_tokens === null) {
         return 'front matter not counted yet'
     }

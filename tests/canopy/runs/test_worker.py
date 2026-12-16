@@ -20,7 +20,7 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import ask_again, cards, config, db, definitions, prompts, run_models, workspace
+from canopy.core import ask_again, cards, config, db, definitions, prompts, records, run_models, workspace
 from canopy.core.vocab import FlakyCause, RunStatus
 from canopy.runs import worker
 from canopy.runtime import servers
@@ -31,6 +31,7 @@ from tests.canopy.helpers import (
     blocked_result,
     branch_behind_main,
     calls,
+    calls_of,
     commit_and_push,
     commit_file,
     has_deadline,
@@ -50,6 +51,16 @@ from tests.canopy.helpers import (
 )
 from tests.canopy.scenario_helpers import Scenario, asks, dispatches, pushes
 from tests.conftest import CanopyEnv, GitPool, git
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_run_records_the_bytes_its_log_and_prompt_held_as_it_closed(scenario: Scenario) -> None:
+    """So a run's file that is gone later, with no garbage collection that removed it, says it was written (§26)."""
+    scenario.tick(dispatches("PROJ-1"), worker=pushes())
+    [files] = records.select(records.RunFiles).where("run_table = 'runs'").all(scenario.conn)
+    log = Path(present(db.get_run(scenario.conn, files.run_id)).log_path)
+    assert present(files.log_bytes) > 0
+    assert files.prompt_bytes == log.with_suffix(".prompt").stat().st_size > 0
 
 
 def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treehouse_state: Path) -> None:
@@ -738,6 +749,9 @@ def test_a_worker_records_the_session_and_cost_it_reported(
     [reporting, *ran] = tools_of(scenario.conn, "runs", run.id)
     assert reporting[:3] == (RESULT, 1, 0)
     assert ran == tools_printed(scenario.agent_log, "canopy-worker") != []
+    # And each call in the order it ended: the commands it ran, then its `result` call.
+    commands = ran[0][1]
+    assert calls_of(scenario.conn, "runs", run.id) == [("bash", False, None)] * commands + [(RESULT, False, None)]
     # Which models served it, read from its session as it ended (DESIGN §13).
     assert [(m.model, m.replies) for m in run_models.of_run(scenario.conn, "runs", run.id)] == [
         ("anthropic/claude-x", 1),

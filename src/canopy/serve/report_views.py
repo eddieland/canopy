@@ -37,6 +37,8 @@ from canopy.serve.schema.ci import (
     CiPrevious,
     CiPullRequest,
     CiReport,
+    CiSummary,
+    CiSummaryDay,
 )
 from canopy.serve.schema.connector_report import (
     ConnectorKind,
@@ -47,6 +49,7 @@ from canopy.serve.schema.connector_report import (
     ConnectorsRun,
     ConnectorsSource,
     ConnectorsSourceRuns,
+    ConnectorsSummary,
     ConnectorStatus,
 )
 from canopy.serve.schema.health import (
@@ -61,6 +64,7 @@ from canopy.serve.schema.health import (
     HealthPrevious,
     HealthRefusal,
     HealthReport,
+    HealthSummary,
 )
 from canopy.serve.schema.plan_report import (
     PlanLevel,
@@ -70,6 +74,7 @@ from canopy.serve.schema.plan_report import (
     PlansLength,
     PlansReport,
     PlansRow,
+    PlansSummary,
 )
 from canopy.serve.schema.reports import (
     MonthlyReport,
@@ -92,11 +97,19 @@ from canopy.serve.schema.review_report import (
     ReviewsReviewer,
     ReviewsRound,
     ReviewsRunCount,
+    ReviewsSummary,
     ReviewsTurnaround,
 )
-from canopy.serve.schema.skill_report import SkillsAgent, SkillsPrevious, SkillsReport, SkillsSkill, SkillsUse
+from canopy.serve.schema.skill_report import (
+    SkillsAgent,
+    SkillsPrevious,
+    SkillsReport,
+    SkillsSkill,
+    SkillsSummary,
+    SkillsUse,
+)
 from canopy.serve.schema.spend import SpendUnpriced
-from canopy.serve.schema.tool_report import ToolsAgent, ToolsPrevious, ToolsReport, ToolsRow, ToolsUse
+from canopy.serve.schema.tool_report import ToolsAgent, ToolsPrevious, ToolsReport, ToolsRow, ToolsSummary, ToolsUse
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -117,16 +130,30 @@ _COOLDOWN: Final = "cooldown"
 def monthly_report(backend: Backend, ctx: Context, months: int) -> MonthlyReport:
     """The last `months` local calendar months, the current one so far included, by the backend's clock.
 
+    A month that has ended is served as the backend kept it while nothing it was read from changed
+    (`closed_months`); the rest are read, and those that have ended kept.
+
     Returns:
         Each month, oldest first.
     """
+    now = backend.clock()
+    asked = monthly.spans(now, months)
+    ended = [s for s in asked if db.parse_time(s.until) <= now]
+    kept = backend.closed_months
+    at = backend.monotonic()
     with db.read_snapshot(ctx.conn):
-        found = monthly.months(ctx.conn, backend.clock(), months, state_dir=ctx.state_dir)
+        stamps = monthly.stamps(ctx.conn, ended)
+        served = {s.month: m for s in ended if (m := kept.get(ctx, s, stamps[s.month], at)) is not None}
+        found = monthly.months_of(ctx.conn, [s for s in asked if s.month not in served], state_dir=ctx.state_dir)
         read = runtime_sessions.last_read(ctx.conn)
         # Each month over the day pages' own reads, so a month and its days agree by construction.
-        rows = list(starmap(_month, zip(found, _figures(ctx, found), strict=True)))
+        rows = {m.month: m for m in starmap(_month, zip(found, _figures(ctx, found), strict=True))}
+    for span in ended:
+        if span.month in rows:
+            kept.keep(ctx, span, stamps[span.month], at, rows[span.month])
+    rows.update(served)
     return MonthlyReport(
-        months=rows,
+        months=[rows[s.month] for s in asked],
         sessions_read_at=db.parse_time(read.read_at) if read is not None else None,
     )
 
@@ -171,6 +198,26 @@ def health_report(backend: Backend, ctx: Context, days: int) -> HealthReport:
             failed=before.failed,
             failed_cost_usd=before.failed_cost_usd,
         ),
+    )
+
+
+def health_summary(backend: Backend, ctx: Context, days: int) -> HealthSummary:
+    """How many runs of the last `days` local days ended and failed each day, as `health_report` counts them.
+
+    Returns:
+        The figures alone: none of the report's lists, and nothing of the window before read.
+    """
+    now = backend.clock()
+    # As a journal time and back, so the window reads as the report's does.
+    since, until = (db.parse_time(db.format_time(at)) for at in spend.window(now, days))
+    return HealthSummary(
+        days=days,
+        since=since,
+        until=until,
+        per_day=[
+            HealthDay(day=d.day, start=db.parse_time(d.start), ended=_counts(d.ended), failed=_counts(d.failed))
+            for d in health.by_day(ctx.conn, now, days)
+        ],
     )
 
 
@@ -256,6 +303,25 @@ def ci_report(backend: Backend, ctx: Context, days: int) -> CiReport:
     )
 
 
+def ci_summary(backend: Backend, ctx: Context, days: int) -> CiSummary:
+    """What CI did over the last `days` local days, in `ci_report`'s figures for a card.
+
+    Returns:
+        The heads, their share green first time, how many kicks, and each day's red runs; nothing of the window
+        before read.
+    """
+    [found] = ci.windows(ctx.conn, [spend.window(backend.clock(), days)], ctx.workspace.check_roles)
+    return CiSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        heads=found.heads,
+        green_first=found.green_first,
+        kicks=len(found.kicks),
+        per_day=[CiSummaryDay(day=d.day, start=db.parse_time(d.start), red=sum(d.red)) for d in found.per_day],
+    )
+
+
 def connectors_report(backend: Backend, ctx: Context, days: int) -> ConnectorsReport:
     """How each source's runs of the last `days` local days ended, by the backend's clock, and each source now.
 
@@ -267,7 +333,7 @@ def connectors_report(backend: Backend, ctx: Context, days: int) -> ConnectorsRe
     with db.read_snapshot(ctx.conn):
         sources = connector_runs.statuses(ctx.conn, ctx.config, now)
         found = connector_runs.report(ctx.conn, ctx.config, now, days)
-        before = connector_runs.between(ctx.conn, ctx.config, *spend.window_before(found.since, days))
+        before = connector_runs.totals(ctx.conn, *spend.window_before(found.since, days))
     return ConnectorsReport(
         days=found.days,
         since=db.parse_time(found.since),
@@ -298,6 +364,27 @@ def connectors_report(backend: Backend, ctx: Context, days: int) -> ConnectorsRe
     )
 
 
+def connectors_summary(backend: Backend, ctx: Context, days: int) -> ConnectorsSummary:
+    """How each source's runs of the last `days` local days ended, in `connectors_report`'s figures for a card.
+
+    Returns:
+        Each source now, its runs, and each day's short ones; nothing of the window before read.
+    """
+    now = backend.clock()
+    # One snapshot, as the report reads them.
+    with db.read_snapshot(ctx.conn):
+        sources = connector_runs.statuses(ctx.conn, ctx.config, now)
+        found = connector_runs.report(ctx.conn, ctx.config, now, days)
+    return ConnectorsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        sources=[_connector_source(s) for s in sources],
+        runs=[_source_runs(s) for s in found.sources],
+        per_day=[ConnectorsDay(day=d.day, start=db.parse_time(d.start), short=list(d.short)) for d in found.per_day],
+    )
+
+
 def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
     """Where the last `days` local days' review feedback came from, by the backend's clock, and what answering cost.
 
@@ -323,15 +410,7 @@ def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
         turnarounds=len(found.turnarounds),
         median_turnaround_hours=_hours(found.median_turnaround_whole),
         median_turnaround=_turnaround(found.median_turnaround),
-        per_day=[
-            ReviewsDay(
-                day=d.day,
-                start=db.parse_time(d.start),
-                first_reviews=list(d.first_reviews),
-                median_wait_hours=_hours(d.median_wait),
-            )
-            for d in found.per_day
-        ],
+        per_day=[_review_day(d) for d in found.per_day],
         activity=[
             ReviewsActivity(
                 day=a.day,
@@ -381,34 +460,39 @@ def reviews_report(backend: Backend, ctx: Context, days: int) -> ReviewsReport:
     )
 
 
+def reviews_summary(backend: Backend, ctx: Context, days: int) -> ReviewsSummary:
+    """The last `days` local days' reviews and how soon first reviews came, in `reviews_report`'s figures for a card.
+
+    Returns:
+        The figures, and each day's first reviews; nothing of the window before read.
+    """
+    [found] = review_report.windows(ctx.conn, [spend.window(backend.clock(), days)])
+    return ReviewsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        reviews=found.reviews,
+        pull_requests=len(found.prs),
+        median_first_review_hours=_hours(found.median_wait),
+        per_day=[_review_day(d) for d in found.per_day],
+    )
+
+
 def plans_report(backend: Backend, ctx: Context, days: int) -> PlansReport:
     """How the plans written over the last `days` local days were approved, by the backend's clock, and what followed.
 
     Returns:
         The report, with the level `policy.planner_may_approve` is at now.
     """
-    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days)
+    repliers = ctx.config.trust.authorized_repliers
+    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days, repliers=repliers)
     return PlansReport(
         days=found.days,
         since=db.parse_time(found.since),
         until=db.parse_time(found.until),
         level=cast("PlanLevel", str(ctx.config.policy.planner_may_approve)),
         plans=[_plan(p) for p in found.plans],
-        groups=[
-            PlansGroup(
-                level=_level(g.level),
-                outcome=_approved(g.outcome),
-                plans=g.plans,
-                median_hours_to_approve=_hours(g.median_to_approve),
-                median_lines=g.median_lines,
-                median_words=g.median_words,
-                implemented=g.implemented,
-                with_resume=g.with_resume,
-                resumes=g.resumes,
-                done=g.done,
-            )
-            for g in found.groups
-        ],
+        groups=[_plans_group(g) for g in found.groups],
         lengths=[
             PlansLength(
                 low=n.low,
@@ -420,6 +504,25 @@ def plans_report(backend: Backend, ctx: Context, days: int) -> PlansReport:
             for n in found.lengths
         ],
         page_lines=plan_report.PAGE_LINES,
+        outcomes={o: found.count(o) for o in plan_report.Outcome},
+    )
+
+
+def plans_summary(backend: Backend, ctx: Context, days: int) -> PlansSummary:
+    """How the plans written over the last `days` local days were approved, in `plans_report`'s figures for a card.
+
+    Returns:
+        How many plans, how many an `implement` followed and needed a resume, and the outcomes; none of the plans
+        listed, and none of them measured, as nothing here shows a length.
+    """
+    found = plan_report.report(ctx.conn, ctx.state_dir, backend.clock(), days, measure=False)
+    return PlansSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        plans=len(found.plans),
+        implemented=sum(g.implemented for g in found.groups),
+        with_resume=sum(g.with_resume for g in found.groups),
         outcomes={o: found.count(o) for o in plan_report.Outcome},
     )
 
@@ -464,6 +567,27 @@ def skills_report(backend: Backend, ctx: Context, days: int) -> SkillsReport:
     )
 
 
+def skills_summary(backend: Backend, ctx: Context, days: int) -> SkillsSummary:
+    """Which skills the agent runs of the last `days` local days were offered and loaded, in `skills_report`'s figures.
+
+    Returns:
+        The figures a card shows, each count of tokens an estimate; nothing of the window before read.
+    """
+    found = skill_report.report(ctx.conn, backend.clock(), days)
+    return SkillsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        offered=found.offered,
+        unused=found.unused,
+        uncountable=sum(1 for s in found.skills if not s.countable and s.offered > 0),
+        loads=found.loads,
+        listed=found.listed,
+        counted=found.counted,
+        est_call_tokens=found.call_tokens,
+    )
+
+
 def tools_report(backend: Backend, ctx: Context, days: int) -> ToolsReport:
     """Which MCP servers and tools the agent runs of the last `days` local days were offered and called.
 
@@ -500,6 +624,25 @@ def tools_report(backend: Backend, ctx: Context, days: int) -> ToolsReport:
             calls=before.calls,
             errors=before.errors,
         ),
+    )
+
+
+def tools_summary(backend: Backend, ctx: Context, days: int) -> ToolsSummary:
+    """Which MCP servers and tools the agent runs of the last `days` local days were offered and called, for a card.
+
+    Returns:
+        `tools_report`'s headline figures alone; nothing of the window before read.
+    """
+    found = tool_report.report(ctx.conn, backend.clock(), days)
+    return ToolsSummary(
+        days=found.days,
+        since=db.parse_time(found.since),
+        until=db.parse_time(found.until),
+        servers=found.servers,
+        tools=found.tools,
+        unused=found.unused,
+        calls=found.calls,
+        errors=found.errors,
     )
 
 
@@ -890,6 +1033,15 @@ def _kick(found: ci.Kick) -> CiKick:
     )
 
 
+def _review_day(found: review_report.Day) -> ReviewsDay:
+    return ReviewsDay(
+        day=found.day,
+        start=db.parse_time(found.start),
+        first_reviews=list(found.first_reviews),
+        median_wait_hours=_hours(found.median_wait),
+    )
+
+
 def _reviewed(found: review_report.ReviewedPr) -> ReviewsPullRequest:
     return ReviewsPullRequest(
         url=found.url,
@@ -944,6 +1096,22 @@ def _turnaround(found: review_report.Turnaround | None) -> ReviewsTurnaround | N
         to_approval_hours=_hours(found.to_approval),
         to_resume_hours=found.to_resume.total_seconds() / 3600,
         to_push_hours=found.to_push.total_seconds() / 3600,
+    )
+
+
+def _plans_group(found: plan_report.Group) -> PlansGroup:
+    return PlansGroup(
+        level=_level(found.level),
+        replan=found.replan,
+        outcome=_approved(found.outcome),
+        plans=found.plans,
+        median_hours_to_approve=_hours(found.median_to_approve),
+        median_lines=found.median_lines,
+        median_words=found.median_words,
+        implemented=found.implemented,
+        with_resume=found.with_resume,
+        resumes=found.resumes,
+        done=found.done,
     )
 
 

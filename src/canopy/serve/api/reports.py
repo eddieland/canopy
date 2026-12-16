@@ -5,8 +5,12 @@ And how worker runs answered each repository's checklist over the last days, how
 were approved, how each connector's runs ended, and which skills, MCP servers, and tools the agents were offered and
 used. Reads only.
 
+Each report but the month's has a summary beside it, `/summary` under its path: the figures the Reports page's card
+for it shows, read without the report's lists or the window before, so the page's cards read little.
+
 The heaviest, by month, CI, and connectors, go through `Backend.heavy_read`: a request for one already computing with
-the same window waits for its result, and only a few compute at once.
+the same window waits for its result, and only a few compute at once. A summary computes under a key of its own, so it
+never waits for, or gives back, a whole report.
 """
 
 from __future__ import annotations
@@ -19,15 +23,15 @@ from canopy.core import config
 from canopy.core import spend as spending
 from canopy.serve import checklist_views, monthly, report_views
 from canopy.serve.api.deps import BackendDep
-from canopy.serve.schema.checklist import ChecklistCounts
-from canopy.serve.schema.ci import CiReport
-from canopy.serve.schema.connector_report import ConnectorsReport
-from canopy.serve.schema.health import HealthReport
-from canopy.serve.schema.plan_report import PlansReport
+from canopy.serve.schema.checklist import ChecklistCounts, ChecklistSummary
+from canopy.serve.schema.ci import CiReport, CiSummary
+from canopy.serve.schema.connector_report import ConnectorsReport, ConnectorsSummary
+from canopy.serve.schema.health import HealthReport, HealthSummary
+from canopy.serve.schema.plan_report import PlansReport, PlansSummary
 from canopy.serve.schema.reports import MonthlyReport
-from canopy.serve.schema.review_report import ReviewsReport
-from canopy.serve.schema.skill_report import SkillsReport
-from canopy.serve.schema.tool_report import ToolsReport
+from canopy.serve.schema.review_report import ReviewsReport, ReviewsSummary
+from canopy.serve.schema.skill_report import SkillsReport, SkillsSummary
+from canopy.serve.schema.tool_report import ToolsReport, ToolsSummary
 
 TAG: Final = "reports"
 router = APIRouter(tags=[TAG])
@@ -81,6 +85,27 @@ def checklist_counts(
         return checklist_views.checklist_counts(backend, ctx, days, repo=repo)
 
 
+@router.get(
+    "/reports/checklist/summary",
+    operation_id="getChecklistSummary",
+    summary="Get the checklist's figures for a card",
+)
+def checklist_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> ChecklistSummary:
+    """How many items the window's runs answered, in how many repositories, and how often they held one, and no more."""
+    with backend.open() as ctx:
+        return checklist_views.checklist_summary(backend, ctx, days)
+
+
 @router.get("/reports/health", operation_id="getHealthReport", summary="Get how the last days' runs ended")
 def health_report(
     backend: BackendDep,
@@ -96,6 +121,27 @@ def health_report(
     """Each kind's runs by how they ended, the newest failures, what the guards refused, and each day's failures."""
     with backend.open() as ctx:
         return report_views.health_report(backend, ctx, days)
+
+
+@router.get(
+    "/reports/health/summary",
+    operation_id="getHealthSummary",
+    summary="Get the health report's figures for a card",
+)
+def health_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> HealthSummary:
+    """How many runs ended and failed each day, as the health report counts them, and nothing more."""
+    with backend.open() as ctx:
+        return report_views.health_summary(backend, ctx, days)
 
 
 @router.get("/reports/ci", operation_id="getCiReport", summary="Get what CI did over the last days")
@@ -114,6 +160,22 @@ def ci_report(
     return backend.heavy_read(("ci_report", days), lambda ctx: report_views.ci_report(backend, ctx, days))
 
 
+@router.get("/reports/ci/summary", operation_id="getCiSummary", summary="Get the CI report's figures for a card")
+def ci_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> CiSummary:
+    """The CI report's heads, their share green first time, its kicks counted, and each day's red runs alone."""
+    return backend.heavy_read(("ci_summary", days), lambda ctx: report_views.ci_summary(backend, ctx, days))
+
+
 @router.get("/reports/reviews", operation_id="getReviewsReport", summary="Get who reviewed over the last days")
 def reviews_report(
     backend: BackendDep,
@@ -129,6 +191,27 @@ def reviews_report(
     """Who reviewed the PRs canopy tracked, how soon first reviews came, the feedback rounds, and canopy's reviewer."""
     with backend.open() as ctx:
         return report_views.reviews_report(backend, ctx, days)
+
+
+@router.get(
+    "/reports/reviews/summary",
+    operation_id="getReviewsSummary",
+    summary="Get the reviews report's figures for a card",
+)
+def reviews_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> ReviewsSummary:
+    """The reviews report's reviews, PRs counted, median first review, and each day's first reviews alone."""
+    with backend.open() as ctx:
+        return report_views.reviews_summary(backend, ctx, days)
 
 
 @router.get("/reports/plans", operation_id="getPlansReport", summary="Get how the last days' plans were approved")
@@ -149,6 +232,27 @@ def plans_report(
     """
     with backend.open() as ctx:
         return report_views.plans_report(backend, ctx, days)
+
+
+@router.get(
+    "/reports/plans/summary",
+    operation_id="getPlansSummary",
+    summary="Get the plans report's figures for a card",
+)
+def plans_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> PlansSummary:
+    """The plans report's plans counted, its groups, and how the plans went, and nothing more."""
+    with backend.open() as ctx:
+        return report_views.plans_summary(backend, ctx, days)
 
 
 @router.get(
@@ -178,6 +282,29 @@ def connectors_report(
 
 
 @router.get(
+    "/reports/connectors/summary",
+    operation_id="getConnectorsSummary",
+    summary="Get the connectors report's figures for a card",
+)
+def connectors_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> ConnectorsSummary:
+    """Each source now, its runs over the window, and each day's short runs, as the connectors report has them."""
+    return backend.heavy_read(
+        ("connectors_summary", days),
+        lambda ctx: report_views.connectors_summary(backend, ctx, days),
+    )
+
+
+@router.get(
     "/reports/skills",
     operation_id="getSkillsReport",
     summary="Get which skills the last days' agent runs were offered and loaded",
@@ -200,6 +327,27 @@ def skills_report(
     """
     with backend.open() as ctx:
         return report_views.skills_report(backend, ctx, days)
+
+
+@router.get(
+    "/reports/skills/summary",
+    operation_id="getSkillsSummary",
+    summary="Get the skills report's figures for a card",
+)
+def skills_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> SkillsSummary:
+    """The skills report's headline counts, and what front matter added to a call, and nothing more."""
+    with backend.open() as ctx:
+        return report_views.skills_summary(backend, ctx, days)
 
 
 @router.get(
@@ -226,3 +374,24 @@ def tools_report(
     """
     with backend.open() as ctx:
         return report_views.tools_report(backend, ctx, days)
+
+
+@router.get(
+    "/reports/tools/summary",
+    operation_id="getToolsSummary",
+    summary="Get the tools report's figures for a card",
+)
+def tools_summary(
+    backend: BackendDep,
+    days: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}.",
+        ),
+    ] = spending.DEFAULT_DAYS,
+) -> ToolsSummary:
+    """The tools report's servers and tools offered, those never called, and its calls and failures alone."""
+    with backend.open() as ctx:
+        return report_views.tools_summary(backend, ctx, days)

@@ -711,6 +711,47 @@ def breakdown_hours(
 
 
 @dataclass(frozen=True)
+class Daily:
+    """A window's spend by day and in total, and the tickets marked done in it: a breakdown's figures, read alone.
+
+    Each as `breakdown` reads it over the same window, without the rest of it: what a report's summary shows.
+    """
+
+    #: When the window starts and ends, each a journal time: local midnight on its first day, and after its last.
+    since: str
+    until: str
+    #: How many local days it spans.
+    days: int
+    #: Every day in it, oldest first, those with nothing spent included.
+    per_day: Sequence[Day]
+    #: The whole window's costs.
+    totals: Costs
+    #: The tickets marked done in it, merged or closed.
+    done: int
+
+
+def daily(conn: sqlite3.Connection, now: datetime, days: int, *, state_dir: Path) -> Daily:
+    """What the last `days` local days cost, by day and in total, and the tickets marked done in them.
+
+    `breakdown`'s `per_day`, `totals`, and `done`, read without its lists or the window before.
+
+    Returns:
+        The figures; a window with nothing in it lists each day with no costs.
+    """
+    start, end = window(now, days)
+    buckets = _Buckets(expression=DAY, starts=day_starts(start, days), name_of=local_day)
+    since = db.format_time(start)
+    until = db.format_time(end)
+    # One read transaction, as a breakdown reads its figures.
+    with db.read_snapshot(conn):
+        rows = _tick_rows(conn, since, until, buckets.expression)
+        by_day = _by_bucket(conn, since, until, buckets, rows, state_dir=state_dir)
+        done = done_in(conn, since, until)
+    per_day, totals = _days(buckets, by_day, done)
+    return Daily(since=since, until=until, days=days, per_day=per_day, totals=totals, done=len(done))
+
+
+@dataclass(frozen=True)
 class Headline:
     """A span's headline figures, as a breakdown's: what it cost, and what it got done for that."""
 
@@ -804,25 +845,7 @@ def _breakdown(
     # One read transaction, so a run or tick ending between two of the reads is in all of them or none.
     with db.read_snapshot(conn):
         rows = _tick_rows(conn, since, until, buckets.expression)
-        by_day: dict[str, dict[str, float | None]] = {}
-        for kind, (table, which) in _TABLES.items():
-            costs = (
-                records.view(_BucketCost, "{} AS day, SUM(cost_usd) AS cost_usd", buckets.expression)
-                .from_(table)
-                .where("{}", which)
-                .where("started_at >= ? AND started_at < ?", since, until)
-                .group_by("day")
-            )
-            for bucket in costs.all(conn):
-                by_day.setdefault(str(bucket.day), {})[kind] = bucket.cost_usd
-        outside = (
-            records.view(_BucketCost, "{} AS day, SUM(cost_usd) AS cost_usd", buckets.expression)
-            .from_("({}) AS s", runtime_sessions.sessions_in(since, until, state_dir))
-            .where("NOT ours")
-            .group_by("day")
-        )
-        for bucket in outside.all(conn):
-            by_day.setdefault(str(bucket.day), {})["outside"] = bucket.cost_usd
+        by_day = _by_bucket(conn, since, until, buckets, rows, state_dir=state_dir)
         unpriced = _unpriced(conn, since, until, rows)
         worker_runs = _worker_runs(conn, since, until)
         done = done_in(conn, since, until)
@@ -834,15 +857,7 @@ def _breakdown(
         by_asked = asked(conn, since, until, ticket=ticket)
         by_asked_ticket = asked_tickets(conn, since, until, ticket=ticket)
         sessions = runtime_sessions.spend(conn, since, until, state_dir=state_dir)
-    for row in rows:
-        day = by_day.setdefault(row.day, {})
-        for name in _SERIES:
-            if _in_series(row, name):
-                day[name] = _sum([day.get(name), row.cost_usd])
-    starts = buckets.starts
-    done_on = Counter(buckets.name_of(at) for _, at in done.values())
-    per_day = [Day(day=d, start=s, costs=_costs(by_day.get(d, {})), done=done_on[d]) for d, s in starts.items()]
-    totals = _costs({n: _sum([by_day.get(d, {}).get(n) for d in starts]) for n in (*_SERIES, *_TABLES, "outside")})
+    per_day, totals = _days(buckets, by_day, done)
     ticks = _groups(rows)
     # What canopy's runs cost to get them done: the sessions outside canopy did nothing canopy knows of.
     runs = totals.runs
@@ -870,6 +885,56 @@ def _breakdown(
         asked=by_asked,
         asked_tickets=by_asked_ticket,
     )
+
+
+def _by_bucket(
+    conn: sqlite3.Connection,
+    since: str,
+    until: str,
+    buckets: _Buckets,
+    rows: Iterable[_TickRow],
+    *,
+    state_dir: Path,
+) -> dict[str, dict[str, float | None]]:
+    # What each kind's runs, the sessions outside canopy, and each series of ticks cost, by bucket, then by name.
+    by_day: dict[str, dict[str, float | None]] = {}
+    for kind, (table, which) in _TABLES.items():
+        costs = (
+            records.view(_BucketCost, "{} AS day, SUM(cost_usd) AS cost_usd", buckets.expression)
+            .from_(table)
+            .where("{}", which)
+            .where("started_at >= ? AND started_at < ?", since, until)
+            .group_by("day")
+        )
+        for bucket in costs.all(conn):
+            by_day.setdefault(str(bucket.day), {})[kind] = bucket.cost_usd
+    outside = (
+        records.view(_BucketCost, "{} AS day, SUM(cost_usd) AS cost_usd", buckets.expression)
+        .from_("({}) AS s", runtime_sessions.sessions_in(since, until, state_dir))
+        .where("NOT ours")
+        .group_by("day")
+    )
+    for bucket in outside.all(conn):
+        by_day.setdefault(str(bucket.day), {})["outside"] = bucket.cost_usd
+    for row in rows:
+        day = by_day.setdefault(row.day, {})
+        for name in _SERIES:
+            if _in_series(row, name):
+                day[name] = _sum([day.get(name), row.cost_usd])
+    return by_day
+
+
+def _days(
+    buckets: _Buckets,
+    by_day: Mapping[str, Mapping[str, float | None]],
+    done: Mapping[str, tuple[Done, str]],
+) -> tuple[list[Day], Costs]:
+    # Every bucket of the window, with what it cost and the tickets marked done in it, then the window's totals.
+    starts = buckets.starts
+    done_on = Counter(buckets.name_of(at) for _, at in done.values())
+    per_day = [Day(day=d, start=s, costs=_costs(by_day.get(d, {})), done=done_on[d]) for d, s in starts.items()]
+    totals = _costs({n: _sum([by_day.get(d, {}).get(n) for d in starts]) for n in (*_SERIES, *_TABLES, "outside")})
+    return per_day, totals
 
 
 def local_day(stamp: str) -> str:

@@ -4,6 +4,7 @@ import json
 import operator
 import os
 import sqlite3
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -383,7 +384,7 @@ def test_an_agent_cannot_run_gc(
 def test_gc_takes_one_of_dry_run_vacuum_git_and_caches(
     canopy_env: CanopyEnv,
     capsys: pytest.CaptureFixture[str],
-    flags: list[str],
+    flags: Iterable[str],
 ) -> None:
     assert main(["gc", *flags]) == 2
     assert "give one of `--dry-run`, `--vacuum`, `--git`, and `--caches`" in capsys.readouterr().err

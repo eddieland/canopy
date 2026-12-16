@@ -58,9 +58,6 @@ _SHELLS: Final = frozenset({"shell", "bash"})
 _PATH_BY: Final = ("path", "filePath")
 #: A patch's line naming a file it changes: `*** Update File: src/a.py`, and the path it moves one to.
 _PATCH_FILE_RE: Final = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$", re.MULTILINE)
-#: How a call's error opens when the run's permission rules refused it: the permission, `external_directory` or a
-#: tool's name, after it, whatever canopy's plugin adds (DESIGN §33).
-_REFUSED_RE: Final = re.compile(r"Permission denied: ([\w.:*-]+)")
 
 Millis = Annotated[StrictInt, Field(ge=0, le=_MAX_MS)]
 
@@ -186,7 +183,7 @@ def returned(event: Mapping[str, object]) -> Returned | None:
     except ValidationError:
         return None
     said = state.output if state.status == "completed" else state.error
-    refused = _REFUSED_RE.match(state.error or "") if state.status == "error" else None
+    refused = events.REFUSED_RE.match(state.error or "") if state.status == "error" else None
     return Returned(len(said or ""), _cut(state.metadata), refused[1] if refused is not None else None)
 
 

@@ -333,7 +333,9 @@ how many are done and the stage under way. The step under way fills only halfway
 sweeps across its segment while the run runs: the meter's way of saying "working on it" without claiming credit. A
 worker with an approved plan takes its steps from the plan, so you watch the plan you approved being done, or not. A
 step working longer than a fifth of the run's time limit reads `stuck`. Each update replaces the last. It's the agent's
-own account, so read it as you'd read a colleague's standup: useful, and checked against the diff.
+own account, so read it as you'd read a colleague's standup: useful, and checked against the diff. Its lines,
+and its question's, take a little Markdown, `code`, **bold**, *italics*, and ~~strikethrough~~, and nothing more: a
+status update with headings would be a memo.
 
 It reads as one checklist: the steps, the working one pulsing with what the agent says it's doing now under it, or,
 for a job without steps, what's done, what it's doing, and what's next, in that order. With steps, what it wrote is

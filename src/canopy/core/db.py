@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import stat
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -32,7 +33,7 @@ from canopy.core.vocab import (
     TickStatus,
 )
 from canopy.infra import distribution, procs, tracing
-from canopy.runtime.report import ToolUse, Usage
+from canopy.runtime.report import CallEnded, ToolUse, Usage
 
 if TYPE_CHECKING:
     from canopy.core.vocab import AnyRunStatus
@@ -264,6 +265,16 @@ def migrate(conn: sqlite3.Connection, migrations_dir: Path) -> list[int]:
     return applied_now
 
 
+def schema_version(conn: sqlite3.Connection) -> int:
+    """The newest migration the journal has applied, read from the migrations' own ledger.
+
+    Returns:
+        Its version; 0 for a journal with none applied.
+    """
+    newest = records.fetch_value(conn, int, sql.select("max(version)").from_("schema_migrations"))
+    return newest or 0
+
+
 def live_runs(conn: sqlite3.Connection) -> list[str]:
     """Every run that is `running` and whose process is alive, read from any schema this canopy or an older one wrote.
 
@@ -348,14 +359,25 @@ def rowid(cur: sqlite3.Cursor) -> int:
 # Ticks
 
 
-def start_tick(conn: sqlite3.Connection, *, dry_run: bool) -> int:
+def start_tick(conn: sqlite3.Connection, *, dry_run: bool, config_digest: str | None = None) -> int:
     """Insert a `running` tick row, with the version of canopy running it, and return its id.
+
+    Args:
+        conn: The journal.
+        dry_run: Whether the tick is a dry run.
+        config_digest: The digest of the settings it runs under, as `effective_config.record` kept them; None for none.
 
     Returns:
         The new tick's id.
     """
-    cur = records.insert(records.Tick, started_at=now(), dry_run=int(dry_run), canopy_version=CANOPY_VERSION).run(conn)
-    return rowid(cur)
+    tick = records.insert(
+        records.Tick,
+        started_at=now(),
+        dry_run=int(dry_run),
+        canopy_version=CANOPY_VERSION,
+        config_digest=config_digest,
+    )
+    return rowid(tick.run(conn))
 
 
 def set_tick_model(conn: sqlite3.Connection, tick_id: int, model: str | None) -> None:
@@ -850,13 +872,15 @@ def set_run_report(
     *,
     digest: str | None = None,
     tools: Sequence[ToolUse] = (),
+    calls: Sequence[CallEnded] = (),
 ) -> None:
     """Record what the agent runtime reported about a run in `table`: its session, what it cost, and its tools.
 
-    The tools are its tool calls rolled up by tool (DESIGN §13), in place of any recorded before. `digest` names the
-    definitions snapshot the run loaded, recorded only when the runtime reported something.
+    The tools are its tool calls rolled up by tool (DESIGN §13), and `calls` each in the order it ended, each in place
+    of any recorded before. `digest` names the definitions snapshot the run loaded, recorded only when the runtime
+    reported something.
     """
-    _set_report(conn, table, run_id, session_id, usage, digest=digest, tools=tools)
+    _set_report(conn, table, run_id, session_id, usage, digest=digest, tools=tools, calls=calls)
 
 
 def finish_run(
@@ -942,7 +966,43 @@ def _close_run(
         .set(ended_at=now(), status=status, result_json=result_json)
         .where("id = ? AND status = 'running'", run_id)
     )
-    return close.run(conn).rowcount == 1
+    if close.run(conn).rowcount != 1:
+        return False
+    record_run_files(conn, table, run_id)
+    return True
+
+
+def record_run_files(conn: sqlite3.Connection, table: RunTable, run_id: int) -> None:
+    """Record the bytes run `run_id`'s log and prompt hold now, as it closes, in the caller's transaction (§26).
+
+    The log is the run's `log_path`, and the prompt the file beside it, `.prompt`. A file not there as a regular file,
+    through no link, is recorded as None: never written, as a missing file with bytes recorded was removed after.
+    """
+    [log_path] = records.fetch_values(conn, str, sql.select("log_path").from_(table).where("id = ?", run_id))
+    log = Path(log_path)
+    records.insert(
+        records.RunFiles,
+        run_table=table,
+        run_id=run_id,
+        log_bytes=_file_bytes(log),
+        prompt_bytes=_file_bytes(log.with_suffix(".prompt")),
+        recorded_at=now(),
+    ).run(conn)
+
+
+def _file_bytes(path: Path) -> int | None:
+    """Return the bytes the regular file at `path` holds, never following a link.
+
+    Returns:
+        The file's size, or None where there is no path, no file, or something other than a regular file.
+    """
+    if not path.name:
+        return None
+    try:
+        found = path.lstat()
+    except OSError:
+        return None
+    return found.st_size if stat.S_ISREG(found.st_mode) else None
 
 
 # Runs and decisions
@@ -969,6 +1029,7 @@ def insert_run(
     persona_digest: str | None = None,
     persona_text: str | None = None,
     model: str | None = None,
+    model_rule: str | None = None,
     plan_review: PlannerApproval | None = None,
 ) -> int:
     """Insert a `running` run with no pid yet, logging to `<runs_dir>/<id>.log`, and return its id.
@@ -984,7 +1045,8 @@ def insert_run(
     `feedback_plan_id` is the approved feedback plan a `resume` follows in place of a ticket's plan (DESIGN §32).
     `persona` and `persona_digest` are the name and text digest of the persona its prompt carries, or None for a kind
     no persona reaches (DESIGN §31); `persona_text` is that text, kept once per digest (`record_persona_text`).
-    `model` is the model canopy chose for the run's agent, or None for the runtime's default (DESIGN §13).
+    `model` is the model canopy chose for the run's agent, or None for the runtime's default (DESIGN §13), and
+    `model_rule` the `runtime.worker_model_rules` rule that chose it, None for none.
     `plan_review` is the level of `policy.planner_may_approve` a plan run's prompt offered, None for another kind (§25).
 
     Returns:
@@ -1007,6 +1069,7 @@ def insert_run(
             persona=persona,
             persona_digest=persona_digest,
             model=model,
+            model_rule=model_rule,
             plan_review=plan_review,
         )
         run_id = rowid(run.run(conn))
@@ -1134,13 +1197,15 @@ def set_tick_report(
     *,
     digest: str | None = None,
     tools: Sequence[ToolUse] = (),
+    calls: Sequence[CallEnded] = (),
 ) -> None:
     """Record what the agent runtime reported about a tick's overseer run: its session, cost, and tools (§6, §13).
 
-    The tools are its tool calls rolled up by tool, in place of any recorded before. `digest` names the definitions
-    snapshot the overseer loaded, recorded only when the runtime reported something.
+    The tools are its tool calls rolled up by tool, and `calls` each in the order it ended, each in place of any
+    recorded before. `digest` names the definitions snapshot the overseer loaded, recorded only when the runtime
+    reported something.
     """
-    _set_report(conn, "ticks", tick_id, session_id, usage, digest=digest, tools=tools)
+    _set_report(conn, "ticks", tick_id, session_id, usage, digest=digest, tools=tools, calls=calls)
 
 
 def run_tools(conn: sqlite3.Connection, table: RunTable | Literal["ticks"], run_id: int) -> list[records.RunTool]:
@@ -1258,6 +1323,7 @@ def _set_report(
     *,
     digest: str | None,
     tools: Sequence[ToolUse],
+    calls: Sequence[CallEnded],
 ) -> None:
     # Only with a report: a template of the operator's that prints plain text may not load the snapshot at all.
     loaded = digest if session_id is not None or usage is not None else None
@@ -1273,6 +1339,11 @@ def _set_report(
         records.insert_rows(records.RunTool, ("run_table", "run_id", "tool", "calls", "errors", "result_chars")).many(
             conn,
             [(table, row_id, t.tool, t.calls, t.errors, t.result_chars) for t in tools],
+        )
+        records.delete(records.RunToolCall).where("run_table = ? AND run_id = ?", table, row_id).run(conn)
+        records.insert_rows(records.RunToolCall, ("run_table", "run_id", "position", "tool", "failed", "refused")).many(
+            conn,
+            [(table, row_id, i, c.tool, c.failed, c.refused) for i, c in enumerate(calls)],
         )
 
 
@@ -1993,9 +2064,9 @@ def forget_ticket(conn: sqlite3.Connection, key: str, *, channel: str, branch: s
 def holds_nothing_of(conn: sqlite3.Connection, key: str) -> bool:
     """Return whether the journal holds nothing of ticket `key` but its row, its decisions, and empty forgets.
 
-    No source observed it, and it has no run, unit, branch, start, message, plan setting, or forget that dropped a
-    branch or PR: a key the overseer named from nowhere before its tools refused one (DESIGN §22). A forget from before
-    forgets were recorded dropped what is unknown, so it counts as one that dropped something.
+    No source observed it, and it has no run, unit, branch, start, message, plan setting, done comment, or forget that
+    dropped a branch or PR: a key the overseer named from nowhere before its tools refused one (DESIGN §22). A forget
+    from before forgets were recorded dropped what is unknown, so it counts as one that dropped something.
     """
     held = sql.union(
         sql.select("1").from_("observed_tickets").where("key = ?", key),
@@ -2007,6 +2078,8 @@ def holds_nothing_of(conn: sqlite3.Connection, key: str) -> bool:
         .from_("forgets")
         .where("ticket_key = ? AND (branch IS NOT NULL OR prs IS NULL OR prs != '[]')", key),
         sql.select("1").from_("tickets").where("key = ? AND (branch IS NOT NULL OR plan_setting IS NOT NULL)", key),
+        # Kept for good: it is what says the ticket has had its one comment (§46).
+        sql.select("1").from_("done_comments").where("ticket_key = ?", key),
         every=True,
     )
     return not records.exists(conn, held)

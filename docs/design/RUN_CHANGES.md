@@ -2,7 +2,8 @@
 
 Part of the canopy design, normative like all of it: what a worker's or a task's run leaves of its push, the commits
 its branch went from and to and the diff between them, kept for the operator. Sections are numbered across the whole
-design; the [README](README.md) has the map. Previous: [Messages to running agents](MESSAGES.md).
+design; the [README](README.md) has the map. Previous: [Messages to running agents](MESSAGES.md). Next:
+[The comment on a done ticket](DONE_COMMENTS.md).
 
 ## 45. What a run changed
 

@@ -109,6 +109,8 @@ export const keys = {
     skillsReport: (days: number) => ['spend', 'breakdown', 'skills', days] as const,
     // Under the breakdowns' key too: a run's end records what it was offered and what it called.
     toolsReport: (days: number) => ['spend', 'breakdown', 'tools', days] as const,
+    // A report's summary, for its card: under the breakdowns' key too, so whatever marks its report stale marks it.
+    reportSummary: (report: string, days: number) => ['spend', 'breakdown', 'summary', report, days] as const,
     tick: ['tick'] as const,
     // Tick now's request, a mutation's key: every Tick now shares it, so the header sees the one asked for.
     tickNow: ['tick-now'] as const,
@@ -416,6 +418,93 @@ export function toolsReportQuery(days: number) {
         queryKey: keys.toolsReport(days),
         queryFn: async ({ signal }) =>
             unwrap(await api.GET('/api/reports/tools', { params: { query: { days } }, signal })),
+    })
+}
+
+/*
+ * Each report's summary, which its card on the Reports page reads: the figures the card shows, without the report's
+ * lists or the window before, each read apart so one slow report holds up no other card. Marked stale with the spend
+ * breakdowns, as the reports are.
+ */
+
+/** What the last `days` local days cost, by day and in total, and the tickets done in them: the spend's card. */
+export function spendSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('spend', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/spend/breakdown/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** How many checklist items the last `days` local days' runs answered, and held: the checklist's card. */
+export function checklistSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('checklist', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/checklist/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** How many of the last `days` local days' runs ended and failed each day: the health report's card. */
+export function healthSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('health', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/health/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The last `days` local days' PR heads, their share green first time, kicks, and red runs: the CI card. */
+export function ciSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('ci', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/ci/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** Each source now, its runs over the last `days` local days, and each day's short ones: the card's. */
+export function connectorsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('connectors', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/connectors/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The last `days` local days' reviews, PRs, and median first review, by day: the reviews report's card. */
+export function reviewsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('reviews', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/reviews/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** How the last `days` local days' plans were approved, counted: the plans report's card. */
+export function plansSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('plans', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/plans/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The skills the last `days` local days' runs were offered and loaded, counted: the skills report's card. */
+export function skillsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('skills', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/skills/summary', { params: { query: { days } }, signal })),
+    })
+}
+
+/** The servers and tools the last `days` local days' runs were offered and called, counted: the tools card. */
+export function toolsSummaryQuery(days: number) {
+    return queryOptions({
+        queryKey: keys.reportSummary('tools', days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/tools/summary', { params: { query: { days } }, signal })),
     })
 }
 

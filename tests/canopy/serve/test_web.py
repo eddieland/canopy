@@ -8,7 +8,7 @@ import dataclasses
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -720,6 +720,7 @@ def test_a_model_chosen_from_the_web_is_the_tickets_override_as_canopy_model_mak
         "source": "ticket",
         "variant": "high",
         "dropped_variant": None,
+        "rule": None,
         "last_served": None,
     }
     assert choose({"agent": "reviewer"}).json()["source"] == "default"
@@ -734,6 +735,7 @@ def test_a_model_chosen_from_the_web_is_the_tickets_override_as_canopy_model_mak
         "source": "ticket",
         "variant": None,
         "dropped_variant": None,
+        "rule": None,
         "last_served": None,
     }
     ended_run(ctx, KEY, "implement")
@@ -751,6 +753,7 @@ def test_a_model_chosen_from_the_web_is_the_tickets_override_as_canopy_model_mak
         "source": "default",
         "variant": None,
         "dropped_variant": None,
+        "rule": None,
         "last_served": None,
     }
     assert ctx.conn.execute("SELECT count(*) FROM ticket_overrides").fetchone()[0] == 0
@@ -840,6 +843,7 @@ def test_a_configured_model_with_a_variant_is_sent_with_it_and_an_override_namin
         "source": "config",
         "variant": "high",
         "dropped_variant": None,
+        "rule": None,
         "last_served": None,
     }
     chosen = c.post(f"/api/tickets/{KEY}/models", json={"model": "acme/fake-model-1"}, headers=headers).json()
@@ -1456,7 +1460,7 @@ def test_the_loop_serves_unless_told_not_to(
     treehouse_state: Path,
     agent_log: Path,
     capsys: pytest.CaptureFixture[str],
-    args: list[str],
+    args: Iterable[str],
     extra: str,
     *,
     serves: bool,

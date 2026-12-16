@@ -286,3 +286,25 @@ class ReviewsReport(Model):
     """Whether `trust.trusted_reviewers` names `canopy:review`, so a worker addresses canopy's own findings unasked."""
     previous: ReviewsPrevious
     """The window before this one, as many days, for a page to say how this one compares."""
+
+
+class ReviewsSummary(Model):
+    """The window's reviews and how soon first reviews came, in the figures a card shows: the report's, without lists.
+
+    Nor the window before; each figure is the full report's over the same days.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    reviews: int
+    """The reviews made in the window on its PRs."""
+    pull_requests: int
+    """The window's PRs: how many the full report lists."""
+    median_first_review_hours: float | None = None
+    """The median wait of the first reviews that arrived in the window, in hours; None with none."""
+    per_day: list[ReviewsDay]
+    """Every day of the window, oldest first."""

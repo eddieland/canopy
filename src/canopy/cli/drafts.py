@@ -1,5 +1,8 @@
 """`canopy draft`: the comments workers drafted under `trust.review_replies = "approve"`, for the operator (DESIGN §29).
 
+A run's comment on its ticket is not held: canopy posts it itself when the run ends, and lists it here only when it
+could not, for the operator to send or drop.
+
 A draft is a worker's text, written from coworkers' comments, until the operator sends it, so every command prints it
 as plain text with each character that hides text named. A draft is named as a review's finding is: its run,
 `run:ID`, and its number in that run. Sending, or staging in a pending review to submit on GitHub, names each draft
@@ -26,6 +29,7 @@ from canopy.runs import drafts, drafts_manage
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterable
 
 #: The channel a send or an edit from the shell is recorded with (DESIGN §22).
 CLI: Final = "cli"
@@ -42,7 +46,7 @@ def _run_ref(value: str) -> int:
     return int(found.group(1))
 
 
-def _wanted(run_id: int, wanted: tuple[str, ...]) -> list[drafts_manage.Wanted]:
+def _wanted(run_id: int, wanted: Iterable[str]) -> list[drafts_manage.Wanted]:
     named: list[drafts_manage.Wanted] = []
     for item in wanted:
         found = _WANTED.fullmatch(item)
@@ -54,7 +58,11 @@ def _wanted(run_id: int, wanted: tuple[str, ...]) -> list[drafts_manage.Wanted]:
 
 @click.group("draft")
 def draft_group() -> None:
-    """Read, edit, drop, and send the comments workers drafted for you under `trust.review_replies = "approve"`."""
+    """Read, edit, drop, and send the comments workers drafted for you under `trust.review_replies = "approve"`.
+
+    Those are what workers would say on their PRs. A run's report or question on its ticket is posted by canopy, marked,
+    when the run ends, and waits here only when that post failed.
+    """
 
 
 @draft_group.command("list")
@@ -281,7 +289,9 @@ def _print(conn: sqlite3.Connection, draft: records.Draft) -> None:
         case DraftKind.PR:
             where = f"the comment on {draft.pr_url}"
         case DraftKind.TICKET:
-            where = f"a comment on {draft.ticket_key}'s ticket, {draft.issue_url}"
+            # A ticket's draft of an older run names the URL its worker gave; canopy's own go to the ticket's key.
+            page = f", {draft.issue_url}" if draft.issue_url else ""
+            where = f"a comment on {draft.ticket_key}'s ticket{page}"
     click.echo(f"\nrun:{draft.run_id} {draft.number}  {draft.status}  {where}")
     staged = f"in the review you staged; submit or delete it at {draft.pr_url}/files"
     note = staged if draft.status is DraftStatus.STAGED else draft.why
