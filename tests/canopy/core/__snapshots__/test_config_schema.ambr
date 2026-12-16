@@ -1,0 +1,1722 @@
+# serializer version: 1
+# name: test_the_private_schema
+  dict({
+    '$defs': dict({
+      'Chore': dict({
+        'additionalProperties': False,
+        'description': 'One `[chores.<name>]` table: recurring work the operator defines and the overseer delegates (DESIGN §19).',
+        'properties': dict({
+          'cmd': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Cmd',
+          }),
+          'cwd': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Cwd',
+          }),
+          'days': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              '$ref': '#/$defs/ChoreDay',
+            }),
+            'title': 'Days',
+            'type': 'array',
+          }),
+          'every_minutes': dict({
+            'minimum': 15,
+            'title': 'Every Minutes',
+            'type': 'integer',
+          }),
+          'hours': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Hours',
+          }),
+          'max_findings': dict({
+            'default': 5,
+            'maximum': 20,
+            'minimum': 1,
+            'title': 'Max Findings',
+            'type': 'integer',
+          }),
+          'model': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Model',
+          }),
+          'prompt': dict({
+            'format': 'path',
+            'title': 'Prompt',
+            'type': 'string',
+          }),
+          'timeout_minutes': dict({
+            'default': 15,
+            'minimum': 1,
+            'title': 'Timeout Minutes',
+            'type': 'integer',
+          }),
+          'timezone': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Timezone',
+          }),
+          'when': dict({
+            'default': '',
+            'title': 'When',
+            'type': 'string',
+          }),
+          'whole_summary': dict({
+            'default': False,
+            'title': 'Whole Summary',
+            'type': 'boolean',
+          }),
+          'workspaces': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Workspaces',
+            'type': 'array',
+          }),
+        }),
+        'required': list([
+          'prompt',
+          'every_minutes',
+        ]),
+        'title': 'Chore',
+        'type': 'object',
+      }),
+      'ChoreDay': dict({
+        'enum': list([
+          'mon',
+          'tue',
+          'wed',
+          'thu',
+          'fri',
+          'sat',
+          'sun',
+        ]),
+        'type': 'string',
+      }),
+      'EvalCase': dict({
+        'additionalProperties': False,
+        'description': '''
+          One `[[review.eval_cases]]` table: a PR at a commit the reviewer is scored on (DESIGN §21, Scoring the reviewer).
+          
+          A `bug` case is a change that was reverted or fixed forward, with the lines its bug is on as the operator confirmed
+          them; a `clean` case is one the operator knows is sound, so every finding on it is a false alarm.
+        ''',
+        'properties': dict({
+          'base': dict({
+            'title': 'Base',
+            'type': 'string',
+          }),
+          'kind': dict({
+            'enum': list([
+              'bug',
+              'clean',
+            ]),
+            'title': 'Kind',
+            'type': 'string',
+          }),
+          'lines': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Lines',
+            'type': 'array',
+          }),
+          'name': dict({
+            'title': 'Name',
+            'type': 'string',
+          }),
+          'pr': dict({
+            'title': 'Pr',
+            'type': 'string',
+          }),
+          'repo': dict({
+            'title': 'Repo',
+            'type': 'string',
+          }),
+          'sha': dict({
+            'title': 'Sha',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'name',
+          'pr',
+          'repo',
+          'sha',
+          'base',
+          'kind',
+        ]),
+        'title': 'EvalCase',
+        'type': 'object',
+      }),
+      'McpServers': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[runtime.mcp_servers]` table: MCP servers of the operator's runtime config that canopy's runs never start.
+          
+          Each run is one agent in a runtime of its own, so each role may keep its own servers out (DESIGN §13). The roles
+          are `runtime.models`'s: a task's runs are the worker's, and an epic's the planner's.
+        ''',
+        'properties': dict({
+          'chore': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/RoleMcpServers',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+          'disabled': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Disabled',
+            'type': 'array',
+          }),
+          'overseer': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/RoleMcpServers',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+          'planner': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/RoleMcpServers',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+          'reviewer': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/RoleMcpServers',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+          'worker': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/RoleMcpServers',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+        }),
+        'title': 'McpServers',
+        'type': 'object',
+      }),
+      'MemoryMode': dict({
+        'description': "A memory tier's mode, `memory.ticket_notes` and `memory.proposals`, and `run_memory`'s columns (DESIGN §28).",
+        'enum': list([
+          'off',
+          'record',
+          'use',
+        ]),
+        'title': 'MemoryMode',
+        'type': 'string',
+      }),
+      'Metrics': dict({
+        'enum': list([
+          'off',
+          'file',
+          'otlp',
+        ]),
+        'type': 'string',
+      }),
+      'PlannerApproval': dict({
+        'description': '''
+          `policy.planner_may_approve`: how readily a planner may say its plan needs no review (DESIGN §25).
+          
+          And the level a plan run's prompt offered its planner, `runs.plan_review`: `off` where it was asked nothing.
+          
+          Each level but `off` renders its own bar in the planner's prompt; none relaxes the exclusions every level holds.
+        ''',
+        'enum': list([
+          'off',
+          'strict',
+          'normal',
+          'lenient',
+        ]),
+        'title': 'PlannerApproval',
+        'type': 'string',
+      }),
+      'PoolKind': dict({
+        'description': 'Which pool made a worktree lease, `run_slots.pool` and `review_runs.pool`, and `pools.backend` (DESIGN §18).',
+        'enum': list([
+          'treehouse',
+          'canopy',
+        ]),
+        'title': 'PoolKind',
+        'type': 'string',
+      }),
+      'ReplyMode': dict({
+        'description': '`trust.review_replies`, and what a run was rendered under, `run_replies.mode` (DESIGN §29).',
+        'enum': list([
+          'approve',
+          'post',
+        ]),
+        'title': 'ReplyMode',
+        'type': 'string',
+      }),
+      'RoleMcpServers': dict({
+        'additionalProperties': False,
+        'description': "One role's `[runtime.mcp_servers.<role>]` table, which takes the place of the global list for that role.",
+        'properties': dict({
+          'disabled': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Disabled',
+            'type': 'array',
+          }),
+        }),
+        'title': 'RoleMcpServers',
+        'type': 'object',
+      }),
+      'SessionSearch': dict({
+        'enum': list([
+          'off',
+          'titles',
+          'text',
+        ]),
+        'type': 'string',
+      }),
+      'Sink': dict({
+        'additionalProperties': False,
+        'description': 'One `[notify.sinks.<name>]` table: a command that reads one message on stdin (DESIGN §20).',
+        'properties': dict({
+          'batch_minutes': dict({
+            'anyOf': list([
+              dict({
+                'maximum': 1440,
+                'minimum': 1,
+                'type': 'integer',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Batch Minutes',
+          }),
+          'cmd': dict({
+            'title': 'Cmd',
+            'type': 'string',
+          }),
+          'digest_every_minutes': dict({
+            'anyOf': list([
+              dict({
+                'minimum': 60,
+                'type': 'integer',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Digest Every Minutes',
+          }),
+          'digest_min_usd': dict({
+            'anyOf': list([
+              dict({
+                'anyOf': list([
+                  dict({
+                    'type': 'number',
+                  }),
+                  dict({
+                    'type': 'integer',
+                  }),
+                ]),
+                'gt': 0,
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Digest Min Usd',
+          }),
+          'events': dict({
+            'default': list([
+              'attention',
+              'loop',
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Events',
+            'type': 'array',
+          }),
+          'format': dict({
+            'default': 'json',
+            'enum': list([
+              'json',
+              'text',
+            ]),
+            'title': 'Format',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'cmd',
+        ]),
+        'title': 'Sink',
+        'type': 'object',
+      }),
+      'Source': dict({
+        'additionalProperties': False,
+        'description': '''
+          One `[connect.sources.<name>]` table: the programs that read one source and post to it (DESIGN §29).
+          
+          Each command is split into argv with shell word rules, as a sink's is, and runs with no shell. The request arrives
+          on stdin, so neither takes a placeholder.
+        ''',
+        'properties': dict({
+          'cmd': dict({
+            'default': '',
+            'title': 'Cmd',
+            'type': 'string',
+          }),
+          'kind': dict({
+            'enum': list([
+              'vcs',
+              'tracker',
+              'artifacts',
+              'slack',
+            ]),
+            'title': 'Kind',
+            'type': 'string',
+          }),
+          'operators': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Operators',
+            'type': 'array',
+          }),
+          'post_cmd': dict({
+            'default': '',
+            'title': 'Post Cmd',
+            'type': 'string',
+          }),
+          'timeout_minutes': dict({
+            'default': 2,
+            'minimum': 1,
+            'title': 'Timeout Minutes',
+            'type': 'integer',
+          }),
+        }),
+        'required': list([
+          'kind',
+        ]),
+        'title': 'Source',
+        'type': 'object',
+      }),
+      'Traces': dict({
+        'enum': list([
+          'off',
+          'file',
+          'otlp',
+        ]),
+        'type': 'string',
+      }),
+      'Version': dict({
+        'description': "The major version of the runtime canopy runs, as config's `runtime.version` names it.",
+        'enum': list([
+          1,
+          2,
+        ]),
+        'title': 'Version',
+        'type': 'integer',
+      }),
+    }),
+    '$schema': 'https://json-schema.org/draft/2020-12/schema',
+    'additionalProperties': False,
+    'properties': dict({
+      'artifacts': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[artifacts]` table: the store workers publish artifacts to, and which of canopy's agents may (DESIGN §38).
+          
+          Off unless `mcp_server` is set. Private (TRUST_MODEL T7): it chooses which agents may send what they read to a
+          store off the machine, and whose comments there steer a worker.
+        ''',
+        'properties': dict({
+          'authorized_authors': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Authorized Authors',
+            'type': 'array',
+          }),
+          'mcp_server': dict({
+            'default': '',
+            'title': 'Mcp Server',
+            'type': 'string',
+          }),
+          'namespace': dict({
+            'default': '',
+            'title': 'Namespace',
+            'type': 'string',
+          }),
+          'publish_roles': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Publish Roles',
+            'type': 'array',
+          }),
+        }),
+        'title': 'Artifacts',
+        'type': 'object',
+      }),
+      'capacity': dict({
+        'additionalProperties': False,
+        'description': 'The `[capacity]` table.',
+        'properties': dict({
+          'max_chores': dict({
+            'default': 1,
+            'minimum': 0,
+            'title': 'Max Chores',
+            'type': 'integer',
+          }),
+          'max_reviews': dict({
+            'default': 1,
+            'minimum': 0,
+            'title': 'Max Reviews',
+            'type': 'integer',
+          }),
+          'max_reviews_per_day': dict({
+            'default': 20,
+            'minimum': 0,
+            'title': 'Max Reviews Per Day',
+            'type': 'integer',
+          }),
+          'max_tasks': dict({
+            'default': 1,
+            'minimum': 0,
+            'title': 'Max Tasks',
+            'type': 'integer',
+          }),
+          'max_workers': dict({
+            'default': 2,
+            'minimum': 0,
+            'title': 'Max Workers',
+            'type': 'integer',
+          }),
+          'repo_slots': dict({
+            'additionalProperties': dict({
+              'minimum': 0,
+              'type': 'integer',
+            }),
+            'default': dict({
+            }),
+            'title': 'Repo Slots',
+            'type': 'object',
+          }),
+          'slots_per_repo': dict({
+            'anyOf': list([
+              dict({
+                'minimum': 0,
+                'type': 'integer',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Slots Per Repo',
+          }),
+        }),
+        'title': 'Capacity',
+        'type': 'object',
+      }),
+      'chores': dict({
+        'additionalProperties': dict({
+          '$ref': '#/$defs/Chore',
+        }),
+        'default': dict({
+        }),
+        'title': 'Chores',
+        'type': 'object',
+      }),
+      'connect': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[connect]` table: the programs canopy reads the world with and posts through (DESIGN §29, ROADMAP M36).
+          
+          Private: each runs a command on the operator's machine with the operator's credentials (TRUST_MODEL T7).
+        ''',
+        'properties': dict({
+          'every_minutes': dict({
+            'default': 2,
+            'minimum': 1,
+            'title': 'Every Minutes',
+            'type': 'integer',
+          }),
+          'ignore_comments': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Ignore Comments',
+            'type': 'array',
+          }),
+          'max_age_minutes': dict({
+            'default': 30,
+            'minimum': 1,
+            'title': 'Max Age Minutes',
+            'type': 'integer',
+          }),
+          'sources': dict({
+            'additionalProperties': dict({
+              '$ref': '#/$defs/Source',
+            }),
+            'default': dict({
+            }),
+            'title': 'Sources',
+            'type': 'object',
+          }),
+        }),
+        'title': 'Connect',
+        'type': 'object',
+      }),
+      'loop': dict({
+        'additionalProperties': False,
+        'description': 'The `[loop]` table: how `canopy loop` paces ticks. Every tick runs the overseer, so this sets its spend.',
+        'properties': dict({
+          'idle_max_minutes': dict({
+            'default': 120,
+            'minimum': 1,
+            'title': 'Idle Max Minutes',
+            'type': 'integer',
+          }),
+          'interval_minutes': dict({
+            'default': 15,
+            'minimum': 1,
+            'title': 'Interval Minutes',
+            'type': 'integer',
+          }),
+          'min_free_disk_mib': dict({
+            'default': 2048,
+            'minimum': 0,
+            'title': 'Min Free Disk Mib',
+            'type': 'integer',
+          }),
+          'min_gap_minutes': dict({
+            'default': 1,
+            'minimum': 1,
+            'title': 'Min Gap Minutes',
+            'type': 'integer',
+          }),
+        }),
+        'title': 'Loop',
+        'type': 'object',
+      }),
+      'memory': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[memory]` table: what workers record of what they learn, and whether later runs read it (DESIGN §28).
+          
+          Each tier is `off`, `record` (workers write, no agent reads), or `use`. Private: `use` changes what agents may write
+          into later prompts, and `record` fills what `use` would serve (TRUST_MODEL T7).
+        ''',
+        'properties': dict({
+          'proposals': dict({
+            '$ref': '#/$defs/MemoryMode',
+            'default': 'off',
+          }),
+          'ticket_notes': dict({
+            '$ref': '#/$defs/MemoryMode',
+            'default': 'off',
+          }),
+        }),
+        'title': 'Memory',
+        'type': 'object',
+      }),
+      'notify': dict({
+        'additionalProperties': False,
+        'description': 'The `[notify]` table.',
+        'properties': dict({
+          'cmd': dict({
+            'default': '',
+            'title': 'Cmd',
+            'type': 'string',
+          }),
+          'sinks': dict({
+            'additionalProperties': dict({
+              '$ref': '#/$defs/Sink',
+            }),
+            'default': dict({
+            }),
+            'title': 'Sinks',
+            'type': 'object',
+          }),
+        }),
+        'title': 'Notify',
+        'type': 'object',
+      }),
+      'paths': dict({
+        'additionalProperties': False,
+        'description': 'The `[paths]` table.',
+        'properties': dict({
+          'checklists': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Checklists',
+          }),
+          'chore_instructions': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Chore Instructions',
+          }),
+          'instructions': dict({
+            'format': 'path',
+            'title': 'Instructions',
+            'type': 'string',
+          }),
+          'overseer_instructions': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Overseer Instructions',
+          }),
+          'personas': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Personas',
+          }),
+          'plan_archive': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Plan Archive',
+          }),
+          'plan_archive_comments': dict({
+            'default': True,
+            'title': 'Plan Archive Comments',
+            'type': 'boolean',
+          }),
+          'plan_archive_conversations': dict({
+            'default': False,
+            'title': 'Plan Archive Conversations',
+            'type': 'boolean',
+          }),
+          'plan_archive_every_minutes': dict({
+            'default': 360,
+            'minimum': 0,
+            'title': 'Plan Archive Every Minutes',
+            'type': 'integer',
+          }),
+          'plan_archive_prompts': dict({
+            'default': True,
+            'title': 'Plan Archive Prompts',
+            'type': 'boolean',
+          }),
+          'plan_archive_workspace_dir': dict({
+            'default': True,
+            'title': 'Plan Archive Workspace Dir',
+            'type': 'boolean',
+          }),
+          'prompt_overrides': dict({
+            'format': 'path',
+            'title': 'Prompt Overrides',
+            'type': 'string',
+          }),
+          'reviewer_instructions': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Reviewer Instructions',
+          }),
+          'state_dir': dict({
+            'deprecated': True,
+            'description': "Removed: delete it; state is always in the workspace's .canopy/ (D016)",
+            'not': dict({
+            }),
+          }),
+          'worker_instructions': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Worker Instructions',
+          }),
+          'worktree_include': dict({
+            'anyOf': list([
+              dict({
+                'format': 'path',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Worktree Include',
+          }),
+        }),
+        'title': 'Paths',
+        'type': 'object',
+      }),
+      'personas': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[personas]` table: the persona each agent writes in (DESIGN §31), by name.
+          
+          Private: a persona is instructions in every run it reaches, so a shared workspace file chooses none (TRUST_MODEL
+          T7). A name is checked for its shape here, not for a file: a run whose persona has none is refused when it starts.
+        ''',
+        'properties': dict({
+          'planner': dict({
+            'default': 'canopy',
+            'title': 'Planner',
+            'type': 'string',
+          }),
+          'reviewer': dict({
+            'default': 'canopy',
+            'title': 'Reviewer',
+            'type': 'string',
+          }),
+          'reviewers': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Reviewers',
+            'type': 'array',
+          }),
+          'worker': dict({
+            'default': 'canopy',
+            'title': 'Worker',
+            'type': 'string',
+          }),
+        }),
+        'title': 'Personas',
+        'type': 'object',
+      }),
+      'policy': dict({
+        'additionalProperties': False,
+        'description': 'The `[policy]` table: attempt limits and cooldowns. A limit counts every run of that kind a ticket has had.',
+        'properties': dict({
+          'ci_cooldown_minutes': dict({
+            'default': 30,
+            'minimum': 0,
+            'title': 'Ci Cooldown Minutes',
+            'type': 'integer',
+          }),
+          'feedback_ci_wait_minutes': dict({
+            'default': 30,
+            'minimum': 0,
+            'title': 'Feedback Ci Wait Minutes',
+            'type': 'integer',
+          }),
+          'feedback_plan': dict({
+            'default': 'off',
+            'enum': list([
+              'off',
+              'approve',
+            ]),
+            'title': 'Feedback Plan',
+            'type': 'string',
+          }),
+          'feedback_quiet_minutes': dict({
+            'default': 10,
+            'minimum': 0,
+            'title': 'Feedback Quiet Minutes',
+            'type': 'integer',
+          }),
+          'fix_ci_cooldown_minutes': dict({
+            'deprecated': True,
+            'description': 'Removed: rename it policy.ci_cooldown_minutes; it holds a resume whose only reason is ci',
+            'not': dict({
+            }),
+          }),
+          'max_attachment_kib': dict({
+            'default': 512,
+            'maximum': 1024,
+            'minimum': 1,
+            'title': 'Max Attachment Kib',
+            'type': 'integer',
+          }),
+          'max_attachments': dict({
+            'default': 5,
+            'maximum': 20,
+            'minimum': 0,
+            'title': 'Max Attachments',
+            'type': 'integer',
+          }),
+          'max_attachments_total_kib': dict({
+            'default': 1024,
+            'maximum': 4096,
+            'minimum': 1,
+            'title': 'Max Attachments Total Kib',
+            'type': 'integer',
+          }),
+          'max_epic_tickets': dict({
+            'default': 8,
+            'minimum': 0,
+            'title': 'Max Epic Tickets',
+            'type': 'integer',
+          }),
+          'max_feedback_plan_attempts': dict({
+            'default': 6,
+            'minimum': 0,
+            'title': 'Max Feedback Plan Attempts',
+            'type': 'integer',
+          }),
+          'max_fix_ci_attempts': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; a resume now fixes CI, so raise policy.max_resume_attempts instead',
+            'not': dict({
+            }),
+          }),
+          'max_follow_ups': dict({
+            'default': 5,
+            'minimum': 0,
+            'title': 'Max Follow Ups',
+            'type': 'integer',
+          }),
+          'max_implement_attempts': dict({
+            'default': 2,
+            'minimum': 0,
+            'title': 'Max Implement Attempts',
+            'type': 'integer',
+          }),
+          'max_plan_attempts': dict({
+            'default': 3,
+            'minimum': 0,
+            'title': 'Max Plan Attempts',
+            'type': 'integer',
+          }),
+          'max_resume_attempts': dict({
+            'default': 6,
+            'minimum': 0,
+            'title': 'Max Resume Attempts',
+            'type': 'integer',
+          }),
+          'max_reviews_per_pr': dict({
+            'default': 3,
+            'minimum': 0,
+            'title': 'Max Reviews Per Pr',
+            'type': 'integer',
+          }),
+          'max_revisions_per_draft': dict({
+            'default': 3,
+            'minimum': 0,
+            'title': 'Max Revisions Per Draft',
+            'type': 'integer',
+          }),
+          'max_split_attempts': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; workers file follow-up tickets instead of a split run',
+            'not': dict({
+            }),
+          }),
+          'plan': dict({
+            'default': 'off',
+            'enum': list([
+              'off',
+              'approve',
+            ]),
+            'title': 'Plan',
+            'type': 'string',
+          }),
+          'plan_triage': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; every ticket policy.plan plans is planned, and canopy plan KEY --skip waives one',
+            'not': dict({
+            }),
+          }),
+          'planner_may_approve': dict({
+            '$ref': '#/$defs/PlannerApproval',
+            'default': 'off',
+          }),
+          'stacking': dict({
+            'default': 'auto',
+            'enum': list([
+              'auto',
+              'never',
+            ]),
+            'title': 'Stacking',
+            'type': 'string',
+          }),
+          'trivial': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; every ticket policy.plan plans is planned, and canopy plan KEY --skip waives one',
+            'not': dict({
+            }),
+          }),
+        }),
+        'title': 'Policy',
+        'type': 'object',
+      }),
+      'pools': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[pools]` table: which pool makes a workspace's worktrees, and their upkeep (DESIGN §18, §26, ROADMAP M45).
+          
+          Private, as the pools' sizes are: it decides what runs on the operator's machine. Switching is safe with runs in
+          flight, since a lease always goes back to the pool that made it.
+        ''',
+        'properties': dict({
+          'backend': dict({
+            '$ref': '#/$defs/PoolKind',
+            'default': 'treehouse',
+          }),
+          'git_every_hours': dict({
+            'default': 24,
+            'minimum': 1,
+            'title': 'Git Every Hours',
+            'type': 'integer',
+          }),
+          'git_maintenance': dict({
+            'default': True,
+            'title': 'Git Maintenance',
+            'type': 'boolean',
+          }),
+          'git_max_loose': dict({
+            'default': 10000,
+            'minimum': 0,
+            'title': 'Git Max Loose',
+            'type': 'integer',
+          }),
+          'git_max_packs': dict({
+            'default': 50,
+            'minimum': 0,
+            'title': 'Git Max Packs',
+            'type': 'integer',
+          }),
+          'idle_after_days': dict({
+            'default': 3,
+            'minimum': 1,
+            'title': 'Idle After Days',
+            'type': 'integer',
+          }),
+          'idle_cmd': dict({
+            'additionalProperties': dict({
+              'type': 'string',
+            }),
+            'default': dict({
+            }),
+            'title': 'Idle Cmd',
+            'type': 'object',
+          }),
+          'idle_timeout_minutes': dict({
+            'default': 30,
+            'minimum': 1,
+            'title': 'Idle Timeout Minutes',
+            'type': 'integer',
+          }),
+        }),
+        'title': 'Pools',
+        'type': 'object',
+      }),
+      'retention': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[retention]` table: how long canopy keeps its own history (DESIGN §26). `0` keeps that kind forever.
+          
+          Private: only the operator's own config shortens retention, since an agent that could remove history early could
+          remove the transcript that shows what it did. Read by `canopy gc --dry-run`, and by the pass a live tick runs, which
+          removes files and the journal's rows, and rotates `canopy.log` (ROADMAP M47).
+        ''',
+        'properties': dict({
+          'journal_days': dict({
+            'default': 90,
+            'minimum': 0,
+            'title': 'Journal Days',
+            'type': 'integer',
+          }),
+          'log_keep': dict({
+            'default': 3,
+            'minimum': 0,
+            'title': 'Log Keep',
+            'type': 'integer',
+          }),
+          'log_max_mib': dict({
+            'default': 50,
+            'minimum': 0,
+            'title': 'Log Max Mib',
+            'type': 'integer',
+          }),
+          'memory_days': dict({
+            'default': 30,
+            'minimum': 0,
+            'title': 'Memory Days',
+            'type': 'integer',
+          }),
+          'run_files_days': dict({
+            'default': 30,
+            'minimum': 0,
+            'title': 'Run Files Days',
+            'type': 'integer',
+          }),
+          'tick_files_days': dict({
+            'default': 7,
+            'minimum': 0,
+            'title': 'Tick Files Days',
+            'type': 'integer',
+          }),
+        }),
+        'title': 'Retention',
+        'type': 'object',
+      }),
+      'review': dict({
+        'additionalProperties': False,
+        'description': 'The `[review]` table: which PRs get an adversarial review (DESIGN §21). Every key is private.',
+        'properties': dict({
+          'agent_prs': dict({
+            'default': False,
+            'title': 'Agent Prs',
+            'type': 'boolean',
+          }),
+          'eval_cases': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              '$ref': '#/$defs/EvalCase',
+            }),
+            'title': 'Eval Cases',
+            'type': 'array',
+          }),
+          'low_impact': dict({
+            'default': '',
+            'title': 'Low Impact',
+            'type': 'string',
+          }),
+          'min_severity': dict({
+            'default': 'minor',
+            'enum': list([
+              'blocking',
+              'major',
+              'minor',
+            ]),
+            'title': 'Min Severity',
+            'type': 'string',
+          }),
+          'query': dict({
+            'default': '',
+            'title': 'Query',
+            'type': 'string',
+          }),
+          'settle_minutes': dict({
+            'default': 0,
+            'maximum': 10080,
+            'minimum': 0,
+            'title': 'Settle Minutes',
+            'type': 'integer',
+          }),
+        }),
+        'title': 'Review',
+        'type': 'object',
+      }),
+      'runtime': dict({
+        'additionalProperties': False,
+        'description': 'The `[runtime]` table: agent command templates and timeouts.',
+        'properties': dict({
+          'allow_bash': dict({
+            'additionalProperties': dict({
+              'items': dict({
+                'type': 'string',
+              }),
+              'type': 'array',
+            }),
+            'default': dict({
+            }),
+            'title': 'Allow Bash',
+            'type': 'object',
+          }),
+          'chore_cmd': dict({
+            'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-chore --format json --thinking --title={title}',
+            'title': 'Chore Cmd',
+            'type': 'string',
+          }),
+          'hide_models': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Hide Models',
+            'type': 'array',
+          }),
+          'mcp_servers': dict({
+            '$ref': '#/$defs/McpServers',
+          }),
+          'models': dict({
+            'additionalProperties': dict({
+              'type': 'string',
+            }),
+            'default': dict({
+            }),
+            'title': 'Models',
+            'type': 'object',
+          }),
+          'overseer_cmd': dict({
+            'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-overseer --format json --thinking --title={title}',
+            'title': 'Overseer Cmd',
+            'type': 'string',
+          }),
+          'overseer_temperature': dict({
+            'default': 0.1,
+            'title': 'Overseer Temperature',
+            'type': 'number',
+          }),
+          'overseer_timeout_minutes': dict({
+            'default': 15,
+            'minimum': 1,
+            'title': 'Overseer Timeout Minutes',
+            'type': 'integer',
+          }),
+          'plan_cmd': dict({
+            'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-planner --format json --thinking --title={title}',
+            'title': 'Plan Cmd',
+            'type': 'string',
+          }),
+          'plan_triage_cmd': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; every ticket policy.plan plans is planned, and canopy plan KEY --skip waives one',
+            'not': dict({
+            }),
+          }),
+          'plan_triage_temperature': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; every ticket policy.plan plans is planned, and canopy plan KEY --skip waives one',
+            'not': dict({
+            }),
+          }),
+          'plan_triage_timeout_minutes': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; every ticket policy.plan plans is planned, and canopy plan KEY --skip waives one',
+            'not': dict({
+            }),
+          }),
+          'pr_skill': dict({
+            'default': '',
+            'title': 'Pr Skill',
+            'type': 'string',
+          }),
+          'private_worker_cmd': dict({
+            'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-worker-private --format json --thinking --title={title}',
+            'title': 'Private Worker Cmd',
+            'type': 'string',
+          }),
+          'review_cmd': dict({
+            'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-reviewer --format json --thinking --title={title}',
+            'title': 'Review Cmd',
+            'type': 'string',
+          }),
+          'review_temperature': dict({
+            'default': -1,
+            'title': 'Review Temperature',
+            'type': 'number',
+          }),
+          'review_timeout_minutes': dict({
+            'default': 20,
+            'minimum': 1,
+            'title': 'Review Timeout Minutes',
+            'type': 'integer',
+          }),
+          'routers': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Routers',
+            'type': 'array',
+          }),
+          'sandbox_repos': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Sandbox Repos',
+            'type': 'array',
+          }),
+          'setup_cmd': dict({
+            'default': '',
+            'title': 'Setup Cmd',
+            'type': 'string',
+          }),
+          'setup_timeout_minutes': dict({
+            'default': 30,
+            'minimum': 1,
+            'title': 'Setup Timeout Minutes',
+            'type': 'integer',
+          }),
+          'split_cmd': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; workers file follow-up tickets instead of a split run',
+            'not': dict({
+            }),
+          }),
+          'version': dict({
+            '$ref': '#/$defs/Version',
+            'default': 2,
+          }),
+          'worker_cmd': dict({
+            'default': 'env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --standalone --agent canopy-worker --format json --thinking --title={title}',
+            'title': 'Worker Cmd',
+            'type': 'string',
+          }),
+          'worker_cmd_prefix': dict({
+            'default': '',
+            'title': 'Worker Cmd Prefix',
+            'type': 'string',
+          }),
+          'worker_cmd_suffix': dict({
+            'default': '',
+            'title': 'Worker Cmd Suffix',
+            'type': 'string',
+          }),
+          'worker_timeout_minutes': dict({
+            'default': 45,
+            'minimum': 1,
+            'title': 'Worker Timeout Minutes',
+            'type': 'integer',
+          }),
+        }),
+        'title': 'Runtime',
+        'type': 'object',
+      }),
+      'serve': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[serve]` table: the web UI `canopy loop` serves (DESIGN §22).
+          
+          Every key is private: it opens a listener on the operator's machine, or runs a command there (TRUST_MODEL T8).
+        ''',
+        'properties': dict({
+          'base_path': dict({
+            'default': '',
+            'title': 'Base Path',
+            'type': 'string',
+          }),
+          'bind': dict({
+            'default': '127.0.0.1',
+            'title': 'Bind',
+            'type': 'string',
+          }),
+          'dictation_cmd': dict({
+            'default': '',
+            'title': 'Dictation Cmd',
+            'type': 'string',
+          }),
+          'enabled': dict({
+            'default': True,
+            'title': 'Enabled',
+            'type': 'boolean',
+          }),
+          'port': dict({
+            'default': 8765,
+            'maximum': 65535,
+            'minimum': 1,
+            'title': 'Port',
+            'type': 'integer',
+          }),
+          'url': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Url',
+          }),
+        }),
+        'title': 'Serve',
+        'type': 'object',
+      }),
+      'sessions': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[sessions]` table: whether canopy lists every session the runtime keeps, and finds one by its title.
+          
+          Every key is private: a title is whatever a session was about, the operator's own work in any directory among it,
+          and listing them serves it on the web UI (TRUST_MODEL T6, T7, T8).
+        ''',
+        'properties': dict({
+          'exclude': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Exclude',
+            'type': 'array',
+          }),
+          'search': dict({
+            '$ref': '#/$defs/SessionSearch',
+            'default': 'off',
+          }),
+        }),
+        'title': 'Sessions',
+        'type': 'object',
+      }),
+      'spend': dict({
+        'additionalProperties': False,
+        'description': 'The `[spend]` table: what the operator means to spend on agent runs (DESIGN §11). Read, never enforced.',
+        'properties': dict({
+          'budget_alerts': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'maximum': 1000,
+              'minimum': 1,
+              'type': 'integer',
+            }),
+            'maxItems': 10,
+            'title': 'Budget Alerts',
+            'type': 'array',
+          }),
+          'monthly_budget_usd': dict({
+            'anyOf': list([
+              dict({
+                'minimum': 1,
+                'type': 'integer',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Monthly Budget Usd',
+          }),
+        }),
+        'title': 'Spend',
+        'type': 'object',
+      }),
+      'telemetry': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[telemetry]` table: traces of what canopy does, through OpenTelemetry (DESIGN §12).
+          
+          Every key is private: what canopy records of the operator's machine, and where it sends it, is theirs to choose.
+        ''',
+        'properties': dict({
+          'endpoint': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Endpoint',
+          }),
+          'metrics': dict({
+            '$ref': '#/$defs/Metrics',
+            'default': 'off',
+          }),
+          'resource': dict({
+            'additionalProperties': dict({
+              'type': 'string',
+            }),
+            'default': dict({
+            }),
+            'maxProperties': 32,
+            'title': 'Resource',
+            'type': 'object',
+          }),
+          'traces': dict({
+            '$ref': '#/$defs/Traces',
+            'default': 'off',
+          }),
+        }),
+        'title': 'Telemetry',
+        'type': 'object',
+      }),
+      'tracker': dict({
+        'additionalProperties': False,
+        'description': 'The `[tracker]` table.',
+        'properties': dict({
+          'labels': dict({
+            'items': dict({
+              'type': 'string',
+            }),
+            'minItems': 1,
+            'title': 'Labels',
+            'type': 'array',
+          }),
+          'mcp_server': dict({
+            'default': '',
+            'title': 'Mcp Server',
+            'type': 'string',
+          }),
+          'needs_human_label': dict({
+            'default': 'needs-human',
+            'title': 'Needs Human Label',
+            'type': 'string',
+          }),
+          'private': dict({
+            'default': False,
+            'title': 'Private',
+            'type': 'boolean',
+          }),
+          'provider': dict({
+            'title': 'Provider',
+            'type': 'string',
+          }),
+          'query': dict({
+            'title': 'Query',
+            'type': 'string',
+          }),
+          'query_every_minutes': dict({
+            'default': 0,
+            'minimum': 0,
+            'title': 'Query Every Minutes',
+            'type': 'integer',
+          }),
+          'read_tools': dict({
+            'anyOf': list([
+              dict({
+                'items': dict({
+                  'type': 'string',
+                }),
+                'type': 'array',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Read Tools',
+          }),
+          'ticket_url': dict({
+            'default': '',
+            'title': 'Ticket Url',
+            'type': 'string',
+          }),
+        }),
+        'title': 'Tracker',
+        'type': 'object',
+      }),
+      'trust': dict({
+        'additionalProperties': False,
+        'description': 'The `[trust]` table.',
+        'properties': dict({
+          'authorized_repliers': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Authorized Repliers',
+            'type': 'array',
+          }),
+          'branch_prefix': dict({
+            'default': 'agent/',
+            'title': 'Branch Prefix',
+            'type': 'string',
+          }),
+          'comment_prefix': dict({
+            'default': 'CANOPY:',
+            'title': 'Comment Prefix',
+            'type': 'string',
+          }),
+          'comment_suffix': dict({
+            'default': '',
+            'title': 'Comment Suffix',
+            'type': 'string',
+          }),
+          'commit_prefix': dict({
+            'default': '',
+            'title': 'Commit Prefix',
+            'type': 'string',
+          }),
+          'commit_trailer': dict({
+            'default': True,
+            'title': 'Commit Trailer',
+            'type': 'boolean',
+          }),
+          'commit_trailer_email': dict({
+            'default': 'noreply@canopy.invalid',
+            'title': 'Commit Trailer Email',
+            'type': 'string',
+          }),
+          'commit_trailer_name': dict({
+            'default': 'canopy worker',
+            'title': 'Commit Trailer Name',
+            'type': 'string',
+          }),
+          'done_comment': dict({
+            'default': False,
+            'title': 'Done Comment',
+            'type': 'boolean',
+          }),
+          'max_flaky_kicks': dict({
+            'default': 0,
+            'minimum': 0,
+            'title': 'Max Flaky Kicks',
+            'type': 'integer',
+          }),
+          'pr_label': dict({
+            'deprecated': True,
+            'description': 'Removed: delete it; workers no longer label their PRs, which the branch prefix already marks',
+            'not': dict({
+            }),
+          }),
+          'rebase': dict({
+            'default': False,
+            'title': 'Rebase',
+            'type': 'boolean',
+          }),
+          'review_replies': dict({
+            '$ref': '#/$defs/ReplyMode',
+            'default': 'approve',
+          }),
+          'trusted_reviewers': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Trusted Reviewers',
+            'type': 'array',
+          }),
+        }),
+        'title': 'Trust',
+        'type': 'object',
+      }),
+    }),
+    'title': "canopy's private config file",
+    'type': 'object',
+  })
+# ---

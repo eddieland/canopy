@@ -207,8 +207,10 @@ A model picked in Settings' Models panel is saved the same way, once it is check
 ticket's override is (§13): a session can choose only among the providers the operator already set up.
 
 There is no CLI verb for it: the operator's editor is the CLI's way, and a `canopy config set` would be in reach of
-the overseer's `canopy *` bash rule. Pools: a changed `capacity.slots_per_repo` or `capacity.repo_slots` bounds leases
-from the next tick; making or removing slots is still `canopy workspace sync`, which the page does not run.
+the overseer's `canopy *` bash rule. To help that editor, `canopy config schema` prints a JSON Schema of each file,
+built from the models alone, so it reads no config and holds nothing of the operator's. Pools: a changed
+`capacity.slots_per_repo` or `capacity.repo_slots` bounds leases from the next tick; making or removing slots is still
+`canopy workspace sync`, which the page does not run.
 
 Rejected: a file of canopy's own layered after the private file (a hand edit to the private file would be silently
 overridden), writing the file anew with the stdlib (its comments lost), and writing the user file, whose change would
