@@ -137,7 +137,7 @@ not go in the middle of the sequence.
 - [The comment on a done ticket](DONE_COMMENTS.md): the one comment canopy posts of its own, on a public ticket it
   marks done.
   - [46. The comment on a done ticket](DONE_COMMENTS.md#46-the-comment-on-a-done-ticket)
-- [A code outline for agents](OUTLINE.md): the tree of a repository's code a worker's prompt starts with, opened
+- [A code outline for agents](OUTLINE.md): the tree of a repository's code a run's prompt starts with, opened
   where its work is.
   - [47. A code outline for agents](OUTLINE.md#47-a-code-outline-for-agents)
 
