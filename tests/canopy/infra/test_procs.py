@@ -317,6 +317,30 @@ def test_a_streamed_run_measures_its_longest_silence() -> None:
     assert SubprocessRunner().run(["true"]).longest_quiet is None
 
 
+def test_a_callback_that_raises_stop_ends_the_child_as_a_timeout_with_its_reason() -> None:
+    """The group goes, the result says why, and lines printed before the kill still reach the callback."""
+    pids: list[int] = []
+    seen: list[str] = []
+
+    def take(line: str) -> None:
+        seen.append(line)
+        if line == "two\n":
+            raise procs.Stop("enough")
+
+    started = time.monotonic()
+    result = SubprocessRunner().run(
+        ["sh", "-c", "echo one; echo two; echo three; exec sleep 30"],
+        timeout=30,
+        on_start=pids.append,
+        on_line=take,
+    )
+    assert time.monotonic() - started < 10
+    assert (result.stopped, result.timed_out, result.stalled, result.ok) == ("enough", True, False, False)
+    assert result.killed == " (stopped)"
+    assert seen[:2] == ["one\n", "two\n"]
+    assert not procs.alive(pids[0])
+
+
 def test_idle_timeout_is_only_with_a_streamed_pipe() -> None:
     with pytest.raises(ValueError, match="idle_timeout"):
         SubprocessRunner().run(["true"], idle_timeout=1)

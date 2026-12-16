@@ -603,6 +603,40 @@ def test_a_worker_that_keeps_printing_is_not_ended_by_stall_minutes(scenario: Sc
     assert "longest silence" in run.printed.out
 
 
+def test_a_worker_past_max_run_cost_usd_ends_as_a_timeout_that_names_the_spend(
+    scenario: Scenario,
+    git_pool: GitPool,
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+) -> None:
+    """Its first model call costs past the ceiling, so it is ended then, not at its timeout, and keeps what it spent."""
+    scenario.configures(runtime={"max_run_cost_usd": 1})
+    started = time.monotonic()
+    run = scenario.run(worker=worker_does(sleep=60, step_cost="5"))
+    assert time.monotonic() - started < 30
+    assert run.status == "timeout"
+    note = "the worker was stopped at $5.00, past runtime.max_run_cost_usd of $1"
+    assert json.loads(present(run.row.result_json)) == {"harness": note}
+    assert run.row.cost_usd == 5
+    assert all(s["status"] == "available" for s in pool(treehouse_state))
+    [item] = attention.from_runs(conn)
+    assert (item.ticket_key, item.reason) == ("PROJ-1", "unknown_result")
+    assert re.search(r"--- worker exit -?\d+ \(stopped\) ---", run.printed.out)
+
+
+@pytest.mark.parametrize(
+    "step_cost",
+    [
+        pytest.param("0.125", id="under-the-ceiling"),
+        pytest.param('"unknown"', id="no-readable-cost"),
+    ],
+)
+def test_a_worker_max_run_cost_usd_does_not_stop(scenario: Scenario, git_pool: GitPool, step_cost: str) -> None:
+    scenario.configures(runtime={"max_run_cost_usd": 1})
+    run = scenario.run(worker=worker_does(step_cost=step_cost))
+    assert run.status == "done"
+
+
 def test_existing_branch_on_origin_is_continued(scenario: Scenario, git_pool: GitPool) -> None:
     seed = git_pool.slots[1]
     git("checkout", "--quiet", "-b", "agent/PROJ-1-work", "origin/main", cwd=seed)

@@ -249,6 +249,7 @@ def _work(ctx: Context, run: records.ChoreRun, out: TextIO, log: logs.TickAdapte
                 agent="chore",
                 fields={"chore_run_id": run_id},
                 version=ctx.config.runtime.version,
+                max_cost_usd=ctx.config.runtime.max_run_cost_usd,
             ),
         )
     out.write(f"\n--- chore stderr ---\n{done.stderr}\n")

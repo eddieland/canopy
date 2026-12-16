@@ -952,6 +952,11 @@ class Runtime(Section):
     #: for no such bound (TRUST_MODEL T3). The runtime prints a tool call only once it has ended, so it must be longer
     #: than the longest command a worker runs, and below each of the three timeouts above, or it could never fire first.
     stall_minutes: Annotated[Count, Scope.PRIVATE] = 0
+    #: In US dollars: what one agent run may spend, as its runtime prices each model call, before canopy ends it as it
+    #: ends one that timed out (TRUST_MODEL T3). None, the default, sets no such bound. It covers worker, planner,
+    #: task, review, and chore runs, not the overseer's, and a run overshoots it by at most the call in flight; a run
+    #: whose events give no readable cost is never stopped by it.
+    max_run_cost_usd: Annotated[Annotated[StrictFloat, Field(gt=0)] | None, Scope.PRIVATE] = None
     # The skill workers open PRs with, instead of the GitHub MCP; empty means the MCP (DESIGN §8). Private: it
     # chooses what workers are told to do, which a shared workspace file must not (TRUST_MODEL T7).
     pr_skill: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_skill_name)] = ""

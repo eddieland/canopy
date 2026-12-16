@@ -466,6 +466,7 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
                 agent="reviewer",
                 fields={"review_run_id": run_id},
                 version=ctx.config.runtime.version,
+                max_cost_usd=ctx.config.runtime.max_run_cost_usd,
             ),
         )
     out.write(f"\n--- reviewer stderr ---\n{done.stderr}\n")

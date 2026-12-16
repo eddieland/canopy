@@ -82,6 +82,10 @@ worker_timeout_minutes = 45
 # only once it has ended, so a long shell command reads as silence: set it longer than the longest command a worker
 # runs, and below each timeout. Each run log's footer says the longest silence its run had, to choose it by.
 # stall_minutes = 10
+# Optional: in US dollars, end an agent run once it has spent more than this, as a timeout ends it, so a worker stuck in
+# a loop of tool calls stops there (TRUST_MODEL T3). Unset, the default, is off. The overseer's run is not covered, and
+# a run whose runtime prints no cost is stopped only by its timeout.
+# max_run_cost_usd = 10
 # Optional: a skill of yours that workers open PRs with, and in no other way, instead of the GitHub MCP (DESIGN §8).
 # Put it where your runtime reads skills (a $HOME skill must be a single SKILL.md), and any program it runs on the PATH
 # of the shell that runs canopy. If a worker cannot find it, the run fails rather than using the MCP.

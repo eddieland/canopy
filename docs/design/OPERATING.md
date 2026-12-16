@@ -96,7 +96,8 @@ sink that takes
 percentages of the budget, each told once a month: one message for the highest reached, and only for more dollars than
 the sink was last told, so a raised budget or an added alert is news when the month reaches it and a lowered one is not.
 It is a number to watch, never a brake: nothing pauses or refuses a run over it (ROADMAP's deferred spend-paced loop
-would be that).
+would be that). The one brake on spend is per run: `runtime.max_run_cost_usd`, unset by default, ends a run whose
+spend passes it as a timeout ends one (§15).
 
 `canopy health` reads the same window for how runs ended: each kind's runs by status and cost, the newest failures,
 every failure grouped by the harness's note on it (an agent's own words never repeat, so they count as one `other`),
@@ -647,7 +648,8 @@ open item is never notified twice, and an item that returns after going away is 
   authorized reply (§14), and every kind's attempt limit in code stops an overseer that redispatches anyway (D030).
 - Worker exits without a result, times out, reports `failed`, or leaves commits unpushed: `_run` returns the slot and
   records the status; the ticket goes to attention (§14). A run that prints nothing for `runtime.stall_minutes`, when
-  set, is ended as a timeout, its note naming the silence rather than the timeout.
+  set, is ended as a timeout, its note naming the silence rather than the timeout; one whose spend passes
+  `runtime.max_run_cost_usd` likewise, its note naming what it spent.
 - Stale lease without a run: returned in reconcile.
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer

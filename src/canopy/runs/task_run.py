@@ -649,6 +649,7 @@ def _run_agent(
         agent="task",
         fields={"task_run_id": run.id},
         version=ctx.config.runtime.version,
+        max_cost_usd=ctx.config.runtime.max_run_cost_usd,
     )
 
     def start(again: ask_again.Again | None) -> procs.Result:

@@ -96,6 +96,7 @@ def run(
         stderr=_lines(done.stderr) + more.stderr,
         timed_out=more.timed_out,
         stalled=more.stalled,
+        stopped=more.stopped,
         returncode=more.returncode if more.timed_out else done.returncode,
         longest_quiet=_longest(done.longest_quiet, more.longest_quiet),
     )

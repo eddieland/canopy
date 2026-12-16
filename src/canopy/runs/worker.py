@@ -63,6 +63,7 @@ from canopy.core import (
     plan_metrics,
     plans,
     pools,
+    progress,
     records,
     replies,
     review_answers,
@@ -1060,7 +1061,8 @@ class _Progress:
     What they say so far is recorded on the run, so a running run shows its session, what it has spent, its latest
     tool call, its card, with the tool calls since, and the operator's messages it fetched (DESIGN §44). A line comes
     on `_run`'s own thread, so this may use the journal connection. A journal write that fails is logged, not raised:
-    raising would kill the worker, and the session and spend are recorded again when it ends.
+    raising would kill the worker, and the session and spend are recorded again when it ends. Once what it has spent
+    passes `runtime.max_run_cost_usd`, it raises `procs.Stop` to end the worker (`progress.check_cost`).
     """
 
     def __init__(self, ctx: Context, run_id: int, out: TextIO, log: logs.TickAdapter) -> None:
@@ -1089,6 +1091,7 @@ class _Progress:
             self.log.warning("worker progress not recorded", extra={"run_id": self.run_id, "error": str(e)})
         if change.started:
             self.log.info("worker session started", extra={"run_id": self.run_id, "session_id": change.session_id})
+        progress.check_cost(change.usage, self.ctx.config.runtime.max_run_cost_usd)
 
 
 def _plan(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, log: logs.TickAdapter) -> Outcome:
