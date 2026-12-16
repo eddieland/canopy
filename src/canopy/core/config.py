@@ -2001,8 +2001,8 @@ ChoreName = Annotated[str, AfterValidator(_chore_name)]
 type Outline = Literal["off", "tree"]
 #: The fewest and the most characters an outline may be bounded to: room for a few dozen lines, and no more than a
 #: prompt can carry beside its work.
-MIN_OUTLINE_CHARS = 500
-MAX_OUTLINE_CHARS = 50_000
+MIN_OUTLINE_CHARS: Final = 500
+MAX_OUTLINE_CHARS: Final = 50_000
 
 
 class Index(Section):

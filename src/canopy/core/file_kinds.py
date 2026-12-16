@@ -20,8 +20,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Final
 
-from canopy.core.vocab import FileKind
 from canopy.core.path_patterns import covers
+from canopy.core.vocab import FileKind
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping

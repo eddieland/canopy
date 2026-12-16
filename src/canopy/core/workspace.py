@@ -12,7 +12,6 @@ web UI's branch links. A branch URL is only ever a link.
 
 from __future__ import annotations
 
-import fnmatch
 import re
 import tomllib
 from collections.abc import Container, Mapping, Sequence

@@ -8,6 +8,7 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Final
 
 from canopy.core import db
 from canopy.core.vocab import ResumeReason, RunKind, RunStatus
@@ -17,9 +18,9 @@ from tests.canopy.helpers import BRANCH, KEY, LABEL, commit_and_push, context, w
 from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
 from tests.conftest import TRACKER_SOURCE, CanopyEnv, GitPool, git
 
-HEADING = "## Code outline"
+HEADING: Final = "## Code outline"
 #: A repository's files, as its base branch holds them.
-FILES = (
+FILES: Final = (
     "README.md",
     "services/billing/invoices/render.py",
     "services/billing/invoices/totals.py",
@@ -27,7 +28,7 @@ FILES = (
     *(f"services/shipping/carrier_{n:02}_rate_table.py" for n in range(12)),
     *(f"vendor/third_party_library_{n:02}.py" for n in range(30)),
 )
-TREE = {"index": {"outline": "tree", "outline_chars": 500}}
+TREE: Final = {"index": {"outline": "tree", "outline_chars": 500}}
 
 
 def tracked(origin: Path, slots: Sequence[Path], tmp_path: Path, files: Sequence[str] = FILES) -> None:

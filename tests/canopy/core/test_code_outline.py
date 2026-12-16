@@ -7,6 +7,7 @@ git's objects, here a repository made by hand.
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -18,7 +19,7 @@ from canopy.infra import procs
 from tests.conftest import HERMETIC_GIT, git
 
 #: A repository's tree, written by hand: a service with two packages, their tests, and some docs.
-TREE = Listing(
+TREE: Final = Listing(
     (
         "README.md",
         "pyproject.toml",
