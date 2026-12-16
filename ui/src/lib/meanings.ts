@@ -49,6 +49,7 @@ export const REASON_MEANINGS: Readonly<Record<string, string>> = {
     model_missing: 'The runtime does not list the model chosen, so nothing runs on it: choose another, or fix it.',
     model_list_failed: 'The runtime’s list of models could not be read, so nothing runs: fix the runtime.',
     git_too_old: 'The git on PATH is too old for canopy’s commit hooks: upgrade it.',
+    trial_ended: 'A model trial drew its last ticket: read `canopy trial report worker`, then remove the trial.',
     task_ticket_unrecorded: 'A task’s run named a ticket canopy did not record: reply to the task, or start it.',
     canopy_unavailable:
         'The server of the overseer’s tools did not answer, so the overseer did not run: fix the install.',
