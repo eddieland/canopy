@@ -54,7 +54,7 @@ from canopy.core import (
 from canopy.core.config import render_command
 from canopy.core.items import one_line
 from canopy.core.vocab import Decider, TickStatus
-from canopy.infra import lock, logs, metrics, procs, resources, tracing
+from canopy.infra import lock, logs, metrics, procs, resources, text, tracing
 from canopy.loop import (
     acknowledge,
     archive,
@@ -1279,8 +1279,9 @@ def _halt(ctx: Context, tick_id: int, log: logs.TickAdapter, *, overseer: bool) 
         status, summary, said = refused
         then = "The next tick looks it up again"
         if said:
-            # Last, so a notification that cuts the detail keeps canopy's own words first.
-            then += f". {invocation.NAME} printed on stderr, ending:\n{said}"
+            # Last, so a notification that cuts the detail keeps canopy's own words first; quoted, since the
+            # runtime's stderr is not canopy's words (TRUST_MODEL T1).
+            then += f". {invocation.NAME} printed on stderr, ending:\n{text.quoted(said)}"
     else:
         return None
     _harness_item(ctx, tick_id, None, status, f"{summary}; the overseer did not run. {then}")

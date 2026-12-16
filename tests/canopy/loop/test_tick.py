@@ -765,10 +765,10 @@ def test_an_overseers_model_the_runtime_does_not_list_closes_the_tick_without_it
     log_lines = [json.loads(line) for line in (scenario.env.state_dir / "canopy.log").read_text().splitlines()]
     stderr = [line["stderr"] for line in log_lines if line.get("tick_id") == failed.tick.id and "stderr" in line]
     if scenario.env.runtime == Version.ONE:
-        # The item, and the log, say what the runtime printed on stderr, after canopy's own words.
+        # The item, and the log, say what the runtime printed on stderr, after canopy's own words, the item quoting it.
         assert untimed(item.detail) == (
             f"{summary}; the overseer did not run. The next tick looks it up again. OpenCode printed on stderr, "
-            "ending:\nstarting\nError: something broke"
+            "ending:\n> starting\n> Error: something broke"
         )
         assert stderr == ["starting\nError: something broke"]
     else:
