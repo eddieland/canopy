@@ -1,6 +1,7 @@
 """The `review-run` tool's reviews: guards, a slot, the reviewer's prompt, and the detached `_review` (DESIGN §21).
 
-A review is keyed by its PR and commit, and by its persona when the operator chose several for the PR (`due`, §31).
+A review is keyed by its PR and commit, and by its persona or model when the operator chose several for the PR (`due`,
+§31, §13).
 The guards hold one `done` review per commit, a per-PR limit (the policy's plus the operator's grants, `grants.py`),
 which each review counts against, a commit's settle time (`settle.py`), a daily limit, and `max_reviews` within
 `max_workers`, whatever the overseer asks for, less what the harness's dispatches to come hold ahead of it (`Reserved`).
@@ -13,7 +14,7 @@ import contextlib
 import json
 import re
 import sys
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -88,6 +89,11 @@ class Request:
     persona: str | None = None
     #: Every persona the operator chose for the PR, each reviewed on its own: reviews in them run side by side.
     among: AbstractSet[str] = frozenset()
+    #: The model this review runs on, one of several the operator chose for the PR's request (`due`); None for the one
+    #: `_check_model` chooses.
+    model: str | None = None
+    #: Every model the operator chose for the PR's request, each reviewed on its own: reviews on them run side by side.
+    models: AbstractSet[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -157,27 +163,32 @@ def holder(run_id: int) -> str:
 
 
 def due(ctx: Context, request: Request) -> list[Request]:
-    """Return the reviews `request` starts now: one in each persona the operator chose for the PR still owed one.
+    """Return the reviews `request` starts now: one in each persona, or on each model, chosen for the PR still owed one.
 
-    The operator chooses several for one of the loop's own PRs in `[personas] reviewers`, and for another PR on its
-    review request (DESIGN §31); any other PR gets one review, in its reviewer's persona (`_persona`). A persona is owed
-    a review until it has a `done` one of this commit, or, on a request, one since the request was made. A persona
-    whose review is running comes last, so the reviews it does not block start first.
+    The operator chooses several personas for one of the loop's own PRs in `[personas] reviewers`, and for another PR
+    on its review request (DESIGN §31), or several models on that request (§13); any other PR gets one review, in its
+    reviewer's persona (`_persona`). A persona or model is owed a review until it has a `done` one of this commit, or,
+    on a request, one since the request was made. One whose review is running comes last, so the reviews it does not
+    block start first.
 
     Returns:
-        The reviews, each naming its persona and every persona chosen for the PR, in the order the operator chose them;
-        `request` alone when no persona is chosen.
+        The reviews, each naming its persona or model and every one chosen for the PR, in the order the operator chose
+        them; `request` alone when none is chosen.
 
     Raises:
-        Refusal: (`reviewed`) personas were chosen, and each has had its review.
+        Refusal: (`reviewed`) personas or models were chosen, and each has had its review.
     """
     since: str | None = None
+    models: list[str] = []
     if request.ticket is not None:
         chosen = personas.reviewers_of(ctx.conn, ctx.config, request.ticket)
     else:
         found = review_requests.open_request(ctx.conn, request.pr)
         chosen: list[str] = review_requests.personas_of(ctx.conn, found.id) if found is not None else []
+        models = review_requests.models_of(ctx.conn, found.id) if found is not None else []
         since = found.created_at if found is not None else None
+    if models:
+        return _due_on_models(ctx, request, chosen, models, since=since)
     if not chosen:
         return [request]
     runs = review_runs.review_runs_of(ctx.conn, request.pr)
@@ -192,6 +203,37 @@ def due(ctx: Context, request: Request) -> list[Request]:
     running = {r.persona for r in runs if r.status is ReviewRunStatus.RUNNING}
     owed.sort(key=lambda name: name in running)
     return [replace(request, persona=name, among=frozenset(chosen)) for name in owed]
+
+
+def _due_on_models(
+    ctx: Context,
+    request: Request,
+    chosen: Sequence[str],
+    models: Sequence[str],
+    *,
+    since: str | None,
+) -> list[Request]:
+    """The reviews a request with several models starts now: one on each still owed one, in its one persona if chosen.
+
+    Returns:
+        The reviews, each naming its model and every model chosen, those whose review is running last.
+
+    Raises:
+        Refusal: (`reviewed`) each model has had its review.
+    """
+    runs = review_runs.review_runs_of(ctx.conn, request.pr)
+    owed = models_owed_by(runs, request.sha, models, since=since)
+    if not owed:
+        raise Refusal(
+            "reviewed",
+            f"each model chosen for this PR ({', '.join(models)}) has reviewed {request.sha[:12]} or has since the "
+            "request; one review per commit per model",
+        )
+    running = {r.model for r in runs if r.status is ReviewRunStatus.RUNNING}
+    owed.sort(key=lambda name: name in running)
+    persona = chosen[0] if chosen else None
+    among = frozenset(chosen)
+    return [replace(request, persona=persona, among=among, model=m, models=frozenset(models)) for m in owed]
 
 
 def reviewed_at(runs: Iterable[records.ReviewRun], sha: str, chosen: Collection[str]) -> bool:
@@ -225,6 +267,27 @@ def owed_by(
         name
         for name in chosen
         if not any(r.persona == name and (r.sha == sha or (since is not None and r.started_at >= since)) for r in done)
+    ]
+
+
+def models_owed_by(
+    runs: Iterable[records.ReviewRun],
+    sha: str,
+    models: Iterable[str],
+    *,
+    since: str | None = None,
+) -> list[str]:
+    """Return the models of `models` still owed a review of commit `sha`, given the PR's review runs `runs`.
+
+    Returns:
+        Each model, in `models`' order, with no `done` review on it of `sha` among `runs`, nor one started since
+        `since`.
+    """
+    done = [r for r in runs if r.status is ReviewRunStatus.DONE]
+    return [
+        model
+        for model in models
+        if not any(r.model == model and (r.sha == sha or (since is not None and r.started_at >= since)) for r in done)
     ]
 
 
@@ -323,6 +386,8 @@ def record(
             "repo": repo,
             "persona": request.persona,
             "among": sorted(request.among),
+            "model": request.model,
+            "models": sorted(request.models),
             "context": context,
         }
         return recorded_runs.record(
@@ -350,6 +415,8 @@ def recorded_request(recorded: records.RecordedRun) -> tuple[Request, str | None
         repo=_text(asked.get("repo")),
         persona=_text(asked.get("persona")),
         among=frozenset(str(name) for name in _listed(asked.get("among"))),
+        model=_text(asked.get("model")),
+        models=frozenset(str(name) for name in _listed(asked.get("models"))),
     )
     return request, _text(asked.get("context"))
 
@@ -437,7 +504,8 @@ def _persona(ctx: Context, request: Request) -> personas.Persona:
 def _check_model(ctx: Context, request: Request) -> str | None:
     """Return the model a review's reviewer asks for, refused unless the runtime lists it, looked up now (DESIGN §13).
 
-    The model is the one the PR's open review request chose (`canopy start URL --review --model`), else the review's
+    The model is the one `due` named of several the request chose, or the one the PR's open review request chose
+    (`canopy start URL --review --model`), else the review's
     ticket's override for the reviewer, else the one `runtime.models` chooses for the agent `runtime.review_cmd` runs;
     a PR with neither takes config's. The run records it and renders what it recorded. It is never fallen back from,
     as a worker's dispatch is not.
@@ -453,13 +521,14 @@ def _check_model(ctx: Context, request: Request) -> str | None:
     if key is not None:
         models = ticket_models.models_for(ctx.conn, ctx.config, key, "reviewer")
     asked = review_requests.open_request(ctx.conn, request.pr)
-    if asked is not None and asked.model is not None:
-        models = {**models, "reviewer": asked.model}
+    on = request.model or (asked.model if asked is not None else None)
+    if on is not None:
+        models = {**models, "reviewer": on}
     model = agent_models.of_template(models, ctx.config.runtime.review_cmd)
     if model is None:
         return None
     chosen = "in runtime.models"
-    if asked is not None and asked.model is not None:
+    if on is not None:
         chosen = f"for {request.pr}'s review request (`canopy start {request.pr} --review --model`)"
     elif key is not None and ticket_models.override(ctx.conn, key, "reviewer") == model.name:
         chosen = f"for {key}'s reviewer runs (`canopy model {key} --agent reviewer`)"
@@ -757,12 +826,13 @@ def _check_running(
     Raises:
         Refusal: (`running`) a review of the PR is running, recorded, or planned, or a worker on its ticket is.
     """
-    # Reviews in the personas chosen for the PR run side by side, each blocking only another in its own persona.
+    # Reviews in the personas, or on the models, chosen for the PR run side by side, each blocking only another in its
+    # own persona or on its own model.
     running = next(
         (
             r
             for r in db.running_runs(ctx.conn, "review_runs")
-            if r.pr_url == request.pr and (r.persona == request.persona or r.persona not in request.among)
+            if r.pr_url == request.pr and _blocks(request, r.persona, r.model)
         ),
         None,
     )
@@ -775,13 +845,13 @@ def _check_running(
             for r in held
             if r.kind in recorded_runs.HOLDS_REVIEW
             and r.pr_url == request.pr
-            and (r.persona == request.persona or r.persona not in request.among)
+            and _blocks(request, r.persona, _recorded_model(r))
         ),
         None,
     )
     if waiting is not None:
         raise Refusal("running", f"recorded review {waiting.id} of this PR starts once the overseer's run ends")
-    if not request.among and any(d.pr == request.pr for d in planned_reviews):
+    if not request.among and not request.models and any(d.pr == request.pr for d in planned_reviews):
         raise Refusal("running", "this dry run already reviewed this PR")
     if request.ticket is None:
         return
@@ -790,6 +860,28 @@ def _check_running(
     if worker is not None or recorded or any(d.ticket_key == request.ticket for d in planned_runs):
         # A review must not race the push it is meant to judge.
         raise Refusal("running", f"a worker run for {request.ticket} is running; review its PR once it ends")
+
+
+def _blocks(request: Request, persona: str | None, model: str | None) -> bool:
+    """Whether a review of the PR in `persona` on `model`, running or recorded, blocks `request` from starting.
+
+    Returns:
+        True unless it is in another persona, or on another model, of those chosen for the PR.
+    """
+    in_lane = persona == request.persona or persona not in request.among
+    on_lane = model == request.model or model not in request.models
+    return in_lane and on_lane
+
+
+def _recorded_model(recorded: records.RecordedRun) -> str | None:
+    """The model a recorded review was asked to run on, one of several chosen for its PR.
+
+    Returns:
+        The model, or None for a review on none of several, or a recorded run that is no review.
+    """
+    if recorded.kind is not RecordedKind.REVIEW:
+        return None
+    return recorded_request(recorded)[0].model
 
 
 def _check_limits(
@@ -820,6 +912,7 @@ def _check_limits(
             if r.sha == request.sha
             and r.status is ReviewRunStatus.DONE
             and (request.persona is None or r.persona == request.persona)
+            and (request.model is None or r.model == request.model)
         ),
         None,
     )
@@ -830,7 +923,8 @@ def _check_limits(
         raise Refusal(
             "reviewed",
             f"review run {done.id} already reviewed {request.sha[:12]}{found}; one review per commit"
-            + (f" per persona, and it was in {request.persona}" if request.persona is not None else ""),
+            + (f" per persona, and it was in {request.persona}" if request.persona is not None else "")
+            + (f" per model, and it was on {request.model}" if request.model is not None else ""),
         )
     limit = grants.limit(ctx.conn, cfg, request.pr)
     # A recorded review of the PR counts against its limit, as one that started does.

@@ -74,6 +74,8 @@ type Source = Literal["config", "chore", "agent", "default"]
 #: non-zero or times out has done so for a cause that passes (a slow provider, an auth refresh), and the next ask
 #: often reads it, so one such failure neither refuses a run nor skips a tick. As many asks as waits, after the first.
 RETRY_SECONDS: Final[Sequence[float]] = (5.0, 15.0)
+#: The last part of a router's id, as most providers that have one name it, `github-copilot/auto` among them.
+ROUTER_ID: Final = "auto"
 #: The most variants a refusal names of those the model lists.
 _MAX_NAMED: Final = 8
 
@@ -115,6 +117,18 @@ def parse(value: str) -> Model:
     if at and head and VARIANT_RE.fullmatch(tail):
         return Model(head, tail)
     return Model(value)
+
+
+def is_router(model: str, routers: Iterable[str]) -> bool:
+    """Whether `model`, as config spells one, is a router (DESIGN §13): a name a provider serves by picking a model.
+
+    `routers` is `runtime.routers`. As the web UI tells one: by its id, at any variant.
+
+    Returns:
+        True when the last part of its id is `ROUTER_ID`, or `routers` names it, at any variant.
+    """
+    found = parse(model).id
+    return found.rpartition("/")[2] == ROUTER_ID or any(parse(router).id == found for router in routers)
 
 
 def by_agent(models: Mapping[str, str], chores: Mapping[str, str] | None = None) -> dict[str, Model]:

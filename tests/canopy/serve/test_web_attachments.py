@@ -51,7 +51,12 @@ def test_a_file_uploaded_to_an_epic_is_shown_on_its_page_and_removed(ctx: Contex
     assert refused(c.put("/api/epics/1/attachments/spec.md", content=b"x", headers=headers)) == (
         "unknown: canopy has no epic:1"
     )
-    body = {"text": "Move sessions to the new store.", "repos": ["repo"]}
+    # The id the web form draws for each submission, so a retry records the epic once.
+    body = {
+        "text": "Move sessions to the new store.",
+        "repos": ["repo"],
+        "submission": "7d2c9e41-5b3a-4f8e-9c6d-1a2b3c4d5e6f",
+    }
     assert c.post("/api/epics", json=body, headers=headers).status_code == 200
     put = c.put("/api/epics/1/attachments/spec.md", content=DOC.encode(), headers=headers)
     assert put.status_code == 200, put.text

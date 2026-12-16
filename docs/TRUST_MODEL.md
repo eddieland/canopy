@@ -845,8 +845,10 @@ but must be distinguishable:
   change in their own config (`trust.commit_trailer_*`, private), beside the runtime's own attribution if it adds one.
   The harness forms it, never the agent: left as the default, the name credits the model canopy chose for the worker
   (DESIGN §13), as `provider/model (canopy worker)`, and a worker following an approved plan carries a second,
-  `provider/model (canopy planner)`, for the model canopy chose for its planner; a name the operator set is used as
-  set, alone. git adds them, through hooks in canopy's snapshot that a worker's environment points git at (DESIGN §8),
+  `provider/model (canopy planner)`, for the model canopy chose for its planner; a router is named as one,
+  `provider/auto (router, canopy worker)`, since what it routed to is known only after the run, when the run's ticket
+  comment canopy posts names it (DESIGN §29); a name the operator set is used as set, alone. git adds them, through
+  hooks in canopy's snapshot that a worker's environment points git at (DESIGN §8),
   so a worker that forgets them still carries them, and with `trust.commit_prefix` (private) put the operator's prefix,
   which may name the ticket's key, before each subject but a fixup's. They mark commits in the run's slots alone, not
   in a repository its tools make elsewhere, as a test's. They are a mark, not a guard: a worker can commit

@@ -46,6 +46,8 @@ _ATTENTION_REFUSALS: Final = frozenset({f"refused:{RAISED}", f"refused:{UNNAMED}
 _REVIEWED: Final = f"refused:{review_requests.REVIEWED}"
 #: The end each state of a PR that is not open makes of its request.
 _ENDS: Final[Mapping[PrState, str]] = {PrState.MERGED: review_requests.MERGED, PrState.CLOSED: review_requests.CLOSED}
+#: A review owed on a request, by its persona and its model, each None where the operator chose none of several.
+type _Lane = tuple[str | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -235,31 +237,44 @@ def _owed(
     request: records.ReviewRequest,
     runs: Sequence[records.ReviewRun],
     sha: str,
-) -> list[str | None]:
-    """The personas still owed a review of `sha` on `request`, as the `review-run` tool's guards count them.
+) -> list[_Lane]:
+    """The reviews still owed of `sha` on `request`, by persona and model, as the `review-run` tool's guards count them.
 
-    A persona the operator chose for the request is owed one until it has a `done` review of `sha`, or one since the
-    request was made; with none chosen, the reviewer's own is owed one until any review of `sha` is `done`.
+    A persona the operator chose for the request, or a model when it chose several, is owed one until it has a `done`
+    review of `sha`, or one since the request was made; with none chosen, the reviewer's own is owed one until any
+    review of `sha` is `done`.
 
     Returns:
-        The personas owed, in the order chosen; `[None]` for the reviewer's own, owed one; none when none is.
+        The persona and model of each review owed, in the order chosen, None for one not chosen; `[(None, None)]` for
+        the reviewer's own, owed one; none when none is.
     """
     chosen = review_requests.personas_of(conn, request.id)
+    models = review_requests.models_of(conn, request.id)
+    if models:
+        persona = chosen[0] if chosen else None
+        owed = review_start.models_owed_by(runs, sha, models, since=request.created_at)
+        return [(persona, model) for model in owed]
     if chosen:
-        return list(review_start.owed_by(runs, sha, chosen, since=request.created_at))
+        return [(name, None) for name in review_start.owed_by(runs, sha, chosen, since=request.created_at)]
     done = any(r.sha == sha and r.status is ReviewRunStatus.DONE for r in runs)
-    return [] if done else [None]
+    return [] if done else [(None, None)]
 
 
-def _startable(runs: Iterable[records.ReviewRun], owed: Sequence[str | None]) -> bool:
-    """Whether a review in one of the `owed` personas may start beside those of the PR running.
+def _startable(runs: Iterable[records.ReviewRun], owed: Sequence[_Lane]) -> bool:
+    """Whether a review owed, in its persona on its model, may start beside those of the PR running.
 
-    A review running blocks another in its own persona, and every other when it is in one the request did not choose,
-    as the reviewer's own is.
+    A review running blocks another in its own persona or on its own model, and every other when it is in a persona,
+    or on a model, the request did not choose, as the reviewer's own is.
 
     Returns:
         True when one of them is not held by a review running.
     """
-    running = [r.persona for r in runs if r.status is ReviewRunStatus.RUNNING]
-    chosen = {p for p in owed if p is not None}
-    return any(not any(r == p or r not in chosen for r in running) for p in owed)
+    running = [(r.persona, r.model) for r in runs if r.status is ReviewRunStatus.RUNNING]
+    personas = {p for p, _ in owed if p is not None}
+    models = {m for _, m in owed if m is not None}
+
+    def blocks(lane: _Lane, by: _Lane) -> bool:
+        persona, model = by
+        return (persona == lane[0] or persona not in personas) and (model == lane[1] or model not in models)
+
+    return any(not any(blocks(lane, by) for by in running) for lane in owed)

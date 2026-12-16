@@ -214,6 +214,24 @@ def test_the_plan_route_approves_with_a_note_for_the_implement(ctx: Context) -> 
     assert (said.channel, said.body.endswith("\n\nKeep the old flag.")) == ("web", True)
 
 
+def test_the_plan_route_approves_a_split_and_the_plans_page_says_so(ctx: Context) -> None:
+    """As `canopy plan KEY --approve --split`: only of a plan whose `## Split` lists pieces, and only with approve."""
+    c, headers = signed_in_client(ctx)
+    route = f"/api/tickets/{KEY}/plan"
+    whole = proposed(ctx)
+    assert refused(c.post(route, json={"action": "approve", "split": True}, headers=headers)).startswith(
+        f"bad_plan: plan {whole} of {KEY} recommends no split",
+    )
+    assert refused(c.post(route, json={"action": "skip", "split": True}, headers=headers)).startswith("bad_body:")
+    split = proposed(ctx, f"{TEXT}\n## Split\n\n### Piece 1: The API\n\nStep 1.\n\n### Piece 2: The page\n\nStep 2.\n")
+    assert c.post(route, json={"action": "approve", "split": True}, headers=headers).json()["plan"] == split
+    assert present(plans.current(ctx.conn, KEY)).approved_split is True
+    assert c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["plan"]["split_approved"] is True
+    # Approving it again whole takes the split back.
+    assert c.post(route, json={"action": "approve"}, headers=headers).json()["plan"] == split
+    assert c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["plan"]["split_approved"] is False
+
+
 def test_an_edit_saved_from_the_web_is_the_file_approve_takes(ctx: Context) -> None:
     c, headers = signed_in_client(ctx)
     plan_id = proposed(ctx)

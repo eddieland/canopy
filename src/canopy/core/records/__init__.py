@@ -147,6 +147,7 @@ from canopy.core.records.reviews import (
     ReviewHead,
     ReviewHold,
     ReviewRequest,
+    ReviewRequestModel,
     ReviewRequestPersona,
     ReviewRun,
 )
@@ -269,6 +270,7 @@ __all__ = [
     "ReviewHead",
     "ReviewHold",
     "ReviewRequest",
+    "ReviewRequestModel",
     "ReviewRequestPersona",
     "ReviewRun",
     "Row",

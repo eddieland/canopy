@@ -33,6 +33,7 @@ import { EpicLink } from '@/components/epic-link'
 import { FeedbackPlanWaits } from '@/components/feedback-plan-card'
 import { GrantLimits } from '@/components/grant-limits'
 import { Leaf } from '@/components/leaf'
+import { LeftBeforeMerge } from '@/components/left-feedback'
 import { LessonsDue, LessonsWrong, ProposalsWaiting } from '@/components/memory-attention'
 import { ModelAttention } from '@/components/model-attention'
 import { Notice } from '@/components/notice'
@@ -65,6 +66,7 @@ import {
     bySeverity,
     commandOf,
     feedbackPlanOf,
+    leftBeforeMerge,
     modelRefused,
     nextWaiting,
     oldestWaiting,
@@ -990,9 +992,10 @@ function ChoreThread({ name }: { name: string }) {
 
 /**
  * A ticket's item under its head: what its reason asks first (a broken run's row and any grant it is stuck at, the
- * PR's link out, or the ticket's models for a run refused its own), then the ticket's answer (`TicketAnswer`): its
- * conversation, the reply form (`ReplyForm`), and the ticket's verbs and any other grant as a quiet row under them. On
- * a reason that asks for nothing else, the verbs lead instead, as what the item asks for.
+ * PR's link out, with the feedback left on it under that while it waits on your merge, or the ticket's models for a
+ * run refused its own), then the ticket's answer (`TicketAnswer`): its conversation, the reply form (`ReplyForm`), and
+ * the ticket's verbs and any other grant as a quiet row under them. On a reason that asks for nothing else, the verbs
+ * lead instead, as what the item asks for.
  */
 function Thread({
     item,
@@ -1028,6 +1031,12 @@ function Thread({
                 />
             )}
             {asks === 'pull-request' && <PullRequestAction item={item} units={data.units} />}
+            {/* Where the merge is decided, what the loop left on its PR with no worker, to read first. */}
+            <LeftBeforeMerge
+                ticketKey={ticket.key}
+                items={leftBeforeMerge(item, data.left_feedback)}
+                className="border-b"
+            />
             {asks === 'drafts' && <DraftsAction item={item} ticketKey={ticket.key} drafts={data.drafts} />}
             {asks === 'model' && <ModelAttention ticketKey={ticket.key} models={data.models} />}
             {leads && <TicketVerbs ticket={ticket} limits={data.limits} place="lead" testId="attention-actions" />}

@@ -173,6 +173,7 @@ PROMPT_VALUES: Final = {
     "PLAN": None,
     "REASONS": "- `review`: review comments to address.",
     "FOLLOW_UPS": prompts.follow_ups(5, ["repo"], needs_human="needs-human", labels=["agent-ready-alice"]),
+    "SPLIT": prompts.SPLIT_ADVICE,
     # How comments reach GitHub under `trust.review_replies = "post"`, the text the prompts held before (DESIGN §29).
     **replies.posted_values("In every comment and reply you post, start it with `CANOPY:` and a space.", "needs-human"),
 }
@@ -1230,6 +1231,14 @@ def with_events(env: CanopyEnv, agent: str) -> None:
     text = env.user_file.read_text()
     if f"--agent {agent} --format json" not in text:
         env.write_user(text.replace(f"--agent {agent} ", f"--agent {agent} --format json ", 1))
+
+
+@contextmanager
+def report_events(env: CanopyEnv) -> Iterator[None]:
+    """Have the worker's template ask for OpenCode's JSON events, as the default does, with session `ses_w1`."""
+    with_events(env, "canopy-worker")
+    with scripted("WORKER", {}, {"session": "ses_w1"}):
+        yield
 
 
 def with_rebase(env: CanopyEnv) -> None:

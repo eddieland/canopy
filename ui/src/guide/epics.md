@@ -34,9 +34,10 @@ Write it as you would a reply, with the same toolbar, and the same microphone wh
 **Submit**, or the send key, records it and opens the epic's page, `queued`: the next tick starts its plan run, before
 the overseer, within `capacity.max_workers`. A submission refuses as the command does, naming the guard: an empty goal,
 a repository the workspace hasn't got, a project or tracker epic that isn't a plain key, and anything sent from inside
-a tick or a run. Should the server still refuse a file after the epic is recorded, say because someone lowered a limit
-between your choosing it and your pressing Submit, the epic stands, the other files are attached, and a toast names
-the one that wasn't: attach it on the epic's page before the next tick, or reply once it is.
+a tick or a run. Submitting again after an unclear failure, say a dropped connection, files the epic once. Should the
+server still refuse a file after the epic is recorded, say because someone lowered a limit between your choosing it and
+your pressing Submit, the epic stands, the other files are attached, and a toast names the one that wasn't: attach it on
+the epic's page before the next tick, or reply once it is.
 
 From the shell it is the same:
 
@@ -204,7 +205,11 @@ While the plan waits on you, its foot, stuck to the bottom of the window as you 
   say in your own editor, canopy refuses (`stale`) and the page reads it again, so you approve what you read and
   nothing else. It also refuses a plan whose ids won't read (`bad_outline`) or that brings back an id an earlier
   approval dropped (`reused_id`). Approved, it says what changed since the plan you approved before, by id: added,
-  removed, changed. Then the epic's board leads with the approved breakdown.
+  removed, changed. Under that it names the members the change reached, held first: held members wait on you, each
+  linked to its plan's page to approve again; the stale and the told take care of themselves. Nothing built is
+  rewritten: a branch already pushed hears the news rather than getting a surprise refactor. A change that reached no
+  member names none, and the list lives only in that moment, so read it before you leave. Then the epic's board leads
+  with the approved breakdown.
 - **Ask for changes** sends the note you write beside it as a reply, which the next plan run reads. It says what that
   starts: the next tick's plan run, the next one after the run at work, or none at all once the epic has had
   `policy.max_plan_attempts`. Until a run picks it up, a band under the title says you asked. Approving in the
