@@ -119,6 +119,18 @@ worker_timeout_minutes = 45
 # overseer = "provider/model"
 # chore = "provider/model"      # every chore without a model of its own
 
+# Optional: a ticket's workers on a model chosen by the size of its approved plan, in place of runtime.models.worker.
+# The first rule whose every fact holds chooses, once, at the ticket's first implement after its plan is approved; its
+# resumes keep that model, and the run records the rule. A ticket's override comes first. Facts: steps_at_least and
+# steps_at_most, the plan's `### Step` headings as canopy counts them, and effort (small, medium, large), the planner's
+# judgment, which counts only on a plan you approved. A model not listed refuses the run, as runtime.models' does.
+# [[runtime.worker_model_rules]]
+# when = { steps_at_least = 3 }
+# model = "provider/strong-model@high"
+# [[runtime.worker_model_rules]]
+# when = { effort = "small" }
+# model = "provider/cheap-model"
+
 # Optional: MCP servers of your runtime config that canopy's runs never start, such as ones an agent never uses that
 # are slow to start; your own sessions still start them. `disabled` holds for every role; a role's own table, with the
 # roles of [runtime.models], takes its place for that role. Not the tracker's server but for the overseer, nor the
