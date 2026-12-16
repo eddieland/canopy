@@ -225,8 +225,9 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
    `json_extract(c.settings, '$.policy.max_follow_ups')` from `runs r` joined to `ticks t on t.id = r.tick_id`, then
    to `effective_configs c on c.digest = t.config_digest`. A run whose tick has no `config_digest` ran before canopy
    recorded its config: its cap is unknown, so leave it out of any comparison with the cap. Read `tracker.labels` the
-   same way: canopy judges a label against the queue labels of the tick that read it, so a label taken out of
-   `tracker.labels` before a read is not counted. If the queue labels changed in the window, say so beside the counts.
+   same way: canopy judges a label against the queue labels in force when it read the ticket, so a label taken out of
+   `tracker.labels` before a read is not counted. A read between ticks has no tick of its own: take the last tick
+   before it. If the queue labels changed in the window, say so beside the counts.
    These are the follow-ups canopy recorded. An entry a run reported past the cap, or that failed a check, was
    refused and never recorded; each run keeps up to 20 refused keys, and a count of the rest, in `runs.result_json`
    under `follow_ups_unrecorded`. Draw no conclusion about the ones it only counts.
@@ -261,10 +262,10 @@ Count what became of the follow-up tickets canopy's workers filed in the last 60
    - closed without work: closed_at is set, or read_state is `closed`, never labeled, no run; by closed_as, `done`
      (finished outside canopy), `declined` (not planned or a duplicate), and NULL (the tracker did not say, or the
      read came before canopy kept these fates);
-   - unread: read_at is NULL, or misses is 3 or more and read_at is not after asked_at. One filed before canopy
+   - unread: read_at is NULL, or misses is 3 or more and read_at is before asked_at. One filed before canopy
      kept these fates fills in on its first read. One with 3 misses was not read whole three times in a row: it may
      be deleted, moved, or out of canopy's reach, or the reads may have been partial, and the journal cannot tell
-     which. One read whole after its last ask was read after all: sort it by that read. Count the unread apart, never
+     which. One read whole at or after its last ask was read: sort it by that read. Count the unread apart, never
      as untouched;
    - untouched: read_state is `open`, never labeled, no run.
 
