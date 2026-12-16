@@ -55,6 +55,9 @@ class PlanSummary(Model):
     none when it said neither. A plan that recommends one, or says neither, waits on the operator."""
     split_reason: str | None = None
     """Its planner's one line on why, given with `split`."""
+    split_approved: bool = False
+    """Whether the operator approved its split rather than the plan whole: its implement does the first piece and
+    files the rest as follow-ups. Never the planner's."""
     steps: int | None = None
     """Its `### Step` headings as its planner wrote it, which canopy counts; none when it could not be measured."""
     large: bool = False
@@ -161,6 +164,10 @@ class PlanAction(Model):
     message: Annotated[str, Field(max_length=plans.MAX_NOTE + 1000)] | None = None
     """With `approve`, the operator's note for its implement, written on the ticket with the approval, as `--message`.
     Bounded again in code."""
+    split: bool | None = None
+    """With `approve` and true, approve the plan's split rather than the plan whole, as `--split`: its implement does
+    the first piece its `## Split` lists and files the rest as follow-ups. Refused `bad_plan` for a plan that lists
+    fewer than two pieces. None or false approves it whole."""
 
 
 class PlanChanged(Model):
