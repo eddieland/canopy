@@ -69,7 +69,7 @@ def test_an_unknown_or_stopped_epic_takes_no_attachment(scenario: Scenario, tmp_
     source = tmp_path / "spec.md"
     source.write_text(SPEC)
     assert (
-        "attach refused (unknown): canopy has no epic:1"
+        "attach refused (unknown): canopy has no epic:1 to attach to"
         in scenario.operator("attach", "epic:1", str(source), code=1).err
     )
     assert operator("epic", "submit", "Move sessions to the new store.") == 0

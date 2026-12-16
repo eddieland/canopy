@@ -205,7 +205,9 @@ def test_asking_for_changes_is_a_reply_and_says_what_starts_the_next_plan_run(ba
     assert (working["running_run"], working["plan_runs"]) == (run_id, 3)
     assert c.get(f"/api/epics/{PROPOSED}/plans").json()["changes_asked"] is None
     assert refused(c.post(route, json={**REPLY, "body": " "}, headers=headers)) == "bad_body: the reply is empty"
-    assert refused(c.post("/api/epics/99/replies", json=REPLY, headers=headers)) == "unknown: canopy has no epic:99"
+    assert refused(c.post("/api/epics/99/replies", json=REPLY, headers=headers)) == (
+        "unknown: canopy has no epic:99 to reply to"
+    )
 
 
 def test_both_writes_are_refused_inside_a_run(backend: Backend) -> None:

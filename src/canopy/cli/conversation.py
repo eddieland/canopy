@@ -64,7 +64,7 @@ from canopy.infra.text import one_line
 from canopy.loop import attention, readback
 from canopy.loop.render import phase_of
 from canopy.reviews import grants, review_requests
-from canopy.runs import drafts, feedback_items, feedback_plans, follow_ups, halt, policy
+from canopy.runs import attachments, drafts, feedback_items, feedback_plans, follow_ups, halt, policy
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
@@ -225,7 +225,8 @@ def cmd_start(
 
     A ticket started here has no queue label, and nothing canopy writes reaches it. Its conversation, the workers'
     reports and questions and your replies, stays in canopy's journal: read it with `canopy show`, answer with
-    `canopy reply`.
+    `canopy reply`. It stays private whatever labels it carries, and `canopy stop` does not change that: a ticket to be
+    worked publicly is labeled, never started. To give its first run a file, `canopy attach` it first.
 
     With --plan, a planner writes down how the work will be done first, and nothing is implemented until you approve
     it with `canopy plan KEY --approve`, whatever `policy.plan` says.
@@ -978,7 +979,15 @@ def _show_ticket(ctx: Context, key: str, *, every_plan: bool) -> None:
     ticket = db.get_ticket(ctx.conn, key)
     record = conversation.start_of(ctx.conn, key)
     if ticket is None and record is None:
-        raise CliError(f"canopy has no record of {key}")
+        held = conversation.Ref(conversation.TICKET, key)
+        if not attachments.of(ctx.conn, held):
+            raise CliError(f"canopy has no record of {key}")
+        # Attached before any tick saw it (DESIGN §22): a mistyped key shows here, and `canopy detach` takes it back.
+        click.echo(
+            f"{key}: not seen yet; its first run gets these, once its queue label or `canopy start` brings it in",
+        )
+        attachments_cli.listed(ctx, held)
+        return
     if record is None:
         how = "public: its queue label authorizes it; its conversation is on the ticket, and copied here"
     else:
