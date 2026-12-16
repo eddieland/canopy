@@ -51,7 +51,7 @@
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/router-cli": "1.168.2",
     "@tanstack/router-plugin": "1.170.1",
