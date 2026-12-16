@@ -413,6 +413,9 @@ If code and the design disagree, the design doc wins until a decision entry says
 
 - The checks and tests the change reaches pass (Toolchain), and CI passes.
 - New behavior has a test using the fakes.
+- A state the change makes representable (a new row, field, or value the API sends) is in the mock journal
+  (`src/canopy/serve/mock/`, in its feature's module) in the same PR, so the web UI's development server, its
+  Playwright tests, and its screenshots meet it from the start, not when someone wonders what it looks like.
 - Docs updated: the design only where it states a promise this changes, within its bar, `README.md` if the install
   path or daily surface changed (and the install path is still five steps), the web UI's guide (`ui/src/guide/`) where
   a page of it describes what changed, in the guide's own voice (`ui/AGENTS.md`), and `DECISIONS.md` only if the

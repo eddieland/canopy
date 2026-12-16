@@ -67,7 +67,7 @@ At the top, the key, the title, and whether the ticket is public or private, wit
 and its branches. The line under the title is where the ticket stands: the run working it, a question waiting on you,
 its plan's status, and when it was last active. Hover the `public` or `private` chip for what that means: a public
 ticket's comments stay on the tracker, and a reply you send from here stays in canopy either way, for its next worker.
-Below:
+A ticket a [model trial](#a-model-trial) drew wears a chip for it too, `trial arm` or `trial control`. Below:
 
 - **Work**: the ticket's phase, its branch, for a member of an [epic](epics#its-members) `member of epic:2 · B1, B3`,
   the epic opening its page and the entries the ticket fulfils, or `of no entry`, each PR with its own phase (a ticket
@@ -301,8 +301,9 @@ ticket's models change again; a pick canopy refuses says why in that agent's row
 The override holds for every run of that agent on this ticket, a `resume` after review comments included, until you pick
 **Clear the override**, below the list, where no amount of scrolling hides it. One ticket can run on a different model
 from the rest, which makes it a cheap canary, and the page keeps score. Once more than one model has served this
-ticket's workers in the last 30 days, or the workers' override is set, a line under the models gives each model its
-worker runs and what they cost each, beside what the whole workspace's worker runs on that model cost each:
+ticket's workers in the last 30 days, or the workers' override or a trial's arm sets theirs, a line under the models
+gives each model its worker runs and what they cost each, beside what the whole workspace's worker runs on that model
+cost each:
 `gpt-5@high: 2 runs, $1.10/run · workspace $0.88/run`. Workers only, so the reviewer's model stays out of it, which the
 split under the total cost can't say. Two runs are an anecdote, not a benchmark, so weigh them as one. Its **worker
 spend, 30 days** label opens [By model](reports#the-spend-page) on the spend page narrowed to this ticket, for the
@@ -326,6 +327,22 @@ page sees it first: once it has read the list, which it does as it opens, the ag
 the attention item, since a model that refuses every run is broken rather than merely waiting. Open it and the pinned
 model is greyed out, with **no longer listed**, or **variant no longer listed** for a variant the model lost, in red
 under it. Pick another, or set its provider up again.
+
+### A model trial
+
+With `[runtime.trials.worker]` in your private config, canopy draws a share of tickets at random, at their first
+implement, into the trial's arms, and leaves the rest to its control. A drawn ticket says so beside its title, so a
+model you didn't pick never sneaks up on you: **trial arm** when its workers run on one of the arms, and **trial
+control** when they run on what they would have without the trial, the baseline the arms are measured against. Hover
+the chip for what that means: the model the ticket keeps for its life, the trial named by its last day, and the
+`canopy trial report worker --until DAY` that compares the arms. An arm's worker row says so too, as
+`runtime.trials.worker: until=DAY`; a control's names whatever chose its model as usual, which is the point of a
+control.
+
+The draw sticks, even past the trial's last day. Set an override afterwards and the ticket's runs leave their arm, but
+the chip stays and its tip says the override now chooses: the report still counts the ticket, so an override on a
+trial ticket is a thumb on the scale. The workers' model menu warns you before you pick, and clearing the override
+puts the runs back where the trial drew them. Use one when the ticket needs it, not to rescue the arm's numbers.
 
 ## Attaching files
 

@@ -339,10 +339,10 @@ Rules:
   stays, disabled, so the pair never shifts.
 - **One home per fact.** What a page says, it says once. Its subject's own name is its title, so the lists under it
   leave it out (`ticket={false}`, `ownPr`). A PR's phase is its title's chip, not a field too; a ticket's phase is its
-  Work panel's field, not its description too; whether a ticket is private is its title's chip. The pages of what runs
-  and ends put each fact in the same home: the state, a run's kind, and its ticket in the description, so the identity
-  panel's header is its name alone; a chore run's chore and a task run's task in the trail; the session in the
-  transcript's header; and the paths in the identity panel.
+  Work panel's field, not its description too; whether a ticket is private, and whether a model trial drew it, are
+  its title's chips. The pages of what runs and ends put each fact in the same home: the state, a run's kind, and its
+  ticket in the description, so the identity panel's header is its name alone; a chore run's chore and a task run's
+  task in the trail; the session in the transcript's header; and the paths in the identity panel.
 - **A detail page has one skeleton**: what it is, then its thread or main content, then the lists that support it.
   First the identity panel, its subject's fields; its actions sit in that panel's foot, under a hairline, never in a
   panel of their own above the content, but for a ticket's, which follow its reply (The answer, below). What runs and

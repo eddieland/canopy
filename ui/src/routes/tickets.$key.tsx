@@ -32,6 +32,7 @@ import { TicketDraftsSheet } from '@/components/ticket-drafts'
 import { MembershipField } from '@/components/ticket-epic'
 import { TicketLinks } from '@/components/ticket-links'
 import { TicketModelSpend } from '@/components/ticket-model-spend'
+import { TrialChip } from '@/components/ticket-trial'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { useBranchUrls } from '@/hooks/use-branch-urls'
 import { useTicketUrl } from '@/hooks/use-ticket-url'
@@ -147,6 +148,8 @@ function Ticket({ detail }: { detail: TicketDetail }) {
                             <Chip>{ticket.private ? 'private' : 'public'}</Chip>
                             <span className="sr-only">{accessHint(ticket)}</span>
                         </span>
+                        {/* Whether its workers are in a model trial, an arm or the control, whatever chooses now. */}
+                        <TrialChip models={detail.models} />
                         {/* What its runs would have said on it (DESIGN §29): a chip that opens them in a sheet, so
                             they are in reach from the top of the page and read beside nothing they could cover. */}
                         <TicketDraftsSheet ticketKey={ticket.key} drafts={detail.drafts} />

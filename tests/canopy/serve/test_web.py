@@ -726,6 +726,7 @@ def test_a_model_chosen_from_the_web_is_the_tickets_override_as_canopy_model_mak
         "dropped_variant": None,
         "rule": None,
         "last_served": None,
+        "trial": None,
     }
     assert choose({"agent": "reviewer"}).json()["source"] == "default"
     assert choose({"agent": "overseer", "model": "acme/fake-model-1"}).status_code == 422
@@ -741,6 +742,7 @@ def test_a_model_chosen_from_the_web_is_the_tickets_override_as_canopy_model_mak
         "dropped_variant": None,
         "rule": None,
         "last_served": None,
+        "trial": None,
     }
     ended_run(ctx, KEY, "implement")
     got = c.get(f"/api/tickets/{KEY}").json()
@@ -759,6 +761,7 @@ def test_a_model_chosen_from_the_web_is_the_tickets_override_as_canopy_model_mak
         "dropped_variant": None,
         "rule": None,
         "last_served": None,
+        "trial": None,
     }
     assert ctx.conn.execute("SELECT count(*) FROM ticket_overrides").fetchone()[0] == 0
     # A list that cannot be read says why, and refuses a choice as the CLI does.
@@ -849,10 +852,49 @@ def test_a_configured_model_with_a_variant_is_sent_with_it_and_an_override_namin
         "dropped_variant": None,
         "rule": None,
         "last_served": None,
+        "trial": None,
     }
     chosen = c.post(f"/api/tickets/{KEY}/models", json={"model": "acme/fake-model-1"}, headers=headers).json()
     assert (chosen["model"], chosen["variant"], chosen["dropped_variant"]) == ("acme/fake-model-1", None, "high")
     assert c.get(f"/api/tickets/{KEY}").json()["models"][0]["dropped_variant"] == "high"
+
+
+def test_a_ticket_drawn_into_a_trial_says_so_on_its_workers_model_whatever_chooses_it_now(
+    ctx: Context,
+    opencode_state: Path,
+) -> None:
+    """A ticket's draw, an arm or the control, rides on its workers' model for its life, an override after it too."""
+    opencode_state.write_text(json.dumps({"models": ["acme/fake-model-1"]}))
+    runtime = ctx.config.runtime.model_copy(update={"models": {"worker": "acme/default"}})
+    c, headers = signed_in_client(dataclasses.replace(ctx, config=ctx.config.model_copy(update={"runtime": runtime})))
+    ended_run(ctx, "PROJ-3", "implement")
+    for key, arm in ((KEY, "acme/strong@high"), ("PROJ-2", None)):
+        ended_run(ctx, key, "implement")
+        records.insert(
+            records.TrialDraw,
+            ticket_key=key,
+            agent="worker",
+            until="2026-12-31",
+            bucket="medium",
+            arm=arm,
+            plan_id=None,
+            drawn_at=db.now(),
+        ).run(ctx.conn)
+
+    def worker(key: str) -> tuple[str, str | None, object]:
+        found = c.get(f"/api/tickets/{key}").json()["models"]
+        assert [m["trial"] for m in found[1:]] == [None, None]  # the planner's and the reviewer's are in no trial
+        return found[0]["source"], found[0]["model"], found[0]["trial"]
+
+    arm = {"arm": "acme/strong@high", "until": "2026-12-31"}
+    assert worker(KEY) == ("trial", "acme/strong@high", arm)
+    # The control runs on what it would without the trial, and still says it is the trial's.
+    assert worker("PROJ-2") == ("config", "acme/default", {"arm": None, "until": "2026-12-31"})
+    assert worker("PROJ-3")[2] is None
+    # An override after the draw takes the ticket's runs off its arm; the draw stays, for the trial's report counts it.
+    chosen = c.post(f"/api/tickets/{KEY}/models", json={"model": "acme/fake-model-1"}, headers=headers).json()
+    assert (chosen["source"], chosen["trial"]) == ("ticket", arm)
+    assert worker(KEY) == ("ticket", "acme/fake-model-1", arm)
 
 
 def test_each_agent_names_the_model_that_served_its_latest_read_run_beside_the_one_its_next_runs_on(
