@@ -1073,7 +1073,7 @@ class Runtime(Section):
     #: approved and within its size, run on a candidate model, beside a control, for `canopy trial report` to compare
     #: (DESIGN §13). An arm comes before `worker_model_rules`; a ticket's override comes first. Private, as `models` is
     #: (TRUST_MODEL T7).
-    trials: Annotated[Trials, Scope.PRIVATE] = Trials()
+    trials: Annotated[Trials, Scope.PRIVATE] = Field(default_factory=Trials)
     #: Models, each as `provider/model`, that are routers: a name a provider serves by picking one of its models for
     #: each request, so another model serving its run is its job, and the web UI says the run was sent on, not that
     #: the model missed. A model whose id ends in `/auto` is one already and need not be named. Private, as `models`
