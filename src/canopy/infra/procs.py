@@ -71,11 +71,23 @@ class Result:
     stdout: str
     stderr: str
     timed_out: bool = False
+    #: Whether the child printed nothing for its idle timeout and was killed for it, `timed_out` set with it.
+    stalled: bool = False
+    #: The longest time, in seconds, a streamed child printed no line: from its start to its first line, between two,
+    #: or from its last to its end. None for a run that streamed no pipe.
+    longest_quiet: float | None = None
 
     @property
     def ok(self) -> bool:
         """Whether the process exited 0 without timing out."""
         return self.returncode == 0 and not self.timed_out
+
+    @property
+    def killed(self) -> str:
+        """What a run log's exit line adds for a run that was killed: ` (stalled)`, ` (timed out)`, or nothing."""
+        if self.stalled:
+            return " (stalled)"
+        return " (timed out)" if self.timed_out else ""
 
 
 class Runner(Protocol):
@@ -89,6 +101,7 @@ class Runner(Protocol):
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
         timeout: float | None = None,
+        idle_timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_err_line: Callable[[str], None] | None = None,
@@ -106,6 +119,9 @@ class Runner(Protocol):
             stdin: Text written to the child's stdin. When None, stdin is `/dev/null`.
             timeout: Seconds before the child's process group is killed. None waits forever. With one, the child's
                 `DEADLINE_ENV` names when, whatever `env` or the inherited environment says; without, it has none.
+            idle_timeout: Seconds the child may print no line on a streamed pipe, from its start or its last line,
+                before its process group is killed as at `timeout`, the result's `stalled` and `timed_out` set. None
+                never does. Only with `on_line` or `on_err_line`.
             on_start: Called with the child's pid, which is also its process group id, once it has started.
             on_line: Called with each line of the child's stdout, its newline kept, as the child prints it, on the
                 calling thread. `stdout` in the result holds the same lines. An exception it raises kills the child
@@ -128,8 +144,8 @@ class Runner(Protocol):
         Raises:
             CommandNotFoundError: The executable is missing or not executable.
             ProcError: The process could not be started, for example because `cwd` does not exist.
-            ValueError: More than one of `on_line`, `stdout_to_file`, and `max_stdout` was given, or `on_err_line`
-                with either of the last two.
+            ValueError: More than one of `on_line`, `stdout_to_file`, and `max_stdout` was given, `on_err_line` with
+                either of the last two, or `idle_timeout` without `on_line` or `on_err_line`.
         """
         ...
 
@@ -175,6 +191,7 @@ class SubprocessRunner:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
         timeout: float | None = None,
+        idle_timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_err_line: Callable[[str], None] | None = None,
@@ -191,9 +208,11 @@ class SubprocessRunner:
             CommandNotFoundError: The executable is missing or not executable.
             ProcError: `cwd` cannot be used as the working directory, or the arguments are too long to start.
             OSError: The process could not be started for any other reason.
-            ValueError: More than one of `on_line`, `stdout_to_file`, and `max_stdout` was given, or `on_err_line`
-                with either of the last two.
+            ValueError: More than one of `on_line`, `stdout_to_file`, and `max_stdout` was given, `on_err_line` with
+                either of the last two, or `idle_timeout` without `on_line` or `on_err_line`.
         """
+        if idle_timeout is not None and on_line is None and on_err_line is None:
+            raise ValueError("idle_timeout counts the lines of a streamed pipe, so it needs on_line or on_err_line")
         if on_line is not None and stdout_to_file:
             raise ValueError("on_line reads stdout from a pipe, which stdout_to_file replaces")
         if max_stdout is not None and (on_line is not None or stdout_to_file):
@@ -210,6 +229,7 @@ class SubprocessRunner:
                 env=env,
                 stdin=stdin,
                 timeout=timeout,
+                idle_timeout=idle_timeout,
                 on_start=on_start,
                 on_line=on_line,
                 on_err_line=on_err_line,
@@ -231,6 +251,7 @@ class SubprocessRunner:
         env: Mapping[str, str] | None,
         stdin: str | None,
         timeout: float | None,
+        idle_timeout: float | None,
         on_start: Callable[[int], None] | None,
         on_line: Callable[[str], None] | None,
         on_err_line: Callable[[str], None] | None,
@@ -251,6 +272,7 @@ class SubprocessRunner:
                 env=env,
                 stdin=stdin,
                 timeout=timeout,
+                idle_timeout=idle_timeout,
                 on_start=on_start,
                 on_line=on_line,
                 on_err_line=on_err_line,
@@ -271,6 +293,7 @@ class SubprocessRunner:
         env: Mapping[str, str] | None,
         stdin: str | None,
         timeout: float | None,
+        idle_timeout: float | None,
         on_start: Callable[[int], None] | None,
         on_line: Callable[[str], None] | None,
         on_err_line: Callable[[str], None] | None,
@@ -314,7 +337,15 @@ class SubprocessRunner:
                 if on_start is not None:
                     on_start(proc.pid)
                 if on_line is not None or on_err_line is not None:
-                    return _stream(proc, argv, stdin, timeout, on_line=on_line, on_err_line=on_err_line)
+                    return _stream(
+                        proc,
+                        argv,
+                        stdin,
+                        timeout,
+                        idle_timeout=idle_timeout,
+                        on_line=on_line,
+                        on_err_line=on_err_line,
+                    )
                 if max_stdout is not None:
                     return _bounded(proc, argv, stdin, timeout, max_stdout)
                 stdout, stderr = proc.communicate(stdin, timeout=timeout)
@@ -520,6 +551,7 @@ def _stream(
     stdin: str | None,
     timeout: float | None,
     *,
+    idle_timeout: float | None,
     on_line: Callable[[str], None] | None,
     on_err_line: Callable[[str], None] | None,
 ) -> Result:
@@ -530,7 +562,8 @@ def _stream(
     connection.
 
     Returns:
-        The exit code and captured output, `timed_out` set when `timeout` expired and the child's group was killed.
+        The exit code and captured output, `timed_out` set when `timeout` expired and the child's group was killed, and
+        `stalled` with it when `idle_timeout` did.
     """
     # `run` opened both as pipes.
     out, err = cast("IO[str]", proc.stdout), cast("IO[str]", proc.stderr)
@@ -552,8 +585,9 @@ def _stream(
     for worker in workers:
         worker.start()
     deadline = _Deadline(proc.pid, timeout)
+    quiet = _Quiet(idle_timeout)
     try:
-        _pump(lines, streamed, deadline)
+        _pump(lines, streamed, deadline, quiet)
         _wait(proc, readers, deadline)
     except BaseException:
         _kill_group(proc.pid)
@@ -562,7 +596,15 @@ def _stream(
         # The readers stop at the pipes' end, which the child's exit or a kill brings, before `run` closes the pipes.
         for worker in workers:
             worker.join()
-    return Result(argv, proc.returncode, "".join(stdout), "".join(stderr), timed_out=deadline.expired)
+    return Result(
+        argv,
+        proc.returncode,
+        "".join(stdout),
+        "".join(stderr),
+        timed_out=deadline.expired,
+        stalled=quiet.stalled,
+        longest_quiet=round(quiet.longest, 3),
+    )
 
 
 def _bounded(
@@ -634,15 +676,47 @@ class _Deadline:
         self.at = None
 
 
-def _pump(lines: queue.SimpleQueue[_Line], pipes: int, deadline: _Deadline) -> None:
-    """Pass each line in `lines` to what takes it until each of `pipes` streamed pipes has reached its end."""
+class _Quiet:
+    """How long the streamed pipes have printed nothing: the longest yet, and whether it outlasted the idle timeout."""
+
+    def __init__(self, idle: float | None) -> None:
+        self.idle = idle
+        self.last = time.monotonic()
+        self.longest = 0.0
+        self.stalled = False
+
+    def left(self, deadline: _Deadline) -> float | None:
+        """How long until the idle timeout runs out.
+
+        Returns:
+            The seconds left; None while there is no idle timeout, or once the group was killed.
+        """
+        if self.idle is None or deadline.expired:
+            return None
+        return max(0.0, self.last + self.idle - time.monotonic())
+
+    def heard(self) -> None:
+        """A line came, or a pipe ended: the quiet before it is measured, and the idle clock starts again."""
+        now = time.monotonic()
+        self.longest = max(self.longest, now - self.last)
+        self.last = now
+
+
+def _pump(lines: queue.SimpleQueue[_Line], pipes: int, deadline: _Deadline, quiet: _Quiet) -> None:
+    """Pass each line in `lines` to what takes it until each of `pipes` streamed pipes has reached its end.
+
+    The group is killed when `deadline` expires, or when no line comes for `quiet`'s idle timeout, which it records.
+    """
     while pipes:
+        left, idle = deadline.left(), quiet.left(deadline)
         try:
-            take, line = lines.get(timeout=deadline.left())
+            take, line = lines.get(timeout=idle if left is None or (idle is not None and idle < left) else left)
         except queue.Empty:
-            # What the group printed before the kill is still read, and still passed on.
+            # Whichever ran out first. What the group printed before the kill is still read, and still passed on.
+            quiet.stalled = deadline.left() != 0.0
             deadline.expire()
             continue
+        quiet.heard()
         if line is None:
             pipes -= 1
         else:

@@ -259,6 +259,30 @@ def test_failures_are_grouped_by_the_harness_note_and_the_agents_words_as_other(
     assert sum(c.runs for c in found.causes) == len(found.failures)
 
 
+def test_a_run_ended_for_its_silence_is_a_cause_apart_from_a_full_timeout(tmp_path: Path, journals: Journals) -> None:
+    """Both end `timeout`; the harness's note says which bound fired (`runtime.stall_minutes`)."""
+    conn = journals.open(tmp_path / "canopy.db")
+    ticked = tick(conn, earlier(NOW, 1), "ok")
+    conn.execute(
+        "INSERT INTO tickets (key, repo, first_seen_at, last_seen_at) VALUES ('PROJ-1', 'ws', ?, ?)",
+        (earlier(NOW, 1),) * 2,
+    )
+    for minutes, note in (
+        (1, "the worker printed nothing for 10 minutes"),
+        (2, "the worker timed out after 45 minutes"),
+    ):
+        conn.execute(
+            "INSERT INTO runs (tick_id, ticket_key, kind, branch, started_at, status, result_json, log_path) "
+            "VALUES (?, 'PROJ-1', 'implement', 'agent/PROJ-1', ?, 'timeout', ?, 'l')",
+            (ticked, earlier(NOW, 0, minutes), json.dumps({"harness": note})),
+        )
+    found = health.report(conn, NOW, 7)
+    assert sorted((c.note, c.runs) for c in found.causes) == [
+        ("the worker printed nothing for 10 minutes", 1),
+        ("the worker timed out after 45 minutes", 1),
+    ]
+
+
 def test_causes_count_every_failure_of_the_window_the_most_first(tmp_path: Path, journals: Journals) -> None:
     """More failures than the report lists are all counted, by note, the newest first among causes of as many runs."""
     conn = journals.open(tmp_path / "canopy.db")

@@ -193,6 +193,9 @@ def _work(ctx: Context, run: records.EpicRun, out: TextIO, log: logs.TickAdapter
     result, text = _run_agent(ctx, run, trees, out, log, desk_files=desk_files)
     parsed = contract.last_line(EpicPlanResult, text)
     if result.timed_out:
+        if result.stalled:
+            note = run_result.killed("the planner", result, minutes=0, stall_minutes=ctx.config.runtime.stall_minutes)
+            return Outcome(RunStatus.TIMEOUT, parsed, note)
         return Outcome(RunStatus.TIMEOUT, parsed, "the planner ran out of time")
     if parsed is None:
         return Outcome(RunStatus.UNKNOWN, None, f"the planner {run_result.MISSING}")
@@ -356,12 +359,13 @@ def _run_agent(
             env=env,
             stdin=stdin,
             timeout=again.seconds if again is not None else timeout_minutes * 60,
+            idle_timeout=runtime.stall_seconds,
             unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(ctx.conn, "epic_runs", run.id, pid),
             on_line=lambda line: _echo(out, line),
         )
         out.write(f"\n--- planner stderr ---\n{ran.stderr}\n")
-        out.write(f"--- planner exit {ran.returncode}{' (timed out)' if ran.timed_out else ''} ---\n")
+        out.write(run_result.exit_lines("planner", ran))
         out.flush()
         return ran
 

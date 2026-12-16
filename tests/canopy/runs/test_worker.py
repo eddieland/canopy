@@ -22,6 +22,7 @@ import pytest
 from canopy.cli.main import main
 from canopy.core import ask_again, cards, config, db, definitions, prompts, records, run_models, workspace
 from canopy.core.vocab import FlakyCause, RunStatus
+from canopy.loop import attention
 from canopy.runs import worker
 from canopy.runtime import servers
 from tests.canopy.helpers import (
@@ -570,6 +571,36 @@ def test_timeout(scenario: Scenario, git_pool: GitPool, treehouse_state: Path) -
     assert run.status == "timeout"
     assert json.loads(present(run.row.result_json)) == {"harness": "the worker timed out after 45 minutes"}
     assert all(s["status"] == "available" for s in pool(treehouse_state))
+
+
+def test_a_worker_silent_for_stall_minutes_ends_as_a_timeout_that_names_the_silence(
+    scenario: Scenario,
+    git_pool: GitPool,
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+) -> None:
+    """Its events stop, so it is ended long before its own timeout, as a timeout is, its note saying why."""
+    scenario.configures(runtime={"stall_minutes": 1})
+    started = time.monotonic()
+    # A minute is half a second to this runner.
+    run = scenario.run(worker=worker_does(sleep=60), runner=InlineRunner(idle_scale=1 / 120))
+    assert time.monotonic() - started < 30
+    assert run.status == "timeout"
+    assert json.loads(present(run.row.result_json)) == {"harness": "the worker printed nothing for 1 minute"}
+    assert all(s["status"] == "available" for s in pool(treehouse_state))
+    [item] = attention.from_runs(conn)
+    assert (item.ticket_key, item.reason) == ("PROJ-1", "unknown_result")
+    log = run.printed.out
+    assert re.search(r"--- worker exit -?\d+ \(stalled\) ---", log)
+    assert re.search(r"--- worker longest silence \d+s ---", log)
+
+
+def test_a_worker_that_keeps_printing_is_not_ended_by_stall_minutes(scenario: Scenario, git_pool: GitPool) -> None:
+    scenario.configures(runtime={"stall_minutes": 1})
+    # Ten seconds: far longer than the fake worker is ever quiet.
+    run = scenario.run(runner=InlineRunner(idle_scale=1 / 6))
+    assert run.status == "done"
+    assert "longest silence" in run.printed.out
 
 
 def test_existing_branch_on_origin_is_continued(scenario: Scenario, git_pool: GitPool) -> None:

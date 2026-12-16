@@ -73,6 +73,7 @@ class Debug:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,  # noqa: ARG002
         timeout: float | None = None,  # noqa: ARG002
+        idle_timeout: float | None = None,  # noqa: ARG002
         on_start: Callable[[int], None] | None = None,  # noqa: ARG002
         on_line: Callable[[str], None] | None = None,  # noqa: ARG002
         on_err_line: Callable[[str], None] | None = None,  # noqa: ARG002

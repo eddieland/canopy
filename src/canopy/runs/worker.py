@@ -989,7 +989,8 @@ def _run_agent(
             calls=output.calls,
         )
         spent = output.usage.spent() if output.usage else {}
-        log.info("worker reported", extra={"run_id": run_id, "session_id": output.session_id, **spent})
+        quiet = {"longest_silence_s": result.longest_quiet} if result.longest_quiet is not None else {}
+        log.info("worker reported", extra={"run_id": run_id, "session_id": output.session_id, **spent, **quiet})
     return result, reported
 
 
@@ -1033,12 +1034,13 @@ class _Start:
             env=self.env,
             stdin=run.stdin,
             timeout=again.seconds if again is not None else self.seconds,
+            idle_timeout=self.ctx.config.runtime.stall_seconds,
             unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(self.ctx.conn, "runs", self.run_id, pid),
             on_line=self.progress,
         )
         self.out.write(f"\n--- worker stderr ---\n{done.stderr}\n")
-        self.out.write(f"--- worker exit {done.returncode}{' (timed out)' if done.timed_out else ''} ---\n")
+        self.out.write(run_result.exit_lines("worker", done))
         self.out.flush()
         return done
 
@@ -1126,11 +1128,12 @@ def _plan(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
     reports = PLAN.asked([*_plan_groups(ctx, run), PLAN_SPLIT_GROUP, *drift])
     result, text = _run_agent(ctx, run, slots, out, log, template=template, desk_files=desk_files, reports=reports)
     timeout_minutes = ctx.config.runtime.worker_timeout_minutes
+    stall_minutes = ctx.config.runtime.stall_minutes
     parsed = contract.last_line(PlanResult, text)
     # The memories it cites are read only from a valid result, as a worker's are, however it ended (DESIGN §28).
     cited = memory.parse(text) if parsed is not None else None
     if result.timed_out:
-        note = f"the planner timed out after {timeout_minutes} minutes"
+        note = run_result.killed("the planner", result, minutes=timeout_minutes, stall_minutes=stall_minutes)
         return Outcome(RunStatus.TIMEOUT, parsed, note, memory=cited)
     if parsed is None:
         return Outcome(RunStatus.UNKNOWN, None, f"the planner {run_result.MISSING}")
@@ -1318,11 +1321,12 @@ def _feedback_plan(
         reports=FEEDBACK_PLAN.asked(_plan_groups(ctx, run)),
     )
     timeout_minutes = ctx.config.runtime.worker_timeout_minutes
+    stall_minutes = ctx.config.runtime.stall_minutes
     parsed = contract.last_line(FeedbackPlanResult, text)
     # As a plan's: what it cites, from a valid result alone (DESIGN §28).
     cited = memory.parse(text) if parsed is not None else None
     if result.timed_out:
-        note = f"the planner timed out after {timeout_minutes} minutes"
+        note = run_result.killed("the planner", result, minutes=timeout_minutes, stall_minutes=stall_minutes)
         return Outcome(RunStatus.TIMEOUT, parsed, note, memory=cited)
     if parsed is None:
         return Outcome(RunStatus.UNKNOWN, None, f"the planner {run_result.MISSING}")
@@ -1448,7 +1452,15 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
     if parsed is not None:
         parsed = parsed.for_repos([s.repo for s in slots])
     if result.timed_out:
-        status, note = RunStatus.TIMEOUT, f"the worker timed out after {timeout_minutes} minutes"
+        status, note = (
+            RunStatus.TIMEOUT,
+            run_result.killed(
+                "the worker",
+                result,
+                minutes=timeout_minutes,
+                stall_minutes=ctx.config.runtime.stall_minutes,
+            ),
+        )
     elif parsed is None:
         status, note = RunStatus.UNKNOWN, f"the worker {run_result.MISSING}"
     else:

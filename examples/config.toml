@@ -77,6 +77,11 @@ plan_cmd     = '''env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent
 # review_temperature = 0.1
 overseer_timeout_minutes = 15
 worker_timeout_minutes = 45
+# Optional: end an agent run that has printed nothing for this many minutes, as a timeout ends it, rather than let a
+# hung session hold its slot until its timeout (TRUST_MODEL T3). 0, the default, is off. The runtime prints a tool call
+# only once it has ended, so a long shell command reads as silence: set it longer than the longest command a worker
+# runs, and below each timeout. Each run log's footer says the longest silence its run had, to choose it by.
+# stall_minutes = 10
 # Optional: a skill of yours that workers open PRs with, and in no other way, instead of the GitHub MCP (DESIGN §8).
 # Put it where your runtime reads skills (a $HOME skill must be a single SKILL.md), and any program it runs on the PATH
 # of the shell that runs canopy. If a worker cannot find it, the run fails rather than using the MCP.

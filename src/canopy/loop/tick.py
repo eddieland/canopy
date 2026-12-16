@@ -46,6 +46,7 @@ from canopy.core import (
     run_metrics,
     run_models,
     run_offers,
+    run_result,
 )
 from canopy.core.config import render_command
 from canopy.core.items import one_line
@@ -1295,6 +1296,7 @@ def _run_overseer(
                     env=env,
                     stdin=command.stdin,
                     timeout=timeout_minutes * 60,
+                    idle_timeout=ctx.config.runtime.stall_seconds,
                     unset=agent_env.unset(os.environ),
                     on_line=watch,
                 )
@@ -1317,7 +1319,8 @@ def _run_overseer(
     )
     overseer_runs.report(ctx.conn, run_id, output.session_id, output.usage)
     if result.timed_out:
-        failure = f"overseer timed out after {timeout_minutes} minutes"
+        stall_minutes = ctx.config.runtime.stall_minutes
+        failure = run_result.killed("overseer", result, minutes=timeout_minutes, stall_minutes=stall_minutes)
     elif result.returncode != 0:
         failure = f"overseer exited {result.returncode}"
     elif not _done(output.last):

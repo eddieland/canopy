@@ -396,7 +396,9 @@ def _work(ctx: Context, run: records.TaskRun, link: bytes | None, out: TextIO, l
     # counted unanswered (DESIGN §42).
     listed = _check_checklist(run, text if parsed is not None else "")
     if done.timed_out:
-        status, note = RunStatus.TIMEOUT, f"the worker timed out after {timeout_minutes} minutes"
+        stall_minutes = ctx.config.runtime.stall_minutes
+        status = RunStatus.TIMEOUT
+        note = run_result.killed("the worker", done, minutes=timeout_minutes, stall_minutes=stall_minutes)
     elif parsed is None:
         status, note = RunStatus.UNKNOWN, f"the worker {run_result.MISSING}"
     else:
@@ -661,12 +663,13 @@ def _run_agent(
             env=env,
             stdin=stdin,
             timeout=again.seconds if again is not None else timeout_minutes * 60,
+            idle_timeout=runtime.stall_seconds,
             unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(ctx.conn, "task_runs", run.id, pid),
             on_line=on_line,
         )
         out.write(f"\n--- worker stderr ---\n{ran.stderr}\n")
-        out.write(f"--- worker exit {ran.returncode}{' (timed out)' if ran.timed_out else ''} ---\n")
+        out.write(run_result.exit_lines("worker", ran))
         out.flush()
         return ran
 

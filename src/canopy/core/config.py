@@ -948,6 +948,10 @@ class Runtime(Section):
     review_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 20
     overseer_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 15
     worker_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+    #: Minutes an agent run may print nothing before canopy ends it as it ends one that timed out, or 0, the default,
+    #: for no such bound (TRUST_MODEL T3). The runtime prints a tool call only once it has ended, so it must be longer
+    #: than the longest command a worker runs, and below each of the three timeouts above, or it could never fire first.
+    stall_minutes: Annotated[Count, Scope.PRIVATE] = 0
     # The skill workers open PRs with, instead of the GitHub MCP; empty means the MCP (DESIGN §8). Private: it
     # chooses what workers are told to do, which a shared workspace file must not (TRUST_MODEL T7).
     pr_skill: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_skill_name)] = ""
@@ -1011,6 +1015,24 @@ class Runtime(Section):
                     f"remove one, or the runs of {', '.join(self.sandbox_repos)} would be sandboxed twice",
                 )
         return self
+
+    @model_validator(mode="after")
+    def _stall_first(self) -> Runtime:
+        # A silence as long as a role's whole timeout never ends a run before the timeout does.
+        if not self.stall_minutes:
+            return self
+        for key in ("review_timeout_minutes", "overseer_timeout_minutes", "worker_timeout_minutes"):
+            if self.stall_minutes >= getattr(self, key):
+                raise ValueError(
+                    f"runtime.stall_minutes ({self.stall_minutes}) must be below runtime.{key} "
+                    f"({getattr(self, key)}), or it could never end a run before the timeout does",
+                )
+        return self
+
+    @property
+    def stall_seconds(self) -> float | None:
+        """The seconds an agent run may print nothing before it is ended: `stall_minutes`, or None for no bound."""
+        return self.stall_minutes * 60 or None
 
     def worker_template(self, template: str) -> str:
         """Return `template`, one of a worker run's commands, between `worker_cmd_prefix` and `worker_cmd_suffix`.

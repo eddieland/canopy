@@ -646,7 +646,8 @@ open item is never notified twice, and an item that returns after going away is 
   returned, and the ticket goes to attention with `crashed`. The harness never restarts a run; the overseer waits for an
   authorized reply (§14), and every kind's attempt limit in code stops an overseer that redispatches anyway (D030).
 - Worker exits without a result, times out, reports `failed`, or leaves commits unpushed: `_run` returns the slot and
-  records the status; the ticket goes to attention (§14).
+  records the status; the ticket goes to attention (§14). A run that prints nothing for `runtime.stall_minutes`, when
+  set, is ended as a timeout, its note naming the silence rather than the timeout.
 - Stale lease without a run: returned in reconcile.
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer
