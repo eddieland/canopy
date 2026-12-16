@@ -7,6 +7,7 @@ from unittest import mock
 import click
 import pytest
 
+from canopy.cli import sync_view
 from canopy.cli import workspace as cli_workspace
 from canopy.cli.main import main
 from canopy.core import config, workspace
@@ -307,7 +308,7 @@ def test_sync_echoes_the_progress_of_a_clone_that_runs_long_and_none_of_one_that
     (ws.root / config.WORKSPACE_FILE_NAME).write_text(
         map_text(*((n, str(o)) for n, o in ws.origins.items()), ("docs", ws.origins["api"].as_uri())),
     )
-    with mock.patch.object(cli_workspace, "_PROGRESS_SECONDS", seconds):
+    with mock.patch.object(sync_view, "PROGRESS_SECONDS", seconds):
         assert main(["workspace", "sync"]) == 0
     out = capsys.readouterr().out
     assert out.count("docs: remote: Counting objects: 100% (2/2), done.\n") == shown
