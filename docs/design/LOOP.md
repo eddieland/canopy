@@ -296,6 +296,7 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
      counts against every unit it covered, whatever it ended as, and the count never resets (D030). The refusal raises
      an `attempt_limit` attention item (§14).
    - a `resume` for CI alone falls in the CI cooldown, or a notice changed after its tick read the journal (below).
+   - the agent's runtime looks to be failing, by `policy.outage_runs`, when set (§15): every dispatch waits.
 
    Dispatches are serialized from the guards through the record or the spawn, so two cannot both pass a limit. Leases
    are all or nothing, and cursors move only once the worker has started, so a refused or failed dispatch leaves no

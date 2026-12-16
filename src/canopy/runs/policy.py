@@ -16,6 +16,10 @@ ticket more plans (`grant_ticket`).
 A feedback plan is a unit's: it reads the PR's head in the unit's slot (DESIGN §32). Its runs count per unit, as the
 kinds above do, and are granted per unit, but apart from `KINDS`, so a unit's counts read as they did before feedback
 plans (`feedback_plan_attempts`).
+
+An outage of the agent's runtime is derived from `runs` too, with no state of its own: while the newest runs all failed
+before their agent got to work, on more than one ticket, and the newest ended within the hold, `dispatch.py` refuses
+every dispatch (`outage`), so one rate limit or a provider down spends no more tickets' attempts (DESIGN §15).
 """
 
 from __future__ import annotations
@@ -28,9 +32,11 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import conversation, db, records, sql
-from canopy.core.vocab import ResumeReason, RunKind
+from canopy.core.vocab import ResumeReason, RunKind, RunStatus
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from canopy.core.config import Config
 
 #: A unit: a ticket key and a repository name; None for a slot recorded with no repository name.
@@ -390,3 +396,76 @@ def blocked(
     if kind == RunKind.RESUME and set(reasons) == {ResumeReason.CI} and cooldown_until is not None:
         return "cooldown", f"a resume for CI alone in {name} may run again after {db.format_time(cooldown_until)}"
     return None
+
+
+#: The guard that refuses a dispatch during an outage, and the attention item about the workspace the harness raises
+#: while it holds (DESIGN §14, §15).
+RUNTIME_FAILING: Final = "runtime_failing"
+#: How a run ended that may be an outage's: failed, crashed, gave no result, or timed out. Not `unpushed`: its worker
+#: worked, and only the push was left.
+OUTAGE_STATUSES: Final[AbstractSet[RunStatus]] = frozenset(
+    {RunStatus.FAILED, RunStatus.UNKNOWN, RunStatus.CRASHED, RunStatus.TIMEOUT},
+)
+
+
+@dataclass(frozen=True)
+class Outage:
+    """The runs whose failures say the agent's runtime is failing, and when the next dispatch is let through."""
+
+    #: The newest `policy.outage_runs` runs to end, the newest first.
+    runs: Sequence[records.Run]
+    #: When the hold ends: the newest run's end and `policy.outage_hold_minutes` after it.
+    until: datetime
+
+    @property
+    def tickets(self) -> list[str]:
+        """The tickets of its runs, each once, in the order they first ended among them."""
+        return list(dict.fromkeys(r.ticket_key for r in reversed(self.runs)))
+
+    @property
+    def detail(self) -> str:
+        """What the refusal and the attention item say: how many runs failed, on which tickets, and until when.
+
+        Only canopy's words: what the runtime reported is in each run's note, which `canopy show` gives.
+
+        Returns:
+            One line.
+        """
+        return (
+            f"the last {len(self.runs)} runs failed before their agent made a tool call or spent anything, on "
+            f"{', '.join(self.tickets)}, so the agent's runtime may be failing; no run is dispatched until "
+            f"{db.format_time(self.until)}, and the run after that is let through to try it (run {self.runs[0].id} is "
+            "the newest)"
+        )
+
+
+def outage(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage | None:
+    """Whether the agent's runtime looks to be failing at `now`, read from the newest runs to end (DESIGN §15).
+
+    It does when the newest `policy.outage_runs` runs to end each ended in `OUTAGE_STATUSES` with no tool call and no
+    cost, on at least two tickets, and the newest ended less than `policy.outage_hold_minutes` before `now`. Once the
+    hold lapses the next dispatch goes through as a probe: should it fail the same way, the hold starts again from its
+    end. `policy.outage_runs` 0 turns it off.
+
+    Returns:
+        The outage, or None when there is none.
+    """
+    count = config.policy.outage_runs
+    if not count:
+        return None
+    newest = (
+        records.select(records.Run)
+        .where("ended_at IS NOT NULL")
+        .order_by("ended_at DESC, id DESC")
+        .limit(count)
+        .all(conn)
+    )
+    if len(newest) < count or len({r.ticket_key for r in newest}) < 2:  # noqa: PLR2004 - two tickets, not one's own
+        return None
+    if any(r.status not in OUTAGE_STATUSES or r.tool_calls or r.cost_usd for r in newest):
+        return None
+    ended = newest[0].ended_at
+    if ended is None:  # never: the query reads only ended runs
+        return None
+    until = db.parse_time(ended) + timedelta(minutes=config.policy.outage_hold_minutes)
+    return Outage(newest, until) if until > now else None

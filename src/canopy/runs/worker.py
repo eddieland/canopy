@@ -1465,7 +1465,7 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
             ),
         )
     elif parsed is None:
-        status, note = RunStatus.UNKNOWN, f"the worker {run_result.MISSING}"
+        status, note = RunStatus.UNKNOWN, _no_result(ctx, result)
     else:
         status, note = RunStatus(parsed.status), ""
 
@@ -1533,6 +1533,20 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
         checklist=listed,
         changes=changed,
     )
+
+
+def _no_result(ctx: Context, result: procs.Result) -> str:
+    """What the note of a worker that reported no result says: that, and what the runtime reported, if anything.
+
+    The runtime's errors, such as a rate limit or its provider down, are often why, and let `canopy health` group such
+    runs by their cause (DESIGN §15).
+
+    Returns:
+        The note.
+    """
+    errors = stdout.read(result.stdout, version=ctx.config.runtime.version).errors
+    note = f"the worker {run_result.MISSING}"
+    return f"{note}; {run_result.runtime_reported(errors)}" if errors else note
 
 
 def _work_groups(ctx: Context, run: db.ShownRun, slots: Iterable[_Slot]) -> list[str]:

@@ -917,13 +917,18 @@ def _guard(
         The run's attempt number and attempt limit.
 
     Raises:
-        Refusal: a run is already working `key`, is recorded for it, or the dry run dispatched it (`running`), a unit,
+        Refusal: a run is already working `key`, is recorded for it, or the dry run dispatched it (`running`), the
+            newest runs say the agent's runtime is failing (`runtime_failing`, `policy.outage`), a unit,
             or the ticket for a plan, is at its attempt limit (`attempt_limit`) or a unit in its CI cooldown
             (`cooldown`), or the workers are at capacity (`capacity`), or the run would leave fewer free than
             `reserved` (`reserved`). A refusal about one unit names its repository.
     """
     running = db.running_runs(ctx.conn, "runs")
     planned = _check_running(ctx, key, running, planned, spawning=spawning)
+    # Before the attempt limits: a refusal makes no run, so an outage spends no ticket's attempts (DESIGN §15).
+    outage = policy.outage(ctx.conn, ctx.config, datetime.now(UTC))
+    if outage is not None:
+        raise Refusal(policy.RUNTIME_FAILING, outage.detail)
     if kind == policy.FEEDBACK_PLAN:
         return _guard_feedback_plan(ctx, key, repos, running, planned, reserved=reserved)
     if kind in policy.TICKET_KINDS:
