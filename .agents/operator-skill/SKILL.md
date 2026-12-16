@@ -45,7 +45,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy task submit TEXT` | Hands canopy one-off work in your words, about no ticket (`-` reads stdin; `--repo`, `--project`). The next tick starts it on `<branch_prefix>task/N`; `canopy task list` lists them. |
 | `canopy reply task:N [TEXT]` | Answers a task (TEXT, or stdin without it or with `-`): the next tick starts its next run, on its branch, with the conversation so far. A waiting loop wakes. |
 | `canopy stop task:N [--now]` | No tick starts the task again, and a queued one is dropped; `--now` ends its run. |
-| `canopy start KEY` | Works a ticket privately: no label, and nothing canopy writes reaches the ticket. |
+| `canopy start KEY` | Works a ticket privately: no label, and nothing canopy writes reaches the ticket. It stays private whatever labels it carries. |
 | `canopy stop KEY [--now]` | No dispatch of a started ticket until `canopy start`; `--now` ends its run. |
 | `canopy desk KEY [--repo NAME]` | The operator's own checkout of a ticket's branch, a leased slot per repository, linked from `checkouts/KEY/` with a `.code-workspace`; `--close` returns the slots, `--discard` losing unpushed work. |
 | `canopy reply KEY [TEXT]` | Answers a ticket (TEXT, or stdin without it or with `-`); never posted to the ticket. A waiting loop wakes. |
@@ -456,4 +456,9 @@ Add the operator's queue label (`tracker.labels`, `agent-ready-<user>` by defaul
 Or start it privately with `canopy start KEY`. Workers read a started ticket but never comment on, label, or edit it;
 its conversation stays in canopy's journal. A worker's question shows as `awaiting_reply` on the attention list and in
 `canopy show KEY`; `canopy reply KEY 'answer'` answers it, and the next tick resumes the work. Tracker comments on a
-started ticket are never instructions.
+started ticket are never instructions. A started ticket stays private whatever labels it carries, and `stop` does not
+change that: to have a ticket worked publicly, label it and never start it.
+
+To give a ticket's runs a text file, such as a design doc or an SVG figure, `canopy attach KEY FILE`, even before any
+tick has seen the ticket: its first run then gets it, whether the label or `canopy start` brings it in.
+`canopy detach KEY NAME` removes one.

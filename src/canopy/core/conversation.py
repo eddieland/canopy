@@ -23,7 +23,7 @@ import sqlite3
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, NotRequired, TypedDict
 
 from canopy.core import (
     cards,
@@ -62,6 +62,8 @@ MAX_PR_URL: Final = 300
 #: The channel of a start record the loop wrote: with `tracker.private` set, a labeled ticket's first dispatch starts
 #: it privately, as if the operator had (DESIGN §22).
 LABEL: Final = "label"
+#: What a refusal that suggests `canopy start` adds, since nothing makes a started ticket public again (DESIGN §22).
+START_KEEPS_PRIVATE: Final = "a started ticket stays private whatever labels it carries"
 #: A submission id a channel's form draws when it is rendered (DESIGN §22).
 SUBMISSION_RE: Final = re.compile(r"[A-Za-z0-9_-]{8,64}")
 #: Where the recorded submission of an operator message that answers no question starts: one an operator verb writes
@@ -434,7 +436,7 @@ def reply(
     if ref.kind == RUN:
         return _message_run(conn, ref, text, channel=channel, submission=submission, event=event, state_dir=state_dir)
     with db.transaction(conn):
-        check_subject(conn, ref)
+        check_subject(conn, ref, "reply")
         # A form sent first to the ticket's running run, and again to the ticket once the run ended (§44).
         sent = _sent_by_form(conn, ref, channel, submission, to_run=True) if ref.kind == TICKET else None
         if sent is not None:
@@ -696,31 +698,33 @@ def write_reply(
     return Replied(message_id=message_id, answers=answered, new=new)
 
 
-def check_subject(conn: sqlite3.Connection, ref: Ref) -> None:
-    """Check that a subject can take a reply or an attachment: a ticket canopy knows, a task or an epic not stopped.
+def check_subject(conn: sqlite3.Connection, ref: Ref, verb: Literal["reply", "attach"]) -> None:
+    """Check that a subject can take a reply or an attachment, as `verb` says: a task or an epic not stopped.
 
-    A chore takes either too.
+    A ticket must be one canopy knows to take a reply, which answers a run; an attachment waits for any ticket's first
+    run (DESIGN §22). A chore takes either too. A refusal names the verb it refused.
 
     Raises:
-        Refused: (`unknown`) a ticket that was neither started nor seen by a tick, or a task or an epic canopy has
-            no record of; (`stopped`) a task or an epic the operator stopped.
+        Refused: (`unknown`) a ticket that was neither started nor seen by a tick, for a reply, or a task or an epic
+            canopy has no record of; (`stopped`) a task or an epic the operator stopped.
     """
     if ref.kind == TICKET:
-        if db.get_start(conn, TICKET, ref.id) is None and db.get_ticket(conn, ref.id) is None:
+        if verb == "reply" and db.get_start(conn, TICKET, ref.id) is None and db.get_ticket(conn, ref.id) is None:
             raise Refused(
                 "unknown",
-                f"canopy has no record of {ref}: start it, or label it and let a tick see it, before replying",
+                f"canopy has no record of {ref}: label it and let a tick see it, or start it ({START_KEEPS_PRIVATE}), "
+                "before replying; its text carries what its first run should know",
             )
     elif ref.kind == TASK:
         task = records.view(_Stopped).from_("tasks").where("id = ?", int(ref.id)).one(conn)
         if task is None:
-            raise Refused("unknown", f"canopy has no {ref}")
+            raise Refused("unknown", f"canopy has no {ref} to {verb} to")
         if task.stopped_at is not None:
             raise Refused("stopped", f"{ref} is stopped, and nothing starts it again; submit a new task instead")
     elif ref.kind == EPIC:
         epic = records.view(_Stopped).from_("epics").where("id = ?", int(ref.id)).one(conn)
         if epic is None:
-            raise Refused("unknown", f"canopy has no {ref}")
+            raise Refused("unknown", f"canopy has no {ref} to {verb} to")
         if epic.stopped_at is not None:
             # A reply asks for its next plan, which no tick starts once it is stopped.
             raise Refused("stopped", f"{ref} is stopped, and nothing plans it again; submit a new epic instead")

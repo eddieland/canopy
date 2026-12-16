@@ -116,12 +116,11 @@ def attach(
 
     Raises:
         Refused: `inside_run` inside a tick or a run; `unsupported` for a subject that is not a ticket, a task, or an
-            epic; `unknown` for a ticket that was neither started nor seen by a tick, or a task or an epic canopy has
-            no record of; `stopped` for a task or an epic the operator stopped; `bad_name` for a name that is not
-            `NAME_RE`; `not_text` for data that is not UTF-8, or holds a NUL; `empty` for blank text; `too_large` for a
-            file over the bound, or one that would take its subject's attachments over theirs; `too_many` for a
-            subject at its count, or with attaching turned off; `taken` for a name one of the subject's attachments
-            has.
+            epic; `unknown` for a task or an epic canopy has no record of, though a ticket no tick has seen takes
+            one; `stopped` for a task or an epic the operator stopped; `bad_name` for a name that is not `NAME_RE`;
+            `not_text` for data that is not UTF-8, or holds a NUL; `empty` for blank text; `too_large` for a file over
+            the bound, or one that would take its subject's attachments over theirs; `too_many` for a subject at its
+            count, or with attaching turned off; `taken` for a name one of the subject's attachments has.
         PlanFileError: the attachments' directory, or the subject's, is not the operator's alone; nothing is recorded.
         DatabaseError: the row was not recorded, which nothing but a broken journal does.
     """
@@ -129,7 +128,7 @@ def attach(
     conversation.check_verb(ref, "attach")
     text = _text(name, data, limits)
     with db.transaction(conn):
-        conversation.check_subject(conn, ref)
+        conversation.check_subject(conn, ref, "attach")
         _check_room(of(conn, ref), ref, name, len(data), limits)
         insert = records.insert(
             records.Attachment,
@@ -235,6 +234,27 @@ def name_from(file_name: str) -> str | None:
     plain = _UNNAMED_RE.sub("-", PurePath(file_name.replace("\\", "/")).name)
     made = _LEFT_OVER_RE.sub("", plain).lstrip("._-")[:100]
     return made if NAME_RE.fullmatch(made) else None
+
+
+def unseen(conn: sqlite3.Connection) -> dict[str, list[records.Attachment]]:
+    """Return what waits for tickets no tick has seen and the operator has not started, by key (DESIGN §22).
+
+    Such a ticket's first run gets them, whether a label or a start brings it in; until then a mistyped key is found
+    here, and `canopy detach` removes the file.
+
+    Returns:
+        Each such ticket's attachments, the first attached first, by key.
+    """
+    query = (
+        records.select(records.Attachment)
+        .where("subject_kind = ? AND removed_at IS NULL", conversation.TICKET)
+        .order_by("subject_id, id")
+    )
+    found: dict[str, list[records.Attachment]] = {}
+    for a in query.all(conn):
+        if db.get_ticket(conn, a.subject_id) is None and db.get_start(conn, conversation.TICKET, a.subject_id) is None:
+            found.setdefault(a.subject_id, []).append(a)
+    return found
 
 
 def held_at(conn: sqlite3.Connection, ref: Ref, at: str) -> list[records.Attachment]:
