@@ -164,6 +164,9 @@ def _pools(runner: procs.Runner, cfg: Config, ws: Workspace) -> Finding:
 def _runtime(runner: procs.Runner, cfg: Config) -> Finding:
     """Check each command's program is on PATH, and the runtime's release is one canopy runs.
 
+    The release is that of the runtime canopy's own questions start, as `canopy agents` does, not of each template's
+    program: a template may start a wrapper, such as the sandbox, which prints no runtime's release.
+
     Returns:
         The finding: a `fail` for a program missing or a release too old or unread, a `warn` for a deprecated version.
     """
@@ -184,7 +187,7 @@ def _runtime(runner: procs.Runner, cfg: Config) -> Finding:
     said = f"runtime.version {version}, release {found.found}; every command's program is on PATH"
     deprecated = implementation.deprecation(version)
     if deprecated is not None:
-        return Finding("runtime", "warn", f"{said}; {deprecated.partition(':')[0]}", deprecated.partition(": ")[2])
+        return Finding("runtime", "warn", f"{said}; {deprecated.said}", deprecated.fix)
     return Finding("runtime", "ok", said)
 
 
@@ -360,7 +363,7 @@ def _program(words: Sequence[str]) -> str | None:
     """The program a command's `words` run: the first, or, after `env`, the first that is no option or assignment.
 
     Returns:
-        The program's word, or None when `env` names none.
+        The program's word, or None when `env` names none. A template is never empty: `command_words` refuses one.
     """
     if Path(words[0]).name != "env":
         return words[0]
