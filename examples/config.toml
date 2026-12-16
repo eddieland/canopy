@@ -131,6 +131,15 @@ worker_timeout_minutes = 45
 # when = { effort = "small" }
 # model = "provider/cheap-model"
 
+# Optional: a trial of worker models. A share of tickets, drawn at random at their first implement once their plan is
+# approved, run on one of the arms for their life, split evenly; the rest are the control. The draw is balanced within
+# each plan size. After `until` no ticket is drawn, and an attention item asks you to read
+# `canopy trial report worker` and remove the table.
+# [runtime.trials.worker]
+# arms = ["provider/router@standard", "provider/router@high"]
+# share = 0.3
+# until = 2027-01-31
+
 # Optional: MCP servers of your runtime config that canopy's runs never start, such as ones an agent never uses that
 # are slow to start; your own sessions still start them. `disabled` holds for every role; a role's own table, with the
 # roles of [runtime.models], takes its place for that role. Not the tracker's server but for the overseer, nor the

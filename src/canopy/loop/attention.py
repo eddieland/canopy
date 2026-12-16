@@ -120,6 +120,8 @@ UPKEEP_FAILED: Final = "upkeep_failed"
 AWAITING_REPLY: Final = "awaiting_reply"
 #: A git on `PATH` too old to put canopy's marks on a worker's commits (TRUST_MODEL T5).
 GIT_TOO_OLD: Final = "git_too_old"
+#: A workers' model trial configured past its last day, naming its report (`core.trials`, DESIGN §13).
+TRIAL_ENDED: Final = "trial_ended"
 #: A check still pending at a PR's head long after its other checks there finished, which may not be CI: the harness
 #: raises it from its cause beside `FROM_CAUSES` (`loop.harness_items`, DESIGN §30).
 CHECK_STUCK: Final = "check_stuck"
@@ -161,6 +163,7 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         MAINTENANCE_ON,
         UPKEEP_FAILED,
         GIT_TOO_OLD,
+        TRIAL_ENDED,
         *ONLY_FROM_CAUSES,
         *HALTS,
         connector_runs.FAILED_REASON,

@@ -23,6 +23,7 @@ CLI: Final = "cli"
 #: How `canopy model KEY` names where each agent's model comes from.
 SOURCES: Final[dict[ticket_models.Source, str]] = {
     "ticket": "this ticket's override",
+    "trial": "runtime.trials.worker",
     "rule": "runtime.worker_model_rules",
     "config": "[runtime.models]",
     "default": "nothing sets one",
@@ -163,7 +164,7 @@ def show(key: str, found: Sequence[ticket_models.Next]) -> list[str]:
 
 
 def source(found: ticket_models.Next) -> str:
-    """Where an agent's next model comes from, as `canopy model` names it: a rule by what it matches.
+    """Where an agent's next model comes from, as `canopy model` names it: a rule or a trial by what names it.
 
     Returns:
         The words.
