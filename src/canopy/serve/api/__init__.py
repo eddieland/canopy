@@ -6,14 +6,14 @@ Every route but `/session` needs a signed-in session: the cookie `POST /session`
 are the same ones, or, for what no command would do (marking reviews seen), a core function of their own; a guard's
 refusal is a 409 naming it, and a write that waited out another writer's hold on the journal a 503 saying so. A forget
 also carries the ticket's key as the operator typed it. A reload asks the loop to read its config again, as SIGHUP
-does; it writes nothing. A config save writes the limits and, toward stricter, the trust settings in the workspace's
+does; it writes nothing. A config save writes the limits and the trust settings in the workspace's
 private file, and then asks for a reload. A standing instructions save writes the text of a file the config
 already names, never which file.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from fastapi import APIRouter, Depends
 
@@ -56,9 +56,9 @@ from canopy.serve.api import (
 # The docstring above is the schema's description. A route is handed the backend and the sessions it uses by deps.py;
 # what the routes share, the errors they answer among it, is in refs.py.
 
-# A new resource's module goes here, so it needs a session like the rest and its tag is described; its router has
-# that tag, and each route a summary, a docstring, and every error it answers (test_serve.py checks).
-_RESOURCES = (
+#: A new resource's module goes here, so it needs a session like the rest and its tag is described; its router has
+#: that tag, and each route a summary, a docstring, and every error it answers (test_serve.py checks).
+_RESOURCES: Final = (
     overview,
     tickets,
     desks,
@@ -90,8 +90,8 @@ _RESOURCES = (
     dictation,
 )
 
-# Each resource's tag, described by its module's docstring, in the order the schema lists them.
-TAGS: list[dict[str, Any]] = [{"name": m.TAG, "description": m.__doc__} for m in (session, *_RESOURCES)]
+#: Each resource's tag, described by its module's docstring, in the order the schema lists them.
+TAGS: Final[list[dict[str, Any]]] = [{"name": m.TAG, "description": m.__doc__} for m in (session, *_RESOURCES)]
 
 _signed_in = APIRouter(dependencies=[Depends(deps.signed_in)], responses=refs.SIGNED_IN)
 for _resource in _RESOURCES:

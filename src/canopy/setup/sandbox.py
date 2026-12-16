@@ -23,6 +23,8 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from platform import freedesktop_os_release
+from typing import Final
 
 import canopy_sandbox
 from canopy_sandbox import credentials
@@ -30,84 +32,93 @@ from canopy_sandbox import credentials
 from canopy.core import config
 from canopy.infra import procs
 
-# What Linux needs beside srt, each as a command that answers when it is installed, and the package that has it.
-LINUX_TOOLS = (
+#: What Linux needs beside srt, each as a command that answers when it is installed, and the package that has it.
+LINUX_TOOLS: Final = (
     (("bwrap", "--version"), "bubblewrap"),
     (("socat", "-V"), "socat"),
     (("rg", "--version"), "ripgrep"),
 )
-# The oldest bubblewrap srt fully supports (its OLDEST_FULLY_SUPPORTED_BWRAP_VERSION). An older one still sandboxes.
-OLDEST_BWRAP = (0, 5, 0)
-OLD_BWRAP = """\
+#: The command that installs a package on each family of Linux distributions, by the IDs its os-release names: the
+#: packages above have these names on each.
+PACKAGE_MANAGERS: Final = (
+    (("debian", "ubuntu"), "apt-get install"),
+    (("fedora", "rhel", "centos"), "dnf install"),
+    (("arch",), "pacman -S"),
+    (("opensuse", "suse", "sles"), "zypper install"),
+    (("alpine",), "apk add"),
+)
+#: The oldest bubblewrap srt fully supports (its OLDEST_FULLY_SUPPORTED_BWRAP_VERSION). An older one still sandboxes.
+OLDEST_BWRAP: Final = (0, 5, 0)
+OLD_BWRAP: Final = """\
 bubblewrap {version} is older than 0.5.0, the oldest srt fully supports. On it, srt cannot hide a socket, fifo, or
 device that a template denies reading, and leaves on the host the mount points of a sandbox that was killed. Install
 bubblewrap 0.5.0 or later, from your distribution's backports or a newer release of it."""
-# The machines srt ships its seccomp helper for, by the name uname gives them. Without the helper, srt runs with no
-# filter, and logs that only with --debug: nothing stops a sandboxed command making a Unix socket.
-SECCOMP_MACHINES = ("x86_64", "aarch64")
-NO_SECCOMP = """\
+#: The machines srt ships its seccomp helper for, by the name uname gives them. Without the helper, srt runs with no
+#: filter, and logs that only with --debug: nothing stops a sandboxed command making a Unix socket.
+SECCOMP_MACHINES: Final = ("x86_64", "aarch64")
+NO_SECCOMP: Final = """\
 srt has no seccomp filter for {machine}, only for {machines}. Without it, a sandboxed command can connect to any
 Unix socket it can see, such as your SSH agent's or Docker's. Do not rely on the sandbox on this machine."""
-# Ubuntu 24.04 and later set this to 1, which leaves bubblewrap's user namespace without the capabilities it needs.
-APPARMOR_USERNS = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-# srt's bridge listens on IPv6 unless told otherwise. canopy-sandbox tells it, so a kernel without IPv6 is no To do.
-NO_IPV6 = """\
+#: Ubuntu 24.04 and later set this to 1, which leaves bubblewrap's user namespace without the capabilities it needs.
+APPARMOR_USERNS: Final = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+#: srt's bridge listens on IPv6 unless told otherwise. canopy-sandbox tells it, so a kernel without IPv6 is no To do.
+NO_IPV6: Final = """\
 this kernel has no IPv6, so canopy-sandbox has srt's network bridge inside the sandbox listen on IPv4
 (SOCAT_DEFAULT_LISTEN_IP=4), unless you set that variable yourself."""
-# Ubuntu 26.04 loads this profile at boot; 24.04 ships it unloaded. It lets bubblewrap make its user namespace, but
-# denies every capability to what bubblewrap starts, so srt's seccomp helper cannot make the nested one it needs.
-BWRAP_PROFILE = Path("/etc/apparmor.d/bwrap-userns-restrict")
-BWRAP_PROFILE_DISABLED = Path("/etc/apparmor.d/disable/bwrap-userns-restrict")
-# A sandbox with a user namespace of its own inside, as srt's seccomp helper makes one. Writing the inner namespace's
-# setgroups takes a capability in it, which AppArmor can deny even where bubblewrap's own namespace works.
-USERNS_PROBE = (
+#: Ubuntu 26.04 loads this profile at boot; 24.04 ships it unloaded. It lets bubblewrap make its user namespace, but
+#: denies every capability to what bubblewrap starts, so srt's seccomp helper cannot make the nested one it needs.
+BWRAP_PROFILE: Final = Path("/etc/apparmor.d/bwrap-userns-restrict")
+BWRAP_PROFILE_DISABLED: Final = Path("/etc/apparmor.d/disable/bwrap-userns-restrict")
+#: A sandbox with a user namespace of its own inside, as srt's seccomp helper makes one. Writing the inner namespace's
+#: setgroups takes a capability in it, which AppArmor can deny even where bubblewrap's own namespace works.
+USERNS_PROBE: Final = (
     *("bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--proc", "/proc"),
     *("unshare", "--user", "--map-root-user", "true"),
 )
-LIFT_RESTRICTION = """\
+LIFT_RESTRICTION: Final = """\
     sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-canopy-sandbox.conf"""
-USERNS_FIX = f"""\
+USERNS_FIX: Final = f"""\
 bubblewrap cannot make a user namespace: AppArmor restricts unprivileged ones. Lift the restriction, now and at boot:
 {LIFT_RESTRICTION}"""
-BWRAP_PROFILE_FIX = f"""\
+BWRAP_PROFILE_FIX: Final = f"""\
 srt cannot make the user namespace it needs inside bubblewrap's: AppArmor's bwrap-userns-restrict profile denies every
 capability to what bubblewrap starts. Disable the profile, and lift the restriction it stood in for, now and at boot:
     sudo ln -sf {BWRAP_PROFILE} {BWRAP_PROFILE_DISABLED.parent}/
     sudo apparmor_parser -R {BWRAP_PROFILE}
 {LIFT_RESTRICTION}"""
-WRAPPER_MISSING = """\
+WRAPPER_MISSING: Final = """\
 canopy-sandbox is not on PATH. It installs with canopy: run the install again, with --reinstall, and put uv's tool
 directory on PATH (`uv tool update-shell`)."""
-# npm ci installs exactly the lockfile, and checks each package's integrity hash. srt has no install scripts, and none
-# of its dependencies may run one. A Node older than a package's `engines` fails the install instead of only warning.
-NPM_CI = ("npm", "ci", "--ignore-scripts", "--engine-strict", "--no-audit", "--no-fund")
-# The lockfile of the last install that finished and answered the pinned version, written only then: npm ci needs the
-# lockfile itself in place before it runs, so that copy says nothing about whether the install behind it succeeded.
-INSTALLED_LOCK = "canopy-installed.lock"
-NPM_TIMEOUT = 600
-SHARED_CACHE = """\
+#: npm ci installs exactly the lockfile, and checks each package's integrity hash. srt has no install scripts, and none
+#: of its dependencies may run one. A Node older than a package's `engines` fails the install instead of only warning.
+NPM_CI: Final = ("npm", "ci", "--ignore-scripts", "--engine-strict", "--no-audit", "--no-fund")
+#: The lockfile of the last install that finished and answered the pinned version, written only then: npm ci needs the
+#: lockfile itself in place before it runs, so that copy says nothing about whether the install behind it succeeded.
+INSTALLED_LOCK: Final = "canopy-installed.lock"
+NPM_TIMEOUT: Final = 600
+SHARED_CACHE: Final = """\
 {template} lets a sandboxed run write {paths}: your own caches, whose packages and programs your tools run outside
 the sandbox, the agent runtime's for the overseer included. Remove them from its allowWrite and allowRead, and
 add @CACHE@ to both, as the shipped template does (docs/SANDBOX.md)."""
-OPERATOR_DATA = """\
+OPERATOR_DATA: Final = """\
 {template} lets a sandboxed run read {paths}: the agent runtime's own data, whose logins and config your runtime, the
 overseer's included, acts on outside the sandbox. Remove them from its allowRead and allowWrite, and add @DATA@ to
 both, as the shipped template does: a run's runtime keeps its data there, with a copy of your logins
 (docs/SANDBOX.md)."""
-NO_DATA = """\
+NO_DATA: Final = """\
 {template} leaves @DATA@ out of its allowRead or allowWrite, so a sandboxed run's runtime finds none of your logins.
 Add it to both, as the shipped template does (docs/SANDBOX.md)."""
 #: Directories under HOME that hold a credential beside what a build reads, each with the file that holds it. A
 #: template that allows reading one whole lets a run read the credential: srt's allowRead outranks its denyRead.
-CREDENTIAL_DIRS = ((".cargo", "credentials.toml"), (".config/git", "credentials"))
-CREDENTIAL_READ = """\
+CREDENTIAL_DIRS: Final = ((".cargo", "credentials.toml"), (".config/git", "credentials"))
+CREDENTIAL_READ: Final = """\
 {template} lets a sandboxed run read {paths}, and with them {files}: tokens of yours, such as crates.io's, or what
 git's store helper saved. Name what a build reads instead, as the shipped template does: ~/.cargo/bin, ~/.cargo/env,
 ~/.cargo/registry, and ~/.cargo/git, and ~/.config/git/config, ~/.config/git/ignore, and ~/.config/git/attributes
 (docs/SANDBOX.md)."""
-# The roles whose command is OpenCode, which keeps its data, logins included, in the run's own data directory.
-RUNTIME_ROLES = ("worker", "chore", "review")
+#: The roles whose command is OpenCode, which keeps its data, logins included, in the run's own data directory.
+RUNTIME_ROLES: Final = ("worker", "chore", "review")
 
 
 @dataclass
@@ -152,6 +163,29 @@ def pinned_version() -> str:
     spec = json.loads((canopy_sandbox.RUNTIME_SPEC / "package.json").read_text(encoding="utf-8"))
     version: str = spec["dependencies"][canopy_sandbox.SRT_PACKAGE]
     return version
+
+
+def runtime_problem(runner: procs.Runner) -> str | None:
+    """Say how the srt the wrapper would run differs from the one setup installs, if it does. It installs nothing.
+
+    Returns:
+        The sentence, or None when setup's srt is there, installed from this canopy's lockfile, and answers the pinned
+        version.
+    """
+    target = canopy_sandbox.runtime_dir()
+    version = pinned_version()
+    if _pinned_installed(runner, target, version):
+        return None
+    try:
+        srt = canopy_sandbox.find_srt()
+    except canopy_sandbox.SandboxError:
+        return f"srt is not installed, so no sandboxed run starts; canopy pins {version}"
+    if srt.is_relative_to(target):
+        found = _srt_version(runner, target)
+        if found != version:
+            return f"srt in {target} answers {found or 'nothing'} to --version, not the pinned {version}"
+        return f"srt {version} in {target} was not installed from this canopy's lockfile"
+    return f"the wrapper runs {srt}, from PATH, not the srt {version} canopy pins"
 
 
 def _copy_templates(report: Report) -> None:
@@ -285,7 +319,7 @@ def _install_runtime(runner: procs.Runner, report: Report) -> None:
     version = pinned_version()
     lock = canopy_sandbox.RUNTIME_SPEC / "package-lock.json"
     installed = target / INSTALLED_LOCK
-    if installed.is_file() and installed.read_bytes() == lock.read_bytes() and _srt_version(runner, target) == version:
+    if _pinned_installed(runner, target, version):
         report.runtime = f"kept    srt {version} in {target}"
         return
     if not _answers(runner, ["npm", "--version"]):
@@ -318,6 +352,21 @@ def _install_runtime(runner: procs.Runner, report: Report) -> None:
     report.runtime = f"installed srt {version} in {target}"
 
 
+def _pinned_installed(runner: procs.Runner, target: Path, version: str) -> bool:
+    """Whether setup's last install in `target` finished from this canopy's lockfile, and its srt answers `version`.
+
+    Returns:
+        True when it did and does.
+    """
+    lock = canopy_sandbox.RUNTIME_SPEC / "package-lock.json"
+    installed = target / INSTALLED_LOCK
+    try:
+        same = installed.is_file() and installed.read_bytes() == lock.read_bytes()
+    except OSError:
+        return False
+    return same and _srt_version(runner, target) == version
+
+
 def _srt_version(runner: procs.Runner, target: Path) -> str | None:
     srt = target / "node_modules" / ".bin" / "srt"
     if not srt.is_file():
@@ -339,10 +388,10 @@ def _check_platform(runner: procs.Runner, platform: str, report: Report) -> None
         return
     missing = [package for args, package in LINUX_TOOLS if not _answers(runner, list(args))]
     if missing:
-        packages = " ".join(missing)
+        install = _install_command()
+        how = "Install them" if install else "Install them with your package manager, such as"
         report.todo.append(
-            f"srt needs {', '.join(missing)}. Install them with your package manager, such as:\n"
-            f"    sudo apt-get install {packages}",
+            f"srt needs {', '.join(missing)}. {how}:\n    sudo {install or 'apt-get install'} {' '.join(missing)}",
         )
     if "bubblewrap" not in missing:
         _check_bwrap_version(runner, report)
@@ -352,6 +401,24 @@ def _check_platform(runner: procs.Runner, platform: str, report: Report) -> None
     machine = os.uname().machine
     if machine not in SECCOMP_MACHINES:
         report.todo.append(NO_SECCOMP.format(machine=machine, machines=" and ".join(SECCOMP_MACHINES)))
+
+
+def _install_command() -> str | None:
+    """Return the command that installs a package on the Linux distribution this runs on, by its os-release.
+
+    Returns:
+        The command without its packages, such as `dnf install`, or None for a distribution `PACKAGE_MANAGERS` does
+        not know, or no os-release.
+    """
+    try:
+        release = freedesktop_os_release()
+    except OSError:
+        return None
+    for name in (release.get("ID", ""), *release.get("ID_LIKE", "").split()):
+        for distributions, command in PACKAGE_MANAGERS:
+            if name in distributions:
+                return command
+    return None
 
 
 def _check_bwrap_version(runner: procs.Runner, report: Report) -> None:

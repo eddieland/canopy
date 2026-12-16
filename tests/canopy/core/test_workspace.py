@@ -1,10 +1,14 @@
 """Workspaces (DESIGN §18, ROADMAP M6): the map, its config layer, pools under the root, and `--repo`."""
 
 import contextlib
+import fnmatch
 import json
 from pathlib import Path
+from typing import Final
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from canopy.cli.main import main
 from canopy.core import config, db, definitions, workspace
@@ -124,6 +128,15 @@ def test_a_high_impact_path_is_a_path_from_the_repositorys_root(ws: Ws, entry: s
         workspace.load(ws.root)
 
 
+def test_a_push_dismisses_approvals_only_in_a_repository_whose_table_says_so(ws: Ws) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text(("web", "https://x.test/web.git"))
+        + '\n[repos.api]\nurl = "https://x.test/a.git"\npush_dismisses_approval = true\n',
+    )
+    found = {r.name: r.push_dismisses_approval for r in workspace.load(ws.root).repos}
+    assert found == {"api": True, "web": False}
+
+
 def test_a_repositorys_high_impact_paths_are_read_from_its_table(ws: Ws) -> None:
     (ws.root / config.WORKSPACE_FILE_NAME).write_text(
         map_text(("web", "https://x.test/web.git"))
@@ -131,6 +144,23 @@ def test_a_repositorys_high_impact_paths_are_read_from_its_table(ws: Ws) -> None
     )
     found = {r.name: r.high_impact_paths for r in workspace.load(ws.root).repos}
     assert found == {"api": (".agents/", "docs/TRUST_MODEL.md"), "web": ()}
+
+
+def test_a_repositorys_generated_paths_are_read_from_its_table_and_checked_as_high_impact_paths_are(ws: Ws) -> None:
+    """Each entry is a path or pattern from the root; one that is not is refused, naming the key."""
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text(("web", "https://x.test/web.git"))
+        + '\n[repos.api]\nurl = "https://x.test/a.git"\ngenerated_paths = ["openapi/", "src/**/*.pb.ts"]\n',
+    )
+    loaded = workspace.load(ws.root)
+    assert {r.name: r.generated_paths for r in loaded.repos} == {"api": ("openapi/", "src/**/*.pb.ts"), "web": ()}
+    assert (loaded.generated_paths("api"), loaded.generated_paths("gone")) == (("openapi/", "src/**/*.pb.ts"), ())
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text() + '\n[repos.api]\nurl = "https://x.test/a.git"\ngenerated_paths = ["../x"]\n',
+    )
+    error = r"canopy-workspace\.toml: repos\.api\.generated_paths\.0: .*a path from the repository's root"
+    with pytest.raises(config.ConfigError, match=error):
+        workspace.load(ws.root)
 
 
 def test_a_high_impact_path_may_be_a_pattern(ws: Ws) -> None:
@@ -151,7 +181,7 @@ def test_a_repositorys_checks_have_the_roles_its_table_gives_them(ws: Ws) -> Non
         + 'owners = "human"\n"lint-legacy" = "ignore"\nbuild = "ci"\n"all-green" = "rollup"\n',
     )
     found = workspace.load(ws.root)
-    assert {r.name: dict(r.checks) for r in found.repos} == {
+    assert {r.name: dict(r.checks.roles) for r in found.repos} == {
         "api": {
             "deploy/approval": workspace.CheckRole.HUMAN,
             "merge-queue": workspace.CheckRole.MERGE,
@@ -162,9 +192,114 @@ def test_a_repositorys_checks_have_the_roles_its_table_gives_them(ws: Ws) -> Non
         },
         "web": {},
     }
+    assert found.check_roles("api").role("owners") is workspace.CheckRole.HUMAN
+    assert found.check_roles("api").required == frozenset()
     # A check the map does not name is CI; so is every check of a repository it does not have.
-    assert found.check_roles("api").get("test", workspace.CheckRole.CI) is workspace.CheckRole.CI
-    assert found.check_roles("docs") == {}
+    assert found.check_roles("api").role("test") is workspace.CheckRole.CI
+    assert found.check_roles("docs") == workspace.CheckRules()
+    assert "owners" in found.check_roles("api").not_ci
+    assert "test" not in found.check_roles("api").not_ci
+
+
+def test_a_pattern_gives_a_family_of_checks_a_role_and_an_exact_name_wins(ws: Ws) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text()
+        + '\n[repos.api]\nurl = "https://x.test/a.git"\n'
+        + '[repos.api.checks]\n"review/*" = "human"\n"review/lint*" = "ignore"\n"review/linter" = "ci"\n'
+        + '"deploy (?)" = "merge"\n"*" = "rollup"\n"x*z" = "human"\n"*qz" = "ignore"\n',
+    )
+    rules = workspace.load(ws.root).check_roles("api")
+    assert rules.role("review/owners") is workspace.CheckRole.HUMAN
+    # The more specific pattern wins, whichever the map names first, and an exact name wins over both.
+    assert rules.role("review/lint-docs") is workspace.CheckRole.IGNORE
+    assert rules.role("review/linter") is workspace.CheckRole.CI
+    assert rules.role("deploy (a)") is workspace.CheckRole.MERGE
+    assert rules.role("deploy (bc)") is workspace.CheckRole.ROLLUP
+    # Of two as specific, the first in sorted order; `*` alone catches what nothing else does.
+    assert rules.role("xqz") is workspace.CheckRole.IGNORE
+    assert rules.role("build") is workspace.CheckRole.ROLLUP
+
+
+def test_a_pattern_reads_only_its_wildcards_so_a_name_may_hold_any_other_character() -> None:
+    rules = workspace.CheckRules(roles={"test [*] \\?": workspace.CheckRole.HUMAN})
+    assert rules.role("test [unit] \\x") is workspace.CheckRole.HUMAN
+    assert rules.role("test u \\x") is workspace.CheckRole.CI
+
+
+def test_a_star_in_a_pattern_is_a_wildcard_where_the_name_holds_a_star() -> None:
+    """A pattern's `*` matches any run of characters even where the name has a `*` of its own at that place."""
+    rules = workspace.CheckRules(roles={"a*b": workspace.CheckRole.HUMAN})
+    assert rules.role("a*xb") is workspace.CheckRole.HUMAN
+
+
+#: What a check's name and a pattern are drawn from: the wildcards, which a name may hold too, and few enough letters
+#: that they match often.
+CHECK_ALPHABET: Final = "ab/*?"
+
+
+@given(st.text(CHECK_ALPHABET, max_size=8), st.text(CHECK_ALPHABET, max_size=10))
+def test_a_pattern_matches_the_names_a_glob_of_its_wildcards_does(pattern: str, name: str) -> None:
+    rules = workspace.CheckRules(roles={pattern: workspace.CheckRole.HUMAN})
+    assert (rules.role(name) is workspace.CheckRole.HUMAN) == fnmatch.fnmatchcase(name, pattern)
+
+
+def test_a_ci_check_named_exactly_can_be_required(ws: Ws) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text()
+        + '\n[repos.api]\nurl = "https://x.test/a.git"\n'
+        + '[repos.api.checks]\n"ci/main" = { role = "ci", required = true }\ne2e = { required = true }\n'
+        + 'owners = { role = "human" }\nlint = { required = false }\n',
+    )
+    rules = workspace.load(ws.root).check_roles("api")
+    assert rules.required == {"ci/main", "e2e"}
+    assert rules.role("ci/main") is workspace.CheckRole.CI
+    assert rules.role("owners") is workspace.CheckRole.HUMAN
+
+
+@pytest.mark.parametrize(
+    ("entry", "error"),
+    [
+        ('"ci/*" = { required = true }', r"'ci/\*' is a pattern: only a check named exactly can be required"),
+        ('owners = { role = "human", required = true }', "'owners' is 'human': only a CI check can be required"),
+        ('build = { role = "ci", needed = true }', "Extra inputs are not permitted"),
+    ],
+)
+def test_only_a_ci_check_named_exactly_can_be_required(ws: Ws, entry: str, error: str) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text() + f'\n[repos.api]\nurl = "https://x.test/a.git"\n[repos.api.checks]\n{entry}\n',
+    )
+    with pytest.raises(config.ConfigError, match=error):
+        workspace.load(ws.root)
+
+
+def test_an_advisory_checks_failure_is_ci_s_only_where_its_table_says_so(ws: Ws) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text()
+        + '\n[repos.api]\nurl = "https://x.test/a.git"\n'
+        + '[repos.api.checks]\n"manual/*" = "advisory"\n"manual/e2e" = { role = "advisory", failure = "ci" }\n'
+        + 'soak = { role = "advisory", failure = "operator" }\nowners = "human"\n',
+    )
+    rules = workspace.load(ws.root).check_roles("api")
+    assert rules.ci_failures == {"manual/e2e"}
+    assert {rules.role(n) for n in ("manual/perf", "manual/e2e", "soak")} == {workspace.CheckRole.ADVISORY}
+    # Unset, or `operator`, its failure is the operator's; `ci` makes it CI's, as a check the map does not name is.
+    assert [rules.fails_ci(n) for n in ("manual/perf", "soak", "owners")] == [False, False, False]
+    assert rules.fails_ci("manual/e2e")
+    assert rules.fails_ci("build")
+    assert "manual/perf" in rules.not_ci
+    assert "manual/e2e" not in rules.not_ci
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ['owners = { role = "human", failure = "ci" }', 'build = { failure = "operator" }'],
+)
+def test_only_an_advisory_check_takes_a_failure_policy(ws: Ws, entry: str) -> None:
+    (ws.root / config.WORKSPACE_FILE_NAME).write_text(
+        map_text() + f'\n[repos.api]\nurl = "https://x.test/a.git"\n[repos.api.checks]\n{entry}\n',
+    )
+    with pytest.raises(config.ConfigError, match="only an advisory check takes a failure policy"):
+        workspace.load(ws.root)
 
 
 def test_a_repositorys_branch_url_comes_from_its_github_url_unless_the_map_sets_one(ws: Ws) -> None:
@@ -348,7 +483,7 @@ def test_dispatch_names_one_repository_and_leases_from_its_pool(
         "{pool}/{slot}/{repo}",
     ]
     assert where == {"cwd": str(ws.clone("api")), "treehouse_root": str(ws.root)}
-    assert decisions(conn, int(run.row["tick_id"])) == [
+    assert decisions(conn, int(run.row.tick_id)) == [
         ("dispatch:implement", f"run {run.id}: agent/PROJ-1-login in api at {slot.slot_path}; label {LABEL}"),
     ]
 
@@ -377,7 +512,7 @@ def test_two_tickets_in_two_repositories_end_to_end(
 
     slots = [db.run_slots(conn, run.id)[0] for run in ticked.runs]
     for run, slot in zip(ticked.runs, slots, strict=True):
-        assert run.status == "done", Path(run.row["log_path"]).read_text()
+        assert run.status == "done", Path(run.row.log_path).read_text()
         # Every worktree is under the workspace root.
         assert Path(slot.slot_path).is_relative_to(ws.root / ".treehouse")
     assert [s.repo for s in slots] == ["api", "web"]
@@ -409,7 +544,7 @@ def test_reconcile_returns_leases_in_each_pool(ws_scenario: Scenario, ws: Ws, tr
     ws_scenario.tick(*waits("PROJ-1", rationale="its run crashed"), dry_run=True)
 
     run = present(db.get_run(conn, working.id))
-    assert run["status"] == "crashed"
+    assert run.status == "crashed"
     state = json.loads(treehouse_state.read_text())
     assert [s["status"] for p in state["pools"].values() for s in p["slots"]] == ["available", "available"]
     returns = [(c, x) for c, x in zip(state["calls"], state["contexts"], strict=True) if c[0] == "return"]

@@ -2,9 +2,10 @@
 
 The primary operator's requirements, written down 2026-10-06 (R11 to R13 on 2026-10-08, R14 on 2026-10-09, R15 to R17 on
 2026-10-14, R18 on 2026-10-15, R19 on 2026-10-16, R20 to R22 and R26 on 2026-10-17, R23 and R24 on 2026-10-19, R25 on
-2026-10-21, R28 on 2026-11-02), and where canopy stands on each. The design (`design/`) is how canopy meets them; this
-file is what it must meet. Where the two disagree, the conflict is listed under [Conflicts](#conflicts) until a
-`DECISIONS.md` entry settles it, and the design doc stays normative until then (AGENTS.md).
+2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01), and where canopy stands on each. The design (`design/`) is how
+canopy meets them; this file is what it must meet. Where the two disagree, the conflict is listed under
+[Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the design doc stays normative until then
+(AGENTS.md).
 
 A bare § is a section of the design (`design/`). Status words:
 
@@ -220,10 +221,10 @@ the web UI's settings page, §8) lapses, reaches all of them, and shows on every
 Built (M41). Written down 2026-10-14. The operator changes some settings often enough that opening a config file is
 friction: a pool's slots, how many workers run at once, an attempt limit, how often the loop ticks. They should be
 able to change those from the web UI's settings page and have the loop take them up, as a reload does. Trust
-settings may be changed from the page only toward stricter: removing an authorized replier or a trusted reviewer,
-turning `trust.rebase` off, turning the commit trailer on. Loosening one, or changing any key that runs a command,
-chooses a prompt, or moves the listener, stays an edit to the file. The Loop settings page under Settings does
-this, writing the workspace's private file within ceilings in code (§12, TRUST_MODEL T8, D128).
+settings were first changed from the page only toward stricter; since 2026-11-24 they move either way, an authorized
+replier or a trusted reviewer added as well as removed, and only a retention keeps a floor, since what it deletes is
+gone. Changing any key that runs a command, chooses a prompt, or moves the listener stays an edit to the file. The
+Loop settings page under Settings does this, writing the workspace's private file (§12, TRUST_MODEL T8, D128).
 
 ### R17. Review a coworker's PR on request, once or for as long as it is open
 
@@ -362,6 +363,15 @@ tickets to file, files them as they choose, and adds each to the shared plan lat
 planning task's report (R25) attached to each ticket (M63): a copy per ticket, with no single source and nothing that
 notices a copy went stale. 2026-11-03: canopy calls it an epic, its own and not the tracker's, which is always a
 tracker epic.
+
+### R29. Hear that a ticket is too large before it is built
+
+Planned (M74). Written down 2026-12-01. The operator keeps filing tickets that turn out too large, and learns it from
+the PR: 1800 lines on a mission-critical service. A split is asked for only after the PR is open (R18's plan having been
+approved without one), when the work is already done as one piece. The operator wants to hear it at the plan, before
+any code: the planner says when the work should be several tickets and how it would divide, and the operator decides.
+MEASUREMENTS 2026-12-01 is why it can: a plan's size, its steps, and its planner's effort each tell the large tickets
+from the rest before a branch exists.
 
 ## Nice to have
 

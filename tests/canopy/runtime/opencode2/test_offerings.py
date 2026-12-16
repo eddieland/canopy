@@ -5,23 +5,29 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 import pytest
 
+from canopy.core import config, definitions
 from canopy.infra import procs
+from canopy.runtime import definitions as runtime_definitions
 from canopy.runtime.agents import AgentOffer, ServerOffer, SkillFile
-from canopy.runtime.opencode2 import offerings
+from canopy.runtime.opencode2 import offerings, servers
+from canopy.runtime.opencode2 import serve as server
 from canopy.runtime.opencode2.offerings import matches
+from tests.canopy.helpers import permission_rules
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
-URL = "http://127.0.0.1:41234"
+    from tests.conftest import CanopyEnv
+
+URL: Final = "http://127.0.0.1:41234"
 #: `config.get`: canopy's definitions directory, a project file with a secret, and inline config, as OpenCode normalized
 #: them. A later definition of `github` replaces the earlier one whole.
-CONFIG: list[object] = [
+CONFIG: Final[list[object]] = [
     {"type": "directory", "path": "/defs"},
     {
         "type": "document",
@@ -45,7 +51,17 @@ CONFIG: list[object] = [
     },
 ]
 #: `skill.list`: OpenCode's two built in, and two of canopy's.
-SKILLS = [{"id": s, "name": s, "description": "d"} for s in ("opencode", "report", "tracker-jira", "tracker-github")]
+SKILLS: Final = [
+    {"id": s, "name": s, "description": "d"} for s in ("opencode", "report", "tracker-jira", "tracker-github")
+]
+
+
+def listed(name: str, description: str = "d") -> int:
+    """How long OpenCode 2's list of skills makes the entry of the skill `name`."""
+    return len(
+        f"  <skill>\n    <id>{name}</id>\n    <name>{name}</name>\n"
+        f"    <description>{description}</description>\n  </skill>\n",
+    )
 
 
 def rule(action: str, effect: str = "deny", resource: str = "*") -> dict[str, str]:
@@ -53,7 +69,7 @@ def rule(action: str, effect: str = "deny", resource: str = "*") -> dict[str, st
 
 
 #: Every built-in tool OpenCode 2.1.2 sends an agent whose rules keep none from it.
-EVERY_TOOL = (
+EVERY_TOOL: Final = (
     "edit",
     "execute",
     "glob",
@@ -68,9 +84,9 @@ EVERY_TOOL = (
     "write",
 )
 #: The rules OpenCode 2 starts every agent from.
-DEFAULTS = [rule("*", "allow"), rule("read", "ask", "*.env"), rule("read", "ask", "*.env.*")]
+DEFAULTS: Final = [rule("*", "allow"), rule("read", "ask", "*.env"), rule("read", "ask", "*.env.*")]
 #: What OpenCode writes of its stdout to a pipe before it exits: what the pipe's buffer holds.
-PIPE_BUFFER = 64 * 1024
+PIPE_BUFFER: Final = 64 * 1024
 
 
 @dataclass
@@ -98,8 +114,10 @@ class Serve:
         timeout: float | None = None,  # noqa: ARG002
         on_start: Callable[[int], None] | None = None,  # noqa: ARG002
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,  # noqa: ARG002
         stdout_to_file: bool = False,
         max_stdout: int | None = None,  # noqa: ARG002
+        unset: Iterable[str] = (),  # noqa: ARG002
     ) -> procs.Result:
         self.ran.append((tuple(args), cwd, dict(env or {})))
         failed = self.fail(args)
@@ -178,6 +196,7 @@ def test_each_agent_is_offered_what_its_merged_rules_leave_it() -> None:
         ),
         skills=("opencode", "tracker-github", "tracker-jira"),
         denied_skills=("report",),
+        listing_chars={s: listed(s) for s in ("opencode", "tracker-github", "tracker-jira")},
         tools=EVERY_TOOL,
     )
     assert planner.servers[0] == ServerOffer("github", "some", ("offer github_issue_read",))
@@ -194,7 +213,7 @@ def test_each_agent_is_offered_what_its_merged_rules_leave_it() -> None:
     assert serve_argv == ("opencode", "serve", "--hostname", "127.0.0.1", "--port", "0")
     assert cwd == Path("/ws")
     assert env["OPENCODE_CONFIG_DIR"] == "/defs"
-    assert len(env[offerings.PASSWORD_ENV]) >= 32
+    assert len(env[server.PASSWORD_ENV]) >= 32
     asked = [argv[-1] for argv, _, _ in serve.ran[1:]]
     assert asked == ["agent.list"] * 3 + ["skill.list", "config.get"]
     assert all(e == env for _, _, e in serve.ran)
@@ -220,17 +239,40 @@ def test_the_skills_are_listed_as_the_server_read_them_once_canopy_s_agents_load
     assert serve.loading == 0  # asked only once the agents had loaded
 
 
-def test_an_entry_of_enabled_alone_turns_off_the_definition_before_it_and_is_no_server_alone() -> None:
-    """As a run's inline config turns off the operator's servers: OpenCode merges it into their definitions."""
+def test_a_later_disabled_definition_turns_off_the_one_before_it() -> None:
+    """As a run's inline config turns off the operator's servers: its definition replaces theirs whole."""
+    off = {"type": "local", "command": ["true"], "disabled": True}
+    inline = {"type": "document", "info": {"mcp": {"servers": {"github": off}}}}
+    found = offered(Serve({"canopy-worker": []}, config=[*CONFIG, inline]), "canopy-worker")
+    assert (found.servers, found.disabled_servers) == (("github", "sentry.io", "canopy"), ("github", "sentry.io"))
+
+
+def test_an_entry_without_a_type_is_ignored() -> None:
+    """OpenCode 2.3.0 drops it, so it neither turns off the definition before it nor is a server alone (#2402)."""
     inline = {"type": "document", "info": {"mcp": {"servers": {"github": {"enabled": False}, "x": {"enabled": False}}}}}
     found = offered(Serve({"canopy-worker": []}, config=[*CONFIG, inline]), "canopy-worker")
+    assert (found.servers, found.disabled_servers) == (("github", "sentry.io", "canopy"), ("sentry.io",))
+
+
+def test_a_server_turned_off_that_the_operator_never_defined_is_no_server() -> None:
+    """Canopy's own definition stands alone for it, so `canopy agents` can say the name is nothing to turn off."""
+    env = servers.env({}, cwd=Path("/ws"), disabled=("github", "slack"))
+    given = json.loads(env["OPENCODE_CONFIG_CONTENT"])["mcp"]["servers"]
+    config = [*CONFIG, {"type": "document", "info": {"mcp": {"servers": given}}}]
+    found = offerings.offerings(
+        Serve({"canopy-worker": []}, config=config),
+        cwd=Path("/ws"),
+        definitions_dir=Path("/defs"),
+        agents=["canopy-worker"],
+        env=env,
+    )
     assert (found.servers, found.disabled_servers) == (("github", "sentry.io", "canopy"), ("github", "sentry.io"))
 
 
 def test_the_server_is_started_with_the_environment_it_is_given() -> None:
     """The operator's servers that config turns off for canopy's runs are off in the server asked too."""
     serve = Serve({"canopy-worker": []})
-    env = {"OPENCODE_CONFIG_CONTENT": '{"mcp": {"servers": {"slack": {"enabled": false}}}}'}
+    env = {"OPENCODE_CONFIG_CONTENT": '{"mcp": {"servers": {"slack": {"type": "local", "disabled": true}}}}'}
     offerings.skills(serve, cwd=Path("/ws"), definitions_dir=Path("/defs"), agents=["canopy-worker"], env=env)
     offerings.offerings(serve, cwd=Path("/ws"), definitions_dir=Path("/defs"), agents=["canopy-worker"], env=env)
     assert {ran[2]["OPENCODE_CONFIG_CONTENT"] for ran in serve.ran} == {env["OPENCODE_CONFIG_CONTENT"]}
@@ -244,6 +286,19 @@ def test_what_opencode_prints_past_a_pipes_buffer_is_read() -> None:
     assert "long" in found.skills
 
 
+def test_an_offer_counts_each_offered_skill_s_entry_in_the_list_of_skills() -> None:
+    """What rides in every model call: a denied skill's is not counted, as it is not sent."""
+    files = [
+        {"id": "audit", "name": "audit", "description": "Check the books."},
+        {"id": "terse", "name": "terse"},
+        {"id": "report", "name": "report", "description": "Write it up."},
+    ]
+    serve = Serve({"canopy-worker": [rule("skill", resource="report")]}, skills=files)
+    [worker] = offered(serve, "canopy-worker").agents
+    assert (worker.skills, worker.denied_skills) == (("audit", "terse"), ("report",))
+    assert worker.listing_chars == {"audit": listed("audit", "Check the books."), "terse": listed("terse", "")}
+
+
 def test_a_tool_is_kept_from_an_agent_only_by_a_deny_of_every_resource() -> None:
     rules = [rule("shell"), rule("shell", "allow", "git status"), rule("edit"), rule("webfetch", resource="https://*")]
     [worker] = offered(Serve({"canopy-worker": rules}), "canopy-worker").agents
@@ -251,6 +306,31 @@ def test_a_tool_is_kept_from_an_agent_only_by_a_deny_of_every_resource() -> None
     assert "shell" in worker.tools
     assert "webfetch" in worker.tools
     assert not {"edit", "write"} & set(worker.tools)
+
+
+#: OpenCode 2's names for the actions canopy's definitions write in OpenCode 1's (`opencode2.definitions`).
+RENAMED: Final = {"bash": "shell", "task": "subagent", "write": "edit", "patch": "edit"}
+#: The built-in tools decided for each of canopy's agents. OpenCode sends an agent every tool no rule denies whole, so
+#: one it adds reaches every agent until someone decides, as `question` did, which waits on a person no run has: a
+#: tool added to canopy's list of them fails here until each agent's line says whether it is sent.
+SENT: Final = {
+    "canopy-chore": ("glob", "grep", "read", "skill"),
+    "canopy-overseer": ("glob", "grep", "read"),
+    "canopy-planner": ("edit", "glob", "grep", "read", "skill", "write"),
+    "canopy-reviewer": ("glob", "grep", "read", "skill"),
+    "canopy-worker": ("edit", "glob", "grep", "read", "shell", "skill", "write"),
+    "canopy-worker-private": ("edit", "glob", "grep", "read", "shell", "skill", "write"),
+}
+
+
+@pytest.mark.parametrize("agent", runtime_definitions.agent_names())
+def test_each_of_canopys_agents_is_sent_the_built_in_tools_decided_for_it(canopy_env: CanopyEnv, agent: str) -> None:
+    rendered = definitions.sources(config.load(canopy_env.root, canopy_env.user_file))[f"agents/{agent}.md"].decode()
+    rules = [
+        rule(RENAMED.get(action, action), effect, resource) for action, resource, effect in permission_rules(rendered)
+    ]
+    [offer] = offered(Serve({agent: [*DEFAULTS, *rules]}), agent).agents
+    assert offer.tools == SENT[agent]
 
 
 def test_a_server_in_code_mode_is_reached_through_execute_alone() -> None:
@@ -324,7 +404,7 @@ def test_a_server_that_cannot_start_or_never_listens_is_the_error() -> None:
         return procs.Result(tuple(args), -9, "", "", timed_out=True)
 
     assert offered(Serve({}, fail=slow)).error == (
-        f"`opencode serve` did not listen within {offerings.TIMEOUT_SECONDS} seconds"
+        f"`opencode serve` did not listen within {server.TIMEOUT_SECONDS} seconds"
     )
 
 
@@ -345,6 +425,7 @@ def test_a_run_is_asked_about_as_its_own_command_starts_opencode() -> None:
         ServerOffer("canopy", "all"),
     )
     assert (found.skills, found.denied_skills) == (("opencode", "report"), ("tracker-github", "tracker-jira"))
+    assert found.listing_chars == {"opencode": listed("opencode"), "report": listed("report")}
     # `opencode run` and what follows it swapped for `serve`, then `api`, inside what wraps it, where the run starts.
     launcher = argv[:-1]
     assert [args[: len(launcher)] for args, _, _ in serve.ran] == [launcher] * 4

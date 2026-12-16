@@ -43,6 +43,7 @@ This tick runs you once for each subject: a ticket, a PR to review, or the due c
       "path": "/workspace/repos/repo",
       "url": "https://example.test/acme/repo.git",
       "summary": "The only repository.",
+      "push_dismisses_approval": false,
       "cloned": true,
       "leased_slots": [
         {
@@ -83,7 +84,7 @@ This tick runs you once for each subject: a ticket, a PR to review, or the due c
       "title": "Retry flaky uploads",
       "phase": "ci_running",
       "cursors": {
-        "comment": 3
+        "comment": 9
       },
       "units": [
         {
@@ -145,8 +146,26 @@ This tick runs you once for each subject: a ticket, a PR to review, or the due c
       "max_reviews_per_day": 20,
       "max_reviews_per_pr": 3,
       "settle_minutes": 0,
-      "started_last_24h": 0
-    }
+      "started_last_24h": 1
+    },
+    "prs": [
+      {
+        "ticket": "PROJ-1",
+        "repo": "repo",
+        "review_runs": 1,
+        "latest": {
+          "run_id": 1,
+          "sha": "c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff",
+          "status": "done",
+          "verdict": "clean",
+          "impact": "normal",
+          "dismissed_findings": 0,
+          "held_findings": 0,
+          "number": 3
+        },
+        "head_reviewed": true
+      }
+    ]
   },
   "attention": [
     {
@@ -168,7 +187,7 @@ This tick runs you once for each subject: a ticket, a PR to review, or the due c
           {
             "repo": "repo",
             "observed": "stale",
-            "why": "https://example.test/acme/repo/pull/7 never observed"
+            "why": "https://example.test/acme/repo/pull/7 last observed 2026-10-16T09:00:00.000Z"
           }
         ]
       }
@@ -230,7 +249,7 @@ This tick runs you once for each subject: a ticket, a PR to review, or the due c
       "max_reviews_per_day": 20,
       "max_reviews_per_pr": 3,
       "settle_minutes": 0,
-      "started_last_24h": 0
+      "started_last_24h": 1
     }
   },
   "attention": [],
@@ -289,7 +308,7 @@ This tick runs you once for each subject: a ticket, a PR to review, or the due c
       "max_reviews_per_day": 20,
       "max_reviews_per_pr": 3,
       "settle_minutes": 0,
-      "started_last_24h": 0
+      "started_last_24h": 1
     }
   },
   "attention": [],

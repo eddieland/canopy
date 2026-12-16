@@ -5,7 +5,8 @@ An item is a review, a thread of review comments, or a comment on a PR's convers
 covered, or else its first comment, with each other comment on it a reply given beside it, so a reviewer's "never mind"
 or the PR author's "won't do" reaches the planner as an answer to the item, never as work of its own. The operator's
 replies sent through canopy, a worker's comments (D069), pending reviews, resolved threads, reviews that say nothing,
-and bots' comments on a PR's conversation are neither. A failed check at a PR's head, but one its repository says is not
+bots' comments on a PR's conversation, and comments the operator ignores (`observe.heeded`) are neither.
+A failed check at a PR's head, but one its repository says is not
 CI, the PR's conflict with its base, and a merged blocker, another ticket's PR that the PR is stacked on and that merged
 (DESIGN §10), are items too (`raised`), by ids canopy gives them (`check_id`, `conflict_id`, `blocker_id`), since the
 source observes none.
@@ -28,7 +29,7 @@ import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import astuple, dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import ci, db, observe, records, sql
 from canopy.core.vocab import (
@@ -45,24 +46,24 @@ from canopy.runs import drafts
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Set as AbstractSet
+    from collections.abc import Container
     from datetime import datetime
 
     from canopy.core.config import Trust
     from canopy.core.workspace import Workspace
 
 #: The file in a feedback planner's desk that holds its PRs' items, as the `vcs` source observed them: data to it.
-ITEMS = ".canopy-feedback.json"
+ITEMS: Final = ".canopy-feedback.json"
 #: The file in a feedback planner's desk that says what changed since the plan it replaces: data to it.
-CHANGES = ".canopy-feedback-changes.json"
+CHANGES: Final = ".canopy-feedback-changes.json"
 #: The most changes a refusal names one by one.
-MAX_SAID = 10
+MAX_SAID: Final = 10
 
 #: An item or a reply by its PR, its kind, and its id: the one the `vcs` source observed, or the one canopy gave it.
 type Key = tuple[str, PlanItem, int]
 #: How many bits of a SHA-256 a failed check's, a conflict's, or a merged blocker's id takes: few enough to stay an
 #: exact number in JSON and JavaScript, and enough that two of a PR's never share one.
-_ID_BITS = 48
+_ID_BITS: Final = 48
 
 
 class Changed(StrEnum):
@@ -261,7 +262,7 @@ def raised(
     conn: sqlite3.Connection,
     key: str,
     prs: Sequence[str],
-    not_ci: Mapping[str, AbstractSet[str]],
+    not_ci: Mapping[str, Container[str]],
 ) -> list[Raised]:
     """Return each failed check, conflict, and merged blocker on `prs` a feedback plan of `key` may cover, as read.
 
@@ -370,7 +371,7 @@ def take(
     conn: sqlite3.Connection,
     prs: Iterable[str],
     given: Sequence[Offered],
-    not_ci: Mapping[str, AbstractSet[str]],
+    not_ci: Mapping[str, Container[str]],
 ) -> Snapshot:
     """Return what the journal's latest reads hold of `prs`, with the review items `given` to a planner: its snapshot.
 
@@ -454,11 +455,11 @@ def prs_of(conn: sqlite3.Connection, plan_id: int) -> list[str]:
     Returns:
         Their URLs, in order; none for a plan recorded before snapshots were.
     """
-    rows = sql.execute(
+    return records.fetch_values(
         conn,
+        str,
         sql.select("pr_url").from_("feedback_plan_prs").where("plan_id = ?", plan_id).order_by("pr_url"),
     )
-    return [str(r[0]) for r in rows]
 
 
 def said(found: Sequence[Change]) -> str:
@@ -591,7 +592,9 @@ def _threads(
     Returns:
         The items, oldest first.
     """
-    rows = records.select(records.ObservedReview).where("pr_url = ?", pr).order_by("created_at, item, id").all(conn)
+    rows = observe.heeded(
+        records.select(records.ObservedReview).where("pr_url = ?", pr).order_by("created_at, item, id").all(conn),
+    )
     author = _pr_author(conn, pr)
     kept = [r for r in rows if not _skipped(r, trust, sent, author)]
     covered = _covered_comments(conn, key, pr) if key is not None else frozenset[int]()
@@ -659,14 +662,13 @@ def _covered_comments(conn: sqlite3.Connection, key: str, pr: str) -> frozenset[
     Returns:
         Their observed ids.
     """
-    rows = sql.execute(
-        conn,
+    covered = (
         sql.select("i.item_id")
         .from_("feedback_plan_items i")
         .join("feedback_plans p ON p.id = i.plan_id")
-        .where("p.ticket_key = ? AND i.pr_url = ? AND i.item = ?", key, pr, ReviewItem.COMMENT),
+        .where("p.ticket_key = ? AND i.pr_url = ? AND i.item = ?", key, pr, ReviewItem.COMMENT)
     )
-    return frozenset(int(r[0]) for r in rows)
+    return frozenset(records.fetch_values(conn, int, covered))
 
 
 class _Handled:
@@ -680,18 +682,18 @@ class _Handled:
 
     def __init__(self, conn: sqlite3.Connection, key: str) -> None:
         self._conn = conn
-        rows = sql.execute(
-            conn,
-            sql.select("i.pr_url, i.item, i.item_id, max(p.id)")
+        rows = (
+            records.view(_Covered, "i.pr_url, i.item, i.item_id, max(p.id) AS plan_id")
             .from_("feedback_plan_items i")
             .join("feedback_plans p ON p.id = i.plan_id")
             .join("runs r ON r.id = p.spent_run_id")
             .where("p.ticket_key = ? AND NOT i.left_out", key)
             .where_in("r.status", (RunStatus.RUNNING, RunStatus.DONE, RunStatus.BLOCKED))
-            .group_by("i.pr_url, i.item, i.item_id"),
+            .group_by("i.pr_url, i.item, i.item_id")
+            .all(conn)
         )
         #: The plan that last covered each handled item.
-        self._by: dict[Key, int] = {(str(r[0]), PlanItem(r[1]), int(r[2])): int(r[3]) for r in rows}
+        self._by: dict[Key, int] = {(r.pr_url, r.item, r.item_id): r.plan_id for r in rows}
         self._seen: dict[int, dict[Key, records.FeedbackPlanSeen]] = {}
 
     def still(self, thread: _Thread) -> bool:
@@ -732,6 +734,16 @@ class _Handled:
         if plan_id not in self._seen:
             self._seen[plan_id] = _seen(self._conn, plan_id)
         return self._seen[plan_id]
+
+
+@dataclass(frozen=True)
+class _Covered(records.View):
+    """An item a `resume` went ahead on, and the plan that last covered it."""
+
+    pr_url: str
+    item: PlanItem
+    item_id: int
+    plan_id: int
 
 
 def _seen(conn: sqlite3.Connection, plan_id: int) -> dict[Key, records.FeedbackPlanSeen]:
@@ -781,8 +793,7 @@ def _raised_id(item: PlanItem, pr: str, head: str, what: str) -> int:
 
 
 def _pr_author(conn: sqlite3.Connection, pr: str) -> str | None:
-    found = sql.execute(conn, sql.select("author").from_("observed_prs").where("url = ?", pr)).fetchone()
-    return None if found is None or found[0] is None else str(found[0])
+    return records.fetch_value(conn, str, sql.select("author").from_("observed_prs").where("url = ?", pr))
 
 
 def _offer(
@@ -880,7 +891,7 @@ def _moved(
     conn: sqlite3.Connection,
     plan_id: int,
     then: records.FeedbackPlanPr,
-    not_ci: AbstractSet[str],
+    not_ci: Container[str],
 ) -> list[Change]:
     """What changed at a plan's PR's head: the head itself, or the checks, conflict, and blocker while it did not move.
 
@@ -928,17 +939,25 @@ def _merged_blocker(conn: sqlite3.Connection, pr: records.ObservedPr) -> tuple[s
     """
     if pr.state is not PrState.OPEN or pr.base_ref is None:
         return None
-    found = sql.execute(
-        conn,
-        sql.select("u.ticket_key, o.url")
+    found = (
+        records.view(_Blocker, "u.ticket_key, o.url")
         .from_("ticket_units u")
         .join("observed_prs o ON o.url = u.pr_url")
         .where("u.branch = ? AND o.url != ?", pr.base_ref, pr.url)
         .where("o.repository = ? AND o.state = ?", pr.repository, PrState.MERGED)
         .order_by("o.url")
-        .limit(1),
-    ).fetchone()
-    return None if found is None else (str(found[0]), str(found[1]))
+        .limit(1)
+        .one(conn)
+    )
+    return None if found is None else (found.ticket_key, found.url)
+
+
+@dataclass(frozen=True)
+class _Blocker(records.View):
+    """A ticket whose merged PR another PR is stacked on, and that PR's URL."""
+
+    ticket_key: str
+    url: str
 
 
 def _merged_blocker_pr(conn: sqlite3.Connection, pr: records.ObservedPr) -> str | None:
@@ -1047,7 +1066,8 @@ def _covered(conn: sqlite3.Connection, plan_id: int, seen: Mapping[Key, records.
             .one(conn)
         )
         then = seen.get((i.pr_url, i.item, i.item_id))
-        if row is None or then is None:
+        # An item the operator has come to ignore changed nothing a plan should hear of (DESIGN §30).
+        if row is None or then is None or row.ignored:
             continue
         if row.resolved:
             found.append(Change(Changed.RESOLVED, i.pr_url, item=row.item, id=i.item_id))

@@ -13,31 +13,31 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, Final, TypedDict, cast
 from urllib.parse import quote
 
-from canopy.core import contract, db, records, spend, sql
+from canopy.core import contract, db, event_names, records, spend, sql
 from canopy.core.items import Item, age
 from canopy.core.vocab import FlakyCause, RunStatus, SessionsRead
 
 if TYPE_CHECKING:
     from canopy.notify.journal import Diff
 
-VERSION = 1
-# At most this many attention lines and this many events in one message; the rest are counted, and count as delivered.
-MAX_LINES = 20
-# Events older than this when a sink next succeeds are counted, not listed.
-STALE_EVENTS = timedelta(hours=24)
-_DONE_LISTED = 10
-# The attention list's subjects that are not tickets: a chore, by `chore:<name>`, a PR, by `pr:<url>`, a one-off
-# task, by `task:<id>`, which has no page of its own yet (DESIGN §36), and an epic, by `epic:<id>`, whose one item is
-# its plan waiting on the operator (§43).
-_CHORE = "chore:"
-_PR = "pr:"
-_TASK = "task:"
-_EPIC = "epic:"
+VERSION: Final = 1
+#: At most this many attention lines and this many events in one message; the rest are counted, and count as delivered.
+MAX_LINES: Final = 20
+#: Events older than this when a sink next succeeds are counted, not listed.
+STALE_EVENTS: Final = timedelta(hours=24)
+_DONE_LISTED: Final = 10
+#: The attention list's subjects that are not tickets: a chore, by `chore:<name>`, a PR, by `pr:<url>`, a one-off
+#: task, by `task:<id>`, which has no page of its own yet (DESIGN §36), and an epic, by `epic:<id>`, whose one item is
+#: its plan waiting on the operator (§43).
+_CHORE: Final = "chore:"
+_PR: Final = "pr:"
+_TASK: Final = "task:"
+_EPIC: Final = "epic:"
 #: How a `ci.flaky` event's `cause` reads in its line: the worker's estimate, so hedged.
-_CAUSES = {
+_CAUSES: Final = {
     FlakyCause.TEST: "likely a flaky test",
     FlakyCause.RUNNER: "likely the CI runner",
     FlakyCause.SERVICE: "likely a service the job calls",
@@ -48,11 +48,21 @@ def _line(text: object) -> str:
     return " ".join(str(text).split())
 
 
+def _summary_lines(kind: str, fields: Mapping[str, object]) -> list[str]:
+    """A `chore.summary` event's summary, sent whole (DESIGN §20), or none for any other event.
+
+    Returns:
+        Its lines as text, or an empty list.
+    """
+    found = fields.get("lines") if kind == "chore.summary" else None
+    return [str(line) for line in cast("list[object]", found)] if isinstance(found, list) else []
+
+
 def event_line(kind: str, fields: Mapping[str, object]) -> str:  # noqa: C901, PLR0911, PLR0912  (one shape per kind)
     """One line of text for an event, for a person.
 
     Returns:
-        The line, led by `>`, `<`, `?`, `+`, `!`, or `*` for the event's kind. A kind it does not know shows its
+        The line, led by `>`, `<`, `=`, `?`, `+`, `!`, or `*` for the event's kind. A kind it does not know shows its
         fields as JSON.
     """
     f = fields
@@ -110,6 +120,9 @@ def event_line(kind: str, fields: Mapping[str, object]) -> str:  # noqa: C901, P
         findings = f.get("findings") or 0
         text = f"< chore:{f.get('chore')} run {f.get('run')} ended {f.get('status')} ({findings} findings)"
         return _line(f"{text}: {f.get('summary')}" if f.get("summary") else text)
+    if kind == "chore.summary":
+        # The summary is listed under the line (`Event.lines`), a line of it each, not cut onto it.
+        return _line(f"= chore:{f.get('chore')} run {f.get('run')} summary:")
     if kind == "review.ended":
         ticket = f" ({f.get('ticket')})" if f.get("ticket") else ""
         verdict = " ".join(str(x) for x in (f.get("verdict"), f.get("impact")) if x)
@@ -223,7 +236,7 @@ def event_page(ui: str | None, kind: str, fields: Mapping[str, object]) -> str |
             return page(ui, "tickets", f["ticket"], *(() if f.get("feedback") else ("plan",)))
         case "reply.recorded" if f.get("ticket"):
             return page(ui, "tickets", f["ticket"])
-        case "chore.ended" if f.get("chore") and f.get("run"):
+        case "chore.ended" | "chore.summary" if f.get("chore") and f.get("run"):
             return page(ui, "chores", f["chore"], "runs", f["run"])
         case "review.ended" if f.get("run"):
             return page(ui, "reviews", f["run"])
@@ -257,6 +270,8 @@ class Event:
     kind: str
     at: str
     fields: Mapping[str, object]
+    #: The name a sink's `events` match it by, such as `runs.PROJ-1.started` (`canopy.core.event_names`).
+    name: str = ""
 
     @classmethod
     def of(cls, row: records.NotifyEvent) -> Event:
@@ -271,27 +286,32 @@ class Event:
             parsed = None
         # The event's own keys come first in the `json` format; a field of the same name would shadow them.
         fields = {str(k): v for k, v in parsed.items() if k not in _OWN} if isinstance(parsed, dict) else {}
-        return cls(row.id, row.kind, row.at, fields)
+        return cls(row.id, row.kind, row.at, fields, event_names.name_of(row.grp, row.kind, fields))
 
     @property
     def line(self) -> str:
         """The event as one line for a person."""
         return event_line(self.kind, self.fields)
 
+    @property
+    def lines(self) -> list[str]:
+        """The event for a person: its line, then a chore's summary sent whole, a line of it each, indented."""
+        return [self.line, *(f"  {_line(line)}" for line in _summary_lines(self.kind, self.fields))]
+
     def as_json(self, titles: Mapping[str, str] | None = None, ui: str | None = None) -> dict[str, object]:
         """The event as the `json` format lists it: an event about a ticket also carries its title from `titles`.
 
         Returns:
-            The event's id, kind, time, fields, the ticket's title if it has one, its `line`, and its page in the web
-            UI at `ui`, None when there is none.
+            The event's id, kind, name, time, fields, the ticket's title if it has one, its `line`, and its page in
+            the web UI at `ui`, None when there is none.
         """
         ticket = self.fields.get("ticket")
         named = {"title": (titles or {}).get(str(ticket))} if ticket else {}
         own = {"line": self.line, "ui": event_page(ui, self.kind, self.fields)}
-        return {"id": self.id, "kind": self.kind, "at": self.at, **self.fields, **named, **own}
+        return {"id": self.id, "kind": self.kind, "name": self.name, "at": self.at, **self.fields, **named, **own}
 
 
-_OWN = ("id", "kind", "at", "line", "ui")
+_OWN: Final = ("id", "kind", "name", "at", "line", "ui")
 
 
 class DoneRun(TypedDict):
@@ -489,8 +509,16 @@ def titles(conn: sqlite3.Connection) -> dict[str, str]:
     Returns:
         Titles by ticket key. A ticket with no title is left out.
     """
-    q = sql.select("key, title").from_("tickets").where("title IS NOT NULL")
-    return {str(r[0]): str(r[1]) for r in sql.execute(conn, q)}
+    titled = records.view(_Titled).from_("tickets").where("title IS NOT NULL").all(conn)
+    return {t.key: t.title for t in titled}
+
+
+@dataclass(frozen=True)
+class _Titled(records.View):
+    """A ticket that has a title."""
+
+    key: str
+    title: str
 
 
 def digest(
@@ -507,10 +535,10 @@ def digest(
         The digest, read from the journal and `items` only.
     """
     ticks = Counter(
-        str(r[0]) for r in sql.execute(conn, sql.select("status").from_("ticks").where("started_at >= ?", since))
+        records.fetch_values(conn, str, sql.select("status").from_("ticks").where("started_at >= ?", since)),
     )
     started = Counter(
-        str(r[0]) for r in sql.execute(conn, sql.select("kind").from_("runs").where("started_at >= ?", since))
+        records.fetch_values(conn, str, sql.select("kind").from_("runs").where("started_at >= ?", since)),
     )
     ended_rows = records.select(records.Run).where("ended_at >= ?", since).order_by("id").all(conn)
     ended = Counter(str(r.status) for r in ended_rows)
@@ -598,7 +626,7 @@ class Message:
     events: list[Event] = field(default_factory=list[Event])
     digest: Digest | None = None
     now: datetime | None = None
-    # Ticket titles by key, which the `json` format carries beside each key; the `text` format shows keys alone.
+    #: Ticket titles by key, which the `json` format carries beside each key; the `text` format shows keys alone.
     titles: dict[str, str] = field(default_factory=dict[str, str])
     #: The web UI's address, ending in `/`, when the loop serves it: the `json` format links to its pages. The `text`
     #: format links nothing, so `notify.cmd` sees no change.
@@ -649,7 +677,7 @@ class Message:
             f"- {name} {reason}{' (dismissed)' if i < len(dismissed) and dismissed[i] else ''}"
             for i, (name, reason) in enumerate(resolved)
         ]
-        lines += [e.line for e in events]
+        lines += [line for e in events for line in e.lines]
         if omitted:
             lines.append(f"... and {omitted} more: see {self.path} and `canopy status`")
         if self.digest is not None:

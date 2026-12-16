@@ -53,8 +53,8 @@ so no agent can lift a limit that bounds it (TRUST_MODEL T1).
 - The start record is the authorization. Only the operator's commands write it, and, under `tracker.private` (off by
   default, D119), the first dispatch of a labeled ticket canopy never ran; removing the label then does not stop it.
   The label stays visible (REQUIREMENTS R11): the switch hides the conversation, not the work.
-- Dispatch checks the start record in code, where a public ticket's label is a claim (D051), and always runs a started
-  ticket's private worker and prompt.
+- Dispatch checks the start record in code, as it checks a public ticket's label against the observation (D051), and
+  always runs a started ticket's private worker and prompt.
 - `stop` keeps the ticket private and lets nothing dispatch it until it is started again. Stopped now, its run is ended
   as reconcile ends a crashed one (§6) and still counts toward attempt limits. Stopped with a wrap-up, its run is told
   on its next tool call, through a file in its answers directory that canopy's plugin reads (§33, §41), to keep its
@@ -146,15 +146,17 @@ and its controls TRUST_MODEL T8's.
 
 One box finds a ticket or a task, or the run or tick that said something, by substring over the journal's text. It
 serves only what the other pages serve, so T8 is unchanged. While `sessions.search` is `titles`, two more panels find
-the runtime's sessions by their titles (§13), the operator's own and canopy's apart, as the Sessions page lists them.
-Rejected for now: SQLite's FTS5, whose index is three times the text.
+the runtime's sessions by their titles (§13), the operator's own and canopy's apart, as the Sessions page lists them;
+at `text`, by what they said too, through an FTS5 index that holds words and no text, the best match first. The
+journal's own search still scans: rejected for it, an FTS5 index that keeps its text, three times the text's size.
 
 ### Trust model changes
 
 Private tickets and tracker comments changed TRUST_MODEL T1 and T6, and the web UI added T8. Operator messages on
 public tickets (D089) changed T1: one authorizes a `resume` as an authorized reply does. Seen marks changed T8: the web
-writes what no CLI verb does (D127). Limits and trust (M41) changed T8 too: the web writes a few config keys, limits
-within bounds and trust only stricter (D128). Dictation changed T8: the web runs the operator's own command on a recording.
+writes what no CLI verb does (D127). Limits and trust (M41) changed T8 too: the web writes a few config keys, each to
+what the loader takes, a retention to its floor (D128). Dictation changed T8: the web runs the operator's own command
+on a recording.
 The Sessions page changed T8: the web serves the titles of sessions the journal holds nothing else of.
 
 ### Open

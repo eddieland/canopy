@@ -55,7 +55,8 @@ again after each upgrade of canopy: it keeps your templates and installs a new `
   other on `PATH`;
 - checks what needs root, which it never runs, and prints the commands for it (below).
 
-On Linux, `srt` needs bubblewrap, socat, and ripgrep:
+On Linux, `srt` needs bubblewrap, socat, and ripgrep. Setup prints the command of your distribution's package manager
+for the ones missing (`apt-get`, `dnf`, `pacman`, `zypper`, or `apk`); on Debian and Ubuntu:
 
 ```sh
 sudo apt-get install bubblewrap socat ripgrep
@@ -111,10 +112,16 @@ an absolute one. `srt` runs its seccomp helper inside the sandbox, so the wrappe
 
 Each role caches in a directory of its own, `~/.cache/canopy/sandbox/<role>/` (under `$XDG_CACHE_HOME` when that is
 set), which the wrapper makes, and setup in the worker's, so that what it installs is there for the worker. The
-wrapper points the command's `XDG_CACHE_HOME` there, and `npm_config_cache`, `GOCACHE`, `GOMODCACHE`, and
-`PIP_CACHE_DIR` under it, whatever you set them to. The first sandboxed run of each role fills its cache from nothing.
-Nothing empties them but `canopy gc --caches`, which skips a role's while a run of it is live, and the overseer's
-while a tick runs.
+wrapper points the command's `XDG_CACHE_HOME` there, and `npm_config_cache`, `GOCACHE`, `GOMODCACHE`,
+`PIP_CACHE_DIR`, `CARGO_HOME`, `GRADLE_USER_HOME`, and `YARN_GLOBAL_FOLDER` under it, whatever you set them to. The
+first sandboxed run of each role fills its cache from nothing. Nothing empties them but `canopy gc --caches`, which
+skips a role's while a run of it is live, and the overseer's while a tick runs.
+
+Cargo and Gradle also read their config from those homes, and a run never read yours, which the templates hide:
+`~/.cargo/config.toml`, `~/.gradle/gradle.properties`, and `~/.gradle/init.d`. Give a run what it needs in the
+repository's own `.cargo/config.toml` or `gradle.properties`, or as their variables (`CARGO_*`,
+`ORG_GRADLE_PROJECT_*`) in the command. Your cargo binaries and toolchains stay where `PATH` and rustup find them, in
+`~/.cargo/bin` and `~/.rustup`; what a run's `cargo install` adds goes in the role's cache.
 
 OpenCode keeps its data the same way, in `~/.local/share/canopy/sandbox/<role>/` (under `$XDG_DATA_HOME` when that is
 set), which the wrapper makes the command's `XDG_DATA_HOME`: your own, `~/.local/share/opencode`, is what your
@@ -174,10 +181,10 @@ your own caches in `allowWrite`: your own tools run what is in them, outside the
 can run code on your machine. OpenCode's is one: it imports packages and runs programs from `~/.cache/opencode`, the
 overseer's OpenCode included, which is why the templates name `@CACHE@` instead. OpenCode's data, logins and
 sessions, goes in `@DATA@` for the same reason: leave `~/.local/share/opencode` out of both lists. A tool whose cache
-the wrapper does not move, such as cargo's under `~/.cargo`, writes under the `$HOME` the template hides, so its cache
+the wrapper does not move, such as Maven's under `~/.m2`, writes under the `$HOME` the template hides, so its cache
 lasts one run; to keep it, point it under the cache directory, by its absolute path, in the command after the
-wrapper's `--`, such as `env CARGO_HOME=/home/you/.cache/canopy/sandbox/worker/cargo`: the template is split into
-words, and no shell expands `$HOME` in it. Two more you are likely to need:
+wrapper's `--`, such as `env MAVEN_OPTS=-Dmaven.repo.local=/home/you/.cache/canopy/sandbox/worker/m2`: the template is
+split into words, and no shell expands `$HOME` in it. Two more you are likely to need:
 
 - **Push credentials.** A worker pushes from inside the sandbox, so its git credential helper does too. Add what the
   helper reads: `~/.config/gh` for `gh auth setup-git`, `~/.git-credentials` or `~/.config/git/credentials` for the
@@ -328,6 +335,24 @@ does not, and exits 1. What it left unchecked is a `Note:` below them, as the ne
 Then run `canopy loop --ticks 1` on a ticket and read the run's log, `.canopy/runs/<id>.log`: the worker should push
 and open its PR as before.
 
+`canopy health` ends with where the sandbox stands, by the config in force: a line for each command canopy starts,
+with the template it runs under or, marked `!`, the key of one that starts outside the sandbox, such as a
+`private_worker_cmd` left unprefixed; then whether the `srt` the wrapper would run is the one canopy pins, and whether
+each template in use loads as a run would read it. It installs nothing, and runs no sandbox. With no command in the
+sandbox it says so in one line, and flags nothing.
+
+```text
+Sandbox, by the config in force (! outside it, or what keeps a run from starting in it):
+  overseer        outside the sandbox: runtime.overseer_cmd !
+  worker          worker.json
+  private worker  outside the sandbox: runtime.private_worker_cmd !
+  planner         worker.json
+  reviewer        review.json
+  chore           chore.json
+  srt 0.0.81, as pinned
+  worker.json, review.json, chore.json load
+```
+
 From a checkout of canopy, `make sandbox-canary` runs the whole canary against what `canopy sandbox setup` installed:
 every denial and positive control DESIGN §24 lists, with the shipped templates unchanged. It needs to reach
 github.com.
@@ -361,9 +386,13 @@ github.com.
   before it was; `canopy sandbox setup` says which. Or the login is not in your own OpenCode data: log in there, as
   without a sandbox.
 - **A build cannot fetch, or a tool cannot find its files:** a registry missing from `allowedDomains`, or a toolchain
-  missing from `allowRead`. The error is the tool's own, in the run's log. A tool that writes outside `TMPDIR`, the
-  worktree, and the cache directory needs its directory moved under the cache directory (step 3), or, if nothing of
-  yours runs what it writes, in `allowWrite`.
+  missing from `allowRead`. The error is the tool's own, in the run's log. `srt` answers a host off the allowlist with
+  a `403`, `host is not on the allow list` or `Connection blocked by network allowlist`, and names the host only in
+  its debug output, which the wrapper does not turn on: the URL in the tool's error is the one to add. A write the
+  template does not allow fails with `Read-only file system` on Linux or `Operation not permitted` on macOS; on Linux,
+  one under a directory the template hides, such as `$HOME`, seems to work and is gone after the run. A tool that
+  writes outside `TMPDIR`, the worktree, and the cache directory needs its directory moved under the cache directory
+  (step 3), or, if nothing of yours runs what it writes, in `allowWrite`.
 - **Bazel:** the disk and repository caches and `--output_user_root` from [BAZEL.md](BAZEL.md) are your own builds'
   too. In `allowWrite`, a run can leave outputs there that your builds then use, outside the sandbox; left out, each
   run builds cold. Prefer the cold build, or a remote cache only CI writes, until DESIGN §24 settles Bazel caches of

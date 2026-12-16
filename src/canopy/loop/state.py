@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict, cast
 
 from canopy.core import contract, conversation, db, item_numbers, plans, pools
 from canopy.core.vocab import FlakyCause, ResumeReason
@@ -36,11 +35,11 @@ if TYPE_CHECKING:
     from canopy.runs.reconcile import Capacity
 
 #: A time as the journal writes it (`db.format_time`): a value that is one, and nothing else, shows its minute.
-_JOURNAL_TIME = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}):[0-9]{2}\.[0-9]{3}Z")
+_JOURNAL_TIME: Final = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}):[0-9]{2}\.[0-9]{3}Z")
 #: The block's keys about its subjects, which a run given one subject reads in its subject's part, cut to it, or not at
 #: all: the tickets the harness decided or dispatches, those stopped or lately done, and the queue's result are no
 #: run's (DESIGN §40). `observations` keeps its bounds in the shared part.
-SUBJECT_KEYS = frozenset(
+SUBJECT_KEYS: Final = frozenset(
     {
         "tickets",
         "stopped",
@@ -56,7 +55,7 @@ SUBJECT_KEYS = frozenset(
     },
 )
 #: What the shared part says of the run, before its JSON: the same in every run of a tick.
-_PER_SUBJECT = (
+_PER_SUBJECT: Final = (
     "This tick runs you once for each subject: a ticket, a PR to review, or the due chores. What follows is what every "
     "run of the tick shares; your subject follows it, under `## Subject`, and its keys are the state block's, cut to "
     "it. Decide that subject alone: canopy refuses anything you record about another (`decided`)."
@@ -167,6 +166,10 @@ class RunState(TypedDict):
     #: each repository started from. An unstacked run's base is its repository's own, which no decision reads.
     repos: NotRequired[list[RunRepo]]
     ended_at: str | None
+    #: Present only on a run that found its ticket not authorized, once the `tracker` source observed a queue label
+    #: added to it after the run ended (`loop.relabel`): when the newest was added. The operator's "try again" (DESIGN
+    #: §14), which the attention list no longer holds the ticket for.
+    relabeled_at: NotRequired[str]
 
 
 class RunRepo(TypedDict):
@@ -219,6 +222,8 @@ class RepositoryState(TypedDict):
     # The map's clone URL, None when the map gives none: how a PR's URL is matched to its repository.
     url: str | None
     summary: str
+    #: Whether a push to a PR there dismisses its approvals: only then is feedback left `would_reset_approval`.
+    push_dismisses_approval: bool
     cloned: bool
     leased_slots: list[LeasedSlot]
 
@@ -269,14 +274,15 @@ def build(
     capacity: Capacity,
     workspace: Workspace,
     leased: Mapping[str, Sequence[pools.Slot]],
-    running: Iterable[sqlite3.Row],
+    running: Iterable[records.Run],
     tickets: Iterable[records.Ticket],
     stopped: Sequence[str],
-    recently_done: Sequence[sqlite3.Row] = (),
+    recently_done: Sequence[db.DoneTicket] = (),
     harness: Sequence[Decided] = (),
     dispatches_to_come: ToCome | None = None,
     units: Mapping[str, Sequence[records.TicketUnit]],
     last_runs: Mapping[str, records.Run],
+    relabeled: Mapping[str, str] | None = None,
     run_slots: Mapping[int, Sequence[records.RunSlot]],
     run_reasons: Mapping[int, Sequence[str]] | None = None,
     attempts: Mapping[policy.Unit, Mapping[str, int]],
@@ -320,7 +326,8 @@ def build(
     and reviews the operator sent through canopy (`drafts.sent_by_pr`); a unit whose PR has none has no
     `operator_sent` key (DESIGN §29). `observations` is what the connectors last read of every ticket the block lists
     or the query returned, each subject fresh, stale, or unobserved (`observations.section`, DESIGN §35). `numbered`
-    holds the items the cursors name, by journal number.
+    holds the items the cursors name, by journal number. `relabeled` holds, by key, when a queue label was added to a
+    ticket after its latest run found it not authorized (`relabel.lifted`): its run's `relabeled_at`.
 
     Returns:
         The state block's JSON, before it is rendered.
@@ -330,6 +337,7 @@ def build(
     planned = planned or {}
     feedback_planned = feedback_planned or {}
     run_reasons = run_reasons or {}
+    relabeled = relabeled or {}
     operator_sent = operator_sent or {}
     no_attempts = dict.fromkeys(policy.KINDS, 0)
 
@@ -364,7 +372,13 @@ def build(
             "units": [unit_summary(key, u) for u in its_units],
             "needs_human_since": t.needs_human_since,
             "last_seen_at": t.last_seen_at,
-            "last_run": _run_summary(last_runs.get(key), run_slots, run_reasons, config.trust.branch_prefix),
+            "last_run": _run_summary(
+                last_runs.get(key),
+                run_slots,
+                run_reasons,
+                config.trust.branch_prefix,
+                relabeled_at=relabeled.get(key),
+            ),
         }
         # A private ticket's conversation state, or a public one's new operator messages, each only when it has one.
         if key in private:
@@ -413,6 +427,7 @@ def build(
                 "path": str(r.path),
                 "url": r.url,
                 "summary": r.summary,
+                "push_dismisses_approval": r.push_dismisses_approval,
                 "cloned": r.cloned,
                 "leased_slots": [
                     {"path": str(s.path), "lease_holder": s.lease_holder, "leased_at": s.leased_at}
@@ -427,7 +442,7 @@ def build(
         "stopped": list(stopped),
         # Tickets marked done lately that the query still finds: owed no decision while the tracker shows them open
         # (DESIGN §7). Keys alone, since the overseer only leaves them out.
-        "recently_done": [str(t["key"]) for t in recently_done],
+        "recently_done": [str(t.key) for t in recently_done],
         # Tickets the harness decided this tick, in code: the overseer records nothing about one (DESIGN §37).
         **({"harness": list(harness)} if harness else {}),
         # What the harness starts after the overseer, and the workers it holds for them (DESIGN §37).
@@ -660,10 +675,14 @@ def _run_summary(
     run_slots: Mapping[int, Sequence[records.RunSlot]],
     run_reasons: Mapping[int, Sequence[str]],
     branch_prefix: str,
+    *,
+    relabeled_at: str | None,
 ) -> RunState | None:
     if run is None:
         return None
     summary: RunState = {"run_id": run.id, "kind": run.kind, "status": run.status, "ended_at": run.ended_at}
+    if relabeled_at is not None:
+        summary["relabeled_at"] = relabeled_at
     slots = run_slots.get(run.id, [])
     # A stacked base is always under the prefix, as the dispatch guard checks (DESIGN §10); a repository's own is not.
     if any(_under(branch_prefix, s.base_branch) for s in slots):
@@ -689,20 +708,20 @@ def _under(prefix: str, branch: str | None) -> bool:
 
 
 def _running_summary(
-    run: sqlite3.Row,
+    run: records.Run,
     run_slots: Mapping[int, Sequence[records.RunSlot]],
     run_reasons: Mapping[int, Sequence[str]],
 ) -> RunningWorker:
     summary: RunningWorker = {
-        "run_id": run["id"],
-        "ticket": run["ticket_key"],
-        "repos": [s.repo for s in run_slots.get(int(run["id"]), [])],
-        "kind": run["kind"],
-        "branch": run["branch"],
-        "started_at": run["started_at"],
+        "run_id": run.id,
+        "ticket": run.ticket_key,
+        "repos": [s.repo for s in run_slots.get(int(run.id), [])],
+        "kind": run.kind,
+        "branch": run.branch,
+        "started_at": run.started_at,
     }
-    if int(run["id"]) in run_reasons:
-        summary["reasons"] = list(run_reasons[int(run["id"])])
+    if int(run.id) in run_reasons:
+        summary["reasons"] = list(run_reasons[int(run.id)])
     return summary
 
 

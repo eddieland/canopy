@@ -1,6 +1,8 @@
 """An epic's plan, approved by the operator alone; replies asking for the next; members registered (§43)."""
 
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -13,7 +15,7 @@ from canopy.runs import epic_starts
 from tests.canopy.helpers import epic_planned, in_tick, inline_context, operator, present
 from tests.conftest import CanopyEnv, GitPool
 
-PLAN = """\
+PLAN: Final = """\
 # Epic: sessions
 
 ## Goal
@@ -98,7 +100,7 @@ def test_the_operator_approves_the_plan_as_its_file_stands(
 def test_an_epic_s_plan_takes_approve_alone(
     capsys: pytest.CaptureFixture[str],
     planned: CanopyEnv,
-    args: tuple[str, ...],
+    args: Iterable[str],
     said: str,
 ) -> None:
     """Skipping, notes, and item choices are a ticket's plan's; an epic's is approved whole."""

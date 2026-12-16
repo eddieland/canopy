@@ -28,11 +28,11 @@ import re
 import secrets
 import stat
 from dataclasses import dataclass
-from typing import IO, TYPE_CHECKING, Literal, Protocol, TypedDict, assert_never
+from typing import IO, TYPE_CHECKING, Final, Literal, Protocol, TypedDict, assert_never
 
 from canopy.core import conversation, db, epic_changes, records, sql
 from canopy.core.conversation import KEY_RE, MAX_KEY, Refused
-from canopy.core.vocab import PlanEffort, PlanSetting, PlanStatus, RunKind, RunStatus
+from canopy.core.vocab import PlanEffort, PlanSetting, PlanSplit, PlanStatus, RunKind, RunStatus
 from canopy.infra import lock
 
 if TYPE_CHECKING:
@@ -42,51 +42,51 @@ if TYPE_CHECKING:
 
     from canopy.core.config import Policy
 
-# What a planner can write in one message and an operator can read before approving (DESIGN §25, The prompt).
-MAX_CHARS = 100_000
-DIR_NAME = "plans"
-# A copy of a plan in a run's working directory: in a worker's, the approved plan it follows, and in a plan run's desk,
-# the plan it replaces (DESIGN §25, Workers follow the plan). Written fresh for each run and removed before its slots
-# go back.
-COPY = ".canopy-plan.md"
-REPLACED = COPY
-# The file a planner writes its plan to in its desk, the one file its definition lets it edit (DESIGN §25). A revision
-# starts with it holding the plan it replaces, as `REPLACED` does, so the planner edits that plan rather than writing it
-# again. `.agents/agents/canopy-planner.md` names it too.
-WRITTEN = ".canopy-new-plan.md"
+#: What a planner can write in one message and an operator can read before approving (DESIGN §25, The prompt).
+MAX_CHARS: Final = 100_000
+DIR_NAME: Final = "plans"
+#: A copy of a plan in a run's working directory: in a worker's, the approved plan it follows, and in a plan run's desk,
+#: the plan it replaces (DESIGN §25, Workers follow the plan). Written fresh for each run and removed before its slots
+#: go back.
+COPY: Final = ".canopy-plan.md"
+REPLACED: Final = COPY
+#: The file a planner writes its plan to in its desk, the one file its definition lets it edit (DESIGN §25). A revision
+#: starts with it holding the plan it replaces, as `REPLACED` does, so the planner edits that plan rather than writing
+#: it again. `.agents/agents/canopy-planner.md` names it too.
+WRITTEN: Final = ".canopy-new-plan.md"
 #: Why a revision's plan was not recorded when its planner left `WRITTEN` as canopy seeded it (`unrevised`).
-UNREVISED = (
+UNREVISED: Final = (
     f"the planner reported done, but left its {WRITTEN} as the plan it replaces, though the operator asked for "
     "changes; no plan was recorded"
 )
-# A plan's outline in a worker's prompt: its markdown headings outside fenced code, at most this many, each cut at
-# `MAX_HEADING` characters (DESIGN §25, Workers follow the plan).
-MAX_OUTLINE = 200
-MAX_HEADING = 200
-# The most bytes `MAX_CHARS` characters of UTF-8 can take: one more and the file is over the bound however it decodes.
-_MAX_BYTES = 4 * MAX_CHARS
-_CHUNK = 64 * 1024
+#: A plan's outline in a worker's prompt: its markdown headings outside fenced code, at most this many, each cut at
+#: `MAX_HEADING` characters (DESIGN §25, Workers follow the plan).
+MAX_OUTLINE: Final = 200
+MAX_HEADING: Final = 200
+#: The most bytes `MAX_CHARS` characters of UTF-8 can take: one more and the file is over the bound however it decodes.
+_MAX_BYTES: Final = 4 * MAX_CHARS
+_CHUNK: Final = 64 * 1024
 
-# CommonMark's: an ATX heading, and a fence's opening or closing marker, each indented at most three spaces.
-_HEADING_RE = re.compile(r"#{1,6}(?:[ \t]|$)")
-_FENCE_RE = re.compile(r"(`{3,}|~{3,})")
-_MAX_INDENT = 3
+#: CommonMark's: an ATX heading, and a fence's opening or closing marker, each indented at most three spaces.
+_HEADING_RE: Final = re.compile(r"#{1,6}(?:[ \t]|$)")
+_FENCE_RE: Final = re.compile(r"(`{3,}|~{3,})")
+_MAX_INDENT: Final = 3
 
 #: The most characters of the operator's note an approval carries to the plan's implement, within an operator message's
 #: bound after the sentence that names the plan (DESIGN §25, Approving a plan).
-MAX_NOTE = conversation.MAX_OPERATOR - 200
+MAX_NOTE: Final = conversation.MAX_OPERATOR - 200
 
 #: The channel a plan's approval names when the harness approved it on its planner's word that it needs no review,
 #: under `policy.planner_may_approve`: the planner's approval, never the operator's (DESIGN §25).
-PLANNER = "planner"
+PLANNER: Final = "planner"
 
 #: How a plan's row joins the ids of its epic's plan that it departs from (`epic_drift`, DESIGN §43).
-DRIFT_SEPARATOR = ", "
+DRIFT_SEPARATOR: Final = ", "
 
 #: What of a ticket's text can change since its plan was approved, as the harness's warning names it (`ticket_changed`).
 type TicketPart = Literal["title", "description"]
 
-# Why a file is not a plan, as `canopy show` and the refusals say it.
+#: Why a file is not a plan, as `canopy show` and the refusals say it.
 type Problem = Literal["missing", "not a regular file", "unreadable", "not UTF-8", "empty", "over the bound"]
 
 
@@ -313,7 +313,7 @@ def state_section(
     )
     if not needed_now and newest is None and run is None and attempts == 0:
         return None
-    replied = sql.execute(conn, _replied(ticket)).fetchone()[0]
+    replied = records.fetch_value(conn, str, _replied(ticket))
     blocked = (
         run is not None
         and run.status is RunStatus.BLOCKED
@@ -369,8 +369,8 @@ def changes_asked(conn: sqlite3.Connection, ticket: records.Ticket) -> str | Non
         .from_("runs")
         .where("ticket_key = ? AND kind = ? AND id > ?", key, RunKind.PLAN, ticket.forgotten_run_id or 0)
     )
-    started = sql.execute(conn, latest_run).fetchone()[0]
-    replied = sql.execute(conn, _replied(ticket)).fetchone()[0]
+    started = records.fetch_value(conn, str, latest_run)
+    replied = records.fetch_value(conn, str, _replied(ticket))
     since = max(
         newest.created_at if newest is not None and newest.status is not PlanStatus.SUPERSEDED else "",
         str(started) if started is not None else "",
@@ -401,7 +401,7 @@ def awaiting(conn: sqlite3.Connection) -> list[conversation.Awaiting]:
     """
     found: list[conversation.Awaiting] = []
     blocked = (
-        sql.select("r.ticket_key, r.id")
+        records.view(_BlockedPlan, "r.ticket_key, r.id")
         .from_("runs r")
         .join("tickets t ON t.key = r.ticket_key")
         .where("t.done = 0 AND r.id > coalesce(t.forgotten_run_id, 0) AND r.status = 'blocked'")
@@ -412,13 +412,19 @@ def awaiting(conn: sqlite3.Connection) -> list[conversation.Awaiting]:
         )
         .order_by("r.ticket_key")
     )
-    rows = sql.execute(conn, blocked).fetchall()
-    for row in rows:
-        key = str(row[0])
-        asked = question(conn, key)
-        if asked is not None and asked.run_id == row[1]:
-            found.append(conversation.Awaiting(key, asked.id, asked.body))
+    for run in blocked.all(conn):
+        asked = question(conn, run.ticket_key)
+        if asked is not None and asked.run_id == run.id:
+            found.append(conversation.Awaiting(run.ticket_key, asked.id, asked.body))
     return found
+
+
+@dataclass(frozen=True)
+class _BlockedPlan(records.View):
+    """A ticket's latest plan run, blocked: the ticket and the run."""
+
+    ticket_key: str
+    id: int
 
 
 def question(conn: sqlite3.Connection, key: str) -> records.Message | None:
@@ -433,7 +439,7 @@ def question(conn: sqlite3.Connection, key: str) -> records.Message | None:
     if found is None or found.run_id is None:
         return None
     run = db.get_run(conn, found.run_id)
-    return found if run is not None and run["kind"] == RunKind.PLAN else None
+    return found if run is not None and run.kind == RunKind.PLAN else None
 
 
 def path_for(state_dir: Path, key: str, run_id: int) -> Path:
@@ -570,6 +576,8 @@ def record(
     event: Callable[[int, str | None], db.Event | None] | None = None,
     no_review: str | None = None,
     effort: PlanEffort | None = None,
+    split: PlanSplit | None = None,
+    split_reason: str | None = None,
     epic_plan_id: int | None = None,
     epic_drift: Sequence[str] = (),
 ) -> records.Plan:
@@ -580,9 +588,10 @@ def record(
     (DESIGN §25). Unless the operator has had a word on the ticket's plan: it replaces a current plan, which they were
     asked to approve or approved, or the ticket's own setting asks for a plan. Then it waits on them, as any plan does.
     `event` builds the plan's event from its id and that reason when it held, recorded in the same transaction (§20).
-    `effort` is its planner's estimate of how much work the plan is, kept to show beside it. `epic_plan_id` is the
-    approved epic plan its planner read, when its ticket is a member of an epic, and `epic_drift` the ids of it its
-    planner said this plan departs from, each one that plan holds (DESIGN §43).
+    `effort` is its planner's estimate of how much work the plan is, kept to show beside it, and `split` whether it
+    recommends splitting the work, with `split_reason`, kept only with it. `epic_plan_id` is the approved epic plan
+    its planner read, when its ticket is a member of an epic, and `epic_drift` the ids of it its planner said this plan
+    departs from, each one that plan holds (DESIGN §43).
 
     Returns:
         The plan's row.
@@ -606,6 +615,8 @@ def record(
             approved_channel=PLANNER if approved else None,
             approved_reason=reason,
             effort=effort,
+            split=split,
+            split_reason=split_reason if split is not None else None,
             approved_title_sha256=seen.title_sha256 if seen is not None else None,
             approved_body_sha256=seen.body_sha256 if seen is not None else None,
             epic_plan_id=epic_plan_id,
@@ -669,14 +680,12 @@ def unrevised(
         return False
     since = max(replaced.created_at, replaced.approved_at or "")
     wrote = (
-        sql.select("1")
-        .from_("messages")
+        records.select(records.Message)
         .where("subject_kind = ? AND subject_id = ? AND source = 'operator'", subject.kind, subject.id)
         .where("at > ? AND at <= ?", since, started_at)
         .where("coalesce(submission, '') NOT GLOB ?", f"{conversation.INSTRUCTION}*")
-        .limit(1)
     )
-    return sql.execute(conn, wrote).fetchone() is not None
+    return wrote.exists(conn)
 
 
 def approve(
@@ -953,8 +962,7 @@ def supersede(conn: sqlite3.Connection, key: str) -> int | None:
         .where("ticket_key = ? AND status != ?", key, PlanStatus.SUPERSEDED)
         .returning("id")
     )
-    row = superseding.run(conn).fetchone()
-    return int(row[0]) if row is not None else None
+    return records.fetch_value(conn, int, superseding)
 
 
 def _private_dir(parent_fd: int | None, path: Path | str, *, what: str = "plan") -> int:

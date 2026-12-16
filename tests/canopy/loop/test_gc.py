@@ -3,7 +3,11 @@
 import json
 import operator
 import os
+import sqlite3
+from collections.abc import Iterable
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -11,14 +15,15 @@ from syrupy.assertion import SnapshotAssertion
 
 from canopy.cli import gc as gc_cli
 from canopy.cli.main import main
-from canopy.core import conversation, db, plans, records
-from canopy.core.vocab import Decider, RequestAction
+from canopy.core import checklist_answers, conversation, db, plans, records, session_index
+from canopy.core.vocab import Decider, PoolKind, RequestAction, RunStatus
 from canopy.infra import lock, logs
 from canopy.loop import attention, gc
-from tests.canopy.helpers import KEY, PLAN, earlier, ended_tick, run_with_files, write_file
+from canopy.runtime.implementation import Version
+from tests.canopy.helpers import KEY, PLAN, Kept, earlier, ended_tick, run_with_files, runtime_record, write_file
 from tests.conftest import CanopyEnv
 
-MIB = 1024 * 1024
+MIB: Final = 1024 * 1024
 
 
 def dry_run(capsys: pytest.CaptureFixture[str]) -> dict[str, dict[str, object]]:
@@ -68,22 +73,73 @@ def test_a_dry_run_counts_what_a_pass_would_remove_and_removes_nothing(
     assert [p for p in before if not p.exists()] == []
 
 
-def test_a_runs_kept_diffs_are_its_run_files(canopy_env: CanopyEnv, capsys: pytest.CaptureFixture[str]) -> None:
-    """A run under `approve` keeps a diff and its head per repository (DESIGN §29): its files, not unrecorded ones."""
+def test_a_runs_kept_diffs_are_a_kind_of_their_own(canopy_env: CanopyEnv, capsys: pytest.CaptureFixture[str]) -> None:
+    """A worker's or a task's run keeps its diffs beside its log (DESIGN §42, §45): counted apart from its log."""
     now = datetime.now(UTC)
     conn = canopy_env.journal()
-    old = run_with_files(conn, canopy_env, ended_tick(conn, earlier(now, 10)), earlier(now, 40))
+    tick_id = ended_tick(conn, earlier(now, 10))
+    old = run_with_files(conn, canopy_env, tick_id, earlier(now, 40))
     run_id = int(old.stem)
-    conn.execute(
-        "INSERT INTO run_slots (run_id, repo, slot_path, lease_id, lease_holder) VALUES (?, 'api', '/s', 'l', 'h')",
-        (run_id,),
-    )
+    records.insert(
+        records.RunSlot,
+        run_id=run_id,
+        repo="api",
+        slot_path="/s",
+        lease_id="l",
+        lease_holder="h",
+        pool=PoolKind.CANOPY,
+    ).run(conn)
+    records.insert(
+        records.ChecklistPush,
+        run_id=run_id,
+        repo="api",
+        shown_sha="a" * 40,
+        pushed_sha="b" * 40,
+    ).run(conn)
     write_file(old.with_name(f"{run_id}.api.diff"), 30, hours_old=2)
     write_file(old.with_name(f"{run_id}.api.head"), 41, hours_old=2)
+    write_file(old.with_name(f"{run_id}.api.change.diff"), 20, hours_old=2)
+    write_file(checklist_answers.diff_path(old, "api", "a" * 40), 9, hours_old=2)
+    task_log = task_run_with_files(conn, canopy_env, tick_id, earlier(now, 40))
+    write_file(task_log.with_name(f"{task_log.stem}.web.diff"), 6, hours_old=2)
+    write_file(task_log.with_name(f"{task_log.stem}.web.head"), 4, hours_old=2)
     conn.commit()
+
     kinds = dry_run(capsys)
-    assert removes(kinds["run files"]) == (4, 181, 4, 181)
+
+    assert removes(kinds["run files"]) == (2, 110, 2, 110)
+    assert removes(kinds["task run files"]) == (2, 55, 2, 55)
+    assert removes(kinds["kept diffs"]) == (6, 110, 6, 110)
+    assert kinds["kept diffs"]["rule"] == "run_files_days = 30"
     assert removes(kinds["unrecorded files"])[0] == 0
+
+
+def task_run_with_files(conn: sqlite3.Connection, env: CanopyEnv, tick_id: int, ended: str) -> Path:
+    """A task's run in `web` of `tick_id` that ended at `ended`, with its log and prompt written: 55 bytes."""
+    made = records.insert(records.Task, text="Tidy up.", repo="web", channel="cli", submitted_at=ended).run(conn)
+    task_id = made.lastrowid
+    assert task_id is not None
+    ran = records.insert(
+        records.TaskRun,
+        task_id=task_id,
+        tick_id=tick_id,
+        branch="agent/task/1",
+        repo="web",
+        slot_path="/s",
+        lease_id="l",
+        lease_holder="h",
+        base_branch="main",
+        pool=PoolKind.CANOPY,
+        started_at=ended,
+        ended_at=ended,
+        status=RunStatus.DONE,
+        log_path="",
+    ).run(conn)
+    log = env.state_dir / "task-runs" / f"{ran.lastrowid}.log"
+    records.update(records.TaskRun).set(log_path=str(log)).where("id = ?", ran.lastrowid).run(conn)
+    write_file(log, 50)
+    write_file(log.with_suffix(".prompt"), 5)
+    return log
 
 
 def test_a_plans_prompt_is_kept_with_its_plan(canopy_env: CanopyEnv, capsys: pytest.CaptureFixture[str]) -> None:
@@ -296,6 +352,21 @@ def test_a_kept_check_run_goes_after_journal_days_once_its_pr_is_seen_past_its_h
     assert (kinds["status runs"]["count"], kinds["status runs"]["removable"]) == (8, 3)
 
 
+def test_a_dry_run_reports_the_index_of_sessions_text_which_no_pass_removes(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert removes(dry_run(capsys)["sessions index"]) == (0, 0, 0, 0)
+    runtime_record(Kept("ses_a", "/home/me", title="A session"))
+    session_index.step(canopy_env.journal(), canopy_env.state_dir, version=Version.TWO, exclude=())
+
+    found = dry_run(capsys)["sessions index"]
+
+    assert removes(found)[0] == 1
+    assert removes(found)[1] == session_index.size(canopy_env.state_dir)
+    assert removes(found)[2:] == (0, 0)
+
+
 @pytest.mark.parametrize("env", [conversation.TICK_ID_ENV, conversation.RUN_ID_ENV])
 @pytest.mark.parametrize("flag", ["--dry-run", "--vacuum", "--git", "--caches"])
 def test_an_agent_cannot_run_gc(
@@ -313,7 +384,7 @@ def test_an_agent_cannot_run_gc(
 def test_gc_takes_one_of_dry_run_vacuum_git_and_caches(
     canopy_env: CanopyEnv,
     capsys: pytest.CaptureFixture[str],
-    flags: list[str],
+    flags: Iterable[str],
 ) -> None:
     assert main(["gc", *flags]) == 2
     assert "give one of `--dry-run`, `--vacuum`, `--git`, and `--caches`" in capsys.readouterr().err
@@ -324,6 +395,7 @@ def test_the_text_report(snapshot: SnapshotAssertion) -> None:
         at="2026-10-18T09:30:00.000Z",
         kinds=[
             gc.Kind("run files", "files", 812, 1_288_490_188, 301, 430_000_000, "run_files_days = 30"),
+            gc.Kind("kept diffs", "files", 1_204, 96_400_000, 410, 31_200_000, "run_files_days = 30"),
             gc.Kind("harness attention", "rows", 52_000, 9_100_000, 0, 0, "journal_days = 90"),
             gc.Kind("journal WAL", "files", 0, 0, 0, 0, "checkpointed"),
         ],

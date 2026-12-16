@@ -12,7 +12,7 @@ import type { Piece } from '@/lib/links'
 import { markOverflowEdges } from '@/lib/overflow-edges'
 import { isPullRequest, pullRequestLabel } from '@/lib/pull-request-label'
 import { splitRunRefs } from '@/lib/refs'
-import { ALIGN, clamp, codeSpans, parse } from '@/lib/rich-text'
+import { ALIGN, clamp, codeSpans, inline, parse } from '@/lib/rich-text'
 import type { Align, Block, Inline, Line, Run } from '@/lib/rich-text'
 import { cn } from '@/lib/utils'
 
@@ -55,11 +55,20 @@ export function RichText({
     return (
         <div className={cn('flex min-w-0 flex-col gap-1.5 text-sm wrap-break-word', className)}>
             {shown.map((block, i) => (
-                <BlockView key={i} block={block} prose={prose} look={{ pullRequests, raised }} />
+                <BlockView key={i} block={block} prose={prose} look={{ pullRequests, raised, links: true }} />
             ))}
             {cut.hidden > 0 && <MoreLines hidden={cut.hidden} open={open} onToggle={() => setOpen(!open)} />}
         </div>
     )
+}
+
+/**
+ * One line an agent wrote, set as a line of `RichText` is: its code spans as code, its **strong**, *emphasis*, and
+ * ~~struck~~ runs marked, and nothing else read, as for a question's options. It is untrusted, so every piece is React
+ * text; its URLs are links unless `links` is false, as inside a button or an element that is already a link.
+ */
+export function InlineText({ text, links = true }: { text: string; links?: boolean }) {
+    return <LineView line={inline(text)} look={{ pullRequests: false, raised: false, links }} />
 }
 
 /**
@@ -97,10 +106,12 @@ function HarnessText({ part, links }: { part: Piece; links: boolean }) {
     return links ? <LinkedText text={part.text} /> : part.text
 }
 
-// How a piece is drawn where the text sits: its PRs named, and a fenced block on the canvas when the surface is raised.
+// How a piece is drawn where the text sits: its PRs named, a fenced block on the canvas when the surface is raised, and
+// its URLs linked unless it sits inside a control.
 interface Look {
     pullRequests: boolean
     raised: boolean
+    links: boolean
 }
 
 function BlockView({ block, prose, look }: { block: Block; prose: boolean; look: Look }) {
@@ -213,14 +224,14 @@ function LineView({ line, look }: { line: Line; look: Look }) {
 function InlineView({ piece, look }: { piece: Inline; look: Look }) {
     switch (piece.kind) {
         case 'text': {
-            return <LinkedText text={piece.text} pullRequests={look.pullRequests} />
+            return look.links ? <LinkedText text={piece.text} pullRequests={look.pullRequests} /> : piece.text
         }
         case 'strong':
         case 'em':
         case 'del': {
             return (
                 <Mark run={piece.kind}>
-                    <LinkedText text={piece.text} pullRequests={look.pullRequests} />
+                    {look.links ? <LinkedText text={piece.text} pullRequests={look.pullRequests} /> : piece.text}
                 </Mark>
             )
         }

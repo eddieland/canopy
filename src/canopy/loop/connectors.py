@@ -12,14 +12,18 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, assert_never
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Final, assert_never
 from urllib.parse import urlsplit, urlunsplit
 
-from canopy.core import connector_runs, conversation, db, observe, review_drafts_manage, sql
+from canopy.core import connector_runs, conversation, db, observe, records, review_drafts_manage, sql
 from canopy.core.vocab import ConnectorRunStatus, PrState, SourceKind
 from canopy.loop import slack_replies
 from canopy.reviews import review_requests, waiting
-from canopy.runs import artifact_feed, drafts, drafts_manage
+from canopy.runs import artifact_feed, drafts, drafts_manage, follow_ups
+
+#: The most tickets a `tracker` source is asked for in one request: canopy's connectors refuse a request of more.
+MAX_TICKETS: Final = 1000
 
 if TYPE_CHECKING:
     import sqlite3
@@ -86,7 +90,8 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
             why = f"its output was not recorded: {type(e).__name__}: {e}"
             observed = observe.Observed(ConnectorRunStatus.FAILED, started, db.now(), missed=why)
         connector_runs.record(ctx.conn, tick_id, name=name, source=source, request=request, observed=observed)
-        counts = {"recorded": observed.recorded, "refused": observed.refused}
+        _note_follow_ups(ctx, kind, request, observed)
+        counts = {"recorded": observed.recorded, "refused": observed.refused, "ignored": observed.ignored}
         log.info("connector ran", extra={"source": name, "status": observed.status, **counts})
         observed_by[name] = observed
         # Config allows one source of each kind (`Connect._one_per_kind`), so this is the one `vcs` read.
@@ -95,27 +100,48 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
     return Ran(observed_by, read)
 
 
+def _note_follow_ups(ctx: Context, kind: SourceKind, request: observe.Request, observed: observe.Observed) -> None:
+    """Count, after a `tracker` read that ended, each follow-up it was asked for and did not read whole (§18)."""
+    if kind is SourceKind.TRACKER and observed.status is not ConnectorRunStatus.FAILED:
+        follow_ups.note_read(ctx.conn, [t.key for t in request.tickets or ()], observed.whole.tickets)
+
+
 def tracker_request(ctx: Context) -> observe.Request:
     """What a `tracker` source is asked: the query, and every ticket the state block lists, with its newest comment.
 
-    The newest is the newest the connector recorded, in `observed_comments`: what the overseer mirrored is apart.
+    The newest is the newest the connector recorded, in `observed_comments`: what the overseer mirrored is apart. The
+    follow-ups `follow_ups.ask` chooses are asked for too, after them and in the room they leave under `MAX_TICKETS`,
+    so what becomes of each is observed (§18); that they were asked for is recorded now. Only a follow-up's state,
+    labels, and close are wanted, so each is asked for its comments since now: a connector then reads at most a page
+    of them, and prints none.
 
     Returns:
         The request.
     """
     stopped = conversation.stopped(ctx.conn)
     keys = [t.key for t in db.open_tickets(ctx.conn) if t.key not in stopped]
-    newest = {
-        str(r[0]): str(r[1])
-        for r in sql.execute(
-            ctx.conn,
-            sql.select("ticket, max(commented_at)").from_("observed_comments").group_by("ticket"),
-        )
-    }
+    commented = (
+        records.view(_Commented, "ticket, max(commented_at) AS newest").from_("observed_comments").group_by("ticket")
+    )
+    newest = {c.ticket: c.newest for c in commented.all(ctx.conn)}
+    now = datetime.now(UTC)
+    room = MAX_TICKETS - len(keys)
+    fates = follow_ups.ask(ctx.conn, now, room=room, skip=frozenset([*keys, *stopped]))
     return observe.Request(
         query=ctx.config.tracker.query,
-        tickets=[observe.AskedTicket(key, newest.get(key)) for key in keys],
+        tickets=[
+            *(observe.AskedTicket(key, newest.get(key)) for key in keys),
+            *(observe.AskedTicket(key, db.format_time(now)) for key in fates),
+        ],
     )
+
+
+@dataclass(frozen=True)
+class _Commented(records.View):
+    """A ticket and when its newest comment the connector recorded was made."""
+
+    ticket: str
+    newest: str
 
 
 def vcs_request(ctx: Context) -> observe.Request:
@@ -132,7 +158,7 @@ def vcs_request(ctx: Context) -> observe.Request:
     Returns:
         The request.
     """
-    done = {str(r[0]) for r in sql.execute(ctx.conn, sql.select("key").from_("tickets").where("done = 1"))}
+    done = set(records.fetch_values(ctx.conn, str, sql.select("key").from_("tickets").where("done = 1")))
     prs = {
         unit.pr_url
         for key, units in db.all_units(ctx.conn).items()
@@ -148,7 +174,7 @@ def vcs_request(ctx: Context) -> observe.Request:
         drafts_manage.unsettled_prs(ctx.conn),
         review_drafts_manage.unsettled_prs(ctx.conn),
         (pr for pr in waiting.unread_prs(ctx.conn) if observe.is_pr_url(pr)),
-        (str(r[0]) for r in sql.execute(ctx.conn, seen_open)),
+        records.fetch_values(ctx.conn, str, seen_open),
         (r.pr_url for r in review_requests.open_requests(ctx.conn) if observe.is_pr_url(r.pr_url)),
     )
     query = ctx.config.review.query.strip()
@@ -171,15 +197,16 @@ def _review_query_found(conn: sqlite3.Connection) -> list[str]:
     Returns:
         Their URLs; none when no run has.
     """
-    row = sql.execute(
+    found = records.fetch_value(
         conn,
+        str,
         sql.select("review_query_result")
         .from_("connector_runs")
         .where("kind = ? AND review_query_result IS NOT NULL", SourceKind.VCS)
         .order_by("id DESC")
         .limit(1),
-    ).fetchone()
-    return [str(url) for url in json.loads(str(row[0]))] if row is not None else []
+    )
+    return [str(url) for url in json.loads(found)] if found is not None else []
 
 
 def without_credentials(url: str) -> str:

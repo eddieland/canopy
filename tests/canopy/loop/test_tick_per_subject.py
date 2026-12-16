@@ -10,7 +10,7 @@ its duty undone, holds up no other, and the tick closes `overseer_failed` naming
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from unittest import mock
 
 import pytest
@@ -32,17 +32,18 @@ from tests.canopy.scenario_helpers import dispatches, due_chore, review_waits
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Collection
     from pathlib import Path
 
     from tests.canopy.scenario_helpers import Scenario
     from tests.conftest import GitPool
 
 #: Three tickets a tick leaves to the overseer, each `ready` alike, so §7's order runs them by key.
-TICKETS = ("PROJ-1", "PROJ-2", "PROJ-3")
+TICKETS: Final = ("PROJ-1", "PROJ-2", "PROJ-3")
 #: A PR the operator asked to have reviewed, in no repository of the workspace.
-REQUESTED = "https://github.com/acme/other/pull/12"
+REQUESTED: Final = "https://github.com/acme/other/pull/12"
 #: A reviewer's command, so a review request turns reviews on.
-REVIEW_CMD = "env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-reviewer --format json {prompt}"
+REVIEW_CMD: Final = "env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-reviewer --format json {prompt}"
 
 
 @pytest.fixture
@@ -228,7 +229,7 @@ def messages(agent_log: Path) -> list[str]:
     return [str(r["argv"][-1]) for r in agent_runs(agent_log) if r["argv"][:3] == ["run", "--agent", "canopy-overseer"]]
 
 
-def split(said: list[str]) -> tuple[str, list[dict[str, Any]]]:
+def split(said: Collection[str]) -> tuple[str, list[dict[str, Any]]]:
     """The shared part every message in `said` starts with, the same in each, and each one's subject part, parsed."""
     shared = {message.split("## Subject\n", 1)[0] for message in said}
     assert len(shared) == 1, "the shared part differs between runs"

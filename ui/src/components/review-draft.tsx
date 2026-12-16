@@ -30,6 +30,7 @@ import { SendKeycap } from '@/components/send-keycap'
 import { Chip } from '@/components/status'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
+import { useOnDiffLine } from '@/hooks/use-on-diff-line'
 import { useToast } from '@/hooks/use-toast'
 import { reviewDraftDescription } from '@/lib/descriptions'
 import {
@@ -62,9 +63,11 @@ const INTRO = [
     " that approves nothing. The reviewer wrote it from the PR's text, so read it before you publish it.",
 ] as const
 
-// The end of the line by the publish buttons: what the review is not, and what the other button does.
+// The end of the line by the publish buttons: what the review is not, and what the other button does, and where: GitHub
+// keeps one pending review a person, so one you have open on the PR already takes it, and keeps what it holds.
 const POSTS_STAGED =
-    ': it approves nothing. A review started on GitHub holds the same, seen by you alone until you submit it there.'
+    ': it approves nothing. A review started on GitHub holds the same, seen by you alone until you submit it there; ' +
+    'if you have a pending review on the PR already, it goes into that one, which keeps what it holds.'
 
 // A finding's card's one control, while the draft waits: leaving it out of the review is dismissing it, which drops
 // its comment or its part of the body, and putting it back is taking that back, which restores the reviewer's words.
@@ -707,6 +710,8 @@ export function DraftCommentCard({
         onSuccess: (saved) => void showReviewDraft(client, run, saved),
     })
     const open = editable(draft)
+    // Under its line, the file's header and the line say where it is.
+    const onLine = useOnDiffLine()
     return (
         <DraftCardFrame
             id={commentAnchor(comment.number)}
@@ -716,9 +721,11 @@ export function DraftCommentCard({
                 <>
                     <span className="panel-label">Comment {comment.number}</span>
                     <Chip>{comment.finding === null ? 'yours' : `from finding ${comment.finding}`}</Chip>
-                    <span className="font-mono text-xs break-all text-muted-foreground">
-                        {comment.path}:{comment.line}
-                    </span>
+                    {!onLine && (
+                        <span className="font-mono text-xs break-all text-muted-foreground">
+                            {comment.path}:{comment.line}
+                        </span>
+                    )}
                 </>
             }
         >
@@ -778,6 +785,8 @@ export function ReviewPointCard({ run, numbered, draft }: { run: number; numbere
     const [editing, setEditing] = useState(false)
     const [said, setSaid] = useState<string | null>(null)
     const out = point.kind === 'out'
+    // Under its line, the file's header and the line say where it is.
+    const onLine = useOnDiffLine()
     return (
         <DraftCardFrame
             id={findingAnchor(n)}
@@ -789,7 +798,7 @@ export function ReviewPointCard({ run, numbered, draft }: { run: number; numbere
                     <span className="readout text-xs text-muted-foreground">{n}</span>
                     <Chip tone={SEVERITY_TONE[finding.severity]}>{finding.severity}</Chip>
                     <span className={cn('font-medium', out && 'text-muted-foreground')}>{finding.title}</span>
-                    {finding.location && (
+                    {finding.location && !onLine && (
                         <span className="font-mono text-xs break-all text-muted-foreground">{finding.location}</span>
                     )}
                     <Chip>{POINT_CHIP[point.kind]}</Chip>
@@ -814,7 +823,8 @@ export function ReviewPointCard({ run, numbered, draft }: { run: number; numbere
                     <MemoryText text={point.comment.text} lines className="mt-1.5 block" />
                 ))}
             {point.kind !== 'comment' && finding.detail && (
-                <RichText text={finding.detail} className="mt-1.5 text-muted-foreground" />
+                // As a finding's card says it, and muted only where the point is left out of the review.
+                <RichText text={finding.detail} className={cn('mt-1.5 max-w-[96ch]', out && 'text-muted-foreground')} />
             )}
             {point.kind === 'body' && (
                 <p className="mt-1.5 text-xs text-muted-foreground">
@@ -847,6 +857,7 @@ export function ReviewPointCard({ run, numbered, draft }: { run: number; numbere
  */
 export function NewCommentCard({ run, adding, onDone }: { run: number; adding: Adding; onDone: () => void }) {
     const client = useQueryClient()
+    const onLine = useOnDiffLine()
     return (
         <DraftCardFrame
             waiting
@@ -854,9 +865,11 @@ export function NewCommentCard({ run, adding, onDone }: { run: number; adding: A
             header={
                 <>
                     <span className="panel-label">New comment</span>
-                    <span className="font-mono text-xs break-all text-muted-foreground">
-                        {adding.path}:{adding.line}
-                    </span>
+                    {!onLine && (
+                        <span className="font-mono text-xs break-all text-muted-foreground">
+                            {adding.path}:{adding.line}
+                        </span>
+                    )}
                 </>
             }
         >

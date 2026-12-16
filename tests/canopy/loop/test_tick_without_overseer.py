@@ -9,11 +9,12 @@ one duty no ticket is needed for.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import json
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from canopy.core import db
+from canopy.core import db, records
 from canopy.core.vocab import Decider, TickStatus
 from canopy.loop import pacing, tick
 from tests.canopy.helpers import KEY, agent_runs, chore_waits, context, in_tick, present, raises, waits
@@ -24,6 +25,7 @@ from tests.canopy.scenario_helpers import (
     due_chore,
     loops,
 )
+from tests.conftest import TRACKER_SOURCE
 
 if TYPE_CHECKING:
     import sqlite3
@@ -36,7 +38,7 @@ if TYPE_CHECKING:
 MINE, THEIRS = "deps", "build-health"
 #: Idle pacing on: a minute after a tick, doubling per idle tick in a row up to eight.
 # Short, since each tick and each half-second step of a wait take real time: a long timeline overran CI's timeout.
-PACED = {"interval_minutes": 1, "idle_max_minutes": 8, "min_gap_minutes": 1}
+PACED: Final = {"interval_minutes": 1, "idle_max_minutes": 8, "min_gap_minutes": 1}
 
 
 @pytest.fixture
@@ -69,12 +71,40 @@ def test_a_tick_with_nothing_left_runs_no_overseer_makes_the_harnesss_dispatches
     working.finishes()
 
 
+def test_every_decision_of_a_tick_that_runs_no_overseer_names_the_harness(
+    scenario: Scenario,
+    connector_state: Path,
+) -> None:
+    """With no overseer to make one, each decision the tick records is the harness's, the query's included (§37)."""
+    scenario.seen("PROJ-1")
+    due_chore(scenario, MINE)
+    # The query finds PROJ-1, its label taken off, which the harness skips, and PROJ-9, which no source has read yet.
+    unlabeled: dict[str, object] = {"kind": "ticket", "key": "PROJ-1", "title": "PROJ-1", "state": "open", "labels": []}
+    connector_state.write_text(json.dumps({TRACKER_SOURCE: {"query": ["PROJ-1", "PROJ-9"], "lines": [unlabeled]}}))
+    ticked = scenario.tick(dry_run=True)
+    assert (ticked.tick.status, ticked.tick.overseer_ran) == (TickStatus.OK, False)
+    assert sorted(ticked.actions) == ["dispatch:chore", "queried", "skip", "wait"]
+    assert {d.decider for d in ticked.decisions} == {Decider.HARNESS}
+
+
 def test_a_tick_with_a_ticket_left_runs_the_overseer(quiet: Scenario) -> None:
     quiet.seen("PROJ-2")
     ticked = quiet.tick(*waits("PROJ-2"))
     assert (ticked.tick.status, ticked.tick.overseer_ran) == (TickStatus.OK, True)
     # The first tick's query, the `tracker` source's to read, left it nothing (DESIGN §39).
     assert overseer_runs(quiet.agent_log) == 1
+
+
+def test_a_tick_journals_how_many_kinds_of_work_its_block_left_the_overseer(quiet: Scenario) -> None:
+    """`ticks.left` counts the duties' kinds the block left the overseer: none, and a ticket and a chore (#389)."""
+    due_chore(quiet, MINE)
+    idle = quiet.tick()
+    quiet.seen("PROJ-2")
+    due_chore(quiet, THEIRS, when="Weekdays only.")
+    busy = quiet.tick(*waits("PROJ-2"), chore_waits(THEIRS, "not a weekday"))
+    ticks = records.select(records.Tick).where_in("id", (idle.tick.id, busy.tick.id)).order_by("id").all(quiet.conn)
+    assert [(t.left, t.overseer_ran) for t in ticks] == [(0, False), (2, True)]
+    chores_ended(quiet.conn)
 
 
 def test_a_tick_with_a_due_chore_with_a_when_runs_the_overseer(quiet: Scenario) -> None:

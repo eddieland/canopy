@@ -1,13 +1,15 @@
 # Chores in practice
 
 What engineers may want to use chores for, with worked examples. `build-health.md`, `sentry-triage.md`,
-`canopy-health.md`, `canopy-efficiency.md`, and `memory-tickets.md` in this directory are the
+`canopy-health.md`, `canopy-efficiency.md`, `memory-tickets.md`, and `briefing.md` in this directory are the
 prompts that ship; the rest are ideas to write your own from. The rules are in DESIGN §19.
 
-`canopy chore install <name>` sets up one of the five in the workspace you run it in. It copies the prompt to the
+`canopy chore install <name>` sets up one of the six in the workspace you run it in. It copies the prompt to the
 workspace's `.canopy/chore-prompts/<name>.md`, and the agent the example comes with, if any, from `agents/` here. It
 writes the `[chores.<name>]` table from `<name>.toml` here to its private config, `cwd` set to the workspace root
-where the chore reads canopy's journal, then prints what is left to do, such as the lists to fill in. The copies stay
+where the chore reads canopy's journal, and, under OpenCode 2, `--standalone` after `opencode run`, as canopy's own
+commands run, so the run is the command's own and finds the copied agent. It then prints what is left to do, such as
+the lists to fill in. The copies stay
 as installed when canopy is upgraded. The command owns them: running it again replaces them with the shipped ones, so
 an edit to any is lost. Steer an installed chore with `canopy reply` notes, which survive it, or copy it under a name
 of your own. `canopy chore install` alone lists the examples.
@@ -100,6 +102,7 @@ Cadence is a suggested `every_minutes` plus a `days`/`hours` window; `when` is t
 | --- | --- | --- | --- | --- |
 | `canopy-health` | Ticks and runs that keep failing, guards the overseer keeps running into, tools that error, each with a setting to tune, a fix, or a feature canopy lacks ([canopy-health.md](canopy-health.md)) | `ticks/<status>`, `runs/<kind>/<what>/<status>`, `refused/<guard>` | 720 min, weekdays 08:00-11:00 | Its own agent, `canopy-introspect`, canopy's health, spend, decisions, run and chore pages, and config reports, no shell |
 | `canopy-efficiency` | Where the week's spend went: MCP servers and skills an agent never uses, tools that fill context, idle ticks, cold starts, cost per ticket done ([canopy-efficiency.md](canopy-efficiency.md)) | `unused/<kind>/<server>`, `heavy/<kind>/<tool>`, `idle` | Weekly, Mondays | Its own agent, `canopy-introspect`, as `canopy-health`, with its agents report |
+| `briefing` | Not findings but a briefing, sent to your sinks whole: what waits on your decision and who is waiting on you, reviewers' feedback no plan has handled by who wrote it, what is stuck, and what changed since the last one ([briefing.md](briefing.md)) | none | 240 min, weekdays 08:00-18:00; `when`: "only when something is new" | Its own agent, `canopy-briefing`, canopy's waiting report, no shell |
 | `memory-tickets` | Workers' notes, proposals, and lessons that should become a ticket: a workaround a fix would make needless, a lesson ready for a repository's `AGENTS.md`, each checked against open tickets and issues ([memory-tickets.md](memory-tickets.md)) | `fix/<repo>/<key>`, `graduate/<repo>/<key>` | Weekly, Mondays | Its own agent, `canopy-memory-tickets`, canopy's three memory listing tools, tracker and GitHub MCP read tools, no shell |
 
 ## Writing a good chore
@@ -173,7 +176,9 @@ timeout_minutes = 15
   12-hour floor over a 3-hour window allows one run each morning, and does not drift the way 1440 would: a run at
   10:30 today does not push tomorrow's past the window. Monday's run starts its window at Friday's, so the weekend is
   covered.
+
 - **No `when`.** The days and hours are the whole schedule, so the overseer has nothing to weigh.
+
 - **Its own agent.** Copy `canopy-chore` to `~/.config/opencode/agent/sentry-triage.md`, keep every other rule, and
   replace `bash: deny` with the two commands the prompt uses, after a catch-all deny (D021). Everything else the CLI
   does stays refused: resolving, archiving, merging, Seer (`issue explain`, `issue plan`), and `sentry api`, which
@@ -189,10 +194,12 @@ timeout_minutes = 15
 - **A read-only sign-in.** Install the CLI on the `PATH` of the shell that runs canopy and sign in with
   `sentry auth login --read-only`, as an account that can see the projects. Its token has only read scopes, so even a
   command the bash rules missed cannot change anything in Sentry.
+
 - **The skill is optional.** `sentry cli setup` installs Sentry's `sentry-cli` skill in `~/.claude/skills/` and
   `~/.agents/skills/`, where OpenCode finds it. The chore does not need it, since the prompt names every command and
   flag, but it does no harm: the agent can load the skill's `SKILL.md`, not the reference files beside it
   (`external_directory: deny`), and the bash rules refuse the commands it suggests that are not allowed.
+
 - **Acted on means gone.** A finding stays until someone assigns, resolves, or archives the issue in Sentry. If your
   ownership rules assign issues as they arrive, drop that condition from the prompt or nothing will be reported.
 
@@ -246,19 +253,61 @@ timeout_minutes = 15
 - **No MCP servers needed.** Neither prompt calls one. Deny your servers' tools for the agent by name in
   `~/.config/opencode/opencode.json`, `"agent": {"canopy-introspect": {"permission": {"github_*": "deny"}}}`, so a
   steered run cannot reach them.
+
 - **Not sandboxed.** The sandbox wrapper hides the workspace's `.canopy/` from a run whose directory is in the
   workspace ([SANDBOX.md](../../docs/SANDBOX.md)), and these chores read the journal in it. Leave the `canopy-sandbox`
   prefix off their `cmd`.
+
 - **Fill in the lists.** `canopy-efficiency.md` names your MCP servers and which agents need each, so that a server an
   agent needs but seldom calls is not reported unused for it. `canopy agents` shows what you have, and what each of
   canopy's agents is offered of it.
+
 - **Disable for some agents.** A `Disable:` finding names canopy's agents to deny a server or skill for, and the rule
   to add to `~/.config/opencode/opencode.json`, which leaves it on for your own sessions and canopy's other agents:
   `"agent": {"canopy-overseer": {"permission": {"sentry_*": "deny", "skill": {"*": "deny"}}}}`. `canopy agents` then
   shows the server's reach as `none` for that agent.
+
 - **A finding is a recommendation.** Its title says which kind (`Tune:`, `Disable:`, `Fix:`, `Feature:`), and its
   detail the figures it rests on. Act on it, or answer it with `canopy reply chore:canopy-efficiency '<note>'` ("keep
   the jira server for workers; it is for private tickets"), and the next run leaves it out.
+
+### Worked example: `briefing`
+
+canopy's digest (DESIGN §20) counts what happened, written by no model, so it arrives even when the loop stopped
+thinking. A briefing adds the judgment it leaves out, in a few lines a few times a day: "ana asked for changes on
+PROJ-1 (acme/web#7), new since this morning; PROJ-4's plan has waited on you 2d; 3 PRs wait on reviewers". The prompt
+is in [briefing.md](briefing.md). Keep the digest as the heartbeat; the briefing is a chore, so the overseer may skip
+it, and a model may fail to write it.
+
+```toml
+[chores.briefing]
+prompt = "~/.config/canopy/chores/briefing.md"
+cmd = 'opencode run --agent canopy-briefing --format json --title={title} {prompt}'
+cwd = "~/work/acme"       # the workspace root
+every_minutes = 240
+days = ["mon", "tue", "wed", "thu", "fri"]
+hours = "08:00-18:00"
+when = "Run it when something waits on me the last briefing did not name, or it is a working day old; else skip it."
+whole_summary = true
+timeout_minutes = 10
+```
+
+- **Its summary is the briefing.** It reports no findings: what needs you is on your attention list already. With
+  `whole_summary`, each run sends a `chore.summary` event, `chores.briefing.summary`, carrying the summary whole, a
+  line of it each, as `lines`; the `text` format and the Slack sink show those lines. Its `chore.ended` is then its
+  status alone, so a sink taking `chores.briefing.summary` gets the briefing without every chore's status line.
+  Without it, a sink gets the summary on `chore.ended`, cut to one line of 300 characters, as for every other chore.
+- **One report.** [`canopy-briefing`](agents/canopy-briefing.md) is `canopy-chore` with `canopy_reports_waiting`
+  allowed and no shell: the attention list, each item marked new since the last briefing; each open ticket's open PRs
+  with each reviewer's latest review and the feedback no plan has handled, by who wrote it; and the counts of what
+  happened. `canopy waiting --since TIME` prints the same JSON. It needs no MCP server; deny yours for the agent by
+  name, as for canopy's own chores.
+- **Since the last one.** Each run passes the previous `ok` run's end as `since`, and reads that run's summary in its
+  prompt, so it says what is new and leaves out what it already told you, unless it has waited long enough to be stuck.
+- **Not sandboxed.** It reads the journal in `.canopy/`, which the sandbox hides, as for canopy's own chores.
+- **Who reads it.** It words reviewers' comments and ticket titles, text anyone who can comment or file a ticket
+  writes, for your sinks. The prompt keeps it to a few words of its own for each and no URL, but point the sinks taking
+  `chores` only where everyone may read what your PRs' reviewers write.
 
 ### Worked example: `memory-tickets`
 
@@ -281,6 +330,7 @@ timeout_minutes = 20
 
 - **Memory on.** It reads what `[memory]` records, so at least one tier must be `record` or `use`; with both off it
   finds nothing, and says so.
+
 - **Its agent comes with it.** [`canopy-memory-tickets`](agents/canopy-memory-tickets.md) is `canopy-chore` with the
   three listings the prompt uses allowed as canopy's tools, each of which only reads, and no shell; `canopy chore
   install` copies it into the workspace as for canopy's own chores. If you made a copy of your own in
@@ -302,12 +352,16 @@ timeout_minutes = 20
   in `~/.config/opencode/opencode.json`
   (`"agent": {"canopy-memory-tickets": {"permission": {"jira_addCommentToJiraIssue": "deny"}}}`). Deny the servers it
   does not need there too (`"sentry_*": "deny"`).
+
 - **Not sandboxed.** It reads the journal in `.canopy/`, which the sandbox hides, as for canopy's own chores.
+
 - **Fill in the lists.** The prompt names the tracker project and the repositories to search.
+
 - **A finding is a ticket to file.** Its title is the ticket's title and its detail the ticket's body, naming the
   memories by id. File it by hand, or `canopy reply chore:memory-tickets '<note>'` to say why not; once it is filed,
   the next run finds it and leaves the finding out. After a `graduate/` ticket's PR merges, forget the lesson with
   `canopy memory forget ID`.
+
 - **Private tickets.** A note can hold what you kept off the tracker. The prompt skips proposals from private tickets'
   runs and keeps memory text out of findings and searches, but a steered run could still put it in a finding, which
   reaches your sinks. Leave this chore out of a workspace where that matters.
@@ -345,9 +399,10 @@ timeout_minutes = 20
 - **Pick a model for the job.** Every chore runs on `[runtime.models] chore` unless its table sets a `model` of its
   own, such as a cheap one for a list to sort and a stronger one, at a variant, for a judgment:
   `model = "provider/model@high"`. canopy runs such a chore on a copy of `canopy-chore` made for it,
-  `canopy-chore-<name>`, so its command must run `canopy-chore`. A chore with its own agent, such as the ones
-  `canopy chore install` copies, sets `model:` (and `variant:`) in that agent's definition instead; installing again
-  replaces the copy, so set it again after.
+  `canopy-chore-<name>`, so its command must run `canopy-chore`. A chore that runs the agent `canopy chore install`
+  copied for it takes both keys too: canopy writes the model into that copy each time the chore runs. One installed
+  before canopy did so says how when it next runs: install it again. An agent of your own, in your runtime config,
+  sets `model:` (and `variant:`) in its own definition instead.
 - **Own tools: allow exactly one command shape.** Copy `canopy-chore` into `~/.config/opencode/agent/`, keep every
   deny, and add only `"buildq status *": allow` under `bash`. Never put it in a repository's `.opencode/`.
 

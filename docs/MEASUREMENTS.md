@@ -1492,3 +1492,189 @@ have missed those, unless they were the overseer's mistakes.
   section, so whether the waits churned is not shown here.
 - No tick running the overseer with nothing listed to it: not counted by these commands.
 - M40's live checks, which need a watched run of the loop.
+
+## 2026-11-17: when OpenCode 2.3.0 lists GitHub Copilot's `auto`
+
+Why canopy could not look up `github-copilot/auto`, the router OpenCode 2 added, nor run an agent on it. Cited by
+DESIGN §33.
+
+### Setup
+
+- OpenCode 2.3.0 from npm (`@opencode/cli`), with a home of its own. A stand-in for Copilot's API on loopback, serving
+  `/models` (two models, each with `billing.auto_discount`), `/auto` (routing to one of them), and
+  `/chat/completions`, logging each request, and answering `/models` at once or after 3 seconds. A GitHub Copilot
+  OAuth credential imported with `opencode auth import`, its `metadata.apiEndpoint` the stand-in. No Copilot account
+  was used, so nothing here is Copilot's own latency or answers.
+- An agent definition with `model: github-copilot/auto` in a config directory of its own, run with
+  `opencode run --standalone --agent`, with and without canopy's plugin in the directory.
+
+### Findings
+
+- `opencode api --standalone model.list`, as canopy asked for the list, answered with the catalog's 30
+  `github-copilot` models every time, never the stand-in's two nor `auto`: the server answers before the provider's
+  plugin has fetched Copilot's list. `opencode models` printed the same.
+- A server left running (`opencode serve`) answered `plugin.list` with no plugin at first, then with all of them
+  `active`; `model.list` changed from the catalog's models to the stand-in's two and `auto` only when the fetch of
+  `/models` ended, 3 seconds after every plugin was `active` with the slow stand-in. `integration.list`,
+  `provider.list`, `model.default`, and `location.reload` neither waited for the fetch nor said it was pending.
+- `opencode run --standalone --model github-copilot/auto` failed, `provider.no-route`, four runs of four. The same run
+  through the server left running was routed: `/auto`, then `/chat/completions` with the routed model.
+- With the agent definition, a standalone run did not fail: it ran on OpenCode's default model, two runs of two.
+- A plugin's `prompt` hook that waited until `model.list` held the agent's model had the run routed through `/auto`,
+  with the stand-in answering at once (a wait of 75 ms) and after 3 seconds; so does canopy's plugin, whose wait this
+  is. An agent on a model never listed waited the plugin's 15 seconds, then ran on the default.
+- The routed session's reply names the model it was routed to, `{providerID: "github-copilot", id: "standin-b"}`, in
+  `opencode session export --sanitize` and in `session_message`, never `auto`; canopy's readers of both read it.
+- Through a server canopy starts, the lookup of `github-copilot/auto` found it in 4.9 seconds with the slow stand-in;
+  a list read with no model asked about, which waited then for 2 seconds without a change, gave the catalog's.
+
+## 2026-12-01: whether a plan predicts the size of its PR
+
+Whether anything a plan shows before any code is written tells the tickets that become large PRs from the rest, what
+a large PR costs, and how splits happen today. Asked for by the operator, who learns a ticket was too large from its
+PR. Cited by M74.
+
+### Setup
+
+- One operator's journal, canopy 0.13.1.dev110, about three weeks, from the first `implement` with a `run_changes` row.
+  `policy.plan = "approve"` throughout, the planner allowed to approve its own plans (36 of the window's approvals,
+  the operator 91). One persona and one planner model wrote every plan: median 7,028 bytes and 2 steps.
+- 124 tickets had an approved plan and a counted `implement`; 119 are used, 5 left out for an `implement` diff that was
+  not counted. No `implement` ran without a plan.
+- Lines are added plus removed. A branch is the diff from the merge base to the last pushed head, resumes included.
+  Hand-written lines are a branch's less its lockfiles, snapshots, and generated files, matched by path.
+- Seven repositories. One, which the operator calls mission-critical, is in 106 of the 119 tickets.
+- Measured by an agent of the operator's from the journal, and reported with every ticket, repository, and file
+  replaced by a count or a letter.
+
+### Effort against size
+
+Median, p90, and max.
+
+| effort | tickets | implement lines | branch lines | branch files |
+|---|---|---|---|---|
+| small | 64 | 77 / 227 / 5328 | 90 / 260 / 5328 | 3 / 9 / 44 |
+| medium | 48 | 340 / 793 / 1827 | 399 / 937 / 2486 | 8 / 15 / 25 |
+| large | 7 | 1556 / 1614 / 1722 | 996 / 1542 / 1556 | 13 / 18 / 257 |
+
+No plan lacked an effort. By branch lines, 34 tickets were past 400, 15 past 800, and 5 past 1500; by hand-written
+lines, 31, 11, and 2. Three of the five past 1500 were 43%, 98%, and 99% lockfile, snapshot, or generated files, from
+plans of one to three steps marked `small` or `medium`. Of the 15 past 800 branch lines, 7 were planned `medium`, 6
+`large`, and 2 `small`, and all were in the mission-critical repository.
+
+### What the plan showed beforehand
+
+Tickets past each cut of hand-written lines, of 31 past 400 and 11 past 800:
+
+| the plan's steps | tickets | past 400 |
+|---|---|---|
+| 1 | 45 | 2 |
+| 2 | 34 | 4 |
+| 3 | 26 | 14 |
+| 4 or more | 14 | 11 |
+
+| the plan's bytes | tickets | past 400 |
+|---|---|---|
+| under 4,000 | 14 | 1 |
+| 4,000 to 6,000 | 24 | 1 |
+| 6,000 to 8,000 | 35 | 1 |
+| 8,000 to 11,000 | 30 | 15 |
+| 11,000 or more | 16 | 13 |
+
+| effort | tickets | past 400 |
+|---|---|---|
+| small | 64 | 2 |
+| medium | 48 | 22 |
+| large | 7 | 7 |
+
+How well each ranks the tickets past a cut, as AUC, and its rank correlation with branch lines:
+
+| signal | past 400 | past 800 | Spearman |
+|---|---|---|---|
+| steps | 0.86 | 0.85 | 0.66 |
+| plan bytes | 0.89 | 0.88 | 0.70 |
+| effort | 0.85 | 0.86 | 0.73 |
+
+Rules, each with the plans it flags of 119, then those past the cut it flags and those it misses:
+
+| rule | flagged | past 400 | past 800 |
+|---|---|---|---|
+| 3 steps or more | 40 | 25 / 6 | 10 / 1 |
+| 4 steps or more | 14 | 11 / 20 | 6 / 5 |
+| 8 KB or more | 46 | 28 / 3 | 10 / 1 |
+| 11 KB or more | 16 | 13 / 18 | 8 / 3 |
+| effort medium or large | 55 | 29 / 2 | 10 / 1 |
+| effort large | 7 | 7 / 24 | 6 / 5 |
+| 4 steps, 11 KB, or large | 20 | 15 / 16 | 9 / 2 |
+| 3 steps, 8 KB, or large | 54 | 28 / 3 | 10 / 1 |
+
+The ticket every broad rule misses past 800 is one plan, `small` and of one step, that became 3,030 hand-written
+lines.
+
+### What large costs
+
+By branch lines.
+
+| lines | tickets | resumes per ticket | human reviews per ticket | merged | median time to merge | median spend |
+|---|---|---|---|---|---|---|
+| under 400 | 85 | 2.1 | 1.2 | 67 | 5 h | $1.45 |
+| 400 to 800 | 19 | 5.2 | 3.1 | 14 | 18 h | $2.76 |
+| 800 to 1500 | 10 | 5.0 | 3.3 | 8 | 21 h | $4.37 |
+| past 1500 | 5 | 2.8 | 1.4 | 5 | 4 h | $1.50 |
+
+A review is a human's on GitHub that commented or asked for changes. No feedback plan was written in the window. Four
+of the seven `large` plans' tickets took 9 to 11 resumes each.
+
+### Splits and follow-ups
+
+- Three tickets had an authorized reply asking for a split, each after its plan was approved and one to five hours
+  after its PR opened; none before. The runs that answered filed 4, 1, and 1 follow-ups. Two more tickets were split by
+  hand on the tracker, with no run of canopy's.
+- Of those 6 follow-ups, 2 were later in canopy's queue or run: the two single pieces, within a day. None of the four
+  from one split was, three weeks on. Of the window's 30 other follow-ups, 8 were. Labels on the tracker were not
+  read.
+
+### Findings
+
+- The plan tells large from small before any code. The clearest edge in any table is between plans of 6 to 8 KB, 1 of
+  35 past 400 hand-written lines, and 8 to 11 KB, 15 of 30.
+- `effort: large` was right every time and rare: it caught 7 of the 31. Most large PRs were planned `medium`.
+- Cost steps up at 400 lines, not 800: resumes and reviews more than double, and the time to merge more than triples.
+- Raw lines mislead: the bucket past 1500 is cheap because most of it is churn.
+- A bar in bytes is calibrated to the one persona and model that wrote these plans; nothing here says it holds for
+  another.
+- Every large ticket was in one repository, so a bar per repository would have changed nothing here.
+
+## 2026-12-02: M38, the blocked row
+
+How the `blocked` row agreed with the overseer over two weeks, and the operator's rulings on its disagreements. Cited
+by M38.
+
+### Setup
+
+- `canopy agreement --days 14`, run by the operator on their workspace on 2026-12-02, and its disagreements read by
+  them. The numbers are as they reported them on the milestone's issue; the canopy version and window's ends were not
+  recorded.
+- The bar, as set on 2026-11-10: at least 3 distinct situations, and every disagreement on the row the overseer's
+  mistake.
+
+### The row
+
+| over | decisions | agree | disagree | situations |
+|---|---|---|---|---|
+| every ticket the row held for | 1293 | 1278 | 15 | 14 |
+| the tickets only `blocked` held for | 1128 | 1119 | 9 | |
+
+The 13 disagreements listed fall into two patterns:
+
+- 10, on 7 tickets: the overseer dispatched a plan while the ticket was blocked, each ticket still needing one under
+  `policy.plan`. The derivation allowed only `wait`, a stacked `implement`, or `attempt_limit`.
+- 3: only the phase differs. The overseer set `plan_proposed` on a ticket the row held `blocked`, and in one tick it
+  recorded nothing after a `capacity` refusal.
+
+### Rulings
+
+- The plans: the overseer was right. A plan does not wait on the blocker, so the derivation is fixed: `blocked`
+  allows a `plan` dispatch, as `ready` does.
+- The phase alone: harmless. A disagreement on the phase alone does not count against the row.
+- With both, the row clears the bar: 14 situations, and no disagreement left that is the derivation's.

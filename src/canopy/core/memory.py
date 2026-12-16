@@ -18,7 +18,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, Final, assert_never
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt, StrictStr
 
@@ -30,59 +30,59 @@ from canopy.infra import logs
 if TYPE_CHECKING:
     from canopy.core.config import Config, Memory
 
-# What each tier is called wherever memory shows: `memory.ticket_notes` and `memory.proposals`, whose lessons are what
-# a run reads.
-NOTES_TIER = "ticket notes"
-LESSONS_TIER = "lessons"
-# The kinds whose prompts carry a ticket's notes and the whole memory contract; a review and a chore get no memory, and
-# a plan and a feedback plan hear lessons and may cite them, but write none: a planner pushes nothing a merge can check
-# (DESIGN §28).
-NOTE_KINDS = frozenset({RunKind.IMPLEMENT, RunKind.RESUME})
-LESSON_KINDS = frozenset({*NOTE_KINDS, RunKind.PLAN, RunKind.FEEDBACK_PLAN})
-# Bounds on what a run may write (DESIGN §28, Writing).
-MAX_NOTE_CHARS = 400
-MAX_NOTES_PER_RUN = 5
-# The ticket's notes in a prompt, in UTF-8 bytes; past it the least recently used are left out of the prompt.
-MAX_TICKET_DIGEST = 3 * 1024
-MAX_PROPOSAL_CHARS = 600
-# Fewer than notes', so one run cannot fill the queue: past `MAX_PENDING` pending, a new proposal is refused.
-MAX_PROPOSALS_PER_RUN = 3
-MAX_PENDING = 20
-# A proposal nobody reviews expires; a lesson comes up for review this long after it was promoted or last used.
-PROPOSAL_DAYS = 14
-REVIEW_DAYS = 90
-# The lessons in a prompt, in UTF-8 bytes; past it the rest are left out, in key order, and counted. Room for a dozen
-# lessons at `MAX_PROPOSAL_CHARS`, twice that at a usual length: they are the operator's own words, so a lesson left out
-# is one the operator promoted for nothing.
-MAX_LESSONS_DIGEST = 8 * 1024
-# The runs a memory names as having relied on it, the latest first; its use count counts every one.
-USED_BY_SHOWN = 5
-# The memories `reads` asks of the journal at once, well under SQLite's limit on a statement's parameters.
-_READS_BATCH = 500
-# The most proposals or lessons no longer pending or in force a history lists: the latest to leave, enough to look back
-# a few weeks without sending a busy workspace's whole past.
-HISTORY_SHOWN = 50
-# The attention reasons memory raises (DESIGN §14, §28): the harness's, and the operator's alone.
-PROPOSAL_REASON = "memory_proposal"
-REVIEW_REASON = "lesson_review"
-WRONG_REASON = "lesson_wrong"
-HARNESS_REASONS = frozenset({PROPOSAL_REASON, REVIEW_REASON, WRONG_REASON})
-# The placeholders a prompt carries memory in (`prompts.MEMORY_PARTS`).
-TICKET_MEMORY = "TICKET_MEMORY"
-WORKSPACE_LESSONS = "WORKSPACE_LESSONS"
-# What a run is told to run to search its memory past its digest (`canopy memory search`).
-SEARCH_COMMAND = "canopy memory search WORDS"
-_NOTES_HEADING = "## Notes from earlier runs"
-_LESSONS_HEADING = "## Lessons from the operator"
-# Every memory's whole row, for each reader to finish.
-_MEMORIES = records.select(records.Memory)
-# The step of a walk back through `supersedes` from the ids in `back`.
-_EARLIER = (
+#: What each tier is called wherever memory shows: `memory.ticket_notes` and `memory.proposals`, whose lessons are what
+#: a run reads.
+NOTES_TIER: Final = "ticket notes"
+LESSONS_TIER: Final = "lessons"
+#: The kinds whose prompts carry a ticket's notes and the whole memory contract; a review and a chore get no memory, and
+#: a plan and a feedback plan hear lessons and may cite them, but write none: a planner pushes nothing a merge can check
+#: (DESIGN §28).
+NOTE_KINDS: Final = frozenset({RunKind.IMPLEMENT, RunKind.RESUME})
+LESSON_KINDS: Final = frozenset({*NOTE_KINDS, RunKind.PLAN, RunKind.FEEDBACK_PLAN})
+#: Bounds on what a run may write (DESIGN §28, Writing).
+MAX_NOTE_CHARS: Final = 400
+MAX_NOTES_PER_RUN: Final = 5
+#: The ticket's notes in a prompt, in UTF-8 bytes; past it the least recently used are left out of the prompt.
+MAX_TICKET_DIGEST: Final = 3 * 1024
+MAX_PROPOSAL_CHARS: Final = 600
+#: Fewer than notes', so one run cannot fill the queue: past `MAX_PENDING` pending, a new proposal is refused.
+MAX_PROPOSALS_PER_RUN: Final = 3
+MAX_PENDING: Final = 20
+#: A proposal nobody reviews expires; a lesson comes up for review this long after it was promoted or last used.
+PROPOSAL_DAYS: Final = 14
+REVIEW_DAYS: Final = 90
+#: The lessons in a prompt, in UTF-8 bytes; past it the rest are left out, in key order, and counted. Room for a dozen
+#: lessons at `MAX_PROPOSAL_CHARS`, twice that at a usual length: they are the operator's own words, so a lesson left
+#: out is one the operator promoted for nothing.
+MAX_LESSONS_DIGEST: Final = 8 * 1024
+#: The runs a memory names as having relied on it, the latest first; its use count counts every one.
+USED_BY_SHOWN: Final = 5
+#: The memories `reads` asks of the journal at once, well under SQLite's limit on a statement's parameters.
+_READS_BATCH: Final = 500
+#: The most proposals or lessons no longer pending or in force a history lists: the latest to leave, enough to look back
+#: a few weeks without sending a busy workspace's whole past.
+HISTORY_SHOWN: Final = 50
+#: The attention reasons memory raises (DESIGN §14, §28): the harness's, and the operator's alone.
+PROPOSAL_REASON: Final = "memory_proposal"
+REVIEW_REASON: Final = "lesson_review"
+WRONG_REASON: Final = "lesson_wrong"
+HARNESS_REASONS: Final = frozenset({PROPOSAL_REASON, REVIEW_REASON, WRONG_REASON})
+#: The placeholders a prompt carries memory in (`prompts.MEMORY_PARTS`).
+TICKET_MEMORY: Final = "TICKET_MEMORY"
+WORKSPACE_LESSONS: Final = "WORKSPACE_LESSONS"
+#: What a run is told to run to search its memory past its digest (`canopy memory search`).
+SEARCH_COMMAND: Final = "canopy memory search WORDS"
+_NOTES_HEADING: Final = "## Notes from earlier runs"
+_LESSONS_HEADING: Final = "## Lessons from the operator"
+#: Every memory's whole row, for each reader to finish.
+_MEMORIES: Final = records.select(records.Memory)
+#: The step of a walk back through `supersedes` from the ids in `back`.
+_EARLIER: Final = (
     sql.select("m.supersedes").from_("memories m").join("back b ON m.id = b.id").where("m.supersedes IS NOT NULL")
 )
 #: The version each lesson in `same(id, root)` was renamed from, its words and repository unchanged: the rows whose
 #: reads count as the root's (`renamed_from`). A forgotten version's text is gone, so it ends the walk.
-_SAME_WORDS = (
+_SAME_WORDS: Final = (
     sql.select("p.id, s.root")
     .from_("same s")
     .join("memories m ON m.id = s.id")
@@ -194,6 +194,9 @@ class Rendered:
     values: Mapping[str, str]
     required: tuple[str, ...]
     ids: tuple[int, ...] = ()
+    #: How many notes, and lessons, each digest's cap left out; None for a tier not rendered at `use`.
+    notes_left_out: int | None = None
+    lessons_left_out: int | None = None
 
 
 def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, repos: Collection[str]) -> Rendered | None:
@@ -215,6 +218,8 @@ def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, rep
     values: dict[str, str] = {}
     required: list[str] = []
     ids: list[int] = []
+    notes_left_out: int | None = None
+    lessons_left_out: int | None = None
     if modes.ticket_notes is MemoryMode.USE:
         digest = ticket_digest(conn, key)
         # It starts the line of the heading after it, so it ends with the blank line before that heading; a ticket with
@@ -222,17 +227,26 @@ def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, rep
         values[TICKET_MEMORY] = f"{digest.text}\n\n" if digest.ids or digest.left_out else ""
         required.append(TICKET_MEMORY)
         ids.extend(digest.ids)
+        notes_left_out = digest.left_out
     if modes.proposals is MemoryMode.USE:
         lessons = lessons_digest(conn, repos, cite=True)
         # It ends the standing instructions' last line, so it starts with the blank line after them.
         values[WORKSPACE_LESSONS] = f"\n\n{lessons.text}"
         required.append(WORKSPACE_LESSONS)
         ids.extend(lessons.ids)
-    return Rendered(modes=modes, values=values, required=tuple(required), ids=tuple(ids))
+        lessons_left_out = lessons.left_out
+    return Rendered(
+        modes=modes,
+        values=values,
+        required=tuple(required),
+        ids=tuple(ids),
+        notes_left_out=notes_left_out,
+        lessons_left_out=lessons_left_out,
+    )
 
 
 def record_rendered(conn: sqlite3.Connection, run_id: int, rendered: Rendered) -> None:
-    """Record what run `run_id`'s prompt was rendered under: each tier's mode, and the ids rendered into it.
+    """Record what run `run_id`'s prompt was rendered under: each tier's mode, the ids rendered, and those left out.
 
     Call inside the transaction that inserts the run (`db.insert_run`), so a run and what it read are one fact.
     """
@@ -241,6 +255,8 @@ def record_rendered(conn: sqlite3.Connection, run_id: int, rendered: Rendered) -
         run_id=run_id,
         ticket_notes=rendered.modes.ticket_notes,
         proposals=rendered.modes.proposals,
+        notes_left_out=rendered.notes_left_out,
+        lessons_left_out=rendered.lessons_left_out,
     ).run(conn)
     records.insert_rows(records.MemoryRead, ("run_id", "memory_id")).many(conn, [(run_id, i) for i in rendered.ids])
 
@@ -306,7 +322,7 @@ class Proposal(BaseModel):
 
 
 #: What the tool says of every memory field: who reads it.
-_KEPT = "Kept by canopy, never posted, and read by the operator: mention none of it on the ticket or a PR."
+_KEPT: Final = "Kept by canopy, never posted, and read by the operator: mention none of it on the ticket or a PR."
 
 
 class NotesGroup(BaseModel):
@@ -370,7 +386,7 @@ class CitedGroup(BaseModel):
 
 
 #: The groups of a result's fields memory asks for, by name (`core.run_result`).
-GROUPS: Mapping[str, type[BaseModel]] = {
+GROUPS: Final[Mapping[str, type[BaseModel]]] = {
     "notes": NotesGroup,
     "drop_notes": DropNotesGroup,
     "proposals": ProposalsGroup,
@@ -448,11 +464,11 @@ def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None, *, 
     rendered = run_memory(conn, run_id)
     if rendered is None or fields is None:
         return []
-    row = sql.execute(conn, sql.select("ticket_key, tick_id, kind").from_("runs").where("id = ?", run_id)).fetchone()
+    [run] = records.view(_WritingRun).from_("runs").where("id = ?", run_id).all(conn)
     writing = _Writing(
         run_id=run_id,
-        ticket_key=str(row["ticket_key"]),
-        tick_id=int(row["tick_id"]),
+        ticket_key=run.ticket_key,
+        tick_id=run.tick_id,
         head=head,
         modes=Modes(rendered.ticket_notes, rendered.proposals),
     )
@@ -472,9 +488,9 @@ def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None, *, 
             _drop_notes(conn, writing, fields.drop_notes, shown.values())
     if writing.modes.ticket_notes is not MemoryMode.OFF:
         _write_notes(conn, writing, fields.notes)
-    if writing.modes.proposals is not MemoryMode.OFF and RunKind(row["kind"]) in NOTE_KINDS:
-        slots = sql.execute(conn, sql.select("repo").from_("run_slots").where("run_id = ?", run_id))
-        repos = {str(r["repo"]) for r in slots}
+    if writing.modes.proposals is not MemoryMode.OFF and run.kind in NOTE_KINDS:
+        slots = records.view(_SlotRepo).from_("run_slots").where("run_id = ?", run_id).all(conn)
+        repos = {str(slot.repo) for slot in slots}
         _write_proposals(conn, writing, fields.proposals, repos)
     (
         records.update(records.RunMemory)
@@ -486,6 +502,22 @@ def record_run(conn: sqlite3.Connection, run_id: int, fields: Fields | None, *, 
     for r in writing.refused:
         log.info("memory entry refused", extra={"run_id": run_id, **r.as_json()})
     return writing.refused
+
+
+@dataclass(frozen=True)
+class _WritingRun(records.View):
+    """The run whose memory is written: its ticket, the tick that started it, and its kind."""
+
+    ticket_key: str
+    tick_id: int
+    kind: RunKind
+
+
+@dataclass(frozen=True)
+class _SlotRepo(records.View):
+    """The repository one of a run's slots came from, None for a slot of none."""
+
+    repo: str | None
 
 
 @dataclass(frozen=True)
@@ -817,17 +849,31 @@ def ticket_notes(conn: sqlite3.Connection) -> list[TicketNotes]:
     Returns:
         The tickets, the one whose newest note in force was written last first.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("m.ticket_key, count(*) AS n, sum(m.use_count > 0) AS used, max(m.created_at) AS latest, t.title")
+    columns = "m.ticket_key, count(*) AS n, sum(m.use_count > 0) AS used, max(m.created_at) AS latest, t.title"
+    rows = (
+        records.view(_Noted, columns)
         .from_("memories m")
         .left_join("tickets t ON t.key = m.ticket_key")
         .where("m.scope = ?", MemoryScope.TICKET)
         .where("m.status = ?", MemoryStatus.ACTIVE)
         .group_by("m.ticket_key")
-        .order_by("latest DESC, m.ticket_key"),
+        .order_by("latest DESC, m.ticket_key")
+        .all(conn)
     )
-    return [TicketNotes(str(r["ticket_key"]), int(r["n"]), int(r["used"]), str(r["latest"]), r["title"]) for r in rows]
+    return [TicketNotes(str(r.ticket_key), r.n, r.used, r.latest, r.title) for r in rows]
+
+
+@dataclass(frozen=True)
+class _Noted(records.View):
+    """One ticket's notes in force, counted, as `ticket_notes` reads them."""
+
+    ticket_key: str | None
+    n: int
+    #: How many of them some run relied on.
+    used: int
+    #: When the newest was written.
+    latest: str
+    title: str | None
 
 
 def pending_proposals(conn: sqlite3.Connection) -> list[records.Memory]:
@@ -862,14 +908,8 @@ def seconds(conn: sqlite3.Connection, memory_ids: Collection[int]) -> dict[int, 
 
 def pending_count(conn: sqlite3.Connection) -> int:
     """Return how many proposals wait on the operator, as `pending_proposals` lists them."""
-    row = sql.execute(
-        conn,
-        sql.select("count(*)")
-        .from_("memories")
-        .where("scope = ?", MemoryScope.PROPOSAL)
-        .where("status = ?", MemoryStatus.PENDING),
-    ).fetchone()
-    return int(row[0])
+    waiting = records.select(records.Memory).where("scope = ?", MemoryScope.PROPOSAL)
+    return waiting.where("status = ?", MemoryStatus.PENDING).count(conn)
 
 
 def active_lessons(conn: sqlite3.Connection) -> list[records.Memory]:
@@ -880,6 +920,17 @@ def active_lessons(conn: sqlite3.Connection) -> list[records.Memory]:
         .order_by("key, id")
         .all(conn)
     )
+
+
+def lessons(conn: sqlite3.Connection, *, every: bool = False) -> list[records.Memory]:
+    """Return the lessons in force, as `active_lessons` does, or with `every` all of them, replaced and forgotten too.
+
+    Returns:
+        The lessons, in key order; with `every`, by key, then newest first.
+    """
+    if not every:
+        return active_lessons(conn)
+    return _MEMORIES.where("scope = ?", MemoryScope.LESSON).order_by("key, id DESC").all(conn)
 
 
 def past(conn: sqlite3.Connection, scope: MemoryScope, *, limit: int = HISTORY_SHOWN) -> list[records.Memory]:
@@ -928,13 +979,12 @@ def version(conn: sqlite3.Connection, found: records.Memory) -> int:
     """Return which version of its memory `found` is: 1 for one that superseded none, one more for each before it."""
     if found.supersedes is None:
         return 1
-    row = sql.execute(
-        conn,
+    versions = (
         sql.select("count(*)")
         .with_("back(id) AS ({})", sql.union(sql.select("?", found.id), _EARLIER), recursive=True)
-        .from_("back"),
-    ).fetchone()
-    return int(row[0])
+        .from_("back")
+    )
+    return records.fetch_value(conn, int, versions) or 0
 
 
 def edited(found: records.Memory) -> bool:
@@ -1035,16 +1085,15 @@ def used_by(conn: sqlite3.Connection, memory_id: int, *, limit: int = USED_BY_SH
 
     A run from before canopy named them is counted in the memory's `use_count` but is not among them.
     """
-    rows = sql.execute(
-        conn,
+    runs = (
         sql.select("run_id")
         .from_("memory_reads")
         .where("memory_id = ?", memory_id)
         .where("cited = ?", MemoryCited.USED)
         .order_by("run_id DESC")
-        .limit(limit),
+        .limit(limit)
     )
-    return [int(r["run_id"]) for r in rows]
+    return records.fetch_values(conn, int, runs)
 
 
 @dataclass(frozen=True)
@@ -1069,17 +1118,27 @@ def reads(conn: sqlite3.Connection, memory_ids: Sequence[int]) -> dict[int, Read
     found: dict[int, Reads] = {}
     for start in range(0, len(memory_ids), _READS_BATCH):
         batch = sql.select("id, id").from_("memories").where_in("id", memory_ids[start : start + _READS_BATCH])
-        rows = sql.execute(
-            conn,
-            sql.select("s.root, count(*) AS n, max(r.started_at) AS last_at")
+        rows = (
+            records.view(_ReadsOf, "s.root, count(*) AS n, max(r.started_at) AS last_at")
             .with_("same(id, root) AS ({})", sql.union(batch, _SAME_WORDS), recursive=True)
             .from_("same s")
             .join("memory_reads m ON m.memory_id = s.id")
             .join("runs r ON r.id = m.run_id")
-            .group_by("s.root"),
+            .group_by("s.root")
+            .all(conn)
         )
-        found.update({int(r["root"]): Reads(int(r["n"]), str(r["last_at"])) for r in rows})
+        found.update({r.root: Reads(r.n, r.last_at) for r in rows})
     return found
+
+
+@dataclass(frozen=True)
+class _ReadsOf(records.View):
+    """The runs that read one memory, or a version it was renamed from, as `reads` counts them."""
+
+    #: The memory asked about.
+    root: int
+    n: int
+    last_at: str
 
 
 def refused_of(rendered: records.RunMemory) -> list[Refused]:
@@ -1117,13 +1176,8 @@ def ticket_digest(conn: sqlite3.Connection, key: str) -> Digest:
         The section, starting with its heading and ending with a blank line, the ids it holds, and the count left out.
     """
     active = active_notes(conn, key)
-    runs = {
-        int(r["id"]): r
-        for r in sql.execute(
-            conn,
-            sql.select("id, kind, status").from_("runs").where("ticket_key = ?", key).order_by("id"),
-        )
-    }
+    ran = records.view(_NoteRun).from_("runs").where("ticket_key = ?", key).order_by("id").all(conn)
+    runs = {run.id: run for run in ran}
     later = sorted(runs)
     entries = {note.id: _note_entry(note, runs, later) for note in active}
     # The most recently used, or written, first: those are kept when the cap leaves some out.
@@ -1214,9 +1268,18 @@ def _lesson_entry(lesson: records.Memory) -> str:
     return f"Lesson {lesson.id}, `{lesson.key}`{where}:\n{quoted(lesson.body or '', '> ')}"
 
 
-def _note_entry(note: records.Memory, runs: Mapping[int, sqlite3.Row], order: Sequence[int]) -> str:
+@dataclass(frozen=True)
+class _NoteRun(records.View):
+    """A run of a ticket, as its notes' digest names the one that wrote a note."""
+
+    id: int
+    kind: str
+    status: str
+
+
+def _note_entry(note: records.Memory, runs: Mapping[int, _NoteRun], order: Sequence[int]) -> str:
     run = runs.get(note.run_id) if note.run_id is not None else None
-    wrote = f"from run {note.run_id} (`{run['kind']}`, ended `{run['status']}`)" if run is not None else "from a run"
+    wrote = f"from run {note.run_id} (`{run.kind}`, ended `{run.status}`)" if run is not None else "from a run"
     since = sum(1 for i in order if note.run_id is not None and i > note.run_id)
     ago = f"{since + 1} run{'s' if since else ''} before this one"
     head = f", against `{note.head}`" if note.head else ""

@@ -25,11 +25,12 @@ timeout gets none, not even one its parent had. The variable reaches a sandboxed
 
 canopy ships one OpenCode plugin, `canopy.js`, in the snapshot, beside its definitions (§13, D040), so every run that
 loads canopy's definitions loads it, and the snapshot's digest splits runs into before and after it. It is plain
-JavaScript that imports only the runtime's own `node:fs`, and that only when it reads a run's answer (§41), so it loads
-with no network, inside the sandbox too. It holds each job canopy asks of the agent process, the clock its first: each
-job reads only what it is handed for that job, and its hooks run in a try of their own, so one that throws fails
-neither the call nor the jobs after it. A later job joins this file rather than shipping a plugin of its own, as the
-nudge for a stale update, the answer to its question, and a stop's wrap-up ask have (§22, §41), and the word that a
+JavaScript that imports only the runtime's own `node:fs`, and that only when it reads a run's answer (§41) or looks up a
+directory (below), so it loads with no network, inside the sandbox too. It holds each job canopy asks of the agent
+process, the clock its first: each job reads only what it is handed for that job, and its hooks run in a try of their
+own, so one that throws fails neither the call nor the jobs after it. A later job joins this file rather than shipping a
+plugin of its own, as the nudge for a stale update, the answer to its question, and a stop's wrap-up ask have (§22,
+§41), and the word that a
 message waits (§44). OpenCode loads the file by its default export: an id, and a `setup` that registers the jobs'
 hooks.
 
@@ -66,6 +67,16 @@ prompt while a server is still connecting, at most 30 seconds, then while a conn
 at most 2 seconds more, since one may have none; then the prompt goes on as it would have. It reads the servers' names
 and states and the tools' names, changes none of them, and catches every error, as the clock does.
 
+### The agent's model on the first call
+
+OpenCode lists its catalog's models when it starts, and a provider that fetches its own, as GitHub Copilot does,
+replaces them only once the fetch ends: a model the provider alone names, its router `github-copilot/auto` among them,
+is listed only then. A prompt's model is picked as the prompt goes on, and an agent whose model is not listed yet runs
+on OpenCode's default without a word, which §13 promises never happens. So the plugin also holds a session's first
+prompt while the model its agent names is not listed, at most 15 seconds; then the prompt goes on as it would have.
+It reads the session's agent, that agent's model, and the listed models' ids, and changes none of them
+(MEASUREMENTS 2026-11-17).
+
 These rest on OpenCode's source at 2.1.2, read 2026-10-22 and read again on an upgrade: OpenCode loads plugins from
 every config directory, the snapshot's last, so a repository's own plugins already run in the agent's process (T7);
 it loads a plugin file only by a default export with an id and a `setup` that registers hooks, and logs any other and
@@ -74,21 +85,24 @@ a call changes the input the tool runs with (read 2026-11-02).
 
 ### A shell command's leading `cd`
 
-OpenCode refuses a shell command that leads out of the agent's directory, and checks each `cd` and path in it from
-where the command starts, not from where an earlier `cd` in it went: `cd app && cat ../README.md`, which stays inside,
-is refused, and the refusal does not say why. Before each shell call, the plugin moves the command's leading
-`cd <dir> &&` into the call's working directory, where the shell would have run the rest. The runtime checks that
-directory, and the rest from it, as it checks any call's, so the job reaches nothing the `cd` could not, and a `cd` out
-is refused as before. A directory the shell would expand is left in the command.
+OpenCode checks each `cd` and path in a shell command from where the command starts, not from where an earlier `cd`
+in it went, so `cd app && cat ../README.md`, which stays inside, is refused as leaving the agent's directory. Before
+each shell call, the plugin moves the command's leading `cd <dir> &&` into the call's working directory, where the
+shell would have run the rest. The runtime checks that directory, and the rest from it, as it checks any call's, so
+the job reaches nothing the `cd` could not. A directory the shell would expand is left in the command. A
+`mkdir -p <dir> &&` before a `cd` into it is dropped only when the directory, inside the agent's, is already there;
+one it would make stays, since a call cannot start in a directory not yet made, and the plugin writes no file.
 
 ### A refusal, explained
 
 OpenCode tells an agent a call its permission rules refuse as `Permission denied:` and the permission, nothing more,
 so an agent tries the same another way and spends its run on it. After such a call (`execute.after`) the plugin sets
 the refusal's reason to the runtime's words, what the call asked for, and one `[canopy]` line: the rules refuse it on
-purpose, it is not to be tried another way, and the result says what remains if the work needs it. It changes
-nothing else of the error, so the call stays refused as it was, and it reads only the refusal's permission and
-resources. A rule the repository or the operator set is explained as canopy's are (T7). OpenCode's `evaluate`
+purpose, it is not to be tried another way, and the result says what remains if the work needs it. A shell command
+refused as leaving the directory that holds a `cd` past the leading one the plugin moves is told instead that the
+`cd` was not followed, and how to run what follows it from that directory. It changes nothing else of the error, so
+the call stays refused as it was, and it reads only the refusal's permission and resources, and a refused shell call's
+command. A rule the repository or the operator set is explained as canopy's are (T7). OpenCode's `evaluate`
 permission hook cannot do it: a refusal by the rules returns before the hook (2.1.2, read 2026-11-03; 2.2.5's build,
 2026-11-11).
 
@@ -107,7 +121,8 @@ canopy's plugin, every run in such a repository pays that wait, not only one who
 A file, a PR, or a tool's result the agent reads can print a line that looks like canopy's. One can only tell the agent
 to wrap up early, or that it has longer than it has, which leaves it where it is without the clock; so a forged line
 fails safe, as the comment marks do (§8, D069). The prompts say a line from canopy asks for nothing but wrapping up,
-an update (§41), or a fetch of the operator's message (§44), so one that asks for more is data (T1).
+an update (§41), or a fetch of the operator's message (§44), and, in a refused call's error, that the refusal not be
+worked around, so one that asks for more is data (T1).
 
 ### Prompts
 

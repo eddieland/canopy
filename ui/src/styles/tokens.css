@@ -12,8 +12,12 @@
  * Each theme wears a palette, picked apart for light and for dark (src/theme/palette.ts). The defaults, lavender for
  * light and indigo for dark, have neutrals that carry the accent's hue, so the canvas has some color of its own. The
  * others set the neutrals and the accent over the default's: off-white, Solarized, Nord, Gruvbox, Pulp, sage, Rosé
- * Pine Dawn, and Acme for light; grey (the one the 2026-10-19 exploration drew for Mailroom), black, Solarized,
- * Gruvbox, Pulp, forest, plum, and Monokai for dark.
+ * Pine Dawn, Acme, Komorebi, and Koi Pond for light; grey (the one the 2026-10-19 exploration drew for Mailroom),
+ * black, Solarized, Gruvbox, Pulp, forest, plum, Starry Skies, and Monokai for dark.
+ *
+ * Two drawings hold colors of their own, the one exception to the first line: Koi Pond's lily pads and its koi
+ * (koi-pond/pads.svg, koi-pond/koi.svg), each of several colors, where a mask painted in a token can hold one. Its
+ * rule says which, and why none of them passes for a status.
  */
 
 :root {
@@ -112,6 +116,14 @@
     --wait-3: oklch(0.5 0.12 230);
     --wait-4: oklch(0.44 0.14 260);
 
+    /* The Reviews page's activity chart (src/lib/review-activity.ts): a kind of feedback each, a review that approved,
+     * one that asked for changes, and one that only commented; a plain comment takes `check-other`, the neutral. Hues
+     * far apart and off the status greens and reds, so a review that asks for changes reads as a review, not as a
+     * failure, and each is told from the next without full color vision. Fills, never text. */
+    --feedback-approved: oklch(0.5 0.14 250);
+    --feedback-changes: oklch(0.62 0.15 50);
+    --feedback-reviewed: oklch(0.48 0.17 315);
+
     /* The checklist page's answers (src/lib/checklist.ts): an item's answers as a bar, and by week. Here green and red
      * are meant: a pass reads as passing and a held item as the failure it was left. Fixed is a cool blue apart from
      * both, unanswered an amber, n/a the dry run's neutral, set again in each palette. Fills, never text. */
@@ -164,7 +176,10 @@
     --buddy-ghost-housing: oklch(0.26 0.02 255);
     /* The Ghost's other shells (src/lib/shells.ts): the Sprig Shell's leaves in shade, a pumpkin's rind lit and in
      * shade (the jack-o'-lantern beside Sprig at Halloween wears them too), a gilded shell's shaded gold beside the
-     * hats' lit one, and a Vex shell's bronze, its red eye and the eye's hot core. */
+     * hats' lit one, a Vex shell's bronze, its red eye and the eye's hot core, a starry shell's night sky lit and in
+     * shade, a terminal shell's beige case, its green phosphor eye and the eye's core, and a prismatic shell's first
+     * hue, lit and in shade, which each of its plates turns around the wheel. The Canopy Shell is Sprig's leaf, lit
+     * and in shade. */
     --buddy-leaf-shade: oklch(0.45 0.12 145);
     --buddy-ghost-pumpkin: oklch(0.72 0.17 55);
     --buddy-ghost-pumpkin-shade: oklch(0.55 0.15 45);
@@ -173,6 +188,14 @@
     --buddy-ghost-vex-shade: oklch(0.42 0.05 60);
     --buddy-ghost-vex-eye: oklch(0.6 0.22 27);
     --buddy-ghost-vex-core: oklch(0.95 0.06 40);
+    --buddy-ghost-night: oklch(0.42 0.1 275);
+    --buddy-ghost-night-shade: oklch(0.3 0.08 275);
+    --buddy-ghost-terminal: oklch(0.87 0.03 90);
+    --buddy-ghost-terminal-shade: oklch(0.66 0.035 85);
+    --buddy-ghost-terminal-eye: oklch(0.7 0.2 145);
+    --buddy-ghost-terminal-core: oklch(0.96 0.09 145);
+    --buddy-ghost-prism: oklch(0.74 0.17 20);
+    --buddy-ghost-prism-shade: oklch(0.56 0.17 20);
 
     /* The lightswitch rave's dark, when The Cheat flips the lights off: a near black, a touch of the indigo. */
     --rave-dark: oklch(0.16 0.03 275);
@@ -181,8 +204,8 @@
 
     /* Each palette's character beyond color (ui/DESIGN.md, "Palettes"): its corners (`--radius`, above), the edge a
      * panel or what floats draws, and its depth. Depth is used sparingly: a faint lift under a panel, a shadow under
-     * what floats over the page (a menu, a card, a dialog, a toast), and one under the primary action. Each shadow is
-     * drawn in the palette's own text color, so it carries the canvas's hue. */
+     * what floats over the page (a menu, a card, a dialog, a toast), and one under the primary action. By default each
+     * shadow is drawn in the palette's own text color, so it carries the canvas's hue. */
     --edge: var(--border);
     --depth-panel: 0 1px 2px oklch(from var(--foreground) l c h / 0.06);
     --depth-float:
@@ -203,6 +226,43 @@
     --canvas-texture-mask: none;
     --canvas-swell: none;
     --canvas-swell-mask: none;
+    /* A moon over the canvas, which only Starry Skies hangs (src/index.css): what its box paints and the mask that
+     * cuts its phase. None by default, so no moon is drawn. */
+    --moon: none;
+    --moon-mask: none;
+    /* What lies across the canvas's lower right corner (src/index.css): what its box paints, the mask that cuts it,
+     * and its sway, only while the operator's system allows motion. Komorebi casts a bough's shadow there, a color
+     * cut to its leaves; Koi Pond floats its lily pads, a drawing, uncut and still. None by default, so nothing is
+     * drawn. */
+    --bough: none;
+    --bough-mask: none;
+    --bough-motion: none;
+    /* How the canvas's second layer, a bough, and what crosses the canvas blend with what lies under them
+     * (src/index.css): `normal` by default, each painted over the last. Komorebi, whose three are shadows, sets
+     * `darken` and paints each in an opaque shade, so where two overlap the canvas goes no deeper than the deeper. */
+    --shade-blend: normal;
+    /* What may move over the canvas, only while the operator's system allows motion (src/index.css), as Starry
+     * Skies's sky, Komorebi's light, and Koi Pond's water do: each canvas layer's animation, and two things that
+     * cross it now and then, each an image and its animation: Starry Skies's meteors, each a streak as long as
+     * `--meteor-length` and as thick as `--meteor-girth`, turned down its slope (`--meteor-turn`) about its head
+     * (`--meteor-origin`), Komorebi's falling leaves, each that box cut to a leaf (`--meteor-mask`), or Koi Pond's
+     * koi. None by default, so nothing moves and nothing crosses. */
+    --canvas-texture-motion: none;
+    --canvas-swell-motion: none;
+    --meteor: none;
+    --meteor-mask: none;
+    --meteor-glow: none;
+    --meteor-length: 9rem;
+    --meteor-girth: 0.1rem;
+    --meteor-turn: 162deg;
+    --meteor-origin: 100% 50%;
+    --meteor-motion: none;
+    --meteor-motion-2: none;
+    /* The second of the two may be another thing than the first, as Koi Pond's is, a ripple where the first is a koi:
+     * what it paints and the mask that cuts it. Each is the first's by default, so a palette that sets neither draws
+     * two of a kind, as Starry Skies and Komorebi do, exactly as before these were knobs. */
+    --meteor-2: var(--meteor);
+    --meteor-mask-2: var(--meteor-mask);
     --title-drop: 0px;
     --title-drop-alpha: 0;
     /* What a cleared attention item drops (src/routes/attention.tsx): a leaf by default, or, where a palette shows
@@ -214,8 +274,12 @@
      * the selected row of a list inked and lifted off it (`--depth-selected`, nudged by `--lift-x` and `--lift-y`),
      * and a field's or an outline or secondary button's line in ink (`--control-line`, `--control-line-quiet`). The
      * defaults draw none of it: no shadow, no nudge, a field's and an outline button's line the border, and a
-     * secondary button's none. */
+     * secondary button's none. A chip's own hairline, its tone at `--chip-line` strength, gives way where its ink is
+     * drawn, so the two never stand one inside the other. A plain chip sits on a tenth of its own ink
+     * (`--chip-plain`), as inline code does, and a palette may print it on its paper instead. */
     --depth-chip: none;
+    --chip-line: 40%;
+    --chip-plain: color-mix(in oklab, currentColor 10%, transparent);
     --depth-selected: none;
     --lift-x: 0px;
     --lift-y: 0px;
@@ -354,6 +418,10 @@
     --wait-3: oklch(0.72 0.12 230);
     --wait-4: oklch(0.65 0.14 260);
 
+    --feedback-approved: oklch(0.7 0.13 250);
+    --feedback-changes: oklch(0.74 0.14 55);
+    --feedback-reviewed: oklch(0.66 0.17 315);
+
     --answer-pass: oklch(0.74 0.15 150);
     --answer-fixed: oklch(0.72 0.11 235);
     --answer-held: oklch(0.68 0.18 28);
@@ -397,6 +465,14 @@
     --buddy-ghost-vex-shade: oklch(0.46 0.05 60);
     --buddy-ghost-vex-eye: oklch(0.68 0.22 27);
     --buddy-ghost-vex-core: oklch(0.97 0.05 40);
+    --buddy-ghost-night: oklch(0.46 0.11 275);
+    --buddy-ghost-night-shade: oklch(0.33 0.09 275);
+    --buddy-ghost-terminal: oklch(0.82 0.03 90);
+    --buddy-ghost-terminal-shade: oklch(0.62 0.035 85);
+    --buddy-ghost-terminal-eye: oklch(0.8 0.2 145);
+    --buddy-ghost-terminal-core: oklch(0.97 0.08 145);
+    --buddy-ghost-prism: oklch(0.78 0.16 20);
+    --buddy-ghost-prism-shade: oklch(0.6 0.17 20);
 
     --rave-dark: oklch(0.08 0.02 275);
 
@@ -619,10 +695,14 @@
     /* A cleared item goes off with a bang, as a comic's panel would letter it, where the others drop a leaf. */
     --burst-leaf: none;
     --burst-plate: block;
-    /* The ink goes on inside a panel at a lighter hand: a chip ringed at one line with a drop of two, so a row of them
-     * does not crowd; the selected row inked as a panel is and lifted a pixel up and left off the list, the one thing
-     * on the page drawn as standing out of it; and a field's and a quiet button's line inked as the panel's. */
-    --depth-chip: 0 0 0 1px var(--ink), 2px 2px 0 1px var(--ink);
+    /* The ink goes on inside a panel at a lighter hand: a chip inked at one line in place of its hairline, flat, as a
+     * caption box is, since it labels and is not pressed, and a drop would read as a button's, and a plain one on the
+     * paper, as a caption is; the selected row inked as a panel is and lifted a pixel up and left off the list, the
+     * one thing on the page drawn as standing out of it; and a field's and a quiet button's line inked as the panel's.
+     */
+    --depth-chip: 0 0 0 1px var(--ink);
+    --chip-line: 0%;
+    --chip-plain: var(--surface);
     --depth-selected: 0 0 0 1.5px var(--ink), 3px 3px 0 1.5px var(--ink);
     --lift-x: -1px;
     --lift-y: -1px;
@@ -721,6 +801,263 @@
     --depth-panel: none;
     --depth-action: none;
     --aurora-image: linear-gradient(oklch(0.666 0.1 109), oklch(0.666 0.1 109));
+}
+
+/* Komorebi, sunlight through a canopy of leaves: the canvas a wall in that light, a pale gold-green, the panels paper
+ * in full sun, and the text a deep leaf-black. The accent is wisteria, the violet a shadow turns in full sun, apart
+ * from every status and from the other light accents, and Pull requests' violet turns a few degrees toward magenta
+ * to stand apart from it. Muted text, the accent, and Settings' slate sit a step deeper than they would need to on a
+ * plain canvas, so each still reads at 4.5:1 where a leaf's shadow crosses text set on the canvas, as the guide's
+ * prose and Loop settings' headings are, and muted text reads there on a code chip's tint as well, as the foot of
+ * Memory sets it; tokens.test.ts measures them there. */
+:root[data-light-palette='komorebi']:not(.dark) {
+    --accent: oklch(0.465 0.17 293);
+    --ring: oklch(0.465 0.17 293 / 0.55);
+    --background: oklch(0.957 0.036 108);
+    --surface: oklch(0.993 0.012 100);
+    --surface-raised: oklch(0.968 0.028 106);
+    --border: oklch(0.905 0.04 110);
+    --foreground: oklch(0.255 0.028 128);
+    --muted-foreground: oklch(0.415 0.04 125);
+    --scrollbar: oklch(0.415 0.04 125 / 0.4);
+    --status-stopped: oklch(0.43 0.04 125);
+    --spend-dry-run: oklch(0.6 0.03 120);
+    --check-other: oklch(0.6 0.03 120);
+    --answer-na: oklch(0.6 0.03 120);
+    --context-carried: oklch(0.6 0.03 120);
+    --section-pull-requests: oklch(0.54 0.21 310);
+    --section-settings: oklch(0.45 0.03 250);
+
+    /* The shell in the same light: soft corners, each panel a sheet whose shadow falls long and soft in the shade's
+     * violet grey, the aurora blooming a little, the name wisteria among its leaves, and the nav's active icon in a
+     * fleck of sun, on a tint with no hairline. */
+    --radius: 0.625rem;
+    --shade: oklch(0.42 0.042 284);
+    --moss: oklch(0.45 0.085 118);
+    --depth-panel:
+        0 1px 1px oklch(from var(--shade) l c h / 0.07), 0 0.75rem 1.5rem -1rem oklch(from var(--shade) l c h / 0.34);
+    --depth-float:
+        0 1rem 2.5rem -0.9rem oklch(from var(--shade) l c h / 0.36), 0 2px 6px oklch(from var(--shade) l c h / 0.1);
+    --depth-action:
+        inset 0 1px 0 oklch(1 0 0 / 0.3), 0 1px 2px oklch(from var(--accent) l c h / 0.35),
+        0 0.4rem 0.9rem -0.4rem oklch(from var(--accent) l c h / 0.55);
+    --aurora-bloom: blur(4px);
+    --aurora-bloom-opacity: 0.45;
+    --wordmark-image: linear-gradient(
+        90deg,
+        var(--accent),
+        var(--moss) 25%,
+        var(--accent) 50%,
+        var(--moss) 75%,
+        var(--accent)
+    );
+    --nav-hairline: 0;
+    --nav-on-glow: drop-shadow(0 0 0.28rem var(--sun)) drop-shadow(0 0 0.1rem var(--sun));
+
+    /* The light, on the canvas's first layer: flecks of sun, each the sun's own image through a gap in the leaves, so
+     * each is a soft disc, a little flattened as the wall's slope makes it. They gather in clusters, as gaps do along
+     * a bough, many small and a few wide, brighter where they overlap, on two tiles whose sides share no small
+     * multiple, so the clusters repeat nowhere the eye can find. Each lies whole inside its tile, which would cut
+     * what reached past its edge. They are lighter than the canvas, so text over one reads better, never worse. */
+    --sun: oklch(0.992 0.042 99);
+    --sun-dim: oklch(from var(--sun) l c h / 0.6);
+    --canvas-texture:
+        radial-gradient(ellipse 2rem 1.7rem at 7.3% 9%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.4rem 1.1rem at 2.3% 8.8%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.4rem 1.2rem at 2.3% 7%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.3rem 1.9rem at 3.8% 9.3%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1rem 0.8rem at 1.6% 8.8%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.4rem 2rem at 51.3% 23.6%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.1rem 0.9rem at 57.7% 27.4%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.1rem 1.7rem at 49.8% 34.8%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.6rem 2.1rem at 46.5% 31.8%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.1rem 0.9rem at 53.7% 26.8%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.5rem 2rem at 73.8% 12.2%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.6rem 2.1rem at 77.8% 11.5%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.1rem 1.7rem at 71% 8.6%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.2rem 1.8rem at 84.6% 13.6%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 0.7rem 0.6rem at 82.7% 19.5%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.8rem 1.5rem at 19.2% 62.6%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 0.9rem 0.8rem at 21.9% 68.8%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.9rem 1.5rem at 7.5% 68.5%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.6rem 1.3rem at 19.6% 69.9%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.6rem 2.1rem at 21.5% 68.3%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 2.2rem 1.8rem at 20.7% 64.8%, var(--sun) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 0.9rem 0.7rem at 13.9% 98.5%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 0.8rem 0.7rem at 56.7% 16.1%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.1rem 0.9rem at 21.1% 81.4%, var(--sun-dim) 38%, transparent) 0 0 / 61rem 47rem,
+        radial-gradient(ellipse 1.5rem 1.3rem at 15.6% 29.4%, var(--sun) 38%, transparent) 0 0 / 43rem 31rem,
+        radial-gradient(ellipse 0.9rem 0.7rem at 2% 34.2%, var(--sun-dim) 38%, transparent) 0 0 / 43rem 31rem,
+        radial-gradient(ellipse 1.1rem 0.9rem at 14.4% 41.8%, var(--sun) 38%, transparent) 0 0 / 43rem 31rem,
+        radial-gradient(ellipse 1.7rem 1.4rem at 83.8% 71.4%, var(--sun) 38%, transparent) 0 0 / 43rem 31rem,
+        radial-gradient(ellipse 1rem 0.8rem at 77.5% 80.9%, var(--sun) 38%, transparent) 0 0 / 43rem 31rem,
+        radial-gradient(ellipse 1.5rem 1.2rem at 74.5% 74.2%, var(--sun) 38%, transparent) 0 0 / 43rem 31rem,
+        radial-gradient(ellipse 1rem 0.8rem at 2.3% 31%, var(--sun-dim) 38%, transparent) 0 0 / 43rem 31rem,
+        radial-gradient(ellipse 0.7rem 0.6rem at 93.8% 49.3%, var(--sun-dim) 38%, transparent) 0 0 / 43rem 31rem;
+    /* The shade, on the second: the shadows of sprays of leaves near the wall, some crisp and some soft, as their
+     * distance from it makes them, each the shade's color through a mask of its leaves, on two tiles of unrelated
+     * sizes, as the light's are, so what the two draw together repeats nowhere in a window (komorebi/sprays.svg,
+     * sprays-2.svg). Both layers are clear over the rail, the header, and a page's title, fading in past it. Every
+     * shadow is the canvas mixed toward `--shade`, as that much of it would lie over the canvas, opaque, and darkens
+     * what is under it (`--shade-blend`), so where two shadows cross the canvas goes no deeper than the deeper of
+     * them, never both. The palette's masks are written into the stylesheet (`?inline`), never fetched: left to
+     * files, its shadows would be missing until the files came. */
+    --shade-blend: darken;
+    --spray-shadow: color-mix(in srgb, var(--shade) 12%, var(--background));
+    --shade-clear:
+        linear-gradient(90deg, transparent 14rem, oklch(0 0 0) 22rem) intersect,
+        linear-gradient(transparent 12.5rem, oklch(0 0 0) 18rem);
+    --canvas-texture-mask: var(--shade-clear);
+    --canvas-swell: var(--spray-shadow);
+    --canvas-swell-mask:
+        var(--shade-clear) intersect, url('./komorebi/sprays.svg?inline') 0 0 / 37rem 43rem add,
+        url('./komorebi/sprays-2.svg?inline') 0 0 / 47rem 53rem;
+    /* The nearest shadow, in the window's lower right corner, where Starry Skies hangs its moon: a sprig's, crisp,
+     * over a bough's farther from the wall, so larger and softer (komorebi/sprig.svg), drawn whole inside its box
+     * (src/index.css), so it shrinks with a small window rather than reach the rail or a page's title. It is the
+     * deepest shade the canvas takes, and the one text set on the canvas is measured under. */
+    --leaf-shadow: color-mix(in srgb, var(--shade) 22%, var(--background));
+    --bough: var(--leaf-shadow);
+    --bough-mask: url('./komorebi/sprig.svg?inline') right bottom / contain no-repeat;
+    /* A breeze moves it all, not much: the flecks and the shade dim and brighten out of step, as leaves crossing the
+     * sun would make them, the sprig sways about the corner it grows from, and now and then a leaf's shadow drifts
+     * down the open canvas at the window's foot, rocking as a falling leaf does (komorebi/leaf.svg). */
+    --canvas-texture-motion: dapple 19s ease-in-out infinite;
+    --canvas-swell-motion: dapple-shade 13s ease-in-out infinite;
+    --bough-motion: bough-sway 11s ease-in-out infinite;
+    --meteor: var(--leaf-shadow);
+    --meteor-mask: url('./komorebi/leaf.svg?inline') center / contain no-repeat;
+    --meteor-length: 3rem;
+    --meteor-girth: 1.6rem;
+    --meteor-turn: 0deg;
+    --meteor-origin: 50% 50%;
+    --meteor-motion: leaf-fall 47s linear infinite, leaf-rock 3.1s ease-in-out infinite alternate;
+    --meteor-motion-2: leaf-fall-2 71s linear infinite, leaf-rock 3.7s ease-in-out infinite alternate;
+}
+
+/* Koi Pond, a sunlit pond seen from above: the canvas pale water, the panels afloat on it, and the text a deep
+ * blue-black. The accent is a water iris's violet, apart from every status, and Pull requests' violet turns toward
+ * magenta to stand apart from it. Muted text, the accent, and Settings' slate sit a step deeper than they would need
+ * to on a plain canvas, so each still reads at 4.5:1 wherever the still pond lies under text set on the canvas, as
+ * the guide's prose, Loop settings' headings, and Memory's last line are: over its deepest water, in the window's
+ * lower right corner, and over every paint of the pads' drawing there; tokens.test.ts measures them on each. */
+:root[data-light-palette='koi-pond']:not(.dark) {
+    --accent: oklch(0.47 0.19 295);
+    --ring: oklch(0.47 0.19 295 / 0.55);
+    --background: oklch(0.95 0.028 228);
+    --surface: oklch(0.993 0.006 228);
+    --surface-raised: oklch(0.964 0.019 228);
+    --border: oklch(0.895 0.032 228);
+    --foreground: oklch(0.24 0.04 248);
+    --muted-foreground: oklch(0.45 0.05 242);
+    --scrollbar: oklch(0.45 0.05 242 / 0.4);
+    --status-stopped: oklch(0.45 0.05 242);
+    --spend-dry-run: oklch(0.6 0.03 238);
+    --check-other: oklch(0.6 0.03 238);
+    --answer-na: oklch(0.6 0.03 238);
+    --context-carried: oklch(0.6 0.03 238);
+    --section-pull-requests: oklch(0.54 0.21 314);
+    --section-settings: oklch(0.45 0.03 250);
+
+    /* The shell on the same water: water-worn corners, and each panel afloat as a pad is, a meniscus of light around
+     * it where it meets the surface and its shadow on the pond's floor, in the pond's deep blue, down and to the
+     * right of it, where the same sun throws the pads' and the koi's. The aurora is the waterline, the sections' colors
+     * cut to a wave over its own reflection (koi-pond/wave.svg, a mask, so the line still follows the section
+     * tokens), the name runs from the iris into the water's blues, and the nav's active icon floats over a shadow of
+     * its own color, on a tint with no hairline. The swimming koi's file repeats `--pond-shade` for its shadow and
+     * its eyes, since an image reads no token: retune the two together. */
+    --radius: 0.75rem;
+    --pond-shade: oklch(0.42 0.09 244);
+    --depth-panel:
+        0 0 0 0.1875rem oklch(1 0 0 / 0.5), 0.4rem 0.65rem 1.1rem -0.3rem oklch(from var(--pond-shade) l c h / 0.2);
+    --depth-float:
+        0 0 0 0.1875rem oklch(1 0 0 / 0.55), 0.6rem 1rem 2rem -0.4rem oklch(from var(--pond-shade) l c h / 0.34),
+        0 2px 6px oklch(from var(--pond-shade) l c h / 0.1);
+    --depth-action:
+        inset 0 1px 0 oklch(1 0 0 / 0.28), 0.15rem 0.25rem 0.6rem -0.1rem oklch(from var(--accent) l c h / 0.5);
+    --aurora-height: 0.5rem;
+    --aurora-mask: url('./koi-pond/wave.svg?inline') 0 0 / 2.25rem 100% repeat-x;
+    --wordmark-image: linear-gradient(
+        90deg,
+        var(--accent),
+        var(--section-tickets) 25%,
+        var(--section-memory) 50%,
+        var(--section-tickets) 75%,
+        var(--accent)
+    );
+    --nav-hairline: 0;
+    --nav-on-glow: drop-shadow(0.06rem 0.14rem 0.08rem oklch(from currentColor l c h / 0.4));
+
+    /* The water, on the canvas's first layer, which never moves: deeper toward the window's foot, and deepest in its
+     * lower right corner, where the pads lie. It is darker than the canvas, so text set on the canvas and every status
+     * are measured over its deepest (tokens.test.ts). Both layers are clear over the rail, the header, and a page's
+     * title, so neither lies behind text there, and fade in below it. */
+    --pond-water: oklch(0.8 0.075 232);
+    --pond-depth: oklch(from var(--pond-water) l c h / 0.4);
+    --pond-shallows: oklch(from var(--pond-water) l c h / 0.2);
+    --pond-clear:
+        linear-gradient(90deg, transparent 14rem, oklch(0 0 0) 22rem) intersect,
+        linear-gradient(transparent 12.5rem, oklch(0 0 0) 18rem);
+    --canvas-texture:
+        radial-gradient(ellipse 62rem 30rem at 100% 100%, var(--pond-depth), transparent 72%),
+        linear-gradient(to top, var(--pond-shallows), transparent 18rem);
+    --canvas-texture-mask: var(--pond-clear);
+    /* The light, on the second, over everything in the pond: the nets of sunlight that ripples on the surface focus
+     * on its floor, one color through a mask of them (koi-pond/net.svg, a tile whose cells close across its edges,
+     * its sides whole pixels, so it repeats without a seam). They are lighter than the canvas, so text over one reads
+     * better, never worse, and clear over the pads, which float above the floor. They breathe by a seventh of their
+     * brightness at most, slowly enough to pass for stillness. The palette's masks are written into the stylesheet
+     * (`?inline`), never fetched: Chromium drops a mask layer whose image has not arrived, and would paint the light
+     * flat through the layers left. */
+    --pond-light: oklch(1 0 0 / 0.56);
+    --canvas-swell: var(--pond-light);
+    --canvas-swell-mask:
+        url('./koi-pond/net.svg?inline') 0 0 / round(44rem, 1px) round(36rem, 1px) intersect,
+        radial-gradient(
+                ellipse calc(var(--pond-pads) * 0.42) calc(var(--pond-pads) * 0.33) at right
+                    calc(2.4rem + var(--pond-pads) * 0.39) bottom calc(0.25rem + var(--pond-pads) * 0.37),
+                transparent 72%,
+                oklch(0 0 0)
+            )
+            intersect,
+        var(--pond-clear);
+    --canvas-swell-motion: pond-glimmer 23s ease-in-out infinite;
+    /* The corner of the pond, in the window's lower right, where Starry Skies hangs its moon and Komorebi its bough:
+     * lily pads, an open lily, and the koi that lives under them, its tail beneath a pad (koi-pond/pads.svg), all of it
+     * still. It and the koi that swims by are the two drawings in this UI that hold colors of their own, where every
+     * other color is a token in this file: a pad, a petal, a gold patch, and a shadow are one drawing, and a mask
+     * paints one color. Their colors are few and written in those two files, the only ones besides this one where the
+     * lint lets a color be written: the pads a pale sage and the gold a pale straw, far lighter and greyer than the
+     * emerald of a running run or the amber of a blocked one, so no slice of either in the gap between two panels
+     * passes for a status.
+     * A page may set text across this corner, as Memory's last line is in some windows, so no paint in the still
+     * drawing is deeper than that text reads on at 4.5:1: each of its shadows and lines is a light shade that holds
+     * the text at full strength, never a deep one thinned, so two that cross go no deeper than one (tokens.test.ts
+     * holds each paint).
+     * The drawing still takes only the room the guide leaves it, so a page of prose is never set across it: right of
+     * the guide's text column and under its list of headings. So it is whole in a window 95rem wide and 48rem tall,
+     * smaller in a smaller one, and gone once it would be under 5rem wide, where it would read as a mark and not as a
+     * pond. */
+    --pond-room: min(14.5rem, 100vw - 80.5rem, (100vh - 38rem) * 1.5);
+    --pond-pads: max(0rem, min(var(--pond-room), (var(--pond-room) - 5rem) * 1000));
+    --bough: url('./koi-pond/pads.svg') right 4.4rem bottom 2.25rem / var(--pond-pads) auto no-repeat;
+    /* What visits it, where Starry Skies sends its meteors, and far more seldom: a koi that swims by under the
+     * panels about every two minutes, a larger one and a smaller taking turns (koi-pond/koi.svg, the other drawing,
+     * over its own shadow), each along one slow arc at the window's foot, and, on a period of its own, a ripple that
+     * opens on the water and fades (koi-pond/ripple.svg, a mask painted in the light). Both keep to the open water
+     * beside the pads. Nothing else moves, and under reduced motion neither is drawn: the still pond is whole without
+     * them, since the koi that lives in the corner is part of its drawing. The koi that swims keeps a deeper shadow
+     * and ink than the one at rest: it may pass under text set on the canvas, and is under any word for a second or
+     * two. */
+    --meteor: url('./koi-pond/koi.svg') center / contain no-repeat;
+    --meteor-2: oklch(from var(--pond-light) l c h / 0.95);
+    --meteor-mask-2: url('./koi-pond/ripple.svg?inline') center / contain no-repeat;
+    --meteor-length: 8rem;
+    --meteor-girth: 8rem;
+    --meteor-turn: 0deg;
+    --meteor-origin: 50% 50%;
+    --meteor-motion: koi-swim 211s linear infinite;
+    --meteor-motion-2: pond-ripple 149s linear infinite;
 }
 
 /* The dark theme's grey palette, Mailroom's neutrals, with a steel blue accent. Muted text is a step further from the
@@ -970,9 +1307,12 @@
     --title-drop-alpha: 1;
     --burst-leaf: none;
     --burst-plate: block;
-    /* Inside a panel, as light's: a chip ringed in the cream and dropped two pixels in the ultramarine, the selected
-     * row inked and lifted off the list onto its drop, and a field's and a quiet button's line in the cream. */
-    --depth-chip: 0 0 0 1px var(--ink), 2px 2px 0 1px var(--ink-drop);
+    /* Inside a panel, as light's: a chip inked flat in the cream in place of its hairline, a plain one on the paper,
+     * the selected row inked and lifted off the list onto its drop, and a field's and a quiet button's line in the
+     * cream. */
+    --depth-chip: 0 0 0 1px var(--ink);
+    --chip-line: 0%;
+    --chip-plain: var(--surface);
     --depth-selected: 0 0 0 1px var(--ink), 4px 4px 0 1px var(--ink-drop);
     --lift-x: -1px;
     --lift-y: -1px;
@@ -1040,6 +1380,140 @@
     --radius: 0.875rem;
     --nav-hairline: 0;
     --wordmark-glow: drop-shadow(0 0 5px oklch(from var(--accent) l c h / 0.45));
+}
+
+/* Starry Skies: a night-blue canvas, a little darker and bluer than indigo's, under a field of stars, with starlight
+ * for an accent. The neutrals carry the canvas's hue, as indigo's do, and Workspace's indigo turns a few degrees
+ * toward violet, so the nav's highlight on it reads as a color and not as a lighter sky. */
+.dark[data-dark-palette='starry-skies'] {
+    --accent: oklch(0.84 0.09 252);
+    --ring: oklch(0.84 0.09 252 / 0.5);
+    --background: oklch(0.15 0.034 260);
+    --surface: oklch(0.188 0.04 260);
+    --surface-raised: oklch(0.238 0.046 260);
+    --border: oklch(0.295 0.052 260);
+    --foreground: oklch(0.955 0.012 250);
+    --muted-foreground: oklch(0.73 0.045 254);
+    --accent-foreground: oklch(0.15 0.034 260);
+    --scrollbar: oklch(0.73 0.045 254 / 0.4);
+    --status-stopped: oklch(0.75 0.045 254);
+    --spend-dry-run: oklch(0.6 0.03 258);
+    --check-other: oklch(0.6 0.03 258);
+    --answer-na: oklch(0.6 0.03 258);
+    --context-carried: oklch(0.6 0.03 258);
+    --section-workspace: oklch(0.74 0.14 274);
+
+    /* The night: soft corners, the panels' hairlines kept so each holds its edge against the dark, the aurora
+     * blooming softly as the Milky Way would, the name glowing in starlight, and the active nav icon lit like a star,
+     * on a tint with no hairline. Starlight falls on a panel's top edge, and the primary action glows in it. */
+    --radius: 0.625rem;
+    --depth-panel:
+        inset 0 1px 0 oklch(from var(--star) l c h / 0.06),
+        0 10px 24px -16px oklch(from var(--background) calc(l * 0.25) c h);
+    --depth-action:
+        inset 0 1px 0 oklch(1 0 0 / 0.3), 0 0 0 1px oklch(from var(--accent) l c h / 0.2),
+        0 2px 16px -2px oklch(from var(--accent) l c h / 0.55);
+    --aurora-bloom: blur(5px);
+    --aurora-bloom-opacity: 0.7;
+    --wordmark-glow: drop-shadow(0 0 5px oklch(from var(--accent) l c h / 0.5));
+    --nav-hairline: 0;
+    --nav-on-glow: drop-shadow(0 0 5px currentColor);
+
+    /* The sky, painted on the canvas's two layers: the faint stars, a haze of the Milky Way, and two clouds of nebula,
+     * one violet and one teal, low in the sky, on the first, and the bright stars on the second, which twinkle, the
+     * brightest of each tile glinting in four thin rays, as a lens draws a star. Each layer of stars is a tile of a
+     * few, the tiles' sides in rem at lengths that share no small multiple, so the field repeats nowhere the eye can
+     * find. White stars, a few warm and a few blue, as the sky holds. Both layers are clear over the rail and the
+     * header, and fade in past a page's title, so no star sits behind text that is not on a panel, and clear behind
+     * the moon, whose dark side no star shines through. */
+    --star: oklch(0.97 0.012 250);
+    --star-dim: oklch(0.9 0.02 250 / 0.55);
+    --star-warm: oklch(0.93 0.06 80);
+    --star-blue: oklch(0.88 0.07 240);
+    --star-haze: oklch(0.62 0.07 268 / 0.1);
+    --nebula-violet: oklch(0.55 0.15 305 / 0.16);
+    --nebula-teal: oklch(0.62 0.1 205 / 0.1);
+    --canvas-texture:
+        radial-gradient(circle at 12% 18%, var(--star-dim) 0 0.05rem, transparent 0.09rem) 0 0 / 9.7rem 8.3rem,
+        radial-gradient(circle at 67% 41%, var(--star-dim) 0 0.04rem, transparent 0.08rem) 0 0 / 9.7rem 8.3rem,
+        radial-gradient(circle at 38% 79%, var(--star-dim) 0 0.05rem, transparent 0.09rem) 0 0 / 9.7rem 8.3rem,
+        radial-gradient(circle at 21% 63%, var(--star) 0 0.06rem, transparent 0.11rem) 0 0 / 15.1rem 12.7rem,
+        radial-gradient(circle at 74% 12%, var(--star-warm) 0 0.06rem, transparent 0.11rem) 0 0 / 15.1rem 12.7rem,
+        radial-gradient(circle at 53% 36%, var(--star-dim) 0 0.04rem, transparent 0.08rem) 0 0 / 15.1rem 12.7rem,
+        radial-gradient(circle at 88% 84%, var(--star-blue) 0 0.05rem, transparent 0.1rem) 0 0 / 15.1rem 12.7rem,
+        radial-gradient(ellipse 34rem 19rem at 76% 86%, var(--nebula-violet), transparent),
+        radial-gradient(ellipse 27rem 15rem at 44% 97%, var(--nebula-teal), transparent),
+        linear-gradient(
+            118deg,
+            transparent 20%,
+            oklch(from var(--star-haze) l c h / calc(alpha * 0.5)) 34%,
+            var(--star-haze) 46% 54%,
+            oklch(from var(--star-haze) l c h / calc(alpha * 0.5)) 66%,
+            transparent 80%
+        );
+    --canvas-swell:
+        radial-gradient(
+                circle at 31% 27%,
+                var(--star) 0 0.07rem,
+                oklch(from var(--star) l c h / 0.25) 0.12rem,
+                transparent 0.32rem
+            )
+            0 0 / 27.3rem 21.9rem,
+        radial-gradient(ellipse 0.7rem 0.04rem at 31% 27%, oklch(from var(--star) l c h / 0.8), transparent) 0 0 /
+            27.3rem 21.9rem,
+        radial-gradient(ellipse 0.04rem 0.7rem at 31% 27%, oklch(from var(--star) l c h / 0.8), transparent) 0 0 /
+            27.3rem 21.9rem,
+        radial-gradient(
+                circle at 79% 71%,
+                var(--star-blue) 0 0.07rem,
+                oklch(from var(--star-blue) l c h / 0.25) 0.12rem,
+                transparent 0.3rem
+            )
+            0 0 / 27.3rem 21.9rem,
+        radial-gradient(
+                circle at 61% 47%,
+                var(--star-warm) 0 0.08rem,
+                oklch(from var(--star-warm) l c h / 0.3) 0.14rem,
+                transparent 0.4rem
+            )
+            0 0 / 41.9rem 33.1rem,
+        radial-gradient(ellipse 0.9rem 0.045rem at 61% 47%, oklch(from var(--star-warm) l c h / 0.8), transparent) 0 0 /
+            41.9rem 33.1rem,
+        radial-gradient(ellipse 0.045rem 0.9rem at 61% 47%, oklch(from var(--star-warm) l c h / 0.8), transparent) 0 0 /
+            41.9rem 33.1rem;
+    --star-clear:
+        linear-gradient(90deg, transparent 14rem, oklch(0 0 0) 22rem) intersect,
+        linear-gradient(transparent 5rem, oklch(0 0 0) 13rem) intersect,
+        radial-gradient(circle at right 5.5rem bottom 5rem, transparent 1.3rem, oklch(0 0 0) 1.6rem);
+    /* The moon, a waxing crescent in the window's lower right corner, at the middle of its box (src/index.css), where
+     * `--star-clear` clears the stars: a pale disc over its halo, and a mask whose two discs, the moon's own and one
+     * set off to its upper left, let through only a little of where they overlap, the dark side in earthshine. */
+    --moon-light: oklch(0.95 0.03 95);
+    --moon:
+        radial-gradient(circle, var(--moon-light) calc(1.15rem - 1px), transparent 1.15rem),
+        radial-gradient(
+            circle,
+            oklch(from var(--moon-light) l c h / 0.22) 1.15rem,
+            oklch(from var(--moon-light) l c h / 0.06) 2.1rem,
+            transparent 3.5rem
+        );
+    --moon-mask:
+        radial-gradient(
+            circle at calc(50% - 0.5rem) calc(50% - 0.3rem),
+            oklch(0 0 0 / 0.04) calc(1.15rem - 1px),
+            oklch(0 0 0) 1.15rem
+        ),
+        radial-gradient(circle, oklch(0 0 0 / 0.04) calc(1.15rem - 1px), oklch(0 0 0) 1.15rem);
+    --canvas-texture-mask: var(--star-clear);
+    --canvas-swell-mask: var(--star-clear);
+    /* The sky moves, not much but enough to see: the faint stars shimmer and the bright ones twinkle, out of step,
+     * and a meteor crosses the open sky about every twenty seconds, its tail fading from its head's starlight. */
+    --canvas-texture-motion: star-shimmer 13s ease-in-out infinite;
+    --canvas-swell-motion: twinkle 7s ease-in-out infinite;
+    --meteor: linear-gradient(90deg, transparent, oklch(from var(--star) l c h / 0.45) 70%, var(--star));
+    --meteor-glow: drop-shadow(0 0 0.15rem oklch(from var(--star) l c h / 0.8));
+    --meteor-motion: meteor 61s linear infinite;
+    --meteor-motion-2: meteor-2 83s linear infinite;
 }
 
 /* Monokai: its olive-grey background the canvas, the line highlight the hairlines, its off-white the text, the
@@ -1135,6 +1609,9 @@
     --color-wait-2: var(--wait-2);
     --color-wait-3: var(--wait-3);
     --color-wait-4: var(--wait-4);
+    --color-feedback-approved: var(--feedback-approved);
+    --color-feedback-changes: var(--feedback-changes);
+    --color-feedback-reviewed: var(--feedback-reviewed);
     --color-answer-pass: var(--answer-pass);
     --color-answer-fixed: var(--answer-fixed);
     --color-answer-held: var(--answer-held);
@@ -1176,6 +1653,14 @@
     --color-buddy-ghost-vex-shade: var(--buddy-ghost-vex-shade);
     --color-buddy-ghost-vex-eye: var(--buddy-ghost-vex-eye);
     --color-buddy-ghost-vex-core: var(--buddy-ghost-vex-core);
+    --color-buddy-ghost-night: var(--buddy-ghost-night);
+    --color-buddy-ghost-night-shade: var(--buddy-ghost-night-shade);
+    --color-buddy-ghost-terminal: var(--buddy-ghost-terminal);
+    --color-buddy-ghost-terminal-shade: var(--buddy-ghost-terminal-shade);
+    --color-buddy-ghost-terminal-eye: var(--buddy-ghost-terminal-eye);
+    --color-buddy-ghost-terminal-core: var(--buddy-ghost-terminal-core);
+    --color-buddy-ghost-prism: var(--buddy-ghost-prism);
+    --color-buddy-ghost-prism-shade: var(--buddy-ghost-prism-shade);
 
     --color-rave-dark: var(--rave-dark);
 
@@ -1227,6 +1712,8 @@
     /* Inline code's size and chip, as `text-code` and `bg-code-chip` (`--code-size`, `--code-chip`, above). */
     --text-code: var(--code-size);
     --color-code-chip: var(--code-chip);
+    /* A plain chip's fill, as `bg-chip-plain` (`--chip-plain`, above). */
+    --color-chip-plain: var(--chip-plain);
 
     /* Widths written in more than one place, as `max-w-*`: the shell's content (ui/DESIGN.md, "The shell"), and a
      * plan's panel, its text's measure (`.plan-doc`'s max-w-3xl) and the panel's padding, which what sits beside or

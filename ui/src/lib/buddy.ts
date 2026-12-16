@@ -146,6 +146,13 @@ export const TIPS = {
         'Dear diary, canopy reviewed a PR and told nobody. Finally, someone who gets me.',
         'Riddle: when is a finding not a finding? When nobody posts it. Deep, I know.',
     ],
+    '/pull-requests/drafts': [
+        "It looks like you're about to speak for yourself. A run wrote it, but still. Bold.",
+        'Unhelpful tip: a draft sends faster if you press Send.',
+        'Fun fact: nothing here has been posted. It is the most polite page in canopy.',
+        'Hot take: Drop is also a kind of reply.',
+        "Dear diary, a run wrote my operator's replies today. I write my own. Nobody sends them.",
+    ],
     '/pull-requests/reviews/$id': [
         "It looks like you're ticking findings. Would you like me to tick them louder?",
         'Unhelpful tip: every finding is a compliment, if you squint.',
@@ -269,6 +276,20 @@ export const TIPS = {
         'Hot take: the fastest code review is a plan review. The second fastest is LGTM.',
         'Haiku: plan says two files / the diff touches eleven / resume, resume, done',
     ],
+    '/reports/skills': [
+        "It looks like you're counting skills. I have one. It is leaning. Nobody loads it.",
+        'Unhelpful tip: a skill never loaded is never wrong. It still rides along in every call.',
+        'Dear diary, I read a description. All of it. Every call. Nobody asked if I wanted to.',
+        'Hot take: a description is a pitch. Most skills here are still waiting for the callback.',
+        'Haiku: offered every time / the front matter rides along / loaded? Not this week',
+    ],
+    '/reports/tools': [
+        "It looks like you're counting tools. I have a paperclip. It is the tool.",
+        'Unhelpful tip: a tool never called never fails. Its definition still rides along in every call.',
+        'Dear diary, today I was offered a server. I did not call. It did not call either.',
+        'Hot take: grep is a personality. Some agents have it. Some just read the whole file.',
+        'Haiku: offered every run / schema riding every call / never once picked up',
+    ],
     '/workspace/ticks/': [
         "It looks like you're counting ticks. I counted one, then lost my place.",
         'Unhelpful tip: every tick has an id. I have an id too. It is Sprig.',
@@ -342,9 +363,9 @@ export const TIPS = {
     ],
     '/settings_/limits': [
         "It looks like you're setting limits. I have none. Ask anyone.",
-        'Unhelpful tip: the ceiling is 32 workers. I asked for 33 hats. Denied.',
+        'Unhelpful tip: workers have no ceiling here. I asked for 33 hats. Denied.',
         'Dear diary, they dropped a trusted reviewer today. I checked. I am still trusted.',
-        'Fun fact: trust only gets stricter here. So does my bedtime.',
+        'Fun fact: only retention has a floor here. I asked for a later bedtime. Also a floor.',
         'Hot take: comments in a config file are love letters. This page keeps every one.',
         'Did you know? A change here is for this workspace only. I am for every workspace.',
     ],

@@ -60,6 +60,10 @@ The items come in four groups, in this order, and within a group the one open lo
    one check still pending an hour after every other check on it finished (`check stuck`). It's usually a merge
    queue's status or a sign-off, neither of which turns green on an open PR, however long you wait; the item names the
    line to add under `[repos.<repo>.checks]` if it isn't CI. If it is, the item leaves when the build finally does.
+   Once you've given it a role, `needs reviewer` and `ready to merge` name it while it's open: "passes CI; human
+   sign-off pending" or "merge gate pending", and a gate that failed, which no worker is sent to fix. Green CI and a
+   red sign-off are different problems, and only one of them is a bug. The PR's page lists every gate with what it
+   says of itself ([Pull requests](pull-requests#the-pull-requests-page)).
 4. **Findings**: what your chores found. If you'd rather read them on each chore's page, **Hide chore findings** in
    [Settings](settings#attention) leaves them off the list, its count, and the nav's badge, and a line above the
    list says how many it left out.
@@ -116,7 +120,8 @@ Under its head, an item leads with whatever its reason asks of you, so the thing
   button to the PR's page, straight to the plan, where you approve it item by item
   ([The feedback plan](pull-requests#the-feedback-plan)). The resume waits on it, so the item stays unanswered until
   you approve it; a plan nobody approves is a very patient way to stall a PR.
-- **Replies waiting on you** (`drafts waiting`): a button to the PR's page, where each reply a run drafted sits on the
+- **Replies waiting on you** (`drafts waiting`), all of which [Drafts](pull-requests#the-drafts-page) lists in one
+  place: a button to the PR's page, where each reply a run drafted sits on the
   thread it answers, or for a comment on the ticket itself, the draft right here, with **Send**. See
   [Pull requests](pull-requests#replying-to-your-coworkers-reviews).
 - **A review's draft** (`review waiting`, `review unsettled`): a button to the review's page, where its draft is
@@ -151,7 +156,8 @@ Under its head, an item leads with whatever its reason asks of you, so the thing
 - **A command to run**, like a missing repository's `canopy workspace sync`: the command, with a button to copy it.
   There's nothing to answer here; the item leaves once the command has fixed its cause. The overseer and chores take
   their models from your config alone, so when one of theirs is refused, the command is `canopy models`: it lists what
-  the runtime has, or says why it can't, and names any model in `[runtime.models]` it lacks, or whose variant it lacks.
+  the runtime has, or says why it can't, and names any model in `[runtime.models]` or a chore's own `model` it lacks,
+  or whose variant it lacks.
 
 An item about a ticket then shows the ticket's conversation and a box to reply in. The conversation's header wears the
 ticket's `private` or `public` chip, which says where your reply goes ([below](#replying)). The ticket's own actions

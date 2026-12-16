@@ -81,6 +81,37 @@ class RunTool(Row):
 
 
 @dataclass(frozen=True)
+class RunToolCall(Row):
+    """One tool call of an agent run, in its place among the run's calls (DESIGN §13): the run, by its table and id."""
+
+    TABLE: ClassVar[LiteralString] = "run_tool_calls"
+
+    run_table: str
+    run_id: int
+    #: Its place among the run's calls, from 0, in the order they ended.
+    position: int
+    #: Named as its `RunTool` row names it.
+    tool: str
+    failed: bool
+    #: The permission the run's rules refused it under; None for one they did not refuse.
+    refused: str | None
+
+
+@dataclass(frozen=True)
+class RunFiles(Row):
+    """The bytes an agent run's log and prompt held as it closed (DESIGN §26): the run, by its table and id."""
+
+    TABLE: ClassVar[LiteralString] = "run_files"
+
+    run_table: str
+    run_id: int
+    #: None for a file that was not there, as a regular file, when the run closed.
+    log_bytes: int | None
+    prompt_bytes: int | None
+    recorded_at: str
+
+
+@dataclass(frozen=True)
 class RunModelRead(Row):
     """How canopy's last read of an agent run's session for its models ended (DESIGN §13): the run, by table and id."""
 
@@ -96,6 +127,9 @@ class RunModelRead(Row):
     read_at: str
     #: The runtime's version the session's record names, kept from the last read that found it; None where none did.
     runtime_version: str | None
+    #: How many times the runtime compacted the session, kept as `runtime_version` is; None where its record does not
+    #: say, and for a run read before canopy counted them.
+    compactions: int | None
 
 
 @dataclass(frozen=True)
@@ -110,6 +144,26 @@ class RunModel(Row):
     model: str
     replies: int
     cost_usd: float
+    #: The model's input limit in tokens, as `model_limits` held it when the run's models were recorded; None where it
+    #: held none.
+    input_limit: int | None
+    #: Its whole context in tokens, kept as `input_limit` is.
+    context_limit: int | None
+
+
+@dataclass(frozen=True)
+class ModelLimit(Row):
+    """A model's window as the runtime last listed it, when canopy checked a run's model against the list (§13)."""
+
+    TABLE: ClassVar[LiteralString] = "model_limits"
+
+    #: As `provider/model`, with no variant.
+    model: str
+    #: The input a call may send, in tokens; None where the runtime lists only the context.
+    input_limit: int | None
+    #: The context, input and output together, in tokens; None where the runtime lists none.
+    context_limit: int | None
+    listed_at: str
 
 
 @dataclass(frozen=True)
@@ -138,6 +192,9 @@ class RuntimeSession(Row):
     title: str | None
     #: When the runtime archived it, so its own list leaves it out; None when it did not, or no title is kept.
     archived_at: str | None
+    #: The model it was set to run on, as `provider/model[@variant]`, where the runtime records one: what was asked
+    #: for, which for a router differs from every model `RuntimeSessionModel` names. None when it records none.
+    asked_model: str | None
 
 
 @dataclass(frozen=True)
@@ -225,6 +282,9 @@ class RunOfferedSkill(Row):
     run_table: str
     run_id: int
     skill: str
+    #: The characters of its entry in the runtime's list of skills as the runtime read it then, which ride in every
+    #: model call of the run; None for a skill offered before canopy kept it, 0 for one the list leaves out.
+    listing_chars: int | None
 
 
 @dataclass(frozen=True)

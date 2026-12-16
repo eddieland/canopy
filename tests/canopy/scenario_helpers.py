@@ -144,7 +144,7 @@ from contextlib import AbstractContextManager, ExitStack, contextmanager, redire
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, Self, Unpack, assert_never
+from typing import Any, Final, Literal, Self, Unpack, assert_never
 from unittest import mock
 
 from canopy.cli.main import main
@@ -203,21 +203,21 @@ type Worker = AbstractContextManager[None]
 type ConfigFile = Literal["user", "workspace", "private"]
 
 #: A ticket's plan, as `plan_approved`'s planner writes it: its acceptance, and its one step.
-PLANNED = (
+PLANNED: Final = (
     "# Plan for PROJ-1\n\n## Acceptance\n\n- The page shows a button.\n\n## Steps\n\n### Step 1: Add the button\n\n"
     "In `repo`, `page.py`.\n"
 )
 #: A feedback plan's text, as `feedback_planned`'s planner writes it.
-FEEDBACK_TEXT = "# Feedback plan: PROJ-1\n\n## Items\n\n### Item 501: change\n\nRename it.\n"
+FEEDBACK_TEXT: Final = "# Feedback plan: PROJ-1\n\n## Items\n\n### Item 501: change\n\nRename it.\n"
 #: alice's comment, which `with_a_pr` trusts her for, and bob's, on a thread of its own, both on DRAFTS_PR's head.
-ALICES_COMMENT = comment(501)
-BOBS_COMMENT = comment(502, "PRRT_2", author="bob", body="Drop this argument.")
+ALICES_COMMENT: Final = comment(501)
+BOBS_COMMENT: Final = comment(502, "PRRT_2", author="bob", body="Drop this argument.")
 #: DRAFTS_PR's head in `github_shows`, and the check that is red there.
-FEEDBACK_HEAD = "abc1234"
-FEEDBACK_RED = {"name": "build", "status": "completed", "conclusion": "failure"}
+FEEDBACK_HEAD: Final = "abc1234"
+FEEDBACK_RED: Final = {"name": "build", "status": "completed", "conclusion": "failure"}
 #: `feedback_planned`'s planner's result: a change for alice's comment, a decline for bob's, and an id it was never
 #: given.
-FEEDBACK_PLANNED = {
+FEEDBACK_PLANNED: Final = {
     "status": "done",
     "summary": "planned the round",
     "items": [
@@ -227,30 +227,30 @@ FEEDBACK_PLANNED = {
     ],
 }
 #: PROJ-9's PR in `with_a_blocker`, the blocker DRAFTS_PR is stacked on in `github_stacked`, and its branch.
-BLOCKER_PR = "https://github.com/acme/api/pull/6"
-BLOCKER_BRANCH = "agent/PROJ-9-base"
+BLOCKER_PR: Final = "https://github.com/acme/api/pull/6"
+BLOCKER_BRANCH: Final = "agent/PROJ-9-base"
 
 #: How many lines of what a command printed to stdout its step in the story keeps; what it printed to stderr, where a
 #: refusal says why, the story keeps whole.
-TOLD_LINES = 2
+TOLD_LINES: Final = 2
 
 #: How long a held worker, or a test waiting on one, waits before it gives up.
-HOLD_TIMEOUT = 60
+HOLD_TIMEOUT: Final = 60
 #: How long a test waits on a chore run to end.
-CHORE_SECONDS = 30
+CHORE_SECONDS: Final = 30
 
 #: The overseer's commands that start a review run: a review, and a revision of a review's draft (DESIGN §34).
-REVIEW_TOOLS = ("canopy_review-run", "canopy_review-revise")
+REVIEW_TOOLS: Final = ("canopy_review-run", "canopy_review-revise")
 
 #: The roles a held run's agent may play, each scripted by its own `FAKE_<ROLE>_*` variables: a worker, a private
 #: ticket's, a planner, and a reviewer. The overseer is never held.
-HELD_ROLES = ("WORKER", "WORKER_PRIVATE", "PLANNER", "REVIEWER")
+HELD_ROLES: Final = ("WORKER", "WORKER_PRIVATE", "PLANNER", "REVIEWER")
 
 #: The command a held agent runs first, with the gates' directory: it says it is at work, in `<run id>.working`, its run
 #: id as CANOPY_RUN_ID names it (`7`, or `review-7` for a review), then waits for `<run id>.open` before it goes on to
 #: what its script says. It gives up after HOLD_TIMEOUT, failing, so an agent no test lets go of does not outlast its
 #: test by much. An agent with no run id is not one a test holds, and goes on at once.
-GATE = f"""
+GATE: Final = f"""
 import os, pathlib, sys, time
 run = os.environ.get("CANOPY_RUN_ID")
 if not run:
@@ -292,7 +292,7 @@ class Printed:
 class Ran:
     """A worker run as it ended: its row, why it ran if it is a resume, and the prompt its worker was given."""
 
-    row: sqlite3.Row
+    row: db.ShownRun
     reasons: tuple[ResumeReason, ...]
     prompt_file: Path
     #: What its `canopy _run` printed, the run log among it, when the scenario ran it in this process (`Scenario.run`).
@@ -301,33 +301,32 @@ class Ran:
     @property
     def id(self) -> int:
         """The run's id."""
-        return int(self.row["id"])
+        return self.row.id
 
     @property
     def key(self) -> str:
         """The key of the ticket the run was for."""
-        return str(self.row["ticket_key"])
+        return self.row.ticket_key
 
     @property
     def kind(self) -> RunKind:
         """What the run was dispatched to do."""
-        return RunKind(self.row["kind"])
+        return self.row.kind
 
     @property
     def status(self) -> RunStatus:
         """How the run ended."""
-        return RunStatus(self.row["status"])
+        return self.row.status
 
     @property
     def branch(self) -> str | None:
         """The branch the run worked on."""
-        branch: str | None = self.row["branch"]
-        return branch
+        return self.row.branch
 
     @property
     def ended_at(self) -> datetime:
         """When the run ended."""
-        return db.parse_time(str(self.row["ended_at"]))
+        return db.parse_time(str(self.row.ended_at))
 
     @property
     def prompt(self) -> str:
@@ -336,7 +335,7 @@ class Ran:
 
     def __str__(self) -> str:
         """The run in a line, for a failed step's message: what it was for, how it ended, and what its result said."""
-        result: dict[str, Any] = json.loads(self.row["result_json"] or "{}")
+        result: dict[str, Any] = json.loads(self.row.result_json or "{}")
         said = [str(result[k]) for k in ("summary", "question", "harness") if result.get(k)]
         return ": ".join([_named(self.row, self.reasons), self.status, *said])
 
@@ -353,7 +352,7 @@ class Working:
     reasons: tuple[ResumeReason, ...]
 
     @property
-    def row(self) -> sqlite3.Row:
+    def row(self) -> db.ShownRun:
         """The run's row as it stands."""
         return present(db.get_run(self.scenario.conn, self.id))
 
@@ -363,7 +362,7 @@ class Working:
         Returns:
             The run, still at work.
         """
-        _recorded(calls, lambda: int(self.row["tool_calls"]), str(self))
+        _recorded(calls, lambda: self.row.tool_calls, str(self))
         return self
 
     def finishes(self) -> Ran:
@@ -383,7 +382,7 @@ class Working:
         Its row stays `running`, and the worker it started stays at work, as they would for the next tick's reconcile
         to find.
         """
-        _killed(int(self.row["pid"]), f"run {self.id}'s `canopy _run`")
+        _killed(present(self.row.pid), f"run {self.id}'s `canopy _run`")
         self.scenario.story.append(
             f"{_named(self.row, self.reasons)}: its `canopy _run` dies, its worker still at work",
         )
@@ -587,6 +586,7 @@ class Scenario:
         workers: Mapping[str, Script] | None = None,
         overseers: Mapping[str, Script] | None = None,
         dry_run: bool = False,
+        model: str | None = None,
         hold: bool = False,
         code: int = 0,
         result: str = TICK_DONE,
@@ -600,16 +600,18 @@ class Scenario:
         Each run's worker does `worker`, the fake's default `done` if None, or what `workers` gives for its ticket: a
         script each ticket's run plays as made for that ticket, so `pushes()` pushes the branch of the ticket it runs
         for. With `hold`, each is held at work instead, and the tick's runs are left `working` for the test to finish
-        or kill. The overseer ends on `result`, by default the line that ends a tick, and runs as `overseer` says
-        (`exit_code`, `says`, ...). Where the tick runs it once per subject, under `titled_overseer`, a run plays what
-        `overseers` gives for its subject instead, an `overseer_script`, by the word its session title starts with: a
-        ticket's key, a PR's URL, or `chores` (DESIGN §40). The tick must exit `code`, and a failure says how it ended
-        instead.
+        or kill. With `model`, the tick is `canopy tick --model`, its overseer on that model. The overseer ends on
+        `result`, by default the line that ends a tick, and runs as `overseer` says (`exit_code`, `says`, ...). Where
+        the tick runs it once per subject, under `titled_overseer`, a run plays what `overseers` gives for its subject
+        instead, an `overseer_script`, by the word its session title starts with: a ticket's key, a PR's URL, or
+        `chores` (DESIGN §40). The tick must exit `code`, and a failure says how it ended instead.
 
         Returns:
             What the tick did.
         """
         argv = ["tick", "--dry-run"] if dry_run else ["tick"]
+        if model is not None:
+            argv += ["--model", model]
         with ExitStack() as stack:
             stack.enter_context(overseer_does(*moves, result=result, **overseer))
             if worker is not None:
@@ -974,15 +976,14 @@ class Scenario:
             items = [f"unread ({e})"]
         return "\n".join([*steps, f"The attention list now: {', '.join(items)}."])
 
-    def ran(self, row: sqlite3.Row) -> Ran:
+    def ran(self, row: db.ShownRun) -> Ran:
         """The run `row` as it ended.
 
         Returns:
             The run, with why it ran and where its prompt is.
         """
-        run_id = int(row["id"])
-        reasons = db.run_reasons(self.conn, [run_id]).get(run_id, ())
-        return Ran(row, reasons, self.env.state_dir / "runs" / f"{run_id}.prompt")
+        reasons = db.run_reasons(self.conn, [row.id]).get(row.id, ())
+        return Ran(row, reasons, self.env.state_dir / "runs" / f"{row.id}.prompt")
 
     def close(self) -> None:
         """Stop what is left of every run and review run held at work, as the test ends.
@@ -991,10 +992,10 @@ class Scenario:
         """
         for run_id in self.held:
             row = present(db.get_run(self.conn, run_id))
-            if row["status"] == RunStatus.RUNNING:
-                for pid in (row["pid"], row["worker_pid"]):
+            if row.status == RunStatus.RUNNING:
+                for pid in (row.pid, row.worker_pid):
                     if pid is not None:
-                        procs.kill_group(int(pid))
+                        procs.kill_group(pid)
         for run_id in self.held_reviews:
             review = present(review_runs.get_review_run(self.conn, run_id))
             if review.status == ReviewRunStatus.RUNNING:
@@ -1032,9 +1033,9 @@ class Scenario:
         while True:
             row = present(db.get_run(self.conn, run_id))
             # The worker's pid too, which `_run` records just after it starts the worker, so `close` knows what to stop.
-            if working.exists() and row["worker_pid"] is not None:
+            if working.exists() and row.worker_pid is not None:
                 break
-            assert row["status"] == RunStatus.RUNNING, f"{self.ran(row)}, before its worker was at work"
+            assert row.status == RunStatus.RUNNING, f"{self.ran(row)}, before its worker was at work"
             assert time.monotonic() < deadline, f"run {run_id}'s worker was not at work after {HOLD_TIMEOUT}s"
             time.sleep(0.02)
         reasons = db.run_reasons(self.conn, [run_id]).get(run_id, ())
@@ -1424,9 +1425,9 @@ def _printing(command: Callable[[], int]) -> tuple[int, Printed]:
     return exited, Printed(out.getvalue(), err.getvalue())
 
 
-def _named(row: sqlite3.Row, reasons: Sequence[ResumeReason]) -> str:
+def _named(row: records.Run, reasons: Sequence[ResumeReason]) -> str:
     why = f" for {', '.join(reasons)}" if reasons else ""
-    return f"run {row['id']}, {row['kind']} of {row['ticket_key']}{why}"
+    return f"run {row.id}, {row.kind} of {row.ticket_key}{why}"
 
 
 def _reviewed(row: records.ReviewRun) -> str:

@@ -17,7 +17,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import (
     agent_models,
@@ -57,27 +57,25 @@ from canopy.runs import (
 )
 
 if TYPE_CHECKING:
-    import sqlite3
-
     from canopy.core import records
     from canopy.core.context import Context
 
 #: A ticket key reaches branch names, lease holders, paths, and argv (DESIGN §17).
-KEY_RE = conversation.KEY_RE
+KEY_RE: Final = conversation.KEY_RE
 #: The branch is `<branch_prefix><KEY>-<slug>`; the slug is the overseer's short name for the work. At most 40
 #: characters: lowercase words joined by single hyphens.
-SLUG_RE = re.compile(r"(?=[a-z0-9-]{1,40}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
+SLUG_RE: Final = re.compile(r"(?=[a-z0-9-]{1,40}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
 #: A stacked run's base is another ticket's branch, `<branch_prefix><KEY>-<slug>`: what follows the prefix is one plain
 #: ref component, so it reaches git's argv as safely as a key.
-BASE_TAIL_RE = re.compile(r"(?=.{1,200}\Z)[A-Za-z0-9][A-Za-z0-9_-]*")
-DEFAULT_SLUG = "work"
-JOINT_PR_NOTE = "one per repository, listed under Repositories"
+BASE_TAIL_RE: Final = re.compile(r"(?=.{1,200}\Z)[A-Za-z0-9][A-Za-z0-9_-]*")
+DEFAULT_SLUG: Final = "work"
+JOINT_PR_NOTE: Final = "one per repository, listed under Repositories"
 #: A prompt carries at most this much of `MAP.md`.
-MAX_MAP = 20_000
-RUNS_DIR = "runs"
+MAX_MAP: Final = 20_000
+RUNS_DIR: Final = "runs"
 #: Each cursor a dispatch moves, and `review_run`, by the reason a `resume` must name for it (DESIGN §8): what the
 #: dispatch handles is a reason it runs. A reason needs no cursor; `conflict`, `no_pr`, and `retarget` have none.
-REASON_CURSORS: Mapping[str, ResumeReason] = {
+REASON_CURSORS: Final[Mapping[str, ResumeReason]] = {
     "ci": ResumeReason.CI,
     "review": ResumeReason.REVIEW,
     "review_run": ResumeReason.REVIEW,
@@ -85,12 +83,12 @@ REASON_CURSORS: Mapping[str, ResumeReason] = {
     "message": ResumeReason.REPLY,
 }
 #: What names a recorded run among the runs `_guard` counts as running, beside a dry run's tickets (DESIGN §40).
-RECORDED_PREFIX = "recorded:"
+RECORDED_PREFIX: Final = "recorded:"
 #: The attention item a dispatch refused for a retired `fix-ci` prompt override records (DESIGN §8, §14).
-FIX_CI_OVERRIDE = "fix_ci_override"
+FIX_CI_OVERRIDE: Final = "fix_ci_override"
 #: The kinds that read a member's epic's approved plan from a copy where they start, and are told what changed in it
 #: since (DESIGN §43): its plan, and the work that follows it.
-_WITHIN_EPIC: tuple[str, ...] = (policy.PLAN, RunKind.IMPLEMENT, RunKind.RESUME)
+_WITHIN_EPIC: Final[tuple[str, ...]] = (policy.PLAN, RunKind.IMPLEMENT, RunKind.RESUME)
 
 
 class Refusal(Exception):  # noqa: N818  (a refusal is an outcome the overseer is told about, not an error)
@@ -527,14 +525,17 @@ def _planned_repositories(
     *,
     prs: Mapping[str, str],
     desk: Path | None,
+    base: str | None,
 ) -> str:
     """Return a run's `{{REPOSITORIES}}`: a plan's at their bases, a feedback plan's at their PRs' heads, or a worker's.
+
+    `base` is the branch the run is stacked on, if any, which a plan's section says.
 
     Returns:
         The section.
     """
     if kind == policy.PLAN:
-        return plan_guards.plan_repositories_note(ctx, slots, desk)
+        return plan_guards.plan_repositories_note(ctx, slots, desk, base)
     if kind == policy.FEEDBACK_PLAN:
         return plan_guards.feedback_repositories_note(ctx, branch, slots, prs, desk)
     return repositories_note(ctx, branch, slots, prs, desk)
@@ -564,14 +565,18 @@ def _plan(
     cursors: AbstractSet[str] = frozenset(),
 ) -> Plan:
     private = _check_start(ctx, key)
-    # A started ticket's start record authorizes it, checked in code; a public ticket's `label` is a claim (D051).
+    # A started ticket's start record authorizes it, checked in code; a public ticket's `label` is its queue label
+    # observed, by the claims (D051).
     configured = "" if private else _check_label(ctx.config.tracker.labels, key, label)
     starts = not private and _starts_privately(ctx, key)
     _check_reasons(kind, reasons, cursors, base=base)
     names = _check_repos(ctx, key, repos)
     if kind == policy.PLAN:
-        _refuse(plan_guards.plan_refusal(ctx, key, slug=slug, base=base))
-        return Plan(branch="", base=None, label=configured, repos=names, private=private or starts, starts=starts)
+        _refuse(plan_guards.plan_refusal(ctx, key, slug=slug))
+        # A ticket to be stacked is planned at the branch its implement will start from (DESIGN §10).
+        if base is not None:
+            _check_plan_base(ctx.config.trust.branch_prefix, key, base)
+        return Plan(branch="", base=base, label=configured, repos=names, private=private or starts, starts=starts)
     if kind == policy.FEEDBACK_PLAN:
         # It reads each unit's PR at its head, the ticket's branch (DESIGN §32): one that is not due is refused before
         # the branch is read, and one with a unit that has no branch or no PR after.
@@ -681,10 +686,11 @@ def _starts_privately(ctx: Context, key: str) -> bool:
 def _check_label(labels: Sequence[str], key: str, label: str | None) -> str:
     """Refuse a dispatch that does not name one of the operator's queue labels (DESIGN §8, D051).
 
-    canopy cannot read the tracker, so this cannot prove the label is on the ticket. It makes the overseer name the
-    label it read for every dispatch, a claim recorded with the decision, instead of a check it can skip. Labels match
-    case-insensitively, as GitHub's do; the configured spelling is returned. The refusal never lists the configured
-    labels, so an overseer cannot copy one from it without reading the ticket.
+    This holds the label to config; the claims check it against the tracker source's observation of the ticket first,
+    and give one the overseer left out from that observation (`loop.claims`), so it is a claim only where nothing
+    observes the ticket. It is recorded with the decision. Labels match case-insensitively, as GitHub's do; the
+    configured spelling is returned. The refusal never lists the configured labels, so an overseer cannot copy one from
+    it without reading the ticket.
 
     Returns:
         The configured label `label` names.
@@ -784,6 +790,18 @@ def _check_base(prefix: str, branch: str, base: str) -> None:
         raise Refusal("bad_base", f"{branch} cannot be stacked on itself")
 
 
+def _check_plan_base(prefix: str, key: str, base: str) -> None:
+    """Refuse a plan's base that is not another ticket's agent branch (DESIGN §10): a plan has no branch to compare.
+
+    Raises:
+        Refusal: `bad_base`, when `base` has not the shape `_check_base` asks, or is a branch named for `key` itself.
+    """
+    _check_base(prefix, "", base)
+    named = f"{prefix}{key}"
+    if base == named or base.startswith(f"{named}-"):
+        raise Refusal("bad_base", f"{key}'s plan cannot be stacked on {base}, a branch of its own")
+
+
 def _check_persona(ctx: Context, key: str, kind: str) -> personas.Persona | None:
     """Return the persona a `kind` run for `key` gets, its own, the ticket's, or `[personas]`'s, read now (DESIGN §31).
 
@@ -836,7 +854,14 @@ def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> str | N
     else:
         chosen = "in runtime.models"
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, chosen=chosen)
+        agent_models.check(
+            ctx.runner,
+            ctx.workspace.root,
+            model,
+            version=ctx.config.runtime.version,
+            chosen=chosen,
+            conn=ctx.conn,
+        )
     except agent_models.ModelError as e:
         raise Refusal(e.guard, e.reason, attention=e.guard) from e
     return model.name
@@ -938,7 +963,7 @@ def _guard(
 def _check_running(
     ctx: Context,
     key: str,
-    running: Iterable[sqlite3.Row],
+    running: Iterable[records.Run],
     planned: Sequence[str],
     *,
     spawning: int | None,
@@ -953,8 +978,8 @@ def _check_running(
         Refusal: (`running`) `key` has a run running, recorded, or dispatched by this dry run.
     """
     for run in running:
-        if run["ticket_key"] == key:
-            raise Refusal("running", f"run {run['id']} is already working {key}")
+        if run.ticket_key == key:
+            raise Refusal("running", f"run {run.id} is already working {key}")
     held = recorded_runs.holding(ctx.conn, but=spawning)
     for recorded in held:
         if recorded.kind is RecordedKind.DISPATCH and recorded.ticket_key == key:
@@ -1115,7 +1140,7 @@ def _spawn(
         "BRANCH": branch,
         "BASE": first.base_branch if len(bases) == 1 else "each repository's base branch, listed under Repositories",
         "STACKING": stacking_note(branch, plan.base),
-        "REPOSITORIES": _planned_repositories(ctx, kind, branch, slots, prs=prs, desk=desk),
+        "REPOSITORIES": _planned_repositories(ctx, kind, branch, slots, prs=prs, desk=desk, base=plan.base),
         "TRACKER_PROVIDER": cfg.tracker.provider,
         "NEEDS_HUMAN_LABEL": cfg.tracker.needs_human_label,
         "TIMEOUT_MINUTES": str(cfg.runtime.worker_timeout_minutes),
@@ -1296,7 +1321,7 @@ def _launch(ctx: Context, run_id: int, prompt: str) -> int:
         logs.write_private(prompt_file(ctx, run_id), prompt)
         # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
         argv = [sys.executable, "-m", "canopy", "_run", str(run_id)]
-        pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=Path(run["log_path"]))
+        pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=Path(run.log_path))
     except (OSError, procs.ProcError) as e:
         note = json.dumps({"harness": f"could not start the worker: {e}"})
         conversation.close_run(ctx.conn, ctx.config, run, RunStatus.CRASHED, note)

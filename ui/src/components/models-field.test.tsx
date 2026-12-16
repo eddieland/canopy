@@ -1,6 +1,8 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { keys } from '@/api/queries'
 import type { ModelsServed } from '@/api/types'
 
 import { Fields } from './fields'
@@ -8,11 +10,16 @@ import { ModelsField } from './models-field'
 
 afterEach(cleanup)
 
-function renderModels(models: ModelsServed, asked: string | null = null) {
+// Nothing reads the server: the routers are those set here, as `runtime.routers` would name them.
+function renderModels(models: ModelsServed, asked: string | null = null, routers: string[] = []) {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    client.setQueryData(keys.meta, { routers })
     return render(
-        <Fields>
-            <ModelsField models={models} asked={asked} />
-        </Fields>,
+        <QueryClientProvider client={client}>
+            <Fields>
+                <ModelsField models={models} asked={asked} />
+            </Fields>
+        </QueryClientProvider>,
     )
 }
 
@@ -87,6 +94,33 @@ describe('ModelsField', () => {
         const served = screen.getByText('anthropic/claude-opus-4-1@high')
         expect(served.closest('.text-status-blocked')).toBeNull()
         expect(screen.queryByText(/asked/u)).toBeNull()
+    })
+
+    it('says a router canopy asked for sent the run on to what served', () => {
+        renderModels(
+            {
+                status: 'found',
+                models: [{ model: 'github-copilot/gpt-5', replies: 3, cost_usd: 0 }],
+                error: null,
+            },
+            'github-copilot/auto',
+        )
+        expect(screen.getByText(/^asked/u).textContent).toBe('asked github-copilot/auto → served github-copilot/gpt-5')
+    })
+
+    it('takes a model runtime.routers names as a router too', () => {
+        renderModels(
+            {
+                status: 'found',
+                models: [{ model: 'github-copilot/gpt-5', replies: 3, cost_usd: 0 }],
+                error: null,
+            },
+            'github-copilot/fusion',
+            ['github-copilot/fusion'],
+        )
+        expect(screen.getByText(/^asked/u).textContent).toBe(
+            'asked github-copilot/fusion → served github-copilot/gpt-5',
+        )
     })
 
     it("says what canopy asked for and what served, in the field's color, when it served none of the replies", () => {

@@ -39,9 +39,14 @@ function session(id: string, title: string | null, at: string, more: Partial<Run
         updated_at: at,
         cost_usd: 0.84,
         archived: false,
+        asked: null,
+        models: [],
         made_by: null,
         reopen: `cd /home/op/acme/infra && opencode --session ${id}`,
         subagents: [],
+        snippet: null,
+        more_messages: 0,
+        cut: false,
         ...more,
     }
 }
@@ -61,6 +66,8 @@ const OUTSIDE: SessionList = {
     words: [],
     more: false,
     progress: READ,
+    index: null,
+    why_titles: null,
     sessions: [
         session('ses_deploy', 'Why does the deploy script hang on staging?', '2026-10-08T11:12:00Z', {
             subagents: [
@@ -90,7 +97,13 @@ const CANOPYS: SessionList = {
  * The sessions page at `at`, each list it asks for already read as `lists` gives it, by whose, narrowed to `directory`
  * when one is given.
  */
-async function renderPage(at: string, lists: Partial<Record<SessionList['whose'], SessionList>>, directory?: string) {
+async function renderPage(
+    at: string,
+    lists: Partial<Record<SessionList['whose'], SessionList>>,
+    directory?: string,
+    q?: string,
+    cost?: Pick<SessionsFind, 'cost_gt' | 'cost_gte' | 'cost_lt' | 'cost_lte'>,
+) {
     // Nothing reads the server: the lists are the ones set here, and every other query stays off.
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
     for (const [whose, list] of Object.entries(lists)) {
@@ -101,6 +114,8 @@ async function renderPage(at: string, lists: Partial<Record<SessionList['whose']
                     archived,
                     limit,
                     directory,
+                    q,
+                    ...cost,
                 }
                 client.setQueryData(keys.sessions(find), list)
             }
@@ -159,6 +174,18 @@ describe('the sessions page', () => {
         )
     })
 
+    it('names the model a session was asked to run on, and what served it when a router sent it on', async () => {
+        const routed = session('ses_routed', 'Routed', '2026-10-08T11:00:00Z', {
+            asked: 'github-copilot/auto',
+            models: ['github-copilot/gpt-5'],
+        })
+        const plain = session('ses_plain', 'Plain', '2026-10-08T10:00:00Z', { models: ['openai/gpt-5'] })
+        const unknown = session('ses_unknown', 'Unknown', '2026-10-08T09:00:00Z')
+        await renderPage('/workspace/sessions', { outside: { ...OUTSIDE, sessions: [routed, plain, unknown] } })
+        const said = screen.getAllByTestId('session-models').map((line) => line.textContent)
+        expect(said).toEqual(['github-copilot/auto → github-copilot/gpt-5', 'openai/gpt-5'])
+    })
+
     it("lists canopy's behind a filter, each opening the page of the run that made it", async () => {
         await renderPage('/workspace/sessions?canopy=true', { canopy: CANOPYS })
         expect(await screen.findByRole('heading', { name: "canopy's sessions" })).toBeTruthy()
@@ -197,6 +224,8 @@ describe('the sessions page', () => {
             sessions: [],
             more: false,
             progress: null,
+            index: null,
+            why_titles: null,
         }
         await renderPage('/workspace/sessions', { outside: off })
         expect(await screen.findByText(/in your private config/u)).toBeTruthy()
@@ -279,5 +308,164 @@ describe('the sessions page', () => {
         }
         await renderPage('/workspace/sessions', { outside: unread })
         expect(await screen.findByText(/^no sessions yet: canopy loop reads/u)).toBeTruthy()
+    })
+
+    it('shows a hit its snippet with the words marked, and what else the hit says', async () => {
+        const found: SessionList = {
+            ...OUTSIDE,
+            search: 'text',
+            sessions: [
+                session('ses_deploy', 'Why does the deploy script hang?', '2026-10-08T11:12:00Z', {
+                    snippet: [
+                        { text: '… the ', marked: false },
+                        { text: 'lockfile', marked: true },
+                        { text: ' is never released …', marked: false },
+                    ],
+                    more_messages: 2,
+                    cut: true,
+                }),
+                session('ses_plain', 'Notes', '2026-10-08T10:00:00Z'),
+            ],
+        }
+        await renderPage('/workspace/sessions', { outside: found })
+        await screen.findByTestId('sessions')
+        const [hit, plain] = rows()
+        const snippet = within(hit as HTMLElement).getByTestId('session-snippet')
+        expect(snippet.textContent).toBe('… the lockfile is never released …')
+        expect([...snippet.querySelectorAll('mark')].map((m) => m.textContent)).toStrictEqual(['lockfile'])
+        expect(within(hit as HTMLElement).getByTestId('session-hit-note').textContent).toBe(
+            '2 more messages hold the words · indexed in part',
+        )
+        expect(within(plain as HTMLElement).queryByTestId('session-snippet')).toBeNull()
+        expect(within(plain as HTMLElement).queryByTestId('session-hit-note')).toBeNull()
+    })
+
+    it('says at text how far the index has read, and that its first build still goes on', async () => {
+        const building: SessionList = {
+            ...OUTSIDE,
+            search: 'text',
+            index: {
+                sessions: 1,
+                through: '2026-10-08T12:06:00Z',
+                back_to: '2026-10-01T09:00:00Z',
+                built: false,
+                read_at: '2026-10-08T12:08:00Z',
+                error: null,
+                current: true,
+                size_bytes: 2048,
+            },
+        }
+        await renderPage('/workspace/sessions', { outside: building })
+        const line = (await screen.findByTestId('sessions-index')).textContent
+        expect(line).toMatch(/^Still indexing what sessions said: 1 session so far, back to /u)
+        expect(line).toMatch(/ \(2\.0 KiB\); last read .+\.$/u)
+    })
+
+    it('says the index is not built yet at text, why text finds by titles, and nothing of it at titles', async () => {
+        await renderPage('/workspace/sessions', { outside: { ...OUTSIDE, search: 'text' } })
+        expect((await screen.findByTestId('sessions-index')).textContent).toMatch(/is not built yet/u)
+        cleanup()
+        await renderPage('/workspace/sessions', { outside: { ...OUTSIDE, why_titles: 'SQLite 3.40 is too old.' } })
+        expect((await screen.findByTestId('sessions-index')).textContent).toBe('SQLite 3.40 is too old.')
+        cleanup()
+        await renderPage('/workspace/sessions', { outside: OUTSIDE })
+        await screen.findByTestId('sessions-progress')
+        expect(screen.queryByTestId('sessions-index')).toBeNull()
+    })
+
+    it('leads with what a built index holds, and ends a failed read in one period', async () => {
+        const failed: SessionList = {
+            ...OUTSIDE,
+            search: 'text',
+            index: {
+                sessions: 40,
+                through: '2026-10-08T12:06:00Z',
+                back_to: null,
+                built: true,
+                read_at: '2026-10-08T12:08:00Z',
+                error: 'the record is locked.',
+                current: true,
+                size_bytes: 4096,
+            },
+        }
+        await renderPage('/workspace/sessions', { outside: failed })
+        const line = (await screen.findByTestId('sessions-index')).textContent
+        expect(line).toMatch(/^The index holds what 40 sessions said, up to /u)
+        expect(line).toMatch(/, which failed: the record is locked\.$/u)
+    })
+
+    it('finds sessions by the words in its field, marks them, and keeps them through its filters', async () => {
+        const found: SessionList = {
+            ...OUTSIDE,
+            search: 'text',
+            words: ['deploy'],
+            more: true,
+            sessions: [session('ses_deploy', 'Why does the deploy script hang?', '2026-10-08T11:12:00Z')],
+        }
+        await renderPage('/workspace/sessions?q=deploy', { outside: found }, undefined, 'deploy')
+        const field = await screen.findByRole('searchbox', { name: 'Find sessions by title or what was said' })
+        expect((field as HTMLInputElement).value).toBe('deploy')
+        expect(within(rows()[0] as HTMLElement).getByText('deploy', { selector: 'mark' })).toBeTruthy()
+        // Ranked at text, so the count and the way back say best, not newest.
+        expect(screen.getByTestId('sessions-count').textContent).toBe('best 1')
+        expect(screen.getByRole('link', { name: "canopy's" }).getAttribute('href')).toBe(
+            '/workspace/sessions?canopy=true&q=deploy',
+        )
+        expect(screen.getByRole('link', { name: 'archived' }).getAttribute('href')).toBe(
+            '/workspace/sessions?archived=true&q=deploy',
+        )
+    })
+
+    it('says what no session holds when its words find none, by title alone at titles', async () => {
+        const none: SessionList = { ...OUTSIDE, words: ['zzz'], sessions: [] }
+        await renderPage('/workspace/sessions?q=zzz', { outside: none }, undefined, 'zzz')
+        expect(await screen.findByText('no session outside canopy has a title that holds every word')).toBeTruthy()
+        expect(screen.getByRole('searchbox', { name: 'Find sessions by title' })).toBeTruthy()
+    })
+
+    it('says a miss may be the index still catching up, while it is', async () => {
+        const behind: SessionList = { ...OUTSIDE, search: 'text', words: ['zzz'], sessions: [], index: null }
+        await renderPage('/workspace/sessions?q=zzz', { outside: behind }, undefined, 'zzz')
+        expect(await screen.findByText(/^no session outside canopy found yet: the index/u)).toBeTruthy()
+    })
+
+    it('asks for the sessions within the cost in its address, and keeps the bound through its filters', async () => {
+        const costly: SessionList = {
+            ...OUTSIDE,
+            sessions: [session('ses_bisect', 'Bisect the flaky checkout test', '2026-10-08T00:30:00Z')],
+        }
+        await renderPage('/workspace/sessions?cost=gte:1', { outside: costly }, undefined, undefined, { cost_gte: 1 })
+        expect(await screen.findByText('Bisect the flaky checkout test')).toBeTruthy()
+        expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Cost in dollars' }).value).toBe('1')
+        expect(screen.getByRole('radio', { name: 'at least' }).getAttribute('aria-checked')).toBe('true')
+        expect(screen.getByRole('link', { name: "canopy's" }).getAttribute('href')).toBe(
+            '/workspace/sessions?canopy=true&cost=gte%3A1',
+        )
+        expect(screen.getByRole('link', { name: 'archived' }).getAttribute('href')).toBe(
+            '/workspace/sessions?archived=true&cost=gte%3A1',
+        )
+    })
+
+    it('says no session cost what the list is held to, and drops a bound it does not offer', async () => {
+        const none: SessionList = { ...OUTSIDE, sessions: [] }
+        await renderPage('/workspace/sessions?cost=lt:0.5', { outside: none }, undefined, undefined, { cost_lt: 0.5 })
+        expect(
+            await screen.findByText(
+                'no session outside canopy cost less than $0.50, of those the runtime has not archived',
+            ),
+        ).toBeTruthy()
+        cleanup()
+
+        await renderPage('/workspace/sessions?cost=eq:1', { outside: OUTSIDE })
+        expect(await screen.findByText('Why does the deploy script hang on staging?')).toBeTruthy()
+        expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Cost in dollars' }).value).toBe('')
+    })
+
+    it('has no field while sessions.search is off', async () => {
+        const off: SessionList = { ...OUTSIDE, search: 'off', sessions: [], progress: null }
+        await renderPage('/workspace/sessions', { outside: off })
+        await screen.findByText(/in your private config/u)
+        expect(screen.queryByRole('searchbox')).toBeNull()
+        expect(screen.queryByRole('group', { name: 'Filter by cost' })).toBeNull()
     })
 })

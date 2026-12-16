@@ -13,7 +13,9 @@ keeps it across reads (`item_numbers`): what a cursor passes. A run with no `end
 
 An observation is a dated copy of what a connector saw, never authority (DESIGN §22): in M36 it decides which thread a
 draft answers and what the PR's page shows, and nothing the overseer or a worker is told to do. Each comment is also
-recorded in its ticket's conversation when first observed, as data (§35).
+recorded in its ticket's conversation when first observed, as data (§35), and what a read sees of a follow-up's labels
+and close is recorded with it, as its fate (§18). A comment `connect.ignore_comments` names is recorded marked ignored,
+and every reader that derives from review items or hands them to an agent reads them through `heeded`.
 """
 
 from __future__ import annotations
@@ -23,9 +25,9 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Literal, assert_never, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, assert_never, cast
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -34,6 +36,7 @@ from canopy.core.config import REPO_NAME_RE, notify_words
 from canopy.core.vocab import (
     CheckConclusion,
     CheckStatus,
+    ClosedAs,
     ConnectorRunStatus,
     MergeState,
     NumberedItem,
@@ -51,23 +54,23 @@ if TYPE_CHECKING:
     from canopy.core.config import Config, Source
 
 #: How much of a connector's stderr a run keeps.
-MAX_STDERR = 300
+MAX_STDERR: Final = 300
 #: A connector's stdout past this is cut off: the run fails and records nothing.
-MAX_OUTPUT = 16 * 1024 * 1024
+MAX_OUTPUT: Final = 16 * 1024 * 1024
 #: A line longer than this is refused unread.
-MAX_LINE = 1024 * 1024
+MAX_LINE: Final = 1024 * 1024
 #: A title is cut to this, on one line; a body, as a comment's is, to `conversation.MAX_COMMENT`.
-MAX_TITLE = 200
+MAX_TITLE: Final = 200
 #: More labels or blockers than this refuse the line: a list cut short would read as one removed.
-MAX_LIST = 100
+MAX_LIST: Final = 100
 #: The longest name, path, or URL a line may carry; a longer one refuses the line, since a cut would change it.
-MAX_NAME = 200
-MAX_PATH = 1000
-MAX_URL = 2000
+MAX_NAME: Final = 200
+MAX_PATH: Final = 1000
+MAX_URL: Final = 2000
 #: The kinds each kind of source owns: a line of another kind is skipped, so one source never writes another's facts.
 #: An `artifacts` source owns none of these: its feed is read past a cursor, in `artifact_feed`, never whole. Nor
 #: does a `slack` source: what it reads is the operator's messages, recorded in `slack_replies`.
-OWNS: Mapping[SourceKind, frozenset[str]] = {
+OWNS: Final[Mapping[SourceKind, frozenset[str]]] = {
     SourceKind.TRACKER: frozenset({"ticket", "comment"}),
     SourceKind.VCS: frozenset({"pr", "review", "check", "branch"}),
     SourceKind.ARTIFACTS: frozenset(),
@@ -75,7 +78,7 @@ OWNS: Mapping[SourceKind, frozenset[str]] = {
 }
 #: How a completed CI context ends red: what holds a unit at `ci_red`, and what makes a failed check a feedback plan's
 #: item (DESIGN §32).
-FAILED: AbstractSet[CheckConclusion] = frozenset(
+FAILED: Final[AbstractSet[CheckConclusion]] = frozenset(
     {
         CheckConclusion.FAILURE,
         CheckConclusion.ERROR,
@@ -86,7 +89,7 @@ FAILED: AbstractSet[CheckConclusion] = frozenset(
     },
 )
 #: How a completed CI context passes. One `stale` neither passes nor fails: GitHub left it for a newer run.
-PASSED: AbstractSet[CheckConclusion] = frozenset(
+PASSED: Final[AbstractSet[CheckConclusion]] = frozenset(
     {CheckConclusion.SUCCESS, CheckConclusion.NEUTRAL, CheckConclusion.SKIPPED},
 )
 
@@ -175,6 +178,8 @@ class Observed:
     #: The lines recorded, and refused, of each kind.
     recorded: Mapping[str, int] = field(default_factory=dict[str, int])
     refused: Mapping[str, int] = field(default_factory=dict[str, int])
+    #: The comments and reviews recorded as ignored: `connect.ignore_comments` names their text.
+    ignored: int = 0
     #: The harness's words for what the run did not read; None when it read everything asked.
     missed: str | None = None
     #: The last `MAX_STDERR` characters of its stderr.
@@ -222,7 +227,7 @@ def observe(
             whole = Whole()
         case _:
             assert_never(kind)
-    recorded = _record(conn, config, kind, read, whole, operators=frozenset(source.operators))
+    recorded, ignored = _record(conn, config, kind, read, whole, operators=frozenset(source.operators))
     query = list(read.end.query) if request.query is not None and read.end.query is not None else None
     review = (
         list(read.end.review_query) if request.review_query is not None and read.end.review_query is not None else None
@@ -238,6 +243,7 @@ def observe(
         whole=whole,
         recorded=recorded,
         refused=dict(read.refused),
+        ignored=ignored,
         missed=missed,
         stderr=stderr,
         query_result=query,
@@ -409,19 +415,28 @@ def conflicts(pr: records.ObservedPr) -> bool | None:
     return None
 
 
+def blockers_of(seen: records.ObservedTicket) -> list[str]:
+    """The keys an observed ticket names as blocking it.
+
+    Returns:
+        The keys, in the tracker's order.
+    """
+    return [str(b) for b in json.loads(seen.blockers)]
+
+
 def _pr_url(value: str) -> str:
     if not is_pr_url(value):
         raise ValueError("must be a PR's URL")
     return value
 
 
-_LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*")
-_SHA_RE = re.compile(r"[0-9a-f]{7,64}")
-_HOST_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-_REF_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
-_NODE_RE = re.compile(r"[A-Za-z0-9_=-]+")
-# Plain ref components, as the branch prefix is: nothing git reads specially.
-_BRANCH_RE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*")
+_LOGIN_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*")
+_SHA_RE: Final = re.compile(r"[0-9a-f]{7,64}")
+_HOST_REPO_RE: Final = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_REF_RE: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
+_NODE_RE: Final = re.compile(r"[A-Za-z0-9_=-]+")
+#: Plain ref components, as the branch prefix is: nothing git reads specially.
+_BRANCH_RE: Final = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 _Key = Annotated[str, text_of(conversation.MAX_KEY, conversation.KEY_RE)]
 #: An ISO 8601 time, as the journal writes one; a time with no offset is the source's UTC.
@@ -453,6 +468,10 @@ class _Ticket(_Line):
     labels: Annotated[list[_Label], Field(max_length=MAX_LIST)] = []
     updated_at: Time | None = None
     blockers: Annotated[list[_Key], Field(max_length=MAX_LIST)] = []
+    #: When a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
+    closed_at: Time | None = None
+    #: How a closed ticket closed, where the tracker says: read only for a follow-up's fate (§18).
+    closed_as: ClosedAs | None = None
 
     @property
     def of(self) -> str:
@@ -543,6 +562,8 @@ class _Check(_Line):
     conclusion: CheckConclusion | None = None
     run_id: Annotated[int, Field(ge=0)] | None = None
     url: _Url | None = None
+    #: What its writer says of it, cut to one line as a title is: shown to the operator, never read by the loop.
+    description: _Title | None = None
 
     @property
     def of(self) -> str:
@@ -570,7 +591,7 @@ class _End(_Line):
 
 
 type _Observation = _Ticket | _Comment | _Pr | _Review | _Check | _Branch
-_KINDS: Mapping[str, type[_Observation]] = {
+_KINDS: Final[Mapping[str, type[_Observation]]] = {
     "ticket": _Ticket,
     "comment": _Comment,
     "pr": _Pr,
@@ -578,8 +599,8 @@ _KINDS: Mapping[str, type[_Observation]] = {
     "check": _Check,
     "branch": _Branch,
 }
-# What each kind is about, and the field that names it: a refused line's subject is not whole this run.
-_SUBJECTS: Mapping[str, tuple[Literal["tickets", "prs", "repositories"], str]] = {
+#: What each kind is about, and the field that names it: a refused line's subject is not whole this run.
+_SUBJECTS: Final[Mapping[str, tuple[Literal["tickets", "prs", "repositories"], str]]] = {
     "ticket": ("tickets", "key"),
     "comment": ("tickets", "ticket"),
     "pr": ("prs", "url"),
@@ -672,21 +693,24 @@ def _record(
     whole: Whole,
     *,
     operators: AbstractSet[str],
-) -> dict[str, int]:
+) -> tuple[dict[str, int], int]:
     """Replace what the journal holds of each subject read whole with what the run read of it, in one transaction.
 
     `operators` are the source's: the tracker accounts whose comments on a private ticket are the operator's messages.
+    A comment or review whose text `connect.ignore_comments` names is recorded marked ignored (`heeded`), and a
+    tracker comment recorded ignored that it no longer names is taken up (`_release`).
 
     Returns:
-        The lines recorded of each kind.
+        The lines recorded of each kind, and how many of them are ignored.
     """
     recorded: Counter[str] = Counter()
+    ignored = 0
     now = db.now()
     with db.transaction(conn):
         if kind is SourceKind.TRACKER:
             for key in sorted(whole.tickets):
                 records.delete(records.ObservedTicket).where("key = ?", key).run(conn)
-            known = {str(r[0]) for r in sql.execute(conn, sql.select("key").from_("tickets"))}
+            known = set(records.fetch_values(conn, str, sql.select("key").from_("tickets")))
         else:
             known = set[str]()
             for url in sorted(whole.prs):
@@ -700,7 +724,24 @@ def _record(
                 continue
             if _insert(conn, config, line, now, known, operators=operators):
                 recorded[line.kind] += 1
-    return dict(recorded)
+                ignored += isinstance(line, _Comment | _Review) and _ignores(config, line)
+        if kind is SourceKind.TRACKER:
+            _release(conn, config, now, operators=operators)
+    return dict(recorded), ignored
+
+
+def heeded(rows: Iterable[records.ObservedReview]) -> list[records.ObservedReview]:
+    """The review items among `rows` canopy takes notice of: what it derives from and hands an agent (DESIGN §30).
+
+    An ignored comment is left out. An ignored review is kept for its state, an approval's among them, with no text,
+    as a review that says nothing.
+
+    Returns:
+        The items, in the order given.
+    """
+    return [
+        replace(r, body="") if r.ignored else r for r in rows if not (r.ignored and r.item is not ReviewItem.REVIEW)
+    ]
 
 
 def _insert(
@@ -731,6 +772,7 @@ def _insert(
                 blockers=json.dumps(line.blockers),
                 observed_at=now,
             ).or_replace().run(conn)
+            _follow_up_seen(conn, line, now, queue=frozenset(config.tracker.labels))
         case _Comment():
             if line.ticket not in known:
                 return False
@@ -758,11 +800,9 @@ def _insert(
                 closed_at=line.closed_at,
             ).or_replace().run(conn)
         case _Review():
-            _insert_review(conn, line, now)
+            _insert_review(conn, line, now, ignored=_ignores(config, line))
         case _Check():
-            number = _keep_check_run(conn, line, now)
-            if line.run_id is None:
-                _keep_status_run(conn, line, now)
+            number = _keep_check_run(conn, line, now) if line.run_id is not None else _keep_status_run(conn, line, now)
             records.insert(
                 records.ObservedCheck,
                 pr_url=line.pr,
@@ -774,6 +814,7 @@ def _insert(
                 url=line.url,
                 observed_at=now,
                 number=number,
+                description=line.description or None,
             ).or_replace().run(conn)
         case _Branch():
             records.insert(
@@ -784,6 +825,29 @@ def _insert(
                 observed_at=now,
             ).or_replace().run(conn)
     return True
+
+
+def _follow_up_seen(conn: sqlite3.Connection, line: _Ticket, now: str, *, queue: AbstractSet[str]) -> None:
+    """Record what a read of a follow-up saw of its fate (§18): when it first carried a queue label, and its close.
+
+    `queue` is `tracker.labels`. The label's time is the earliest the reads gave, each the label's own where the
+    tracker says, else the read's, `now`. A close is kept from the read that first saw it, at the tracker's time or
+    `now`, and how where the tracker says; a read that sees the ticket open clears it. A ticket no run reported as a
+    follow-up changes nothing.
+    """
+    found = records.select(records.FollowUp).where("key = ?", line.key).one(conn)
+    if found is None:
+        return
+    labeled = [label.added_at or now for label in line.labels if label.name in queue]
+    labeled_at = min([*labeled, *([found.labeled_at] if found.labeled_at is not None else [])], default=None)
+    closed_at, closed_as = found.closed_at, found.closed_as
+    if line.state is TicketState.OPEN:
+        closed_at, closed_as = None, None
+    elif closed_at is None:
+        closed_at, closed_as = line.closed_at or now, line.closed_as
+    if (labeled_at, closed_at, closed_as) != (found.labeled_at, found.closed_at, found.closed_as):
+        fate = records.update(records.FollowUp).set(labeled_at=labeled_at, closed_at=closed_at, closed_as=closed_as)
+        fate.where("key = ?", line.key).run(conn)
 
 
 def _record_comment(
@@ -800,7 +864,8 @@ def _record_comment(
     source `worker` when it carries the workers' marks, else `tracker` (DESIGN §35). Its body is cut and marked, and an
     edit after is not followed, here or in the conversation. One by an account in `operators` on a private ticket, with
     none of the workers' marks, is the operator's message instead, its text whole (§22,
-    `conversation.record_operator_comment`).
+    `conversation.record_operator_comment`). One `connect.ignore_comments` names is recorded ignored, with no number
+    and in no conversation, until a read finds it named no longer (`_release`).
 
     Returns:
         True if the comment was new to the journal.
@@ -812,6 +877,7 @@ def _record_comment(
         if conversation.worker_marked(line.body, config.trust.comment_prefix, config.trust.comment_suffix)
         else "tracker"
     )
+    ignored = _ignores(config, line)
     cursor = (
         records.insert(
             records.ObservedComment,
@@ -823,27 +889,100 @@ def _record_comment(
             truncated=truncated,
             source=source,
             observed_at=now,
+            ignored=ignored,
         )
         .or_ignore()
         .run(conn)
     )
     if cursor.rowcount != 1:
         return False
-    number = item_numbers.take(conn, NumberedItem.COMMENT, line.ticket, line.id, at=now)
-    the_comment = records.update(records.ObservedComment).where("ticket = ? AND id = ?", line.ticket, line.id)
-    the_comment.set(number=number).run(conn)
-    comment = db.Comment(id=line.id, author=line.author, at=line.time, truncated=truncated)
-    if source == "tracker" and line.author in operators:
-        whole = db.Comment(id=line.id, author=line.author, at=line.time, truncated=False)
-        if conversation.record_operator_comment(conn, line.ticket, whole, line.body.strip()):
-            return True
-    conversation.record_comment(conn, line.ticket, comment, source=source, body=body, channel=conversation.TRACKER)
+    if not ignored:
+        comment = db.Comment(id=line.id, author=line.author, at=line.time, truncated=truncated)
+        _take_up(
+            conn,
+            line.ticket,
+            comment,
+            now,
+            source=source,
+            body=body,
+            whole=line.body.strip(),
+            operators=operators,
+        )
     return True
 
 
-def _insert_review(conn: sqlite3.Connection, line: _Review, now: str) -> None:
+def _ignores(config: Config, line: _Comment | _Review) -> bool:
+    """Whether `connect.ignore_comments` names `line`'s text.
+
+    A tracker comment too long to record whole is never ignored: its row holds the cut text, which `_release` could
+    not tell from one the patterns name no longer.
+
+    Returns:
+        True for a comment or review to record ignored.
+    """
+    if isinstance(line, _Comment) and len(line.body.strip()) > conversation.MAX_COMMENT:
+        return False
+    return config.connect.ignores(line.body)
+
+
+def _release(conn: sqlite3.Connection, config: Config, now: str, *, operators: AbstractSet[str]) -> None:
+    """Take up each tracker comment recorded ignored that `connect.ignore_comments` no longer names.
+
+    The tracker source is asked only for comments newer than the newest it recorded, so one ignored is not printed
+    again: it is taken up from its row, which holds its text whole (`_ignores`), numbered now, as a comment first
+    observed now is.
+    """
+    held = records.select(records.ObservedComment).where("ignored = 1").order_by("commented_at, id").all(conn)
+    for c in held:
+        if config.connect.ignores(c.body):
+            continue
+        records.update(records.ObservedComment).set(ignored=False).where("ticket = ? AND id = ?", c.ticket, c.id).run(
+            conn,
+        )
+        comment = db.Comment(id=c.id, author=c.author, at=c.commented_at, truncated=c.truncated)
+        _take_up(conn, c.ticket, comment, now, source=c.source, body=c.body, whole=c.body, operators=operators)
+
+
+def _take_up(
+    conn: sqlite3.Connection,
+    ticket: str,
+    comment: db.Comment,
+    now: str,
+    *,
+    source: str,
+    body: str,
+    whole: str,
+    operators: AbstractSet[str],
+) -> None:
+    """Number a recorded tracker comment and record it in its ticket's conversation, or as the operator's message.
+
+    Args:
+        conn: The journal, inside the transaction that records the observation.
+        ticket: The comment's ticket.
+        comment: The comment, as recorded.
+        now: When it is numbered.
+        source: `worker` when it carries the workers' marks, else `tracker`.
+        body: Its text as the conversation records a comment's, cut.
+        whole: Its text as an operator's message holds it, not cut.
+        operators: The tracker accounts whose comments on a private ticket are the operator's messages.
+    """
+    number = item_numbers.take(conn, NumberedItem.COMMENT, ticket, comment.id, at=now)
+    records.update(records.ObservedComment).set(number=number).where("ticket = ? AND id = ?", ticket, comment.id).run(
+        conn,
+    )
+    if source == "tracker" and comment.author in operators:
+        mine = db.Comment(id=comment.id, author=comment.author, at=comment.at, truncated=False)
+        if conversation.record_operator_comment(conn, ticket, mine, whole):
+            return
+    conversation.record_comment(conn, ticket, comment, source=source, body=body, channel=conversation.TRACKER)
+
+
+def _insert_review(conn: sqlite3.Connection, line: _Review, now: str, *, ignored: bool) -> None:
     thread = line.thread if line.item is ReviewItem.COMMENT else None
     kind = item_numbers.of_review(line.item)
+    # An ignored comment takes no number until a read finds it ignored no longer, so no cursor passes it unseen; an
+    # ignored review is numbered for its state.
+    numbered = not ignored or line.item is ReviewItem.REVIEW
     records.insert(
         records.ObservedReview,
         pr_url=line.pr,
@@ -864,7 +1003,8 @@ def _insert_review(conn: sqlite3.Connection, line: _Review, now: str) -> None:
         resolved=None if thread is None else thread.resolved,
         observed_at=now,
         # Kept across reads, which replace the row: what is newer than the `review` cursor (DESIGN §35).
-        number=item_numbers.take(conn, kind, line.pr, line.id, at=now),
+        number=item_numbers.take(conn, kind, line.pr, line.id, at=now) if numbered else None,
+        ignored=ignored,
     ).or_replace().run(conn)
 
 
@@ -872,11 +1012,12 @@ def _keep_check_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | N
     """Keep a completed check run in `observed_check_runs`, once per run id, as it was first observed (DESIGN §35).
 
     A later read replaces the PR's `observed_checks` with the newest run of each context, so this is what tells a
-    re-run at the same head from the run it repeats. A commit status has no run to keep. The run takes its journal
-    number when first observed completed, what a `ci` cursor passes: a run still going is no failure to hand a worker.
+    re-run at the same head from the run it repeats. A commit status's run is kept apart (`_keep_status_run`). The run
+    takes its journal number when first observed completed, what a `ci` cursor passes: a run still going is no failure
+    to hand a worker.
 
     Returns:
-        The run's number; None for a run still going, or a commit status.
+        The run's number; None for a run still going.
     """
     if line.status is not CheckStatus.COMPLETED or line.run_id is None or line.conclusion is None:
         return None
@@ -894,12 +1035,17 @@ def _keep_check_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | N
     return number
 
 
-def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> None:
+def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | None:
     """Keep the run of a commit status that `line` shows, in `observed_status_runs` (DESIGN §35).
 
     A status has no run id, so its runs are told apart by what canopy saw of its context at its head: seen running
     after it ended, it started a new run; seen ended with no run open, or with another conclusion than its last run's,
-    it ended a new one. A rerun that went the same way with no read between seeing it running is not seen at all.
+    it ended a new one. A rerun that went the same way with no read between seeing it running is not seen at all. A run
+    takes its journal number, of kind `status_run` by its row's id, when first observed ended, as a check run does: so
+    a `ci` cursor passes it, and it is no newer at the next read.
+
+    Returns:
+        The number of the run `line` shows; None while it runs, and for one that ended before runs were numbered.
     """
     last = (
         records.select(records.ObservedStatusRun)
@@ -910,32 +1056,38 @@ def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> None:
     )
     if line.status is not CheckStatus.COMPLETED:
         if last is None or last.conclusion is not None:
-            _insert_status_run(conn, line, None, now)
-        return
-    if line.conclusion is None or (last is not None and last.conclusion is line.conclusion):
-        return
-    if last is not None and last.conclusion is None:
-        records.update(records.ObservedStatusRun).set(conclusion=line.conclusion, observed_at=now).where(
-            "id = ?",
-            last.id,
-        ).run(conn)
-        return
-    _insert_status_run(conn, line, line.conclusion, now)
-
-
-def _insert_status_run(conn: sqlite3.Connection, line: _Check, conclusion: CheckConclusion | None, now: str) -> None:
-    records.insert(
-        records.ObservedStatusRun,
-        pr_url=line.pr,
-        name=line.name,
-        head_sha=line.head_sha,
-        conclusion=conclusion,
-        observed_at=now,
+            records.insert(
+                records.ObservedStatusRun,
+                pr_url=line.pr,
+                name=line.name,
+                head_sha=line.head_sha,
+                conclusion=None,
+                observed_at=now,
+            ).run(conn)
+        return None
+    if line.conclusion is None:
+        return None
+    if last is not None and last.conclusion is line.conclusion:
+        return last.number
+    if last is None or last.conclusion is not None:
+        [last] = records.insert(
+            records.ObservedStatusRun,
+            pr_url=line.pr,
+            name=line.name,
+            head_sha=line.head_sha,
+            conclusion=line.conclusion,
+            observed_at=now,
+        ).returned(conn)
+    number = item_numbers.take(conn, NumberedItem.STATUS_RUN, line.pr, last.id, at=now)
+    records.update(records.ObservedStatusRun).set(conclusion=line.conclusion, observed_at=now, number=number).where(
+        "id = ?",
+        last.id,
     ).run(conn)
+    return number
 
 
-# How many subjects a run's `missed` names before it counts the rest.
-_NAMED = 5
+#: How many subjects a run's `missed` names before it counts the rest.
+_NAMED: Final = 5
 
 
 def _missed(request: Request, whole: Whole, *, query_read: bool, review_read: bool) -> str | None:

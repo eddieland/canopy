@@ -11,7 +11,7 @@ each write refuses inside canopy's own runs, as every operator verb does.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, records, sql
 from canopy.core.conversation import Refused
@@ -20,11 +20,11 @@ if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Sequence
 
-# A comment or a reply has a reply's bound (DESIGN §22), as the UI's `MAX_COMMENT` does.
-MAX_BODY = conversation.MAX_OPERATOR
-# A passage may be a whole section of a plan; the text either side is the UI's `CONTEXT`.
-MAX_QUOTE = 4000
-MAX_CONTEXT = 32
+#: A comment or a reply has a reply's bound (DESIGN §22), as the UI's `MAX_COMMENT` does.
+MAX_BODY: Final = conversation.MAX_OPERATOR
+#: A passage may be a whole section of a plan; the text either side is the UI's `CONTEXT`.
+MAX_QUOTE: Final = 4000
+MAX_CONTEXT: Final = 32
 
 
 @dataclass(frozen=True)
@@ -222,8 +222,7 @@ def _planned(conn: sqlite3.Connection, key: str) -> str | None:
         .join("runs r ON r.id = p.run_id")
         .where("p.ticket_key = ?", key)
     )
-    started = sql.execute(conn, newest).fetchone()[0]
-    return str(started) if started is not None else None
+    return records.fetch_value(conn, str, newest)
 
 
 def _unsent(conn: sqlite3.Connection, thread_id: int) -> None:

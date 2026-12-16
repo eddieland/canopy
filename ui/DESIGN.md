@@ -49,22 +49,24 @@ use the Tailwind utility a token generates (`bg-surface`, `text-muted-foreground
 | `status-failed` | A run that failed, crashed, or left no result. Also shadcn's `destructive` and refusals. |
 | `section-attention`, `-runs`, `-worktrees`, ... | Each nav section's color (rules below). Identity, never state. |
 | `nav-label-attention`, `-runs`, ... | The nav's active label: its section's color, shaded by `nav-label-shade`. |
-| `diff-add`, `diff-del` | A diff's added and removed lines: a 12% tint behind a line, and its `+` or `-`. |
+| `diff-add`, `diff-del` | A diff's added and removed lines: a 12% tint behind a line, 25% more behind the words that changed in it, and its `+` or `-`. |
 | `spend-overseer`, `-idle`, `-workers`, `-plans`, `-chores`, `-reviews`, `-tasks`, `-dry-run` | Spend series fills. |
 | `spend-outside` | The spend series of the sessions outside canopy: no run of canopy's. |
 | `context-carried`, `context-added` | The context chart's fills: what a model call carried, and what it added. |
 | `check-1` to `check-4`, `check-other` | The CI page's checks by rank, and the rest; the Connectors page's sources. |
 | `wait-1` to `wait-4` | How long something took, the quickest first: Reviews' first reviews, Health's run lengths. |
 | `answer-pass`, `-fixed`, `-held`, `-na`, `-unanswered` | The checklist page's answers: an item's bar, and by week. |
+| `feedback-approved`, `-changes`, `-reviewed` | A kind of review feedback: the Reviews page's activity chart. |
 | `proposal-change`, `-decline`, `-ask` | A feedback plan's proposal chip: what it does with an item, never a state. |
 | `syntax-key`, `-string`, `-number`, `-literal` | Agent output's JSON keys, strings, numbers, literals; code. |
 | `code-chip`, `code-size` | Inline code's chip, a tint of its own ink, and code's size against its line (Rich text). |
+| `chip-plain` | A plain chip's fill: a tint of its own ink, or the paper where a palette prints chips on it. |
 | `flair-*`, `buddy-*`, `rave-dark` | Fun's own colors (Fun, below), each named in `tokens.css`. Never a status. |
 
 Rules:
 
 - **No raw colors outside `tokens.css`.** No hex, `rgb()`, `oklch()`, Tailwind palette classes (`bg-zinc-800`,
-  `text-white`), or arbitrary color values. `npm run lint` fails on them.
+  `text-white`), or arbitrary color values. `npm run lint` fails on them, except in Koi Pond's two drawings (Palettes).
 - **No `dark:` in components.** Both themes are first-class and come from the same tokens. If a component looks wrong
   in one theme, the token is wrong: fix the value in `tokens.css`, for that theme. The lint fails on `dark:`.
 - **Text reads at 4.5:1** (WCAG AA for small text), in both themes and every palette: every token used as text on
@@ -104,45 +106,53 @@ Rules:
   status color, so a slow review never reads as a failure; the Health page's run lengths take the same ramp by their
   share of the timeout, a run at the limit in `status-failed`, since it was stopped. The answer fills are the one set
   where green and red mean what they say: a pass reads as passing and a held item as the failure a run left it. The
+  feedback fills color a kind of review feedback, an approval, a review that asked for changes, and one that only
+  commented, in hues far apart and off the status greens and reds, since a review that asks for changes is a review
+  working, not a failure; a plain comment takes `check-other`, the neutral. The
   context fills draw a transcript's context chart: a neutral with the canvas's hue in it for what a call carried, a
   cyan for what it added, each at 3:1 on `surface-raised` too, the picked call's.
 - **Adding a token**: define it in both `:root` and `.dark`, expose it in `@theme inline`, and add a row above. Check it
   on both themes' surfaces before using it. A neutral, or a color drawn in one, is set again in each palette's rule.
 - **Palettes.** Lavender is light's default and indigo dark's. Each other palette is a rule in `tokens.css` that sets
-  the neutrals and the accent over the default's, keyed on `data-light-palette` or `data-dark-palette` on `<html>`,
-  and `tokens.test.ts` measures every palette `src/theme/palette.ts` lists. A scheme with an accent of its own wears
-  it; the others take one that suits the canvas. A light canvas is never grey, which only looks dim. Every other hue is
-  the same in all, so a component never knows which palette it is on, and an accent is read through its token, never
-  assumed indigo; where a scheme's own bases would drop a hue below 4.5:1, the bases move, never the hue. A palette's
-  accent is darkened or lightened until it reads as text there, on its own tint, and under `accent-foreground`, and
-  sets `ring` with it. A scheme whose accent would pass for a status wears another of its colors, as Gruvbox wears its
-  purple, not its orange, and a green canvas never takes a green accent. A scheme whose bases would have to move until
-  it matched another palette is left out, as Nord's dark is.
+  the neutrals and the accent over the default's, and `tokens.test.ts` measures every palette `src/theme/palette.ts`
+  lists. A scheme with an accent of its own wears it; the others take one that suits the canvas. A light canvas is never
+  grey, which only looks dim. Every other hue is the same in all, so a component never knows which palette it is on, and
+  an accent is read through its token, never assumed indigo; where a scheme's own bases would drop a hue below 4.5:1,
+  the bases move, never the hue. A palette's accent is darkened or lightened until it reads as text there, on its own
+  tint, and under `accent-foreground`, and sets `ring` with it. A scheme whose accent would pass for a status wears
+  another of its colors, as Gruvbox wears its purple, not its orange, and a green canvas never takes a green accent. A
+  scheme whose bases would have to move until it matched another palette is left out, as Nord's dark is.
   A palette sets its character too, beyond color, from a few closed choices in the same rule, so a component still
   never knows which it is on: its corners (`--radius`), its `edge` (a hairline, or none, where panels stand apart by
-  their lightness alone), its depth (a soft shadow in the canvas's hue, a hard one with no blur, or, on black, where a
-  shadow does nothing, the accent's glow), and its face (`--face`: interface text in Plex Sans, or in Plex Mono, as an
-  editor sets it). Spacing, sizes, and layout never change with a palette, and neither do the status colors; only the
-  mono face reflows text, since it runs wider, so it stays with the few palettes that are an editor's own look, and
-  there draws every line a step smaller, at 15/16 of the size asked for, in the same line boxes, so no line changes
-  height. The guide keeps the default faces under every palette, since pages of prose read worse in mono. The one
-  other face that reflows is Pulp's display face (`--face-title`), on a section's own page title alone, a fixed name,
-  never a title from the data, so no line it sets wraps differently.
+  their lightness alone), its depth (a soft shadow in the canvas's hue or the palette's shade, a hard one with no blur,
+  or, on black, where a shadow does nothing, the accent's glow), and its face (`--face`: interface text in Plex Sans, or
+  in Plex Mono, as an editor sets it). Spacing, sizes, and layout never change with a palette, and neither do the status
+  colors; only the mono face reflows text, since it runs wider, so it stays with the few palettes that are an editor's
+  own look, and there draws every line a step smaller, at 15/16 of the size asked for, in the same line boxes, so no
+  line changes height. The guide keeps the default faces under every palette, since pages of prose read worse in mono.
+  The one other face that reflows is Pulp's display face (`--face-title`), on a section's own page title alone, a fixed
+  name, never a title from the data, so no line it sets wraps differently.
   A palette may ink the page further from knobs whose defaults draw nothing: a panel's, a bubble's, a chip's, and a
   selected row's outline and drop, a field's and an outline button's line in ink, a tone printed on the canvas, the
   primary action pressed into its shadow, a page title dropped in its section's color and lettered, a bubble's balloon
-  tail, and a starburst where a cleared item drops its leaf. Each is a shadow, a transform, a background, or drawn
-  beside its box, so it takes no room, and a texture is clear where text sits. Pulp, a comic in four-color print, takes
-  them all; both its sides ink by the same rings, dark's line its cream.
-  A palette may also give the shell's signature a form of its own, the first place it is felt: the aurora (a gradient
-  hairline, a stepped bar of solid blocks, a print strip of those blocks, or a line that blooms), the name (the
-  aurora's gradient, on a solid block, on a tilted plate, or glowing), and the nav's highlight (a tint and a bar, a
-  solid block with the active item inked in the canvas's color, or a tint with the icon lit). On a block, a count
-  beside the active item sits on a plate of that ink, where its status color reads. Each form takes the room the
-  default does, so a switch moves nothing, and what a form draws past its box stays clear of what is beside it.
-  A palette may tune its section colors too, muted toward a scheme's own set or turned up, but each keeps its hue's
-  family, which says what its page is for: a rose stays a rose, a gold a gold. Each still reads at 4.5:1 there, and
-  stays apart from the status colors and the palette's accent.
+  tail, and a starburst where a cleared item drops its leaf. None takes room, and a texture is clear where text sits; a
+  box that clips still paints the reach of that ink and of a focus ring (`clip-reach`). Pulp, a comic in four-color
+  print, takes them all. Starry Skies prints a sky on the canvas instead: stars, clear of the rail, the header, and a
+  page's title, a crescent moon in the window's lower right corner, and a meteor along its foot now and then, all under
+  the panels, so none covers anything. Komorebi lays sunlight through leaves the same way: flecks of sun, and the
+  shadows of leaves, of a bough swaying in that corner, and of a falling leaf, no deeper where two cross; text set on
+  the canvas reads at 4.5:1 under the deepest, which `tokens.test.ts` measures. Koi Pond lays a pond likewise: deeper
+  water under nets of light, lily pads and a koi at rest in that corner, and a koi or a ripple passing now and then;
+  that text reads over its deepest water and each paint of its pads, measured too. Its pads and koi are drawings of
+  several colors, none a green or gold as deep as a status. What moves does so by opacity and transform alone.
+  A palette may also give the shell's signature a form of its own: the aurora (a gradient hairline, a stepped bar or
+  print strip of solid blocks, a line that blooms, or one cut to a wave), the name (the aurora's gradient, the accent
+  and a leaf green or water blues, on a solid block, on a tilted plate, or glowing), and the nav's highlight (a tint and
+  a bar, a solid block with the active item inked in the canvas's color, or a tint with the icon lit or shadowed). On a
+  block, a count beside the active item sits on a plate of that ink, where its status color reads. Each form takes the
+  room the default does, so a switch moves nothing, and what a form draws past its box stays clear of what is beside it.
+  A palette may tune its section colors too, but each keeps its hue's family, which says what its page is for. Each
+  still reads at 4.5:1 there, and stays apart from the status colors and the palette's accent.
 - **shadcn names** (`primary`, `muted`, `card`, `popover`, `input`, `destructive`, ...) are aliased onto ours so
   generated components render unchanged. New code uses our names. shadcn's own `accent` (a hover tint) is not
   aliased: here `accent` is the brand color, so replace `bg-accent` hover tints in generated code with
@@ -224,6 +234,10 @@ Rules:
   content beside the rest. The source keeps the narrow order, which is the reading order; the grid only places that
   content in a second column, over rows whose last is `1fr`, so a long thread leaves no gaps between the panels beside
   it.
+  A ticket's conversation is `sticky` there, as tall as the window has room for, its thread taking what the reply and
+  the actions leave: the lists beside it scroll past, so a long history leaves no empty column under it.
+  A plan's card that trails the page is the left column's last panel there, and the ticket's drafts a row across both
+  columns under them; Runs and Decisions scroll in their panels past half the window's height.
 - **The header** carries, after its name, the stream's state (and `mock`) and the ticker (Fun, below); then at its end
   the loop's pause and Tick now, the readouts, and the theme toggle, in three groups with a hairline rule between each.
   Every readout that opens a page has a hover card of it; the theme toggle has one of the shown theme's palettes,
@@ -267,11 +281,13 @@ Rules:
   is in force, on the `status-blocked` tint, since every run waits on what the operator said, with ghost Edit, Renew,
   and Clear, since the header has no room for a sentence; a chore over its finding limit (`ChoreLimitBanner`, under its
   page's title), on the same tint, since only the operator can settle it, saying by how much and the two ways out, with
-  no button, since both ways out are the operator's words; and changes asked of a plan that no planner has started on
-  (`ChangesAsked`), on the `status-running` tint, since the loop acts on them next, never a muted line a request can
-  hide in; and on the system resources page, what is under pressure, on the worst pressure's tint, each concern in its
-  own pressure's color with what it costs and the way out under it, since the operator arrives from the header's
-  readout to ask exactly that.
+  no button, since both ways out are the operator's words; an installed example chore canopy now ships otherwise
+  (`ChoreDriftBanner`, under the limit's), on `surface-raised` with no status tint, since its copy runs on as
+  installed and nothing waits on it, naming both versions and `canopy chore diff NAME`; and changes asked of a plan
+  that no planner has started on (`ChangesAsked`), on the `status-running` tint, since the loop acts on them next,
+  never a muted line a request can hide in; and on the system resources page, what is under pressure, on the worst
+  pressure's tint, each concern in its own pressure's color with what it costs and the way out under it, since the
+  operator arrives from the header's readout to ask exactly that.
 - **Agent memory** (docs/design §28) shows only while a tier is on, and always says each tier's mode in words, never by
   color alone, so recorded memory is never taken for memory in use: the header's readout, `memory: recording` or
   `memory: in use`, opening the memory page, which is in no section; and a tier's band heading its panel, a chip naming
@@ -420,7 +436,10 @@ holds only the rules it all keeps; what each one does is written in its code. No
 
 Motion says something arrived or changed, and gives the page some life without asking for attention. It is short
 (at most 700ms), eased out (`cubic-bezier(0.2, 0, 0, 1)`), and never loops on anything but the logo, a running run,
-a skeleton, and fun (Fun, above). The keyframes and utilities are in `src/index.css`.
+a skeleton, a palette's stars, leaves, or water, and fun (Fun, above). A loop is the one exception to the length and
+the easing: it keeps the pace of what it draws, a breath, a star's twinkle, or a koi's swim, since a 700ms loop eased
+out would read as a flash. The
+keyframes and utilities are in `src/index.css`.
 
 - Route changes cross-fade through the `<ViewTransition>` around the outlet. The old page stays until the new one is
   ready, because navigations run inside React transitions. A transition that redraws part of a page, as a transcript's
@@ -467,9 +486,10 @@ Light, dark, and system, stored in `localStorage` under `canopy-theme` (absent m
 The blocking script in `index.html` sets the `dark` class, `color-scheme`, and `data-theme` on `<html>` before first
 paint; `src/theme/store.ts` keeps them current afterwards. Change one, change both: `theme-script.test.ts` runs the
 inline script and checks it against the store's key. Each theme's palette is kept the same way (`src/theme/palette.ts`)
-and set on `<html>` by the same script. What else the operator sets for this browser alone, the key that sends a
-reply, each list's order, and each fun setting, is kept under a `canopy-*` key of its own, synced across tabs, never
-in the journal.
+and set on `<html>` by the same script; a pick writes its own theme's alone, into what is stored at that moment, so
+another tab's pick not yet heard of, or a palette a newer build stored, is never overwritten. What else the operator
+sets for this browser alone, the key that sends a reply, each list's order, and each fun setting, is kept under a
+`canopy-*` key of its own, synced across tabs, never in the journal.
 
 ## Primitives
 
@@ -552,7 +572,9 @@ whole either side.
   its default buttons. One holding what its form would not send is `aria-invalid`, which draws its border in
   `status-failed`, and says why on its own line under it, as soon as it is typed, never only on submit. A field to
   search or filter with is a `SearchField`: a magnifier, the field, what it says at its end (a count), and a ghost clear
-  button while it holds text, in the place of what sits there empty. No page builds a field by hand.
+  button while it holds text, in the place of what sits there empty. A filter by an amount of money is an
+  `AmountField`, at a search field's height: a `$`, the amount, and the same clear button; it keeps only digits and
+  one decimal point of what is typed or pasted, so it has no invalid state to draw. No page builds a field by hand.
 - **`MarkdownField`** (`src/components/markdown-field.tsx`): a field the operator writes to an agent in, in the Markdown
   `RichText` draws and nothing more, from a `Toolbar` under the text and ⌘B and ⌘E, the rest typed, so what is written
   reads in the thread as it did in the field. It is one box, the text then the toolbar under a hairline, so Tab reaches
@@ -601,15 +623,16 @@ whole either side.
   long enough that a narrow column's still compares, filled in `muted-foreground` or the series' own fill; never a
   state's color, but for a failure rate, in `status-failed`, a share of the whole rather than of the column's largest:
   it says what is broken. It is the eye's, `aria-hidden`. Where a table's rows sum to a whole, a bar is its row's share
-  of the whole too, the percent on the cell's hover.
+  of the whole too, the percent on the cell's hover. A figure the page cannot say, a dash, is a share of nothing: it
+  draws no bar and keeps its cell, where a known zero keeps its empty bar.
 - **A sparkline** (`Sparkline`, `src/components/sparkline.tsx`) is a series drawn as a small `accent` line, where its
   trend is the point and a chart would be too much. Its scale is a chart's, 0 to `HEADROOM` over its largest; a point
   with no value breaks the line, and a lone one is a dot. It is `aria-hidden`: the words or the table beside it say
   what it draws.
 - **Report cards** head the reports page: a card per page under Reports, in the nav's order, each a link to its page
   over 30 days, the longest window every page offers, with the page's name in `panel-label` type, its description line
-  as the page gives it, and a sparkline of its by-day series where it has one. Each reads its own report, so one slow
-  read holds its own line's place alone.
+  as the page gives it, and a sparkline of its by-day series where it has one. Each reads its own report's summary,
+  the figures it shows without the report's lists, so one slow read holds its own line's place alone.
 
 ## Charts
 
@@ -676,10 +699,22 @@ reader, so no table repeats them.
   a stop inside a control would be a control in a control. What the operator acts on is in the text, never only in a
   tip. What a report's column or figure counts is a tip too, on its name (`Hinted`), with a muted dotted underline
   saying there is one. A `title` that explains rather than informs, a button's hint, stays a `title`.
-- **A link's page at a glance is a hover card** (`HoverCard`): more than a tip holds, a few rows of what the page it
-  opens shows, as each header readout shows its page. It opens on hover after half a second, and on the keyboard's
-  focus, and stays while the pointer moves onto it; a tap follows the link. Like a tip it is on `surface` with no
-  motion. Nothing in it is found only there: it is a preview of the page, never a place to act.
+- **A link's page at a glance is a hover card** (`Glance`): more than a tip holds, a few rows of what the page it opens
+  shows, as each header readout shows its page. It opens on hover after half a second, and on the keyboard's focus, and
+  stays while the pointer is on the link or on the card, so it can be read at leisure. It holds nothing to point at, so
+  the pointer passes through it and a link it covers still takes its click. A reference's card opens beside its link,
+  not under it, so the rows below stay in sight and a pointer going down a list leaves it. A tap follows the link. Like
+  a tip it is on `surface` with no motion. Nothing in it is found only there: it is a preview of the page, never a place
+  to act, so it holds no link and no control. **A reference named in a page has one**
+  (`src/components/ref-glances.tsx`): a run, a ticket, a tick, a task, a review, an epic, a chore, a run of a task or a
+  chore, and a PR, through its link (`RunLink`, `TicketLink`, and the rest). A row that is one link whole has its
+  subject's card too, as the rail's working rows do. The card leads with the reference whole, so one cut to fit its cell
+  is read there, after the dot of its state, with where it stands in a word in that state's color at the right; then its
+  name, a line of chips saying what kind of thing it is (a run's kind and persona, a review's impact and draft), a line
+  or three of what it said, a running run's steps as the meter the rail draws, and under a hairline its rows. It reads
+  what its page reads, and only once it opens, so a list of links reads nothing and the page behind a card is read by
+  the time the link is followed. Before the read lands it shows its reference over placeholders, and a failed read says
+  why. A link inside a card opens no card of its own.
 - **A list in time can be flipped**, oldest first or newest first, from its panel's header (`OrderToggle`): a ghost
   button before the count, an up-down arrow and the order it is in, in words (`newest first`). A list sorted by each
   row's latest activity rather than by when it began says so (`recently updated`, after GitHub's sorts): its first row
@@ -699,7 +734,8 @@ reader, so no table repeats them.
   sessions go and what waits on what. A subject's row is its latest run, which says where it stands, and under it
   `Show N earlier runs`, a `Disclosure` that opens the runs before it, each one line in the row's own columns. A ticket
   that asked, got its answer, and asked again is one blocked row, not two. The state filter goes by each subject's
-  latest run, as do the rail's working runs: a blocked run a later one followed waits on nothing. Under the page's
+  latest run, as do the rail's working runs: a blocked run a later one followed waits on nothing, and a subject that
+  waits on the operator is on a question's tint, its whole row, as the rail's is. Under the page's
   description, a line counts what runs against each `[capacity]` limit as the harness counts it, a full one in
   `status-blocked` with `full`. A ticket's page lists its runs flat (`RunsTable`), since every row there is the same
   ticket's.
@@ -726,7 +762,10 @@ reader, so no table repeats them.
   `epic:N`, its repositories, its goal's first line in the free column, how many of its breakdown's entries are filed,
   and the age, newest first. Above it, a `New epic` panel (`EpicSubmitForm`), the tasks page's form with the goal in a
   `MarkdownField` with its toolbar, since a goal runs to a paragraph: on success a toast says what the CLI says and the
-  form opens the epic's page; with no stream event for epics, the page reads the list again.
+  form opens the epic's page; with no stream event for epics, the page reads the list again. An outline **Attach a
+  file** in its row of fields holds files for the epic, listed under the goal as Attachments lists them, each with a
+  ghost ✕ named `Drop NAME`; each is checked as it is chosen against the limits `/api/meta` says, and the form takes
+  no submit while one is read. Both file controls are `type="button"`, so neither submits it.
 - **An epic** (`/epics/$id`) leads with its breakdown, since what is left to file is what the page answers: the board
   (`EpicBoard`), at the page's width, a table with a row per entry in the plan's order and a column for each part of it,
   headed, so an id reads by its column; the members fulfilling it, each its run's dot, key, and phase, or `none yet`,
@@ -777,8 +816,9 @@ reader, so no table repeats them.
   fixed word and a count are muted monospace, never a chip. A chip with a long word in a narrow column cuts it to fit,
   the whole word in its tip; none is stretched to its column. Its color is its `tone`, from the one map of them (`Chip`
   in `src/components/status.tsx`): its color's hairline over the same color's tint, so it holds its edge on a selected
-  row; `plain` in `muted-foreground`, else the status color of the state it marks, or a proposal's own hue. No chip is
-  colored by classes of its own.
+  row, and where a palette inks it, the ink in place of the hairline, never one line inside another. A palette may
+  print a plain one on the paper (`chip-plain`). `plain` in `muted-foreground`, else the status color of the state it
+  marks, or a proposal's own hue. No chip is colored by classes of its own.
 - **A status on a detail page** is its description's first word alone; the identity panel's header names the panel
   and nothing else, so the state is said once. A run's journal says `done` where a tick's and a chore run's say `ok`:
   each is the CLI's word for its own, kept as it prints it, and in a list's row both wear `status-done`.
@@ -819,16 +859,37 @@ reader, so no table repeats them.
   legend and a table of the same numbers under it, and its window the same segmented control. A window where nothing
   happened is one `Empty` line. The month chart's picked month is marked in the accent's tint, a click on a bar picks
   its month, and the table links each month for the keyboard; with no span picked the page fits the journal.
+- **The activity chart** (`ActivityChart`, the Reviews page's Who did what by day) is a lane per reviewer over the
+  window's days, where a `DayChart` would have to color by person, a series with no end: who is the lane, when the
+  day, and what the feedback fills. A lane is its reviewer's name with their window's total at the line's end, over a
+  row of days laid out as a `DayChart`'s are, as wide and as centered, so a day sits under the same day of the first
+  reviews chart above it. A day's bar stacks what the reviewer left on it, a segment 4px at least, on its lane's
+  baseline, a hairline. Every lane shares one scale, and the tallest bar says its sum over it, a `readout`, as a day
+  chart's peak does. A day far over the rest (`activityTop`) does not set the scale: its bar is drawn to the top with
+  a notch across it, the surface showing through, and its sum over it, so one busy day leaves the others their
+  heights. The busiest eight reviewers have a lane each and the rest share one, named for how many they are; a single
+  one past eight keeps their lane. The axis is under the last lane alone. The chart holds nothing the keyboard stops
+  on. Its table is a reviewer's day a row.
+- **A chart leaves the page** by `ChartExport`, a ghost `Export` button in its panel's header: its picture as a PNG
+  or an SVG, or copied as an image, and its numbers as CSV. The picture is drawn for the file, not taken from the
+  page: an SVG of shapes and escaped text alone, with its own title, caption, and legend, in the tokens of the theme
+  shown, each as hex (`tokenHex`), since other readers do not read oklch. A panel with nothing to draw has no button.
 - **The Reviews page's panels** each hold one thing: a chart is alone in its panel, and a table that answers a
   different question from the one beside it gets its own panel.
 - **The answer bar** (the checklist page's By item) is an item's answers as one rounded bar, each answer its share of
   the runs reminded in its answer fill, in `canopy checklist`'s order. Every bar is the same length, since the share is
   the point, not the count; the counts stay in the row's columns, and in words in the bar's tip and for a screen reader.
+  The runs given an item and never asked it stay out of the bar and the columns: a muted `+N unasked` beside its
+  reminded count, with why on its hover, only when N is not zero.
   A held or fixed count opens a `Popover` of the runs behind it, on a mouse's hover after half a second as a tip does,
   staying while the pointer moves onto it, and on a click, a tap, or the keyboard, which keep it until a click outside
   or Escape. A hover leaves the focus where it was.
 - **A table of PRs** (`PullRequestTable`, `src/components/pull-request-table.tsx`) is a report's per-PR table: the PR
   with its unit's phase, its ticket, then the page's own figures.
+- **A pick in a table** (the checklist page's items, the Skills and Tools reports' agents) is a row's name that narrows
+  the panel under it to that row: an accent link, the picked one on the accent's tint (`aria-current`), kept in the
+  search with `replace` and the scroll held, so the change is in view. The narrowed panel's header names what is picked
+  and links back to the whole; a table narrowed so keeps its columns, which mean what they did.
 - **The first-call chart** (the spend page's First calls by week) follows Charts but where a rate needs otherwise: a
   bar per local ISO week of one kind's series, as tall as the share of the week's first calls the cache served, its top
   the whole, so the axis means the same in every window, and every bar's rate over it, since there are few and the eye
@@ -973,18 +1034,41 @@ reader, so no table repeats them.
   the header's tick colors (`src/lib/ticks.ts`), then its id as a link, a `dry run` chip, how many decisions, its cost,
   tokens, and peak context, and when it ended; its summary under, from its id.
 - **A transcript** (`TranscriptPanel`) is a session's events as rows, in the order the runtime printed them, each with
-  its time from the session's first event. The agent's text keeps its line breaks, its reasoning muted and italic
-  under a `thinking` label, folded past four lines as rich text folds. A tool call is a native `<details>` whose line
-  says what it did and how it ended (`src/lib/transcript.ts`): a `RunDot` in `done` or `failed`, the tool's name, and in
+  its time from the session's first event. The rows hang on a thread, a hairline down the column of their marks, and
+  have no hairlines between them: a tool call's mark is its `RunDot`, the agent's words a ring, its reasoning a small
+  dot, a model call a diamond. A model call's line sits in a band of the canvas's color, so the rows between two bands
+  read as one turn. The agent's text keeps its line breaks, held to a paragraph's measure, and text that is JSON whole,
+  as a worker's result is, is colored as a call's output is; its reasoning is muted and italic
+  under a `thinking` label, its inline runs and code set as rich text's are (emphasis upright in the italic), folded
+  past four lines as rich text folds. A tool call is a native `<details>` whose line
+  says what it did and how it ended (`src/lib/transcript.ts`): a `RunDot` in `done` or `failed`, a muted icon for its
+  kind, read from its input's keys and never from its name (`toolKind`), the tool's name in medium weight, and in
   monospace a shell call's command after the directory it ran in, muted: on a run's page named from its repository
   inside the run's worktrees (`web $`, `web/src $`), whole in `status-blocked` outside them, so a call that wandered
   off stands out; the line whole on hover. Else the runtime's title, else its input's short values; under that, muted,
   its error's first line in `status-failed` or an output of one short line; then how long it took. A canopy command that
   printed a refusal is `failed`, with a `refused: <guard>` chip. It opens to its input and its output, JSON colored as
-  a tick's output is, every value as written. A model call is a muted line with its number, its tokens `in · out`, and
-  its cost, opening to its tokens by kind and the input and output sections By call shows, built only when opened. A
+  a tick's output is, every value as written. A model call is a muted line with its number, a short bar of what it was
+  sent beside the session's peak in the context chart's fills, its tokens `in · out`, and its cost, opening to its
+  tokens by kind and the input and output sections By call shows, built only when opened.
+  A call of canopy's own tools (`canopy_run_status`, a run's `result`, `messages`) reads as what it was, in prose where
+  another's line is monospace: a progress update's line is its summary, then what it did now, its steps done, and
+  `asks the operator` in `status-blocked`, and it opens to the card as it stood at that call (`RunProgress`), its
+  question's options lettered and none a button, since the record of a call answers nothing; a result's line is its
+  status as a chip and its summary's first line, opening to the summary as rich text, its question, and each
+  repository's PR; a messages call says how many of the operator's messages it heard. Every other tool of canopy's
+  (`canopyCall`, `src/lib/canopy-calls.ts`), the overseer's, the git tools, the reports, a chore's history, reads the
+  same way: what it is about in monospace, the rest of what it names muted as a command's flags are, what it does as
+  a chip (`status-blocked` for an attention item), the first line of what the agent said with it in prose, and under
+  that what canopy answered: its own words' first line, or how much it found (`12 lines in 3 files`). It opens to what
+  the agent said, whole, as rich text, and to what canopy answered where that reads better laid out: a `git log`'s
+  commits, a `git grep`'s lines by file, the items `review-items` read, an untrusted author's marked. A `git diff`'s
+  output is tinted in place as a review's diff is, every character as written. A tool this does not know keeps its
+  input's values on its line. Each keeps its input and output under, as written. A
   runtime error is tinted `status-failed`. The header has the session id, then a hairline rule and the modes: the
-  order, By call, and All open, a `Toggle` that opens every call. Above the rows, how many tool calls, failed and
+  order, By call, Thinking, and All open, a `Toggle` that opens every call. Thinking keeps only the agent's thinking, in
+  order, and the search searches it alone; it and By call turn each other off, and it is offered, and holds, only
+  where the session has thinking and other events too. Above the rows, how many tool calls, failed and
   refused ones, and model calls, and at that line's end a search field (`Find lines`), which keeps only the rows with
   a line that holds it, every character taken literally, says how many that is, and marks its matches on the accent's
   tint as the search page's are; a tool call whose input or output holds it opens to it, and a search nothing matches
@@ -999,8 +1083,9 @@ reader, so no table repeats them.
   whole is 80,000 elements, in a `PanelScroll` of most of the window's height, so the panels after it stay in reach;
   after them a fold, a row with a ghost `xs` button in a diff's fold's words (below), draws the next 1,000, and only
   adds. A search still reads every entry, drawn or not. The search redraws the rows in a transition behind the field
-  (`inPage`), so a key typed never waits on them. A row shown from the chart or `ended on` is drawn first, with every
-  row before it.
+  (`inPage`), so a key typed never waits on them; until they catch up, the count, a polite live region, says
+  `searching…`, and the last search's rows stay, dimmed to 60%, as the search page's hits do. A row shown from the
+  chart or `ended on` is drawn first, with every row before it.
 - **A transcript's context** (`ContextChart`, `contextShape` in `src/lib/transcript.ts`) sits between the counts and
   the rows once a model call has its tokens. Its line, in the counts' band: a `context` label, the peak, the largest
   single addition as a button in the accent with its tokens and the call it grew, and at its end `Show chart`, a
@@ -1012,9 +1097,9 @@ reader, so no table repeats them.
   grew, sits raised, and a line under the chart says what grew it: the step on the call before, then what that call
   printed, largest first, each its share of the step by its characters, at most five and then how many more; the first
   call's line splits it into the prompt and the runtime's own. Each entry named is a button that shows its row, open or
-  closed: it turns By call and the search off, scrolls the row to the window's middle, focuses it, and sets it on the
-  accent's tint. A session with fewer than two calls the runtime counted tokens for has the line alone, with no chart:
-  one bar says nothing the line does not.
+  closed: it turns By call, Thinking, and the search off, scrolls the row to the window's middle, focuses it, and
+  sets it on the accent's tint. A session with fewer than two calls the runtime counted tokens for has the line alone,
+  with no chart: one bar says nothing the line does not.
 - **A tick's output** (`TickOutputPanel`, `src/components/raw-output.tsx`) is the overseer's file as written, under the
   tick's transcript, and **a run's output** (`RunOutputPanel`) its log the same way: one muted line naming the file
   until `Show output`, a `Disclosure` in the header, opens it. A tick that kept no file has no Output panel: its
@@ -1044,8 +1129,10 @@ reader, so no table repeats them.
   on the left, the pages by group (`SOURCES`), the page shown in the accent, once the pane holds it and the article's
   whole measure, else folded into a `Guide pages` toggle above the page; in the middle, the article at `max-w-3xl`, in
   a document's type (Primitives), each `##` a section under a hairline and each heading a link to itself on hover, and
-  at its foot Previous and Next; on the right, once the pane holds that too, `On this page`. So the article never
-  narrows as the window widens: a column comes in only where the article keeps its measure. It reads what rich text
+  at its foot Previous and Next; on the right, once the pane holds that too, `On this page`, the section being read in
+  the accent. So the article never narrows as the window widens: a column comes in only where the article keeps its
+  measure. Both side columns stay under the header as the page scrolls, and one taller than the window scrolls on its
+  own, so its last entry is always in reach. It reads what rich text
   reads, headings as real headings with their anchors as ids, and labelled links in the accent: to a guide page, a
   heading, a section of the UI, or the web in a new tab. A link to anything else stays characters, and `guide.test.ts`
   fails on it. A page opens with `# Title` and then a lead, says what the operator sees and does in the UI's own words
@@ -1285,19 +1372,16 @@ reader, so no table repeats them.
   there, the row lights once. A filter field over the form, kept in `?q=` as a list's is, narrows the rows to those
   whose label, key, or band's blurb holds it, and says how many; a row with an unsaved change stays whatever it says, so
   a change is never hidden, and the index dims a band left empty. Escape there empties it, since the usual visit is one
-  row and out. A key at its strictest shows its value as text beside a lock, and how it loosens, never a control with
-  every other choice disabled, which reads as broken; a band of keys that only get stricter says so once, with a lock,
-  in its header, and a switch is named for what it does, never `on`. Dropping an entry only the file adds back, an
-  authorized replier or a list's last, asks first, inline. A list keyed by repository lists only the repositories with a
-  value of their own and a repository picker to give another one, so a workspace of many repositories does not get a
-  field per repository. A changed row wears an accent hairline at its start and its old value in its meta line. A row
-  whose value is not its default says the default, and offers a reset where the page may take it there (within its
-  bound, or toward stricter); a reset is an ordinary change, listed and saved as any other. One save bar, sticky at the
-  page's foot, appears once something changed, so the page at rest shows no actions it cannot take and a change far down
-  the page is never left unseen; its height is held at the page's end, so its coming moves nothing. It lists each change
-  as `key: old → new`, folding the rest past a few, and warns when a change is one only the file undoes, before Discard
-  and Save. A save reads the file again, and the bar stays while its `Notice` keeps what the save did over the fresh
-  form.
+  row and out. A switch is named for what it does, never `on`. A list of names is a checkbox for each entry and a field
+  that adds one, Enter there adding the name and never saving the form. A list keyed by repository lists only the
+  repositories with a value of their own and a repository picker to give another one, so a workspace of many
+  repositories does not get a field per repository. A changed row wears an accent hairline at its start and its old
+  value in its meta line. A row whose value is not its default says the default, and offers a reset where the page may
+  take it there (within its bound); a reset is an ordinary change, listed and saved as any other. One save bar, sticky
+  at the page's foot, appears once something changed, so the page at rest shows no actions it cannot take and a change
+  far down the page is never left unseen; its height is held at the page's end, so its coming moves nothing. It lists
+  each change as `key: old → new`, folding the rest past a few, before Discard and Save. A save reads the file again,
+  and the bar stays while its `Notice` keeps what the save did over the fresh form.
 - **A page of the operator's files** (`InstructionsForm`, `/settings/instructions`, linked from Settings as a config
   page is): a panel per file, all shown at once, each saved from its own foot, since each save is a write of its own,
   never one save bar for the page. The index beside them is a config page's: each entry its panel's anchor, marking a
@@ -1334,13 +1418,20 @@ reader, so no table repeats them.
   would take: the model chosen now, when it is not one, is a disabled item with why under it in `status-failed`, and a
   model gone from the list marks its trigger in `status-failed`, as its attention item's chip is. A list that cannot be
   read says why, offers no model, and has a `Read again` item. While a choice saves, its trigger is `aria-busy` and
-  `aria-disabled`, never `disabled`, so the focus the list hands back stays on it.
+  `aria-disabled`, never `disabled`, so the focus the list hands back stays on it. Settings' Models panel
+  (`src/components/config-models.tsx`) is the same menu on each key of `[runtime.models]`, read as it opens, then
+  what the key covers in muted `text-xs`, which the confirmation takes the place of; the chores' rows under a
+  hairline are read only, plain monospace with no button, so what can be picked and what cannot never look alike.
 - **Attachments** (`src/components/attachments.tsx`, DESIGN §22) are a section with a `panel-label` heading, under the
-  verbs at the foot of a ticket's or a task's conversation, beside the reply that says what to do with them: each file
-  a row of its name in monospace, its size muted, and a ghost `icon-xs` ✕ named `Remove NAME`; an outline `xs` **Attach
-  a file** beside the heading opens the browser's file picker. A muted line says how much of the limits it holds. The
-  page refuses a file over the bound or not UTF-8 before sending it, as an `ApiError` naming the CLI's guard, so it
-  reads in the `Notice` as the server's refusal would.
+  verbs at the foot of a ticket's, a task's, or an epic's conversation, beside the reply that says what to do with
+  them: each file a row of its name in monospace, its size muted, and a ghost `icon-xs` ✕ named `Remove NAME`; an
+  outline `xs` **Attach a file** beside the heading opens the browser's file picker, which takes several. A muted line
+  says how much of the limits it holds, and that files may be dropped here. The whole section is the drop target, the
+  one in the UI: while files are dragged over it, it sits on the accent's tint inside a dashed accent outline, the
+  line says in the accent where they would go, and nothing moves. The page refuses a file over a bound, one too many,
+  a name taken, not UTF-8, holding a NUL, or blank before sending it, as an `ApiError` naming the CLI's guard, so it
+  reads in the `Notice` as the server's refusal would. Of several files each is taken or refused by itself: one line
+  says what was attached, the first refusal is under it, and a line in `status-failed` counts the rest.
 - **A limit something is stuck at** (`GrantLimits`) sits under a ticket's actions, after its reply, but under the run on
   a broken run's item, which asks for another try first, and in the foot of a PR's Pull request panel. While something
   is stuck it is a block on the `status-failed` tint, the color its `attempt_limit` chip wears, so it stands out from
@@ -1350,17 +1441,21 @@ reader, so no table repeats them.
   is something to type. What the grant did goes under the rows (`Notice`), untinted once nothing is stuck; the row
   leaves once the limit is above its runs. A limit with room left shows nothing.
 - **A review request** (`ReviewRequestForm`, `ReviewRequestStatus`) is how the operator has canopy review a PR the loop
-  does not own (DESIGN §21). The reviews page leads with a `Review a PR` panel above the list, whose form is one column
-  capped at `max-w-3xl`: the PR's URL in a monospace field, and under it a line it always holds, so nothing below moves
-  as it changes: the PR's reference once canopy would take the URL, that it is not a PR's URL, before it is sent, or,
-  empty, that a link into the PR will do. Then the notes, always open since the operator often has some, under a
-  sentence-case field label, never a `panel-label`. Then who reviews it, one row with nothing folded: `Persona` and its
-  menu, `Model` and its menu (A choice of model), and at the row's end `Review`, the form's primary, with its keycap
-  and the CLI's command on hover. The form ends on one quiet line saying its review is a draft that posts nothing until
-  published, which a refusal replaces. On success the form opens the PR's page. It takes no repository: the overseer
-  finds the PR's. A PR with an open request wears a `requested` chip after its review in the list. On a PR's page the
-  request is a line in the foot of its Pull request panel, with an outline `Stop` while it is open, or how it ended;
-  while none is open on a PR the loop does not own, the line's end holds the menus and an outline `Review this PR`.
+  does not own (DESIGN §21). The reviews page leads with a `Review a PR` panel above the list. Its form is the same two
+  rows at every width, with no breakpoint, so the page and the review dialog differ only in how wide they are. The first
+  row is its fields: the PR's URL in a monospace field, then the notes, always open since the operator often has some,
+  one line high and as tall as what is written in them, named by their placeholder as the tasks form's fields are; the
+  notes go under the URL only where the two do not fit side by side, in a very narrow window. The second row starts,
+  under the URL, with a line it always holds, so nothing moves as it changes: the PR's reference once canopy would take
+  the URL, that it is not a PR's URL, before it is sent, or, empty, that a link into the PR will do. At the row's other
+  end, the fields' right edge, is who reviews it, with nothing folded: `Persona` and its menu, `Model` and its menu (A
+  choice of model), then `Review`, the form's primary, with its keycap and the CLI's command on hover; in a box too
+  narrow for both, as the dialog's is, they go under the line. The form ends on one quiet line saying its review is a
+  draft that posts nothing until published, which a refusal replaces. On success the form opens the PR's page. It takes
+  no repository: the overseer finds the PR's. A PR with an open request wears a `requested` chip after its review in the
+  list. On a PR's page the request is a line in the foot of its Pull request panel, with an outline `Stop` while it is
+  open, or how it ended; while none is open on a PR the loop does not own, the line's end holds the menus and an outline
+  `Review this PR`.
 - **A review** (`/pull-requests/reviews/$id`) is canopy's shadow PR review, kept in the journal (D114); on a PR the loop
   does not own it is also a draft the operator may publish, word for word, as their own (A review's draft). The page
   holds the review's fields, its findings as a list linking to each one's card, and the diff, a panel per file. Its
@@ -1369,7 +1464,17 @@ reader, so no table repeats them.
   came for, then the `harness` line when the harness decided the status, then the verdict, in its worst finding's color
   with its impact chip (its one home), the PR, with the PR's other reviews on a muted line under it, the ticket, the
   commit, when it ended, and what it spent. A diff is a monospace table: the old and new line numbers, the `+` or `-`
-  in `diff-add` or `diff-del`, and the line, its row on that token's tint; a hunk's header on `surface-raised`; long
+  in `diff-add` or `diff-del`, and the line, its row on that token's tint. The numbers are a gutter, as narrow as the
+  file's longest number, a hairline between it and the code; a side no line is on has no column, so a new file's code
+  starts a column sooner. A hunk's header, on `surface-raised`, is git's own line, `@@ -4,6 +4,8 @@` with what follows
+  it, its ranges from the lines' numbers, so the row says where the hunk is even when git names no function. Where
+  added lines follow removed ones, each removed line is paired with the next added one like it
+  (`src/lib/diff-words.ts`), and the words the two do not share, in order, wear a second layer of the tint, 25%, each
+  edit its own mark, a phrase rewritten one mark, in `foreground`: no
+  `syntax-*` color reads at 4.5:1 on both layers, and the plain ink is part of the mark. Lines too unlike to be one
+  line edited keep their row's tint alone. A file's header leads with its name, its directory muted and cut first
+  when the path is too long, then the lines it adds and removes in `diff-add` and `diff-del`, as a run's file list
+  counts them; it is a sticky `PanelHeader`, so a long file keeps its name in view. Long
   lines scroll sideways inside the panel, while a finding's card and a fold keep to the panel's width at its left edge,
   so one long line never carries a card's text out of reach. The code is colored by the file's language
   (`src/lib/languages.ts`) in the `syntax-*` tokens, each read at 4.5:1 on an added or removed line's tint too; Shiki
@@ -1382,13 +1487,28 @@ reader, so no table repeats them.
   button, `Show 60 hidden lines`, which draws the next step; a fold only adds, as rich text's `show N more lines` does,
   so it is a plain button, not a `Disclosure`. The panels take any card anchored at a line (`DiffPanels`), so a PR's
   threads sit on a run's diff as findings do on a review's. A file's panel folds away whole on `Hide diff`, a
-  `Disclosure` at its header's end, to its header and a muted line counting what it hides. Above the first file, an
-  outline `xs` button names the file types shown and opens a menu of them, each a checkbox item, so several flip in one
-  go; a link from the findings list to a card ticks its file's type and opens its panel, so a link never lands on
-  nothing. A finding's card (`FindingCard`) sits right under the line it names, or under its file's header when the
-  diff does not show the line, or in a Not in the diff panel after the files. A card holds its number, its severity as
+  `Disclosure` at its header's end, to its header and a muted line counting what it hides. Before it, a `viewed`
+  checkbox marks the file read and folds it; the mark is on the file's change (`src/lib/viewed-files.ts`), kept in
+  this browser, so a file viewed starts folded on the next visit and a file whose diff has changed since is unmarked.
+  A diff of more than one file lists them (`FileList`, `src/components/diff-files.tsx`): a picker, narrowed by what a
+  path holds, of each file with a check once viewed, its cards counted, and its lines, which brings the one picked to
+  the top of the page. It opens from an outline `xs` button above the first file, `5 files, 2 viewed`, and from a
+  ghost icon button in every file's header, which is sticky, so another file is one click from anywhere. At the row's
+  end a segmented control, `unified` or `split`, as tall as the buttons beside it, lays every diff out
+  (`src/lib/diff-layout.ts`), kept in this browser. Split sets the old side beside the new, each removed line across
+  from the added line the changed words pair it with, so an edit is read left to right, and wraps its lines where
+  unified scrolls them. A file with lines on one side only, a new file, stays one column. Above the
+  first file, an outline `xs` button names the file types shown and opens a menu of them, each a checkbox item, so
+  several flip in one go; a link from the findings list to a card ticks its file's type and opens its panel, viewed or
+  not, so a link never lands on nothing. A finding's card (`FindingCard`) sits right under the line it names, or under
+  its file's header when the diff does not show the line, or in a Not in the diff panel after the files. Under its
+  line a card is a band of the row on `surface-raised`, edge to edge between the row's hairlines, with no frame of its
+  own and no location: the file's header and the line above it say where it is, and a box inside the row inside the
+  panel is one frame too many. Anywhere else it is a box, and says its location. A draft's card keeps its frame under
+  a line too, since its edge says whether it waits. A card holds its number, its severity as
   a chip (`blocking` in `status-failed`, `major` in `status-blocked`, as the attention list's reasons; `minor` plain),
-  its title, its location, and its detail as rich text, with `dismiss` at the end of its head line; a dismissed one has
+  its title, and its detail as rich text in `foreground`, held to a width a line is read at, since what a finding
+  says is what the card is for; `dismiss` is at the end of its head line; a dismissed one has
   a `dismissed` chip, its title muted, `undo` in place of `dismiss`, as on a chore's finding. On a review of one of the
   loop's own PRs, each finding in the list the operator has not dismissed has a checkbox before its number, and under
   the list `send to a worker` sends the ticked ones together, as `canopy send` does. The list of reviews is a
@@ -1422,9 +1542,10 @@ reader, so no table repeats them.
 - **A PR** (`/pull-requests`, `/pull-requests/pr?url=`) has a section of its own. A PR's row: where it stands, which is
   the run working it now while one does, then its latest review and its verdict, in its worst finding's color (`not
   reviewed` muted), its draft's chip, and `requested` while the operator's request is open; the PR; its unit's phase as
-  a chip; then its ticket and title in the free column, and its age. The ticket shares the free column with its title:
-  a column of its own would not fit a 1280px window. Its page: the PR's name as the title, then its own title as its
-  worker reported it, else its ticket's, with its phase as a chip; its description is where it stands, as its row leads
+  a chip; then its ticket and title in the free column, with its unsent drafts' chip, and its age. The ticket shares
+  the free column with its title: a column of its own would not fit a 1280px window. Its page: the PR's name as the
+  title, then its own title as its worker reported it, else its ticket's, with its phase as a chip; its description is
+  where it stands, as its row leads
   with it, and for a PR canopy only reviews, `canopy only reviews it`, said there alone. A link out follows, saying
   where it goes rather than repeating the title. Then panels: its fields, with a grant of another review in its foot
   when it is at its review limit; its review threads when canopy has read them or holds a draft for it, led by its
@@ -1458,7 +1579,8 @@ reader, so no table repeats them.
   its own (`proposal-*`), so `change`, the one that edits code, stands out, `decline` and `ask` sit apart from it and
   from each other, and `leave`, which does nothing, stays plain. Then the diff (`DiffPanels`), each thread's card
   (`ThreadCard`, `surface-raised`) under its line, under its file's header when outdated or off the diff, and a `Not in
-  the diff` panel for the rest. A thread's card: where it is in muted monospace, `outdated` and `resolved` chips, each
+  the diff` panel for the rest. A thread's card: where it is in muted monospace, unless it is under its line, as a
+  finding's is, `outdated` and `resolved` chips, each
   comment's author, a `bot` chip, `sent by you` on one the operator sent, its age, a `LinkOut` to it, and its body as
   `MemoryText`, plain, never Markdown or a link; a draft's text the same. A thread the feedback plan covers carries its
   proposal above its drafts (`PlanProposal`, an inset rule on the thread's card, not a card of its own); a `change` its
@@ -1478,7 +1600,17 @@ reader, so no table repeats them.
   (`Notice`), in `canopy draft`'s words, and a toast says what a send did as well, since a send speaks for the operator
   outside canopy and the line under the card leaves with its attention item at the next tick. A ticket's own drafts
   (`TicketDrafts`) are a `Drafts for the ticket` panel under the ticket page's grid, shown only when it has any, each
-  card naming the issue it goes to in monospace, as text and never a link, since a worker named it.
+  card naming the issue it goes to in monospace, as text and never a link, since a worker named it. Outside those
+  pages the drafts that wait on the operator (unchecked, waiting, or staged, as the attention list counts them) are a
+  count: `UnsentDraftsChip`, a `status-blocked` chip with the reply icon and `4 drafts`, after the title in a PR's row
+  and a ticket's, a link to where they are sent, and in a list too narrow for its columns its icon and number alone.
+  The drafts page (`/pull-requests/drafts`, under Pull requests in the nav, with the count in `status-blocked` beside
+  its item, and linked over the PRs list as `Drafts, 4 unsent`) lists them all in one panel, a group per PR or ticket,
+  the longest waiting first: a head line of the PR, its ticket and title, the count as a chip, the oldest draft's age,
+  and an outline `Read and send` to the PR's page; then a `thread-draft` row per draft, as the PR's own list has, ending
+  in what the draft is. A ticket's own drafts are their cards there, with their verbs, since each is sent alone; a PR's
+  are never sent from the list, since they go as one review beside the threads they answer. A link to a draft's card
+  or to a PR's list of drafts from another page is scrolled to once the threads are read.
 - **Search** sits atop the nav on every page (`SearchBox`, a `SearchField`): a magnifier, the field, and `/` in a
   keycap, its shortcut from anywhere but a text field; while the field holds text, a ghost clear button takes the
   keycap's place. An empty field empties the search page if it is open, and leaves any other page as it is. Enter on a
@@ -1489,6 +1621,15 @@ reader, so no table repeats them.
   dimmed to 60%. While empty, the field's end also holds the jump palette's keys in a keycap that opens it. After the
   journal's panels come the runtime's sessions' two, outside canopy then canopy's, each only with hits, their rows the
   Sessions page's with the words marked in the title; a subagent's, found apart from its parent, carries its chip.
+  A session found by what it said has one line under its title, why it was found: its snippet in muted `text-sm`, the
+  words marked as a hit's are and nothing linked, then after a middle dot, in `text-xs`, what else the hit says
+  (`2 more messages hold the words`, and `indexed in part`, dotted under, its tip saying what that costs). The dot
+  stays with the snippet's end, so a note that wraps starts its line clean; the command that reopens the session
+  comes last. At `text` a panel's count reads `best 20`, not `newest 20`, since its hits are ranked, and the page's
+  lede says what sessions said is searched too. While the index may miss a session (not built, still building, failed,
+  or built under another `sessions.exclude`), a muted line at the panel's foot says how far it has come, leading with
+  that it is still indexing; when neither panel has a hit then, one `Sessions` panel holds an `Empty` row saying no
+  session was found yet over that foot, so no hit is not read as no such session.
 - **The Sessions page** (`/workspace/sessions`, `SessionRows`) lists the runtime's sessions under Workspace, beside the
   runs: one panel, its header naming whose they are, with the group word `whose` and two filter chips, `outside canopy`
   (the default) and `canopy's`, then, each after a hairline, an `archived` toggle chip (`aria-pressed`), while the list
@@ -1500,8 +1641,23 @@ reader, so no table repeats them.
   it is narrowed, and the command that reopens it under its title, a `Copyable` that wraps at spaces first and shows its
   button while the row is hovered or focused, named for the session. A subagent's row follows its parent's, marked by
   its `subagent` chip, which names the parent to a screen reader; titles are not indented, so every title starts at the
-  same place. A line under the list, in muted text, says how far the loop's read has come, and holds the one link to the
-  longest list and back. At `sessions.search = "off"` the panel is one `Empty` saying how to turn it on, and the header
+  same place. Under the header, in a `search` row as the tickets' filter is, a `FilterField` kept in `?q=` finds among
+  the sessions the filters list (`Find by title`, or at `text` `Find by title or what was said`), each keystroke asking
+  the server: the rows are then a search's hits, words marked, snippet under the title, a subagent's in a row of its
+  own, and at `text` the count reads `best`; with none, the `Empty` says what no session holds, or that the index may
+  yet. At the same row's end, over the costs it narrows, a `CostFilter` kept in `?cost=` (`gte:5`) holds the list to a
+  cost, and reads as a sentence: the group word `cost`, a `ToggleGroup` of the four comparisons in words (`less than`,
+  `at most`, `more than`, `at least`, the last on until another is picked; never their signs, since `<` and `≤` read
+  alike at that size), and an `AmountField`. It filters nothing until an amount is typed; the rows are then each
+  session within the bound, a subagent's in a row of its own, each cost in the foreground, since it is what the list
+  was narrowed by, and an empty list says the bound. The find field stops at a readable width rather than filling the
+  row. A search
+  page's panel of sessions links to it with the same words (`find in Sessions`, in the accent, before
+  the count). A line under the list, in muted text, says how far the loop's read has come, and holds the one link to the
+  longest list and back; at `sessions.search = "text"` a second line in the same foot, under no rule of its own, says
+  the same of the index: while its first build goes on, that it is still indexing, how many sessions so far, and how
+  far back; once built, what it holds and up to when; then its size and its last read. At
+  `sessions.search = "off"` the panel is one `Empty` saying how to turn it on, and the header
   holds no count.
 - **The jump palette** (`JumpPalette`, `src/components/shell/jump-palette.tsx`) jumps to a ticket from anywhere: `⌘K`
   opens and closes it, from a text field too, as a `Dialog` in the window's top sixth over the canvas. Its field is over

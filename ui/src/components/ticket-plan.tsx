@@ -126,9 +126,9 @@ function emptyText(plans: TicketPlans): string {
 
 /**
  * The plan's state in a sentence or two, its page's description: the run that wrote it, its approval, what changed in
- * its file since, how much work its planner judged it, what comes next, and where its file is. Its status and age are
- * its panel's header, and changes asked are the band under the page's header (`ChangesAsked`); with no plan, its panel
- * says what comes, and this says nothing.
+ * its file since, how much work its planner judged it, whether canopy counts it large, the split its planner
+ * recommends, what comes next, and where its file is. Its status and age are its panel's header, and changes asked are
+ * the band under the page's header (`ChangesAsked`); with no plan, its panel says what comes, and this says nothing.
  */
 export function PlanState({ plans }: { plans: TicketPlans }) {
     const newest = plans.newest
@@ -143,6 +143,19 @@ export function PlanState({ plans }: { plans: TicketPlans }) {
     const next: [string, ReactNode][] = []
     if (plan.effort !== null) {
         next.push(['effort', `Its planner judged it ${plan.effort} work.`])
+    }
+    if (plan.large && plan.steps !== null) {
+        next.push(['large', `It is large, at ${String(plan.steps)} steps.`])
+    }
+    if (plan.split === 'recommended') {
+        next.push([
+            'split',
+            <span key="split">
+                Its planner recommends a split
+                {plan.split_reason === null ? '.' : ': '}
+                {plan.split_reason !== null && <LinkedText text={plan.split_reason} />}
+            </span>,
+        ])
     }
     if (plans.planning !== null) {
         next.push(['planning', `Run ${plans.planning} is writing a new plan.`])

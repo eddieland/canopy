@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from canopy.core import conversation, db, item_numbers, records, sql
 from canopy.core.vocab import Decider, ReviewItem, ReviewState
@@ -45,9 +45,9 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: How many items a move's rationale names before it counts the rest.
-NAMED = 5
+NAMED: Final = 5
 #: What a move past items that need no handling says of them.
-NEEDS_NO_HANDLING = "past what needs no handling"
+NEEDS_NO_HANDLING: Final = "past what needs no handling"
 #: A cursor the harness moves: the ticket's `comment` or `message` cursor, or a unit's `review` or `ci` cursor.
 type Cursor = Literal["comment", "message", "review", "ci"]
 
@@ -226,7 +226,7 @@ def _review_items(
     named = {(r.item, r.id): _needs_none(r, trust, comments, reviewed) for r in reviews}
     found = [_Item(r.number, named[r.item, r.id] or _wrapper(r, reviews, named)) for r in reviews]
     runs = sql.select("number").from_("review_runs").where("pr_url = ? AND number IS NOT NULL", url)
-    found.extend(_Item(int(row[0]), None) for row in sql.execute(conn, runs))
+    found.extend(_Item(number, None) for number in records.fetch_values(conn, int, runs))
     return found
 
 

@@ -16,7 +16,7 @@ run, since their answer may be attention rather than a run.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, overseer_runs, recorded_runs
 from canopy.core.vocab import Decider, Phase, ReviewRunStatus
@@ -33,11 +33,11 @@ if TYPE_CHECKING:
     from canopy.runs.reconcile import Capacity
 
 #: Where a ticket that holds no row that dispatches goes: after every one that does.
-UNRANKED = len(Rank)
+UNRANKED: Final = len(Rank)
 #: Where the due chores go: after every other subject.
-CHORES_RANK = UNRANKED + 1
+CHORES_RANK: Final = UNRANKED + 1
 #: The rows that are new work: a run for one only starts work, so with no worker free it waits (DESIGN §40).
-NEW_WORK = frozenset({Phase.READY, Phase.BLOCKED})
+NEW_WORK: Final = frozenset({Phase.READY, Phase.BLOCKED})
 
 
 @dataclass(frozen=True)

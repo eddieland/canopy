@@ -10,17 +10,17 @@ from __future__ import annotations
 import importlib
 import sys
 from collections.abc import Sequence
-from typing import override
+from typing import Final, override
 
 import click
 
 from canopy.cli.common import Obj
 from canopy.core import config, db
-from canopy.infra import procs
+from canopy.infra import distribution, procs
 
-# Each top-level command's module under canopy.cli and the attribute that holds it. A new command goes here; a test
-# fails on one defined in a command module but listed nowhere.
-COMMANDS: dict[str, tuple[str, str]] = {
+#: Each top-level command's module under canopy.cli and the attribute that holds it. A new command goes here; a test
+#: fails on one defined in a command module but listed nowhere.
+COMMANDS: Final[dict[str, tuple[str, str]]] = {
     "init": ("setup", "cmd_init"),
     "skill": ("setup", "cmd_skill"),
     "completion": ("setup", "cmd_completion"),
@@ -31,6 +31,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "tick": ("loop", "cmd_tick"),
     "status": ("loop", "cmd_status"),
     "decisions": ("loop", "cmd_decisions"),
+    "waiting": ("waiting", "cmd_waiting"),
     "agreement": ("agreement", "cmd_agreement"),
     "spend": ("spend", "cmd_spend"),
     "sessions": ("sessions", "cmd_sessions"),
@@ -64,6 +65,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "archive": ("plans", "cmd_archive"),
     "memory": ("memory", "memory_group"),
     "config": ("settings", "config_group"),
+    "instructions": ("instructions", "instructions_group"),
     "draft": ("drafts", "draft_group"),
     "_run": ("runs", "cmd_run"),
     "task": ("tasks", "task_group"),
@@ -146,7 +148,7 @@ def main(argv: Sequence[str] | None = None, runner: procs.Runner | None = None) 
 
 
 @click.group(cls=LazyGroup, invoke_without_command=True, context_settings={"help_option_names": ["-h", "--help"]})
-@click.version_option(package_name="canopy", prog_name="canopy", message="%(prog)s %(version)s")
+@click.version_option(package_name=distribution.NAME, prog_name="canopy", message="%(prog)s %(version)s")
 @click.pass_context
 def cli(ctx: click.Context) -> None:
     """Unattended, local agent loop driven by your issue tracker."""

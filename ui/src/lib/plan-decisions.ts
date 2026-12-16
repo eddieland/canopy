@@ -16,7 +16,7 @@
 export interface PlanOption {
     /** Its letter, `A` for the first. */
     letter: string
-    /** What it says, after its letter, with its Markdown bold dropped. */
+    /** What it says, after its letter, as the planner wrote it, its whitespace collapsed; a page sets its Markdown. */
     text: string
 }
 
@@ -165,7 +165,7 @@ function read(draft: Draft, line: string): void {
     const option = OPTION.exec(line)
     if (option !== null) {
         const [, letter = '', chosen, text = ''] = option
-        draft.options.push({ letter: letter.toUpperCase(), chosen: chosen !== undefined, text: plain(text) })
+        draft.options.push({ letter: letter.toUpperCase(), chosen: chosen !== undefined, text: collapsed(text) })
         draft.open = true
         return
     }
@@ -174,7 +174,7 @@ function read(draft: Draft, line: string): void {
         return
     }
     if (last !== undefined && draft.open && /^\s{2}/u.test(line)) {
-        last.text = plain(`${last.text} ${line}`)
+        last.text = collapsed(`${last.text} ${line}`)
         return
     }
     draft.open = false
@@ -206,9 +206,15 @@ function finish(draft: Draft | undefined, found: PlanDecision[]): void {
     })
 }
 
-// Words as the page shows them: their whitespace collapsed and Markdown's bold dropped, its code spans kept.
+// A question as the page shows it, and an answer quotes it: its whitespace collapsed and Markdown's bold dropped, its
+// code spans kept. A heading needs no bold, and a quote cut short could split a marker.
 function plain(text: string): string {
-    return text.replaceAll('**', '').replaceAll(/\s+/gu, ' ').trim()
+    return collapsed(text.replaceAll('**', ''))
+}
+
+// Words with their whitespace collapsed: an option, which the page sets as the planner wrote it (`InlineText`).
+function collapsed(text: string): string {
+    return text.replaceAll(/\s+/gu, ' ').trim()
 }
 
 // A question as an answer quotes it: cut to `MAX_QUESTION` characters, at a word when one ends near the cut.

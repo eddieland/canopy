@@ -5,12 +5,12 @@ import json
 import re
 import ssl
 import threading
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, Final, override
 from unittest import mock
 
 import canopy_http
@@ -30,7 +30,7 @@ from canopy_http import (
 #: Set when a `slow` answer may be given: the server holds it until the test that asked for one is done with it.
 RELEASED = threading.Event()
 #: No pause between tries, so a test that sends again takes no time over it.
-QUICK = Retry(pauses=(0.0, 0.0))
+QUICK: Final = Retry(pauses=(0.0, 0.0))
 
 
 @dataclass
@@ -209,7 +209,7 @@ def test_a_request_that_never_left_is_sent_again_even_a_write() -> None:
 
 
 @pytest.mark.parametrize(("drawn", "pauses"), [("low", [0.5, 1.5]), ("high", [1.5, 4.5])])
-def test_each_pause_is_moved_at_random_by_up_to_its_jitter(drawn: str, pauses: list[float]) -> None:
+def test_each_pause_is_moved_at_random_by_up_to_its_jitter(drawn: str, pauses: Iterable[float]) -> None:
     """A pause of 1 second is one of 0.5 to 1.5 by default, so programs that failed together spread their tries."""
 
     def draw(low: float, high: float) -> float:

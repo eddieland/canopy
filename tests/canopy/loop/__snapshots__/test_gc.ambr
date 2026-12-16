@@ -5,6 +5,7 @@
   
   kind                unit            count       size  removes      frees  by
   run files           files             812    1.2 GiB      301  410.1 MiB  run_files_days = 30
+  kept diffs          files            1204   91.9 MiB      410   29.8 MiB  run_files_days = 30
   harness attention   rows            52000    8.7 MiB        0        0 B  journal_days = 90
   journal WAL         files               0        0 B        0        0 B  checkpointed
   

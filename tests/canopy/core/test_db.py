@@ -6,32 +6,32 @@ import typing
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from importlib.metadata import version
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
 
-from canopy.core import db, recorded_runs, sql
-from canopy.core.vocab import Phase, TickStatus
-from canopy.infra import resources
+from canopy.core import chore_runs, db, recorded_runs, records, sql
+from canopy.core.vocab import ChoreRunStatus, Phase, TickStatus
+from canopy.infra import distribution, resources
 from canopy.reviews import review_requests
 from canopy.runs import policy
-from canopy.runtime.report import ToolUse, Usage
+from canopy.runtime.report import CallEnded, ToolUse, Usage
 from canopy.serve import pr_list
-from tests.canopy.helpers import DEAD_PID, journal_at, old_ticket, present, shipped_through
+from tests.canopy.helpers import DEAD_PID, calls_of, journal_at, old_ticket, present, shipped_through
 from tests.conftest import Journals
 
-# Each migration has a companion here, named by its version alone, that opens with the migration's sha256 over LF line
-# endings and holds a row for each table the migration creates, in an order the foreign keys allow. A file each, not a
-# list in this module, so PRs that add migrations never meet in it; two that take the same version still collide, on
-# the companion's name, which is the one conflict worth having.
-COMPANIONS = Path(__file__).parent / "migrations"
-HASH = re.compile(r"-- sha256 of (\S+): ([0-9a-f]{64})\n")
+#: Each migration has a companion here, named by its version alone, that opens with the migration's sha256 over LF line
+#: endings and holds a row for each table the migration creates, in an order the foreign keys allow. A file each, not a
+#: list in this module, so PRs that add migrations never meet in it; two that take the same version still collide, on
+#: the companion's name, which is the one conflict worth having.
+COMPANIONS: Final = Path(__file__).parent / "migrations"
+HASH: Final = re.compile(r"-- sha256 of (\S+): ([0-9a-f]{64})\n")
 #: The tables a migration means to delete rows of, by its version. None does yet.
-DELETES: Mapping[int, AbstractSet[str]] = {}
+DELETES: Final[Mapping[int, AbstractSet[str]]] = {}
 #: The tables a migration renames, by its version: each old name to its new one and its renamed columns. None does yet.
-RENAMES: Mapping[int, Mapping[str, tuple[str, Mapping[str, str]]]] = {}
+RENAMES: Final[Mapping[int, Mapping[str, tuple[str, Mapping[str, str]]]]] = {}
 
 
 def companion(number: int) -> str:
@@ -162,7 +162,7 @@ def test_a_failed_migration_rolls_back_every_pending_one(tmp_path: Path, journal
 
 
 @pytest.mark.parametrize("names", [["0001_a.sql", "0003_b.sql"], ["1_a.sql"], ["0002_a.sql"]])
-def test_migration_files_must_be_numbered_in_order(tmp_path: Path, names: list[str]) -> None:
+def test_migration_files_must_be_numbered_in_order(tmp_path: Path, names: Iterable[str]) -> None:
     for name in names:
         (tmp_path / name).write_text("SELECT 1;\n")
     with pytest.raises(db.MigrationError):
@@ -218,9 +218,9 @@ def test_journal_newer_than_code_is_an_error(tmp_path: Path, journals: Journals)
         db.migrate(conn, resources.migrations_dir())
 
 
-# What the shared run lifecycle reads and writes in every table of detached runs (`db.claim_run` and the rest), besides
-# the column each keeps its agent's pid in.
-LIFECYCLE_COLUMNS = frozenset(
+#: What the shared run lifecycle reads and writes in every table of detached runs (`db.claim_run` and the rest), besides
+#: the column each keeps its agent's pid in.
+LIFECYCLE_COLUMNS: Final = frozenset(
     {
         "id",
         "pid",
@@ -264,9 +264,9 @@ def test_a_report_keeps_the_first_call_and_the_snapshot_only_with_what_the_runti
     usage = Usage(0.25, 10, 2, 0, 400, 50, peak_context=900, first_call=460, first_cache_write=50, first_cache_read=400)
     tick = db.start_tick(conn, dry_run=True)
     db.set_tick_report(conn, tick, "ses_o1", usage, digest="0123456789abcdef")
-    row = conn.execute("SELECT * FROM ticks WHERE id = ?", (tick,)).fetchone()
+    row = present(db.get_tick(conn, tick))
     assert db.usage_of(row) == usage
-    assert row["definitions_digest"] == "0123456789abcdef"
+    assert row.definitions_digest == "0123456789abcdef"
 
     # A plain-text overseer reported nothing: no agent canopy can tell loaded the snapshot.
     db.set_tick_report(conn, tick, None, None, digest="0123456789abcdef")
@@ -276,8 +276,34 @@ def test_a_report_keeps_the_first_call_and_the_snapshot_only_with_what_the_runti
 
     # A cost recorded before the first call was kept reads it as unknown.
     db.set_tick_report(conn, tick, "ses_o1", Usage(0.25, 10, 2, 0, 400, 50, peak_context=900))
-    usage = present(db.usage_of(conn.execute("SELECT * FROM ticks WHERE id = ?", (tick,)).fetchone()))
+    usage = present(db.usage_of(present(db.get_tick(conn, tick))))
     assert (usage.first_call, usage.first_cache_write, usage.first_cache_read) == (None, None, None)
+
+
+def test_a_run_records_the_bytes_its_log_and_prompt_held_as_it_closed(tmp_path: Path, journals: Journals) -> None:
+    conn = fresh(journals, tmp_path)
+    db.migrate(conn, resources.migrations_dir())
+    logs_dir = tmp_path / "chores"
+    logs_dir.mkdir()
+    wrote = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    (logs_dir / f"{wrote}.log").write_text("hello")
+    (logs_dir / f"{wrote}.prompt").write_text("do the chore")
+    # A run whose files were never written, and one whose prompt is a link: neither is a file it wrote.
+    unwritten = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    linked = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    (logs_dir / f"{linked}.log").write_text("")
+    (logs_dir / f"{linked}.prompt").symlink_to(logs_dir / f"{wrote}.prompt")
+    for run_id in (wrote, unwritten, linked):
+        assert db.finish_run(conn, "chore_runs", run_id, ChoreRunStatus.OK, None)
+    # A second close changes nothing, though the log has grown since.
+    (logs_dir / f"{wrote}.log").write_text("hello again")
+    assert not db.finish_run(conn, "chore_runs", wrote, ChoreRunStatus.FAILED, None)
+    found = records.select(records.RunFiles).order_by("run_id").all(conn)
+    assert [(f.run_table, f.run_id, f.log_bytes, f.prompt_bytes) for f in found] == [
+        ("chore_runs", wrote, 5, 12),
+        ("chore_runs", unwritten, None, None),
+        ("chore_runs", linked, 0, None),
+    ]
 
 
 def test_a_report_replaces_the_tools_a_run_recorded(tmp_path: Path, journals: Journals) -> None:
@@ -297,10 +323,25 @@ def test_a_report_replaces_the_tools_a_run_recorded(tmp_path: Path, journals: Jo
     assert db.run_tools(conn, "ticks", tick) == []
 
 
+def test_a_report_replaces_the_calls_a_run_recorded_in_their_order(tmp_path: Path, journals: Journals) -> None:
+    conn = fresh(journals, tmp_path)
+    db.migrate(conn, resources.migrations_dir())
+    tick = db.start_tick(conn, dry_run=True)
+    usage = Usage(0.25, 10, 2, 0, 400, 50)
+    refused = CallEnded("bash", failed=True, refused="external_directory")
+    db.set_tick_report(conn, tick, "s", usage, calls=[CallEnded("read", failed=False), refused])
+    assert calls_of(conn, "ticks", tick) == [("read", False, None), ("bash", True, "external_directory")]
+    assert calls_of(conn, "runs", tick) == []  # another table's run of the same id called none
+    db.set_tick_report(conn, tick, "s", usage, calls=[CallEnded("edit", failed=True)])
+    assert calls_of(conn, "ticks", tick) == [("edit", True, None)]
+    db.set_tick_report(conn, tick, None, None)
+    assert calls_of(conn, "ticks", tick) == []
+
+
 #: The closed columns of the tables made before M36, which list their values in comments: their schema was kept when
 #: the migrations were squashed into 0001 (D068). Every other column of a closed vocabulary (`core/vocab.py`)
 #: constrains its values in SQL.
-UNCHECKED = frozenset(
+UNCHECKED: Final = frozenset(
     {
         "chore_runs.status",
         "messages.kind",
@@ -314,7 +355,7 @@ UNCHECKED = frozenset(
         "ticks.status",
     },
 )
-CLOSED_COLUMNS = frozenset({"status", "kind", "phase"})
+CLOSED_COLUMNS: Final = frozenset({"status", "kind", "phase"})
 
 
 def unchecked(conn: sqlite3.Connection, made: Iterable[str]) -> list[str]:
@@ -392,7 +433,7 @@ def test_ticks_tickets_and_decisions(tmp_path: Path, journals: Journals) -> None
     assert (decision.ticket_key, decision.action) == ("PROJ-1", "wait")
     last = present(db.last_tick(conn))
     assert (last.id, last.status, last.dry_run) == (tick, TickStatus.OK, True)
-    assert last.canopy_version == version("canopy")
+    assert last.canopy_version == distribution.version()
 
 
 def test_a_ticket_is_active_when_it_changes_not_when_a_tick_sets_what_it_already_holds(
@@ -410,13 +451,13 @@ def test_a_ticket_is_active_when_it_changes_not_when_a_tick_sets_what_it_already
     def active() -> tuple[str, str, str]:
         [ticket] = db.recent_tickets(conn, 5)
         [pr] = pr_list.pull_requests(conn, 5)
-        return ticket["last_seen_at"], ticket["active_at"], pr.active_at
+        return ticket.last_seen_at, ticket.active_at, pr.active_at
 
     with mock.patch.object(db, "now", autospec=True, return_value=at(0)):
         db.set_ticket(conn, "PROJ-1", "/repo", phase=Phase.CI_RED, title="Sign in")
         db.set_unit(conn, "PROJ-1", "/repo", "api", phase=Phase.CI_RED, pr_url=url)
     with mock.patch.object(db, "now", autospec=True, return_value=at(10)):
-        db.set_ticket(conn, "PROJ-1", "/repo", phase=Phase.CI_RED, title="Sign in", cursors={"comment": "c-1"})
+        db.set_ticket(conn, "PROJ-1", "/repo", phase=Phase.CI_RED, title="Sign in", cursors={"comment": "101"})
         db.set_unit(conn, "PROJ-1", "/repo", "api", phase=Phase.CI_RED, pr_url=url, cursors={"ci": "run-1"})
     assert active() == (at(10), at(0), at(0))
 
@@ -598,3 +639,28 @@ def test_models_served_at_a_variant_are_named_as_config_spells_them(tmp_path: Pa
     assert {tuple(r) for r in conn.execute("SELECT model, replies, cost_usd FROM runtime_session_models")} == named
     replies = conn.execute("SELECT message, model FROM run_reply_models ORDER BY message").fetchall()
     assert [tuple(r) for r in replies] == [("msg_1", "a/opus@high"), ("msg_2", "a/opus")]
+
+
+def test_the_queries_the_harness_recorded_are_named_its_own(tmp_path: Path, journals: Journals) -> None:
+    """0026 names the harness as who made each `queried` decision, which canopy had recorded as the overseer's."""
+    conn = journal_at(journals, tmp_path, 25)
+    conn.execute("INSERT INTO ticks (started_at, status) VALUES ('x', 'ok')")
+    conn.executemany(
+        "INSERT INTO decisions (tick_id, ticket_key, action, rationale, decider) VALUES (1, ?, ?, 'r', ?)",
+        [
+            (None, "queried", "overseer"),
+            (None, "queried", None),
+            ("PROJ-1", "wait", "overseer"),
+            ("PROJ-2", "skip", "harness"),
+        ],
+    )
+
+    db.migrate(conn, resources.migrations_dir())
+
+    deciders = conn.execute("SELECT ticket_key, action, decider FROM decisions ORDER BY id").fetchall()
+    assert [tuple(r) for r in deciders] == [
+        (None, "queried", "harness"),
+        (None, "queried", "harness"),
+        ("PROJ-1", "wait", "overseer"),
+        ("PROJ-2", "skip", "harness"),
+    ]

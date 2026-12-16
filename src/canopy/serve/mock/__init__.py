@@ -19,7 +19,8 @@ Each feature's fixtures are in a module of their own in this package, named for 
 memory, chore runs, review runs, review replies, feedback plans in each state, personas, one-off tasks, the worker
 runs' answers to the checklists, the PRs' check runs, the connectors' runs, GitHub's times on the PRs, the runs'
 transcripts, epics, the months before T0, whose landed tickets the reports page shows, the machine (a fixed reading),
-and the runtime's sessions, canopy's and the operator's, as the loop last read them by their titles.
+the runtime's sessions, canopy's and the operator's, as the loop last read them by their titles, and the skills, MCP
+servers, and tools each run was offered, with the skills it loaded.
 Times are fixed around 2026-10-08 12:00 UTC, so a test that freezes the browser's clock gets the same page every time.
 `changes` moves the running run's cost now and then, which the event stream then shows.
 """
@@ -28,8 +29,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, LiteralString
+from typing import TYPE_CHECKING, Final, LiteralString
 
 from canopy.core import (
     cards,
@@ -72,8 +75,10 @@ from canopy.serve.mock import (
     reviews,
     run_diffs,
     sessions,
+    skill_use,
     skills,
     tasks,
+    tool_use,
     transcripts,
 )
 
@@ -83,11 +88,11 @@ if TYPE_CHECKING:
 
     from canopy.core.context import Context
 
-T0 = datetime(2026, 10, 8, 12, 0, tzinfo=UTC)
-# The run whose cost `changes` moves.
-LIVE_RUN = 41
+T0: Final = datetime(2026, 10, 8, 12, 0, tzinfo=UTC)
+#: The run whose cost `changes` moves.
+LIVE_RUN: Final = 41
 
-_MAP_TOML = """\
+_MAP_TOML: Final = """\
 [workspace]
 name = "acme"
 
@@ -113,7 +118,7 @@ max_resume_attempts = 1
 max_reviews_per_pr = 2
 """
 
-_USER_TOML = """\
+_USER_TOML: Final = """\
 [tracker]
 labels = ["agent-ready-mock"]
 
@@ -132,7 +137,7 @@ max_workers = 3
 web = 4
 
 [spend]
-# What the spend page tracks October's runs against; the settings page may raise it to its ceiling.
+# What the spend page tracks October's runs against.
 monthly_budget_usd = 40
 # A sink taking loop events would hear at half and at four fifths of it too, beside the budget itself.
 budget_alerts = [50, 80]
@@ -182,12 +187,12 @@ every_minutes = 120
 search = "titles"
 exclude = ["{excluded}"]
 """
-# The chore whose finding the attention list shows.
-CHORE = "deps"
-# Each cloned repository's pool directory, as treehouse names it: the clone's name and a short hash of its remote.
-_POOLS = {"mobile": "mobile-8e41d0c7", "web": "web-3f9c2a1b"}
-# The variants the mock's runtime lists for each provider's models, which a ticket's page may choose one at.
-_VARIANTS = {"anthropic": ("high", "max"), "openai": ("minimal", "low", "medium", "high")}
+#: The chore whose finding the attention list shows.
+CHORE: Final = "deps"
+#: Each cloned repository's pool directory, as treehouse names it: the clone's name and a short hash of its remote.
+_POOLS: Final = {"mobile": "mobile-8e41d0c7", "web": "web-3f9c2a1b"}
+#: The variants the mock's runtime lists for each provider's models, which a ticket's page may choose one at.
+_VARIANTS: Final = {"anthropic": ("high", "max"), "openai": ("minimal", "low", "medium", "high")}
 
 
 def at(minutes: int) -> str:
@@ -199,7 +204,7 @@ def at(minutes: int) -> str:
     return db.format_time(T0 + timedelta(minutes=minutes))
 
 
-ATTENTION: tuple[Item, ...] = (
+ATTENTION: Final[tuple[Item, ...]] = (
     Item(
         "ABC-100",
         "worker_failed",
@@ -326,7 +331,7 @@ def _pools(root: Path) -> dict[str, list[pools.Slot]]:
 
 
 #: The operator's standing instructions to every worker, as the settings page shows them.
-_WORKER_INSTRUCTIONS = """\
+_WORKER_INSTRUCTIONS: Final = """\
 ## Commits
 
 - Commit a review's fixes as new commits; never squash a branch a reviewer has read.
@@ -338,13 +343,13 @@ Keep the description to what a reviewer needs at a glance: what changed, and why
 """
 
 #: The operator's standing instructions to every reviewer.
-_REVIEWER_INSTRUCTIONS = """\
+_REVIEWER_INSTRUCTIONS: Final = """\
 Flag a behavior change that has no test. Leave formatting to the linters: a finding about it is noise.
 """
 
 
-# The worker's file as it read before its last two saves, each kept as a version, so the page has some to list.
-_WORKER_VERSIONS = (
+#: The worker's file as it read before its last two saves, each kept as a version, so the page has some to list.
+_WORKER_VERSIONS: Final = (
     (timedelta(days=-6), "## Commits\n\n- Commit a review's fixes as new commits.\n"),
     (
         timedelta(days=-2, hours=-3),
@@ -468,15 +473,18 @@ def seed(directory: Path) -> Backend:
             plan_approvals.seed(ctx.conn, ws.state_dir, root)
             # After every other fixture, so the reply it writes takes a message id after theirs.
             epics.seed(ctx.conn, ws.state_dir, root, at)
+            # After every run, which it names: it writes offers and loads alone.
+            skill_use.seed(ctx.conn, at)
+            tool_use.seed(ctx.conn)
         reviews.drafts(ctx.conn, at)
         # After every run, whose sessions it records as the loop's read of the runtime's record would.
         sessions.seed(ctx.conn, T0, root)
     transcripts.write(ws.state_dir, T0, lambda repo, n: slot_path(root, repo, n))
-    return backend
+    return _rereading(backend, user_file)
 
 
 #: The review comments on ABC-103's PR 91 tick 2 passed with no worker: id, author, path, line, why, and the words.
-_LEFT = (
+_LEFT: Final = (
     (2_468_020_011, "carol", "src/billing/client.ts", 42, PassReason.OPTIONAL, "Nit: `fetchInvoices` could be `list`."),
     (
         2_468_020_037,
@@ -609,15 +617,37 @@ def _attention(ctx: Context) -> list[Item]:
 
 def _end_run(ctx: Context, run: records.Run) -> bool:
     current = db.get_run(ctx.conn, run.id)
-    if current is None or current["status"] != "running":
+    if current is None or current.status is not RunStatus.RUNNING:
         return False
     note = json.dumps({"harness": "the operator stopped the ticket (mock: no process was killed)"})
     return conversation.close_run(ctx.conn, ctx.config, current, RunStatus.STOPPED, note)
 
 
 def _reload(_ctx: Context) -> Reloading:
-    # No loop runs on the mock's config, so there is nothing to read again, a save from the settings page included.
+    # Stands in until `seed` has a Backend for `_rereading` to serve the files' config from.
     return Reloading(changed=(), restart=(), after_tick=False)
+
+
+def _rereading(backend: Backend, user_file: Path) -> Backend:
+    """Give the mock a reload: no loop runs on its config, so the server reads the files again itself.
+
+    A model chosen on the settings page then shows there, as it does once a loop has read its config again.
+
+    Returns:
+        `backend`, whose reload serves what the files say now and names the keys that changed.
+    """
+    # One at a time, so a reload that read the files earlier never serves over one that read them later.
+    reading = threading.Lock()
+
+    def reload(ctx: Context) -> Reloading:
+        with reading:
+            new = config.load(ctx.repo_root, user_file)
+            changed = tuple(config.changed(backend.config, new))
+            backend.use(new, ctx.ws)
+        return Reloading(changed=changed, restart=(), after_tick=False)
+
+    backend.reload = reload
+    return backend
 
 
 def _tick_now() -> bool:
@@ -635,7 +665,7 @@ def _limits(ctx: Context, key: str) -> list[Limit]:
     base = {"implement": p.max_implement_attempts, "resume": p.max_resume_attempts}
     counts: dict[str, dict[str, int]] = {}
     counted = (
-        sql.select("s.repo, r.kind, count(DISTINCT r.id)")
+        records.view(_UnitRuns, "s.repo, r.kind, count(DISTINCT r.id) AS runs")
         .from_("runs r")
         .join("run_slots s ON s.run_id = r.id")
         .where("r.ticket_key = ?", key)
@@ -644,21 +674,33 @@ def _limits(ctx: Context, key: str) -> list[Limit]:
         .where("s.repo IS NOT NULL")
         .group_by("s.repo, r.kind")
     )
-    for repo, kind, runs in sql.execute(ctx.conn, counted):
-        of = counts.setdefault(str(repo), dict.fromkeys(base, 0))
-        of[_counted_as(str(kind))] += int(runs)
+    for run in counted.all(ctx.conn):
+        of = counts.setdefault(run.repo, dict.fromkeys(base, 0))
+        of[_counted_as(run.kind)] += run.runs
     granted: dict[tuple[str, str], int] = {}
     grants = (
-        sql.select("repo, kind, sum(runs)").from_("attempt_grants").where("ticket_key = ?", key).group_by("repo, kind")
+        records.view(_UnitRuns, "repo, kind, sum(runs) AS runs")
+        .from_("attempt_grants")
+        .where("ticket_key = ?", key)
+        .group_by("repo, kind")
     )
-    for r in sql.execute(ctx.conn, grants):
-        unit = (str(r[0]), _counted_as(str(r[1])))
-        granted[unit] = granted.get(unit, 0) + int(r[2])
+    for grant in grants.all(ctx.conn):
+        unit = (grant.repo, _counted_as(grant.kind))
+        granted[unit] = granted.get(unit, 0) + grant.runs
     return [
         Limit(kind, repo, None, runs, granted.get((repo, kind), 0), base[kind] + granted.get((repo, kind), 0))
         for repo, of in sorted(counts.items())
         for kind, runs in of.items()
     ]
+
+
+@dataclass(frozen=True)
+class _UnitRuns(records.View):
+    """How many runs of one kind a unit has had, or has been granted."""
+
+    repo: str
+    kind: str
+    runs: int
 
 
 def _counted_as(kind: str) -> str:
@@ -670,11 +712,8 @@ def _review_limit(ctx: Context, url: str) -> Limit | None:
     runs = len(review_runs.review_runs_of(ctx.conn, url))
     if runs == 0:
         return None
-    row = sql.execute(
-        ctx.conn,
-        sql.select("coalesce(sum(runs), 0)").from_("review_grants").where("pr_url = ?", url),
-    ).fetchone()
-    granted = int(row[0])
+    grants = sql.select("sum(runs)").from_("review_grants").where("pr_url = ?", url)
+    granted = records.fetch_value(ctx.conn, int, grants) or 0
     return Limit("review", None, url, runs, granted, ctx.config.policy.max_reviews_per_pr + granted)
 
 
@@ -739,9 +778,9 @@ def _try_chore(ctx: Context, name: str) -> int:
     Raises:
         Refused: (`running`) a run of the chore is running.
     """
-    running = next((r for r in db.running_runs(ctx.conn, "chore_runs") if r["chore"] == name), None)
+    running = next((r for r in db.running_runs(ctx.conn, "chore_runs") if r.chore == name), None)
     if running is not None:
-        raise conversation.Refused("running", f"chore run {running['id']} of {name} is running")
+        raise conversation.Refused("running", f"chore run {running.id} of {name} is running")
     run_id = chore_runs.insert_chore_run(
         ctx.conn,
         tick_id=None,
@@ -1314,9 +1353,9 @@ def _models(conn: sqlite3.Connection) -> None:
     records.insert_rows(records.RunModel, ("run_table", "run_id", "model", "replies", "cost_usd")).many(conn, served)
 
 
-# What each kind's first model call was sent on T0's day, before the run's id adds a little, and the share of it read
-# from the cache. A table's name here is fixed, never input (D125).
-_FIRST_CALLS: tuple[tuple[LiteralString, int, float], ...] = (
+#: What each kind's first model call was sent on T0's day, before the run's id adds a little, and the share of it read
+#: from the cache. A table's name here is fixed, never input (D125).
+_FIRST_CALLS: Final[tuple[tuple[LiteralString, int, float], ...]] = (
     # table, sent, share read from the cache
     ("ticks", 31_800, 0.86),
     ("runs", 22_400, 0.88),

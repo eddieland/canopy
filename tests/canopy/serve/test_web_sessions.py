@@ -4,21 +4,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from canopy.core import db, records, runtime_sessions, session_list
+from canopy.core import db, records, runtime_sessions, session_index, session_list
 from canopy.infra import resources
+from canopy.runtime.implementation import Version
 from canopy.runtime.report import SessionPage, SessionSpend
 from canopy.serve.mock import T0
 from canopy.serve.mock import sessions as mock_sessions
-from tests.canopy.helpers import context
+from tests.canopy.helpers import Kept, context, recorded, runtime_record, sent
 from tests.canopy.web_helpers import client, signed_in_client
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from canopy.core.context import Context
     from canopy.serve.backend import Backend
     from tests.conftest import CanopyEnv
 
 
-def titles(found: list[dict[str, Any]]) -> list[object]:
+def titles(found: Iterable[dict[str, Any]]) -> list[object]:
     """Each session's title, with its subagents' under it."""
     return [(s["title"], titles(s["subagents"])) if s["subagents"] else s["title"] for s in found]
 
@@ -70,6 +73,36 @@ def test_a_list_narrowed_to_a_directory_holds_its_sessions_alone_and_never_an_ex
         excluded = c.get("/api/sessions", params={"directory": mock_sessions.EXCLUDED, **params}).json()
         assert excluded["sessions"] == []
     assert c.get("/api/sessions", params={"directory": ""}).status_code == 422
+
+
+def test_a_list_held_to_a_cost_holds_the_sessions_within_it_and_refuses_a_bound_that_is_no_amount(
+    backend: Backend,
+) -> None:
+    c = client(None, backend)
+    dear = c.get("/api/sessions", params={"cost_gte": 1.12}).json()["sessions"]
+    assert [(s["title"], s["cost_usd"]) for s in dear] == [
+        ("XYZ-12 implement: Rate-limit the export endpoint", 1.12),
+        ("Bisect the flaky checkout test", 1.37),
+    ]
+    over = c.get("/api/sessions", params={"cost_gt": 1.12}).json()["sessions"]
+    assert titles(over) == ["Bisect the flaky checkout test"]
+    # A subagent's cost is its own, so it has a row of its own, not one under a session the bound leaves out.
+    cheap = c.get("/api/sessions", params={"cost_lt": 0.21}).json()["sessions"]
+    assert [(s["title"], s["parent_id"]) for s in cheap] == [
+        ("Find where deploy.sh waits on the health check", mock_sessions.DEPLOY),
+    ]
+    under = c.get("/api/sessions", params={"cost_lte": 0.21}).json()["sessions"]
+    assert titles(under) == ["Find where deploy.sh waits on the health check", "Outline the Q4 planning doc"]
+    # Two bounds are a range, and the list's other filters hold with them.
+    between = c.get("/api/sessions", params={"cost_gte": 0.5, "cost_lt": 1.2}).json()["sessions"]
+    assert titles(between) == [
+        "Why does the deploy script hang on staging?",
+        "XYZ-12 implement: Rate-limit the export endpoint",
+    ]
+    assert c.get("/api/sessions", params={"cost_gte": 1, "q": "flaky"}).json()["sessions"][0]["cost_usd"] == 1.37
+    assert c.get("/api/sessions", params={"cost_gte": 1, "q": "deploy"}).json()["sessions"] == []
+    for bad in ("-1", "nan", "inf", "lots"):
+        assert c.get("/api/sessions", params={"cost_gte": bad}).status_code == 422
 
 
 def test_canopys_sessions_each_name_the_run_that_made_them_and_the_page_it_opens(backend: Backend) -> None:
@@ -171,3 +204,31 @@ def kept_titles(ctx: Context) -> None:
         titles=runtime_sessions.titles_setting([]),
         restarted=True,
     )
+
+
+def test_at_text_a_search_finds_a_session_by_what_it_said_with_its_snippet_marked(canopy_env: CanopyEnv) -> None:
+    canopy_env.append_user("\n[sessions]\nsearch = 'text'\n")
+    ctx = context(canopy_env)
+    db.migrate(ctx.conn, resources.migrations_dir())
+    mine = Kept("ses_mine", "/home/me/notes", title="Notes", messages=[sent("where the <b>bittern</b> nests")])
+    runtime_record(mine)
+    recorded(ctx.conn, mine)
+    session_index.step(ctx.conn, ctx.state_dir, version=Version.TWO, exclude=())
+    c, _ = signed_in_client(ctx)
+
+    found = c.get("/api/sessions", params={"q": "bittern"}).json()
+
+    if canopy_env.runtime is Version.ONE:
+        assert (found["search"], found["sessions"], found["index"]) == ("titles", [], None)
+        assert "runtime.version 1 is deprecated" in found["why_titles"]
+        return
+    assert (found["search"], found["why_titles"], found["index"]["sessions"]) == ("text", None, 1)
+    [hit] = found["sessions"]
+    # The snippet is text, its markup as it was written, the word found marked.
+    assert hit["snippet"] == [
+        {"text": "where the <b>", "marked": False},
+        {"text": "bittern", "marked": True},
+        {"text": "</b> nests", "marked": False},
+    ]
+    assert (hit["title"], hit["more_messages"], hit["cut"]) == ("Notes", 0, False)
+    assert c.get("/api/sessions", params={"q": "bittern", "whose": "canopy"}).json()["sessions"] == []

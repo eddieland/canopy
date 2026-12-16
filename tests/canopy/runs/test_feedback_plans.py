@@ -4,9 +4,10 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -67,11 +68,11 @@ from tests.canopy.scenario_helpers import FEEDBACK_TEXT as TEXT
 from tests.canopy.web_helpers import signed_in_client
 from tests.conftest import CanopyEnv
 
-PR = DRAFTS_PR
-FEEDBACK_PLAN = dispatches(kind=RunKind.FEEDBACK_PLAN)
-RESUME = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.REVIEW])
+PR: Final = DRAFTS_PR
+FEEDBACK_PLAN: Final = dispatches(kind=RunKind.FEEDBACK_PLAN)
+RESUME: Final = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.REVIEW])
 #: The reply the planner proposes for bob's comment, as FEEDBACK_PLANNED has it.
-PLANNED_REPLY = "Kept, since the API needs it."
+PLANNED_REPLY: Final = "Kept, since the API needs it."
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -131,8 +132,8 @@ def test_a_resume_waits_on_a_feedback_plan_the_operator_approved_and_goes_ahead_
     assert feedback_plans.changes_asked(conn, present(db.get_ticket(conn, KEY))) is None
     resume = scenario.run(RESUME, worker=pushes())
     assert resume.status == RunStatus.DONE
-    assert resume.row["feedback_plan_id"] == plan.id
-    assert resume.row["plan_id"] is None
+    assert resume.row.feedback_plan_id == plan.id
+    assert resume.row.plan_id is None
     assert "is the feedback plan the operator approved for this round of the PR's feedback" in resume.prompt
     assert f"1. id 501, on {PR}: change\n2. id 502, on {PR}: decline" in resume.prompt
     assert present(feedback_plans.get(conn, plan.id)).spent_run_id == resume.id
@@ -251,7 +252,7 @@ def test_a_resume_for_no_pr_alone_waits_on_no_plan(scenario: Scenario) -> None:
     scenario.configures("private", policy={"feedback_plan": "approve"})
     run = scenario.run(dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.NO_PR]), worker=pushes())
     assert run.status == RunStatus.DONE
-    assert run.row["feedback_plan_id"] is None
+    assert run.row.feedback_plan_id is None
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -267,7 +268,7 @@ def test_off_plans_no_feedback_and_resumes_as_before(scenario: Scenario, github_
     covered = {"review": review_number(scenario.conn, 501)}
     run = scenario.run(dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.REVIEW], cursors=covered), worker=pushes())
     assert run.status == RunStatus.DONE
-    assert run.row["feedback_plan_id"] is None
+    assert run.row.feedback_plan_id is None
     assert "feedback plan" not in run.prompt
 
 
@@ -313,7 +314,7 @@ def test_a_feedback_plan_revision_starts_as_the_plan_it_replaces_and_is_refused_
     scenario.operator("reply", KEY, "Accept bob's point instead.")
     untouched = scenario.run(FEEDBACK_PLAN, worker=planner_does(["cat", plans.WRITTEN], plan=None, result=PLANNED))
     assert untouched.status == RunStatus.UNKNOWN
-    assert plans.UNREVISED in str(untouched.row["result_json"])
+    assert plans.UNREVISED in str(untouched.row.result_json)
     [*_, [cat]] = commands_run(scenario.agent_log)
     assert cat["stdout"] == TEXT
     assert [(p.run_id, p.status) for p in feedback_plans.history(scenario.conn, KEY)] == [(first, PlanStatus.PROPOSED)]
@@ -321,7 +322,7 @@ def test_a_feedback_plan_revision_starts_as_the_plan_it_replaces_and_is_refused_
     scenario.operator("reply", KEY, "Accept bob's point instead, please.")
     edit = edits_plan("Rename it.", "Rename it to fetch.")
     edited = scenario.run(FEEDBACK_PLAN, worker=planner_does(edit, plan=None, result=PLANNED))
-    assert edited.status == RunStatus.DONE, edited.row["result_json"]
+    assert edited.status == RunStatus.DONE, edited.row.result_json
     assert plan_file(scenario.env, edited.id).read_text() == TEXT.replace("Rename it.", "Rename it to fetch.")
 
 
@@ -420,7 +421,7 @@ def test_a_feedback_plan_takes_no_persona_so_an_unusable_one_refuses_it_not(
     with_a_pr(scenario)
     (personas_dir(scenario.env) / "canopy.md").write_text("Be kind.\u200b\n")
     run = present(db.get_run(scenario.conn, feedback_planned(scenario, github_state)))
-    assert (run["persona"], run["persona_digest"]) == (None, None)
+    assert (run.persona, run.persona_digest) == (None, None)
     [(refused, _), (raised, _)] = scenario.refuses(dispatches("PROJ-2"))
     assert (refused, raised) == ("refused:bad_persona", "attention:bad_persona")
 
@@ -578,7 +579,7 @@ def stale_for(scenario: Scenario) -> list[str]:
 def test_a_change_on_its_pr_marks_a_waiting_plan_stale_with_its_reason(
     scenario: Scenario,
     github_state: Path,
-    shown: dict[str, Any],
+    shown: Mapping[str, Any],
     said: str,
 ) -> None:
     with_a_pr(scenario)
@@ -680,7 +681,7 @@ def test_a_re_plans_desk_carries_the_old_plan_what_changed_and_each_reply_beside
     given = json.loads(items["stdout"])
     assert [(i["id"], [r["id"] for r in i["replies"]]) for i in given[:3]] == [(501, [503]), (502, []), (601, [])]
     assert given[0]["replies"][0]["body"] == "Never mind."
-    assert "503, which is no item of its PRs" in str(again.row["result_json"])
+    assert "503, which is no item of its PRs" in str(again.row.result_json)
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -703,7 +704,7 @@ def test_approving_a_stale_plan_is_refused_once_and_what_changed_waits_for_the_n
     assert present(feedback_plans.get(conn, plan.id)).status is PlanStatus.PROPOSED
     scenario.operator("plan", KEY, "--approve")
     resume = scenario.run(RESUME, worker=pushes())
-    assert resume.row["feedback_plan_id"] == plan.id
+    assert resume.row.feedback_plan_id == plan.id
     # The resume handled what the plan covered; carol's comment is the next round's.
     trust = load(scenario.env.root, scenario.env.user_file).trust
     assert [o.id for o in feedback_items.offered(conn, trust, KEY, [PR])] == [601]
@@ -872,7 +873,7 @@ def test_a_check_that_flaps_back_starts_the_quiet_period_again(scenario: Scenari
 
 
 #: What the operator adds to their approval of alice's item alone: words of their own for its resume.
-WORDS = "Keep the old name as an alias for a release."
+WORDS: Final = "Keep the old name as an alias for a release."
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -1004,7 +1005,7 @@ def test_each_approval_writes_a_message_of_its_own_and_the_overseers_resume_read
     dispatch = dispatches(kind=RunKind.RESUME, reasons=reasons, cursors={"message": str(newest)})
     [resume] = scenario.tick(dispatch, worker=pushes()).runs
     assert resume.status == RunStatus.DONE
-    assert resume.row["feedback_plan_id"] == plan.id
+    assert resume.row.feedback_plan_id == plan.id
     assert f"The operator's message {newest} above is that approval" in resume.prompt
     assert f"1. id 501, on {PR}: change\n2. id 502, on {PR}: decline" in resume.prompt
     assert "They left out" not in resume.prompt
@@ -1052,7 +1053,7 @@ def test_a_stale_plan_is_approved_by_item_once_its_refusal_was_shown(scenario: S
     approved = scenario.operator("plan", KEY, "--approve", "--item", "1")
     assert "Left out, for the next plan: item 2 (id 502)." in approved.out
     resume = scenario.run(RESUME, worker=pushes())
-    assert resume.row["feedback_plan_id"] == plan.id
+    assert resume.row.feedback_plan_id == plan.id
     assert "They left out its item 2 (id 502)" in resume.prompt
     # bob's item, left out, and carol's, new since the plan, are the next plan's.
     trust = load(scenario.env.root, scenario.env.user_file).trust
@@ -1153,7 +1154,10 @@ def test_a_persons_comment_on_the_prs_conversation_is_an_item_and_a_bots_or_the_
     summary = {"item": "pr_comment", "id": 702, "author": "codecov[bot]", "bot": True, "time": at, "body": "Cov 91%."}
     # The PR's author is `me` in the fake GitHub: the loop reads no feedback in their own words.
     own = {"item": "pr_comment", "id": 703, "author": "me", "time": at, "body": "@carol PTAL"}
-    github_shows(github_state, ALICE, asked, summary, own, checks=())
+    # Nor in a sign-off the operator's config ignores, whoever wrote it (DESIGN §30).
+    scenario.configures("private", connect={"ignore_comments": ["I looked at this"]})
+    signed = {"item": "pr_comment", "id": 704, "author": "carol", "time": at, "body": "I looked at this"}
+    github_shows(github_state, ALICE, asked, summary, own, signed, checks=())
     items = [
         {"id": 501, "proposal": "change", "reply": "Renamed."},
         {"id": 701, "proposal": "change", "reply": "Added."},
@@ -1179,18 +1183,34 @@ def test_a_persons_comment_on_the_prs_conversation_is_an_item_and_a_bots_or_the_
 @pytest.mark.usefixtures("git_pool")
 def test_a_failed_check_its_repository_says_is_not_ci_is_no_item(scenario: Scenario, github_state: Path) -> None:
     with_a_pr(scenario)
-    roles = {"owners": "human", "merge-queue": "merge", "lint-legacy": "ignore", "all-green": "rollup"}
+    roles: dict[str, object] = {
+        "owners": "human",
+        "merge-queue": "merge",
+        "lint-legacy": "ignore",
+        "all-green": "rollup",
+        "manual/perf": "advisory",
+        "manual/e2e": {"role": "advisory", "failure": "ci"},
+    }
     scenario.configures("workspace", repos={"repo": {"checks": roles}})
     failed = [{"name": n, "status": "completed", "conclusion": "failure"} for n in ("build", *roles)]
     github_shows(github_state, ALICE, checks=failed)
     build = feedback_items.check_id(PR, HEAD, "build")
-    items = [{"id": 501, "proposal": "change", "reply": "Renamed."}, {"id": build, "proposal": "change"}]
+    e2e = feedback_items.check_id(PR, HEAD, "manual/e2e")
+    items = [
+        {"id": 501, "proposal": "change", "reply": "Renamed."},
+        {"id": build, "proposal": "change"},
+        {"id": e2e, "proposal": "change"},
+    ]
     planner = planner_does(["cat", feedback_items.ITEMS], plan=TEXT, result={**PLANNED, "items": items})
     assert scenario.run(FEEDBACK_PLAN, worker=planner).status == RunStatus.DONE
-    # Only the build is CI: the others wait on a person, gate the merge, fan the others in, or are ignored, so the
-    # planner is given none.
+    # Only the build is CI, and the advisory check whose failure the map says is CI's: the others wait on a person,
+    # gate the merge, fan the others in, only advise, or are ignored, so the planner is given none.
     [*_, [_, cat]] = commands_run(scenario.agent_log)
-    assert [(i["id"], i["item"]) for i in json.loads(cat["stdout"])] == [(501, "comment"), (build, "check")]
+    assert [(i["id"], i["item"]) for i in json.loads(cat["stdout"])] == [
+        (501, "comment"),
+        (build, "check"),
+        (e2e, "check"),
+    ]
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -1236,7 +1256,7 @@ def test_a_check_that_is_not_ci_moving_leaves_a_waiting_plan_as_it_is(
 
 
 #: `build`, a check that waits on a person here, so the items `raised` returns are the blocker's alone.
-NO_BUILD = {PR: frozenset({"build"})}
+NO_BUILD: Final = {PR: frozenset({"build"})}
 
 
 @pytest.mark.usefixtures("git_pool")

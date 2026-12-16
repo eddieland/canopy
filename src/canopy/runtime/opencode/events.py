@@ -28,22 +28,32 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import Mapping
-from typing import Annotated, Literal, cast
+from typing import Annotated, Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
 
 from canopy.runtime import entries, report
 from canopy.runtime.opencode.definitions import MAX_SKILL_NAME, SKILL_NAME_RE
-from canopy.runtime.report import MAX_COST_USD, SKILL_PREFIX, AgentOutput, Call, Count, ToolEnded, ToolUse, Usage
+from canopy.runtime.report import (
+    MAX_COST_USD,
+    SKILL_PREFIX,
+    AgentOutput,
+    Call,
+    CallEnded,
+    Count,
+    ToolEnded,
+    ToolUse,
+    Usage,
+)
 
 #: The event that starts a model call, the one that ends it, and the one that ends a tool call.
-STEP_START = "step_start"
-STEP_FINISH = "step_finish"
-TOOL_USE = "tool_use"
+STEP_START: Final = "step_start"
+STEP_FINISH: Final = "step_finish"
+TOOL_USE: Final = "tool_use"
 #: The event that says the session failed.
-ERROR = "error"
+ERROR: Final = "error"
 #: OpenCode's tool that loads a skill.
-SKILL_TOOL = "skill"
+SKILL_TOOL: Final = "skill"
 
 
 class _Text(BaseModel):
@@ -144,7 +154,8 @@ def read(stdout: str) -> AgentOutput:
     Returns:
         `stdout` as it is, as both the text and the final message, when it holds no event. Otherwise the events' text
         parts joined by newlines, the last of them, the first valid session id, the steps' total usage, or None for
-        usage when a step could not be read, the tool calls rolled up by tool, and the errors the runtime reported.
+        usage when a step could not be read, the tool calls rolled up by tool, the errors the runtime reported, and
+        the tool calls in the order they ended.
     """
     texts: list[str] = []
     tally = Tally()
@@ -162,7 +173,7 @@ def read(stdout: str) -> AgentOutput:
     if not events:
         return AgentOutput(stdout, stdout)
     last = texts[-1] if texts else ""
-    return AgentOutput("\n".join(texts), last, tally.session_id, tally.usage, tally.tools, tally.errors)
+    return AgentOutput("\n".join(texts), last, tally.session_id, tally.usage, tally.tools, tally.errors, tally.calls)
 
 
 class Tally:
@@ -228,6 +239,11 @@ class Tally:
     def tools(self) -> tuple[ToolUse, ...]:
         """The tool calls so far, rolled up by tool, in the order each tool was first called."""
         return self._tools.rolled_up
+
+    @property
+    def calls(self) -> tuple[CallEnded, ...]:
+        """Return the tool calls so far, each in the order it ended (`report.Tools.ordered`)."""
+        return self._tools.ordered
 
     # A call canopy cannot read is left out: it says nothing of which tool it was, or what it returned.
     def _add_tool(self, event: Mapping[str, object]) -> None:

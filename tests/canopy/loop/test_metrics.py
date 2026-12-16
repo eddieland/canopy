@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 from canopy.core import db, overseer_runs, run_metrics
@@ -15,16 +14,16 @@ from canopy.core.vocab import Decider, Phase, RunKind, TickStatus
 from canopy.infra import metrics
 from canopy.loop.tick import Step
 from canopy.notify.deliver import Delivered
-from tests.canopy.helpers import KEY, in_tick, raises, waits
+from tests.canopy.helpers import KEY, in_tick, points, raises, waits
 from tests.canopy.scenario_helpers import dispatches
 
 if TYPE_CHECKING:
     from tests.canopy.scenario_helpers import Scenario
 
 #: How long a detached run's process may take to exit, sending its metrics as it does.
-DEADLINE_SECONDS = 30
+DEADLINE_SECONDS: Final = 30
 #: The gauges of what the loop holds, each set as a tick closes or publishes its attention list.
-LOOP_GAUGES = {
+LOOP_GAUGES: Final = {
     "canopy.tick.last",
     "canopy.tickets",
     "canopy.capacity.used",
@@ -32,22 +31,6 @@ LOOP_GAUGES = {
     "canopy.attention.open",
     "canopy.disk.free",
 }
-
-
-def points(path: Path) -> list[tuple[str, dict[str, object], dict[str, Any]]]:
-    """Each point in the metrics file: its metric's name, its labels, and the point."""
-    found: list[tuple[str, dict[str, object], dict[str, Any]]] = []
-    if not path.exists():
-        return found
-    for line in path.read_text().splitlines():
-        for resource in json.loads(line)["resourceMetrics"]:
-            for scope in resource["scopeMetrics"]:
-                for metric in scope["metrics"]:
-                    data = metric.get("sum") or metric.get("gauge") or metric.get("histogram") or {}
-                    for point in data["dataPoints"]:
-                        labels = {a["key"]: next(iter(a["value"].values())) for a in point["attributes"]}
-                        found.append((metric["name"], labels, point))
-    return found
 
 
 def worker_run_counted(path: Path) -> list[dict[str, object]]:
@@ -67,7 +50,7 @@ def test_a_tick_and_the_run_it_starts_are_counted(scenario: Scenario) -> None:
     [ran] = ticked.runs
     path = scenario.env.state_dir / metrics.METRICS_FILE_NAME
     # The run's own process sent its count as it exited.
-    assert worker_run_counted(path) == [{"role": "worker", "status": ran.row["status"], "kind": ran.row["kind"]}]
+    assert worker_run_counted(path) == [{"role": "worker", "status": ran.row.status, "kind": ran.row.kind}]
     # This process ran the tick: turning metrics off sends what it recorded.
     metrics.configure(Path(), "off")
     found = points(path)

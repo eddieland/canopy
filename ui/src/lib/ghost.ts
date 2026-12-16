@@ -93,6 +93,13 @@ export const GHOST_TIPS = {
         'Scanning... I review you too. Verdict: still alive. Mostly my doing.',
         "Dear Traveler, canopy reviewed a PR and told nobody. I respect a Hunter's discretion.",
     ],
+    '/pull-requests/drafts': [
+        'Eyes up, Guardian. Unsent words. They only fire when you pull the trigger.',
+        'Field report: replies holding position, awaiting your order to send.',
+        "Grimoire: a draft dropped is a shot not taken. Sometimes that's the win.",
+        'Scanning... a run wrote these in your voice. I do your voice too. Better, frankly.',
+        'Dear Traveler, my Guardian reads every word before it leaves. Unlike certain Titans.',
+    ],
     '/pull-requests/reviews/$id': [
         'Eyes up, Guardian. Findings. Tick them before they tick you.',
         'Scanning... severity: high. That is what I said about Oryx.',
@@ -205,6 +212,20 @@ export const GHOST_TIPS = {
         'Scanning... no resumes after that approval. Clean run, Guardian.',
         'Dear Traveler, a plan sent back twice. Third time, it walked out of the Darkness on its own.',
     ],
+    '/reports/skills': [
+        'Eyes up, Guardian. A skill offered to every run and loaded by none. Dead weight in the pack.',
+        "Field report: the tracker's skill, loaded every run. The prompt gave the order. It was followed.",
+        'Grimoire: front matter rides in every call. Small text, long road. It adds up.',
+        'Scanning... nine hundred characters of description. Somebody loves that skill. Nobody loads it.',
+        "Dear Traveler, an agent denied a skill it never loaded. It hasn't noticed. Neither would I.",
+    ],
+    '/reports/tools': [
+        'Eyes up, Guardian. A server offered to every run and called by none. Check its pulse, or its config.',
+        'Field report: the shell, called forty times in one run. Thirty-seven of them were ls.',
+        'Grimoire: an offer names the server, never its tools. We learn their names when they are called.',
+        'Scanning... six failed calls. Some are denies doing their job. Some are just Tuesday.',
+        'Dear Traveler, a tool nobody calls still rides in every call. The Darkness loves a free ride.',
+    ],
     '/workspace/ticks/': [
         "Eyes up, Guardian. Between two ticks there's a tock. Nobody has survived seeing one.",
         'Grimoire: an idle tick is the overseer looking at everything and choosing a nap.',
@@ -270,8 +291,8 @@ export const GHOST_TIPS = {
     ],
     '/settings_/limits': [
         "Eyes up, Guardian. Limits. I have one: I can't open doors any faster. Hold them off.",
-        'Field report: the ceiling is 32 workers. A fireteam is three. Show-offs.',
-        'Grimoire: trust here only gets stricter. Like Zavala, every season.',
+        'Field report: no ceiling on workers here. A fireteam is three. Show-offs.',
+        'Grimoire: only retention holds a floor here. Like Zavala, on everything.',
         'Scanning... the comments in your config are love letters. This page keeps every one.',
         "Dear Traveler, they dropped a trusted reviewer. I checked. I'm still trusted. Phew.",
     ],

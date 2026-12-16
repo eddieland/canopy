@@ -1,7 +1,7 @@
 """The loop's tables: its ticks and what each one ran, decided, and asked for.
 
-Each tick, its overseer's runs, the decisions it recorded, the runs it was asked for, what it derived in shadow,
-and garbage collection's passes (DESIGN §6, §26, §30, §40).
+Each tick, the settings it ran under, its overseer's runs, the decisions it recorded, the runs it was asked for, what it
+derived in shadow, garbage collection's passes, and the pools' upkeep (DESIGN §6, §11, §26, §30, §40).
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from canopy.core.vocab import (
     RequestAction,
     RunKind,
     TickStatus,
+    UpkeepKind,
+    UpkeepStatus,
 )
 
 
@@ -45,20 +47,20 @@ class Tick(Row):
     tokens_reasoning: int | None
     tokens_cache_read: int | None
     tokens_cache_write: int | None
-    # The newest message, and the time, the tick had read up to; None before it read the journal.
+    #: The newest message, and the time, the tick had read up to; None before it read the journal.
     message_id: int | None
     read_at: str | None
-    # Set by `canopy loop` alone (`db.set_tick_loop`): whether the tick was idle, and what started it.
+    #: Set by `canopy loop` alone (`db.set_tick_loop`): whether the tick was idle, and what started it.
     idle: bool | None
     woken_by: str | None
     tokens_peak_context: int | None
-    # Whether the tick's state block told the overseer to run the tracker query; None on a tick from before that was
-    # recorded, each of which was told to.
+    #: Whether the tick's state block told the overseer to run the tracker query; None on a tick from before that was
+    #: recorded, each of which was told to.
     query_due: bool | None
     tokens_first_call: int | None
     tokens_first_cache_write: int | None
     definitions_digest: str | None
-    # The version of canopy that ran the tick; None on a tick from before that was recorded.
+    #: The version of canopy that ran the tick; None on a tick from before that was recorded.
     canopy_version: str | None
     #: How many runs of its overseer it made (DESIGN §40): 0 when halted or when nothing was left to it (§39), 1 for a
     #: tick that runs it once; None on a tick from before that was recorded, or one that ended before it got that far.
@@ -74,6 +76,26 @@ class Tick(Row):
     activity_tool: str | None
     activity: str | None
     activity_at: str | None
+    #: How many kinds of work its state block left the overseer after the harness's decisions (DESIGN §39), each one
+    #: of tickets to decide, chores, and reviews; None for a tick that ended before its block was rendered, and on a
+    #: tick from before canopy kept it.
+    left: int | None
+    #: The digest of the settings it ran under, which `effective_configs` keeps (DESIGN §11); None on a tick from before
+    #: canopy recorded it.
+    config_digest: str | None
+
+
+@dataclass(frozen=True)
+class EffectiveConfig(Row):
+    """The settings ticks ran under, once per digest (DESIGN §11): what `canopy config show` lists, and the models."""
+
+    TABLE: ClassVar[LiteralString] = "effective_configs"
+
+    #: The sha256 of `settings`, in hex, as a tick's `config_digest` names it.
+    digest: str
+    #: The settings as JSON, each key under its section as the config files spell it.
+    settings: str
+    recorded_at: str
 
 
 @dataclass(frozen=True)
@@ -223,3 +245,23 @@ class GcPass(Row):
     failures: int
     #: What it raised; None for an `ok` pass.
     error: str | None
+
+
+@dataclass(frozen=True)
+class UpkeepRun(Row):
+    """A run of the pools' upkeep (DESIGN §26): git maintenance in a primary clone, or `pools.idle_cmd` in a slot."""
+
+    TABLE: ClassVar[LiteralString] = "upkeep_runs"
+
+    id: int
+    #: The tick that ran it; None for `canopy gc --git` by hand.
+    tick_id: int | None
+    kind: UpkeepKind
+    repo: str
+    #: The slot an `idle` run ran in; None for `pack`, git's maintenance in the primary clone.
+    slot_path: str | None
+    started_at: str
+    ended_at: str
+    status: UpkeepStatus
+    #: The harness's words for the operator: the objects before and after, why it was skipped, or why it failed.
+    detail: str

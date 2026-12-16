@@ -8,8 +8,9 @@ Every span canopy makes goes through this module, as every process it starts goe
 
 An attribute is named `canopy.<keyword>` and holds one of canopy's own facts: an id, a kind, a status, a model, a count,
 or a duration. Never text canopy read from elsewhere, such as a prompt, a ticket, a PR, or a tool's output, which is
-untrusted and may be private (TRUST_MODEL T2). A span that ends by raising is marked failed with its exception's type
-alone, for the same reason: an exception's message may quote what canopy read.
+untrusted and may be private (TRUST_MODEL T2). An event, a moment inside a span, such as a decision made or a lease
+taken (`event`), holds attributes by the same rule. A span that ends by raising is marked failed with its exception's
+type alone, for the same reason: an exception's message may quote what canopy read.
 
 Until `configure` turns tracing on, a span is a no-op and OpenTelemetry is never imported, so a process that traces
 nothing pays nothing for it. A child process carries its parent's span in `TRACEPARENT`, the W3C trace context, which
@@ -24,7 +25,7 @@ import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -40,15 +41,15 @@ type Traces = Literal["off", "file", "otlp"]
 type Attribute = str | int | float | bool | None
 
 #: The file spans are appended to, as OTLP JSON, a line per span, in the state directory.
-TRACES_FILE_NAME = "traces.jsonl"
+TRACES_FILE_NAME: Final = "traces.jsonl"
 #: The semantic conventions whose attributes a span may carry by their own names: the database's, for slow journal
 #: queries, generative AI's, for model calls, HTTP's, for the web UI's requests, and process's, for the commands canopy
 #: runs.
-STANDARD_PREFIXES = ("db.", "gen_ai.", "http.", "process.")
+STANDARD_PREFIXES: Final = ("db.", "gen_ai.", "http.", "process.")
 #: Where an OTLP/HTTP endpoint takes spans, under its base URL.
-TRACES_PATH = "/v1/traces"
+TRACES_PATH: Final = "/v1/traces"
 #: The variable a child process finds its parent's span in, as OpenTelemetry names it for an environment.
-TRACEPARENT = "TRACEPARENT"
+TRACEPARENT: Final = "TRACEPARENT"
 
 
 class Span:
@@ -79,6 +80,11 @@ class Span:
         """
         if self._inner is not None:
             self._inner.set_attributes(_standard(attributes))
+
+    def event(self, name: str, **attributes: Attribute) -> None:
+        """Record a moment in the span, `name`, with each attribute named `canopy.<keyword>`, as `set` names them."""
+        if self._inner is not None:
+            self._inner.add_event(name, _named(attributes))
 
     def fail(self, why: str) -> None:
         """Mark the span failed, though its block raised nothing; `why` is canopy's word, never text it read."""
@@ -158,6 +164,13 @@ def tally(**amounts: float) -> None:
     traced = _OPEN.get()
     if traced is not None:
         traced.tally(**amounts)
+
+
+def event(name: str, **attributes: Attribute) -> None:
+    """Record a moment in the span open now in this process, as `Span.event` does; outside every span, nothing."""
+    traced = _OPEN.get()
+    if traced is not None:
+        traced.event(name, **attributes)
 
 
 def here() -> Here | None:
@@ -262,16 +275,7 @@ def configure(
     Raises:
         ValueError: `traces` is `otlp` and `endpoint` names none.
     """
-    match traces:
-        case "off":
-            target = None
-        case "file":
-            target = str(state_dir / TRACES_FILE_NAME)
-        case "otlp":
-            if not endpoint:
-                msg = "telemetry.traces = 'otlp' needs telemetry.endpoint"
-                raise ValueError(msg)
-            target = endpoint.rstrip("/") + TRACES_PATH
+    target = destination(state_dir, traces, endpoint)
     # The resource is a setting only while spans go somewhere: off is off, whatever workspace it is in.
     settings = _Settings(traces, target, state_dir, dict(resource or {})) if target is not None else None
     # Held across the check and the change: the web server's threads may each open a workspace at once.
@@ -281,6 +285,27 @@ def configure(
         _tracing.stop()
         if settings is not None:
             _tracing.start(settings)
+
+
+def destination(state_dir: Path, traces: Traces, endpoint: str | None) -> str | None:
+    """Where `traces` sends a workspace's spans: a file's path, an endpoint's URL, or nowhere.
+
+    Returns:
+        The path or the URL, or None while traces are off.
+
+    Raises:
+        ValueError: `traces` is `otlp` and `endpoint` names none.
+    """
+    match traces:
+        case "off":
+            return None
+        case "file":
+            return str(state_dir / TRACES_FILE_NAME)
+        case "otlp":
+            if not endpoint:
+                msg = "telemetry.traces = 'otlp' needs telemetry.endpoint"
+                raise ValueError(msg)
+            return endpoint.rstrip("/") + TRACES_PATH
 
 
 @dataclass(frozen=True)
@@ -315,23 +340,24 @@ class _Tracing:
         # Imported here, never at import time: a process that traces nothing never loads OpenTelemetry.
         from opentelemetry import context  # noqa: PLC0415
         from opentelemetry.sdk.trace import TracerProvider  # noqa: PLC0415
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor  # noqa: PLC0415
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor  # noqa: PLC0415
         from opentelemetry.sdk.trace.sampling import ALWAYS_ON  # noqa: PLC0415
         from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator  # noqa: PLC0415
 
-        from canopy.infra import otlp  # noqa: PLC0415
+        from canopy.infra import exports, otlp  # noqa: PLC0415
 
         # Every span, whatever the parent says: the operator turned tracing on, and a `TRACEPARENT` canopy did not set,
         # from whatever started it, may say its trace is not sampled.
         resource = otlp.resource(settings.state_dir, settings.resource)
         provider = TracerProvider(resource=resource, sampler=ALWAYS_ON)
+        ledger = exports.Ledger(settings.state_dir, exports.Signal.TRACES, settings.target)
         if settings.traces == "otlp":
             # Sent in batches, by a thread of the SDK's, so no step waits on the network; what is left is sent as the
             # process exits, within the exporter's timeout, so an endpoint that is down delays an exit by that alone.
-            provider.add_span_processor(BatchSpanProcessor(otlp.HttpExporter(settings.target)))
+            provider.add_span_processor(otlp.SpanBatcher(otlp.HttpExporter(settings.target, ledger)))
         else:
             # Each span is written as it ends: a detached run may be killed before a batch would have been.
-            provider.add_span_processor(SimpleSpanProcessor(otlp.FileExporter(Path(settings.target))))
+            provider.add_span_processor(SimpleSpanProcessor(otlp.FileExporter(Path(settings.target), ledger)))
         inherited = {key.lower(): value for key, value in os.environ.items() if key in {TRACEPARENT, "TRACESTATE"}}
         parent = TraceContextTextMapPropagator().extract(inherited)
         self.parent = context.attach(parent) if inherited else None
@@ -350,10 +376,10 @@ class _Tracing:
 
 
 _tracing = _Tracing()
-#: The span of canopy's open now in this thread or task, for `tally`.
+#: The span of canopy's open now in this thread or task, for `tally` and `event`.
 _OPEN: contextvars.ContextVar[Span | None] = contextvars.ContextVar("canopy_span", default=None)
 _CONFIGURING = threading.Lock()
-_OFF = Span(None)
+_OFF: Final = Span(None)
 
 
 def _standard(attributes: Mapping[str, Attribute]) -> dict[str, str | int | float | bool]:

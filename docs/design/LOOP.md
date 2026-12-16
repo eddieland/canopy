@@ -16,10 +16,12 @@ release, and stacking. Sections are numbered across the whole design; the [READM
 in order:
 
 1. Acquire the lock. If held, log and exit 0, recording no tick.
+
 2. Apply pending migrations, close any tick still running as abandoned (holding the lock proves its process is gone),
    with each run it recorded and did not start (§40), and record the tick with the canopy version running it. Its id
    tags all logs. Migrations wait while any detached run's own process is alive, since it writes the old schema; a
    journal with migrations this canopy does not know is refused (D068).
+
 3. **Reconcile local state.** A run of any kind whose own process is gone is marked `crashed`, what is left of its
    agent killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every
    pool (§18). Memory proposals expire (§28). A live tick starts the operator's queued tasks (§36). Each source that
@@ -29,12 +31,14 @@ in order:
    tick fails and the overseer does not run. The tick records the newest journal message it could read, which marks
    what was acknowledged (§22) and what idle pacing compares against, and records the harness's own attention items
    (§14).
+
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can
    cache it. After its fixed sections come the observations (§30): what the connectors last read of each ticket and
    its units, each fresh, stale, or unobserved. The overseer's prompt is its agent definition's system prompt (§13),
    not part of the block. The block lists the overseer's own open attention items with what each names, not their
    detail, which may quote a comment, so none is recorded twice (§37).
+
 5. **Check the disk and the overseer's tools, then run the overseer.** If the state directory's or the workspace's
    filesystem has less than `loop.min_free_disk_mib` free, the tick records `attention:disk_low` and closes
    `disk_low`: the overseer and the runs it would start are what fill a disk, and a full one can kill the loop
@@ -67,8 +71,11 @@ in order:
 
    In a dry run (D036), dispatch checks the live guards (§8) and starts nothing, no cursor advances, and nothing is
    marked done. What the overseer writes is rendered into a later prompt, so its tools validate its keys, verbs,
-   reasons, phases (§7), and cursor ids, and bounds its free text.
+   reasons, phases (§7), and cursor ids, and bounds its free text. A dry run by hand may name the model its overseer
+   runs on, to try one; a live tick's is always the one config chooses (§13).
+
 6. Close the tick with a summary.
+
 7. **Publish attention** (§14): rewrite `attention.md` from the journal, then deliver to each notification sink (§20)
    what changed since it last heard. This follows the close because the list is the latest `ok` tick's. A failure here
    does not change the tick's status. Release the lock.
@@ -123,6 +130,8 @@ records the poll as what woke it. Rejected: a tick on every poll, which writes a
 comparison answers. A reply a `slack` source records is the operator's message, not an observation, and ends the wait as
 any does (§20). A hand-run `canopy tick` runs the sources as any tick does, and nothing polls without the loop.
 
+The wait also delivers to the notification sinks, every half minute, which ends no wait and runs no overseer (§20).
+
 ### Idle pacing
 
 A tick that finds nothing new costs a full overseer run and buys nothing. So the loop waits longer after each idle tick
@@ -155,7 +164,7 @@ of `attention.md` and the `text` format, and the Slack sink escapes it (§20).
 |---|---|---|
 | `ready` | one of `tracker.labels` present, not closed, no run active, no branch, no open blocker | dispatch `implement`, or `plan` when the ticket needs one and has none (§25) |
 | `plan_proposed` | the ticket's newest plan waits on the operator (§25) | attention `plan_review`; dispatch `plan` again after an operator message |
-| `blocked` | as `ready`, but a blocker ticket is open | dispatch `implement` stacked on the blocker's branch if its PR is open and green (§10), else wait |
+| `blocked` | as `ready`, but a blocker ticket is open | dispatch `implement` stacked on the blocker's branch if its PR is open and green, its `plan` first where it needs one (§10), else wait |
 | `running` | active `runs` row | wait |
 | `pushed_no_pr` | branch exists, no PR | dispatch `resume` with instruction to open the PR |
 | `conflicted` | PR open, GitHub reports it conflicts with its base | dispatch `resume` to bring the base in |
@@ -167,7 +176,7 @@ of `attention.md` and the `text` format, and the Slack sink escapes it (§20).
 | `untrusted_review` | review feedback newer than cursor from a reviewer not in `trust.trusted_reviewers`, with no operator message about it | attention: the operator says what to do with `canopy reply` (below) |
 | `green_unreviewed` | checks pass, no approval | attention: needs a reviewer |
 | `approved` | approved, not merged | attention: ready to merge |
-| `merged` | every unit's PR merged, and no other repository left to change (§18) | mark ticket `done` in the journal; humans handle the tracker transition |
+| `merged` | every unit's PR merged, and no other repository left to change (§18) | mark ticket `done` in the journal; humans handle the tracker transition, which canopy may say on the ticket (§46) |
 | `needs_human` | `needs_human_label` present, no authorized reply newer than it | wait |
 | `human_replied` | authorized reply newer than the label, or an operator message newer than the message cursor | dispatch `resume` pointing at the reply; the worker removes the label |
 
@@ -211,10 +220,11 @@ that starts. What a dispatch claims of a public ticket's subjects a source obser
 block showed, checked in code before §8's other guards; a private ticket, which its start record authorizes (§22), and
 a subject no source observes keep their claims, checked again by the worker (D051). A refusal is a decision:
 
-- `unauthorized`: a `label` not observed on the ticket; a `resume` for `reply` covering no new authorized reply,
-  operator message, or artifact comment that is authority (§38); a `resume` for `review` covering no trusted
-  reviewer's item, nor the canopy review it names with `canopy:review` trusted, or covering anyone else's with no
-  operator message after it. With feedback plans on, §32's approval is the gate instead.
+- `unauthorized`: a ticket observed with no queue label, or a `label` not observed on it (a dispatch that names none
+  takes the one observed); a `resume` for `reply` covering no new authorized reply, operator message, or artifact
+  comment that is authority (§38); a `resume` for `review` covering no trusted reviewer's item, nor the canopy review it
+  names with `canopy:review` trusted, or covering anyone else's with no operator message after it. With feedback plans
+  on, §32's approval is the gate instead.
 - `unobserved`: a cursor naming no item observed for its subject, or passing one the block left out for its bound. A
   tick's `ticket-set` is checked so too, and moves no stale subject's cursor past what it already passed.
 - `stale`: the ticket, the PR of a unit a `resume` names, or a stacked dispatch's blocker's PR (§10), not observed
@@ -235,12 +245,15 @@ sent, as its own decision (§37). A `resume` moves each cursor of its reasons it
 kind the block showed, short of the first the checks above would refuse it to cover, on a public ticket and from fresh
 observations alone; the overseer passes one to stop shorter (§37). A review comment waiting on a human is not advanced
 past. A `review` cursor `ticket-set` moves past feedback no worker was sent names each item, with why it is left, and is
-refused for one it leaves out or names wrongly; one on a resolved thread is the harness's to name. So "seen and left"
-stays in the journal beside the cursor, for the operator to read and overrule, not only in a rationale.
-A cursor but `message` is a journal number: each comment, review, review comment, PR comment, and completed check run
-takes the next one when a source first observes it, and keeps it across reads, and a canopy review run takes one when
-it ends. So "newer" is one order for every kind, and a re-run at the same head is new. Rejected: the source's ids,
-which no tracker orders, and times, which a late submission backdates.
+refused for one it leaves out or names wrongly; one on a resolved thread is the harness's to name. Leaving one because
+a push would dismiss the PR's approval is refused unless the repository's map says a push does: most keep an approval.
+So "seen and left" stays in the journal beside the cursor, for the operator to read and overrule, not only in a
+rationale.
+A cursor but `message` is a journal number: each comment, review, review comment, PR comment, completed check run, and
+run of a commit status, as canopy tells its runs apart, takes the next one when a source first observes it, ended for a
+run, and keeps it across reads, and a canopy review run takes one when it ends. So "newer" is one order for every kind,
+and a re-run at the same head is new. Rejected: the source's ids, which no tracker orders, and times, which a late
+submission backdates.
 
 The configured query runs every tick it is due, before any ticket is read: the block holds only tickets the loop has
 seen, so the query is the only way a newly labeled ticket becomes a candidate. The `tracker` source reads it, and when
@@ -287,13 +300,16 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
    Dispatches are serialized from the guards through the record or the spawn, so two cannot both pass a limit. Leases
    are all or nothing, and cursors move only once the worker has started, so a refused or failed dispatch leaves no
    slot leased and what it was meant to handle still new.
+
 2. Lease a slot in each named repository's pool (§18) and record the run, its slots, and each base.
+
 3. Render the worker prompt for the kind, with the operator's messages (§22), standing instructions (§12), and the
    notice, and the latest runs' reports as data. A started ticket's run gets the kind's private variant (§22), with no
    label check and no tracker writes. Every other worker reads the ticket first and, if it is closed or carries no
    queue label, reports `failed` as not authorized and changes nothing; the run counts toward the attempt limit (D051).
    The overseer's context points at what to read, never a copy of ticket or PR text, which invites injection, nor a
    file, which could be any the operator can read. A prompt override missing a check the run needs fails it (D051).
+
 4. Spawn `canopy _run` detached, holding its lifelock (§6), and return immediately.
 
 `canopy _run`:
@@ -307,7 +323,8 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
 4. Read the result the agent reported with its `result` call (§13); none is `unknown`. A plan (§25) pushes nothing.
 5. If a slot's git links changed, the run is `crashed` and no git runs in its slots, which may now point at a git
    directory the worker made. Otherwise push once where the branch is not on origin, never with force (with
-   `trust.rebase`, leasing what origin held at step 2). A failed push or commits on no pushed branch is `unpushed`.
+   `trust.rebase`, leasing what origin held at step 2). A failed push, or a commit the worker made whose change no
+   commit on origin holds, is `unpushed`; a commit squashed or rebased into one that was pushed is not.
    Then what the run changed in each slot is recorded and its diffs kept (§45).
    A `resume` for `ci` that left a check flaky and pushed nothing may then be kicked (§23).
 6. Always tidy and return each slot, except after SIGKILL, which reconcile handles (§6 step 3); an untidy one is kept.
@@ -320,8 +337,9 @@ on the host. A command named in that directory's config still runs (§24, Git st
 
 A worker's own git runs canopy's hooks, from the snapshot (§13), in place of the repository's: `prepare-commit-msg`
 adds canopy's trailers and the operator's subject prefix, if set, but not to a `fixup!`, `squash!`, or `amend!` subject,
-which `--autosquash` matches; `pre-push` holds a worker's first push for its repository's checklist (§42); and each
-hook then runs the repository's own of its name, so the operator's hooks run as before. They mark and hold in the
+which `--autosquash` matches, and a fixup of a fixup keeps one marker, not `fixup! fixup!`; `pre-push` holds a
+worker's first push for its repository's checklist (§42); and each hook then runs the repository's own of its name,
+so the operator's hooks run as before. They mark and hold in the
 run's own slots alone: a repository the worker's tools make elsewhere, as a test's, runs only its own hooks. Step 5
 names a pushed commit that lacks either in the run's note, and never rewrites it (TRUST_MODEL T5).
 
@@ -421,7 +439,9 @@ reads either (HOST_ISOLATION §1).
   `blocked_by: <KEY>`, unless it stacks the ticket.
 - Stacking: a `dispatch` of `implement` with `base` set to the blocker's branch starts the worker from
   the blocker's branch, and its PR targets that branch, so it shows only this ticket's commits. The overseer stacks
-  only on a ticket's single unresolved blocker whose PR is open and green, and reads the branch from that PR.
+  only on a ticket's single unresolved blocker whose PR is open and green, and reads the branch from that PR. A
+  ticket that needs a plan (§25) is planned first, by a `plan` with the same `base`, since one planned only once its
+  blocker closed would never stack.
 - `policy.stacking` (§12) defaults to `"auto"`. Under `"never"`, a blocked ticket waits until its blocker has landed,
   and gets `needs_author` attention if the blocker's PR closed unmerged. The harness adds no guard for it.
 - The harness checks the shape of `--base` (`bad_base`, §8), so a PR cannot target a release branch, and refuses a

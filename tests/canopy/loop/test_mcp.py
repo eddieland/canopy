@@ -8,7 +8,9 @@ import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import canopy_mcp
@@ -58,11 +60,11 @@ from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
 from tests.conftest import CanopyEnv, GitPool, executable, git
 
 #: One of the loop's own PRs, PROJ-1's in `repo`, which reviews are on for.
-PR = "https://github.com/acme/api/pull/7"
+PR: Final = "https://github.com/acme/api/pull/7"
 #: A PR the operator asked canopy to review.
-REQUESTED = "https://github.com/acme/api/pull/8"
+REQUESTED: Final = "https://github.com/acme/api/pull/8"
 #: Every tool, by name, as the overseer's definition will allow each one.
-TOOL_NAMES = [
+TOOL_NAMES: Final = [
     "dispatch",
     "decide",
     "attention",
@@ -76,9 +78,9 @@ TOOL_NAMES = [
     "chore-wait",
 ]
 #: What a chore reports, for a run a tool starts.
-CHORE_OK: Mapping[str, object] = {"status": "ok", "summary": "nothing found", "findings": []}
+CHORE_OK: Final[Mapping[str, object]] = {"status": "ok", "summary": "nothing found", "findings": []}
 #: What the read of PROJ-1's one review item returns, as fields and as the JSON in its text.
-READ_ITEM: Mapping[str, object] = {
+READ_ITEM: Final[Mapping[str, object]] = {
     "key": "PROJ-1",
     "repo": "repo",
     "items": [
@@ -151,7 +153,16 @@ class Done:
 
 
 #: The tables a verb writes.
-RECORDED = ("decisions", "tickets", "ticket_units", "messages", "review_requests", "chore_runs", "runs", "review_runs")
+RECORDED: Final = (
+    "decisions",
+    "tickets",
+    "ticket_units",
+    "messages",
+    "review_requests",
+    "chore_runs",
+    "runs",
+    "review_runs",
+)
 
 
 def by_tool(env: CanopyEnv, verb: Verb) -> Done:
@@ -203,7 +214,7 @@ def recorded(conn: sqlite3.Connection) -> dict[str, list[dict[str, object]]]:
     }
 
 
-RECORDS = [
+RECORDS: Final = [
     pytest.param(
         Verb(
             "dispatch",
@@ -434,7 +445,7 @@ def test_each_tool_records_what_it_says_it_did(overseen: CanopyEnv, verb: Verb) 
         validator(tool.schema).validate(tool.structured)
 
 
-REFUSALS = [
+REFUSALS: Final = [
     pytest.param(
         Verb(
             "decide",
@@ -512,10 +523,10 @@ REFUSALS = [
         id="dispatch",
     ),
     pytest.param(
-        Verb("dispatch", {"key": "PROJ-1", "kind": "implement", "repos": ["repo"]}, dry_run=True),
+        Verb("dispatch", {"key": "PROJ-1", "kind": "implement", "label": "bug", "repos": ["repo"]}, dry_run=True),
         "dispatch refused (unauthorized)",
         "refused:unauthorized",
-        id="dispatch-without-a-label",
+        id="dispatch-with-a-label-not-observed",
     ),
     pytest.param(
         # A null is the field left out: the guard refuses it, and records it, as it does a call that leaves it out.
@@ -867,7 +878,7 @@ def test_a_chores_run_is_served_its_history_alone(overseen: CanopyEnv) -> None:
 
 
 #: Arguments each report needs, for a call that a guard, not the request, refuses.
-REPORT_ARGUMENTS: Mapping[str, Mapping[str, object]] = {
+REPORT_ARGUMENTS: Final[Mapping[str, Mapping[str, object]]] = {
     reports.SHOW_RUN: {"run": 1},
     reports.SHOW_CHORE: {"name": "build-health"},
 }
@@ -954,7 +965,9 @@ def test_a_chores_history_tool_refuses_what_its_command_refuses(
 
 
 #: Each of canopy's reports a chore reads, as a tool's call and the command that prints the same.
-REPORT_READS: list[tuple[str, Mapping[str, object], list[str]]] = [
+#: A time the waiting report counts from, the same for its tool and its command.
+SINCE: Final = db.format_time(datetime.now(UTC) - timedelta(days=1))
+REPORT_READS: Final[list[tuple[str, Mapping[str, object], list[str]]]] = [
     (reports.HEALTH, {}, ["health", "--json"]),
     (reports.HEALTH, {"days": 30}, ["health", "--json", "--days", "30"]),
     (reports.SPEND, {"days": 1}, ["spend", "--json", "--days", "1"]),
@@ -969,6 +982,7 @@ REPORT_READS: list[tuple[str, Mapping[str, object], list[str]]] = [
     (reports.SHOW_CHORE, {"name": "build-health"}, ["show", "chore:build-health"]),
     (reports.CONFIG_SHOW, {}, ["config", "show", "--json"]),
     (reports.AGENTS, {}, ["agents", "--json"]),
+    (reports.WAITING, {"since": SINCE}, ["waiting", "--since", SINCE]),
 ]
 
 
@@ -1072,6 +1086,8 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
         ("spend", {"days": 367}, "days: Input should be less than or equal to 366"),
         ("spend", {"days": "7"}, "days: Input should be a valid integer"),
         ("memory-lessons", {"repo": "../web"}, "invalid repository name '../web'"),
+        # A replaced lesson's words are served to no run: `--all` is the operator's command alone.
+        ("memory-lessons", {"all": True}, "all: Extra inputs are not permitted"),
         ("memory-list", {"key": "PROJ 1"}, "invalid ticket key 'PROJ 1'"),
         ("memory-proposals", {"all": True}, "all: Extra inputs are not permitted"),
         ("decisions", {"tick": 99}, "no tick 99"),
@@ -1081,6 +1097,7 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
         ("show-chore", {"name": "queue-age"}, "no chore 'queue-age' is configured for this workspace"),
         ("show-chore", {"name": "../x"}, "invalid chore name '../x'"),
         ("config-show", {"json": True}, "json: Extra inputs are not permitted"),
+        ("waiting", {"since": "yesterday"}, "invalid time 'yesterday': must be ISO 8601"),
     ]
     with in_run("chore-2"):
         served = mcp_session(*(tool_call(name, **arguments) for name, arguments, _ in refused), reports=True)
@@ -1230,7 +1247,7 @@ def test_the_git_server_takes_absolute_checkouts_and_serves_nothing_else() -> No
 # nothing (DESIGN §41).
 
 #: A card the status tool takes.
-CARD: Mapping[str, object] = {
+CARD: Final[Mapping[str, object]] = {
     "summary": "Fixing the parser; the tests pass and the branch is pushed.",
     "now": "writing the PR body",
     "done": [{"step": "fix the parser", "proof": "tests pass: 42/42"}, {"step": "push", "proof": "pushed abc123"}],

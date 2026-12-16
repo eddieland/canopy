@@ -75,6 +75,12 @@ jq -c 'select(.tick_id == 12)' .canopy/canopy.log
 With `telemetry.traces` on, a line logged inside a span also has its `trace_id` and `span_id`, spelled as
 `traces.jsonl` spells them, so a run's lines line up with its trace.
 
+With `telemetry.traces` or `telemetry.metrics` on, `canopy status` ends with a Telemetry section: where each signal
+goes, when its last export was taken, and, while your collector refuses them, that it's not being taken, since when,
+and why (`HTTP 503`). What was lost is counted too: the metrics carry `canopy.telemetry.exports`, by signal and outcome
+(`sent` or `failed`), and `canopy.telemetry.spans.dropped`, for spans the queue had no room for, on the next export
+your collector takes. [Telemetry](telemetry) has the rest: what each signal holds, and a collector to read it.
+
 Its `loop started` line names the loop's pid. A live tick rotates the log past `retention.log_max_mib`, 50 MiB, to
 `canopy.log.1`, the newest, keeping `retention.log_keep`, three. The overseer's own output for each tick is on
 [the tick's page](ticks#a-ticks-page).
@@ -87,8 +93,10 @@ grows until you empty it (`: > .canopy/daemon.log` is safe while it runs).
 
 `canopy tick` runs one tick and prints how it ended and what it cost. `canopy tick --dry-run` runs the overseer and
 dispatches nothing, and `canopy decisions` then prints what it decided. That's the cheapest way to find out what the
-loop would do without letting it. A hand tick fits between a running loop's ticks; while a tick or a poll holds the
-lock, yours says `lock_busy` and does nothing.
+loop would do without letting it. Add `--model provider/model` to a dry run to see what the overseer would decide on
+a model other than the one `runtime.models` chooses: the tick records that model, and your config stays as it was. A
+model the runtime doesn't list is refused before any tick starts. A hand tick fits between a running loop's ticks;
+while a tick or a poll holds the lock, yours says `lock_busy` and does nothing.
 
 ## Pausing
 
@@ -126,5 +134,18 @@ for good. Nor does it delete a branch.
 - `--vacuum`: gives the journal's free pages back to the disk, while no tick or run is going and there's room for a
   copy of the journal.
 - `--git`: packs each primary clone's loose objects and small packs, pruning nothing, skipping a repository while a
-  slot of its pool is leased.
+  slot of its pool is leased. A partial clone, one made with `git clone --filter`, gets its loose objects packed and
+  its packs left alone: git's pack-combining strips the mark that says the blobs it never fetched are on `origin`,
+  and `git fsck` then calls the clone broken. Its lazily fetched packs pile up instead, which is the cheaper of the
+  two problems.
 - `--caches`: empties each sandbox role's cache that no live run is using.
+
+You rarely need `--git`: a live tick runs the same steps on its own in a clone whose pool is idle, once git counts more
+than `pools.git_max_packs`, 50, packs or `pools.git_max_loose`, 10,000, loose objects there, looking at most once in
+`pools.git_every_hours`, 24. `pools.git_maintenance = false` turns that off. `--dry-run` shows each clone's counts.
+
+A slot's build can keep a lot outside the slot, such as bazel's output base for its path. `pools.idle_cmd` names a
+command per repository, `{ api = "bazel clean --expunge" }`, that a tick runs in a slot nothing has leased for
+`pools.idle_after_days`, 3, once each idle spell, never in a leased slot, and stops after
+`pools.idle_timeout_minutes`, 30. It runs on your machine in the slot's checkout, as `runtime.setup_cmd` does, so it
+belongs in your own config. A run of either that fails shows as `upkeep_failed` on the repository's attention list.

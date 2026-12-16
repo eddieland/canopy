@@ -18,7 +18,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import (
     agent_models,
@@ -47,19 +47,19 @@ if TYPE_CHECKING:
     from canopy.core.config import Config
     from canopy.core.context import Context
 
-REVIEWS_DIR = "reviews"
-CHECKOUT_LINK = "checkout"
-DISPATCH_ACTION = "dispatch:review"
-HOLDER_KEY = "review:"
-# Why a review runs (DESIGN §21): one of the loop's own PRs, named by its ticket, a PR with the operator's open review
-# request, or a `review.query` match.
-OWN = "own"
-REQUEST = review_requests.PURPOSE
-QUERY = "query"
-SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-MAX_PR_URL = 300
-KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
-_DAY = timedelta(hours=24)
+REVIEWS_DIR: Final = "reviews"
+CHECKOUT_LINK: Final = "checkout"
+DISPATCH_ACTION: Final = "dispatch:review"
+HOLDER_KEY: Final = "review:"
+#: Why a review runs (DESIGN §21): one of the loop's own PRs, named by its ticket, a PR with the operator's open review
+#: request, or a `review.query` match.
+OWN: Final = "own"
+REQUEST: Final = review_requests.PURPOSE
+QUERY: Final = "query"
+SHA_RE: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+MAX_PR_URL: Final = 300
+KEY_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_DAY: Final = timedelta(hours=24)
 
 
 class Refusal(Exception):  # noqa: N818  (an outcome the overseer is told about, not an error)
@@ -101,7 +101,7 @@ class Reserved:
 
 
 #: Nothing held ahead: a review the harness starts, a revision, or one started outside a tick.
-UNRESERVED = Reserved()
+UNRESERVED: Final = Reserved()
 
 
 @dataclass(frozen=True)
@@ -192,6 +192,20 @@ def due(ctx: Context, request: Request) -> list[Request]:
     running = {r.persona for r in runs if r.status is ReviewRunStatus.RUNNING}
     owed.sort(key=lambda name: name in running)
     return [replace(request, persona=name, among=frozenset(chosen)) for name in owed]
+
+
+def reviewed_at(runs: Iterable[records.ReviewRun], sha: str, chosen: Collection[str]) -> bool:
+    """Return whether commit `sha` has had its review, given the PR's review runs `runs` (DESIGN §21, §31).
+
+    That is a `done` review of it in each persona of `chosen`, or in any when `chosen` is empty: no review is owed
+    until a new head.
+
+    Returns:
+        True when no review of `sha` is owed.
+    """
+    if chosen:
+        return not owed_by(runs, sha, chosen)
+    return any(r.sha == sha and r.status is ReviewRunStatus.DONE for r in runs)
 
 
 def owed_by(
@@ -450,7 +464,14 @@ def _check_model(ctx: Context, request: Request) -> str | None:
     elif key is not None and ticket_models.override(ctx.conn, key, "reviewer") == model.name:
         chosen = f"for {key}'s reviewer runs (`canopy model {key} --agent reviewer`)"
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, chosen=chosen)
+        agent_models.check(
+            ctx.runner,
+            ctx.workspace.root,
+            model,
+            version=ctx.config.runtime.version,
+            chosen=chosen,
+            conn=ctx.conn,
+        )
     except agent_models.ModelError as e:
         raise Refusal(e.guard, e.reason, attention=e.guard) from e
     return model.name
@@ -615,7 +636,13 @@ def spawn(ctx: Context, run_id: int, lease: pools.Lease, prompt: str) -> Started
             run_id,
             ReviewRunStatus.CRASHED,
             note,
-            event=outbox.review_ended(ctx.config, run, ReviewRunStatus.CRASHED, note),
+            event=outbox.review_ended(
+                ctx.config,
+                run,
+                ReviewRunStatus.CRASHED,
+                note,
+                repo=ctx.workspace.run_repo(run.repo),
+            ),
         )
         raise Refusal("spawn_failed", str(e)) from e
     db.claim_run(ctx.conn, "review_runs", run_id, pid)
@@ -732,12 +759,12 @@ def _check_running(
         (
             r
             for r in db.running_runs(ctx.conn, "review_runs")
-            if r["pr_url"] == request.pr and (r["persona"] == request.persona or r["persona"] not in request.among)
+            if r.pr_url == request.pr and (r.persona == request.persona or r.persona not in request.among)
         ),
         None,
     )
     if running is not None:
-        raise Refusal("running", f"review run {running['id']} of this PR is running")
+        raise Refusal("running", f"review run {running.id} of this PR is running")
     held = list(held)
     waiting = next(
         (
@@ -755,7 +782,7 @@ def _check_running(
         raise Refusal("running", "this dry run already reviewed this PR")
     if request.ticket is None:
         return
-    worker = next((r for r in db.running_runs(ctx.conn, "runs") if r["ticket_key"] == request.ticket), None)
+    worker = next((r for r in db.running_runs(ctx.conn, "runs") if r.ticket_key == request.ticket), None)
     recorded = any(r.kind is RecordedKind.DISPATCH and r.ticket_key == request.ticket for r in held)
     if worker is not None or recorded or any(d.ticket_key == request.ticket for d in planned_runs):
         # A review must not race the push it is meant to judge.

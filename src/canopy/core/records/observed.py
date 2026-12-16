@@ -88,8 +88,11 @@ class ObservedReview(Row):
     outdated: bool | None
     resolved: bool | None
     observed_at: str
-    #: Its journal number, taken when a source first observed it (DESIGN §35).
+    #: Its journal number, taken when a source first observed it (DESIGN §35); None for an ignored comment.
     number: int | None
+    #: Whether `connect.ignore_comments` names its text (DESIGN §30): no feedback, whatever it says. A review so
+    #: marked still holds its state.
+    ignored: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,8 +169,10 @@ class ObservedComment(Row):
     #: `worker` when it carries the workers' marks (D069), else `tracker`.
     source: str
     observed_at: str
-    #: Its journal number, taken when a source first observed it (DESIGN §35).
+    #: Its journal number, taken when a source first observed it not ignored (DESIGN §35); None while it is ignored.
     number: int | None
+    #: Whether `connect.ignore_comments` names its text (DESIGN §30): it is in no conversation and is shown to no agent.
+    ignored: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,8 +201,11 @@ class ObservedCheck(Row):
     run_id: int | None
     url: str | None
     observed_at: str
-    #: Its completed run's journal number (DESIGN §35); None while it runs, and for a commit status, which has no run.
+    #: Its completed run's journal number (DESIGN §35), a check run's or a commit status's run's; None while it runs.
     number: int | None
+    #: What it says of itself, a commit status's description or a check run's title, cut to one line: untrusted text,
+    #: shown beside a gate's state and never read by the loop; None where it set none.
+    description: str | None
 
 
 @dataclass(frozen=True)
@@ -236,6 +244,9 @@ class ObservedStatusRun(Row):
     conclusion: CheckConclusion | None
     #: When a source first observed it in the state this row holds: started, or ended once it has a conclusion.
     observed_at: str
+    #: Its journal number, taken when a source first observed it ended (DESIGN §35); None while it runs, and for one
+    #: that ended before status runs were numbered.
+    number: int | None
 
 
 @dataclass(frozen=True)

@@ -29,11 +29,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr, ValidationError
 
-from canopy.core import agent_models, config, definitions, hostgit, personas, pools, prompts
+from canopy.core import agent_env, agent_models, config, definitions, hostgit, personas, pools, prompts
 from canopy.core import review_result as result
 from canopy.core.vocab import ReviewRunStatus
 from canopy.infra import lock, logs, procs, resources
@@ -51,20 +51,20 @@ if TYPE_CHECKING:
 
 #: How many lines from a confirmed line a finding's location may be and still find the bug: a reviewer often names the
 #: line a defect starts on, or the call that reaches it, a line or two from the one the fix changed.
-TOLERANCE = 3
+TOLERANCE: Final = 3
 #: The lease holder of an eval's slot: not a `canopy:` holder, so a tick's reconcile does not return it as a dead run's.
-HOLDER = "canopy-eval"
+HOLDER: Final = "canopy-eval"
 #: The remote-tracking branch an eval's checkout names the case's base by, which `{{BASE}}` names to the reviewer.
-BASE_BRANCH = "canopy-eval-base"
+BASE_BRANCH: Final = "canopy-eval-base"
 #: Where evals keep their results, and each one's prompts and logs, in the state directory.
-EVALS_DIR = "review-evals"
+EVALS_DIR: Final = "review-evals"
 #: Held while an eval runs, so two never take each other's slots for left behind.
-LOCK_FILE = "review-eval.lock"
+LOCK_FILE: Final = "review-eval.lock"
 #: A finding's severities, the most serious first.
-SEVERITIES = ("blocking", "major", "minor")
+SEVERITIES: Final = ("blocking", "major", "minor")
 #: The status of a case no review started for: a guard refused it, or its slot could not be leased.
-REFUSED = "refused"
-_GIT_TIMEOUT_SECONDS = 300
+REFUSED: Final = "refused"
+_GIT_TIMEOUT_SECONDS: Final = 300
 
 
 class _Digest(BaseModel):
@@ -455,7 +455,14 @@ def _model(ctx: Context, model: str | None) -> tuple[str | None, dict[str, Model
     if chosen is None:
         return None, models
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, chosen, version=ctx.config.runtime.version, chosen=where)
+        agent_models.check(
+            ctx.runner,
+            ctx.workspace.root,
+            chosen,
+            version=ctx.config.runtime.version,
+            chosen=where,
+            conn=ctx.conn,
+        )
     except agent_models.ModelError as e:
         raise EvalError(f"{e.guard}: {e.reason}") from e
     return chosen.name, models
@@ -624,6 +631,7 @@ def _reviewed(
                 env=process.env,
                 stdin=process.stdin,
                 timeout=ctx.config.runtime.review_timeout_minutes * 60,
+                unset=agent_env.unset(os.environ),
                 on_line=lambda line: print(line, end="", file=out),
             )
             out.write(f"\n--- reviewer stderr ---\n{done.stderr}\n")

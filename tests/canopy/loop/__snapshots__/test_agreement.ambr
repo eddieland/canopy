@@ -14,9 +14,9 @@
   closed          1      1         0           0           1            0           0
   Stale, counted apart: 1 decision on 1 ticket.
   
-  Disagreements, newest first: the ticket, its rows, what it is about, its ticks, why; rationale below.
-    PROJ-1  ready  [action]  tick N: decided wait, allowed attention:attempt_limit, dispatch:implement, dispatch:plan
-        no capacity
+  Disagreements by pattern, per row: what the overseer decided that no row allowed, or the phase it left that none held; a few rationales below.
+    ready  [action]  decided wait: 1 decision, 1 situation (PROJ-1)
+        PROJ-1, tick N: no capacity
   
   source  kind     tick runs  poll runs  failed  median s  s per tick
   jira    tracker          1          0       0       4.0         4.0

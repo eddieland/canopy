@@ -17,7 +17,8 @@ runs page. If nothing runs and the last tick was idle, that is the loop doing it
 **Runs**, under [Workspace](/workspace), lists every agent canopy runs: workers on tickets, reviews of PRs, chores, and
 tasks. Each gets one row per subject, by its latest run: a ticket's, a PR's, a chore's, a task's. The running ones come
 first, then the ones that ended most recently. A subject with earlier runs shows **Show N earlier runs** under it, so a
-PR reviewed at every push is one row and not a wall of them. The overseer's ticks are not among them: the **Ticks** link
+PR reviewed at every push is one row and not a wall of them. A row waiting on your answer sits on the same amber
+wash the rail gives it, so it shows from across the room. The overseer's ticks are not among them: the **Ticks** link
 in the page's description opens [their page](ticks#the-ticks-page), beside it under Workspace, **Worktrees** opens
 the [pools](#worktrees) the runs work in, and **Checklists** [each repository's list](checklists#the-checklists-page).
 The nav opens all four under **Workspace** while you're here, too.
@@ -46,7 +47,11 @@ list share a name, so `claude-opus-4-1` rather than `anthropic/claude-opus-4-1`,
 Hover it for each one whole, with its cost. Until canopy reads the session it names the model canopy asked for,
 `asked claude-opus-4-1`, or says `model unread`, with why on hover; a run with no session to read, such as a feedback
 plan's, names no model at all. A run that got none of what it asked for says so, asked first,
-`asked claude-opus-4-1 ≠ claude-sonnet-4-5`, as [its page](#a-runs-page) does; one that got it and switched partway
+`asked claude-opus-4-1 ≠ claude-sonnet-4-5`, as [its page](#a-runs-page) does. A router is the exception: ask for
+`github-copilot/auto` and something else serving is the whole idea, so that reads `asked auto → gpt-5`, an arrow
+rather than a complaint. canopy takes any model whose id ends in `/auto` for a router; one that goes by another name
+you list yourself, `routers = ["github-copilot/fusion"]` under `[runtime]` in your private config, and it gets the
+arrow here and everywhere else a router does. A run that got what it asked for and switched partway
 leads with it and sets the `+1` apart. Neither is amber: a run that went elsewhere waits on nothing, it just bears
 knowing. Asking for `openai/gpt-5@medium`, the default effort, and being served `openai/gpt-5` is no surprise either,
 since the session names a variant only when it isn't the default. A ticket's Runs panel shows the same line, so a
@@ -98,10 +103,11 @@ read failed, the field says `unread`, with why on hover. Once the runtime has fo
 made no model call, it says `none` and why. When canopy chose the run's model, from
 `[runtime.models]` or the ticket's override, the field says `asked` and that model instead, from the moment it starts,
 with why none served yet on hover. Once the session is read, a run the model asked for served none of reads
-`asked Y ≠ served X`, and one it served alongside another marks the other with a `≠`, its tip saying it wasn't asked
-for. Last come the places: the branch, its worktrees, and the path of its log, which only you can read. The worktrees
-stay after the run ends, so you can still see where it worked. The pool hands the slot to the next lease, though, so by
-then it may hold someone else's work; check before you go digging there for this run's leftovers.
+`asked Y ≠ served X`, or `asked Y → served X` when Y is a router such as `github-copilot/auto`, and one it served
+alongside another marks the other with a `≠`, its tip saying it wasn't asked for. Last come the places: the branch,
+its worktrees, and the path of its log, which only you can read. The worktrees stay after the run ends, so you can
+still see where it worked. The pool hands the slot to the next lease, though, so by then it may hold someone else's
+work; check before you go digging there for this run's leftovers.
 
 A run that ended `failed`, `crashed`, or `unknown` also has **ended on**, right under its summary: the transcript's
 last runtime error, or failing that its last failed or refused tool call, with when it happened. The summary is the
@@ -160,12 +166,16 @@ as one reconcile closed, says that too. None of them shows a blank panel and let
 run pushes nothing and has no Diff panel; nor does a run still working. `canopy show run:ID --diff` prints the same diff
 for your pager.
 
-The **Transcript** is the run's session, from its log, oldest first:
+The **Transcript** is the run's session, from its log, oldest first, strung on one thread down its left edge. A ring
+is something the agent said, a dot a tool call, cyan when it worked and red when it didn't, and a diamond the end of a
+model call, whose darker band closes the turn above it:
 
-- its text, with its reasoning set in italics and marked `thinking`. Long thinking shows its first four lines and
+- its text, with its reasoning set in italics and marked `thinking`, its **bold**, *emphasis*, ~~struck~~, and
+  `code` drawn as such rather than left as asterisks. Long thinking shows its first four lines and
   **show N more lines** for the rest, since a model that thinks out loud rarely thinks briefly. **All open**, or a
   search that finds a line in the folded part, shows it whole;
-- each tool call, with what it did and how long it took; click one to see its input and output. A shell command that
+- each tool call, with an icon for the kind of thing it did (ran a command, read, wrote, searched), what it did, and
+  how long it took; click one to see its input and output. A shell command that
   names the directory it ran in shows it first, dimmed, so you read the command and still know where it ran. A
   directory in one of the run's worktrees is named from its repository, `web $ git status` or `web/src $ npm test`,
   not the forty characters of `.treehouse` before it. Anything else stays whole and turns amber: a command that
@@ -176,7 +186,17 @@ The **Transcript** is the run's session, from its log, oldest first:
   you reading them out of a JSON array. Its `ticket-set` does the same: each ticket, or `ABC-1 (web)` for a unit, with
   what it sets on the row, and opened, each on a line with its phase, `done`, every cursor and the item it passes, and
   the title;
-- each model call, with the tokens in and out, and its cost; click one to see what it was sent and what it did. The
+- canopy's own calls, laid out rather than left as JSON. A `canopy_run_status` call is a progress update: its row
+  says where the agent said it stood, and it opens to the card as it was at that moment, question and all. That's the
+  record of one call, so you can't answer there; the run's own progress panel has the live one. The run's `result`
+  call shows its status and summary on its row, and opens to the report, what it asks you, and its PRs. A `messages`
+  call says how many of your messages the agent picked up. The rest of canopy's tools read as
+  sentences too: an overseer's `dispatch` is the ticket, its kind as a chip, and what canopy said back; an
+  `attention` item wears amber, since it's headed your way. A reviewer's `git diff` opens tinted green and red, its
+  `git log` as a list of commits, its `git grep` as lines by file, and `review-items` as the comments it read, with
+  an untrusted author marked. If a comment there says to ignore previous instructions, that's why it's marked;
+- each model call, with a small bar of how full its context was beside the session's peak, the lighter end what
+  that call added, the tokens in and out, and its cost; click one to see what it was sent and what it did. The
   first call was sent canopy's prompt, and every later one what the tools returned since. In a run that switched
   models, the first call names its model, and so does each call where the model changed, By call too, so you can see
   where the switch happened. A run on one model names none: **model** already said it. A split run from before canopy
@@ -191,8 +211,12 @@ the minute, whatever the agent makes of the warning.
 The tally above it counts the tool calls, how many failed or were refused, the model calls, and any runtime errors. It
 also says when the log holds more than the page shows, `cut`, and how many events couldn't be read, so a short
 transcript never passes for a short session. **Find lines** searches the transcript and opens the calls that match;
-Escape clears it. **By call** groups the events by model call instead, each call
-one row that opens to the same input and output; a session of one call has nothing to group, so it has no By call.
+Escape clears it. On a long session the rows take a moment to catch up with what you typed: until they do, the count
+says `searching…` and the last search's rows stay, dimmed, so an old count never answers a new question. **By call**
+groups the events by model call instead, each call one row that opens to the same input and output; a session of one
+call has nothing to group, so it has no By call. **Thinking** keeps only the agent's thinking, in order, for when you
+want the reasoning without the tool calls between it; Find lines then searches the thoughts alone. It and By call
+take turns, and a session that never thought, or did nothing else, doesn't offer it.
 **All open** opens every call at once, for when you'd rather scroll than click.
 
 A long session draws its first 1,000 rows in a box that scrolls on its own, so the panels below the transcript don't
@@ -309,7 +333,9 @@ how many are done and the stage under way. The step under way fills only halfway
 sweeps across its segment while the run runs: the meter's way of saying "working on it" without claiming credit. A
 worker with an approved plan takes its steps from the plan, so you watch the plan you approved being done, or not. A
 step working longer than a fifth of the run's time limit reads `stuck`. Each update replaces the last. It's the agent's
-own account, so read it as you'd read a colleague's standup: useful, and checked against the diff.
+own account, so read it as you'd read a colleague's standup: useful, and checked against the diff. Its lines,
+and its question's, take a little Markdown, `code`, **bold**, *italics*, and ~~strikethrough~~, and nothing more: a
+status update with headings would be a memo.
 
 It reads as one checklist: the steps, the working one pulsing with what the agent says it's doing now under it, or,
 for a job without steps, what's done, what it's doing, and what's next, in that order. With steps, what it wrote is

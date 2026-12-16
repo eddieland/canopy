@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Fake `opencode` for tests: plays OpenCode 1's `export ID --sanitize`, `debug`, and `models`, and OpenCode 2's
-`serve`, `api`, and `session export`, from a state file, and hands `opencode run` to the fake agent beside it.
+"""Fake `opencode` for tests: plays OpenCode 1's and 2's commands from a state file.
+
+It plays OpenCode 1's `export ID --sanitize`, `debug`, and `models`, and OpenCode 2's `serve`, `api`, and
+`session export`, and hands `opencode run` to the fake agent beside it.
 
 The two versions' commands share no name, so one fake plays whichever `runtime.version` canopy runs. On PATH ahead of
 any real one, so no test reaches the operator's OpenCode or its sessions. Configured through the environment:
@@ -33,11 +35,15 @@ Keys of the state besides `sessions`, each optional, each read by both versions 
     variants  each model's variants by its line: 1's `models --verbose` prints them in the model's JSON after its
             line, indented as OpenCode indents it, `{"id": ..., "variants": {NAME: {...}}}`, and 2's `model.list`
             lists them with it. Default none.
+    limits  OpenCode 2's only: each model's `limit` by its line, `{"context": N, "input": N}`, which `model.list`
+            lists with it. Default none.
+    compactions  OpenCode 2's only: how many `compaction` messages each session's export holds, by its id, after its
+            replies. Default none.
 
-2's `serve` says where it listens, then waits to be stopped; `api --server URL` answers `agent.list`, `skill.list`, and
-`config.get` from the state, and `api --standalone model.list` the models. An export, and what 2's `api` prints, is
-written as OpenCode writes it, so a pipe gets at most what fits in its buffer. `run` runs `agent` with the same
-arguments, so a template that runs `opencode run` plays the fake agent. Any other command exits 2.
+2's `serve` says where it listens, then waits to be stopped; `api --server URL` answers `agent.list`, `skill.list`,
+`config.get`, and `model.list` from the state, and `plugin.list` with one plugin, loaded. An export, and what 2's
+`api` prints, is written as OpenCode writes it, so a pipe gets at most what fits in its buffer. `run` runs `agent`
+with the same arguments, so a template that runs `opencode run` plays the fake agent. Any other command exits 2.
 Stdlib only, no canopy imports: this runs as a separate process under whatever python3 is on PATH.
 """
 
@@ -46,23 +52,24 @@ import json
 import os
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
-# The rules OpenCode 2 starts every agent from, before its own.
-DEFAULTS = [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"]]
-# What OpenCode 2 reads each of OpenCode 1's permissions as.
-RENAMED = {"bash": "shell", "task": "subagent", "write": "edit", "patch": "edit"}
-# Where `serve` says it listens.
-URL = "http://127.0.0.1:41234"
+#: The rules OpenCode 2 starts every agent from, before its own.
+DEFAULTS: Final = [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"]]
+#: What OpenCode 2 reads each of OpenCode 1's permissions as.
+RENAMED: Final = {"bash": "shell", "task": "subagent", "write": "edit", "patch": "edit"}
+#: Where `serve` says it listens.
+URL: Final = "http://127.0.0.1:41234"
 
 
-def main() -> int:
+def main() -> int:  # noqa: PLR0911 - one return for each command it plays
     log = os.environ.get("FAKE_OPENCODE_LOG")
     if log:
         with Path(log).open("a") as f:
             env = sorted(name for name in os.environ if name.startswith("OPENCODE_"))
-            f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": env}) + "\n")
+            f.write(json.dumps({"argv": sys.argv[1:], "cwd": str(Path.cwd()), "env": env}) + "\n")
     match sys.argv[1:]:
         case ["export", session_id, "--sanitize"]:
             return export(session_id)
@@ -78,8 +85,6 @@ def main() -> int:
             return serve()
         case ["api", "--server", _, operation]:
             return api(operation)
-        case ["api", "--standalone", "model.list"]:
-            return api("model.list")
         case ["run", *_]:
             agent = Path(__file__).with_name("agent")
             os.execv(agent, [str(agent), *sys.argv[1:]])  # noqa: S606  (stands in for OpenCode running an agent)
@@ -189,14 +194,18 @@ def api(operation: str) -> int:
             for config in (state.get("config", {}), json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "{}")):
                 if config.get("mcp"):
                     printed.append({"type": "document", "info": {"mcp": {"servers": servers(config["mcp"])}}})
+        case "plugin.list":
+            printed = {"data": [{"id": "canopy", "state": {"status": "active"}}]}
         case "model.list":
             variants = state.get("variants", {})
+            limits = state.get("limits", {})
             printed = {
                 "data": [
                     {
                         "providerID": line.partition("/")[0],
                         "id": line.partition("/")[2],
                         "variants": [{"id": name} for name in variants.get(line, [])],
+                        **({"limit": limits[line]} if line in limits else {}),
                     }
                     for line in state.get("models", [])
                     if "/" in line and " " not in line
@@ -209,7 +218,7 @@ def api(operation: str) -> int:
     return 0
 
 
-def agents(state: dict[str, Any]) -> dict[str, list[list[str]]]:
+def agents(state: Mapping[str, Any]) -> dict[str, list[list[str]]]:
     """Each agent a definition in the config directory defines, as OpenCode 2 loads it, with its rules in the state."""
     config_dir = os.environ.get("OPENCODE_CONFIG_DIR")
     defined = sorted(p.stem for p in Path(config_dir, "agents").glob("*.md")) if config_dir else []
@@ -242,6 +251,8 @@ def session_export(session_id: str) -> int:
     for i, (provider, model, cost) in enumerate(calls, start=1):
         ref = {"id": model, "providerID": provider}
         messages.append({"id": f"msg_{i}", "type": "assistant", "model": ref, "content": [], "cost": cost})
+    compacted = range(state.get("compactions", {}).get(session_id, 0))
+    messages.extend({"id": f"cmp_{n}", "type": "compaction", "summary": "[redacted:text]"} for n in compacted)
     write(json.dumps({"info": session_info(state, session_id), "messages": messages}, indent=2) + "\n")
     return 0
 
@@ -252,8 +263,11 @@ def session_info(state: dict[str, Any], session_id: str) -> dict[str, Any]:
 
 
 def write(printed: str) -> None:
-    """Print `printed` as OpenCode does with stderr a pipe: one write that does not wait for a full pipe to drain, and
-    what did not fit lost when it exits. A file takes it all."""
+    """Print `printed` as OpenCode does with stderr a pipe.
+
+    One write that does not wait for a full pipe to drain, and what did not fit lost when it exits. A file takes it
+    all.
+    """
     os.set_blocking(sys.stdout.fileno(), False)
     with contextlib.suppress(BlockingIOError):
         os.write(sys.stdout.fileno(), printed.encode())

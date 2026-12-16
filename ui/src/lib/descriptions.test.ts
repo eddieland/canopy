@@ -200,6 +200,10 @@ describe('ticketDescription', () => {
             approved_channel: null,
             approved_reason: null,
             effort: null,
+            split: null,
+            split_reason: null,
+            steps: 2,
+            large: false,
             epic_plan: null,
         } as const
         const file = {

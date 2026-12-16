@@ -36,7 +36,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NotRequired, TypedDict, assert_never
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict, assert_never
 
 from canopy.core import (
     cards,
@@ -49,31 +49,31 @@ from canopy.core import (
     kept_items,
     memory,
     overseer_runs,
+    records,
     sql,
 )
 from canopy.core.items import ACTION_PREFIX, Item, age, fingerprint, one_line, subject
 from canopy.core.vocab import Decider, RunKind, RunStatus, TickStatus
 from canopy.infra import logs
 from canopy.infra.text import printable
-from canopy.loop import archive
+from canopy.loop import archive, relabel
 from canopy.notify import deliver
 from canopy.reviews import impact as review_impact
 from canopy.reviews import waiting as review_waiting
 from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, task_tickets, tasks
 
 if TYPE_CHECKING:
-    from canopy.core import records
     from canopy.core.context import Context
 
-# Where a ticket key would be, an item about a chore names it so, and one about a PR with no ticket. A ticket key has
-# no colon (DESIGN §17), so neither can equal one.
-CHORE_PREFIX = "chore:"
-PR_PREFIX = overseer_runs.PR_PREFIX
+#: Where a ticket key would be, an item about a chore names it so, and one about a PR with no ticket. A ticket key has
+#: no colon (DESIGN §17), so neither can equal one.
+CHORE_PREFIX: Final = "chore:"
+PR_PREFIX: Final = overseer_runs.PR_PREFIX
 #: Where a ticket key would be, an item about a one-off task names it so (DESIGN §36).
-TASK_PREFIX = "task:"
+TASK_PREFIX: Final = "task:"
 #: What the overseer's verb about a ticket the harness decided records, refused (DESIGN §37, `loop.tools`); and about
 #: anything but its run's subject, when the tick runs it once per subject (§40).
-REFUSED_DECIDED = "refused:decided"
+REFUSED_DECIDED: Final = "refused:decided"
 
 
 def run_reason(status: RunStatus) -> str | None:
@@ -101,40 +101,43 @@ def run_reason(status: RunStatus) -> str | None:
             assert_never(status)
 
 
-# A tick that found `canopy` not working for the overseer closes with this status and raises this item (DESIGN §6).
-UNAVAILABLE: str = TickStatus.CANOPY_UNAVAILABLE
+#: A tick that found `canopy` not working for the overseer closes with this status and raises this item (DESIGN §6).
+UNAVAILABLE: Final[str] = TickStatus.CANOPY_UNAVAILABLE
 #: A tick that found too little free disk closes with this status and raises this item (DESIGN §6).
-DISK_LOW: str = TickStatus.DISK_LOW
+DISK_LOW: Final[str] = TickStatus.DISK_LOW
 #: The statuses of a tick that did not run the overseer for a cause of canopy's own, each raising an item of its name.
-HALTS = frozenset({UNAVAILABLE, DISK_LOW})
+HALTS: Final = frozenset({UNAVAILABLE, DISK_LOW})
 #: The statuses of a tick that did not run the overseer because its chosen model cannot be used (DESIGN §13), each
 #: raising an item of its name. Kept out of `HALTS` and `HARNESS_REASONS`: a dispatch's refusal raises an item of the
 #: same name about its ticket, which the overseer recorded.
-MODEL_HALTS: frozenset[str] = frozenset({TickStatus.MODEL_MISSING, TickStatus.MODEL_LIST_FAILED})
+MODEL_HALTS: Final[frozenset[str]] = frozenset({TickStatus.MODEL_MISSING, TickStatus.MODEL_LIST_FAILED})
 #: A primary clone whose own config leaves git's automatic maintenance on, which sync turns off (DESIGN §18).
-MAINTENANCE_ON = "auto_maintenance_on"
+MAINTENANCE_ON: Final = "auto_maintenance_on"
+#: The newest of the pools' upkeep in a repository's primary clone or a slot of its pool failed (`loop.upkeep`,
+#: DESIGN §26).
+UPKEEP_FAILED: Final = "upkeep_failed"
 #: A run's question the operator has not answered: a private ticket's worker's, or a planner's (DESIGN §22, §25).
-AWAITING_REPLY = "awaiting_reply"
+AWAITING_REPLY: Final = "awaiting_reply"
 #: A git on `PATH` too old to put canopy's marks on a worker's commits (TRUST_MODEL T5).
-GIT_TOO_OLD = "git_too_old"
+GIT_TOO_OLD: Final = "git_too_old"
 #: A check still pending at a PR's head long after its other checks there finished, which may not be CI: the harness
 #: raises it from its cause beside `FROM_CAUSES` (`loop.harness_items`, DESIGN §30).
-CHECK_STUCK = "check_stuck"
+CHECK_STUCK: Final = "check_stuck"
 #: A unit of a held ticket whose PR URL names no PR, so no source reads it and the harness waits on the ticket for good:
 #: the harness raises it from its cause beside `FROM_CAUSES` (`loop.harness_items`, DESIGN §39).
-UNOBSERVED_PR = "unobserved_pr"
+UNOBSERVED_PR: Final = "unobserved_pr"
 #: A ticket whose title or description, as observed, changed since its current plan was approved: the harness warns of
 #: it from its cause beside `FROM_CAUSES` and refuses nothing on it (`loop.harness_items`, DESIGN §25).
-TICKET_CHANGED = "ticket_changed"
+TICKET_CHANGED: Final = "ticket_changed"
 #: A member ticket's plan, waiting on the operator, whose planner said it departs from its epic's approved plan: the
 #: harness raises it from its cause beside `FROM_CAUSES` (`loop.harness_items`, DESIGN §43).
-EPIC_DRIFT = "epic_drift"
+EPIC_DRIFT: Final = "epic_drift"
 #: What the harness raises from its causes beside `FROM_CAUSES`, which the overseer never recorded: its attention tool
 #: refuses each as it does those.
-ONLY_FROM_CAUSES: frozenset[str] = frozenset({CHECK_STUCK, UNOBSERVED_PR, TICKET_CHANGED, EPIC_DRIFT})
+ONLY_FROM_CAUSES: Final[frozenset[str]] = frozenset({CHECK_STUCK, UNOBSERVED_PR, TICKET_CHANGED, EPIC_DRIFT})
 #: What the harness raises from its causes in the journal (`loop.harness_items`, DESIGN §14, §37), which the overseer
 #: recorded until the harness held them: its attention tool refuses each.
-FROM_CAUSES: frozenset[str] = frozenset(
+FROM_CAUSES: Final[frozenset[str]] = frozenset(
     {
         "needs_reviewer",
         "ready_to_merge",
@@ -149,13 +152,14 @@ FROM_CAUSES: frozenset[str] = frozenset(
 #: What only the harness has ever recorded (`tick._record_harness_items`, and `HALTS`), so an item of one is the
 #: harness's whether or not its row says who recorded it. One of `FROM_CAUSES` is the harness's only when marked so: an
 #: older one the overseer recorded, or one a guard records as it refuses the overseer, is the overseer's.
-ALWAYS_HARNESS: frozenset[str] = frozenset(
+ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
     {
         *filter(None, map(run_reason, RunStatus)),
         AWAITING_REPLY,
         chore_view.FAILED_REASON,
         "repo_missing",
         MAINTENANCE_ON,
+        UPKEEP_FAILED,
         GIT_TOO_OLD,
         *ONLY_FROM_CAUSES,
         *HALTS,
@@ -171,11 +175,11 @@ ALWAYS_HARNESS: frozenset[str] = frozenset(
     },
 )
 #: What the harness records itself, so the overseer does not, and the state block does not list to it.
-HARNESS_REASONS: frozenset[str] = ALWAYS_HARNESS | FROM_CAUSES
-# The window the list reads: how far back to look when working out how long an item has been open. Garbage
-# collection keeps every row of a tick inside it (DESIGN §26).
-HISTORY_TICKS = 1000
-FILE_NAME = "attention.md"
+HARNESS_REASONS: Final[frozenset[str]] = ALWAYS_HARNESS | FROM_CAUSES
+#: The window the list reads: how far back to look when working out how long an item has been open. Garbage
+#: collection keeps every row of a tick inside it (DESIGN §26).
+HISTORY_TICKS: Final = 1000
+FILE_NAME: Final = "attention.md"
 # Kept importable from here: tests and the CLI name items through this module.
 __all__ = [
     "ACTION_PREFIX",
@@ -205,8 +209,8 @@ def decided_about(decision: records.Decision) -> str:
     return decision.ticket_key or decision.repo or "-"
 
 
-# An item is its ticket, its reason, and its repository if it has one.
-_ItemId = tuple[str | None, str, str | None]
+#: An item is its ticket, its reason, and its repository if it has one.
+type _ItemId = tuple[str | None, str, str | None]
 
 
 def keys(items: Iterable[Item]) -> set[_ItemId]:
@@ -234,18 +238,17 @@ def current(conn: sqlite3.Connection) -> list[Item]:
     keeps is open while any record of it is held, whatever the ticks since recorded (`kept_items.held`), open since
     the oldest of them.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("id, overseer_ran").from_("ticks").where("status = 'ok'").order_by("id DESC").limit(HISTORY_TICKS),
-    ).fetchall()
-    ticks = [int(r[0]) for r in rows]
+    closed = (
+        records.view(_Closed).from_("ticks").where("status = 'ok'").order_by("id DESC").limit(HISTORY_TICKS).all(conn)
+    )
+    ticks = [tick.id for tick in closed]
     if not ticks:
         return _halted(conn, None)
     by_tick = _recorded(conn, ticks)
     subjects = {i[0] for found in by_tick.values() for i, r in found.items() if r.held and i[0] is not None}
     given = _given(conn, ticks, subjects)
     # A tick from before it was recorded that closed `ok` ran its overseer (DESIGN §39).
-    ran = frozenset(int(r[0]) for r in rows if r[1] != 0)
+    ran = frozenset(tick.id for tick in closed if tick.overseer_ran != 0)
     runs = overseer_runs.subjects(conn, ticks)
     open_items: dict[_ItemId, _Open] = {}
     for tick_id in reversed(ticks):
@@ -287,6 +290,14 @@ class _Open:
     held: bool
 
 
+@dataclass(frozen=True)
+class _Closed(records.View):
+    """A tick that closed `ok`, and how many runs of its overseer it made: None on one from before canopy kept it."""
+
+    id: int
+    overseer_ran: int | None
+
+
 def _recorded(conn: sqlite3.Connection, ticks: Collection[int]) -> dict[int, dict[_ItemId, _Open]]:
     """The attention items each of `ticks` recorded, each as its first row there words it, but those the overseer keeps.
 
@@ -294,29 +305,27 @@ def _recorded(conn: sqlite3.Connection, ticks: Collection[int]) -> dict[int, dic
         By tick, each item, held when the overseer recorded it there: a reason not only the harness records, recorded
         other than by the harness, as by a guard that refused the overseer.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("tick_id, ticket_key, action, rationale, created_at, repo, chore, pr, decider")
-        .from_("decisions")
+    recorded = (
+        records.select(records.Decision)
         .where("action LIKE 'attention:%' AND kept = 0")
         .where_in("tick_id", ticks)
-        .order_by("id"),
-    ).fetchall()
+        .order_by("id")
+        .all(conn)
+    )
     by_tick: dict[int, dict[_ItemId, _Open]] = {t: {} for t in ticks}
-    for r in rows:
-        key = None if r["ticket_key"] is None else str(r["ticket_key"])
-        if r["chore"] is not None:
-            key = f"{CHORE_PREFIX}{r['chore']}"
-        elif key is None and r["pr"] is not None:
-            key = f"{PR_PREFIX}{r['pr']}"
-        repo = None if r["repo"] is None else str(r["repo"])
-        reason = str(r["action"]).removeprefix(ACTION_PREFIX)
-        item_id: _ItemId = (key, reason, repo)
-        held = r["decider"] != Decider.HARNESS and reason not in ALWAYS_HARNESS
-        found = by_tick[int(r["tick_id"])]
+    for r in recorded:
+        key = r.ticket_key
+        if r.chore is not None:
+            key = f"{CHORE_PREFIX}{r.chore}"
+        elif key is None and r.pr is not None:
+            key = f"{PR_PREFIX}{r.pr}"
+        reason = r.action.removeprefix(ACTION_PREFIX)
+        item_id: _ItemId = (key, reason, r.repo)
+        held = r.decider != Decider.HARNESS and reason not in ALWAYS_HARNESS
+        found = by_tick[r.tick_id]
         first = found.get(item_id)
         if first is None:
-            found[item_id] = _Open(str(r["rationale"]), str(r["created_at"]), held=held)
+            found[item_id] = _Open(r.rationale, r.created_at, held=held)
         elif held and not first.held:
             found[item_id] = replace(first, held=True)
     return by_tick
@@ -335,19 +344,18 @@ def _given(conn: sqlite3.Connection, ticks: Collection[int], keys: Collection[st
     found: dict[int, set[str]] = {t: set() for t in ticks}
     if not keys:
         return found
-    rows = sql.execute(
-        conn,
-        sql.select("tick_id, ticket_key, action, decider")
-        .from_("decisions")
+    decided = (
+        records.select(records.Decision)
         .where_in("tick_id", ticks)
         .where_in("ticket_key", keys)
-        .where("action NOT IN (?, ?)", conversation.MIRROR_ACTION, REFUSED_DECIDED),
-    ).fetchall()
-    for r in rows:
-        action = str(r["action"])
-        raised = action.startswith(ACTION_PREFIX) and action.removeprefix(ACTION_PREFIX) in ALWAYS_HARNESS
-        if r["decider"] != Decider.HARNESS and not raised:
-            found[int(r["tick_id"])].add(str(r["ticket_key"]))
+        .where("action NOT IN (?, ?)", conversation.MIRROR_ACTION, REFUSED_DECIDED)
+        .all(conn)
+    )
+    for d in decided:
+        raised = d.action.startswith(ACTION_PREFIX) and d.action.removeprefix(ACTION_PREFIX) in ALWAYS_HARNESS
+        # Its key is one of `keys`, so it is not None.
+        if d.decider != Decider.HARNESS and not raised and d.ticket_key is not None:
+            found[d.tick_id].add(d.ticket_key)
     return found
 
 
@@ -388,25 +396,24 @@ def _halted(conn: sqlite3.Connection, last_ok: int | None) -> list[Item]:
     Returns:
         The item, open since the first tick after `last_ok` that raised it, or nothing.
     """
-    latest = sql.execute(
+    reason = records.fetch_value(
         conn,
+        str,
         sql.select("status").from_("ticks").where("status != 'running'").order_by("id DESC").limit(1),
-    ).fetchone()
-    if latest is None or latest[0] not in HALTS | MODEL_HALTS:
+    )
+    if reason is None or reason not in HALTS | MODEL_HALTS:
         return []
-    reason = str(latest[0])
     # Only the halted ticks' own items: a refusal in another tick may raise an item of the same name.
-    rows = sql.execute(
-        conn,
-        sql.select("rationale, created_at")
-        .from_("decisions")
+    raised = (
+        records.select(records.Decision)
         .where("action = ? AND tick_id > ?", f"{ACTION_PREFIX}{reason}", last_ok or 0)
         .where("tick_id IN (SELECT id FROM ticks WHERE status = ?)", reason)
-        .order_by("id"),
-    ).fetchall()
-    if not rows:
+        .order_by("id")
+        .all(conn)
+    )
+    if not raised:
         return []
-    return [Item(None, reason, str(rows[-1]["rationale"]), str(rows[0]["created_at"]))]
+    return [Item(None, reason, raised[-1].rationale, raised[0].created_at)]
 
 
 class OpenItem(TypedDict):
@@ -606,20 +613,23 @@ class RunItem:
     detail: str
 
 
-def from_runs(conn: sqlite3.Connection) -> list[RunItem]:
+def from_runs(conn: sqlite3.Connection, *, labels: AbstractSet[str] = frozenset()) -> list[RunItem]:
     """Return an item for each open ticket whose latest run ended in a status that raises a `run_reason`.
 
     The cause holds until a newer run starts for the ticket, the ticket is marked done, or the operator forgets its
     work. It is set aside while the operator has stopped the ticket, which nothing dispatches, so no reply could answer
     it, and holds again once they start it (DESIGN §14, §22). An old triage raises none, however it ended: the ticket
-    is planned next (M55).
+    is planned next (M55). Nor does a run that found its ticket not authorized once a queue label in `labels`, the
+    tracker's, was observed added to it since (`relabel`); with none given, none lifts it.
     """
-    done = {str(r[0]) for r in sql.execute(conn, sql.select("key").from_("tickets").where("done = 1"))}
+    done = set(records.fetch_values(conn, str, sql.select("key").from_("tickets").where("done = 1")))
     stopped = set(conversation.stopped(conn))
+    latest = db.latest_runs(conn)
+    relabeled = relabel.lifted(conn, labels, latest)
     items: list[RunItem] = []
-    for key, run in sorted(db.latest_runs(conn).items()):
+    for key, run in sorted(latest.items()):
         reason = run_reason(run.status)
-        if reason is None or key in done or key in stopped or run.kind == RunKind.NEEDS_PLAN:
+        if reason is None or key in done or key in stopped or key in relabeled or run.kind == RunKind.NEEDS_PLAN:
             continue
         items.append(RunItem(key, reason, _detail(run)))
     return items
@@ -679,24 +689,38 @@ def render(items: Sequence[Item], now: datetime, more: Mapping[str, int] | None 
     return "\n".join(lines)
 
 
-def publish(ctx: Context, log: logs.TickAdapter, *, ui: str | None = None) -> list[Item]:
+def publish(ctx: Context, log: logs.TickAdapter, *, ui: str | None = None, between_ticks: bool = False) -> list[Item]:
     """Rewrite `attention.md` and deliver to the notification sinks (DESIGN §6 step 7, §20), linking to `ui` if set.
 
-    Failures are logged, never raised: the tick is already closed. A delivery that fails is tried again next tick.
+    Failures are logged, never raised: the tick is already closed. A delivery that fails is tried again next tick,
+    and not by the deliveries the loop makes `between_ticks` (`flush`). Between ticks the file is rewritten only when
+    a sink was sent something, so that the list a message points to is the one it was made from, and a quiet wait
+    leaves the file as the tick wrote it.
 
     Returns:
         The list as published.
     """
-    items = write(ctx, log)
+    items = listed(ctx) if between_ticks else write(ctx, log)
     dismissed = {
         fingerprint(f"{CHORE_PREFIX}{f.chore}", f.finding.id, None)
         for f in chore_view.open_findings(ctx.conn, ctx.config, ctx.workspace)
         if f.dismissed
     }
     try:
-        deliver.publish(ctx, items, ctx.state_dir / FILE_NAME, log, dismissed=dismissed, ui=ui)
+        deliveries = deliver.publish(
+            ctx,
+            items,
+            ctx.state_dir / FILE_NAME,
+            log,
+            dismissed=dismissed,
+            ui=ui,
+            between_ticks=between_ticks,
+        )
     except Exception as e:
         log.exception("notification failed", extra={"error": str(e)})
+        return items
+    if between_ticks and any(d.outcome is deliver.Delivered.DELIVERED for d in deliveries):
+        write(ctx, log)
     return items
 
 

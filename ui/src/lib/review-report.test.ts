@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ReviewsDay, ReviewsPullRequest } from '@/api/types'
+import type { ReviewsDay } from '@/api/types'
 import type { Clock } from '@/lib/clock'
 
 import {
@@ -27,27 +27,6 @@ function day(name: string, firstReviews: number[], median: number | null = null)
     return { day: name, start: `${name}T00:00:00Z`, first_reviews: firstReviews, median_wait_hours: median }
 }
 
-// A PR row, only its count mattering to the line.
-const PR: ReviewsPullRequest = {
-    url: 'https://github.com/acme/web/pull/7',
-    ticket_key: 'PROJ-1',
-    phase: null,
-    waiting_since: null,
-    first_review_at: null,
-    first_review_hours: null,
-    reviews: 1,
-    changes_requested: 0,
-    comments: 0,
-    rounds: 0,
-    cost_usd: null,
-    ready_at: null,
-    merged_at: null,
-    hours_to_merge: null,
-    approved: 0,
-    approved_at: null,
-    rounds_to_approval: null,
-}
-
 describe('review-report', () => {
     it('offers the week and 30 days, as the health and CI pages do', () => {
         expect(reviewsWindow({ days: '30' })).toEqual({ days: 30 })
@@ -56,10 +35,10 @@ describe('review-report', () => {
     })
 
     it("says the window's state: its reviews, its PRs, and the median first review", () => {
-        expect(reviewsLine({ days: 30, reviews: 38, pull_requests: [PR, PR], median_first_review_hours: 4 })).toBe(
+        expect(reviewsLine({ days: 30, reviews: 38, pull_requests: 2, median_first_review_hours: 4 })).toBe(
             '38 reviews on 2 PRs · median first review 4.0h over 30 days',
         )
-        expect(reviewsLine({ days: 7, reviews: 1, pull_requests: [PR], median_first_review_hours: null })).toBe(
+        expect(reviewsLine({ days: 7, reviews: 1, pull_requests: 1, median_first_review_hours: null })).toBe(
             '1 review on 1 PR · no first review timed over 7 days',
         )
     })
@@ -83,9 +62,10 @@ describe('review-report', () => {
     })
 
     it('says how a plan went ahead, and why a finding was dismissed', () => {
-        expect(approvedText({ approved_channel: 'planner' })).toBe('the planner')
-        expect(approvedText({ approved_channel: 'cli' })).toBe('you, from the CLI')
-        expect(approvedText({ approved_channel: null })).toBe('not approved')
+        expect(approvedText({ approved_channel: 'planner', plan_id: 1 })).toBe('the planner')
+        expect(approvedText({ approved_channel: 'cli', plan_id: 1 })).toBe('you, from the CLI')
+        expect(approvedText({ approved_channel: null, plan_id: 1 })).toBe('not approved')
+        expect(approvedText({ approved_channel: null, plan_id: null })).toBe('no plan')
         expect(dismissalText('not_worth_it')).toBe('not worth it')
         expect(dismissalText(null)).toBe('no reason given')
     })
@@ -134,6 +114,11 @@ describe("canopy's turnaround", () => {
         )
     })
 
+    it('runs the clock of a round without a plan from the review straight to the resume', () => {
+        const unplanned = { to_plan_hours: null, to_approval_hours: null, to_resume_hours: 3, to_push_hours: 1.25 }
+        expect(turnaroundParts(unplanned)).toBe('review to resume 3.0h, resume to push 1.3h')
+    })
+
     it("says over how many rounds the tile's median is, each part's own median, or that none was answered", () => {
         expect(turnaroundHint({ turnarounds: 2, median_turnaround: parts })).toBe(
             'From the review that started a feedback round to the push that answered it, the median over 2 answered ' +
@@ -147,7 +132,7 @@ describe("canopy's turnaround", () => {
     })
 
     it("gives a round's parts, or the first step its clock still waits on", () => {
-        const round = { turnaround: null, review_at: null, approved_at: null, resume_started_at: null }
+        const round = { turnaround: null, review_at: null, approved_at: null, resume_started_at: null, plan_id: 1 }
         const at = '2026-10-07T10:00:00Z'
         expect(roundTurnaroundTitle({ ...round, turnaround: parts })).toBe(turnaroundParts(parts))
         expect(roundTurnaroundTitle(round)).toBe('No review before the plan to start the clock')
@@ -156,6 +141,11 @@ describe("canopy's turnaround", () => {
             'No resume went ahead on it yet',
         )
         expect(roundTurnaroundTitle({ ...round, review_at: at, approved_at: at, resume_started_at: at })).toBe(
+            'No push seen yet: the clock stops at the first check run on a new head',
+        )
+        const resume = { ...round, plan_id: null, resume_started_at: at }
+        expect(roundTurnaroundTitle(resume)).toBe('No review before the resume to start the clock')
+        expect(roundTurnaroundTitle({ ...resume, review_at: at })).toBe(
             'No push seen yet: the clock stops at the first check run on a new head',
         )
     })

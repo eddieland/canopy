@@ -10,7 +10,7 @@ dead tick left running is closed `abandoned` by the next.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, records
 from canopy.core.vocab import OverseerRunStatus
@@ -22,9 +22,9 @@ if TYPE_CHECKING:
     from canopy.runtime.report import Usage
 
 #: What a PR's subject starts with, before its URL, as the attention list names a PR with no ticket.
-PR_PREFIX = "pr:"
+PR_PREFIX: Final = "pr:"
 #: The subject of the run given the due chores with a `when`, together.
-CHORES = "chore:*"
+CHORES: Final = "chore:*"
 
 
 def start(conn: sqlite3.Connection, tick_id: int, *, subject: str | None = None) -> int:

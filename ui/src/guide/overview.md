@@ -24,7 +24,7 @@ The guide comes in four parts, in the order you'll need them.
   otherwise keep writing in review comments, and [Personas](personas) for the voice your agents write in.
 - **The loop**: the pages where you watch it work. [Runs and worktrees](runs), [Ticks](ticks), [Reports](reports),
   [Chores](chores), [Memory](memory), [Notifications](notifications) and [Slack](slack) for hearing about it away
-  from this page, and [Settings](settings).
+  from this page, [Telemetry](telemetry) for watching it from your own dashboards, and [Settings](settings).
 - **Reference**: [Config files](config-files), the examples canopy ships, and the [Glossary](glossary), every word the
   other pages assume you know, for when one of them does.
 
@@ -80,6 +80,14 @@ Where a list has no room for a fact, it keeps it in a tip: a title cut to fit, w
 word as the CLI spells it, `needs_human` for `needs human`. A tip opens when you hover, when Tab lands on what it is
 about, and when you tap that on a touch screen. Tab stops only where a tip has something to say, so a title that
 fits costs you no keystroke.
+
+A reference canopy names in a page has a card behind its link: `run:41`, a ticket's key, `tick:2`, `task:4`, `review:6`,
+`epic:2`, `chore:deps`, a PR. Hover the link, or Tab to it, and the card says where the thing stands, in its state's
+color, with its title, the gist of what it last said, and a few facts such as when it started and what it cost. It's the
+page in miniature, so you can tell whether `run:38` is the one you're after without opening four tabs to find out. A
+card opens beside its link and stays while your pointer is on either, so you can move onto it and read. There's nothing
+to click in a card; a click goes through it to whatever is underneath. The rows of what's working in the rail have cards
+as well, opening beside the rail.
 
 ## The header
 
@@ -161,9 +169,17 @@ one's results stay, dimmed, so the page never blanks between keystrokes. The box
 
 With `sessions.search` set to `titles`, two more panels follow the journal's: the agent runtime's sessions outside
 canopy, yours, and canopy's own, each the newest 20 whose title holds every word. A subagent's is found too, marked as
-one. Yours carries the command that reopens it; canopy's opens the run that made it. The search reads titles only,
-never what a session said, so a session called `fix it` is found by `fix` and by nothing it fixed. The whole list is on
-[Sessions](sessions).
+one. Yours carries the command that reopens it; canopy's opens the run that made it. At `titles` the search reads
+titles only, so a session called `fix it` is found by `fix` and by nothing it fixed; at `text` it finds a session whose
+title and one message hold every word between them, the best match first, so a full panel says `best 20`. Such a
+hit shows the snippet of its best message under its title, the words marked, and says how many more of its messages
+hold them. One marked `indexed in part` is a session too long to index whole: words past the cut aren't found, and
+hovering the mark says so. While the index might
+miss a session (not built yet, still building, its last read failed, or built before you changed `exclude`), a line at
+the panel's foot says how far it has come. If no session is found at all while the index is in that state, a
+`Sessions` panel shows up anyway to say so, because "nothing matched" and "nothing indexed yet" look identical
+otherwise. Each panel's `find in Sessions` link takes the same words to
+[Sessions](sessions), which has the whole list, its filters, and a search field of its own.
 
 A task's reference alone, `task:4`, opens that task on Enter instead of searching for it: faster than remembering
 which page it was on.

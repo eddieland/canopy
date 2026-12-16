@@ -18,6 +18,10 @@ const PLAN: PlanSummary = {
     approved_channel: null,
     approved_reason: null,
     effort: null,
+    split: null,
+    split_reason: null,
+    steps: 2,
+    large: false,
     epic_plan: null,
 }
 
@@ -186,6 +190,21 @@ describe('PlanCard', () => {
         expect((await screen.findByTestId('plan-card')).textContent).not.toContain('effort')
     })
 
+    it('says canopy counts a plan large, and a split its planner recommends, and neither under the bar', async () => {
+        const plan = { ...PLAN, steps: 4, large: true, split: 'recommended' as const, split_reason: 'Two PRs.' }
+        const newest = PLANS.newest === null ? null : { ...PLANS.newest, plan }
+        await renderCard({ newest })
+        const card = (await screen.findByTestId('plan-card')).textContent
+        expect(card).toContain('sizelarge, 4 steps')
+        expect(card).toContain('splitrecommended')
+        cleanup()
+
+        await renderCard()
+        const plain = (await screen.findByTestId('plan-card')).textContent
+        expect(plain).not.toContain('large')
+        expect(plain).not.toContain('split')
+    })
+
     it('says changes are asked of a proposed plan, which waits on the planner now, not on you', async () => {
         await renderCard({ changes_asked: '2026-10-08T11:40:00Z' })
         const card = await screen.findByTestId('plan-card')
@@ -284,6 +303,24 @@ describe('PlanCard', () => {
             fireEvent.click(screen.getByRole('button', { name: 'Approve as planned' }))
             await screen.findByRole('status')
             expect(sent).toEqual([{ path: '/api/tickets/ABC-1/plan', body: { action: 'approve' } }])
+        })
+
+        it('sets its options as the planner wrote them, and names each without its markers', async () => {
+            await renderCard(
+                deciding(
+                    DECIDING.replace(
+                        'UTF-8, as the other exports are.',
+                        'UTF-8, **the default**, as `export_csv` *already* writes.',
+                    ),
+                ),
+            )
+            const option = await screen.findByRole('radio', {
+                name: /^A: UTF-8, the default, as export_csv already writes\./u,
+            })
+            expect(option.textContent).toContain('UTF-8, the default, as export_csv already writes.')
+            expect(within(option).getByRole('strong').textContent).toBe('the default')
+            expect(within(option).getByRole('code').textContent).toBe('export_csv')
+            expect(within(option).getByRole('emphasis').textContent).toBe('already')
         })
 
         it('approves with another option picked as a note for the implement, and says it went', async () => {

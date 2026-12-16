@@ -18,6 +18,7 @@ from canopy.core.vocab import (
     MoveKind,
     PlanEffort,
     PlanItem,
+    PlanSplit,
     PlanStatus,
     Proposal,
     ReviewItem,
@@ -35,10 +36,10 @@ class Plan(Row):
     run_id: int
     created_at: str
     status: PlanStatus
-    # The file's SHA-256, hex, and its size in bytes, as the planner wrote it.
+    #: The file's SHA-256, hex, and its size in bytes, as the planner wrote it.
     sha256: str
     size: int
-    # The file's SHA-256 when the operator approved it, their edits included; set with the time and the channel.
+    #: The file's SHA-256 when the operator approved it, their edits included; set with the time and the channel.
     approved_sha256: str | None
     approved_at: str | None
     approved_channel: str | None
@@ -58,6 +59,10 @@ class Plan(Row):
     epic_changed_ids: str | None
     #: The ids of that epic plan, comma-separated, its planner said this plan departs from; None for none (§43).
     epic_drift: str | None
+    #: Whether its planner recommends splitting the work, as its plan's `## Split` says; None when it said neither.
+    split: PlanSplit | None
+    #: Its planner's one line on why, kept only with `split`.
+    split_reason: str | None
 
 
 @dataclass(frozen=True)
@@ -70,8 +75,8 @@ class PlanMetric(Row):
     #: The measuring model's version (`plan_metrics.VERSION`) when it was measured; a row of an older one is not read.
     version: int
     measured_at: str
-    #: Why it could not be measured: its original's problem, or `changed` when that is not the file written. Its
-    #: measurements are then None.
+    #: Why it could not be measured: the problem of its original, or with none of its own file, or `changed` when that
+    #: is not the file written. Its measurements are then None.
     problem: str | None
     #: Its words outside code blocks and diagrams.
     words: int | None
@@ -80,6 +85,10 @@ class PlanMetric(Row):
     code_blocks: int | None
     tables: int | None
     diagrams: int | None
+    #: Its `### Step` headings; None too for a row measured before they were counted.
+    steps: int | None
+    #: Its `### Decision` headings; None too for a row measured before they were counted.
+    decisions: int | None
 
 
 @dataclass(frozen=True)

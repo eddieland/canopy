@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, NamedTuple, assert_never
+from typing import TYPE_CHECKING, Final, NamedTuple, assert_never
 
 from canopy.core import db, observe, records, review_runs
 from canopy.core.items import ACTION_PREFIX
@@ -39,13 +39,13 @@ if TYPE_CHECKING:
     from canopy.loop.phases import Verdict
 
 #: The `refused:<guard>` decisions of the `review-end` tool, an end the overseer asked for, not a review.
-_END_REFUSALS = frozenset({"refused:not_requested", "refused:bad_reason"})
+_END_REFUSALS: Final = frozenset({"refused:not_requested", "refused:bad_reason"})
 #: The `refused:<guard>` decisions of the `attention` tool, which may name the PR too: an item, not a review.
-_ATTENTION_REFUSALS = frozenset({f"refused:{RAISED}", f"refused:{UNNAMED}"})
+_ATTENTION_REFUSALS: Final = frozenset({f"refused:{RAISED}", f"refused:{UNNAMED}"})
 #: The refusal that answers a request whose head is reviewed already (`review_requests.answered`).
-_REVIEWED = f"refused:{review_requests.REVIEWED}"
+_REVIEWED: Final = f"refused:{review_requests.REVIEWED}"
 #: The end each state of a PR that is not open makes of its request.
-_ENDS: Mapping[PrState, str] = {PrState.MERGED: review_requests.MERGED, PrState.CLOSED: review_requests.CLOSED}
+_ENDS: Final[Mapping[PrState, str]] = {PrState.MERGED: review_requests.MERGED, PrState.CLOSED: review_requests.CLOSED}
 
 
 @dataclass(frozen=True)
@@ -89,6 +89,11 @@ class Compared:
     verdict: Verdict
     #: Why it disagrees, or what is stale; None when it agrees.
     why: str | None = None
+    #: On a disagreement, the overseer's moves about the PR as the comparison says them, in the order recorded; empty
+    #: otherwise, or when it made none.
+    decided: Sequence[str] = ()
+    #: On a disagreement, the one move the derivation allows, as the comparison says it; empty otherwise.
+    allowed: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -171,8 +176,9 @@ def _compared(row: records.RequestDerivation, moves: Sequence[_Move]) -> Compare
             assert_never(row.action)
     if agrees:
         return Compared(row.pr_url, "agrees")
-    decided = ", ".join(m.said for m in moves) or "nothing"
-    return Compared(row.pr_url, "disagrees", f"derived {derived}; decided {decided}")
+    decided = tuple(m.said for m in moves)
+    why = f"derived {derived}; decided {', '.join(decided) or 'nothing'}"
+    return Compared(row.pr_url, "disagrees", why, decided=decided, allowed=(derived,))
 
 
 def _derived(ctx: Context, request: records.ReviewRequest, cutoff: datetime) -> Derived:

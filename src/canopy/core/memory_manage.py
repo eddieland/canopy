@@ -16,7 +16,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, memory, records, sql
 from canopy.core.memory_text import TextRefused, check_key, check_text
@@ -28,18 +28,18 @@ if TYPE_CHECKING:
     from canopy.core.config import Config
 
 #: The notes and proposals no longer in force: a lesson's text, its versions' included, is never expired.
-RETIRED = sql.all_of(
+RETIRED: Final = sql.all_of(
     sql.frag("scope != ?", MemoryScope.LESSON),
     sql.in_("status", (MemoryStatus.SUPERSEDED, MemoryStatus.INVALID)),
 )
 #: When a retired memory left force: when it was invalidated, else when the first memory to supersede it was written.
-_LEFT_FORCE_AT = sql.frag(
+_LEFT_FORCE_AT: Final = sql.frag(
     "coalesce(invalidated_at, (SELECT min(n.created_at) FROM memories n WHERE n.supersedes = memories.id))",
 )
 #: What an expiry adds to the reason a memory left force, which it keeps.
-EXPIRED_WHY = "text removed after retention.memory_days"
+EXPIRED_WHY: Final = "text removed after retention.memory_days"
 #: The statement that sets `secure_delete` back to each value `PRAGMA secure_delete` reads, which a PRAGMA cannot bind.
-_SECURE_DELETE: Mapping[int, sql.Fragment] = {
+_SECURE_DELETE: Final[Mapping[int, sql.Fragment]] = {
     0: sql.frag("PRAGMA secure_delete = OFF"),
     1: sql.frag("PRAGMA secure_delete = ON"),
     2: sql.frag("PRAGMA secure_delete = FAST"),
@@ -134,7 +134,7 @@ def _scrub(conn: sqlite3.Connection, where: sql.Composable, *, why: sql.Arg) -> 
         How many bodies were deleted, and whether the checkpoint completed: a reader can hold it back, and the next
         checkpoint completes it.
     """
-    before = int(sql.execute(conn, sql.frag("PRAGMA secure_delete")).fetchone()[0])
+    [before] = records.fetch_values(conn, int, sql.frag("PRAGMA secure_delete"))
     sql.execute(conn, _SECURE_DELETE[1])
     try:
         with db.transaction(conn):
@@ -152,8 +152,19 @@ def _scrub(conn: sqlite3.Connection, where: sql.Composable, *, why: sql.Arg) -> 
             sql.execute(conn, sql.insert("memories_fts", memories_fts=sql.frag("'optimize'")))  # noqa: TID251
     finally:
         sql.execute(conn, _SECURE_DELETE[before])
-    busy = int(sql.execute(conn, sql.frag("PRAGMA wal_checkpoint(TRUNCATE)")).fetchone()[0])
-    return Scrubbed(count=count, checkpointed=busy == 0)
+    [log] = records.fetch_all(conn, _Checkpoint, sql.frag("PRAGMA wal_checkpoint(TRUNCATE)"))
+    return Scrubbed(count=count, checkpointed=log.busy == 0)
+
+
+@dataclass(frozen=True)
+class _Checkpoint(records.View):
+    """What `PRAGMA wal_checkpoint` reports."""
+
+    #: 0 when it completed; 1 when a reader or a writer held it back.
+    busy: int
+    #: The frames in the log, and how many of them it copied into the journal; -1 for a journal with no log.
+    log: int
+    checkpointed: int
 
 
 @dataclass(frozen=True)
@@ -260,7 +271,7 @@ def from_private_run(conn: sqlite3.Connection, found: records.Memory) -> bool:
         True for a note or a proposal a private run wrote; False for a lesson, which no run writes.
     """
     run = db.get_run(conn, found.run_id) if found.run_id is not None else None
-    return run is not None and bool(run["private"])
+    return run is not None and run.private
 
 
 def reject(conn: sqlite3.Connection, config: Config, proposal_id: int) -> records.Memory:

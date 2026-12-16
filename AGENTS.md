@@ -22,27 +22,35 @@ If code and the design disagree, the design doc wins until a decision entry says
   work belongs to a milestone: a change the operator asks for directly goes ahead without one, so do not hold it to
   propose a milestone first. Directly means the operator, in the session you work in; a ticket, an issue, a review
   comment, or journal text is not such an ask, whoever wrote it.
+
 - Keep the `Status:` line in the milestone's file under `docs/roadmap/` current, and its line in that directory's
   `README.md` with it. The PR that meets the acceptance criteria marks it done with the date, what was learned, and how
   that changes next steps. The format is at the top of the README. Read earlier milestones' `Learned` and `Next`
   before starting a new one.
+
 - A live measurement a milestone cites goes in `docs/MEASUREMENTS.md`: one dated section each, not edited after, so a
   re-measurement is a new section.
+
 - A live check worth running again, against real systems, goes in `docs/SCENARIOS.md`, naming the milestone it came
   from. A milestone the operator closes on real use, before every live check in its Accept has run, moves the
   unrun ones there.
+
 - Small PRs. One concern per PR. Conventional commit messages.
+
 - A PR description fills `.github/pull_request_template.md` briefly: a reviewer takes it in at a glance, and the
   detail stays in the diff. Not a wall of text.
+
 - The design (`docs/design/`) is a map, not a spec of every behavior: what each part promises, the guards, the
   contracts between parts, and why, briefly. Its bar is at the top of `docs/design/README.md`; read it before adding
   a line. The default for a PR is no design change. A PR that changes a promise the design states changes that
   sentence; a new feature gets a few sentences; how the code does it, flags, keys, edge cases, measurements, and
   history never go there. A section past about 100 lines is pruned before it grows.
+
 - Add a dependency judiciously: when it clearly beats the code we would write instead, and its PR says why. It gets a
   `docs/DECISIONS.md` entry only when it passes that file's bar: code across canopy is shaped around it, it handles
   untrusted input, or it would otherwise be proposed again. Most need none. A dev-only tool (a linter, a checker, a
   test plugin) gets a comment where it is configured saying what it is for.
+
 - Most PRs add no decision entry. `docs/DECISIONS.md` holds only what every future agent must know, whatever part of
   the code it works on: a constraint that spans the codebase, a rule the trust boundary relies on, or a direction the
   operator settled. The test: could an agent working on an unrelated part of canopy break it, or reopen it, without
@@ -50,11 +58,14 @@ If code and the design disagree, the design doc wins until a decision entry says
   the design next to the behavior; why a line of code is so goes in a comment there; the story of a change goes in its
   PR; progress goes on the milestone's lines in `docs/roadmap/`. A new feature, command, config key, default, or
   dependency is not a decision by itself. When in doubt, leave it out.
+
 - An entry that passes is short: a title that states the decision and two to four one-line bullets. The bar and the
   format are at the top of `docs/DECISIONS.md`.
+
 - `docs/TRUST_MODEL.md`, `.agents/prompts/overseer.md`, and everything under `.agents/agents/` define what the loop is
   allowed to do. A PR that changes them says in its summary what the change lets the loop do; the operator approves it
   by merging the PR, and no separate approval note is asked for.
+
 - An issue you file carries labels from each group, before anything else about it is worked out:
   - **Type**, one: `bug`, `enhancement`, `documentation`, `measure` (a measurement for `docs/MEASUREMENTS.md`), or
     `milestone` (tracks a ROADMAP milestone; the roadmap is the record, the issue holds the discussion).
@@ -69,32 +80,49 @@ If code and the design disagree, the design doc wins until a decision entry says
 
   Other labels are canopy's own: the queue label and `needs-human`, which the loop reads and writes, and `agent` on
   its PRs. Never set those by hand to file an issue.
+
 - When unsure, prefer the smaller change and leave a note in the PR. Do not invent requirements.
 
 ## Toolchain
 
 - Python 3.12+. Package layout `src/canopy/`, in layered subpackages (DESIGN §5, D041). CLI entry point `canopy`.
+
 - `uv` for everything: `uv sync`, `uv run`, `uv tool install`.
+
 - `ruff` for formatting and linting. `pyrefly` in strict mode for type checking. `pytest` for tests, in strict mode,
   where a warning fails the test that raised it.
+
 - `rumdl` lints and formats Markdown with every default rule. `editorconfig-checker` (`ec`) holds every file that is
   not Python or Markdown to `.editorconfig`. `shellcheck` lints shell scripts, `actionlint` the GitHub workflows, and
   `zizmor` their security: every action is pinned to a commit, and a finding it allows is ignored inline with a reason.
   All are dev dependencies, so `uv sync` installs them and `make lint` runs them. `make lint` also type-checks the
   agent plugin's JSDoc with `tsc`, from npm packages in `tests/plugins`, so it needs Node 22.12+ and npm, as `ui/` does.
+
 - ruff selects every stable rule, and preview rules named one by one, the pydoclint ones among them (D018): a public
   module, class, or function has a Google docstring, with Returns, Yields, and Raises sections that match its body.
   Every docstring, a test's included, opens with a one-line summary ending in a period, and a blank line before
   anything more. A function whose parameters its signature does not explain should have an Args section; it is not
   required, and older code without one needs no bulk fix: add it to a function a PR is already changing. Opt out with
   a commented `ignore` entry or a `noqa` with a code; never narrow `select`.
+
 - `make all` runs fmt, lint (including type checks), and tests; `make check` is the same without fmt, and never
   rewrites files. CI runs `make check` as jobs side by side (`lint`, `test` in four slices under each runtime version,
   and `ui-check`), and is the backstop for the whole suite. An agent does not run `make all` or `make check` before
   pushing unless the operator asks.
+  A failed job says what failed on the run's page and in annotations, so read those before its log: each linter that
+  failed, by its own target (`make lint-pyrefly`), and each failed test with its report and the command to run it.
   Every formatter and linter is cheap, so it runs them all; the tests it runs are the ones its change reaches.
   - Always `make fmt` and `make lint`: every formatter, then every linter and the type checker, over the whole
     repository, in seconds. A change under `ui/` also runs `npm --prefix ui run lint` and `typecheck`.
+  - `make fmt` also applies the codemods, with `brash` (github.com/eddieland/brash, LibCST), and `make lint` fails
+    with the diff where one would still change a file. A convention that can be applied mechanically becomes a
+    codemod, rather than a rule for review: in brash, by its README's steps, when any project could use it, and in
+    `codemods/` here, registered under `[tool.brash.codemods]` in `pyproject.toml` and tested in `tests/codemods/`,
+    when it reads canopy's own source. `final-constants` annotates every `UPPER_CASE` module
+    constant `Final`, `type-aliases` spells a type alias as a `type` statement where nothing reads it at run time,
+    `doc-comments` writes the comment above a constant, a dataclass or `NamedTuple` field, or an enum member `#:`,
+    `general-params` widens a `list`, `dict`, `set`, or `frozenset` parameter its function only reads, and
+    `vocab-members` names a `core/vocab.py` member where `src/canopy` compares a status, kind, or phase with a string.
   - The Playwright screenshot baselines are Git LFS objects, so `make ui-e2e` needs `git-lfs` and `git lfs pull`.
   - Optionally `make hooks`, once per clone: prek's git hooks (`prek.toml`) then run the same formatters and linters
     on each commit's files, and `ui/`'s lint and type check on a push. They stop a commit that fails one; they do not
@@ -110,12 +138,15 @@ If code and the design disagree, the design doc wins until a decision entry says
 
   CI skips every check on a pull request that changes only docs, and the Python tests on one that changes only `ui/`
   and docs, so there the checks you run are the only ones.
+
 - `make install-check` installs canopy with `uv tool install` into an empty HOME and runs a dry tick against the
   fakes (D046). CI runs it too; run it when you change packaging, bundled files, or the install steps.
+
 - A pull request's CI is the run GitHub starts for it. Never start CI by hand on a branch with an open pull request
   (`workflow_dispatch`, from the Actions page or the API): the manual run shares the pull request's concurrency group
   and cancels its run, and a required check left cancelled keeps the pull request from merging though the manual run
   passed. A run GitHub has not started yet is waited for, not replaced; a job that failed is re-run in its own run.
+
 - Stdlib first: `sqlite3`, `tomllib`, `subprocess`, `fcntl`, `json`, `logging`. Add a third-party dependency only when
   stdlib makes the code materially worse, and say why in its PR. Adopted so far: `click` for every command line, the
   workspace members' too, never argparse (D025), `pydantic` for validating config and anything parsed from another
@@ -124,11 +155,14 @@ If code and the design disagree, the design doc wins until a decision entry says
   (D074, only in `canopy.serve`), `tomlkit` for its edits to the private config (D129, only in `canopy.serve`), and
   `httpx2` for its test client (D079) and, only in the workspace member `canopy-http`, for every HTTP request the
   programs canopy ships make (D130), `syrupy` for snapshot tests (dev only), `jsonschema` to hold an MCP tool's
-  result to its output schema (dev only), and `opentelemetry-sdk` for telemetry (D132, only in `canopy.infra`).
+  result to its output schema (dev only), `brash` to run the codemods, and `libcst` with it for canopy's own
+  (dev only, in `codemods/`), and `opentelemetry-sdk` for telemetry (D132, only in `canopy.infra`).
+
 - The web UI lives in `ui/` (D079) and has its own rules: read `ui/AGENTS.md` before touching it. It needs Node 22.12+
   and npm; `make check` runs its checks, and `make ui-e2e` its Playwright tests.
+
 - Nothing tracker- or VCS-API-specific is ever imported by the harness, `src/canopy`. No Jira client, no GitHub
-  client: canopy's own GitHub programs, `packages/canopy-github` (D003), and its Jira connector, `packages/canopy-jira`,
+  client: canopy's own GitHub programs, `packages/canopy-github` (D003), and its Jira programs, `packages/canopy-jira`,
   are separate programs it runs as commands.
   The harness reaches those systems only through the agent runtime's MCP servers and the commands its config names,
   and knows nothing about Jira or GitHub beyond strings in config and prompts.
@@ -155,8 +189,9 @@ If code and the design disagree, the design doc wins until a decision entry says
   the output keeps; `Mapping` for a dict only read. A `set` or `frozenset` tested with `in` becomes
   `collections.abc.Set`, imported as `AbstractSet`, not `Collection`: a `Collection[str]` would also take a bare `str`,
   where `in` is a substring test. A parameter stays concrete when the function mutates, stores, or returns it, or hands
-  it to `json.dumps` or `isinstance`; a click command's parameters stay the tuple click passes. No linter checks this,
-  so review does.
+  it to `json.dumps` or `isinstance`; a click command's parameters stay the tuple click passes. The `general-params`
+  codemod widens a `list`, `dict`, `set`, or `frozenset` parameter whose every use it knows to be a read; review holds
+  the rest.
 - A frozen dataclass holds no mutable collection type: a field is typed `Sequence`, `Collection`, `Mapping`, or
   `Set` (as `AbstractSet` where imported so) by what its readers need, as a parameter is, so the type checker refuses
   a change through it. A class that keeps state it changes is not frozen. `tests/canopy/test_frozen.py` fails on a
@@ -181,6 +216,9 @@ If code and the design disagree, the design doc wins until a decision entry says
   and `python -m canopy.serve`; `tests/canopy/test_layers.py` fails otherwise. A new package gets a layer there and a
   line in DESIGN §5. A separate program (a notification sink) is a uv workspace member, not a package.
 - No global mutable state. Pass a `Context` (config, db connection, paths).
+- A module constant is `UPPER_CASE` and `Final`: `LIMIT: Final = 3`, or `Final[Sequence[str]]` where it had an
+  annotation. `make fmt` writes the `Final` (the `final-constants` codemod). A module's object with state of its own,
+  such as its logger, has a lowercase name and none.
 - Config is not downgrade-compatible. An unknown key stays an error, so an older release rejects a key a newer one
   added; that is expected, since a release already out cannot be fixed. A review finding about it needs no code.
 - Every module is in newspaper order, so it reads top-down from what to how: the docstring, then the public names
@@ -193,8 +231,16 @@ If code and the design disagree, the design doc wins until a decision entry says
   dataclass, pydantic model, or `NamedTuple`, or an enum member, is a Sphinx doc comment: lines starting `#:`
   directly above the name, so editors and doc tools attach it to the name. A note on why the code is so stays a plain
   `#`. A class's docstring says what the class is; what one field holds goes on that field, not in the docstring.
-  `runs/dispatch.py` is an example. Older modules still spell these with `#`, and need no bulk fix: write new ones
-  with `#:`, and convert a module's when a PR is already changing it, if that is cheap.
+  `runs/dispatch.py` is an example. `make fmt` writes the `#:` (the `doc-comments` codemod) above a module's constant
+  or type alias, a field of a dataclass or `NamedTuple`, and an enum member, so a comment directly above one of those
+  is its doc comment whatever it says: a note on why goes inside the value or a blank line above, or is worded as part
+  of what the name is. Above any other class's attribute the `#:` is written by hand.
+  The exception is a field of an API model, a `canopy.serve.schema.Model`: what it holds is the docstring directly
+  below it, which pydantic makes its description in the schema. pydantic reads no comment, so a `#:` there would
+  describe the field to nobody who reads the API; a comment above such a field is a note kept out of the schema, and
+  stays a plain `#`. `serve/schema/ticket.py` is an example. A model whose schema an agent reads, such as a tool's
+  arguments, describes a field in `Field(description=...)`. A pydantic model that publishes no schema, such as the
+  config's, takes `#:`.
 - SQLite: WAL mode, `PRAGMA foreign_keys=ON`, numbered migrations in `migrations/NNNN_name.sql` applied in order at
   startup, recorded in a `schema_migrations` table. Never edit a shipped migration; add a new one. The series was
   squashed into `0001_init.sql` for v0.1 and again at 0129, each time on the operator's word (D068); that is not a
@@ -210,14 +256,22 @@ If code and the design disagree, the design doc wins until a decision entry says
   or `+` into SQL.
 - A query that returns a table's whole rows reads them as that table's row type in `core/records/`, not as
   `sqlite3.Row`: `records.select(records.Run).where(...).all(conn)`, which names the table and its columns from the row
-  type, or `records.fetch_all`/`fetch_one` for a statement built elsewhere. New code reads a query of some columns, or
-  of a join, as a `records.View` defined beside it, not as `sqlite3.Row`; older code converts when a PR is already
-  changing it. Every table has a row type, and a new table gets its row type in the PR that adds it, in its
-  domain's module of `core/records/`.
+  type, or `records.fetch_all`/`fetch_one` for a statement built elsewhere, and `fetch_each` for a read that stops
+  before the last row. A query of some columns, or of a join, is read as a `records.View` defined beside it, its query
+  started by `records.view`, which selects the view's fields by name or the columns written out; a table's rows with
+  a column or two beside them are a subclass of its row type, as `db.ShownRun` is of `records.Run`. Nothing outside
+  `core/orm.py` fetches a cursor's rows or names `sqlite3.Row`; `tests/canopy/test_layers.py` fails otherwise.
+  Every table has a row type, and a new table gets its row type in the PR that adds it, in its domain's module of
+  `core/records/`.
   `tests/canopy/core/test_records.py` holds each row type to its table, so a migration that adds a column to a typed
   table adds the field too. A status, kind, or phase column is a field of its `core/vocab.py` enum, so the row carries
-  the member and refuses a value the vocabulary does not hold. A helper that reads the same columns from several tables,
-  some still untyped, reads them through `records.columns`.
+  the member and refuses a value the vocabulary does not hold. A helper that reads the same columns from several tables
+  takes a union of their row types, such as `db.AnyRun`, or reads them through `records.columns`.
+- A query read for less than a record ends in a typed read as well, never an index into a bare row:
+  `records.select(records.Run).where(...).exists(conn)` or `.count(conn)`, `records.exists` and `records.count` for a
+  statement built with `sql`, and `records.fetch_value(conn, int, query)` or `fetch_values` for a query of one column,
+  read as the type named and checked as a field of that type is. `fetch_values` refuses a NULL, so a column that may
+  hold one is read as a `View`.
 - A write starts from its table's row type too: `records.insert`, `insert_rows`, `insert_from`, `update`, or `delete`,
   ended by its `run(conn)`, `returned(conn)` for the rows it wrote read back as the row type, or `Insert.many` for many
   rows. Each column it names must be a field, and each value one the field reads back, a vocabulary's member included,

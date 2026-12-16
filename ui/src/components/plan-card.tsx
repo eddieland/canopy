@@ -45,16 +45,18 @@ const APPROVE_NOTED_TITLE =
  * and another pick goes with the approval as its note, to the implement; while none is answered the button reads
  * `Approve as planned`, so its own words say whose choices it takes. A ticket's page shows the card, and so does a
  * `plan_review` item on the attention list, `bare` there: its parts without a panel of their own, inside the item's.
- * It imports no editor, so neither page loads one.
+ * It imports no editor, so neither page loads one. `className` places its panel on a page, where it has one.
  */
 export function PlanCard({
     ticketKey,
     plans,
     bare = false,
+    className,
 }: {
     ticketKey: string
     plans: TicketPlans
     bare?: boolean
+    className?: string
 }) {
     const client = useQueryClient()
     const [said, setSaid] = useState<string | null>(null)
@@ -102,6 +104,19 @@ export function PlanCard({
                 {newest !== undefined && newest.effort !== null && (
                     <Field label="effort" title="How much work the plan is for its worker, as its planner judged">
                         {newest.effort}
+                    </Field>
+                )}
+                {newest?.large === true && newest.steps !== null && (
+                    <Field
+                        label="size"
+                        title="canopy counts a plan of three steps or more large: a note, which refuses nothing"
+                    >
+                        large, {newest.steps} steps
+                    </Field>
+                )}
+                {newest?.split === 'recommended' && (
+                    <Field label="split" title="Its planner recommends landing the work as more than one PR">
+                        recommended
                     </Field>
                 )}
                 {newest?.approved_channel === 'planner' && (
@@ -154,7 +169,9 @@ export function PlanCard({
             {parts}
         </div>
     ) : (
-        <Panel data-testid="plan-card">{parts}</Panel>
+        <Panel className={className} data-testid="plan-card">
+            {parts}
+        </Panel>
     )
 }
 

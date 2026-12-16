@@ -5,9 +5,10 @@ import os
 import shutil
 import stat
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -32,11 +33,11 @@ from canopy.runtime import agents, servers
 from canopy.runtime import definitions as runtime_definitions
 from canopy.runtime.implementation import Version
 from canopy.runtime.opencode import definitions as opencode_definitions
-from tests.canopy.helpers import APPROVE, TRACKER_POSTS
+from tests.canopy.helpers import APPROVE, OPERATOR_HOME, TRACKER_POSTS, permission_rules
 from tests.conftest import CanopyEnv
 
-PROMPT_MARKER = "<!-- canopy: overseer prompt -->\n"
-SKILL_MARKER = "    # canopy: skill rule\n"
+PROMPT_MARKER: Final = "<!-- canopy: overseer prompt -->\n"
+SKILL_MARKER: Final = "    # canopy: skill rule\n"
 
 
 def test_the_snapshot_holds_the_bundled_agents_skills_and_plugins(tmp_path: Path) -> None:
@@ -107,6 +108,14 @@ def test_no_agent_has_web_tools(name: str) -> None:
     frontmatter = (resources.agents_dir() / f"{name}.md").read_text().split("---")[1]
     for tool in ("webfetch", "websearch", "codesearch", "execute"):
         assert f"\n  {tool}: deny\n" in frontmatter
+
+
+@pytest.mark.parametrize("name", runtime_definitions.agent_names())
+def test_no_agent_is_sent_the_runtimes_question_tool(canopy_env: CanopyEnv, name: str) -> None:
+    # It waits on a person at the session, and a run has none: an agent asks the operator through canopy.
+    frontmatter = (resources.agents_dir() / f"{name}.md").read_text().split("---")[1]
+    assert "\n  question: deny\n" in frontmatter
+    assert _opencode_disabled(_ruleset(canopy_env, name), "question")
 
 
 @pytest.mark.parametrize("name", runtime_definitions.agent_names())
@@ -229,7 +238,7 @@ def test_workers_may_push_as_their_prompts_say_and_never_force(agent: str) -> No
         assert not _allowed(rules, refused), refused
 
 
-LEASED_PUSH = "git push --force-with-lease origin HEAD:refs/heads/agent/PROJ-1-x"
+LEASED_PUSH: Final = "git push --force-with-lease origin HEAD:refs/heads/agent/PROJ-1-x"
 
 
 @pytest.mark.parametrize("agent", ["canopy-worker", agents.PRIVATE_WORKER])
@@ -258,8 +267,8 @@ def test_with_rebase_workers_may_push_with_a_lease_and_no_other_force(canopy_env
         assert not _allowed(rules, refused), refused
 
 
-# Each agent whose temperature is rendered from config, with its key in `[runtime]`.
-TEMPERATURES = [
+#: Each agent whose temperature is rendered from config, with its key in `[runtime]`.
+TEMPERATURES: Final = [
     ("canopy-reviewer", "review_temperature"),
     ("canopy-overseer", "overseer_temperature"),
 ]
@@ -490,7 +499,7 @@ def test_the_reviewer_keeps_its_read_tools(tool: str) -> None:
 
 #: The agents example chores come with, copies of `canopy-chore` that `canopy chore install` puts in the workspace: the
 #: commands their prompts run, and canopy's reports they read through tools (DESIGN §27).
-CHORE_AGENTS: Mapping[str, tuple[Sequence[str], Sequence[str]]] = {
+CHORE_AGENTS: Final[Mapping[str, tuple[Sequence[str], Sequence[str]]]] = {
     "canopy-introspect": (
         (),
         (
@@ -504,6 +513,7 @@ CHORE_AGENTS: Mapping[str, tuple[Sequence[str], Sequence[str]]] = {
         ),
     ),
     "canopy-memory-tickets": ((), (reports.MEMORY_LESSONS, reports.MEMORY_PROPOSALS, reports.MEMORY_LIST)),
+    "canopy-briefing": ((), (reports.WAITING,)),
 }
 
 
@@ -585,11 +595,11 @@ def test_the_planner_reads_the_ticket_and_writes_nothing(canopy_env: CanopyEnv, 
 
 
 #: A chore's one tool of canopy's, its own history (DESIGN §19), as the runtime names it.
-CHORE_HISTORY = history.tool_name()
+CHORE_HISTORY: Final = history.tool_name()
 
 
 #: canopy's read-only reports, whose server a chore's run is also given (DESIGN §27), as the runtime names them.
-REPORTS = reports.tool_names()
+REPORTS: Final = reports.tool_names()
 
 
 @pytest.mark.parametrize("provider", ["github", "jira"])
@@ -619,9 +629,9 @@ def test_no_other_agent_may_call_a_chores_history_tool_or_canopys_reports(
 
 
 #: canopy's read-only git tools, the reviewer's and the planner's (DESIGN §27), as the runtime names them.
-GIT_TOOLS = git_tools.tool_names()
+GIT_TOOLS: Final = git_tools.tool_names()
 #: The agents that read git through them, having no shell.
-GIT_READERS = {agents.REVIEWER, agents.PLANNER}
+GIT_READERS: Final = {agents.REVIEWER, agents.PLANNER}
 
 
 @pytest.mark.parametrize("provider", ["github", "jira"])
@@ -649,7 +659,7 @@ def test_no_other_agent_may_call_canopys_git_tools(canopy_env: CanopyEnv, agent:
 
 
 #: The agents that keep a card through canopy's `status` tool (DESIGN §41).
-CARD_KEEPERS = {agents.WORKER, agents.PRIVATE_WORKER, agents.PLANNER, agents.REVIEWER}
+CARD_KEEPERS: Final = {agents.WORKER, agents.PRIVATE_WORKER, agents.PLANNER, agents.REVIEWER}
 
 
 @pytest.mark.parametrize("provider", ["github", "jira"])
@@ -674,7 +684,7 @@ def test_no_other_agent_may_call_the_status_tool(canopy_env: CanopyEnv, agent: s
 
 
 #: The agents the operator may send a message while they run, which they read through canopy's `messages` tool (§44).
-MESSAGE_TAKERS = {agents.WORKER, agents.PRIVATE_WORKER, agents.PLANNER}
+MESSAGE_TAKERS: Final = {agents.WORKER, agents.PRIVATE_WORKER, agents.PLANNER}
 
 
 @pytest.mark.parametrize("provider", ["github", "jira"])
@@ -699,7 +709,7 @@ def test_no_other_agent_may_call_the_messages_tool(canopy_env: CanopyEnv, agent:
 
 
 #: The agents that report their result through `result`, a tool of their run's own server (DESIGN §13).
-RESULT_REPORTERS = {agents.WORKER, agents.PRIVATE_WORKER, agents.PLANNER, agents.REVIEWER}
+RESULT_REPORTERS: Final = {agents.WORKER, agents.PRIVATE_WORKER, agents.PLANNER, agents.REVIEWER}
 
 
 @pytest.mark.parametrize("provider", ["github", "jira"])
@@ -732,9 +742,9 @@ def test_the_overseer_reports_no_result(canopy_env: CanopyEnv, provider: str) ->
 
 
 #: The artifact store's tools as the runtime names them on a server called `louvre` (DESIGN §38), the feed among them.
-STORE_TOOLS = tuple(f"louvre_{tool}" for tool in (*config.ARTIFACT_TOOLS, "comment_feed"))
+STORE_TOOLS: Final = tuple(f"louvre_{tool}" for tool in (*config.ARTIFACT_TOOLS, "comment_feed"))
 #: The store's skill, which every definition denies but a publishing worker's.
-STORE_SKILL = "canopy-artifacts"
+STORE_SKILL: Final = "canopy-artifacts"
 
 
 def _publish(canopy_env: CanopyEnv, roles: str = '["worker"]') -> None:
@@ -777,7 +787,7 @@ def test_a_store_no_role_publishes_to_is_denied_to_every_agent(canopy_env: Canop
 def test_without_a_store_no_definition_names_one_and_none_may_load_its_skill(canopy_env: CanopyEnv, agent: str) -> None:
     rendered = definitions.sources(config.load(canopy_env.root, canopy_env.user_file))[f"agents/{agent}.md"].decode()
     assert "louvre" not in rendered
-    assert _opencode_action(_opencode_ruleset(rendered), "skill", STORE_SKILL) == "deny"
+    assert _opencode_action(permission_rules(rendered), "skill", STORE_SKILL) == "deny"
 
 
 @pytest.mark.parametrize("agent", sorted(CHORE_AGENTS))
@@ -814,7 +824,7 @@ def test_the_planner_may_edit_only_its_plan_file(canopy_env: CanopyEnv, path: st
     # Evaluated as OpenCode 1.19 does: every key matches the permission's name as a wildcard, so `*edit*` is an edit
     # rule too, and the last rule matching both the name and the path wins (D021).
     rendered = definitions.sources(config.load(canopy_env.root, canopy_env.user_file))[f"agents/{agents.PLANNER}.md"]
-    ruleset = _opencode_ruleset(rendered.decode())
+    ruleset = permission_rules(rendered.decode())
     assert _opencode_action(ruleset, "edit", path) == ("allow" if allowed else "deny")
 
 
@@ -822,7 +832,7 @@ def test_the_planner_keeps_its_edit_tool_and_loses_its_shell(canopy_env: CanopyE
     # OpenCode leaves a tool out of the model's toolset when the last rule for its permission denies `*`
     # (`Permission.disabled`): a `*edit*` after the edit rules would take away the only way to write the plan.
     rendered = definitions.sources(config.load(canopy_env.root, canopy_env.user_file))[f"agents/{agents.PLANNER}.md"]
-    ruleset = _opencode_ruleset(rendered.decode())
+    ruleset = permission_rules(rendered.decode())
     assert not _opencode_disabled(ruleset, "edit")
     # The file `_run` reads the plan from is the one the definition lets the planner write.
     assert _opencode_action(ruleset, "edit", f"desks/PROJ-1/{plans.WRITTEN}") == "allow"
@@ -830,40 +840,8 @@ def test_the_planner_keeps_its_edit_tool_and_loses_its_shell(canopy_env: CanopyE
         assert _opencode_disabled(ruleset, permission)
 
 
-#: The operator's home, where `_opencode_ruleset` expands a pattern's `~/`.
-HOME = "/home/op"
-
-
-def _opencode_ruleset(definition: str) -> list[tuple[str, str, str]]:
-    """The definition's permission rules as OpenCode's `Permission.fromConfig` makes them, in order.
-
-    Each is (permission, path pattern, action): a scalar is its permission's rule for `*`, and a table one rule per
-    pattern, with a leading `~/` expanded to `HOME`, as OpenCode expands it to the operator's home. Only the
-    frontmatter's two levels canopy writes are read, not YAML in general.
-    """
-    frontmatter = definition.split("---")[1]
-    rules: list[tuple[str, str, str]] = []
-    section = ""
-    inside = False
-    for line in frontmatter.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if line.startswith("permission:"):
-            inside = True
-            continue
-        if not inside or not line.startswith("  "):
-            inside = inside and line.startswith("  ")
-            continue
-        key, _, value = stripped.rpartition(":") if stripped.startswith('"') else stripped.partition(":")
-        key, value = key.strip().strip('"'), value.strip()
-        if line.startswith("    "):
-            rules.append((section, HOME + key.removeprefix("~") if key.startswith("~/") else key, value))
-        elif value:
-            rules.append((key, "*", value))
-        else:
-            section = key
-    return rules
+#: The operator's home, where a pattern's `~/` is expanded.
+HOME: Final = OPERATOR_HOME
 
 
 def _opencode_action(ruleset: Iterable[tuple[str, str, str]], permission: str, path: str) -> str:
@@ -880,7 +858,7 @@ def _opencode_disabled(ruleset: Iterable[tuple[str, str, str]], permission: str)
 
 
 #: The directory of each file a tool reads under the operator's skills, as OpenCode asks `external_directory` for it.
-BESIDE_SKILLS = (
+BESIDE_SKILLS: Final = (
     f"{HOME}/.claude/skills/*",
     f"{HOME}/.claude/skills/deploy/*",
     f"{HOME}/.claude/skills/deploy/references/*",
@@ -889,7 +867,7 @@ BESIDE_SKILLS = (
     f"{HOME}/.config/opencode/skill/deploy/*",
 )
 #: Directories outside the agent's own that hold no skill: secrets, the runtime's config, and a look-alike's.
-NOT_SKILLS = (
+NOT_SKILLS: Final = (
     f"{HOME}/.ssh/*",
     f"{HOME}/.claude/*",
     f"{HOME}/.config/opencode/*",
@@ -906,7 +884,7 @@ def test_an_agent_that_writes_nothing_reads_beside_the_operators_skills_and_nowh
 ) -> None:
     """A skill in the operator's home may keep references and scripts beside its SKILL.md (REQUIREMENTS R7)."""
     if agent in CHORE_AGENTS:
-        ruleset = _opencode_ruleset((resources.example_chores_dir() / "agents" / f"{agent}.md").read_text())
+        ruleset = permission_rules((resources.example_chores_dir() / "agents" / f"{agent}.md").read_text())
     else:
         ruleset = _ruleset(canopy_env, agent)
     assert [d for d in BESIDE_SKILLS if _opencode_action(ruleset, "external_directory", d) != "allow"] == []
@@ -967,7 +945,7 @@ def test_an_overseer_override_canopy_cannot_read_refuses_the_snapshot(canopy_env
 
 
 #: A run's prompt as canopy renders one: fixed instructions, the marker, then the run's own.
-RUN_PROMPT = f"# canopy worker\n\nWork.\n\n{prompts.RUN_MARKER}\n\n## Run\n\nPROJ-1\n"
+RUN_PROMPT: Final = f"# canopy worker\n\nWork.\n\n{prompts.RUN_MARKER}\n\n## Run\n\nPROJ-1\n"
 
 
 def test_a_runs_fixed_instructions_are_its_agents_body_and_the_rest_its_message() -> None:
@@ -992,7 +970,7 @@ def test_runs_with_one_body_share_a_snapshot_and_another_body_makes_its_own(cano
     assert len({shared, other, definitions.ensure(canopy_env.state_dir, cfg)}) == 3
 
 
-JIRA_CLI_READS = ("jira issue list *", "jira issue view *")
+JIRA_CLI_READS: Final = ("jira issue list *", "jira issue view *")
 
 
 def test_the_overseer_may_run_the_commands_config_allows_it_and_its_snapshot_says_so(canopy_env: CanopyEnv) -> None:
@@ -1041,7 +1019,7 @@ def test_the_planner_may_run_the_tracker_reads_config_allows_it_and_no_more(cano
     canopy_env.configure(canopy_env.user_file, {"runtime": {"allow_bash": {"planner": list(JIRA_CLI_READS)}}})
     cfg = config.load(canopy_env.root, canopy_env.user_file)
     rendered = definitions.sources(cfg)
-    ruleset = _opencode_ruleset(rendered[f"agents/{agents.PLANNER}.md"].decode())
+    ruleset = permission_rules(rendered[f"agents/{agents.PLANNER}.md"].decode())
     rules = _rules_in(rendered[f"agents/{agents.PLANNER}.md"].decode(), "bash")
     assert rules == [("*", "deny"), *((pattern, "allow") for pattern in JIRA_CLI_READS)]
     assert not _opencode_disabled(ruleset, "bash")
@@ -1078,7 +1056,7 @@ def test_each_worker_definition_as_rendered_with_a_store_the_worker_publishes_to
 
 
 #: GitHub's MCP tools, as its server v2.0.2 lists them on its default toolsets, in OpenCode's `<server>_<tool>` form.
-GITHUB_TOOLS = tuple(
+GITHUB_TOOLS: Final = tuple(
     f"github_{tool}"
     for tool in (
         "get_me",
@@ -1131,7 +1109,7 @@ GITHUB_TOOLS = tuple(
 )
 #: The ones no canopy prompt asks for: teams, users, UI data, releases, tags, repository search and creation, forks,
 #: collaborators, and Copilot.
-UNASKED_GITHUB_TOOLS = (
+UNASKED_GITHUB_TOOLS: Final = (
     "github_get_teams",
     "github_get_team_members",
     "github_search_users",
@@ -1149,16 +1127,16 @@ UNASKED_GITHUB_TOOLS = (
     "github_request_copilot_review",
 )
 #: GitHub's reads of its issues, which are the tickets only when the tracker is GitHub.
-GITHUB_ISSUE_READS = {"github_issue_read", "github_list_issues", "github_search_issues"}
+GITHUB_ISSUE_READS: Final = {"github_issue_read", "github_list_issues", "github_search_issues"}
 
 
 def _ruleset(canopy_env: CanopyEnv, agent: str) -> list[tuple[str, str, str]]:
     rendered = definitions.sources(config.load(canopy_env.root, canopy_env.user_file))[f"agents/{agent}.md"]
-    return _opencode_ruleset(rendered.decode())
+    return permission_rules(rendered.decode())
 
 
 #: The overseer's tools, as the runtime names them to it: `canopy_dispatch`, ... (DESIGN §27).
-CANOPY_TOOLS = [servers.tool_name(mcp.SERVER, tool.name) for tool in mcp.TOOLS]
+CANOPY_TOOLS: Final = [servers.tool_name(mcp.SERVER, tool.name) for tool in mcp.TOOLS]
 
 
 @pytest.mark.parametrize("provider", ["jira", "github"])
@@ -1214,7 +1192,7 @@ def _set_provider(canopy_env: CanopyEnv, provider: str) -> None:
 
 
 #: Tools of Atlassian's server that write to Jira, and the `execute` ones that run another by name, read or write.
-JIRA_WRITES = (
+JIRA_WRITES: Final = (
     "addCommentToJiraIssue",
     "addWorklogToJiraIssue",
     "createIssueLink",
@@ -1228,7 +1206,7 @@ JIRA_WRITES = (
 
 #: Tools of servers the operator's runtime config may grant, named as OpenCode names them, `<server>_<tool>`: the
 #: tracker's, GitHub's, Slack's, a store's, and ones canopy knows nothing of, a `_` and a `-` in a name among them.
-OTHER_SERVERS_TOOLS = (
+OTHER_SERVERS_TOOLS: Final = (
     "atlassian_getJiraIssue",
     "linear_list_issues",
     "github_get_me",
@@ -1294,7 +1272,7 @@ def test_the_reviewer_is_sent_githubs_issue_reads_only_when_they_are_the_tickets
     # On a GitHub tracker that server is the PR's too, so its GitHub tools stay as shipped.
     _set_provider(canopy_env, provider)
     sent = {tool for tool in GITHUB_TOOLS if not _opencode_disabled(_ruleset(canopy_env, agents.REVIEWER), tool)}
-    shipped = _opencode_ruleset((resources.agents_dir() / f"{agents.REVIEWER}.md").read_text())
+    shipped = permission_rules((resources.agents_dir() / f"{agents.REVIEWER}.md").read_text())
     expected = {tool for tool in GITHUB_TOOLS if not _opencode_disabled(shipped, tool)}
     assert sent == (expected if issues else expected - GITHUB_ISSUE_READS)
     assert {"github_pull_request_read", "github_get_commit", "github_list_commits"} <= sent
@@ -1319,7 +1297,7 @@ def test_the_reviewer_keeps_a_trackers_reads_and_no_write_its_read_tools_name(to
     # reopens none they close, and the tracker's writes canopy knows are left out of the allows.
     bundled = (resources.agents_dir() / f"{agents.REVIEWER}.md").read_text()
     linear = agents.McpTools("linear", ("list_issues", "get_issue", "create_issue", "add_comment"), ("create_issue",))
-    ruleset = _opencode_ruleset(opencode_definitions.render_reviewer_reads(bundled, linear, "linear"))
+    ruleset = permission_rules(opencode_definitions.render_reviewer_reads(bundled, linear, "linear"))
     assert _opencode_disabled(ruleset, tool) is not allowed
 
 
@@ -1344,20 +1322,20 @@ def test_the_chore_is_sent_githubs_reads_whatever_the_tracker(canopy_env: Canopy
     # Its prompt is the operator's, which may read GitHub's issues even when they are not the tickets.
     _set_provider(canopy_env, provider)
     sent = {tool for tool in GITHUB_TOOLS if not _opencode_disabled(_ruleset(canopy_env, agents.CHORE), tool)}
-    shipped = _opencode_ruleset((resources.agents_dir() / f"{agents.CHORE}.md").read_text())
+    shipped = permission_rules((resources.agents_dir() / f"{agents.CHORE}.md").read_text())
     assert sent == {tool for tool in GITHUB_TOOLS if not _opencode_disabled(shipped, tool)}
     assert sent >= GITHUB_ISSUE_READS
 
 
 #: GitHub's issue tools, which only the `tracker-github` skill names: its issue reads, and what filing or labelling an
 #: issue takes.
-GITHUB_ISSUE_TOOLS = GITHUB_ISSUE_READS | {
+GITHUB_ISSUE_TOOLS: Final = GITHUB_ISSUE_READS | {
     "github_issue_write",
     "github_list_issue_types",
     "github_list_issue_fields",
     "github_get_label",
 }
-ISSUES_MARKER = "  # canopy: github issue tools\n"
+ISSUES_MARKER: Final = "  # canopy: github issue tools\n"
 
 
 @pytest.mark.parametrize("provider", ["jira", "github"])
@@ -1373,8 +1351,8 @@ def test_workers_and_the_planner_lose_githubs_issue_tools_off_a_github_tracker_a
     rendered = definitions.sources(config.load(canopy_env.root, canopy_env.user_file))[f"agents/{agent}.md"].decode()
     head, marker, tail = rendered.partition(ISSUES_MARKER)
     denials, _, rest = tail.partition("  # ")
-    without = _opencode_ruleset(f"{head}{marker}  # {rest}")
-    ruleset = _opencode_ruleset(rendered)
+    without = permission_rules(f"{head}{marker}  # {rest}")
+    ruleset = permission_rules(rendered)
     jira = config.DEFAULT_TRACKER_TOOLS["jira"]
     tools = (*GITHUB_TOOLS, *(f"{jira.server}_{tool}" for tool in (*jira.allowed, *JIRA_WRITES)), *GIT_TOOLS)
     sent = {tool for tool in tools if not _opencode_disabled(ruleset, tool)}
@@ -1389,10 +1367,10 @@ def test_workers_and_the_planner_lose_githubs_issue_tools_off_a_github_tracker_a
 
 
 #: The tracker's tools each agent's prompt names, by provider: a run must be sent each.
-JIRA = config.DEFAULT_TRACKER_TOOLS["jira"]
-JIRA_READS = frozenset(f"{JIRA.server}_{read}" for read in JIRA.allowed)
+JIRA: Final = config.DEFAULT_TRACKER_TOOLS["jira"]
+JIRA_READS: Final = frozenset(f"{JIRA.server}_{read}" for read in JIRA.allowed)
 #: The overseer's names none it may call: the sources read both worlds for it (DESIGN §39).
-PROMPT_TRACKER_TOOLS: dict[tuple[str, str], AbstractSet[str]] = {
+PROMPT_TRACKER_TOOLS: Final[dict[tuple[str, str], AbstractSet[str]]] = {
     (agents.WORKER, "jira"): JIRA_READS
     | {
         f"atlassian_{tool}" for tool in ("addCommentToJiraIssue", "editJiraIssue", "createJiraIssue", "createIssueLink")
@@ -1408,7 +1386,7 @@ PROMPT_TRACKER_TOOLS: dict[tuple[str, str], AbstractSet[str]] = {
     (agents.CHORE, "github"): GITHUB_ISSUE_READS,
 }
 #: GitHub's tools each agent's prompt names for its PRs, whatever the tracker.
-PROMPT_GITHUB_TOOLS: dict[str, AbstractSet[str]] = {
+PROMPT_GITHUB_TOOLS: Final[dict[str, AbstractSet[str]]] = {
     agents.WORKER: {"github_pull_request_read", "github_create_pull_request", "github_update_pull_request"},
     agents.PRIVATE_WORKER: {"github_pull_request_read", "github_create_pull_request", "github_update_pull_request"},
     agents.REVIEWER: {"github_pull_request_read", "github_get_commit", "github_list_commits"},
@@ -1429,7 +1407,7 @@ def test_each_agent_is_sent_each_tool_its_prompt_names(canopy_env: CanopyEnv, ag
 
 #: GitHub's tools the planner may call when the tracker is GitHub: its reads of issues and PRs,
 #: and the signed-in user. The code they read in their desks.
-PLANNER_GITHUB_READS = {
+PLANNER_GITHUB_READS: Final = {
     "github_get_me",
     "github_issue_read",
     "github_list_issues",
@@ -1441,7 +1419,7 @@ PLANNER_GITHUB_READS = {
     "github_search_pull_requests",
 }
 #: The tools the private worker opens, updates, and replies on its PRs with, through GitHub's server.
-GITHUB_PR_WRITES = ("create_pull_request", "update_pull_request", "add_reply_to_pull_request_comment")
+GITHUB_PR_WRITES: Final = ("create_pull_request", "update_pull_request", "add_reply_to_pull_request_comment")
 
 
 def test_with_a_github_tracker_the_planner_reads_and_writes_nothing(canopy_env: CanopyEnv) -> None:
@@ -1486,7 +1464,7 @@ def test_an_operators_read_tools_leave_the_private_worker_its_pr_tools(canopy_en
 def test_the_overseer_has_no_todo_list_and_no_skill_tool() -> None:
     # It reads no tracker, so it has no skill to load (DESIGN §39).
     bundled = (resources.agents_dir() / f"{agents.OVERSEER}.md").read_text()
-    ruleset = _opencode_ruleset(opencode_definitions.render_overseer(bundled, "Decide.\n"))
+    ruleset = permission_rules(opencode_definitions.render_overseer(bundled, "Decide.\n"))
     assert _opencode_disabled(ruleset, "todowrite")
     assert _opencode_disabled(ruleset, "skill")
 
@@ -1535,7 +1513,7 @@ def test_under_approve_workers_lose_the_tools_that_comment(
 
 
 #: Each key of `runtime.models`, and the agents it chooses for.
-MODEL_ROLES = [
+MODEL_ROLES: Final = [
     ("worker", (agents.WORKER, agents.PRIVATE_WORKER)),
     ("planner", (agents.PLANNER,)),
     ("reviewer", (agents.REVIEWER,)),
@@ -1548,7 +1526,7 @@ MODEL_ROLES = [
 def test_each_agents_model_is_rendered_into_its_definitions_and_no_others(
     canopy_env: CanopyEnv,
     role: str,
-    chosen: tuple[str, ...],
+    chosen: Collection[str],
 ) -> None:
     before = config.load(canopy_env.root, canopy_env.user_file)
     canopy_env.configure(canopy_env.user_file, {"runtime": {"models": {role: "acme/fake-model-1"}}})

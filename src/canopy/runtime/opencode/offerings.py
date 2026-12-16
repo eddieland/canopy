@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr, TypeAdapter
 
@@ -42,22 +42,22 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Sequence
 
 #: How long one of OpenCode's debug commands may take: each starts OpenCode, which reads its config and its plugins.
-TIMEOUT_SECONDS = 120
+TIMEOUT_SECONDS: Final = 120
 #: OpenCode's tool that loads a skill, and the permission its rules name.
-SKILL = "skill"
-# The words that start OpenCode, as canopy's debug commands run it.
-_OPENCODE = ("opencode",)
-# The built-in tools `opencode debug agent` lists that no request carries: OpenCode's stand-in for a call to a tool it
-# does not have (MEASUREMENTS 2026-10-19, F42).
-_UNSENT = frozenset({"invalid"})
-# An agent's name, as one path component could hold it.
-_AGENT_RE = re.compile(r"[a-z][a-z0-9-]*")
-# What OpenCode makes of a server's name in its tools' names: anything but a letter, a digit, `_`, or `-` is `_`.
-_UNSAFE_RE = re.compile(r"[^a-zA-Z0-9_-]")
-# Where OpenCode's own output starts: a line that opens an object or an array alone, or an empty array.
-_PRINTED_RE = re.compile(r"^(\{|\[\]?)$", re.MULTILINE)
-# The regex characters OpenCode escapes in a pattern before it reads `*` and `?` as wildcards.
-_SPECIAL_RE = re.compile(r"[.+^${}()|\[\]\\]")
+SKILL: Final = "skill"
+#: The words that start OpenCode, as canopy's debug commands run it.
+_OPENCODE: Final = ("opencode",)
+#: The built-in tools `opencode debug agent` lists that no request carries: OpenCode's stand-in for a call to a tool it
+#: does not have (MEASUREMENTS 2026-10-19, F42).
+_UNSENT: Final = frozenset({"invalid"})
+#: An agent's name, as one path component could hold it.
+_AGENT_RE: Final = re.compile(r"[a-z][a-z0-9-]*")
+#: What OpenCode makes of a server's name in its tools' names: anything but a letter, a digit, `_`, or `-` is `_`.
+_UNSAFE_RE: Final = re.compile(r"[^a-zA-Z0-9_-]")
+#: Where OpenCode's own output starts: a line that opens an object or an array alone, or an empty array.
+_PRINTED_RE: Final = re.compile(r"^(\{|\[\]?)$", re.MULTILINE)
+#: The regex characters OpenCode escapes in a pattern before it reads `*` and `?` as wildcards.
+_SPECIAL_RE: Final = re.compile(r"[.+^${}()|\[\]\\]")
 
 
 class _Rule(BaseModel):
@@ -101,7 +101,7 @@ class _Skill(BaseModel):
     content: StrictStr = ""
 
 
-_SKILLS = TypeAdapter(tuple[_Skill, ...])
+_SKILLS: Final = TypeAdapter(tuple[_Skill, ...])
 
 
 class _FailedError(Exception):
@@ -131,12 +131,11 @@ def offerings(
         return Offerings(error=str(e))
     typed = {name: server for name, server in config.mcp.items() if server.type is not None}
     servers = tuple(typed)
-    skills = tuple(f.name for f in files)
     return Offerings(
         servers=servers,
         disabled_servers=tuple(name for name, server in typed.items() if not server.enabled),
-        skills=skills,
-        agents=tuple(_offer(ask, agent, servers=servers, skills=skills) for agent in agents),
+        skills=tuple(f.name for f in files),
+        agents=tuple(_offer(ask, agent, servers=servers, files=files) for agent in agents),
     )
 
 
@@ -181,7 +180,7 @@ def offered(runner: procs.Runner, argv: Sequence[str], *, cwd: Path, env: Mappin
     except _FailedError as e:
         return AgentOffer(agent, error=str(e))
     servers = tuple(name for name, server in config.mcp.items() if server.enabled)
-    return _offer(ask, agent, servers=servers, skills=tuple(f.name for f in files))
+    return _offer(ask, agent, servers=servers, files=files)
 
 
 def matches(text: str, pattern: str) -> bool:
@@ -270,18 +269,20 @@ def _read[T](stdout: str, validate: Callable[[str], T], command: str) -> T:
     return read
 
 
-def _offer(ask: _Ask, agent: str, *, servers: Sequence[str], skills: Sequence[str]) -> AgentOffer:
+def _offer(ask: _Ask, agent: str, *, servers: Sequence[str], files: Sequence[SkillFile]) -> AgentOffer:
     try:
         read = _read(ask.run("debug", "agent", agent), _Agent.model_validate_json, "debug agent")
     except _FailedError as e:
         return AgentOffer(agent, error=str(e))
     rules = read.permission
+    skills = tuple(f.name for f in files)
     offered = () if _hidden(SKILL, rules) else tuple(s for s in skills if _action(SKILL, s, rules) != "deny")
     return AgentOffer(
         agent,
         servers=tuple(_server(name, rules) for name in servers),
         skills=offered,
         denied_skills=tuple(s for s in skills if s not in offered),
+        listing_chars={f.name: _listed(f) for f in files if f.name in offered},
         tools=tuple(sorted(name for name, kept in read.tools.items() if kept and name not in _UNSENT)),
     )
 
@@ -323,3 +324,18 @@ def _server(name: str, rules: Sequence[_Rule]) -> ServerOffer:
 def _may_match(prefix: str, pattern: str) -> bool:
     literal = re.split(r"[*?]", pattern, maxsplit=1)[0]
     return literal.startswith(prefix) or prefix.startswith(literal)
+
+
+# The characters of a skill's entry in the list OpenCode 1 writes into the system prompt of every model call: its
+# name, description, and location, each in a tag, one to a line. It leaves out a skill with no description.
+def _listed(file: SkillFile) -> int:
+    if file.description is None:
+        return 0
+    location = f"file://{file.path}" if file.path.startswith("/") else file.path
+    return len(
+        "  <skill>\n"
+        f"    <name>{file.name}</name>\n"
+        f"    <description>{file.description}</description>\n"
+        f"    <location>{location}</location>\n"
+        "  </skill>\n",
+    )

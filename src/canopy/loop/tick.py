@@ -14,18 +14,20 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import time
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal, Protocol, assert_never
+from typing import TYPE_CHECKING, Final, Literal, Protocol, assert_never
 
 import canopy_mcp
 
 from canopy.chores import reconcile as chore_reconcile
 from canopy.core import (
+    agent_env,
     agent_models,
     chore_view,
     commit_hooks,
@@ -33,6 +35,7 @@ from canopy.core import (
     conversation,
     db,
     definitions,
+    effective_config,
     epics,
     hostgit,
     item_numbers,
@@ -56,6 +59,7 @@ from canopy.loop import (
     archive,
     attention,
     connectors,
+    done_comments,
     duties,
     gc_pass,
     harness,
@@ -66,10 +70,13 @@ from canopy.loop import (
     mcp,
     observations,
     phases,
+    relabel,
     requested_reviews,
     spawns,
     state,
     subjects,
+    unit_changes,
+    upkeep,
 )
 from canopy.memory import attention as memory_attention
 from canopy.memory import reconcile as memory_reconcile
@@ -87,7 +94,7 @@ from canopy.runs import (
     reconcile,
     task_starts,
 )
-from canopy.runtime import project_config, report, servers, stdout
+from canopy.runtime import agents, invocation, project_config, report, servers, stdout
 
 if TYPE_CHECKING:
     import sqlite3
@@ -98,33 +105,34 @@ if TYPE_CHECKING:
     from canopy.runs.reconcile import Capacity
     from canopy.runtime.report import AgentOutput, Usage
 
-TICK_ID_ENV = conversation.TICK_ID_ENV
-# A word no model writes by chance, alone on a line of the overseer's final message (DESIGN §6).
-DONE_LINE = "CANOPY_TICK_DONE"
-# The overseer acts only through canopy's tools, so a tick starts their server as the runtime would, and asks it to
-# `initialize`, before paying for the overseer (DESIGN §6, §27). When it fails, the tick closes `canopy_unavailable`
-# and raises an item of the same name.
-SERVER_CHECK_TIMEOUT_SECONDS = 60
-MIB = 1024 * 1024
-# How long a ticket marked done stays in the state block's `recently_done` while the query still finds it, so the
-# overseer leaves it out while a human has yet to close it in the tracker (DESIGN §7). One still open after that is read
-# again and marked done again, which lists it for as long once more.
-RECENTLY_DONE_DAYS = 30
+TICK_ID_ENV: Final = conversation.TICK_ID_ENV
+#: A word no model writes by chance, alone on a line of the overseer's final message (DESIGN §6).
+DONE_LINE: Final = "CANOPY_TICK_DONE"
+#: The overseer acts only through canopy's tools, so a tick starts their server as the runtime would, and asks it to
+#: `initialize`, before paying for the overseer (DESIGN §6, §27). When it fails, the tick closes `canopy_unavailable`
+#: and raises an item of the same name.
+SERVER_CHECK_TIMEOUT_SECONDS: Final = 60
+MIB: Final = 1024 * 1024
+#: How long a ticket marked done stays in the state block's `recently_done` while the query still finds it, so the
+#: overseer leaves it out while a human has yet to close it in the tracker (DESIGN §7). One still open after that is
+#: read again and marked done again, which lists it for as long once more.
+RECENTLY_DONE_DAYS: Final = 30
 #: What the summary of a tick that ran no overseer starts with, after a dry run's prefix (DESIGN §39).
-NO_OVERSEER = "no overseer, nothing left to judge"
+NO_OVERSEER: Final = "no overseer, nothing left to judge"
 #: What a guard's refusal is recorded as, which decides nothing about its ticket (`loop.tools`).
-REFUSED_PREFIX = "refused:"
+REFUSED_PREFIX: Final = "refused:"
 #: How many of the runtime's errors a failed overseer's summary names; past it, the first and last, the rest counted.
-MAX_ERRORS_NAMED = 3
-# How a tick ended: the status it closed its row with, or, with no row, `lock_busy` when another tick held the lock and
-# `error` when `canopy loop` caught the tick raising before it had one or after it closed it.
+MAX_ERRORS_NAMED: Final = 3
+#: How a tick ended: the status it closed its row with, or, with no row, `lock_busy` when another tick held the lock and
+#: `error` when `canopy loop` caught the tick raising before it had one or after it closed it.
 type OutcomeStatus = TickStatus | Literal["lock_busy", "error"]
-# What ended `canopy loop`'s wait before its deadline: the operator's act (a message, a ticket started or stopped, a
-# grant, a task submitted, replied to, or stopped, a review requested, a notice set or cleared), a run ending, a poll
-# of the connectors (DESIGN §39), the operator pressing the loop's tick-now key, or the operator asking from the web UI.
+#: What ended `canopy loop`'s wait before its deadline: the operator's act (a message, a ticket started or stopped, a
+#: grant, a task submitted, replied to, or stopped, a review requested, a notice set or cleared), a run ending, a poll
+#: of the connectors (DESIGN §39), the operator pressing the loop's tick-now key, or the operator asking from the web
+#: UI.
 type Woken = Literal["message", "starts", "grant", "task", "request", "notice", "run", "poll", "key", "web"]
-# What started a tick the loop ran, recorded on its row (`ticks.woken_by`): the loop starting, a wait that ran its
-# length, one a gate shortened, or what ended one early.
+#: What started a tick the loop ran, recorded on its row (`ticks.woken_by`): the loop starting, a wait that ran its
+#: length, one a gate shortened, or what ended one early.
 type WokenBy = Woken | Literal["start", "timer", "gate"]
 
 
@@ -136,6 +144,10 @@ class Outcome:
     status: OutcomeStatus
     summary: str
     usage: Usage | None = None  # what the overseer cost, when the runtime reported it
+
+
+class ModelRefused(Exception):  # noqa: N818 a refusal, as `conversation.Refused` is
+    """A dry run cannot try its overseer on the model asked for; the message says why."""
 
 
 def run(ctx: Context, *, dry_run: bool, woken_by: WokenBy | None = None, ui: str | None = None) -> Outcome:
@@ -162,6 +174,47 @@ def run(ctx: Context, *, dry_run: bool, woken_by: WokenBy | None = None, ui: str
     if not dry_run and outcome.tick_id is not None:
         run_models.read_ended(ctx, "ticks", outcome.tick_id, logs.for_tick(outcome.tick_id))
     return outcome
+
+
+def on_model(ctx: Context, model: str) -> Context:
+    """Return `ctx` for a dry run that tries the overseer on `model` in place of `runtime.models`' (DESIGN §6).
+
+    The model is looked up in the runtime's list first, so a model mistyped starts no tick and raises no attention
+    item. The tick then runs as one whose config chose `model`, and records it as every tick records its model.
+
+    Args:
+        ctx: The command's context.
+        model: The model, spelled as a `runtime.models` value.
+
+    Returns:
+        A context whose config chooses `model` for the overseer, and is otherwise `ctx`'s.
+
+    Raises:
+        ModelRefused: `model` is not a model, `runtime.overseer_cmd` runs no overseer of canopy's to give it to, or
+            the runtime does not list it.
+    """
+    runtime = ctx.config.runtime
+    try:
+        agent_models.check_model(model)
+    except ValueError as e:
+        raise ModelRefused(str(e)) from e
+    if invocation.agent_of(runtime.overseer_cmd) != agents.OVERSEER:
+        raise ModelRefused(f"runtime.overseer_cmd runs no {agents.OVERSEER}, so --model has no overseer to choose for")
+    try:
+        agent_models.check(
+            ctx.runner,
+            ctx.workspace.root,
+            agent_models.parse(model),
+            version=runtime.version,
+            chosen="by --model",
+            conn=ctx.conn,
+        )
+    except agent_models.ModelError as e:
+        raise ModelRefused(f"{e.guard}: {e.reason}") from e
+    # Validated above, as config validates a `runtime.models` value: `model_copy` checks nothing.
+    models = {**runtime.models, "overseer": model}
+    config = ctx.config.model_copy(update={"runtime": runtime.model_copy(update={"models": models})})
+    return replace(ctx, config=config)
 
 
 def state_block(
@@ -290,12 +343,12 @@ def _render(
     # Only those the query still finds open: one a human closed will not come back from it (DESIGN §7).
     found = duties.last_queried(ctx.conn)
     since = db.format_time(now - timedelta(days=RECENTLY_DONE_DAYS))
-    recently_done = [t for t in db.recently_done(ctx.conn, since) if str(t["key"]) in found]
+    recently_done = [t for t in db.recently_done(ctx.conn, since) if str(t.key) in found]
     # A chore with no `when` is the harness's: the block names it only as a dispatch to come (DESIGN §37).
     chores = [
         c for c in chore_view.state_section(chore_view.states(ctx.conn, ctx.config, ctx.workspace), now) if c["when"]
     ]
-    shown = [*(int(r["id"]) for r in running), *(r.id for r in last_runs.values())]
+    shown = [*(int(r.id) for r in running), *(r.id for r in last_runs.values())]
     reviews = review_view.state_section(ctx.conn, ctx.config, now, taken=harness_reviews.taken(ctx.conn, tick_id))
     units = db.all_units(ctx.conn)
     # What each cursor names, so a live read of a stale subject can tell what it passed (DESIGN §35).
@@ -324,6 +377,7 @@ def _render(
         ),
         units=units,
         last_runs=last_runs,
+        relabeled=relabel.lifted(ctx.conn, frozenset(ctx.config.tracker.labels), last_runs),
         run_slots=db.all_run_slots(ctx.conn, shown),
         run_reasons=db.run_reasons(ctx.conn, shown),
         attempts=policy.attempts(ctx.conn),
@@ -464,7 +518,9 @@ def _locked(ctx: Context, *, dry_run: bool, woken_by: WokenBy | None) -> Outcome
     run_metrics.abandoned(ctx.conn, abandoned)
     # A run a dead tick recorded and did not start is never started: this tick decides again (DESIGN §40).
     unstarted = recorded_runs.close_unstarted(ctx.conn)
-    tick_id = db.start_tick(ctx.conn, dry_run=dry_run)
+    # The settings and the tick that names them are kept together: a tick that fails to start keeps neither.
+    with db.transaction(ctx.conn):
+        tick_id = db.start_tick(ctx.conn, dry_run=dry_run, config_digest=effective_config.record(ctx.conn, ctx.config))
     began = time.monotonic()
     log = logs.for_tick(tick_id)
     log.info("tick started", extra={"dry_run": dry_run, "repo": ctx.repo, "migrations_applied": applied})
@@ -543,7 +599,7 @@ def _steps(
         # First, so a tick whose reconcile fails, as one on a full disk may, still frees what retention lets go.
         with _step(Step.GC):
             gc_pass.run(ctx, tick_id, log)
-            _measure_plans(ctx, log)
+            _measure(ctx, log)
     with _step(Step.RECONCILE):
         try:
             # Reviews first: a review whose `_review` is gone returns its slot, and then frees worker capacity.
@@ -579,7 +635,12 @@ def _steps(
     overseer = bool(rendered.left if listed is None else listed)
     halted = _halt(ctx, tick_id, log, overseer=overseer)
     # Run once per subject, the tick counts its runs as each starts.
-    db.set_tick_overseer(ctx.conn, tick_id, runs=int(overseer and halted is None and listed is None))
+    db.set_tick_overseer(
+        ctx.conn,
+        tick_id,
+        runs=int(overseer and halted is None and listed is None),
+        left=len(rendered.left),
+    )
     if halted is not None:
         return finish(*halted)
     with _step(Step.OVERSEER) as traced:
@@ -600,8 +661,7 @@ def _steps(
         )
     # After the overseer, whatever its run ended as, every run it recorded and the harness's own; a tick halted before
     # it starts none (DESIGN §37, §40).
-    with _step(Step.SPAWN):
-        _spawn(ctx, tick_id, log)
+    _after_overseer(ctx, tick_id, log, dry_run=dry_run)
     if failure is not None:
         return finish(TickStatus.OVERSEER_FAILED, failure, usage)
 
@@ -640,6 +700,7 @@ class Step(StrEnum):
     STATE = "state"
     OVERSEER = "overseer"
     SPAWN = "spawn"
+    UPKEEP = "upkeep"
 
 
 @contextlib.contextmanager
@@ -657,6 +718,13 @@ def _step(step: Step) -> Iterator[tracing.Span]:
         run_metrics.timed("canopy.tick.step.duration", time.monotonic() - began, step=step)
 
 
+# What the journal measures a few a tick, each from what it already holds: the plans, and the branches of the PRs that
+# ended.
+def _measure(ctx: Context, log: logs.TickAdapter) -> None:
+    _measure_plans(ctx, log)
+    _count_ended_branches(ctx, log)
+
+
 # The plans the journal has no current measurements of, a few a tick (`plan_lengths`). A failure is logged, and the
 # tick goes on: the Plans report measures what is missing itself.
 def _measure_plans(ctx: Context, log: logs.TickAdapter) -> None:
@@ -667,6 +735,18 @@ def _measure_plans(ctx: Context, log: logs.TickAdapter) -> None:
         return
     if measured:
         log.info("plans measured", extra={"plans": measured})
+
+
+# What the branch of each PR that ended changed, a few a tick (`unit_changes`), from what the last tick observed. A
+# failure is logged, and the tick goes on.
+def _count_ended_branches(ctx: Context, log: logs.TickAdapter) -> None:
+    try:
+        counted = unit_changes.fill(ctx)
+    except Exception as e:
+        log.exception("ended branches not counted", extra={"error": str(e)})
+        return
+    if counted:
+        log.info("ended branches counted", extra={"units": counted})
 
 
 def _start_tasks(
@@ -794,7 +874,15 @@ def _overseer(
     ran = _run_overseer(ctx, tick_id, run_id, rendered.block, rendered.title, dry_run=dry_run, log=log)
     if ran.output is not None:
         output = ran.output
-        db.set_tick_report(ctx.conn, tick_id, output.session_id, output.usage, digest=ran.digest, tools=output.tools)
+        db.set_tick_report(
+            ctx.conn,
+            tick_id,
+            output.session_id,
+            output.usage,
+            digest=ran.digest,
+            tools=output.tools,
+            calls=output.calls,
+        )
     overseer_runs.end(ctx.conn, run_id, ran.failure)
     return ran.failure, ran.usage
 
@@ -838,7 +926,7 @@ def _per_subject(
         ran += 1
         # The tick's prompt file holds the shared part once, then each subject's, as its runs were given them.
         kept += part
-        db.set_tick_overseer(ctx.conn, tick_id, runs=ran)
+        db.set_tick_overseer(ctx.conn, tick_id, runs=ran, left=len(rendered.left))
         run_id = overseer_runs.start(ctx.conn, tick_id, subject=subject.name)
         title = subject_title(subject, tick_id, woken_by)
         done = _run_overseer(
@@ -868,7 +956,9 @@ def _per_subject(
     if outputs:
         session = next((o.session_id for o in reversed(outputs) if o.session_id is not None), None)
         tools = report.tools_together(o.tools for o in outputs)
-        db.set_tick_report(ctx.conn, tick_id, session, usage, digest=digest, tools=tools)
+        # Each run's calls in the order they ended, the runs in the order they ran, within the bound one run keeps.
+        calls = [c for o in outputs for c in o.calls][: report.MAX_ORDERED_CALLS]
+        db.set_tick_report(ctx.conn, tick_id, session, usage, digest=digest, tools=tools, calls=calls)
     if not failed:
         return None, usage
     return f"overseer failed on {len(failed)} of {ran} subjects: {'; '.join(failed)}", usage
@@ -966,6 +1056,38 @@ def _spawn(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
         log.exception("starting the runs after the overseer raised", extra={"error": str(e)})
 
 
+def _after_overseer(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:
+    """Start the runs the tick recorded, then, on a live tick, run the pools' upkeep and post the done comments.
+
+    The comments are those of each ticket this tick marked done, and any an earlier tick's post left to try again (§46).
+    """
+    with _step(Step.SPAWN):
+        _spawn(ctx, tick_id, log)
+    _upkeep(ctx, tick_id, log, dry_run=dry_run)
+    if not dry_run:
+        _post_done_comments(ctx, log)
+
+
+def _post_done_comments(ctx: Context, log: logs.TickAdapter) -> None:
+    """Post the done comments that wait (§46). What it raises is logged, never the tick's outcome.
+
+    The tick's runs have started by now, and a comment whose post was cut short stays claimed, which the next tick
+    records as unknown and never posts again.
+    """
+    try:
+        done_comments.post(ctx, log)
+    except Exception as e:
+        log.exception("posting the done comments raised", extra={"error": str(e)})
+
+
+def _upkeep(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:
+    """Run the pools' upkeep on a live tick, after the spawn, so each slot this tick dispatched to is leased (§26)."""
+    if dry_run:
+        return
+    with _step(Step.UPKEEP):
+        upkeep.run(ctx, tick_id, log)
+
+
 def _mark_shown(ctx: Context, tick_id: int, shown: Iterable[tuple[str, int]]) -> None:
     """Mark the review items whose text the block showed of each ticket the overseer decided, as tick `tick_id` closes.
 
@@ -1027,7 +1149,7 @@ def _record_harness_items(ctx: Context, tick_id: int, archive_unpushed: str | No
 
     `archive_unpushed` is what this tick's archive pass found not pushed, if anything (DESIGN §25).
     """
-    for item in attention.from_runs(ctx.conn):
+    for item in attention.from_runs(ctx.conn, labels=frozenset(ctx.config.tracker.labels)):
         _harness_item(ctx, tick_id, item.ticket_key, item.reason, item.detail)
     # A private ticket's question reaches the operator here: it is on no tracker (DESIGN §22). So does a planner's on a
     # public ticket, since the planner writes nothing to the ticket (DESIGN §25).
@@ -1048,6 +1170,8 @@ def _record_harness_items(ctx: Context, tick_id: int, archive_unpushed: str | No
     if archive_unpushed is not None:
         _harness_item(ctx, tick_id, None, archive.REASON, archive_unpushed)
     _record_git_items(ctx, tick_id)
+    for failed in upkeep.failed_items(ctx):
+        _harness_item(ctx, tick_id, None, upkeep.REASON, failed.detail, repo=failed.repo)
 
 
 def _record_from_causes(
@@ -1240,7 +1364,7 @@ def _check_model(ctx: Context, log: logs.TickAdapter) -> tuple[TickStatus, str] 
     if model is None:
         return None
     try:
-        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version)
+        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, conn=ctx.conn)
     except agent_models.ModelError as e:
         refused = e
     else:
@@ -1366,7 +1490,8 @@ def _run_overseer(
             fields={},
             version=ctx.config.runtime.version,
         )
-        env = {TICK_ID_ENV: str(tick_id), **served}
+        # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
+        env = {**agent_env.ENV, TICK_ID_ENV: str(tick_id), **served}
         try:
             with run_offers.probing(
                 ctx.conn,
@@ -1385,6 +1510,7 @@ def _run_overseer(
                     env=env,
                     stdin=command.stdin,
                     timeout=timeout_minutes * 60,
+                    unset=agent_env.unset(os.environ),
                     on_line=watch,
                 )
         except procs.ProcError as e:
