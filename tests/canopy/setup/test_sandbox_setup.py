@@ -458,7 +458,7 @@ def test_root_and_an_install_without_the_wrapper_on_path_are_told_what_to_do(mac
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the command checks the machine it runs on")
-def test_the_command_prints_what_it_did_and_the_line_for_the_prefix(
+def test_the_command_prints_what_it_did_and_the_line_that_turns_the_sandbox_on(
     machine: Machine,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -470,7 +470,7 @@ def test_the_command_prints_what_it_did_and_the_line_for_the_prefix(
     assert "installed srt" in out
     assert "To do" not in out
     assert "Note" not in out
-    assert "worker_cmd_prefix = 'canopy-sandbox worker --read {definitions_dir} --'" in out
+    assert "  [runtime]\n  sandbox = true\n" in out
 
     machine.ipv6_missing.return_value = True
     assert main(["sandbox", "setup"]) == 0

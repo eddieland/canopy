@@ -482,6 +482,14 @@ def test_required_keys_name_both_files(canopy_env: CanopyEnv) -> None:
             "[runtime]\nsandbox_repos = ['api']\nsetup_cmd = '/opt/bin/canopy-sandbox setup -- make'\n",
             r"runtime\.setup_cmd starts with canopy-sandbox",
         ),
+        (
+            "[runtime]\nsandbox = true\nsandbox_repos = ['api']\n",
+            r"runtime\.sandbox starts every run in the sandbox, so runtime\.sandbox_repos chooses none",
+        ),
+        (
+            "[runtime]\nsandbox = 'yes'\n",
+            r"runtime\.sandbox: Input should be a valid boolean",
+        ),
     ],
 )
 def test_invalid_values(canopy_env: CanopyEnv, user_extra: str, message: str) -> None:
@@ -774,6 +782,27 @@ def test_a_command_that_approves_what_rules_would_ask_about_is_refused(
         load(canopy_env.root, canopy_env.user_file)
     assert where in str(e.value)
     assert "approve what an agent's rules would ask about" in str(e.value)
+
+
+def test_under_runtime_sandbox_a_chore_command_of_its_own_is_not_wrapped_twice(canopy_env: CanopyEnv) -> None:
+    """A chore's own `cmd` is wrapped too, so one that starts with the wrapper would start it twice."""
+    chore = {"prompt": "~/deps.md", "every_minutes": 60, "cmd": f"canopy-sandbox chore -- {CHORE_CMD}"}
+    canopy_env.configure(canopy_env.user_file, {"chores": {"deps": chore}})
+    assert load(canopy_env.root, canopy_env.user_file).chores["deps"].cmd
+
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"sandbox": True}})
+    with pytest.raises(ConfigError, match=r"chores\.deps\.cmd starts with canopy-sandbox, and runtime\.sandbox"):
+        load(canopy_env.root, canopy_env.user_file)
+
+
+@pytest.mark.parametrize("key", ["overseer_cmd", "chore_cmd", "worker_cmd_prefix"])
+def test_under_runtime_sandbox_no_template_starts_with_the_wrapper(canopy_env: CanopyEnv, key: str) -> None:
+    """The wrapper is added to every run, so a template that starts with it would start it twice."""
+    default = getattr(config.Runtime(), key)
+    command = "canopy-sandbox worker --" if key == "worker_cmd_prefix" else f"canopy-sandbox chore -- {default}"
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"sandbox": True, key: command}})
+    with pytest.raises(ConfigError, match=rf"runtime\.{key} starts with canopy-sandbox, and runtime\.sandbox has"):
+        load(canopy_env.root, canopy_env.user_file)
 
 
 @pytest.mark.parametrize(

@@ -32,6 +32,9 @@ from tests.canopy.helpers import (
     DEAD_PID,
     InlineRunner,
     answered_lines,
+    chore_reports,
+    chore_toml,
+    chore_waits,
     decides,
     decisions,
     in_tick,
@@ -39,6 +42,7 @@ from tests.canopy.helpers import (
     mcp_lines,
     operator,
     overseer_calls,
+    overseer_does,
     pool,
     present,
     private_worker_does,
@@ -1221,6 +1225,37 @@ def test_a_sandboxed_repositorys_worker_and_setup_run_in_the_wrapper_canopy_adds
     pushed = present(git_pool.remote_head("agent/PROJ-1-work"))
     assert not SubprocessRunner().run(["git", "cat-file", "-e", pushed], cwd=primary).ok  # never in the shared one
     assert all(s["status"] == "available" for s in pool(treehouse_state))
+
+
+@pytest.mark.usefixtures("treehouse_state")
+def test_runtime_sandbox_starts_the_overseer_and_a_chore_in_the_wrapper_each_in_its_role(
+    canopy_env: CanopyEnv,
+    sandbox: Sandbox,
+) -> None:
+    """With `runtime.sandbox` and no prefix, a tick's overseer and a chore's own command start in the wrapper.
+
+    A chore with a `when` has the overseer run, which waits on it; the chore then runs by `canopy chore try`. Each run
+    caches in its own role's directory, which is how the policy each was given shows its role.
+    """
+    prompt = canopy_env.home / "chores" / "build-health.md"
+    prompt.parent.mkdir()
+    prompt.write_text("# Build health\n")
+    canopy_env.append_user(chore_toml(extra='when = "Weekdays only."\n'))
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"sandbox": True}})
+    conn = canopy_env.journal()
+
+    with overseer_does(chore_waits("build-health", "not a weekday")):
+        assert main(["tick"], runner=InlineRunner()) == 0
+    with chore_reports({"status": "ok", "summary": "green", "findings": []}):
+        assert main(["chore", "try", "build-health", "--no-record"]) == 0
+
+    overseer, chore = [json.loads(line) for line in sandbox.log.read_text().splitlines()]
+    assert Path(overseer["env"]["XDG_CACHE_HOME"]).name == "overseer"
+    assert overseer["cwd"] == str(canopy_env.root)
+    assert Path(chore["env"]["XDG_CACHE_HOME"]).name == "chore"
+    assert chore["argv"][3:6] == ["agent", "run", "--agent"]
+    # The overseer's decision went through its tools' server, inside its sandbox, into the journal.
+    assert [(d.chore, d.action) for d in db.decisions_for_tick(conn, 1) if d.chore] == [("build-health", "wait")]
 
 
 def test_a_repository_sandbox_repos_does_not_name_runs_unwrapped(

@@ -11,12 +11,12 @@ injected instructions some of the time (TRUST_MODEL §3); without a sandbox its 
 in depth (T4, D021). The sandbox is the boundary for each run it wraps; T4's and T6's residuals hold what it leaves
 open. Options weighed: [HOST_ISOLATION](../HOST_ISOLATION.md). Guide: [SANDBOX.md](../SANDBOX.md).
 
-It is a prefix on the command templates, nothing more (D118): the operator's own, or the one canopy adds for a run in a
-repository `runtime.sandbox_repos` names. Beyond adding it, the harness never learns whether a run is sandboxed: it
-passes every run `CANOPY_GIT_OBJECTS`, which an unsandboxed run ignores, and runs on the host only what reads nothing a
-sandboxed run can write. The sandbox is Anthropic's `sandbox-runtime` (`srt`): bubblewrap on Linux, `sandbox-exec` on
-macOS, and all network traffic through a local proxy that enforces a domain allowlist. It is a beta, so canopy pins the
-version this section was checked against (D117).
+It is a prefix on the command templates, nothing more (D118): the operator's own, or the one canopy adds to every run
+under `runtime.sandbox`, or to a run in a repository `runtime.sandbox_repos` names. Beyond adding it, the harness never
+learns whether a run is sandboxed: it passes every run `CANOPY_GIT_OBJECTS`, which an unsandboxed run ignores, and runs
+on the host only what reads nothing a sandboxed run can write. The sandbox is Anthropic's `sandbox-runtime` (`srt`):
+bubblewrap on Linux, `sandbox-exec` on macOS, and all network traffic through a local proxy that enforces a domain
+allowlist. It is a beta, so canopy pins the version this section was checked against (D117).
 
 ### The wrapper
 
@@ -36,6 +36,11 @@ runs the branch's code just before the worker (§9); `chore` wraps `runtime.chor
 `review` wraps `review_cmd`, which reads the most hostile text the loop meets (T1). `overseer` wraps `overseer_cmd` and
 the tools' server its runtime starts (§27); the runs it asks for start outside it, from the tick (§40), so none
 inherits its sandbox or ends with it. Unwrapped: the harness's own `notify.cmd`, `git`, and `treehouse`.
+
+`runtime.sandbox` has canopy start every run in the wrapper, each with its role, the overseer's and every chore's
+too, by its absolute path beside canopy's interpreter, so no branch's file stands in for it. It is private, as the
+prefix is, and refused beside a template or chore `cmd` that already starts in the wrapper, and beside
+`runtime.sandbox_repos`.
 
 `runtime.sandbox_repos` sandboxes some repositories and not others: canopy starts a worker run, `setup_cmd`, and a
 review in one of them in the wrapper, with the role above, by its absolute path beside canopy's interpreter, so no

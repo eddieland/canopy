@@ -46,6 +46,7 @@ from canopy.core import (
     run_metrics,
     run_models,
     run_offers,
+    sandboxing,
 )
 from canopy.core.config import render_command
 from canopy.core.items import one_line
@@ -1248,7 +1249,8 @@ def _run_overseer(
     model = agent_models.of_template(ctx.config.runtime.models, ctx.config.runtime.overseer_cmd)
     db.set_tick_model(ctx.conn, tick_id, model.name if model is not None else None)
     overseer_runs.set_model(ctx.conn, run_id, model.name if model is not None else None)
-    argv = command.argv
+    # In the wrapper, by `runtime.sandbox`, whose overseer role writes of the state only the journal's files (D118).
+    argv = sandboxing.wrap(ctx.config.runtime, (), "overseer", command.argv, definitions_dir)
     timeout_minutes = ctx.config.runtime.overseer_timeout_minutes
     # Its tools, in its process's environment alone (DESIGN §27). A call may take as long as the overseer may: a
     # dispatch can wait on a lease, and one the runtime gave up on would still be served, holding up each call after.
