@@ -27,8 +27,9 @@ class AgentModel(Model):
     model: str | None = None
     """The model, as `provider/model`, then `@variant` when it names one; None for the runtime's default, when neither
     the ticket nor config sets one."""
-    source: Literal["ticket", "config", "default"]
-    """Where it comes from: the ticket's override, `[runtime.models]` in config, or neither, the runtime's default."""
+    source: Literal["ticket", "rule", "config", "default"]
+    """Where it comes from: the ticket's override, a `runtime.worker_model_rules` rule by the ticket's approved plan,
+    `[runtime.models]` in config, or none of them, the runtime's default."""
     variant: str | None = None
     """The variant `model` runs at, after its last `@`, as `high` in `provider/model@high`; None for its default.
 
@@ -37,6 +38,9 @@ class AgentModel(Model):
     dropped_variant: str | None = None
     """Config's variant for the agent, which the ticket's override sets aside by naming none of its own, so the agent
     runs at the model's default; None otherwise."""
+    rule: str | None = None
+    """The `runtime.worker_model_rules` rule that chose it, named by the facts of the approved plan it matches, such as
+    `steps_at_least=3`, for the source `rule`; None otherwise."""
     last_served: str | None = None
     """The model that served the agent's latest run for the ticket whose session canopy has read, as `provider/model`,
     the most costly when it called several; None when none of its runs has been read.
