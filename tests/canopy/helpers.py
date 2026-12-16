@@ -74,6 +74,8 @@ PLAN_PROMPT: Final = "You are planning PROJ-1.\n\nThe operator said: keep it sma
 BRANCH: Final = f"agent/{KEY}-work"
 #: The label the test operator's tickets carry (`user_toml`).
 LABEL: Final = "agent-ready-tester"
+#: How long each attempt at a model list took, as a refusal of the model says it (`untimed`).
+_TOOK_RE: Final = re.compile(r"which took ([\d, and]+) seconds")
 #: The PR WORKER_DONE reports, as a URL that names no PR, so no source reads it.
 WORKER_PR: Final = "https://example.test/pr/1"
 #: A `done` worker's result in the tests' workspace of one repository, `repo`, as its `result` call reports it.
@@ -171,6 +173,7 @@ PROMPT_VALUES: Final = {
     "PLAN": None,
     "REASONS": "- `review`: review comments to address.",
     "FOLLOW_UPS": prompts.follow_ups(5, ["repo"], needs_human="needs-human", labels=["agent-ready-alice"]),
+    "SPLIT": prompts.SPLIT_ADVICE,
     # How comments reach GitHub under `trust.review_replies = "post"`, the text the prompts held before (DESIGN §29).
     **replies.posted_values("In every comment and reply you post, start it with `CANOPY:` and a space.", "needs-human"),
 }
@@ -809,9 +812,31 @@ def pool(treehouse_state: Path) -> list[dict[str, object]]:
     return slots
 
 
-def listed(state: Path, *lines: str, variants: Mapping[str, Sequence[str]] | None = None) -> None:
-    """Have the fake `opencode models`, whose state file is `state`, print `lines`, and with `--verbose` `variants`."""
-    state.write_text(json.dumps({"models": list(lines), "variants": dict(variants or {})}))
+def listed(
+    state: Path,
+    *lines: str,
+    variants: Mapping[str, Sequence[str]] | None = None,
+    fails: int = 0,
+    stderr: str = "",
+) -> None:
+    """Have the fake `opencode models`, whose state file is `state`, print `lines`, and with `--verbose` `variants`.
+
+    With `fails`, the list first fails that many times, printing `stderr` and exiting 1 each time.
+    """
+    failing = {"list_fails": fails, "stderr": stderr} if fails else {}
+    state.write_text(json.dumps({"models": list(lines), "variants": dict(variants or {}), **failing}))
+
+
+def lists_asked(state: Path) -> list[tuple[list[str], str]]:
+    """Each list of models the fake `opencode`, whose state file is `state`, was asked for, and where it ran.
+
+    That is 1's `models` and 2's `model.list`, each by its argv, whether it answered or failed.
+    """
+    log = state.with_name("opencode.jsonl")
+    if not log.exists():
+        return []
+    entries = [json.loads(line) for line in log.read_text().splitlines()]
+    return [(e["argv"], e["cwd"]) for e in entries if e["argv"][0] == "models" or e["argv"][-1] == "model.list"]
 
 
 #: Where the fake `opencode serve` says it listens.
@@ -828,6 +853,14 @@ def model_list(runtime: Version, *, variants: bool = False) -> tuple[list[str], 
         return ["api", "--server", FAKE_SERVER, "model.list"], "`opencode serve` exited 1; run it to see why"
     argv = ["models", "--verbose"] if variants else ["models"]
     return argv, f"`opencode {' '.join(argv)}` exited 1"
+
+
+def untimed(text: str) -> str:
+    """`text`, a refusal of a model whose list was asked for more than once, each attempt's seconds made `N`.
+
+    How long each attempt took is the fake's own time, which a test cannot know.
+    """
+    return _TOOK_RE.sub(lambda m: f"which took {re.sub(r'\d+', 'N', m[1])} seconds", text)
 
 
 def pool_statuses(treehouse_state: Path) -> list[str]:
@@ -1155,11 +1188,27 @@ def overseer_does(
     journal does not know yet, the tests' tracker holds and reads first (`holds_listed`), so the overseer is listed it.
     """
     holds_listed(moves)
+    with overseer_script(*moves, result=result, **behavior):
+        yield
+
+
+def overseer_script(
+    *moves: Called | list[str],
+    result: str = TICK_DONE,
+    **behavior: Unpack[Behavior],
+) -> Script:
+    """The fake overseer's script that makes each move and prints `result`, as `overseer_does` plays it.
+
+    As data, a scenario hands it to the run of one subject alone, when the tick runs the overseer once per subject
+    (FAKE_OVERSEER_FOR in the fake, DESIGN §40).
+
+    Returns:
+        The script, a block.
+    """
     commands = [move for move in moves if not isinstance(move, Called)]
     tools = [[move.name, move.arguments] for move in moves if isinstance(move, Called)]
     settings = {"COMMANDS": json.dumps(commands), "RESULT": result, "TOOLS": json.dumps(tools, default=str)}
-    with scripted("OVERSEER", settings, behavior):
-        yield
+    return scripted("OVERSEER", settings, behavior)
 
 
 @contextmanager
@@ -1182,6 +1231,14 @@ def with_events(env: CanopyEnv, agent: str) -> None:
     text = env.user_file.read_text()
     if f"--agent {agent} --format json" not in text:
         env.write_user(text.replace(f"--agent {agent} ", f"--agent {agent} --format json ", 1))
+
+
+@contextmanager
+def report_events(env: CanopyEnv) -> Iterator[None]:
+    """Have the worker's template ask for OpenCode's JSON events, as the default does, with session `ses_w1`."""
+    with_events(env, "canopy-worker")
+    with scripted("WORKER", {}, {"session": "ses_w1"}):
+        yield
 
 
 def with_rebase(env: CanopyEnv) -> None:
@@ -1744,8 +1801,14 @@ def _is_on(entry: Mapping[str, Any]) -> bool:
     return "command" in entry and not entry.get("disabled")
 
 
+def inline_config(run: Mapping[str, Any]) -> dict[str, Any]:
+    """The whole inline config a fake agent run (FAKE_AGENT_LOG's `env`) was given; empty with none."""
+    found: dict[str, Any] = json.loads(run["env"].get("OPENCODE_CONFIG_CONTENT", "{}"))
+    return found
+
+
 def _inline_entries(run: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    inline: dict[str, Any] = json.loads(run["env"].get("OPENCODE_CONFIG_CONTENT", "{}")).get("mcp", {})
+    inline: dict[str, Any] = inline_config(run).get("mcp", {})
     servers = inline.get("servers")
     found: dict[str, dict[str, Any]] = servers if isinstance(servers, dict) else inline
     return found

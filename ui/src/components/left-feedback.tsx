@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { Send } from 'lucide-react'
 import { useState } from 'react'
 
@@ -15,9 +16,14 @@ import { Clipped } from '@/components/tip'
 import { Button } from '@/components/ui/button'
 import { leftSentText } from '@/lib/outcomes'
 import type { Tone } from '@/lib/tone'
+import { cn } from '@/lib/utils'
 
 // The most numbers one send takes (`LeftSendRequest`): past it, sending all sends the oldest this many.
 const SEND_CAP = 20
+
+// The most items a `ready_to_merge` attention item shows: enough for the usual one or two, few enough that the item's
+// conversation stays in view. The rest are on the ticket's page, which the item links.
+const SHOWN_BEFORE_MERGE = 3
 
 // What sending all leaves out: the PR's head already does what these ask, so a worker would have nothing to change.
 // Each still has its own row's button, for the one you judge otherwise.
@@ -69,18 +75,7 @@ export function LeftFeedbackList({
     /** Classes for the panel, such as its place in the page's grid. */
     className?: string
 }) {
-    const client = useQueryClient()
-    // Drawn anew after each send, so a retry of the same one records nothing new (DESIGN §22).
-    const [submission, setSubmission] = useState(newSubmission)
-    const [said, setSaid] = useState<string | null>(null)
-    const send = useMutation({
-        mutationFn: (numbers: number[]) => sendLeftFeedback(ticketKey, numbers, submission),
-        onSuccess: (sent) => {
-            setSaid(leftSentText(ticketKey, sent))
-            setSubmission(newSubmission())
-            void refreshTicket(client, ticketKey)
-        },
-    })
+    const { send, said } = useSendLeft(ticketKey)
     // Oldest first, so past the cap these are the oldest.
     const sendable = items.filter((item) => !NOT_SENT_ALL.has(item.reason))
     const all = sendable.slice(0, SEND_CAP).map((item) => item.number)
@@ -129,6 +124,83 @@ export function LeftFeedbackList({
             </Notice>
         </ListPanel>
     )
+}
+
+/**
+ * What a `ready_to_merge` attention item shows of the feedback left on its PR, where the merge is decided: a line
+ * saying to read it first, then the oldest three items as the ticket's page shows them, each with its button that
+ * sends it to a worker, and past three a link to the ticket's page for the rest. Nothing with none left.
+ */
+export function LeftBeforeMerge({
+    ticketKey,
+    items,
+    className,
+}: {
+    /** The ticket the items are on. */
+    ticketKey: string
+    /** What is left on the PR the item waits on, oldest first. */
+    items: LeftFeedback[]
+    /** Classes for the section, such as its border. */
+    className?: string
+}) {
+    const { send, said } = useSendLeft(ticketKey)
+    if (items.length === 0) {
+        return null
+    }
+    const shown = items.slice(0, SHOWN_BEFORE_MERGE)
+    const more = items.length - shown.length
+    return (
+        <section aria-label="Left feedback" className={cn('flex flex-col', className)} data-testid="attention-left">
+            <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground">
+                Read {items.length === 1 ? 'this' : 'these'} before you merge: left with no worker, the overseer&apos;s
+                call, not the reviewer&apos;s.
+            </p>
+            <RowList kind="left-feedback" className="divide-y" data-testid="left-feedback">
+                {shown.map((item) => (
+                    <LeftRow
+                        key={`${item.pr_url}-${item.id}`}
+                        item={item}
+                        pending={send.isPending}
+                        onSend={() => send.mutate([item.number])}
+                    />
+                ))}
+            </RowList>
+            {more > 0 && (
+                <p className="px-3 pb-3 text-xs text-muted-foreground">
+                    <Link
+                        to="/tickets/$key"
+                        params={{ key: ticketKey }}
+                        className="text-accent underline-offset-4 hover:underline"
+                    >
+                        and {more} more on {ticketKey}&apos;s page
+                    </Link>
+                </p>
+            )}
+            <Notice error={send.error} className="mx-3 mb-3">
+                {said}
+            </Notice>
+        </section>
+    )
+}
+
+/**
+ * Sending left items to a worker, as `canopy send KEY N ...` does: the mutation, and what the last send did in the
+ * CLI's words.
+ */
+function useSendLeft(ticketKey: string) {
+    const client = useQueryClient()
+    // Drawn anew after each send, so a retry of the same one records nothing new (DESIGN §22).
+    const [submission, setSubmission] = useState(newSubmission)
+    const [said, setSaid] = useState<string | null>(null)
+    const send = useMutation({
+        mutationFn: (numbers: number[]) => sendLeftFeedback(ticketKey, numbers, submission),
+        onSuccess: (sent) => {
+            setSaid(leftSentText(ticketKey, sent))
+            setSubmission(newSubmission())
+            void refreshTicket(client, ticketKey)
+        },
+    })
+    return { send, said }
 }
 
 /**

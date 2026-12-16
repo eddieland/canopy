@@ -49,9 +49,14 @@ def test_a_ticket_s_page_lists_its_attachments_and_a_removal_deletes_one(ctx: Co
 def test_a_file_uploaded_to_an_epic_is_shown_on_its_page_and_removed(ctx: Context) -> None:
     c, headers = signed_in_client(ctx)
     assert refused(c.put("/api/epics/1/attachments/spec.md", content=b"x", headers=headers)) == (
-        "unknown: canopy has no epic:1"
+        "unknown: canopy has no epic:1 to attach to"
     )
-    body = {"text": "Move sessions to the new store.", "repos": ["repo"]}
+    # The id the web form draws for each submission, so a retry records the epic once.
+    body = {
+        "text": "Move sessions to the new store.",
+        "repos": ["repo"],
+        "submission": "7d2c9e41-5b3a-4f8e-9c6d-1a2b3c4d5e6f",
+    }
     assert c.post("/api/epics", json=body, headers=headers).status_code == 200
     put = c.put("/api/epics/1/attachments/spec.md", content=DOC.encode(), headers=headers)
     assert put.status_code == 200, put.text
@@ -74,7 +79,7 @@ def test_the_server_s_meta_says_the_limits_a_form_checks_its_files_against_befor
 def test_an_upload_canopy_cannot_use_is_refused_as_the_cli_refuses_it(ctx: Context) -> None:
     c, headers = signed_in_client(ctx)
     assert refused(c.put("/api/tasks/9/attachments/a.md", content=b"x", headers=headers)) == (
-        "unknown: canopy has no task:9"
+        "unknown: canopy has no task:9 to attach to"
     )
     assert c.post("/api/tasks", json={"text": "look"}, headers=headers).status_code == 200
     binary = c.put("/api/tasks/1/attachments/a.pdf", content=b"%PDF-1.7\n\xff\xfe\x00", headers=headers)

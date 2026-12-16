@@ -77,6 +77,13 @@ plan_cmd     = '''env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent
 # review_temperature = 0.1
 overseer_timeout_minutes = 15
 worker_timeout_minutes = 45
+# How long a worker, planner, or reviewer that finishes while a question it asked you waits is held for your answer,
+# from when it first asked, never past its timeout; 0 holds none (DESIGN §41). A held run keeps its slot.
+# question_hold_minutes = 5
+# Optional: how long each provider keeps a run's prompt cache, written into every run's inline config, as OpenCode 2's
+# providers.<id>.settings.cache.ttl. A hold longer than the provider's own, often 5 minutes, otherwise sends the whole
+# context again uncached; a longer cache costs more to write. Runtime version 2 only.
+# cache_ttl = { anthropic = "1h" }
 # Optional: a skill of yours that workers open PRs with, and in no other way, instead of the GitHub MCP (DESIGN §8).
 # Put it where your runtime reads skills (a $HOME skill must be a single SKILL.md), and any program it runs on the PATH
 # of the shell that runs canopy. If a worker cannot find it, the run fails rather than using the MCP.
@@ -119,6 +126,27 @@ worker_timeout_minutes = 45
 # overseer = "provider/model"
 # chore = "provider/model"      # every chore without a model of its own
 
+# Optional: a ticket's workers on a model chosen by the size of its approved plan, in place of runtime.models.worker.
+# The first rule whose every fact holds chooses, once, at the ticket's first implement after its plan is approved; its
+# resumes keep that model, and the run records the rule. A ticket's override comes first. Facts: steps_at_least and
+# steps_at_most, the plan's `### Step` headings as canopy counts them, and effort (small, medium, large), the planner's
+# judgment, which counts only on a plan you approved. A model not listed refuses the run, as runtime.models' does.
+# [[runtime.worker_model_rules]]
+# when = { steps_at_least = 3 }
+# model = "provider/strong-model@high"
+# [[runtime.worker_model_rules]]
+# when = { effort = "small" }
+# model = "provider/cheap-model"
+
+# Optional: a trial of worker models. A share of tickets, drawn at random at their first implement once their plan is
+# approved, run on one of the arms for their life, split evenly; the rest are the control. The draw is balanced within
+# each plan size. After `until` no ticket is drawn, and an attention item asks you to read
+# `canopy trial report worker` and remove the table.
+# [runtime.trials.worker]
+# arms = ["provider/router@standard", "provider/router@high"]
+# share = 0.3
+# until = 2027-01-31
+
 # Optional: MCP servers of your runtime config that canopy's runs never start, such as ones an agent never uses that
 # are slow to start; your own sessions still start them. `disabled` holds for every role; a role's own table, with the
 # roles of [runtime.models], takes its place for that role. Not the tracker's server but for the overseer, nor the
@@ -140,6 +168,9 @@ interval_minutes = 15
 # No tick runs the overseer, so none starts work, while the disk holding .canopy/ or the workspace has less free than
 # this, in MiB; you are told through the attention list. 0 turns the check off.
 # min_free_disk_mib = 2048
+# Run the overseer once for each ticket, PR to review, and the due chores, each run shown that subject alone, rather
+# than once a tick shown everything. Off by default while it is measured (ROADMAP M40).
+# overseer_per_subject = false
 
 [spend]
 # What a calendar month of agent spend should cost, in whole US dollars: canopy's runs and every session of the runtime
@@ -168,8 +199,9 @@ comment_suffix = ""
 # here, such as your team's bot address, never a person: it is how a reader tells the work is an agent's. Left as the
 # default, the name credits the model [runtime.models] chooses for the worker, as "provider/model (canopy worker)",
 # and a worker following an approved plan adds a second trailer for its planner's, "provider/model (canopy planner)";
-# a name you set is used as you set it, alone. Set commit_trailer = false to add none, keeping only the runtime's own
-# attribution, if it adds any.
+# a router is named as one, "provider/auto (router, canopy worker)", and the run's ticket comment canopy posts names
+# the models it sent the run on to; a name you set is used as you set it, alone. Set commit_trailer = false to add
+# none, keeping only the runtime's own attribution, if it adds any.
 # commit_trailer = true
 # commit_trailer_name = "canopy worker"
 # commit_trailer_email = "noreply@canopy.invalid"

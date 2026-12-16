@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple, assert_never
 
-from canopy.core import memory_text, personas
+from canopy.core import agent_models, memory_text, personas
 from canopy.core.config import (
     CANOPY_REVIEWER,
     DEFAULT_TRAILER_EMAIL,
@@ -156,6 +156,14 @@ REQUIRED_OPERATOR: Final = ("OPERATOR_MESSAGES",)
 #: override would otherwise run the work without the plan the operator approved for it. A reviewer's must too, once the
 #: ticket of the PR it reviews has one (DESIGN §21), or it would review the change without the plan it was to follow.
 REQUIRED_PLAN_COPY: Final = ("PLAN",)
+#: Placeholders an implement's or a resume's prompt must use once the operator approved its plan's split (ROADMAP M74):
+#: an older override would otherwise have the worker do the whole plan in one PR.
+REQUIRED_SPLIT: Final = ("SPLIT",)
+#: An implement's or a resume's `{{SPLIT}}` while the operator approved no split of its plan (DESIGN §25).
+SPLIT_ADVICE: Final = (
+    "A `## Split` that lists pieces is its planner's advice to the operator, not yours to act on: do the whole plan, "
+    "and file none of its pieces as follow-ups, unless the operator's messages ask for it."
+)
 #: Placeholders a worker's or a task's prompt must use once its subject has attachments (DESIGN §22): an older override
 #: would otherwise run the work without the files the operator attached for it.
 REQUIRED_ATTACHMENTS: Final = ("ATTACHMENTS",)
@@ -273,6 +281,9 @@ REQUIRED_PREVIOUS_REVIEW: Final = ("PREVIOUS_REVIEW",)
 COMMITS: Final = (RunKind.IMPLEMENT, RunKind.RESUME)
 #: The role a second trailer names when a worker follows an approved plan: its planner, beside `DEFAULT_TRAILER_NAME`.
 PLANNER_TRAILER_NAME: Final = "canopy planner"
+#: What a trailer says before its role when the model it names is a router, so it reads as what canopy asked for, not
+#: as the model that wrote the code: `github-copilot/auto (router, canopy worker)`.
+ROUTER_TRAILER_MARK: Final = "router"
 REQUIRED_TRAILER: Final = ("COMMIT_ATTRIBUTION", "COMMIT_TRAILER")
 REQUIRED_NO_TRAILER: Final = ("COMMIT_ATTRIBUTION",)
 #: How the workers that commit bring a base branch in: merge it, or with `trust.rebase`, rebase and push with a lease
@@ -372,7 +383,8 @@ def follow_ups(
         f"must land after another ticket, this one included, gets the tracker's blocker relation. {listed}\n\n"
         "A follow-up is a request, not work you start: canopy asks the operator about each one, and works it only once "
         "they label it or start it, as any ticket. Name every ticket you created in your result's `created`, also when "
-        "you report `blocked` or `failed`."
+        "you report `blocked` or `failed`, and in its `pieces` those that are parts of this ticket's own work, filed "
+        "because its approved split or an authorized reply asked you to divide it, not work you found outside it."
     )
 
 
@@ -661,6 +673,56 @@ def plan_note(copy: Path, outline: Sequence[str], *, by_planner: bool = False) -
     return "\n".join([*lines, *_outline(outline)])
 
 
+def split_note(pieces: int, limit: int) -> str:
+    """Return an implement's or a resume's `{{SPLIT}}` once the operator approved its plan's split (DESIGN §25, §18).
+
+    The worker does the first of the split's `pieces` and files the rest as follow-ups, in order, each blocked by the
+    one before: requests, which authorize nothing until the operator labels or starts them (D123). `limit` is how many
+    follow-ups it may file, as its `{{FOLLOW_UPS}}` says, 0 for none; the pieces past it go in its summary.
+
+    Returns:
+        What it does of the split.
+    """
+    work = (
+        f"The operator approved this plan's split into the {pieces} pieces its `## Split` lists: this ticket's work is "
+        "Piece 1 alone, and its PR delivers that piece, leaving the repository's checks passing. Do only the steps "
+        "Piece 1 takes, and take your progress's `steps` from them alone."
+    )
+    if limit == 0:
+        return f"{work} You may file no tickets, as Follow-up tickets says: list the later pieces in your summary."
+    later = pieces - 1
+    bound = (
+        f" They are more than the {limit} follow-ups you may file: file the first {limit}, and list the rest in your "
+        "summary."
+        if later > limit
+        else ""
+    )
+    return (
+        f"{work} File each later piece as a follow-up, as Follow-up tickets says, in the split's order: its title "
+        "names its piece, its body describes the piece's work, and the tracker's blocker relation makes it wait on the "
+        "piece before it, Piece 2 on this ticket. An earlier run of this ticket may have filed some: file none that is "
+        f"already a ticket.{bound}"
+    )
+
+
+def feedback_split_note(pieces: int) -> str:
+    """Return a `resume`'s `{{SPLIT}}` when it follows a feedback plan and the operator approved its ticket's split.
+
+    Its PR is the first of the split's `pieces` (ROADMAP M74), which the feedback leaves as it is: the run addresses the
+    feedback within that piece, widens the PR to none of the others, and files none of them, which are the ticket's
+    `implement`'s to file and which it has no copy of the plan to describe.
+
+    Returns:
+        What it does of the split.
+    """
+    return (
+        f"The operator approved a split of this ticket's plan into {pieces} pieces: this ticket's work is Piece 1 "
+        "alone, and its PR delivers that piece. Address the feedback within it: widen the PR to none of the later "
+        "pieces, and file none of them, since the ticket's implement files them. Should the earlier runs' reports "
+        "show some not filed, say which in your summary."
+    )
+
+
 def review_plan_note(copy: Path, outline: Sequence[str] | None, *, by_planner: bool = False) -> str:
     """Return a reviewer's `{{PLAN}}`: where its copy of the ticket's approved plan is, and the plan's outline (§21).
 
@@ -876,13 +938,15 @@ def commit_trailer(config: Config, model: str | None = None) -> str:
 
     `model` is the one canopy chose for the worker (DESIGN §13), as the run records it, or None for the runtime's
     default. While `trust.commit_trailer_name` is the default, the name credits it, as `provider/model (canopy worker)`,
-    its variant included (`provider/model@high`); a name the operator set is used as it is (TRUST_MODEL T5).
+    its variant included (`provider/model@high`); a name the operator set is used as it is (TRUST_MODEL T5). A router
+    is named as one, `provider/auto (router, canopy worker)`: the trailer is written before the run, and which models
+    it routed to is known only once its session is read.
     """
     name = config.trust.commit_trailer_name
     if model is not None and name == DEFAULT_TRAILER_NAME:
         # A `runtime.models` value is `provider/model`, maybe with `@variant`, with no space, backtick, or angle bracket
         # (`agent_models`), so it ends neither the name nor the backticks the prompts quote the trailer in.
-        name = f"{model} ({DEFAULT_TRAILER_NAME})"
+        name = f"{model} ({_role(config, model, DEFAULT_TRAILER_NAME)})"
     return f"Co-authored-by: {name} <{config.trust.commit_trailer_email}>"
 
 
@@ -907,12 +971,19 @@ def planner_trailer(config: Config, model: str | None) -> str | None:
     did the work, and a name the operator set is theirs to keep whole (TRUST_MODEL T5).
 
     Returns:
-        The trailer, as `provider/model (canopy planner)`, or None.
+        The trailer, as `provider/model (canopy planner)`, or `provider/auto (router, canopy planner)` for a router, as
+        `commit_trailer` names one; or None.
     """
     if model is None or config.trust.commit_trailer_name != DEFAULT_TRAILER_NAME:
         return None
     # A `runtime.models` value has no space, backtick, or angle bracket, as `commit_trailer` says.
-    return f"Co-authored-by: {model} ({PLANNER_TRAILER_NAME}) <{config.trust.commit_trailer_email}>"
+    role = _role(config, model, PLANNER_TRAILER_NAME)
+    return f"Co-authored-by: {model} ({role}) <{config.trust.commit_trailer_email}>"
+
+
+# The role a default trailer names after `model`: `role` alone, or after `ROUTER_TRAILER_MARK` for a router.
+def _role(config: Config, model: str, role: str) -> str:
+    return f"{ROUTER_TRAILER_MARK}, {role}" if agent_models.is_router(model, config.runtime.routers) else role
 
 
 def commit_attribution(

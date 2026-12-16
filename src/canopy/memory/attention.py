@@ -1,7 +1,8 @@
 """The attention items memory raises (DESIGN §14, §28), every tick their cause holds, for the operator alone.
 
 `memory_proposal`, about a ticket marked done, while a proposal from its runs waits: a merge has checked the work it
-came from. `lesson_review`, one item naming the lessons due, longest overdue first, and `lesson_wrong`, one naming the
+came from. `lesson_review`, one item naming the lessons due, longest overdue first, then those many runs read and none
+cited (`memory.uncited`), before their date, and `lesson_wrong`, one naming the
 lessons a run reported wrong since their last renewal: both only at `use`, since no run reads a lesson before. An item
 names at most `MAX_NAMED` and counts the rest. None arises while `memory.proposals` is off. The overseer never sees
 them: they are harness reasons (`attention.HARNESS_REASONS`).
@@ -70,11 +71,20 @@ def items(conn: sqlite3.Connection, config: Config, now: datetime | None = None)
     lessons = memory.active_lessons(conn)
     overdue = [m for m in lessons if m.review_at is not None and m.review_at <= stamp]
     due = [m.id for m in sorted(overdue, key=lambda m: (m.review_at or "", m.id))]
+    unrelied = sorted(memory.uncited(conn, lessons) - set(due))
+    why: list[str] = []
     if due:
+        why.append(f"{_named('lesson', due)} {'is' if len(due) == 1 else 'are'} due for review")
+    if unrelied:
+        one = len(unrelied) == 1
+        why.append(
+            f"{_named('lesson', unrelied)} {'was' if one else 'were each'} read by {memory.UNCITED_READS} runs or "
+            f"more since last renewed or cited, and cited by none",
+        )
+    if why:
         detail = (
-            f"{_named('lesson', due)} {'is' if len(due) == 1 else 'are'} due for review: renew each with "
-            "`canopy memory renew ID`, pin it for good with `canopy memory pin ID`, graduate it into a repository's "
-            "AGENTS.md or a skill, or forget it"
+            f"{', and '.join(why)}: renew each with `canopy memory renew ID`, pin it for good with "
+            "`canopy memory pin ID`, graduate it into a repository's AGENTS.md or a skill, or forget it"
         )
         found.append(Item(None, memory.REVIEW_REASON, detail))
     wrong = [f"{m.id} (run {m.wrong_run_id})" for m in lessons if m.wrong_at is not None]

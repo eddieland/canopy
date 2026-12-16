@@ -8,7 +8,8 @@ from typing import Any, Final
 from canopy.core import cards
 from canopy.core.vocab import RunKind
 from canopy.loop import readback
-from tests.canopy.helpers import agent_runs, calls, context, planner_does, with_events, worker_does
+from canopy.runtime.implementation import Version
+from tests.canopy.helpers import agent_runs, calls, context, inline_config, planner_does, with_events, worker_does
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import GitPool
 
@@ -174,9 +175,10 @@ def test_the_operator_answers_a_running_workers_question_by_letter(scenario: Sce
     assert "      answered B, " in scenario.operator("show", ref).out
 
     ran = working.finishes()
-    # The run is told where its answers are, and they go with it.
+    # The run is told where its answers are, and how long to wait for one as it ends its turn; they go with it.
     [run] = agent_runs(scenario.agent_log)
     assert run["env"][cards.ANSWERS_ENV] == str(answers)
+    assert run["env"][cards.HOLD_ENV] == "300"
     assert not answers.exists()
     assert "(ended)" in scenario.operator("reply", f"run:{ran.id}", "A", code=1).err
     assert cards.of(ran.row).answer == "B"
@@ -187,3 +189,18 @@ def test_a_run_whose_card_asks_nothing_refuses_an_answer(scenario: Scenario, git
     working = scenario.starts(worker=worker_does(["true"], tools=[calls(STATUS, **FIRST)])).has_called(1)
     assert "(no_question)" in scenario.operator("reply", f"run:{working.id}", "A", code=1).err
     working.finishes()
+
+
+def test_config_sets_how_long_a_question_holds_a_run_and_each_providers_prompt_cache(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """0 minutes holds none; a provider's cache lifetime reaches every run in its inline config, on version 2 alone."""
+    two = scenario.env.runtime == Version.TWO
+    scenario.configures(runtime={"question_hold_minutes": 0, **({"cache_ttl": {"anthropic": "1h"}} if two else {})})
+    scenario.starts(worker=worker_does(["true"])).finishes()
+    [run] = agent_runs(scenario.agent_log)
+    assert cards.HOLD_ENV not in run["env"]
+    assert cards.ANSWERS_ENV in run["env"]
+    if two:
+        assert inline_config(run)["providers"] == {"anthropic": {"settings": {"cache": {"ttl": "1h"}}}}

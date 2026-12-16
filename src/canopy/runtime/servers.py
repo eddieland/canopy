@@ -5,8 +5,9 @@ and the one of canopy's read-only reports; and a review's or a plan's run one of
 environment names them, and turns off whatever in the runtime would hide MCP tools. That environment would pass to
 every process the run's tree starts, so a run canopy starts removes `VARIABLES` first. The same environment turns off
 the operator's own servers that config keeps out of canopy's runs, so every run that is given a server of canopy's,
-which is every agent's run, never starts them. Which variables those are, and
-the form of the entry, are the implementation's.
+which is every agent's run, never starts them, and gives each provider config names the prompt cache lifetime config
+gives it (`runtime.cache_ttl`, DESIGN §41). Which variables those are, and the form of the entry, are the
+implementation's.
 """
 
 from __future__ import annotations
@@ -33,11 +34,13 @@ def env(
     cwd: Path,
     disabled: Iterable[str],
     timeout_seconds: int | None = None,
+    cache_ttl: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The environment that gives a run each of canopy's servers `commands` names, each run as its command in `cwd`.
 
     The run is of the runtime `version` runs. Each server `disabled` names, of the operator's own runtime config
-    (`runtime.mcp_servers`, for the run's role), is turned off for the run, so it never starts.
+    (`runtime.mcp_servers`, for the run's role), is turned off for the run, so it never starts. Each provider
+    `cache_ttl` names keeps the run's prompt cache that long (`runtime.cache_ttl`), which config gives only version 2.
 
     `timeout_seconds`, when given, bounds each request the runtime makes of it, a tool call included; else the
     runtime's default does.
@@ -46,7 +49,13 @@ def env(
         The variables to set on the run's process.
     """
     implementation = pick(version, one.servers, two.servers)
-    return implementation.env(commands, cwd=cwd, disabled=disabled, timeout_seconds=timeout_seconds)
+    return implementation.env(
+        commands,
+        cwd=cwd,
+        disabled=disabled,
+        timeout_seconds=timeout_seconds,
+        cache_ttl=cache_ttl,
+    )
 
 
 def tool_name(server: str, tool: str) -> str:

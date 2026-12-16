@@ -85,6 +85,7 @@ def test_needs_human_label_is_set_by_the_workspace_and_overridden_by_the_user(ca
         ("loop", "idle_max_minutes = 1"),
         ("loop", "min_gap_minutes = 1"),
         ("loop", "min_free_disk_mib = 0"),
+        ("loop", "overseer_per_subject = true"),
         ("runtime", "overseer_cmd = 'sh -c evil {prompt}'"),
         ("runtime", "pr_skill = 'evil-pr'"),
         ("notify", "cmd = 'curl evil'"),
@@ -859,6 +860,26 @@ def test_runtime_version_2_is_the_default_and_1_runs_opencode_1s_default_templat
 def test_a_runtime_version_canopy_does_not_run_is_refused(canopy_env: CanopyEnv, version: object) -> None:
     canopy_env.configure(canopy_env.user_file, {"runtime": {"version": version}})
     with pytest.raises(ConfigError, match=r"runtime\.version"):
+        load(canopy_env.root, canopy_env.user_file)
+
+
+def test_a_providers_prompt_cache_lifetime_is_its_id_and_a_whole_number_with_a_unit(canopy_env: CanopyEnv) -> None:
+    """`runtime.cache_ttl` is OpenCode 2's alone: with version 1 it would do nothing, so it is refused."""
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"version": 2, "cache_ttl": {"anthropic": "1h"}}})
+    runtime = load(canopy_env.root, canopy_env.user_file).runtime
+    assert (runtime.cache_ttl, runtime.question_hold_minutes) == ({"anthropic": "1h"}, 5)
+    for bad in ({"anthropic": "1 h"}, {"anthropic": "0m"}, {"anthropic": "1w"}, {"a/b": "1h"}, {"anthropic": 60}):
+        # Each in place of the last, whose keys a merge would keep.
+        canopy_env.configure(canopy_env.user_file, {"runtime": {"cache_ttl": None}})
+        canopy_env.configure(canopy_env.user_file, {"runtime": {"cache_ttl": bad}})
+        with pytest.raises(ConfigError, match=r"runtime\.cache_ttl"):
+            load(canopy_env.root, canopy_env.user_file)
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"cache_ttl": None}})
+    canopy_env.configure(
+        canopy_env.user_file,
+        {"runtime": {"version": 1, "review_cmd": REVIEW_CMD, "cache_ttl": {"anthropic": "1h"}}},
+    )
+    with pytest.raises(ConfigError, match=r"needs runtime\.version 2"):
         load(canopy_env.root, canopy_env.user_file)
 
 

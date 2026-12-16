@@ -1,5 +1,6 @@
 // shadcn/ui Sheet, Radix base, Vega style, ported by hand; see button.tsx. Only the left side, the one the rail opens
-// from, and only the parts the shell uses. Its overlay is the canvas at 70%, a token, rather than shadcn's black.
+// from, and the right, which a ticket's drafts open from, and only the parts canopy uses. Its overlay is the canvas at
+// 70%, a token, rather than shadcn's black.
 import { Dialog as SheetPrimitive } from 'radix-ui'
 import type { ComponentProps } from 'react'
 
@@ -16,10 +17,16 @@ function SheetTrigger(props: ComponentProps<typeof SheetPrimitive.Trigger>) {
 }
 
 /**
- * The sheet itself, over an overlay that dims the page and closes it on a click, against the window's left edge and
- * as tall as it. Its children are rendered only while it is open. It needs a `SheetTitle`, which may be `sr-only`.
+ * The sheet itself, over an overlay that dims the page and closes it on a click, against the window's `side` edge, the
+ * left by default, and as tall as it. Its children are rendered only while it is open. It needs a `SheetTitle`, which
+ * may be `sr-only`.
  */
-function SheetContent({ className, children, ...props }: ComponentProps<typeof SheetPrimitive.Content>) {
+function SheetContent({
+    side = 'left',
+    className,
+    children,
+    ...props
+}: ComponentProps<typeof SheetPrimitive.Content> & { side?: 'left' | 'right' }) {
     return (
         <SheetPrimitive.Portal>
             <SheetPrimitive.Overlay
@@ -28,8 +35,11 @@ function SheetContent({ className, children, ...props }: ComponentProps<typeof S
             />
             <SheetPrimitive.Content
                 data-slot="sheet-content"
+                // Its slide-in reads the side (index.css, `animate-sheet`).
+                data-side={side}
                 className={cn(
-                    'fixed inset-y-0 left-0 z-50 flex h-full w-3/4 max-w-xs flex-col border-r border-edge bg-surface',
+                    'fixed inset-y-0 z-50 flex h-full w-3/4 max-w-xs flex-col border-edge bg-surface',
+                    side === 'left' ? 'left-0 border-r' : 'right-0 border-l',
                     'animate-sheet shadow-float outline-none',
                     className,
                 )}
@@ -39,6 +49,11 @@ function SheetContent({ className, children, ...props }: ComponentProps<typeof S
             </SheetPrimitive.Content>
         </SheetPrimitive.Portal>
     )
+}
+
+/** What closes its `Sheet`, as Escape and a click on the overlay do. */
+function SheetClose(props: ComponentProps<typeof SheetPrimitive.Close>) {
+    return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
 }
 
 /** The sheet's name, which a screen reader announces as it opens. */
@@ -51,4 +66,4 @@ function SheetDescription(props: ComponentProps<typeof SheetPrimitive.Descriptio
     return <SheetPrimitive.Description data-slot="sheet-description" {...props} />
 }
 
-export { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger }
+export { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger }

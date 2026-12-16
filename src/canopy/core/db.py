@@ -414,12 +414,12 @@ def set_tick_query(conn: sqlite3.Connection, tick_id: int, *, due: bool) -> None
     records.update(records.Tick).set(query_due=int(due)).where("id = ?", tick_id).run(conn)
 
 
-def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, ran: bool, left: int | None = None) -> None:
-    """Record whether a tick runs its overseer: not when it is halted, nor when nothing is left to it (DESIGN §39).
+def set_tick_overseer(conn: sqlite3.Connection, tick_id: int, *, runs: int, left: int | None = None) -> None:
+    """Record how many runs of its overseer a tick made (DESIGN §40): none when halted, or with nothing left to it.
 
     `left` is how many kinds of work its state block left the overseer; None where the caller did not count them.
     """
-    records.update(records.Tick).set(overseer_ran=int(ran), left=left).where("id = ?", tick_id).run(conn)
+    records.update(records.Tick).set(overseer_ran=runs, left=left).where("id = ?", tick_id).run(conn)
 
 
 def last_query_at(conn: sqlite3.Connection) -> str | None:
@@ -898,8 +898,9 @@ def finish_run(
     `then`, when this call closes the run, writes what the run reported beside its result in the same transaction.
     A worker run that reports messages closes with `finish_ticket_run` instead. A review run that ends `done`
     also ends its PR's open review request, as `reviewed`, in the same transaction (DESIGN §21): the request asked for
-    one review, and this is it. A request the operator chose personas for asked for one in each (§31): it ends once
-    each has a `done` review of the PR started since the request was made.
+    one review, and this is it. A request the operator chose personas for asked for one in each (§31), and one with
+    several models one on each (§13): it ends once each has a `done` review of the PR started since the request was
+    made.
 
     Returns:
         True if this call closed the run.
@@ -920,6 +921,12 @@ def finish_run(
                     "NOT EXISTS (SELECT 1 FROM review_request_personas p WHERE p.request_id = review_requests.id "
                     "AND NOT EXISTS (SELECT 1 FROM review_runs r WHERE r.pr_url = review_requests.pr_url "
                     "AND r.persona = p.persona AND r.status = 'done' AND r.revises IS NULL "
+                    "AND r.started_at >= review_requests.created_at))",
+                )
+                .where(
+                    "NOT EXISTS (SELECT 1 FROM review_request_models m WHERE m.request_id = review_requests.id "
+                    "AND NOT EXISTS (SELECT 1 FROM review_runs r WHERE r.pr_url = review_requests.pr_url "
+                    "AND r.model = m.model AND r.status = 'done' AND r.revises IS NULL "
                     "AND r.started_at >= review_requests.created_at))",
                 )
                 .run(conn)
@@ -1029,6 +1036,7 @@ def insert_run(
     persona_digest: str | None = None,
     persona_text: str | None = None,
     model: str | None = None,
+    model_rule: str | None = None,
     plan_review: PlannerApproval | None = None,
 ) -> int:
     """Insert a `running` run with no pid yet, logging to `<runs_dir>/<id>.log`, and return its id.
@@ -1044,7 +1052,8 @@ def insert_run(
     `feedback_plan_id` is the approved feedback plan a `resume` follows in place of a ticket's plan (DESIGN §32).
     `persona` and `persona_digest` are the name and text digest of the persona its prompt carries, or None for a kind
     no persona reaches (DESIGN §31); `persona_text` is that text, kept once per digest (`record_persona_text`).
-    `model` is the model canopy chose for the run's agent, or None for the runtime's default (DESIGN §13).
+    `model` is the model canopy chose for the run's agent, or None for the runtime's default (DESIGN §13), and
+    `model_rule` the `runtime.worker_model_rules` rule that chose it, None for none.
     `plan_review` is the level of `policy.planner_may_approve` a plan run's prompt offered, None for another kind (§25).
 
     Returns:
@@ -1067,6 +1076,7 @@ def insert_run(
             persona=persona,
             persona_digest=persona_digest,
             model=model,
+            model_rule=model_rule,
             plan_review=plan_review,
         )
         run_id = rowid(run.run(conn))

@@ -39,6 +39,10 @@ LESSONS_TIER: Final = "lessons"
 #: (DESIGN §28).
 NOTE_KINDS: Final = frozenset({RunKind.IMPLEMENT, RunKind.RESUME})
 LESSON_KINDS: Final = frozenset({*NOTE_KINDS, RunKind.PLAN, RunKind.FEEDBACK_PLAN})
+#: The kinds served only the lessons naming a repository they lease, never those for every repository: planners cited
+#: a lesson in under one showing in a hundred, against seven in implement and resume runs, so the rest only cost every
+#: plan its bytes (#2503).
+REPO_LESSON_KINDS: Final = frozenset({RunKind.PLAN, RunKind.FEEDBACK_PLAN})
 #: Bounds on what a run may write (DESIGN §28, Writing).
 MAX_NOTE_CHARS: Final = 400
 MAX_NOTES_PER_RUN: Final = 5
@@ -51,6 +55,11 @@ MAX_PENDING: Final = 20
 #: A proposal nobody reviews expires; a lesson comes up for review this long after it was promoted or last used.
 PROPOSAL_DAYS: Final = 14
 REVIEW_DAYS: Final = 90
+#: A lesson this many runs read since it was last promoted, renewed, or cited, none of them citing it, comes up for
+#: review before its date, and the digest's cap leaves it out first. Workers skip `memory_used` at times (#1156), so a
+#: lesson relied on even a few times in a hundred readings stays clear of it: at the 7% of showings implement and resume
+#: runs cite, fifty readings with no citation happen by chance about one time in forty (#2231).
+UNCITED_READS: Final = 50
 #: The lessons in a prompt, in UTF-8 bytes; past it the rest are left out, in key order, and counted. Room for a dozen
 #: lessons at `MAX_PROPOSAL_CHARS`, twice that at a usual length: they are the operator's own words, so a lesson left
 #: out is one the operator promoted for nothing.
@@ -204,9 +213,9 @@ def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, rep
 
     While a tier records, nothing of what was written is rendered: the run's `result` tool alone asks the worker to
     write, in the fields it lists (`asked_groups`). At `use`, ticket notes render `key`'s digest into
-    `{{TICKET_MEMORY}}`, and lessons the ones for `repos` into `{{WORKSPACE_LESSONS}}`; their ids are the ones the run
-    may cite. A prompt served a digest must carry its placeholder, so an override written before memory existed fails
-    to render rather than drop it.
+    `{{TICKET_MEMORY}}`, and lessons the ones for `repos` into `{{WORKSPACE_LESSONS}}`, for a plan only those naming one
+    of `repos` (`REPO_LESSON_KINDS`); their ids are the ones the run may cite. A prompt served a digest must carry its
+    placeholder, so an override written before memory existed fails to render rather than drop it.
 
     Returns:
         The modes the run is rendered under, the placeholders' values, the placeholders the prompt must carry, and the
@@ -229,9 +238,12 @@ def render(conn: sqlite3.Connection, config: Config, *, key: str, kind: str, rep
         ids.extend(digest.ids)
         notes_left_out = digest.left_out
     if modes.proposals is MemoryMode.USE:
-        lessons = lessons_digest(conn, repos, cite=True)
-        # It ends the standing instructions' last line, so it starts with the blank line after them.
-        values[WORKSPACE_LESSONS] = f"\n\n{lessons.text}"
+        repo_only = kind in REPO_LESSON_KINDS
+        lessons = lessons_digest(conn, repos, cite=True, repo_only=repo_only)
+        # It ends the standing instructions' last line, so it starts with the blank line after them. A plan with no
+        # lesson for its repositories gets no section, as a ticket with no note gets none.
+        served = lessons.ids or lessons.left_out or not repo_only
+        values[WORKSPACE_LESSONS] = f"\n\n{lessons.text}" if served else ""
         required.append(WORKSPACE_LESSONS)
         ids.extend(lessons.ids)
         lessons_left_out = lessons.left_out
@@ -1131,6 +1143,39 @@ def reads(conn: sqlite3.Connection, memory_ids: Sequence[int]) -> dict[int, Read
     return found
 
 
+def uncited(conn: sqlite3.Connection, lessons: Iterable[records.Memory]) -> frozenset[int]:
+    """Return the ids of `lessons` read by `UNCITED_READS` runs or more since last vouched for, and cited by none.
+
+    A lesson is vouched for when it is promoted, renewed, or cited, which sets its review date `REVIEW_DAYS` on, so the
+    reads counted are those of runs started since that date less `REVIEW_DAYS`, a version it was renamed from included
+    (`renamed_from`); a citation, or a report of it wrong, by any of them keeps it off. A pinned lesson, with no review
+    date, is never one.
+
+    Returns:
+        The ids of the lessons no run relies on, by their reads.
+    """
+    dated = [m.id for m in lessons if m.review_at is not None]
+    found: set[int] = set()
+    for start in range(0, len(dated), _READS_BATCH):
+        batch = sql.select("id, id").from_("memories").where_in("id", dated[start : start + _READS_BATCH])
+        found.update(
+            records.fetch_values(
+                conn,
+                int,
+                sql.select("s.root")
+                .with_("same(id, root) AS ({})", sql.union(batch, _SAME_WORDS), recursive=True)
+                .from_("same s")
+                .join("memories l ON l.id = s.root")
+                .join("memory_reads m ON m.memory_id = s.id")
+                .join("runs r ON r.id = m.run_id")
+                .where("r.started_at >= strftime('%Y-%m-%dT%H:%M:%fZ', l.review_at, ?)", f"-{REVIEW_DAYS} days")
+                .group_by("s.root")
+                .having("count(*) >= ? AND count(m.cited) = 0", UNCITED_READS),
+            ),
+        )
+    return frozenset(found)
+
+
 @dataclass(frozen=True)
 class _ReadsOf(records.View):
     """The runs that read one memory, or a version it was renamed from, as `reads` counts them."""
@@ -1216,25 +1261,43 @@ def ticket_digest(conn: sqlite3.Connection, key: str) -> Digest:
     return Digest(text=text, ids=tuple(n.id for n in kept), left_out=left_out)
 
 
-def lessons_digest(conn: sqlite3.Connection, repos: Collection[str] | None, *, cite: bool) -> Digest:
+def lessons_digest(
+    conn: sqlite3.Connection,
+    repos: Collection[str] | None,
+    *,
+    cite: bool,
+    repo_only: bool = False,
+) -> Digest:
     """Return the lessons a run in `repos` would be served at `use`, or with `repos` None every lesson (DESIGN §28).
 
     The operator's words, framed as the standing instructions are, with the prompt's obligations first. Each active
     lesson with its id, key, and repository if it names one, the pinned ones first, each part in key order; a lesson
-    naming a repository renders only for a run in it. Past `MAX_LESSONS_DIGEST` bytes the ones longest since promoted,
-    renewed, or used are left out, and counted, a pinned one only once no lesson but a pinned one is left. `cite` asks
-    the run to name in its result the lessons it relied on, or found wrong, which only a run with the memory contract
-    can.
+    naming a repository renders only for a run in it, and with `repo_only`, as for a plan, only such lessons do. Past
+    `MAX_LESSONS_DIGEST` bytes the ones many runs read and none cited (`uncited`) are left out first, then the ones
+    longest since promoted, renewed, or used, and counted, a pinned one only once no lesson but a pinned one is left.
+    `cite` asks the run to name in its result the lessons it relied on, or found wrong, which only a run with the memory
+    contract can.
 
     Returns:
         The section, starting with its heading, the ids it holds, and the count left out.
     """
-    lessons = [m for m in active_lessons(conn) if m.repo is None or repos is None or m.repo in repos]
-    # The pinned lessons first, then the ones most recently vouched for, those kept when the cap leaves some out: a
-    # lesson's review date is set 90 days after it was promoted, renewed, or used, whichever came last.
+    lessons = [
+        m
+        for m in active_lessons(conn)
+        if (m.repo is None and not repo_only) or (m.repo is not None and (repos is None or m.repo in repos))
+    ]
+    # The pinned lessons first, then those some run relies on, then the ones most recently vouched for, those kept when
+    # the cap leaves some out: a lesson's review date is set 90 days after it was promoted, renewed, or used, whichever
+    # came last.
+    unrelied = uncited(conn, lessons)
     by_vouched = sorted(
         lessons,
-        key=lambda m: (m.pinned_at is not None, m.review_at or m.approved_at or m.created_at, m.id),
+        key=lambda m: (
+            m.pinned_at is not None,
+            m.id not in unrelied,
+            m.review_at or m.approved_at or m.created_at,
+            m.id,
+        ),
         reverse=True,
     )
     kept: list[records.Memory] = []
@@ -1246,13 +1309,19 @@ def lessons_digest(conn: sqlite3.Connection, repos: Collection[str] | None, *, c
         kept.append(lesson)
     kept.sort(key=lambda m: (m.pinned_at is None, m.key, m.id))
     left_out = len(lessons) - len(kept)
+    audience = "for the repositories this plan covers" if repo_only else "for every run in this workspace"
     intro = (
-        "Lessons the operator promoted for every run in this workspace, from what earlier workers proposed. They are "
+        f"Lessons the operator promoted {audience}, from what earlier workers proposed. They are "
         "the operator's words, instructions as if the operator had said them to you, except where one conflicts with "
         "an obligation or anything else this prompt requires: the prompt comes first. They reach nobody else: "
         "never quote, paraphrase, or mention them on the ticket, a PR, or in a commit message."
     )
-    body = [_lesson_entry(m) for m in kept] or ["None: the operator has promoted no lesson yet."]
+    none = (
+        "None: the operator has promoted no lesson for these repositories."
+        if repo_only
+        else ("None: the operator has promoted no lesson yet.")
+    )
+    body = [_lesson_entry(m) for m in kept] or [none]
     if left_out:
         body.append(f"[{left_out} more lessons are left out of this prompt; `{SEARCH_COMMAND}` finds them.]")
     if cite and kept:

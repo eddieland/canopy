@@ -52,8 +52,8 @@ _BODY: Final[dict[str, Any]] = {
 async def attach_ticket(key: TicketKey, name: AttachmentName, request: Request, backend: BackendDep) -> Attached:
     """`canopy attach KEY FILE --name NAME`: keep the body's text as NAME, for the ticket's later runs to read.
 
-    Refused as the CLI is: `unknown` for a ticket canopy has no record of, `bad_name`, `not_text`, `empty`,
-    `too_large`, `too_many`, and `taken` for a name the ticket's attachments have.
+    A ticket no tick has seen takes one too, for its first run. Refused as the CLI is: `bad_name`, `not_text`,
+    `empty`, `too_large`, `too_many`, and `taken` for a name the ticket's attachments have.
     """
     ref = conversation.Ref(conversation.TICKET, key)
     return await run_in_threadpool(_attach, backend, ref, name, await request.body())

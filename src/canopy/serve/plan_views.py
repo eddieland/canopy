@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from canopy.core import db, epics, personas, plan_export, plan_lengths, plan_threads, plans, records
+from canopy.core import db, epic_changes, epics, personas, plan_export, plan_lengths, plan_threads, plans, records
 from canopy.core.vocab import PlanStatus, RunKind
 from canopy.serve.schema.persona import RunPersona
 from canopy.serve.schema.plan import (
@@ -78,6 +78,7 @@ def plan_file(ctx: Context, plan: records.Plan) -> PlanFile:
         edited=reading.sha256 != plan.sha256,
         changed_since_approval=plan.status is PlanStatus.APPROVED and reading.sha256 != plan.approved_sha256,
         ticket_changed=plans.ticket_changed(ctx.conn, plan),
+        epic_changed=_held_by_epic(ctx.conn, plan),
     )
 
 
@@ -133,6 +134,7 @@ def plan_summary(
         effort=plan.effort.value if plan.effort is not None else None,
         split=plan.split.value if plan.split is not None else None,
         split_reason=plan.split_reason,
+        split_approved=plan.approved_split,
         steps=measured.steps if measured is not None else None,
         large=measured is not None and measured.large(),
         epic_plan=followed(conn, plan.epic_plan_id) if plan.epic_plan_id is not None else None,
@@ -178,3 +180,13 @@ def thread_view(found: plan_threads.Thread) -> PlanThreadView:
         read=found.read,
         replies=[PlanReplyView(id=r.id, body=r.body, at=db.parse_time(r.created_at)) for r in found.replies],
     )
+
+
+def _held_by_epic(conn: sqlite3.Connection, plan: records.Plan) -> list[str]:
+    """The ids of its epic's plan that hold the implement `plan` would govern, as the dispatch guard reads them (§43).
+
+    Returns:
+        The ids, in the epic plan's order; none for a plan other than the one they hold, or when nothing holds.
+    """
+    found = epic_changes.held(conn, plan.ticket_key)
+    return list(found.ids) if found is not None and found.plan_id == plan.id else []

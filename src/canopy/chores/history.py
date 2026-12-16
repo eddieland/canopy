@@ -153,6 +153,7 @@ def run_env(ctx: Context, run_id: str) -> dict[str, str]:
             version=ctx.config.runtime.version,
             cwd=root,
             disabled=ctx.config.runtime.mcp_servers.disabled_for("chore"),
+            cache_ttl=ctx.config.runtime.cache_ttl,
         ),
         # What its agent reports with the history server's `result` tool (DESIGN §13); a chore that runs the operator's
         # own command reads none of it, and prints its result.

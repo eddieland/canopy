@@ -17,7 +17,8 @@ cards after it ask it still.
 The answer reaches the running agent through a file canopy writes in the run's answers directory, which the run is
 told of in `CANOPY_ANSWERS` and, sandboxed, may read but not write: canopy's plugin reads it on each tool call and tells
 the agent once (`.agents/plugins/canopy.js`). An unsandboxed run could write it, as it could any of the operator's
-files; what it wrote could only name one of its own options.
+files; what it wrote could only name one of its own options. An agent that ends its turn while its question waits is
+held for the answer as long as `CANOPY_QUESTION_HOLD` says, from when it first asked, and woken with it if it comes.
 """
 
 from __future__ import annotations
@@ -71,6 +72,10 @@ ASKING_RUN_ID_RE: Final = re.compile(r"(?:review-)?[0-9]{1,18}")
 #: The variable that names a run's answers directory, and the file in it that holds the operator's latest answer.
 ANSWERS_ENV: Final = "CANOPY_ANSWERS"
 ANSWER_FILE: Final = "answer.json"
+#: The variable that tells canopy's plugin how many seconds a session that ends its turn while its card's question
+#: waits is held for the answer, from when it first asked (`runtime.question_hold_minutes`), and the most it reads.
+HOLD_ENV: Final = "CANOPY_QUESTION_HOLD"
+MAX_HOLD_SECONDS: Final = 999_999
 #: The file in a run's answers directory that asks its agent to wrap up, once the operator stops its ticket so (§22).
 WRAP_UP_FILE: Final = "wrap_up.json"
 #: The variable that names a worker's copy of the approved plan it follows, set only when it follows one: canopy's
@@ -397,6 +402,15 @@ def task_answers_dir(log_path: Path) -> Path:
         The directory's path.
     """
     return log_path.with_suffix(".answers")
+
+
+def hold_env(minutes: int) -> dict[str, str]:
+    """The variable that holds a run's session for an answer to its card's question for `minutes`.
+
+    Returns:
+        `HOLD_ENV`, in seconds, at most `MAX_HOLD_SECONDS`; nothing for 0, which holds none.
+    """
+    return {HOLD_ENV: str(min(minutes * 60, MAX_HOLD_SECONDS))} if minutes > 0 else {}
 
 
 def make_answers(path: Path) -> None:
