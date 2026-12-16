@@ -420,6 +420,9 @@ right model, paste one of the prompts in [INSIGHTS.md](INSIGHTS.md) into a sessi
 
 ## Troubleshooting
 
+- **First, run `canopy doctor`** in the workspace. It checks what a tick needs, from the config and git to the
+  runtime's release, its MCP servers, each clone, and the sandbox, and prints a line for each check, with the fix for
+  any that warns or fails. It writes nothing and starts no agent, so run it again after any upgrade.
 - **canopy cannot find `treehouse`:** check that it is on `PATH` (usually by adding `$(go env GOPATH)/bin`). If it is
   outdated, rerun the pinned install from README's step 1, or `make treehouse` in a canopy checkout.
 - **The attention list shows `connector_failed`:** a source could not read; its detail names which, and

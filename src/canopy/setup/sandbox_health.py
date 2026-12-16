@@ -66,6 +66,24 @@ def standing(cfg: Config, runner: procs.Runner) -> Standing:
         What was found. It changes nothing: srt is asked only its version.
     """
     runtime = cfg.runtime
+    found = [_command(runtime, what, key, words) for what, key, words in commands(cfg)]
+    roles = list(dict.fromkeys(c.role for c in found if c.role is not None))
+    return Standing(
+        commands=found,
+        pinned=sandbox.pinned_version(),
+        srt=sandbox.runtime_problem(runner) if roles else None,
+        templates={role: _template_problem(role) for role in roles},
+    )
+
+
+def commands(cfg: Config) -> list[tuple[str, str, list[str]]]:
+    """Each command canopy starts an agent or setup with, by the config in force, in `canopy config commands`' order.
+
+    Returns:
+        What each starts, the config key whose template it is, and the template's words, placeholders not replaced;
+        `runtime.setup_cmd` last, when it is set.
+    """
+    runtime = cfg.runtime
     templates = [
         ("overseer", "runtime.overseer_cmd", runtime.overseer_cmd),
         ("worker", "runtime.worker_cmd", runtime.worker_template(runtime.worker_cmd)),
@@ -79,16 +97,10 @@ def standing(cfg: Config, runner: procs.Runner) -> Standing:
             if chore.cmd is not None
         ),
     ]
-    found = [_command(runtime, what, key, config.command_words(template)) for what, key, template in templates]
+    found = [(what, key, config.command_words(template)) for what, key, template in templates]
     if runtime.setup_cmd:
-        found.append(_command(runtime, "setup", "runtime.setup_cmd", config.setup_words(runtime.setup_cmd)))
-    roles = list(dict.fromkeys(c.role for c in found if c.role is not None))
-    return Standing(
-        commands=found,
-        pinned=sandbox.pinned_version(),
-        srt=sandbox.runtime_problem(runner) if roles else None,
-        templates={role: _template_problem(role) for role in roles},
-    )
+        found.append(("setup", "runtime.setup_cmd", config.setup_words(runtime.setup_cmd)))
+    return found
 
 
 def _command(runtime: config.Runtime, what: str, key: str, words: Sequence[str]) -> Command:
