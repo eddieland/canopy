@@ -70,7 +70,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy memory edit ID --text T` | Rewrites a lesson (`--repo R`, `--every-repo`); the old version stays in its history. |
 | `canopy memory history ID` | Every version of a lesson or note, newest first, with how each was made. |
 | `canopy memory forget ID`, `purge` | Deletes one memory's text, or many (`--ticket`, `--run`, `--all`); the rows stay. |
-| `canopy draft list [KEY\|URL]` | Comments workers drafted for you under `trust.review_replies = "approve"`, with hashes. |
+| `canopy draft list [KEY\|URL]` | PR comments workers drafted for you under `trust.review_replies = "approve"`, and ticket comments canopy could not post, with hashes. |
 | `canopy draft send run:ID N@HASH...` | Posts drafts as your words, one comment review a PR; also `edit` (text, `--react`), `drop`, `settle`. |
 | `canopy notice 'TEXT' [--for 4h]` | Every run dispatched until it lapses hears TEXT, such as a CI outage (`-` reads stdin); `--clear` lifts it. |
 | `canopy decisions [TICK]` | A tick's decisions and rationales (default: latest) and its overseer output file; `--ticket KEY`. |
@@ -272,7 +272,7 @@ The overseer may record other reasons; the detail says what it wants.
 | `memory_proposal` | A done ticket's runs proposed lessons: `canopy memory proposals`, then `promote` or `reject` each. |
 | `lesson_review` | Lessons are due for review: `canopy memory renew ID`, graduate one into AGENTS.md, or `forget` it. |
 | `lesson_wrong` | A run reported a lesson wrong: read it with `canopy memory lessons`, then `renew` or `forget` it. |
-| `drafts_waiting` | A run drafted replies for you: `canopy draft list KEY`, then `edit`, `drop`, or `send` each. |
+| `drafts_waiting` | A run drafted replies for you, or canopy could not post its ticket comment: `canopy draft list KEY`, then `edit`, `drop`, or `send` each. |
 | `review_waiting` | A review you asked for is done: `canopy review draft ID`, then edit it and `canopy review publish`, or `canopy review discard ID`. |
 | `review_unsettled` | A review you staged waits for you to submit or delete it on GitHub, or a publish's outcome is unknown. |
 | `review_rebuttal`, `review_late` | canopy holds a review's finding for you: a rebuttal of a worker's decline, or one on code unchanged since the PR's first review. `canopy send review:ID N`, or `canopy dismiss review:ID N --reason R`. |

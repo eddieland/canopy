@@ -928,12 +928,14 @@ Controls:
   anyone who can read that remote reads every plan, prompt, comment, and conversation there, so the operator keeps it
   private; the clone's own git config, such as its remote or `core.sshCommand`, is the operator's to keep, as their
   home directory is.
-- With `trust.review_replies = "approve"`, a worker's comments and reactions leave the machine only as the operator
+- With `trust.review_replies = "approve"`, a worker's PR comments and reactions leave the machine only as the operator
   sent them: its prompt says to post none and to draft each instead (DESIGN §29), and both worker definitions deny the
   GitHub server's reply and review-comment tools and `gh pr comment` by name, as defense in depth; where a tracker
-  source posts the ticket's drafts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied
-  whatever the setting. canopy posts what the operator sent through `canopy-post-github`, and a Jira ticket's drafts
-  through `canopy-post-jira` (T2), never through an agent, and its own comment on a done ticket (T1) the same way.
+  source posts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied whatever the setting.
+  canopy posts what the operator sent through `canopy-post-github`, and a Jira ticket's comments through
+  `canopy-post-jira` (T2), never through an agent, and its own comment on a done ticket (T1) the same way. A run's
+  comment on its public ticket, its report or its question, is not held: once it passes the drafts' bounds and secret
+  checks, the harness posts it that way too, marked (D069), naming the ticket by its key alone.
 - A private ticket's worker (DESIGN §22) runs `canopy-worker-private`, whose definition canopy renders from the user
   config: every tool of the tracker's MCP server (`tracker.mcp_server`) is denied by a wildcard, then only
   `tracker.read_tools`, the provider's tools that create a ticket (`issue_write` on GitHub, `createJiraIssue` on

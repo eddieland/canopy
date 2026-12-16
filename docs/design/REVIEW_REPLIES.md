@@ -9,7 +9,7 @@ the operator sends. Sections are numbered across the whole design; the [README](
 A `resume` worker answers coworkers' review comments as the operator (D010), and the operator first reads what it said
 when their coworkers do. Every reply starts with `CANOPY:`, which tells the reader a model wrote it and the loop to
 read past it (D069), but it is still the operator's name on it. So under `trust.review_replies = "approve"`, the
-default, a worker drafts every comment it would have posted, canopy reads the PR's review threads itself, and the
+default, a worker drafts every PR comment it would have posted, canopy reads the PR's review threads itself, and the
 operator reads each draft on its thread, edits or drops it, and sends the ones they approve. canopy posts exactly that
 text, unmarked: the operator approved it word for word, so it is their comment. canopy ships its own GitHub program to
 post it (REQUIREMENTS R20, C7, D003).
@@ -19,8 +19,8 @@ post it (REQUIREMENTS R20, C7, D003).
 `trust.review_replies` is private (§12), since a shared file must not decide what is said in the operator's name
 (TRUST_MODEL T7). `post` keeps workers posting their own comments, marked. A run keeps the setting its prompt was
 rendered under (§8 step 3). The `vcs` source (§30) reads the threads and sends; unset, it is canopy's own programs, so
-`approve` needs nothing configured. A ticket's drafts need a `tracker` source that can post, which the operator names,
-since the harness never branches on `tracker.provider` (§17).
+`approve` needs nothing configured. canopy posts a run's ticket comment through a `tracker` source that can post, which
+the operator names, since the harness never branches on `tracker.provider` (§17).
 
 ### The drafts
 
@@ -29,8 +29,12 @@ never waits on the drafts. Its result carries the drafts, checked apart from the
 
 - a reply to a review thread, saying whether the run made the change, declined it, or answered a question. A decline is
   a draft too, and the run still reports `blocked`;
-- at most one comment a PR, and at most one a run on its ticket, only where a `tracker` source can post and never on a
-  private ticket (§22). Without one, the worker posts its ticket comments itself, marked;
+- at most one comment a PR;
+- at most one comment a run on its ticket, its report or its question, only where a `tracker` source can post and never
+  on a private ticket (§22). It is a report to the ticket's followers, not a reply to a coworker, so it is not held: once
+  the run closes (§8 step 7), the harness posts it at most once, marked, as §46's comment posts, by the ticket's key
+  alone, never where a worker's URL points. One the post refuses waits for the operator. Without such a source, the
+  worker posts it itself, marked;
 - a PR's title and body are not drafts: they describe the change, not the operator's words.
 
 Each draft is refused alone, never cut or cleaned: past a count or a length, with text §28's bounds refuse or a
