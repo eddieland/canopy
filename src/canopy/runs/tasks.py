@@ -487,6 +487,7 @@ def close_run(
     with db.transaction(conn):
         if close.run(conn).rowcount != 1:
             return False
+        db.record_run_files(conn, "task_runs", run_id)
         run = get_run(conn, run_id)
         if run is None:
             raise sqlite3.DatabaseError(f"task run {run_id} vanished as it closed")

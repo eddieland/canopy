@@ -12,8 +12,8 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import db, recorded_runs, sql
-from canopy.core.vocab import Phase, TickStatus
+from canopy.core import chore_runs, db, recorded_runs, records, sql
+from canopy.core.vocab import ChoreRunStatus, Phase, TickStatus
 from canopy.infra import distribution, resources
 from canopy.reviews import review_requests
 from canopy.runs import policy
@@ -278,6 +278,32 @@ def test_a_report_keeps_the_first_call_and_the_snapshot_only_with_what_the_runti
     db.set_tick_report(conn, tick, "ses_o1", Usage(0.25, 10, 2, 0, 400, 50, peak_context=900))
     usage = present(db.usage_of(present(db.get_tick(conn, tick))))
     assert (usage.first_call, usage.first_cache_write, usage.first_cache_read) == (None, None, None)
+
+
+def test_a_run_records_the_bytes_its_log_and_prompt_held_as_it_closed(tmp_path: Path, journals: Journals) -> None:
+    conn = fresh(journals, tmp_path)
+    db.migrate(conn, resources.migrations_dir())
+    logs_dir = tmp_path / "chores"
+    logs_dir.mkdir()
+    wrote = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    (logs_dir / f"{wrote}.log").write_text("hello")
+    (logs_dir / f"{wrote}.prompt").write_text("do the chore")
+    # A run whose files were never written, and one whose prompt is a link: neither is a file it wrote.
+    unwritten = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    linked = chore_runs.insert_chore_run(conn, tick_id=None, chore="lint", logs_dir=logs_dir)
+    (logs_dir / f"{linked}.log").write_text("")
+    (logs_dir / f"{linked}.prompt").symlink_to(logs_dir / f"{wrote}.prompt")
+    for run_id in (wrote, unwritten, linked):
+        assert db.finish_run(conn, "chore_runs", run_id, ChoreRunStatus.OK, None)
+    # A second close changes nothing, though the log has grown since.
+    (logs_dir / f"{wrote}.log").write_text("hello again")
+    assert not db.finish_run(conn, "chore_runs", wrote, ChoreRunStatus.FAILED, None)
+    found = records.select(records.RunFiles).order_by("run_id").all(conn)
+    assert [(f.run_table, f.run_id, f.log_bytes, f.prompt_bytes) for f in found] == [
+        ("chore_runs", wrote, 5, 12),
+        ("chore_runs", unwritten, None, None),
+        ("chore_runs", linked, 0, None),
+    ]
 
 
 def test_a_report_replaces_the_tools_a_run_recorded(tmp_path: Path, journals: Journals) -> None:

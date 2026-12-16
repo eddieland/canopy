@@ -98,6 +98,20 @@ class RunToolCall(Row):
 
 
 @dataclass(frozen=True)
+class RunFiles(Row):
+    """The bytes an agent run's log and prompt held as it closed (DESIGN §26): the run, by its table and id."""
+
+    TABLE: ClassVar[LiteralString] = "run_files"
+
+    run_table: str
+    run_id: int
+    #: None for a file that was not there, as a regular file, when the run closed.
+    log_bytes: int | None
+    prompt_bytes: int | None
+    recorded_at: str
+
+
+@dataclass(frozen=True)
 class RunModelRead(Row):
     """How canopy's last read of an agent run's session for its models ended (DESIGN §13): the run, by table and id."""
 

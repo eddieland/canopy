@@ -57,10 +57,11 @@ tick or a run (TRUST_MODEL T1), and no flag shortens retention; only the operato
 remove history early could remove the transcript that shows what it did.
 
 Files go only by the paths the journal records, or as orphans an hour old, and only regular files inside the state
-directory, never a symlink. A tick not `ok` keeps its files as long as a run, since the operator debugs those. Reconcile
-alone rotates `canopy.log`, `traces.jsonl`, and `metrics.jsonl`, on every live tick: rotating in whichever process
-crosses the size races the others, which follow each file to its new one. Rejected: gzip before deleting, which gives
-the transcript reader two formats for history rarely opened after a month.
+directory, never a symlink. Each run records, as it ends, the bytes its log and prompt held, so a file gone later
+shows whether it was ever written. A tick not `ok` keeps its files as long as a run, since the operator debugs those.
+Reconcile alone rotates `canopy.log`, `traces.jsonl`, and `metrics.jsonl`, on every live tick: rotating in whichever
+process crosses the size races the others, which follow each file to its new one. Rejected: gzip before deleting, which
+gives the transcript reader two formats for history rarely opened after a month.
 
 ### The journal
 

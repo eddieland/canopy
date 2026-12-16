@@ -20,7 +20,7 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import ask_again, cards, config, db, definitions, prompts, run_models, workspace
+from canopy.core import ask_again, cards, config, db, definitions, prompts, records, run_models, workspace
 from canopy.core.vocab import FlakyCause, RunStatus
 from canopy.runs import worker
 from canopy.runtime import servers
@@ -51,6 +51,16 @@ from tests.canopy.helpers import (
 )
 from tests.canopy.scenario_helpers import Scenario, asks, dispatches, pushes
 from tests.conftest import CanopyEnv, GitPool, git
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_run_records_the_bytes_its_log_and_prompt_held_as_it_closed(scenario: Scenario) -> None:
+    """So a run's file that is gone later, with no garbage collection that removed it, says it was written (§26)."""
+    scenario.tick(dispatches("PROJ-1"), worker=pushes())
+    [files] = records.select(records.RunFiles).where("run_table = 'runs'").all(scenario.conn)
+    log = Path(present(db.get_run(scenario.conn, files.run_id)).log_path)
+    assert present(files.log_bytes) > 0
+    assert files.prompt_bytes == log.with_suffix(".prompt").stat().st_size > 0
 
 
 def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treehouse_state: Path) -> None:

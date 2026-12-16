@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import stat
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -965,7 +966,43 @@ def _close_run(
         .set(ended_at=now(), status=status, result_json=result_json)
         .where("id = ? AND status = 'running'", run_id)
     )
-    return close.run(conn).rowcount == 1
+    if close.run(conn).rowcount != 1:
+        return False
+    record_run_files(conn, table, run_id)
+    return True
+
+
+def record_run_files(conn: sqlite3.Connection, table: RunTable, run_id: int) -> None:
+    """Record the bytes run `run_id`'s log and prompt hold now, as it closes, in the caller's transaction (§26).
+
+    The log is the run's `log_path`, and the prompt the file beside it, `.prompt`. A file not there as a regular file,
+    through no link, is recorded as None: never written, as a missing file with bytes recorded was removed after.
+    """
+    [log_path] = records.fetch_values(conn, str, sql.select("log_path").from_(table).where("id = ?", run_id))
+    log = Path(log_path)
+    records.insert(
+        records.RunFiles,
+        run_table=table,
+        run_id=run_id,
+        log_bytes=_file_bytes(log),
+        prompt_bytes=_file_bytes(log.with_suffix(".prompt")),
+        recorded_at=now(),
+    ).run(conn)
+
+
+def _file_bytes(path: Path) -> int | None:
+    """Return the bytes the regular file at `path` holds, never following a link.
+
+    Returns:
+        The file's size, or None where there is no path, no file, or something other than a regular file.
+    """
+    if not path.name:
+        return None
+    try:
+        found = path.lstat()
+    except OSError:
+        return None
+    return found.st_size if stat.S_ISREG(found.st_mode) else None
 
 
 # Runs and decisions
