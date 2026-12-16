@@ -11,8 +11,10 @@ when you write queries of your own.
 `reconcile`, `state`, `overseer`, `spawn`, and the rest), each command canopy ran under the step that ran it, and each
 of the overseer's tool calls under its run. Each run a tick starts is a trace of its own, linked to the `spawn` step
 that started it, with a span for each model call and each tool call its agent made, at the times the runtime printed
-them. Each request the web UI's server answers is a trace too, and a journal query slower than 50 ms is a span of its
-own. A decision recorded, a lease taken or returned, and a process killed are events on the span they happened in.
+them. Each request canopy's GitHub, Jira, and Slack programs send is a span under the command that sent it, one per
+try, so a rate limit, a retry, or a timeout shows; it names the host, never the path or anything sent or answered.
+Each request the web UI's server answers is a trace too, and a journal query slower than 50 ms is a span of its own.
+A decision recorded, a lease taken or returned, and a process killed are events on the span they happened in.
 
 **Metrics** say how much and how often: runs that ended, by role and status; what they cost and the tokens they spent,
 by model; how long ticks, their steps, and runs took; decisions, made or refused; deliveries to your notification
@@ -170,6 +172,7 @@ children's included, and how long they took.
 | `execute_tool <tool>` | a tool call in a run | `gen_ai.operation.name`, `gen_ai.tool.name` |
 | `<operation>` | a journal query slower than 50 ms, named for its first word, such as `SELECT` | `db.system.name`, `db.operation.name`, `db.query.text` |
 | `<method>`, `<method> <route>` | a request the web UI's server answered, a trace of its own | `http.request.method`, `http.route`, `http.response.status_code` |
+| `<method>` | each try of a request canopy's GitHub, Jira, or Slack programs sent, a client span under the command that sent it | `http.request.method`, `server.address`, `http.response.status_code`, `http.request.resend_count`, `error.type` |
 
 A slow query's `db.query.text` is canopy's own SQL, with a `?` for each value, never a value.
 
