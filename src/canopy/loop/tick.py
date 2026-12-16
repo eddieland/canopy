@@ -93,6 +93,7 @@ from canopy.runs import (
     follow_ups,
     policy,
     reconcile,
+    remaining_work,
     task_starts,
 )
 from canopy.runtime import agents, invocation, project_config, report, servers, stdout
@@ -1157,7 +1158,8 @@ def _record_harness_items(ctx: Context, tick_id: int, archive_unpushed: str | No
     for waiting in [*conversation.awaiting(ctx.conn), *plans.awaiting(ctx.conn)]:
         _harness_item(ctx, tick_id, waiting.key, attention.AWAITING_REPLY, attention.awaiting_detail(waiting))
     # The tickets runs reported that the journal could not record (§18). Those it recorded the sinks heard of once.
-    for item in follow_ups.unrecorded(ctx.conn):
+    # And the tickets whose run said work remains, held open until the operator answers (§8).
+    for item in [*follow_ups.unrecorded(ctx.conn), *remaining_work.outstanding(ctx.conn)]:
         _harness_item(ctx, tick_id, item.ticket_key, item.reason, item.detail)
     for remembered in memory_attention.items(ctx.conn, ctx.config):
         _harness_item(ctx, tick_id, remembered.ticket_key, remembered.reason, remembered.detail)
