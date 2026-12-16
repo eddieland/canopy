@@ -261,8 +261,9 @@ pick another.
 ## Choosing a model
 
 Beside each agent's persona, or under it when the panel is narrow, its row names the model its next run goes to, then
-where that comes from, as the persona does: **this ticket's override**, a `runtime.worker_model_rules` rule and the
-facts of the approved plan it matched, or `[runtime.models]` in your config. An id
+where that comes from, as the persona does: **this ticket's override**, the `runtime.trials.worker` trial that drew
+the ticket into one of its arms, a `runtime.worker_model_rules` rule and the facts of the approved plan it matched, or
+`[runtime.models]` in your config. An id
 long enough to come through a gateway or two ends in an ellipsis; hover it for the whole thing. When
 nothing sets one, the button just says **runtime default**, which is honest but names nothing you could look up. So
 once canopy has read the session of that agent's latest run on this ticket, the row adds **last served** and the model

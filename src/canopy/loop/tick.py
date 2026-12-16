@@ -46,6 +46,7 @@ from canopy.core import (
     run_metrics,
     run_models,
     run_offers,
+    trials,
 )
 from canopy.core.config import render_command
 from canopy.core.items import one_line
@@ -994,6 +995,9 @@ def _record_harness_items(ctx: Context, tick_id: int, archive_unpushed: str | No
     _record_git_items(ctx, tick_id)
     for failed in upkeep.failed_items(ctx):
         _harness_item(ctx, tick_id, None, upkeep.REASON, failed.detail, repo=failed.repo)
+    # A trial past its last day draws no more tickets, and waits on the operator to read its report (DESIGN §13).
+    if (ended := trials.ended(ctx.config)) is not None:
+        _harness_item(ctx, tick_id, None, attention.TRIAL_ENDED, ended)
 
 
 def _record_from_causes(

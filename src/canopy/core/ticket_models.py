@@ -1,8 +1,9 @@
 """The model each of a ticket's agents runs on (DESIGN §13, Each agent's model), and the operator's override of it.
 
-An agent's next run for a ticket runs on the ticket's override for that agent, else, for its workers, the model a
-`runtime.worker_model_rules` rule chose by the ticket's approved plan (`worker_rules`), else the agent's model in
-`[runtime.models]`, else the runtime's default. The override is the operator's alone (TRUST_MODEL T1): `choose`, which
+An agent's next run for a ticket runs on the ticket's override for that agent, else, for its workers, the arm of a
+`runtime.trials.worker` trial that drew the ticket (`trials`), else the model a `runtime.worker_model_rules` rule
+chose by the ticket's approved plan (`worker_rules`), else the agent's model in `[runtime.models]`, else the runtime's
+default. The override is the operator's alone (TRUST_MODEL T1): `choose`, which
 `canopy model` and the ticket's page both call, refuses inside one of canopy's ticks or runs, and refuses a model the
 runtime does not list, or a variant the model does not. It is a `ticket_overrides` row of kind `model`, spelled as
 config spells a model, `provider/model` or `provider/model@variant`, which may be set before canopy has seen the
@@ -16,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, LiteralString
 
-from canopy.core import agent_models, conversation, db, records, sql, worker_rules
+from canopy.core import agent_models, conversation, db, records, sql, trials, worker_rules
 from canopy.core.vocab import OverrideKind, RunKind
 from canopy.runtime import invocation
 
@@ -35,9 +36,9 @@ AGENTS: Final[tuple[Agent, ...]] = ("worker", "planner", "reviewer")
 #: The guard of an override naming a model the runtime does not list, or a variant the model does not: it is refused
 #: when set, as at a run's start.
 UNKNOWN: Final = "unknown_model"
-#: Where an agent's next model comes from: the ticket's override, a `runtime.worker_model_rules` rule,
-#: `[runtime.models]`, or none of them, the runtime's default.
-type Source = Literal["ticket", "rule", "config", "default"]
+#: Where an agent's next model comes from: the ticket's override, the trial that drew it, a
+#: `runtime.worker_model_rules` rule, `[runtime.models]`, or none of them, the runtime's default.
+type Source = Literal["ticket", "trial", "rule", "config", "default"]
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,8 @@ class Next:
     #: Config's variant for the agent, which the ticket's override sets aside by naming none of its own, so the agent
     #: runs at the model's default; None otherwise.
     dropped_variant: str | None = None
-    #: The `runtime.worker_model_rules` rule that chose it, named by what it matches, for `rule`; None otherwise.
+    #: What chose it: for `rule`, the `runtime.worker_model_rules` rule, named by what it matches; for `trial`, the
+    #: trial, named by its `until`, such as `until=2026-12-31`; None otherwise.
     rule: str | None = None
 
 
@@ -92,20 +94,24 @@ def next_for(conn: sqlite3.Connection, config: Config, ticket: str, state_dir: P
     """Return the model each of `ticket`'s agents runs on at its next run, in `AGENTS`' order.
 
     The workers' next run is taken to be an implement, which a rule chooses for if no implement of the ticket's approved
-    plan has yet; once one has, its resumes keep what it recorded (`worker_rules`).
+    plan has yet; once one has, its resumes keep what it recorded (`worker_rules`). A trial's arm is shown once the
+    ticket is drawn, at that implement, never before: the draw is at random (`trials`).
 
     Returns:
-        A `Next` per agent: its model, and whether the ticket's override, a rule, `[runtime.models]`, or none of them
-        chose it.
+        A `Next` per agent: its model, and whether the ticket's override, a trial, a rule, `[runtime.models]`, or none
+        of them chose it.
     """
     found: list[Next] = []
     for agent in AGENTS:
         mine = override(conn, ticket, agent)
         configured = config.runtime.models.get(agent)
+        drawn = trials.drawn(conn, ticket) if agent == "worker" else None
         ruled = worker_rules.for_run(conn, config, state_dir, ticket, RunKind.IMPLEMENT) if agent == "worker" else None
         if mine is not None:
             dropped = _variant(configured) if _variant(mine) is None else None
             found.append(Next(agent, mine, "ticket", dropped))
+        elif drawn is not None and drawn.arm is not None:
+            found.append(Next(agent, drawn.arm, "trial", rule=f"until={drawn.until}"))
         elif ruled is not None:
             found.append(Next(agent, ruled.model, "rule", rule=ruled.rule))
         elif configured is not None:

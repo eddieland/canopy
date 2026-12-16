@@ -390,7 +390,9 @@ Controls:
   the model lacks. `runtime.worker_model_rules`, private too, choose a worker's model among those the operator listed
   by facts of the ticket's approved plan: the steps the harness counts, and the planner's effort only on a plan the
   operator approved, so a planner approving its own plan under `planner_may_approve` cannot raise its effort to get
-  a costlier model or another provider. The overseer, a dispatch, ticket text, and labels choose none, the
+  a costlier model or another provider. A `runtime.trials.worker` trial, private too, puts a drawn ticket's workers
+  on one of the arms the operator listed, picked at random; the planner's effort only balances the draw across plan
+  sizes, so no agent's word picks the arm. The overseer, a dispatch, ticket text, and labels choose none, the
   overseer's own included, and a `runtime` template, prefix, or suffix that passes a model or a variant is a config
   error, as is a chore's command that does while it runs canopy's chore agent, so no agent's command line overrides
   it unseen. A worker run whose model or variant the runtime does not list, or whose list cannot be read, is refused
@@ -1090,8 +1092,8 @@ carries their version. Unlike build scripts a worker runs (T4), this file is rea
 worktree and before any agent starts. If it could set the runtime commands, the overseer's bash allows,
 `notify.cmd`, chores, the review query, the connectors and how old an observation may be before a dispatch on it is
 refused, prompt paths, capacity, queue labels, authorized repliers, agent memory's tiers, the agents' personas or
-models or the rules that choose a worker's, the checklists, which agents publish artifacts and whose comments on them
-count, or which of the runtime's sessions canopy lists by title, one commit would be enough
+models, the rules that choose a worker's, or a trial's arms, the checklists, which agents publish artifacts and whose
+comments on them count, or which of the runtime's sessions canopy lists by title, one commit would be enough
 to run commands on operators' machines, raise their spend, send what workers read off the machine, or pick who steers their
 workers.
 
