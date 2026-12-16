@@ -5,7 +5,7 @@ import re
 from typing import Final
 
 from canopy.core import cards
-from tests.canopy.helpers import calls, with_events
+from tests.canopy.helpers import agent_runs, calls, with_events
 from tests.canopy.review_helpers import CLEAN, head, reviewer_reports
 from tests.canopy.scenario_helpers import Scenario, reviews
 from tests.conftest import CanopyEnv, GitPool
@@ -59,6 +59,8 @@ def test_the_operator_answers_a_running_reviewers_question_and_a_reply_once_it_e
     assert "      answered A, " in scenario.operator("review", "show", str(held.id)).out
     held.finishes()
     assert not answers.exists()
+    # It was told how long to wait for an answer as it ends its turn, as a worker is.
+    assert agent_runs(scenario.agent_log)[-1]["env"][cards.HOLD_ENV] == "300"
     # Once it has ended, a lone letter is refused, meant as an answer it can no longer hear; anything else is a note on
     # its draft, as before, which a clean review of an owned PR has none of.
     assert "(ended)" in scenario.operator("reply", ref, "A", code=1).err

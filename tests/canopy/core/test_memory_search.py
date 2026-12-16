@@ -68,15 +68,22 @@ def written(
     return int(cur.lastrowid or 0)
 
 
-def live_run(conn: sqlite3.Connection, *, notes: str, lessons: str, key: str = KEY) -> int:
-    """A running implement of `key`, rendered with ticket notes at `notes` and lessons at `lessons`."""
+def live_run(
+    conn: sqlite3.Connection,
+    *,
+    notes: str,
+    lessons: str,
+    key: str = KEY,
+    kind: RunKind = RunKind.IMPLEMENT,
+) -> int:
+    """A running `kind` run of `key`, rendered with ticket notes at `notes` and lessons at `lessons`."""
     with in_tick(conn) as tick_id:
         db.touch_ticket(conn, key, "repo")
         run_id = db.insert_run(
             conn,
             tick_id=tick_id,
             key=key,
-            kind=RunKind.IMPLEMENT,
+            kind=kind,
             branch=BRANCH,
             slots=(),
             runs_dir=Path("/r"),
@@ -153,6 +160,22 @@ def test_a_run_searches_by_the_modes_it_was_rendered_under_not_the_config_now(
     assert out.startswith("Searched the operator's lessons, best match first.")
     assert f"Lesson {lesson}, `cache-dir`:\n> Never commit the cache." in out
     assert f"Note {note}" not in out
+
+
+@pytest.mark.parametrize("kind", sorted(memory.REPO_LESSON_KINDS))
+def test_a_plan_finds_no_lesson_for_every_repository_as_its_digest_serves_none(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    capsys: pytest.CaptureFixture[str],
+    kind: RunKind,
+) -> None:
+    """A plan is served only its repositories' lessons (#2503), so its search reaches no more."""
+    with_memory(canopy_env, proposals="use")
+    lesson = written(conn, "Never commit the cache.", key="cache-dir", scope="lesson", ticket=None)
+    assert searched(live_run(conn, notes="off", lessons="use"), "cache") == 0
+    assert f"Lesson {lesson}, `cache-dir`" in capsys.readouterr().out
+    assert searched(live_run(conn, notes="off", lessons="use", kind=kind), "cache") == 0
+    assert f"Lesson {lesson}" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("run_env", ["review-3", "chore-4"])

@@ -587,10 +587,12 @@ Under OpenCode 1, or a SQLite too old to delete from an index of no text, `text`
 ### The operator's skill
 
 `canopy skill` prints a skill that teaches an agent in the operator's own session the canopy CLI and how to read the
-journal read-only. canopy installs it only when asked; it is not in the snapshot and grants nothing, and every agent
-canopy ships denies it by name, wherever it is installed. Shell completion leaves out ticket keys, which would open
-the journal on every Tab. `--help` and completion leave out the commands only the overseer runs, though each still
-answers its own `--help`.
+journal read-only: a short `SKILL.md` every session reads, and references, one per job, it reads only when a task needs
+one, as the Agent Skills spec's progressive disclosure has it. A test holds every command to the command reference, so
+none ships unknown to the skill. canopy installs it only when asked, whole, replacing an older copy; it is not in the
+snapshot and grants nothing, and every agent canopy ships denies it by name, wherever it is installed. Shell
+completion leaves out ticket keys, which would open the journal on every Tab. `--help` and completion leave out the
+commands only the overseer runs, though each still answers its own `--help`.
 
 ## 14. Attention list
 
@@ -599,11 +601,12 @@ grouped by reason. Items disappear when their cause is gone; there is no manual 
 too, with the loop's state and the running and recent runs.
 
 Reasons are the phase table's attention rows (§7), the run reasons below, `attempt_limit`, and those the sections that
-raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override` and `notice_rerun` (§8), `repo_missing`,
+raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`, `notice_rerun`, and `work_remains`
+(§8), `repo_missing`,
 `auto_maintenance_on`, `multi_repo`, and `follow_up_unrecorded` (§18), `chore_failed` and chore findings (§19),
 `review_failed`, `review_limit`, `review_rebuttal`, and `review_late` (§21), `awaiting_reply` (§22, §25),
 `flaky_rerun` (§23), `plan_review`, `plan_changed`, `ticket_changed`, and `archive_unpushed` (§25), `memory_proposal`,
-`lesson_review`, and `lesson_wrong` (§28),
+`lesson_review`, and `lesson_wrong` (§28), `epic_changed` (§43),
 `drafts_waiting` (§29), `connector_failed` and `check_stuck` (§30), `persona_missing` and `bad_persona` (§31),
 `model_missing`, `model_list_failed`, and `trial_ended` (§13), `git_too_old` (§8),
 `review_waiting` and `review_unsettled` (§34),
@@ -638,8 +641,9 @@ From their causes, before the overseer runs, the harness raises the phase table'
 `untrusted_review` while that row holds on a unit, `attempt_limit` for a unit or a ticket's plan whose next run is past
 its limit, `review_limit` for one of the loop's PRs unreviewed at its limit, `review_failed` while a PR's latest review
 run failed, and `plan_review` and `plan_changed` while a plan waits on the operator or its file is no longer what they
-approved; and four the overseer never recorded: `ticket_changed`, while a ticket's text is not what it was when its
-plan was approved (§25), `epic_drift`, while a member's plan that departs from its epic's waits on the operator (§43),
+approved; and five the overseer never recorded: `ticket_changed`, while a ticket's text is not what it was when its
+plan was approved (§25), `epic_changed`, while a change of its epic's plan holds a member's `implement` (§43),
+`epic_drift`, while a member's plan that departs from its epic's waits on the operator (§43),
 `check_stuck`, for a unit one check holds at `ci_running` long after
 the rest finished (§30), and `unobserved_pr`, for a unit whose PR URL names no PR, which no source reads, so its ticket
 waits (§37) until the unit names a PR or the operator forgets the ticket's work. Each is open while its cause holds in

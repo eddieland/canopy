@@ -52,6 +52,7 @@ from canopy.core import (
 from canopy.core.vocab import (
     Decider,
     DismissalReason,
+    FollowUpReason,
     PlanItem,
     PlanSetting,
     PlanSplit,
@@ -64,7 +65,7 @@ from canopy.infra.text import one_line
 from canopy.loop import attention, readback
 from canopy.loop.render import phase_of
 from canopy.reviews import grants, review_requests
-from canopy.runs import drafts, feedback_items, feedback_plans, follow_ups, halt, policy
+from canopy.runs import attachments, drafts, feedback_items, feedback_plans, follow_ups, halt, policy
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
@@ -80,6 +81,12 @@ SHOW_RUNS: Final = 5
 SHOW_MESSAGES: Final = 100
 #: How much of a commented passage `canopy show --plans` quotes, as a change request does (DESIGN §25).
 SHOW_QUOTE: Final = 160
+
+#: How `show` says why a follow-up was filed, by its worker's word; nothing for one filed before canopy asked.
+_FILED_AS: Final[Mapping[FollowUpReason | None, str]] = {
+    FollowUpReason.PIECE: "as a piece of this ticket ",
+    FollowUpReason.FOUND: "as work found outside it ",
+}
 
 
 def _ref(text: str, verb: str) -> Ref:
@@ -225,7 +232,8 @@ def cmd_start(
 
     A ticket started here has no queue label, and nothing canopy writes reaches it. Its conversation, the workers'
     reports and questions and your replies, stays in canopy's journal: read it with `canopy show`, answer with
-    `canopy reply`.
+    `canopy reply`. It stays private whatever labels it carries, and `canopy stop` does not change that: a ticket to be
+    worked publicly is labeled, never started. To give its first run a file, `canopy attach` it first.
 
     With --plan, a planner writes down how the work will be done first, and nothing is implemented until you approve
     it with `canopy plan KEY --approve`, whatever `policy.plan` says.
@@ -978,7 +986,15 @@ def _show_ticket(ctx: Context, key: str, *, every_plan: bool) -> None:
     ticket = db.get_ticket(ctx.conn, key)
     record = conversation.start_of(ctx.conn, key)
     if ticket is None and record is None:
-        raise CliError(f"canopy has no record of {key}")
+        held = conversation.Ref(conversation.TICKET, key)
+        if not attachments.of(ctx.conn, held):
+            raise CliError(f"canopy has no record of {key}")
+        # Attached before any tick saw it (DESIGN §22): a mistyped key shows here, and `canopy detach` takes it back.
+        click.echo(
+            f"{key}: not seen yet; its first run gets these, once its queue label or `canopy start` brings it in",
+        )
+        attachments_cli.listed(ctx, held)
+        return
     if record is None:
         how = "public: its queue label authorizes it; its conversation is on the ticket, and copied here"
     else:
@@ -1034,7 +1050,7 @@ def _show_follow_ups(ctx: Context, key: str) -> None:
         return
     click.echo(f"\nFollow-ups ({len(found)}): each is worked only once labeled or started")
     for f in found:
-        said = [f"filed {attention.age(f.at)} ago by run:{f.run_id}"]
+        said = [f"filed {_FILED_AS.get(f.reason, '')}{attention.age(f.at)} ago by run:{f.run_id}"]
         if f.labeled_at is not None:
             said.append(f"labeled {attention.age(f.labeled_at)} ago")
         if f.first_run_id is not None and f.first_run_at is not None:

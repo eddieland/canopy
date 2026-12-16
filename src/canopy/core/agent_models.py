@@ -272,6 +272,8 @@ def check(
 
     A list whose command exits non-zero or times out is asked for again after each of `RETRY_SECONDS`, until one is
     read or one fails otherwise; a model or variant missing from a list that was read is refused at once.
+    Its callers hold the dispatch lock or the tick's, never a journal transaction, so a list that keeps failing holds
+    up other starts, or the next tick, for as long as its asks and waits take.
 
     Raises:
         ModelError: (`MISSING`) the runtime does not list the model or its variant, or (`LIST_FAILED`) its list could

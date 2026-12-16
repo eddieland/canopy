@@ -65,7 +65,9 @@ def test_every_task_write_is_refused_inside_a_run(ctx: Context) -> None:
 
 def test_a_reply_from_the_web_is_the_operators_next_instruction_and_a_retry_records_nothing(ctx: Context) -> None:
     c, headers = signed_in_client(ctx)
-    assert refused(c.post("/api/tasks/9/replies", json=REPLY, headers=headers)) == "unknown: canopy has no task:9"
+    assert refused(c.post("/api/tasks/9/replies", json=REPLY, headers=headers)) == (
+        "unknown: canopy has no task:9 to reply to"
+    )
     assert c.post("/api/tasks", json={"text": TEXT}, headers=headers).status_code == 200
     blank = {**REPLY, "body": "  "}
     assert refused(c.post("/api/tasks/1/replies", json=blank, headers=headers)).startswith("bad_body")

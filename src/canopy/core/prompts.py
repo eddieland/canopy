@@ -383,7 +383,8 @@ def follow_ups(
         f"must land after another ticket, this one included, gets the tracker's blocker relation. {listed}\n\n"
         "A follow-up is a request, not work you start: canopy asks the operator about each one, and works it only once "
         "they label it or start it, as any ticket. Name every ticket you created in your result's `created`, also when "
-        "you report `blocked` or `failed`."
+        "you report `blocked` or `failed`, and in its `pieces` those that are parts of this ticket's own work, filed "
+        "because its approved split or an authorized reply asked you to divide it, not work you found outside it."
     )
 
 

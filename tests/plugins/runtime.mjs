@@ -22,8 +22,9 @@ export const canopy = module.default;
  * @param {() => Promise<object[]>} [answers.tools] its registered tools, each with its id.
  * @param {{ providerID: string, id: string }} [answers.model] the model the session's agent names; none by default.
  * @param {() => Promise<{ data: object[] }>} [answers.models] the models it lists, each with its provider and id.
- * @returns the hook before a session's `prompt` goes on, the one `before` a tool call, the one `after` it, and the
- *     names of every hook `registered`, sorted.
+ * @returns the hook before a session's `prompt` goes on, the one `before` a tool call, the one `after` it, the one as a
+ *     session goes `idle`, the names of every hook `registered`, sorted, and each message the plugin had the runtime
+ *     add to a session, `synthetic`, in order.
  */
 export async function plugin({
     servers = async () => ({ data: [] }),
@@ -33,12 +34,20 @@ export async function plugin({
 } = {}) {
     /** @type {Record<string, (event?: object) => Promise<void>>} */
     const hooks = {};
+    /** @type {object[]} */
+    const synthetic = [];
     const hook = (domain) => async (name, callback) => {
         hooks[`${domain}.${name}`] = callback;
         return { dispose: async () => {} };
     };
     await canopy.setup({
-        session: { hook: hook("session"), get: async () => ({ id: "ses_1", agent: "canopy-worker" }) },
+        session: {
+            hook: hook("session"),
+            get: async () => ({ id: "ses_1", agent: "canopy-worker" }),
+            synthetic: async (input) => {
+                synthetic.push(input);
+            },
+        },
         agent: { get: async () => ({ data: { id: "canopy-worker", model } }) },
         model: { list: models },
         tool: { hook: hook("tool"), list: tools },
@@ -48,13 +57,20 @@ export async function plugin({
         prompt: hooks["session.prompt"],
         before: hooks["tool.execute.before"],
         after: hooks["tool.execute.after"],
+        idle: hooks["session.experimental.idle"],
         registered: Object.keys(hooks).sort(),
+        synthetic,
     };
 }
 
 /** A prompt of `session`, as the runtime hands the hook before it goes on. */
 export function prompted(session = "ses_1") {
     return { sessionID: session, messageID: "msg_1", prompt: { text: "go", files: [] }, delivery: "immediate" };
+}
+
+/** A session ending its turn, as the runtime hands the hook before it goes idle. */
+export function idled(session = "ses_1") {
+    return { sessionID: session, background: [] };
 }
 
 /** A call of `tool` in `session` with `input`, as the runtime hands the hook before it. */

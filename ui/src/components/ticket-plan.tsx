@@ -37,7 +37,7 @@ import { planDecisions } from '@/lib/plan-decisions'
 import type { PlanDecision } from '@/lib/plan-decisions'
 import { clearPicks, pickOption, usePlanPicks } from '@/lib/plan-picks'
 import { printLine } from '@/lib/plan-print'
-import { approvedChanged, approveLabel, planNeededWhy, planWaits } from '@/lib/plan-state'
+import { approvedChanged, approveLabel, epicHeld, epicHeldNote, planNeededWhy, planWaits } from '@/lib/plan-state'
 import { fromServer, MAX_NOTES, movedAnchors, threadChanges, unread } from '@/lib/plan-threads'
 import type { PlanThread, ThreadChange } from '@/lib/plan-threads'
 import { isApple } from '@/lib/send-key'
@@ -176,6 +176,9 @@ export function PlanState({ plans }: { plans: TicketPlans }) {
     }
     if (planWaits(plans)) {
         next.push(['waits', 'It waits on you: read it, comment, then approve it or ask for changes.'])
+    }
+    if (epicHeld(newest)) {
+        next.push(['held', epicHeldNote(newest.epic_changed)])
     }
     if (needless) {
         next.push([

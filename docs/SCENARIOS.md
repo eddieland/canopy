@@ -278,6 +278,13 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   once sandboxed and once not. Expect the card in the web UI within the run's first minutes, its steps the plan's;
   answer with a letter on the run's page, and expect the agent to hear it on its next tool call, as its transcript
   shows, and go on with that option. Run it again after an OpenCode upgrade or a change to the sandbox's templates.
+- **S89. A question held for its answer** (taken on request 2026-12-16). Confirmed with OpenCode 2.2.5 and a fake
+  model, not a real run: a synthetic message admitted from the plugin's `experimental.idle` hook wakes `opencode run`.
+  On a toy ticket, have a worker ask a question on its card and finish without waiting; answer a minute after its last
+  tool call. Expect the run still running, its transcript to show canopy's line as a new message, and the worker to
+  act on the letter and report its result again. Expect too, with `runtime.cache_ttl` set to `1h` for its provider,
+  the woken call's cache read near the whole context. A run that ends at once means the runtime no longer calls the
+  hook or no longer resumes on its message; one woken but uncached, that the provider took no lifetime.
 - **S80. A message to a running worker** (M68). On a toy ticket, once sandboxed and once not, send a running worker a
   message from the ticket's page that narrows the ticket. Expect it told on its next tool call, the message fetched, as
   its transcript and `canopy show run:ID` show, and its PR to keep to the narrower scope. Over a week of real use,
