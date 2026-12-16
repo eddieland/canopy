@@ -16,11 +16,11 @@ running, is a resume for a failed check and review feedback together. The runnin
 call on each one's row (§8). Every run on T0's day that ended reported its first model call, on the definitions snapshot
 and the runtime's version the history's last week used, so the spend page's weekly hit rate goes on from it (§13).
 Each feature's fixtures are in a module of their own in this package, named for the feature, which `seed` calls: plans,
-memory, chore runs, review runs, review replies, feedback plans in each state, personas, one-off tasks, the worker
-runs' answers to the checklists, the PRs' check runs, the connectors' runs, GitHub's times on the PRs, the runs'
-transcripts, epics, the months before T0, whose landed tickets the reports page shows, the machine (a fixed reading),
-the runtime's sessions, canopy's and the operator's, as the loop last read them by their titles, and the skills, MCP
-servers, and tools each run was offered, with the skills it loaded.
+memory, chore runs, review runs, review replies, feedback plans in each state, personas, a workers' model trial, one-off
+tasks, the worker runs' answers to the checklists, the PRs' check runs, the connectors' runs, GitHub's times on the PRs,
+the runs' transcripts, epics, the months before T0, whose landed tickets the reports page shows, the machine (a fixed
+reading), the runtime's sessions, canopy's and the operator's, as the loop last read them by their titles, and the
+skills, MCP servers, and tools each run was offered, with the skills it loaded.
 Times are fixed around 2026-10-08 12:00 UTC, so a test that freezes the browser's clock gets the same page every time.
 `changes` moves the running run's cost now and then, which the event stream then shows.
 """
@@ -80,6 +80,7 @@ from canopy.serve.mock import (
     tasks,
     tool_use,
     transcripts,
+    trials,
 )
 
 if TYPE_CHECKING:
@@ -374,7 +375,7 @@ def _instructions(config_dir: Path, state_dir: Path) -> None:
         (directory / f"{(T0 + offset).strftime('%Y%m%dT%H%M%S%fZ')}-edit.md").write_text(text)
 
 
-def seed(directory: Path) -> Backend:
+def seed(directory: Path) -> Backend:  # noqa: PLR0915  (a list of the fixtures, one call each)
     """Write a workspace, a user config, and a seeded journal under `directory`, and return a Backend over them.
 
     Returns:
@@ -473,6 +474,8 @@ def seed(directory: Path) -> Backend:
             plan_approvals.seed(ctx.conn, ws.state_dir, root)
             # After every other fixture, so the reply it writes takes a message id after theirs.
             epics.seed(ctx.conn, ws.state_dir, root, at)
+            # After the approved plans its tickets were drawn by, which `plan_approvals` and `epics` write.
+            trials.seed(ctx.conn, at)
             # After every run, which it names: it writes offers and loads alone.
             skill_use.seed(ctx.conn, at)
             tool_use.seed(ctx.conn)
