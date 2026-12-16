@@ -39,6 +39,7 @@ from canopy.core import (
     review_answers,
     sandboxing,
     ticket_models,
+    trials,
     worker_rules,
 )
 from canopy.core.context import DISPATCH_LOCK
@@ -831,8 +832,9 @@ def _check_persona(ctx: Context, key: str, kind: str) -> personas.Persona | None
 def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> tuple[str | None, str | None]:
     """Return the model a `kind` run asks for, looked up now in the list the runtime would look it up in (DESIGN §13).
 
-    The model is the one ticket `key`'s override chooses for the run's agent, else, for a worker, the one a
-    `runtime.worker_model_rules` rule chose by the ticket's approved plan (`worker_rules`), else the one
+    The model is the one ticket `key`'s override chooses for the run's agent, else, for a worker, the arm of a
+    `runtime.trials.worker` trial that drew the ticket (`trials`, drawing it now at its first implement), else the one
+    a `runtime.worker_model_rules` rule chose by the ticket's approved plan (`worker_rules`), else the one
     `runtime.models` chooses for the agent the run's template runs, which canopy writes into that agent's definition.
     The list is read in the workspace root, not a repository's clone or slot, whose own runtime config could change it.
     It is never fallen back from: a run on a model nobody chose would read as the one the operator chose. A refusal
@@ -853,12 +855,13 @@ def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> tuple[s
     template = runtime.plan_cmd if agent == "planner" else worker
     models = ticket_models.models_for(ctx.conn, ctx.config, key, agent)
     mine = ticket_models.override(ctx.conn, key, agent)
-    ruled = (
-        worker_rules.for_run(ctx.conn, ctx.config, ctx.state_dir, key, kind)
-        if agent == "worker" and mine is None
-        else None
-    )
-    if ruled is not None:
+    worker = agent == "worker" and mine is None
+    drawn = trials.for_run(ctx.conn, ctx.config, key, kind) if worker else None
+    arm = drawn.arm if drawn is not None else None
+    ruled = worker_rules.for_run(ctx.conn, ctx.config, ctx.state_dir, key, kind) if worker and arm is None else None
+    if arm is not None:
+        models[agent] = arm
+    elif ruled is not None:
         models[agent] = ruled.model
     model = agent_models.of_template(models, template)
     if model is None:
@@ -866,6 +869,8 @@ def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> tuple[s
     if mine == model.name:
         # A code span, so the web UI sets the command as code, as any other item's command (ui/DESIGN.md).
         chosen = f"for {key}'s {agent} runs (`canopy model {key}{_agent_flag(agent)}`)"
+    elif drawn is not None and arm is not None:
+        chosen = f"by runtime.trials.worker (until {drawn.until}), which drew {key} into this arm"
     elif ruled is not None:
         chosen = f"by runtime.worker_model_rules ({ruled.rule}) for {key}'s approved plan"
     else:

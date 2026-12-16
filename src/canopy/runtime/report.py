@@ -20,6 +20,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import Field, StrictInt
 
+from canopy.infra import text
+
 #: Far above anything one model call reports, and low enough that no run's sums overflow a float or SQLite's integers.
 MAX_TOKENS: Final = 10**12
 MAX_COST_USD: Final = 10**6
@@ -49,6 +51,10 @@ MAX_MODEL_NAME: Final = 200
 #: How long a runtime's version, as a session's record names it, may be: `1.19.3` and its like are far shorter.
 MAX_RUNTIME_VERSION: Final = 40
 OTHER_MODELS: Final = "(other models)"
+#: How much of the runtime's stderr a list of models it failed to print keeps: enough to say why, such as a provider's
+#: error and the lines before it, and little enough for an attention item and a log line.
+STDERR_LINES: Final = 20
+STDERR_CHARS: Final = 2000
 #: A message the runtime names in a session's record and on each event of a model call: the reply the call wrote, the
 #: key that joins a call in the run's log to the model the record names for it. As a session id is shaped.
 MESSAGE_ID_RE: Final = SESSION_ID_RE
@@ -415,6 +421,23 @@ class ModelList:
     #: The window of each model the runtime lists one for, by model, whether or not variants were asked for; empty
     #: where the runtime's list says none.
     limits: Mapping[str, ModelLimits] = field(default_factory=dict)
+    #: Whether asking again may read it: the runtime's command ran, then exited non-zero or timed out, as it does for a
+    #: cause that passes (a slow provider, a network blip). False when the list was read, or the command could not
+    #: start, or printed what canopy cannot read, which asking again would not change.
+    transient: bool = False
+    #: The end of what the runtime printed on stderr when it failed `transient`, as `failed` keeps it; empty otherwise.
+    #: The runtime's own words, untrusted: it may name the operator's paths and config.
+    stderr: str = ""
+
+    @classmethod
+    def failed(cls, error: str, stderr: str) -> ModelList:
+        """A list whose command ran and exited non-zero or timed out, `error` saying which, which asking again may read.
+
+        Returns:
+            None of the models, `transient`, with `error` and the end of `stderr`: its last `STDERR_LINES` lines, at
+            most `STDERR_CHARS` characters, control characters dropped.
+        """
+        return cls(error=error, transient=True, stderr=text.tail(stderr, lines=STDERR_LINES, chars=STDERR_CHARS))
 
 
 @dataclass(frozen=True)
@@ -655,6 +678,50 @@ def kept_name(tool: str) -> str:
         The name, or `?` when nothing is left of it.
     """
     return " ".join("".join(c for c in tool if c.isprintable()).split())[:MAX_TOOL_NAME] or "?"
+
+
+def together(usages: Sequence[Usage]) -> Usage | None:
+    """What several runs cost together, as one tick's runs of the overseer do (DESIGN §40).
+
+    Returns:
+        Their summed cost and tokens, the largest peak context any reported, and what the first run's first call was
+        sent, wrote to the cache, and read from it; None when there were none.
+    """
+    if not usages:
+        return None
+    first = usages[0]
+    peaks = [u.peak_context for u in usages if u.peak_context is not None]
+    return Usage(
+        cost_usd=sum(u.cost_usd for u in usages),
+        input=sum(u.input for u in usages),
+        output=sum(u.output for u in usages),
+        reasoning=sum(u.reasoning for u in usages),
+        cache_read=sum(u.cache_read for u in usages),
+        cache_write=sum(u.cache_write for u in usages),
+        peak_context=max(peaks) if peaks else None,
+        first_call=first.first_call,
+        first_cache_write=first.first_cache_write,
+        first_cache_read=first.first_cache_read,
+    )
+
+
+def tools_together(runs: Iterable[Sequence[ToolUse]]) -> tuple[ToolUse, ...]:
+    """Several runs' tool calls, each rolled up by tool, rolled up by tool together.
+
+    Returns:
+        A use per tool, in the order each tool was first called.
+    """
+    found: dict[str, ToolUse] = {}
+    for run in runs:
+        for t in run:
+            was = found.get(t.tool, ToolUse(t.tool, 0, 0, 0))
+            found[t.tool] = ToolUse(
+                t.tool,
+                was.calls + t.calls,
+                was.errors + t.errors,
+                was.result_chars + t.result_chars,
+            )
+    return tuple(found.values())
 
 
 class Tools:
