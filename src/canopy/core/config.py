@@ -444,6 +444,24 @@ def _distinct_personas(value: tuple[str, ...]) -> tuple[str, ...]:
     return value
 
 
+#: A provider's id, as the part of a model before its `/` (`agent_models.check_model`), and a prompt cache's lifetime as
+#: the runtime takes one: a whole number of milliseconds, seconds, minutes, hours, or days.
+PROVIDER_ID_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+CACHE_TTL_RE: Final = re.compile(r"[1-9][0-9]{0,5}(?:ms|s|m|h|d)")
+
+
+def _provider_id(value: str) -> str:
+    if not PROVIDER_ID_RE.fullmatch(value):
+        raise ValueError(f"{value!r} must be a provider's id, as a model's provider/ names it")
+    return value
+
+
+def _cache_ttl(value: str) -> str:
+    if not CACHE_TTL_RE.fullmatch(value):
+        raise ValueError(f"{value!r} must be a whole number and a unit, ms, s, m, h, or d, such as 1h")
+    return value
+
+
 #: The highest the `policy.max_attachment*` keys go, whatever a file says: attachments are copied into every run of
 #: their subject, and the web UI uploads one in a single request, which its server bounds (DESIGN §22).
 ATTACHMENTS_CEILING: Final = 20
@@ -470,6 +488,10 @@ BashRole = Annotated[str, AfterValidator(bash_allows.check_role)]
 #: One of canopy's agents `runtime.models` names, and the model it chooses for that agent (`canopy.core.agent_models`).
 ModelRole = Annotated[str, AfterValidator(agent_models.check_role)]
 ModelId = Annotated[StrictStr, AfterValidator(agent_models.check_model)]
+#: A provider of the runtime's, as a model's `provider/` names it, and how long it keeps a run's prompt cache, such as
+#: `1h`, sent to it as given: each provider takes its own set (`runtime.cache_ttl`).
+ProviderId = Annotated[StrictStr, AfterValidator(_provider_id)]
+CacheTtl = Annotated[StrictStr, AfterValidator(_cache_ttl)]
 BashAllows = Annotated[
     tuple[Annotated[StrictStr, AfterValidator(bash_allows.check_pattern)], ...],
     AfterValidator(bash_allows.check_patterns),
@@ -1044,6 +1066,15 @@ class Runtime(Section):
     review_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 20
     overseer_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 15
     worker_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+    #: How long a worker's, a planner's, or a reviewer's session that ends its turn while a question in its progress
+    #: waits on the operator is held for the answer, counted from when it first asked; 0 holds none (DESIGN §41). Never
+    #: past the run's timeout, and only on version 2. Private: a held run keeps its slot (TRUST_MODEL T3).
+    question_hold_minutes: Annotated[Count, Scope.PRIVATE] = 5
+    #: How long each provider, by its id, keeps a run's prompt cache, such as `{ anthropic = "1h" }`, which canopy gives
+    #: every agent's run in its inline config: a session held for an answer longer than the provider's own, often five
+    #: minutes, reads its whole context again uncached. Empty leaves each provider's own (DESIGN §41). Version 2 only.
+    #: Private: it changes what the operator's spend buys, as a longer cache costs more to write.
+    cache_ttl: Annotated[dict[ProviderId, CacheTtl], Scope.PRIVATE] = {}
     # The skill workers open PRs with, instead of the GitHub MCP; empty means the MCP (DESIGN §8). Private: it
     # chooses what workers are told to do, which a shared workspace file must not (TRUST_MODEL T7).
     pr_skill: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_skill_name)] = ""
@@ -1101,6 +1132,13 @@ class Runtime(Section):
             return data
         defaults = {key: _default_cmd(agent, version) for key, agent in _AGENT_CMDS.items() if key not in data}
         return {**data, **defaults}
+
+    @model_validator(mode="after")
+    def _cache_on_two(self) -> Runtime:
+        # Version 1 has no setting for it, so a key that would do nothing is refused rather than kept.
+        if self.cache_ttl and self.version is Version.ONE:
+            raise ValueError("runtime.cache_ttl needs runtime.version 2: version 1 has no prompt cache setting")
+        return self
 
     @model_validator(mode="after")
     def _sandboxed_once(self) -> Runtime:

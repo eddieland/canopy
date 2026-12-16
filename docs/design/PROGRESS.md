@@ -51,6 +51,13 @@ sandboxed run may read but not write (§24); canopy's plugin reads it after each
 `[canopy]` line naming the letter and the option, once per answer. A forged line can only choose one of the agent's
 own options (TRUST_MODEL T1).
 
+An agent that finishes its work around a question would end its run before the operator could answer. So a session
+that ends its turn while its question waits is held, `runtime.question_hold_minutes` from when it first asked (5 by
+default, 0 for none) and never into the clock's warning (§33), and an answer in that time wakes it with the same line,
+asking it to report its result again; none, and the run ends as before. A held session's next model call may find its
+prompt cache gone, which lasts five minutes at many providers: `runtime.cache_ttl` sets each provider's lifetime in
+every run's inline config, the operator's choice, since a longer cache costs more to write.
+
 ### Staleness
 
 canopy's plugin (§33) has a job for it: in a run whose `CANOPY_RUN_ID` names a worker's, planner's, review's, or task's
@@ -67,7 +74,8 @@ The harness counts each time a run's progress goes stale, by the measure it is s
 stale, as a tool call or the run's end finds it; `canopy cards` counts those lapses per role over the last days.
 
 A run's progress is shown to the operator and never put in another agent's prompt, so neither the overseer's cache
-(§6) nor its trust in worker text changes (TRUST_MODEL T1). Nothing in its progress extends a run or holds a slot (T3).
+(§6) nor its trust in worker text changes (TRUST_MODEL T1). Nothing in its progress extends a run past its timeout, and
+only a question's hold keeps its slot, for at most the minutes config sets (T3).
 
 ### Where it shows
 

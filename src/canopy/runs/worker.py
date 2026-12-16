@@ -907,14 +907,15 @@ def _run_agent(
     # The operator's commands refuse inside canopy's own runs (DESIGN §22). A sandbox wrapper points git at the object
     # directory; an unsandboxed worker ignores it (DESIGN §8). A planner, which has no shell, reads its worktrees'
     # history through canopy's read-only git tools, over those worktrees alone, each named for its repository (§27).
-    # The operator's answer to a question its card asks reaches it in its answers directory, through canopy's plugin
-    # (DESIGN §41). It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL
-    # T4).
+    # The operator's answer to a question its card asks reaches it in its answers directory, through canopy's plugin,
+    # which holds it a while for one as it ends its turn (DESIGN §41). It runs without a prompt or the operator's editor
+    # and terminal, as every agent does (TRUST_MODEL T4).
     env = {
         **agent_env.ENV,
         conversation.RUN_ID_ENV: str(run_id),
         tidy.OBJECTS_ENV: str(_objects(ctx, run)),
         cards.ANSWERS_ENV: str(_answers(ctx, run)),
+        **cards.hold_env(ctx.config.runtime.question_hold_minutes),
         # Its copy of the plan, which the plugin names when it asks for an update, with the steps last reported.
         **({cards.PLAN_ENV: str((cwd / plans.COPY).absolute())} if follows_plan else {}),
     }
@@ -932,6 +933,7 @@ def _run_agent(
             version=ctx.config.runtime.version,
             cwd=ctx.workspace.root.absolute(),
             disabled=ctx.config.runtime.mcp_servers.disabled_for(_role(run)),
+            cache_ttl=ctx.config.runtime.cache_ttl,
         )
         | reports.env()
     )

@@ -624,6 +624,7 @@ def _run_agent(
         version=ctx.config.runtime.version,
         cwd=ctx.workspace.root.absolute(),
         disabled=ctx.config.runtime.mcp_servers.disabled_for("worker"),
+        cache_ttl=ctx.config.runtime.cache_ttl,
     )
     answers = starts.answers_dir(Path(run.log_path))
     listed = checklists.file_of(answers, run.repo)

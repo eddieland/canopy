@@ -593,8 +593,10 @@ Controls in code, not prompts:
   ticket of new work alone gets the harness's `wait` and no run.
 - Workers exit when their work is pushed. They may push again for a fix found after a push (D116), but do not poll
   CI or retry a rejected push; the run timeout bounds the rest.
-- A run's progress (DESIGN §41) neither extends a run nor holds a slot: what an agent says of where it stands changes
-  no guard.
+- A run's progress (DESIGN §41) never extends a run past its timeout: what an agent says of where it stands changes
+  no guard. A question in it holds a session that ends its turn for the operator's answer, keeping its slot at most
+  `runtime.question_hold_minutes` (the operator's, private) from when it first asked, and never into the clock's
+  warning.
 - The clock (DESIGN §33) is advice, not a limit: near its timeout an agent hears the minutes left, from the same clock
   the harness kills it by, and nothing it does with them extends the run or holds off the kill. The clock ends a shell
   command short of the kill by cutting its call's timeout, and never lengthens one.
