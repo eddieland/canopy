@@ -4,7 +4,7 @@
 [![Coverage](https://codecov.io/gh/eddieland/canopy/graph/badge.svg)](https://codecov.io/gh/eddieland/canopy)
 [![PyPI](https://img.shields.io/pypi/v/eddieland-canopy)](https://pypi.org/project/eddieland-canopy/)
 [![Python versions](https://img.shields.io/pypi/pyversions/eddieland-canopy)](https://pypi.org/project/eddieland-canopy/)
-[![License](https://img.shields.io/github/license/eddieland/canopy)](LICENSE)
+[![License](https://img.shields.io/github/license/eddieland/canopy)](https://github.com/eddieland/canopy/blob/main/LICENSE)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
