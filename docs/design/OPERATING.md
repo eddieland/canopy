@@ -227,8 +227,11 @@ Rules:
 - The commit trailer keys set the `Co-authored-by` trailer git adds to a worker's commits, through canopy's hooks (§8,
   TRUST_MODEL T5). It names agent work, never a person: it is how a reader tells the work is an agent's.
   Left as the default, its name credits the model canopy chose for the worker (§13, Each agent's model), and a
-  second trailer that of the planner whose approved plan it follows (§25). `trust.commit_prefix`, private too, is
-  text git puts before each subject, `{key}` naming the ticket.
+  second trailer that of the planner whose approved plan it follows (§25). A router is named as one,
+  `provider/auto (router, canopy worker)`, so it does not read as the model that wrote the code: the trailer is
+  written before the run, and what the router sent it on to is known only once its session is read, so the run's
+  ticket comment canopy posts (§29) names those models instead. `trust.commit_prefix`, private too, is text git puts
+  before each subject, `{key}` naming the ticket.
 - `trust.rebase` lets workers rebase and push with `--force-with-lease` instead of merging a base in, for hosts that
   refuse merge commits; `_run`'s own push leases the commit the run started from (§8, TRUST_MODEL T1).
   `trust.max_flaky_kicks` lets `_run` rebase and lease a branch to rerun checks a worker judged flaky, that many times
@@ -244,10 +247,12 @@ Rules:
   than §24 says. It writes no config (D117).
 - `canopy sandbox check` tries, through the wrapper and the operator's worker template, what a sandboxed worker must
   not do and what it must still do, in a worktree it makes and removes, and exits 1 where the sandbox did not hold.
+- `canopy doctor` checks, for the operator alone, what a first tick depends on, each with its fix, and exits 1 when one
+  fails: it runs local commands only, writes nothing, and starts no agent, so it is safe to run again after an upgrade.
 - Pool sizes (`capacity.slots_per_repo`, `[capacity.repo_slots]`) are private, so a team's map cannot grow the
   operator's disk use; unset leaves pools unmanaged (§18). `pools.backend` may be switched with runs in flight.
 - Remotes should be HTTPS with a credential helper: a sandboxed worker cannot reach the SSH agent socket. `canopy
-  workspace sync` warns about push URLs over SSH; nothing else checks the remote.
+  workspace sync` and `canopy doctor` warn about push URLs over SSH; nothing else checks the remote.
 
 **Command templates.** A template is split into words with `shlex`, and `{prompt}`, `{definitions_dir}`, and
 `{title}` are replaced inside each word. No shell runs, so the prompt is always exactly one argument, or, in a
@@ -465,7 +470,8 @@ promises:
 - **The operator alone chooses.** A run's model is its ticket's override for its agent, else that agent's default in
   `[runtime.models]`, else the runtime's default, fixed when the run starts; a chore's own `model` comes before the
   chore's default (§19). A review request may name a model for its reviews, in every persona, which comes before
-  the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is. A model
+  the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is; or
+  several models, one review on each of the same head, side by side, with one persona at most. A model
   may name the variant it runs at, such as a reasoning effort, as
   `provider/model@variant`. `runtime.models` is private (T7): a model
   is what the operator's spend buys, and its provider is sent the ticket and the code. The web UI's settings page

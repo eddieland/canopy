@@ -203,8 +203,11 @@ def cmd_notice(click_ctx: click.Context, text: str | None, duration: str | None,
 )
 @click.option(
     "--model",
+    "models",
     metavar="MODEL",
-    help="With --review: the model its reviews run on, provider/model[@variant]. Default: the reviewer's.",
+    multiple=True,
+    help="With --review: the model its reviews run on, provider/model[@variant]. Default: the reviewer's. "
+    "Give it again for a review on each, side by side.",
 )
 @click.option("--plan", is_flag=True, help="Plan it first: its implement waits on a plan you approve.")
 @click.pass_context
@@ -215,7 +218,7 @@ def cmd_start(
     review: bool,
     notes: str | None,
     chosen: tuple[str, ...],
-    model: str | None,
+    models: tuple[str, ...],
     plan: bool,
 ) -> int:
     """Work a ticket privately, or with --review have canopy review someone else's PR.
@@ -238,18 +241,20 @@ def cmd_start(
     its review is written in; given more than once, canopy reviews the PR once in each, side by side, and each review
     keeps its own draft. On a PR already requested, they replace the request's personas. --model MODEL, one
     `canopy models` lists, is the model every review the request makes runs on, in place of the reviewer's in
-    [runtime.models] or the ticket's override; on a PR already requested, it replaces the request's model.
+    [runtime.models] or the ticket's override; given more than once, canopy reviews the PR's head once on each, side
+    by side, each review keeping its own draft and counting against the PR's reviews. Several models go with one
+    persona at most. On a PR already requested, they replace the request's models.
     """
     _operator("start")
     subject = _ref(ref, "start")
     if notes is not None and not review:
         raise click.UsageError("--notes is for a PR's review, with --review")
-    if model is not None and not review:
+    if models and not review:
         raise click.UsageError("--model is for a PR's review, with --review; a ticket's is `canopy model KEY MODEL`")
     if review:
         if plan:
             raise click.UsageError("--plan is for a ticket; a PR's review has no plan")
-        return _start_review(click_ctx, subject, notes, chosen, model)
+        return _start_review(click_ctx, subject, notes, chosen, models)
     if len(chosen) > 1:
         raise click.UsageError("a ticket's run takes one --persona; several are for a PR's reviews, with --review")
     return _start_ticket(click_ctx, subject, chosen[0] if chosen else None, plan=plan)
@@ -300,7 +305,7 @@ def _start_review(
     subject: Ref,
     notes: str | None,
     chosen: tuple[str, ...],
-    model: str | None,
+    models: tuple[str, ...],
 ) -> int:
     ctx = open_context(click_ctx)
     try:
@@ -311,7 +316,7 @@ def _start_review(
             channel=CLI,
             notes=notes,
             chosen=chosen,
-            model=model,
+            models=models,
             listing=lambda variants: runtime_models.listed(
                 ctx.runner,
                 version=ctx.config.runtime.version,
@@ -329,7 +334,7 @@ def _start_review(
             "already": requested.already,
             "notes": noted,
             "personas": chosen,
-            "model": model,
+            "models": models,
             "channel": CLI,
         },
     )
@@ -339,17 +344,21 @@ def _start_review(
         if len(names) == 1
         else f"It is reviewed once in each of {', '.join(names)}, side by side."
     )
-    on = f"Its reviews run on {model}."
+    on = (
+        f"Its reviews run on {models[0]}."
+        if len(set(models)) == 1
+        else f"It is reviewed once on each of {', '.join(dict.fromkeys(models))}, side by side."
+    )
     if requested.already:
         replaced = " Its notes are replaced." if (notes or "").strip() else ""
         replaced += f" {written}" if chosen else ""
-        replaced += f" {on}" if model is not None else ""
+        replaced += f" {on}" if models else ""
         click.echo(f"{subject} was already requested for review.{replaced}")
         return 0
     click.echo(f"{subject} is requested for review. The next tick reviews its head, once. Nothing is posted on the PR.")
     if chosen:
         click.echo(written)
-    if model is not None:
+    if models:
         click.echo(on)
     return 0
 
@@ -930,12 +939,15 @@ def _show_pr(ctx: Context, url: str) -> None:
         click.echo("  no review request: reviewed as one of the loop's own PRs or a review.query match")
     else:
         _show_request(ctx, request)
+    # Reviews on several models of one head tell apart by their model alone.
+    several = request is not None and bool(review_requests.models_of(ctx.conn, request.id))
     click.echo(f"\nReviews ({len(runs)}):")
     for r in runs:
         when = f"started {attention.age(r.started_at)} ago"
         if r.ended_at:
             when = f"ended {attention.age(r.ended_at)} ago"
-        click.echo(f"  review:{r.id}  {r.sha[:12]}  {r.status}  {when}{f'  in {r.persona}' if r.persona else ''}")
+        on = f"  on {r.model}" if several and r.model else ""
+        click.echo(f"  review:{r.id}  {r.sha[:12]}  {r.status}  {when}{f'  in {r.persona}' if r.persona else ''}{on}")
     if not runs:
         click.echo("  none yet")
     else:
@@ -953,6 +965,9 @@ def _show_request(ctx: Context, request: records.ReviewRequest) -> None:
         click.echo(f"  {'persona' if len(chosen) == 1 else 'personas'}: {', '.join(chosen)}")
     if request.model is not None:
         click.echo(f"  model: {request.model}")
+    several = review_requests.models_of(ctx.conn, request.id)
+    if several:
+        click.echo(f"  models: {', '.join(several)}")
     if request.notes is not None:
         click.echo("  notes:")
         for line in conversation.printable(request.notes).splitlines():

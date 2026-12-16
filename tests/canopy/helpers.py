@@ -1233,6 +1233,14 @@ def with_events(env: CanopyEnv, agent: str) -> None:
         env.write_user(text.replace(f"--agent {agent} ", f"--agent {agent} --format json ", 1))
 
 
+@contextmanager
+def report_events(env: CanopyEnv) -> Iterator[None]:
+    """Have the worker's template ask for OpenCode's JSON events, as the default does, with session `ses_w1`."""
+    with_events(env, "canopy-worker")
+    with scripted("WORKER", {}, {"session": "ses_w1"}):
+        yield
+
+
 def with_rebase(env: CanopyEnv) -> None:
     """Let workers rebase and push with a lease, never merging a base in (`[trust] rebase`)."""
     env.append_user("\n[trust]\nrebase = true\n")

@@ -1,4 +1,4 @@
--- sha256 of 0045_plan_split_approved.sql: c50951b238e2cd8168af0e1312e86b5f20fbecd2a24e2179be0d58b3f5c6b79a
+-- sha256 of 0045_review_request_models.sql: b59ea16332ace552e97368cf12f1876d745c13f11c03effb2c2370b768641cb5
 
--- Creates no table, so seeds no row; a plan the operator approved with its split shows the column is taken.
-UPDATE plans SET approved_split = 1 WHERE id = (SELECT min(id) FROM plans WHERE approved_channel = 'cli');
+INSERT INTO review_request_models (request_id, model)
+VALUES ((SELECT min(id) FROM review_requests), 'acme/strong@high');

@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import type { LeftFeedback } from '@/api/types'
 import { renderRouted } from '@/test-utils'
 
-import { LeftFeedbackList } from './left-feedback'
+import { LeftBeforeMerge, LeftFeedbackList } from './left-feedback'
 
 const PR = 'https://github.com/acme/web/pull/91'
 
@@ -173,5 +173,52 @@ describe('LeftFeedbackList', () => {
         cleanup()
         await renderRouted(<LeftFeedbackList ticketKey="ABC-103" items={[]} merging />)
         expect(screen.queryByText(/before you merge/u)).toBeNull()
+    })
+})
+
+describe('LeftBeforeMerge', () => {
+    it('is nothing with nothing left', async () => {
+        await renderRouted(<LeftBeforeMerge ticketKey="ABC-103" items={[]} />)
+        expect(screen.queryByRole('region', { name: 'Left feedback' })).toBeNull()
+        expect(screen.queryByText(/before you merge/u)).toBeNull()
+    })
+
+    it('says to read them before the merge, each with why, who, its first line, and its send', async () => {
+        await renderRouted(<LeftBeforeMerge ticketKey="ABC-103" items={[left(), left({ number: 8, id: 9 })]} />)
+        const section = screen.getByRole('region', { name: 'Left feedback' })
+        expect(within(section).getByText(/^Read these before you merge/u)).toBeTruthy()
+        const rows = within(section).getAllByRole('listitem')
+        expect(rows).toHaveLength(2)
+        const [first] = rows
+        if (first === undefined) {
+            throw new Error('no row')
+        }
+        expect(within(first).getByText('would reset approval')).toBeTruthy()
+        expect(within(first).getByText('carol')).toBeTruthy()
+        expect(within(first).getByText('Could the v1 shim go in a follow-up instead?')).toBeTruthy()
+        expect(within(section).getAllByRole('button', { name: /to a worker$/u })).toHaveLength(2)
+        expect(within(section).queryByRole('button', { name: /^send all/u })).toBeNull()
+        expect(within(section).queryByRole('link', { name: /more on/u })).toBeNull()
+    })
+
+    it('shows the oldest three, and links the rest to the ticket page', async () => {
+        const items = Array.from({ length: 5 }, (_, at) => left({ number: at + 1, id: at + 1 }))
+        await renderRouted(<LeftBeforeMerge ticketKey="ABC-103" items={items} />)
+        const section = screen.getByRole('region', { name: 'Left feedback' })
+        expect(within(section).getAllByRole('listitem')).toHaveLength(3)
+        const more = within(section).getByRole('link', { name: "and 2 more on ABC-103's page" })
+        expect(more.getAttribute('href')).toBe('/tickets/ABC-103')
+    })
+
+    it('sends an item to a worker by its number, and says so in the words the CLI does', async () => {
+        api.use(server)
+        await renderRouted(<LeftBeforeMerge ticketKey="ABC-103" items={[left()]} />)
+        expect(screen.getByText(/^Read this before you merge/u)).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: 'send src/billing/v1.ts:8 to a worker' }))
+        const said = await screen.findByRole('status')
+        expect(said.textContent).toBe(
+            'ABC-103 feedback 7 went to it as message 41: the next tick reads it as your go-ahead.',
+        )
+        expect(sent).toEqual([{ numbers: [7], submission: expect.any(String) as unknown }])
     })
 })

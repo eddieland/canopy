@@ -4,7 +4,7 @@ import { Paperclip, Waypoints, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { SubmitEvent } from 'react'
 
-import { attachFile, submitEpic } from '@/api/mutations'
+import { attachFile, newSubmission, submitEpic } from '@/api/mutations'
 import { keys, metaQuery } from '@/api/queries'
 import type { Attached } from '@/api/types'
 import { Input } from '@/components/input'
@@ -30,8 +30,10 @@ const MAX_TEXT = 4000
  * reads while the workspace has several (`ReposChoice`, none chosen until the operator names them, as the CLI asks),
  * the tracker project its tickets are filed in, the tracker epic whose tickets are put to them as suggestions, and an
  * outline `Submit`, which the send key presses too. Under them one line says what the optional two do, which a refusal
- * replaces, naming its guard. Once it is recorded, a toast says what the CLI says and the form opens the epic's page,
- * which says its plan run is to come; the list is read again, since no stream event carries an epic.
+ * replaces, naming its guard. Its submission id is drawn when the form is rendered and kept until an epic is
+ * recorded, so sending again after an uncertain result files no second epic (DESIGN §43). Once it is recorded, a toast
+ * says what the CLI says and the form opens the epic's page, which says its plan run is to come; the list is read
+ * again, since no stream event carries an epic.
  *
  * Attach a file holds text files for the epic, listed under the goal, each with a button that drops it: each is read
  * and checked as it is chosen, against the limits the server's meta says, as `canopy attach` would refuse it, so a
@@ -56,12 +58,20 @@ export function EpicSubmitForm() {
     const [reading, setReading] = useState(false)
     const picker = useRef<HTMLInputElement>(null)
     const limits = meta?.attachment_limits
+    // Drawn anew once an epic is recorded, so a retry of the same one records nothing new.
+    const [submission, setSubmission] = useState(newSubmission)
     // A workspace of one needs no name: the server reads its one repository, as the CLI does.
     const several = repos.length > 1
     const named = chosen.filter((repo) => repos.includes(repo))
     const mutation = useMutation({
         mutationFn: async () => {
-            const submitted = await submitEpic(text, several ? named : [], optional(project), optional(trackerEpic))
+            const submitted = await submitEpic(
+                text,
+                several ? named : [],
+                optional(project),
+                optional(trackerEpic),
+                submission,
+            )
             const attached: Attached[] = []
             const missed: Missed[] = []
             for (const file of files) {
@@ -75,6 +85,7 @@ export function EpicSubmitForm() {
             return { submitted, attached, missed }
         },
         onSuccess: ({ submitted, attached, missed }) => {
+            setSubmission(newSubmission())
             toast(epicSubmittedToast(submitted, attached, missed))
             void client.invalidateQueries({ queryKey: keys.epics })
             void navigate({ to: '/epics/$id', params: { id: String(submitted.id) } })
