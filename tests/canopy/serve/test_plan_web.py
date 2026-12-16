@@ -8,12 +8,13 @@ show` prints the newest plan as its file stands, and `--plans` every plan and th
 import hashlib
 import sqlite3
 from pathlib import Path
+from typing import Final
 
 import pytest
 
 from canopy.core import conversation, db, personas, plans, records
 from canopy.core.context import Context
-from canopy.core.vocab import PlanStatus, RunKind, RunStatus, TicketState
+from canopy.core.vocab import PlanSplit, PlanStatus, RunKind, RunStatus, TicketState
 from tests.canopy.helpers import (
     KEY,
     dispatch_and_run,
@@ -27,8 +28,8 @@ from tests.canopy.scenario_helpers import dispatches
 from tests.canopy.web_helpers import refused, signed_in_client
 from tests.conftest import CanopyEnv, GitPool
 
-TEXT = "# Plan for PROJ-1\n\n## repo\n\nAdd the button to `ui/form.tsx`, red.\n"
-PLAN = dispatches(KEY, RunKind.PLAN)
+TEXT: Final = "# Plan for PROJ-1\n\n## repo\n\nAdd the button to `ui/form.tsx`, red.\n"
+PLAN: Final = dispatches(KEY, RunKind.PLAN)
 
 
 def proposed(ctx: Context, text: str = TEXT) -> int:
@@ -60,6 +61,7 @@ def test_a_tickets_plans_are_read_as_their_files_stand(ctx: Context) -> None:
     plan_id = proposed(ctx)
     listed = c.get(f"/api/tickets/{KEY}/plans").json()
     assert (listed["needed"], listed["setting"], listed["policy"], listed["planning"]) == (False, None, "off", None)
+    assert listed["trivial"] is None
     newest = listed["newest"]
     assert (newest["text"], newest["problem"], newest["sha256"]) == (TEXT, None, sha(TEXT))
     assert (newest["edited"], newest["changed_since_approval"]) == (False, False)
@@ -67,6 +69,10 @@ def test_a_tickets_plans_are_read_as_their_files_stand(ctx: Context) -> None:
     assert newest["plan"]["status"] == "proposed"
     assert [p["id"] for p in listed["plans"]] == [plan_id]
     assert listed["threads"] == []
+
+    # A copy saved from the page is named as `canopy archive` names the plan: its run, its status, its title.
+    run_id = newest["plan"]["run_id"]
+    assert newest["archive_name"] == f"{run_id}-PROPOSED-plan-for-proj-1.md"
 
     # The operator's own edit shows, and a file that is gone is said to be, never an empty plan.
     path = Path(newest["path"])
@@ -76,6 +82,24 @@ def test_a_tickets_plans_are_read_as_their_files_stand(ctx: Context) -> None:
     gone = c.get(f"/api/tickets/{KEY}/plans/{plan_id}").json()
     assert (gone["text"], gone["problem"]) == (None, "missing")
     assert c.get(f"/api/tickets/{KEY}/plans/99").status_code == 404
+
+
+def test_a_plans_page_marks_it_large_past_the_bar_and_shows_the_split_its_planner_recommends(ctx: Context) -> None:
+    """The steps are counted by canopy, whatever the planner said; the split and its reason are the planner's (§25)."""
+    c, _ = signed_in_client(ctx)
+    steps = "".join(f"\n### Step {n}: Part {n}\n\nDo part {n}.\n" for n in range(1, 4))
+    large = proposed(ctx, f"{TEXT}\n## Steps\n{steps}")
+    split = records.update(records.Plan).set(split=PlanSplit.RECOMMENDED, split_reason="The API, then the page.")
+    split.where("id = ?", large).run(ctx.conn)
+    ctx.conn.commit()
+    found = c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["plan"]
+    assert (found["steps"], found["large"]) == (3, True)
+    assert (found["split"], found["split_reason"]) == ("recommended", "The API, then the page.")
+    # One under the bar is not marked, and one whose planner said nothing of a split shows none.
+    under = proposed(ctx)
+    listed = {p["id"]: p for p in c.get(f"/api/tickets/{KEY}/plans").json()["plans"]}
+    assert (listed[under]["steps"], listed[under]["large"], listed[under]["split"]) == (0, False, None)
+    assert listed[large]["large"] is True
 
 
 def test_a_plan_carries_the_persona_its_planner_wrote_in_and_the_instructions_it_read(ctx: Context) -> None:
@@ -313,9 +337,9 @@ def test_comments_asked_for_from_the_web_reach_the_next_plans_prompt(
     assert c.get(f"/api/tickets/{KEY}/plans").json()["changes_asked"] is not None
     with planner_does(plan="# Plan, blue\n"):
         second = dispatch_and_run(conn, PLAN)
-    assert second["status"] == RunStatus.DONE
+    assert second.status is RunStatus.DONE
     assert c.get(f"/api/tickets/{KEY}/plans").json()["changes_asked"] is None
-    prompt = prompt_of(canopy_env, int(second["id"]))
+    prompt = prompt_of(canopy_env, int(second.id))
     assert '1. On "red":' in prompt
     assert "   Blue." in prompt
 

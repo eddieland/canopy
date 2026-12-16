@@ -10,9 +10,9 @@ operator replied, asking that a refund take an idempotency key: a second plan ru
 The change reached every member: ABC-107, approved with no branch yet, has its implement held (`epic_changed`) until
 they approve its plan again or ask for a new one, and the rest, at work or with a branch, are only told. Epic 2, over
 mobile and web, had a plan the operator replied to, asking for changes; its second plan run wrote the plan that now
-waits on them. Epic 3, over api and web, was just submitted, and its first plan run works. Epic 4, over web, the
-operator stopped as soon as they submitted it, before a tick started its plan run: it has no plan, and none starts
-again.
+waits on them, with an open decision for its page to offer. Epic 3, over api and web, was just submitted, and its
+first plan run works. Epic 4, over web, the operator stopped as soon as they submitted it, before a tick started its
+plan run: it has no plan, and none starts again.
 
 The plan runs, ABC-103's and ABC-107's too, report no cost, so the spend page's totals are what they were without
 them. The running one holds no slot in the mock's pools, which show no lease for it. Every row and message here takes
@@ -22,7 +22,7 @@ its id after every other fixture's: `seed` runs last.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, epic_changes, epics, plans, records
 from canopy.core.items import Item
@@ -35,31 +35,31 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 #: The epic whose plan is approved, with members.
-APPROVED = 1
+APPROVED: Final = 1
 #: The epic whose plan waits on the operator, after their reply.
-PROPOSED = 2
+PROPOSED: Final = 2
 #: The epic whose first plan run works.
-PLANNING = 3
+PLANNING: Final = 3
 #: The epic the operator stopped before any plan run of it started.
-STOPPED = 4
+STOPPED: Final = 4
 
-# The operator's words, as typed: a paragraph is one line.
-_BILLING = (
+#: The operator's words, as typed: a paragraph is one line.
+_BILLING: Final = (
     "Move billing to the v2 API everywhere it is called, web and mobile both, and retire v1 once nothing reads it.\n\n"
     "v2 is down for a minute or two most weeks, so a call that fails should wait and try again rather than show the "
     "customer an error. Keep the invoices' numbers exactly as they are."
 )
 
-_OFFLINE = (
+_OFFLINE: Final = (
     "Show a customer's order history in the mobile app when it is offline, as of their last sync. The web account "
     "page has the same list; keep the two in step."
 )
 
-_DARK = "Give the web app a dark theme that follows the system's setting."
+_DARK: Final = "Give the web app a dark theme that follows the system's setting."
 
-_FLAGS = "Replace the feature flags read from the `flags` table with the flags service, in api and web."
+_FLAGS: Final = "Replace the feature flags read from the `flags` table with the flags service, in api and web."
 
-_BILLING_PLAN = """\
+_BILLING_PLAN: Final = """\
 # Billing on v2
 
 ## Goal
@@ -124,7 +124,7 @@ Every billing call goes to v2, a failed call is retried from a queue, and the v1
 - The invoices' PDF layout.
 """
 
-_OFFLINE_FIRST = """\
+_OFFLINE_FIRST: Final = """\
 # Offline order history
 
 ## Goal
@@ -162,19 +162,23 @@ The order history reads from a local copy when the app is offline.
 
 ## Decisions
 
-- Sync on launch and on pull to refresh only.
+### Decision 1: When the local copy syncs
+
+- **A (chosen):** On launch and on pull to refresh: nothing runs in the background, and the copy is as old as the last
+  visit.
+- **B:** Every hour in the background too: fresher offline, at a battery cost the goal does not ask for.
 
 ## Out of scope
 
 - Placing an order offline.
 """
 
-_OFFLINE_REPLY = (
+_OFFLINE_REPLY: Final = (
     "Drop the web half: the account page already reads the same API, so the two cannot drift. Keep it to mobile, and "
     "say how the local copy is cleared when the customer signs out."
 )
 
-_OFFLINE_SECOND = """\
+_OFFLINE_SECOND: Final = """\
 # Offline order history
 
 ## Goal
@@ -221,7 +225,11 @@ The mobile app's order history reads from a local copy when it is offline, and t
 
 ## Decisions
 
-- The web account page is left as it is: it reads the same API the copy syncs from.
+### Decision 1: When the local copy syncs
+
+- **A (chosen):** On launch and on pull to refresh: nothing runs in the background, and the copy is as old as the last
+  visit.
+- **B:** Every hour in the background too: fresher offline, at a battery cost the goal does not ask for.
 
 ## Out of scope
 
@@ -229,19 +237,19 @@ The mobile app's order history reads from a local copy when it is offline, and t
 """
 
 #: Epic 1's plan as approved the second time: C1's refund takes an idempotency key, which reaches every member.
-_BILLING_SECOND = _BILLING_PLAN.replace(
+_BILLING_SECOND: Final = _BILLING_PLAN.replace(
     "each returning v2's types unchanged.\n",
     "each returning v2's types unchanged.\n"
     "  `refund` takes an idempotency key, so a refund the queue retries is made once.\n",
 )
 
 #: The operator's reply to epic 1's approved plan, which its second plan run answered.
-_BILLING_REPLY = (
+_BILLING_REPLY: Final = (
     "A refund retried from the queue must never be made twice: have `refund` take an idempotency key, and say so in C1."
 )
 
-# ABC-103's plan, for B1, written against epic 1's approved plan.
-_MEMBER_PLAN = """\
+#: ABC-103's plan, for B1, written against epic 1's approved plan.
+_MEMBER_PLAN: Final = """\
 # A v2 billing client in web
 
 ## What changes
@@ -255,8 +263,8 @@ In **web**, a `BillingClient` for the v2 endpoint, as the epic's contract C1 nam
 - [ ] nothing in web imports the v1 client
 """
 
-# ABC-107's plan, for B2's mobile half, written against epic 1's first approved plan, before C1 changed.
-_HELD_PLAN = """\
+#: ABC-107's plan, for B2's mobile half, written against epic 1's first approved plan, before C1 changed.
+_HELD_PLAN: Final = """\
 # Retry billing calls in mobile
 
 ## What changes
@@ -271,16 +279,16 @@ In **mobile**, a queue for billing calls that fail while v2 is down, retried wit
 """
 
 #: The member whose implement epic 1's second approval holds: approved before C1 changed, with no branch yet.
-HELD = "ABC-107"
+HELD: Final = "ABC-107"
 
 #: The members planned against epic 1's first approved plan: each one's plan, its run's summary, and when it was written
 #: and approved.
-_MEMBER_PLANS = {
+_MEMBER_PLANS: Final = {
     "ABC-103": (_MEMBER_PLAN, "A v2 billing client in web, as the epic's C1.", -238, -200),
     HELD: (_HELD_PLAN, "A retry queue in mobile, through the epic's C1.", -140, -120),
 }
 
-_EPICS = (
+_EPICS: Final = (
     # id, text, repositories, project, channel, submitted
     (APPROVED, _BILLING, ("api", "web", "mobile"), "ABC", "cli", -720),
     (PROPOSED, _OFFLINE, ("mobile", "web"), "ABC", "web", -260),
@@ -289,21 +297,21 @@ _EPICS = (
 )
 
 #: When the operator stopped epic 4: as soon as they submitted it.
-_STOPPED_AT = -1
+_STOPPED_AT: Final = -1
 
 #: A plan run's row as `seed` writes it: run, epic, started, ended, status, summary, the plan it wrote.
 type _Run = tuple[int, int, int, int | None, RunStatus, str | None, str | None]
 
 #: When the operator replied to epic 2's first plan, asking for changes.
-_REPLIED = -200
+_REPLIED: Final = -200
 #: When the operator replied to epic 1's approved plan, asking for C1's change.
-_BILLING_REPLIED = -80
+_BILLING_REPLIED: Final = -80
 #: The plan run whose plan the operator approved first, and the one they approved since, with when they did.
-_APPROVED_RUN = 1
-_SECOND_RUN = 5
-_APPROVALS = ((_APPROVED_RUN, _BILLING_PLAN, -600), (_SECOND_RUN, _BILLING_SECOND, -55))
+_APPROVED_RUN: Final = 1
+_SECOND_RUN: Final = 5
+_APPROVALS: Final = ((_APPROVED_RUN, _BILLING_PLAN, -600), (_SECOND_RUN, _BILLING_SECOND, -55))
 
-_RUNS: tuple[_Run, ...] = (
+_RUNS: Final[tuple[_Run, ...]] = (
     (_APPROVED_RUN, APPROVED, -715, -690, RunStatus.DONE, "A plan of four entries; B4 is trivial.", _BILLING_PLAN),
     (2, PROPOSED, -258, -240, RunStatus.DONE, "A plan of two entries, one per repository.", _OFFLINE_FIRST),
     (3, PROPOSED, -190, -170, RunStatus.DONE, "Kept it to mobile, and added clearing at sign-out.", _OFFLINE_SECOND),
@@ -312,7 +320,7 @@ _RUNS: tuple[_Run, ...] = (
 )
 
 #: Epic 1's members: key, the entries each fulfils, and when it was added. The second approval's C1 reached each.
-_MEMBERS = (
+_MEMBERS: Final = (
     ("ABC-103", ("B1",), -290),
     ("ABC-104", ("B2",), -285),
     ("ABC-100", (), -200),

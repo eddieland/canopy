@@ -12,12 +12,12 @@ from pathlib import Path
 
 import click
 
-from canopy.chores import execute, history, install, trial
-from canopy.cli.common import CliError, leave_the_tick, open_context
+from canopy.chores import drift, execute, history, install, start, trial
+from canopy.cli.common import CliError, leave_the_tick, open_context, runner_of
 from canopy.cli.params import CHORE, EXAMPLE_CHORE, TextType, validated
-from canopy.core import conversation, workspace
+from canopy.core import conversation, run_models, run_spans, workspace
 from canopy.core.config import ConfigError
-from canopy.infra import logs, procs, tracing
+from canopy.infra import logs, procs
 
 
 @click.group("chore")
@@ -34,7 +34,8 @@ def cmd_chore_try(click_ctx: click.Context, name: str, context: str | None, *, n
     """Run chore NAME now, in the foreground, and print its result. No guard applies.
 
     The run is recorded like one the loop started: its findings go on the attention list and `canopy show`, and the
-    chore's next run is due counting from it. With --no-record nothing is written, so a prompt being drafted cannot
+    chore's next run is due counting from it. It names the model canopy asks for, and once a recorded run ends, the
+    models its session says served it. With --no-record nothing is written, so a prompt being drafted cannot
     clear real findings. Works with `capacity.max_chores = 0`, so you can write a chore before the loop runs any. Exits
     0 only when the chore reports `ok`.
     """
@@ -52,7 +53,10 @@ def cmd_chore_try(click_ctx: click.Context, name: str, context: str | None, *, n
     run_id = recorded.run_id if recorded is not None else None
     where = "nothing is recorded" if run_id is None else f"recorded as chore run {run_id}"
     timeout = prepared.chore.timeout_minutes
-    click.echo(f"trying chore {name} in {prepared.cwd} (timeout {timeout} minutes); {where}", err=True)
+    # The model canopy asks for, as a run records it; none for the runtime's default, or an agent of the operator's own.
+    asked = start.asked_model(ctx.config, prepared.chore)
+    model = f", model {asked}" if asked is not None else ""
+    click.echo(f"trying chore {name} in {prepared.cwd} (timeout {timeout} minutes{model}); {where}", err=True)
     try:
         outcome = trial.run_unrecorded(ctx, prepared) if recorded is None else trial.run_recorded(ctx, recorded)
     except (procs.ProcError, execute.ChoreError) as e:
@@ -64,9 +68,10 @@ def cmd_chore_try(click_ctx: click.Context, name: str, context: str | None, *, n
         if printed.stderr.strip():
             click.echo(f"--- agent stderr ---\n{printed.stderr.rstrip()}")
         usage = printed.output.usage
-        click.echo(
-            f"--- agent exit {printed.returncode}{f', cost {usage.describe()}' if usage is not None else ''} ---",
-        )
+        cost = f", cost {usage.describe()}" if usage is not None else ""
+        # A recorded try's session was read as it closed, for the models that served it; one unrecorded is never read.
+        served = run_models.served_of(run_models.of_run(ctx.conn, "chore_runs", run_id)) if run_id is not None else ""
+        click.echo(f"--- agent exit {printed.returncode}{cost}{served} ---")
     if outcome.result is not None:
         click.echo(json.dumps(outcome.result.model_dump(exclude_none=True), indent=2))
     note = f" ({outcome.note})" if outcome.note else ""
@@ -77,22 +82,35 @@ def cmd_chore_try(click_ctx: click.Context, name: str, context: str | None, *, n
 
 @chore_group.command("install")
 @click.argument("name", type=EXAMPLE_CHORE, required=False)
-def cmd_chore_install(name: str | None) -> int:
+@click.option(
+    "--merge",
+    is_flag=True,
+    help="Merge what canopy changed since NAME was installed into your copies, keeping your edits; write nothing on a "
+    "conflict.",
+)
+@click.pass_context
+def cmd_chore_install(click_ctx: click.Context, name: str | None, *, merge: bool) -> int:
     """Set up example chore NAME, one canopy ships, in this workspace; with no NAME, list them.
 
     The prompt goes in the workspace's .canopy/chore-prompts/, the agent the example comes with, if any, in
     .canopy/chore-agents/NAME/, and the [chores.NAME] table in its private config. They stay as installed when canopy
     is upgraded. The command owns them: running it again replaces them with the shipped ones, and an edit to any is
-    lost. Answer a chore with `canopy reply chore:NAME` instead, which survives it.
+    lost; `canopy chore diff NAME` shows the edits to carry over, and --merge carries them: it merges what canopy
+    changed in the prompt and the agent since the install into your copies, leaves the table as it is, and writes
+    nothing where a change conflicts with yours. Answer a chore with `canopy reply chore:NAME` instead, which survives
+    it. The list marks each example installed here, and says when canopy ships a newer one.
     """
     if name is None:
-        for example in install.available():
-            click.echo(example)
+        if merge:
+            raise click.UsageError("--merge needs the NAME of an installed chore")
+        _list_examples()
         return 0
     try:
         conversation.check_operator()
     except conversation.Refused as r:
         raise CliError(f"chore install refused ({r.guard}): {r.reason}") from None
+    if merge:
+        return _merge(click_ctx, name)
     try:
         installed = install.install(workspace.find(Path.cwd()), name)
     except (install.InstallError, ConfigError) as e:
@@ -108,6 +126,64 @@ def cmd_chore_install(name: str | None) -> int:
         f"Then run `canopy chore try {name}` until its findings are the ones you want; the loop runs it once "
         "capacity.max_chores is above 0.",
     )
+    return 0
+
+
+def _merge(click_ctx: click.Context, name: str) -> int:
+    """Merge what canopy changed in installed example chore `name` into the copies, and say what it did.
+
+    Returns:
+        0 once merged, or when there was nothing to merge; 1 on a conflict, with nothing written.
+
+    Raises:
+        CliError: it cannot be merged.
+    """
+    try:
+        merged = drift.merge(workspace.find(Path.cwd()), name, runner_of(click_ctx))
+    except (drift.MergeError, ConfigError, OSError) as e:
+        raise CliError(f"chore install --merge: {e}") from None
+    if merged.conflicts:
+        each = ", ".join(f"{file} ({count})" for file, count in merged.conflicts.items())
+        click.echo(
+            f"chore install --merge: canopy's change conflicts with yours in {each}, so nothing was written; "
+            f"`canopy chore diff {name}` shows both sides",
+            err=True,
+        )
+        return 1
+    if not merged.written:
+        said = (
+            "your copies already hold canopy's change" if merged.advanced else "canopy ships what it was installed from"
+        )
+        click.echo(f"chore {name}: {said}; nothing to merge")
+        return 0
+    for path in merged.written:
+        click.echo(f"merged canopy's change into {path}")
+    click.echo(f"[chores.{name}] is left as it was; `canopy chore diff {name}` shows what you changed")
+    return 0
+
+
+@chore_group.command("diff")
+@click.argument("name", type=EXAMPLE_CHORE)
+def cmd_chore_diff(name: str) -> int:
+    """Show how example chore NAME, as installed here, and the one canopy ships have moved apart.
+
+    Two unified diffs of its prompt and agent: what canopy changed since it was installed, and what you changed in
+    the copies; the two sides of a merge by hand, before `canopy chore install NAME` puts the shipped one back, or
+    of the merge `canopy chore install NAME --merge` makes. For a
+    chore installed before canopy kept what it installed it from, only your copies against what canopy ships now. It
+    writes nothing.
+    """
+    try:
+        conversation.check_operator()
+    except conversation.Refused as r:
+        raise CliError(f"chore diff refused ({r.guard}): {r.reason}") from None
+    try:
+        found = drift.of(workspace.find(Path.cwd()), name)
+    except (ConfigError, OSError) as e:
+        raise CliError(f"chore diff: {e}") from None
+    if found is None:
+        raise CliError(f"chore diff: chore {name} is not installed here; `canopy chore install` lists the examples")
+    click.echo(drift.diff(found), nl=False)
     return 0
 
 
@@ -150,10 +226,32 @@ def cmd_chore_process(click_ctx: click.Context, run_id: int) -> int:
     leave_the_tick()
     ctx = open_context(click_ctx)
     try:
-        with tracing.span("chore", new_trace=True, chore_run_id=run_id) as traced:
+        with run_spans.span(ctx, "chore_runs", run_id) as traced:
             outcome = execute.execute(ctx, run_id, out=sys.stdout)
-            traced.set(status=outcome.status)
+            traced.ended(outcome.status)
     except execute.ChoreError as e:
         raise CliError(str(e)) from None
     click.echo(f"chore run {run_id}: {outcome.status}")
     return 0
+
+
+def _list_examples() -> None:
+    """Print each example chore canopy ships, and how it stands when it is installed in the workspace here.
+
+    Raises:
+        CliError: an installed chore's copies cannot be read.
+    """
+    examples = install.available()
+    # Outside a workspace, the examples are all there is to say; in one whose map does not load, that is the answer.
+    try:
+        ws = workspace.find(Path.cwd()) if workspace.find_root(Path.cwd()) is not None else None
+    except ConfigError as e:
+        raise CliError(f"chore install: {e}") from None
+    width = max((len(example) for example in examples), default=0)
+    for example in examples:
+        try:
+            found = drift.of(ws, example) if ws is not None else None
+        except OSError as e:
+            raise CliError(f"chore install: {e}") from None
+        standing = f"  {drift.describe(found.standing, example)}" if found is not None else ""
+        click.echo(f"{example:<{width}}{standing}".rstrip())

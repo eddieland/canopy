@@ -24,9 +24,28 @@ def test_the_default_template_points_the_runtime_at_the_definitions_and_asks_for
     assert invocation.agent_of(template) == "canopy-worker"
 
 
+def test_on_private_server_leaves_the_command_as_it_is() -> None:
+    assert invocation.on_private_server("opencode run --agent x {prompt}") == "opencode run --agent x {prompt}"
+
+
 def test_with_config_dir_runs_the_command_with_the_directory_set() -> None:
     command = invocation.with_config_dir(shlex.quote("/state/my dir"), "opencode run --agent x {prompt}")
     assert shlex.split(command)[:2] == ["env", f"{invocation.CONFIG_DIR_ENV}=/state/my dir"]
+
+
+@pytest.mark.parametrize(
+    ("command", "directory"),
+    [
+        (invocation.with_config_dir(shlex.quote("/state/my dir"), "opencode run --agent x {prompt}"), "/state/my dir"),
+        ("env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent x", "{definitions_dir}"),
+        # `env` takes the last of several.
+        ("env OPENCODE_CONFIG_DIR=/first OPENCODE_CONFIG_DIR=/last opencode run --agent x", "/last"),
+        ("opencode run --agent x {prompt}", None),
+        ("env OPENCODE_CONFIG_DIR='/unclosed opencode run", None),
+    ],
+)
+def test_config_dir_of_names_the_directory_a_command_points_opencode_at(command: str, directory: str | None) -> None:
+    assert invocation.config_dir_of(command) == directory
 
 
 @pytest.mark.parametrize(
@@ -96,6 +115,26 @@ def test_approve_option_finds_an_option_that_approves_what_rules_would_ask_about
 
 
 @pytest.mark.parametrize(
+    ("command", "printed"),
+    [
+        ("env X=1 opencode run --agent canopy-worker --format json {prompt}", True),
+        ("env X=1 opencode run --format=json --agent canopy-worker", True),
+        # Wherever it is, as a wrapper may hand it on.
+        ("wrap --format json -- env X=1 opencode run --agent canopy-worker {prompt}", True),
+        ("opencode run --agent canopy-worker {prompt} --format=json", True),
+        ("opencode run --agent canopy-worker --format text {prompt}", False),
+        ("opencode run --agent canopy-worker --format=text {prompt}", False),
+        # The option with no value after it, and its value with no option before it.
+        ("opencode run --agent canopy-worker --format", False),
+        ("opencode run --agent canopy-worker json --format", False),
+        ("opencode run --agent canopy-worker {prompt}", False),
+    ],
+)
+def test_prints_events_finds_the_option_that_asks_for_json_events(command: str, *, printed: bool) -> None:
+    assert invocation.prints_events(shlex.split(command)) is printed
+
+
+@pytest.mark.parametrize(
     ("command", "replaced"),
     [
         (
@@ -109,3 +148,8 @@ def test_approve_option_finds_an_option_that_approves_what_rules_would_ask_about
 def test_with_agent_runs_another_agent_in_place_of_the_one_named(command: str, replaced: str) -> None:
     assert invocation.with_agent(command, "canopy-chore-triage") == replaced
     assert invocation.agent_of(replaced) == ("canopy-chore-triage" if "--agent" in command else None)
+
+
+def test_continuing_names_the_session_in_one_word_so_no_id_reads_as_an_option() -> None:
+    assert invocation.continuing("ses_1") == ["--session=ses_1"]
+    assert invocation.continuing("-x") == ["--session=-x"]

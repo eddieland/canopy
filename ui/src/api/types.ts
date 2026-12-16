@@ -101,10 +101,22 @@ export type ConfigModels = Schemas['ConfigModels']
 export type ConfiguredModel = Schemas['ConfiguredModel']
 /** The model one chore runs on as config chooses it, and where that choice comes from (DESIGN §13, §19). */
 export type ChoreModel = Schemas['ChoreModel']
+/** What choosing an agent's model on the settings page wrote, and what the reload it asked for found. */
+export type ConfigModelSaved = Schemas['ConfigModelSaved']
 /** A persona a run could get, as `canopy personas` lists it (DESIGN §31): what the operator may choose from. */
 export type PersonaChoice = Schemas['PersonaChoice']
 /** Every persona a run could get, and the one a review request that chooses none is reviewed in (DESIGN §31). */
 export type PersonaList = Schemas['PersonaList']
+/** Every agent's standing instructions file, and the most bytes of one a run takes (DESIGN §12). */
+export type InstructionsList = Schemas['InstructionsList']
+/** One agent's standing instructions file as it stands: where it is, its text, its hash, and any problem with it. */
+export type AgentInstructions = Schemas['AgentInstructions']
+/** The kept versions of one agent's standing instructions file, newest first, and how many are kept. */
+export type InstructionsVersions = Schemas['InstructionsVersions']
+/** One kept version of an agent's file: the file as it was before an edit or a delete, with its text. */
+export type InstructionsVersion = Schemas['InstructionsVersion']
+/** The agent a standing instructions file reaches: the worker, the overseer, the reviewer, or every chore. */
+export type InstructionsAgent = AgentInstructions['agent']
 /** Every skill the runtime finds for canopy's agents, with each one's file and text (DESIGN §13). */
 export type SkillList = Schemas['SkillList']
 /** A skill the runtime finds: its file, where that is, and its text. */
@@ -151,12 +163,16 @@ export type HostProcesses = Schemas['HostProcesses']
 export type HostProcess = Schemas['HostProcess']
 /** What a process was doing when read; the load average counts the `running` and `disk` ones. */
 export type ProcessState = Schemas['ProcessState']
+/** The running run a process is the process of, by the pid the journal recorded: what the run works on. */
+export type ProcessWork = Schemas['ProcessWork']
 /** What the last day and the last 30 days cost, read together, so a month never shows less than its day. */
 export type Spend = Schemas['Spend']
 /** What the agent runtime reported spending in the last `hours` hours (DESIGN §13). */
 export type SpendWindow = Schemas['SpendWindow']
 /** What a window of whole UTC days cost, by day, by kind, and by what its ticks bought, as `canopy spend` prints. */
 export type SpendBreakdown = Schemas['SpendBreakdown']
+/** A window of local days' spend by day and in total, and the tickets done in it: the Reports page's card's. */
+export type SpendSummary = Schemas['SpendSummary']
 /** What each kind of agent run cost: the overseer (idle ticks' part of it too), dry runs, workers, chores, reviews. */
 export type SpendCosts = Schemas['SpendCosts']
 /** One UTC day's costs. */
@@ -171,6 +187,10 @@ export type SpendPullRequest = Schemas['SpendPullRequest']
 export type SpendTool = Schemas['SpendTool']
 /** What one kind's runs in a spend window spent on one model, as their sessions say; a null model for the unnamed. */
 export type SpendModel = Schemas['SpendModel']
+/** What one kind's runs that asked for one model and were served by another spent, by what they asked for. */
+export type SpendAsked = Schemas['SpendAsked']
+/** What one ticket's runs of one sort that asked for one model and were served by another spent. */
+export type SpendAskedTicket = Schemas['SpendAskedTicket']
 /** One week of a kind's first model calls, or one chore's or one model's of the kind: their size and cache hit rate. */
 export type SpendFirstCallWeek = Schemas['SpendFirstCallWeek']
 /** The local month so far against the operator's monthly budget. */
@@ -201,9 +221,11 @@ export type RepoChecklist = Schemas['RepoChecklist']
 export type ChecklistItem = Schemas['ChecklistItem']
 /** How the worker runs of a window of local days answered each repository's checklist, as `canopy checklist` counts. */
 export type ChecklistCounts = Schemas['ChecklistCounts']
+/** How many checklist items a window's runs answered, in how many repositories, and how often they held one. */
+export type ChecklistSummary = Schemas['ChecklistSummary']
 /** One item of one repository's checklist: the runs reminded of it, and how many gave each answer. */
 export type ChecklistItemCounts = Schemas['ChecklistItemCounts']
-/** The window before the checklist's counts: the items given, held, and unanswered, over every item. */
+/** The window before the checklist's counts: the items asked, held, and unanswered, over every item. */
 export type ChecklistPrevious = Schemas['ChecklistPrevious']
 /** A run behind an item's held or fixed answers: a worker's or a task's, with the reason it held the item. */
 export type ChecklistRun = Schemas['ChecklistRun']
@@ -215,6 +237,10 @@ export type ChecklistAnswer = Schemas['ChecklistAnswer']
 export type ChecklistStretch = Schemas['ChecklistStretch']
 /** The commits a worker's or a task's run went from and to in one repository, and how much changed between them. */
 export type RunRange = Schemas['RunRange']
+/** One commit in a run's range, as the run's end logged it, with canopy's marks on it (TRUST_MODEL T5). */
+export type RunCommit = Schemas['RunCommit']
+/** A push canopy made after a run to rerun its PR's checks the worker judged flaky (DESIGN §23). */
+export type RunKick = Schemas['RunKick']
 /** What a run changed in one repository: its range and size, and the files it touched, with no diff. */
 export type RunChange = Schemas['RunChange']
 /** One file a run changed, with its lines added and removed as git counted them. */
@@ -223,6 +249,8 @@ export type ChangedFile = Schemas['ChangedFile']
 export type ItemAnswer = Schemas['ItemAnswer']
 /** How the last days' runs ended, the newest failures, what the guards refused, and each day's counts. */
 export type HealthReport = Schemas['HealthReport']
+/** How many of a window's runs ended and failed each day: the health report's figures for a card. */
+export type HealthSummary = Schemas['HealthSummary']
 /** How many of one kind's runs, of one sort, ended in one status, and what they cost. */
 export type HealthOutcome = Schemas['HealthOutcome']
 /** One run that ended in a failed status, with what it was about by its kind. */
@@ -247,6 +275,8 @@ export type HealthBins = Schemas['HealthBins']
 export type SpendUnpriced = Schemas['SpendUnpriced']
 /** Which checks failed in a window, what fixing them cost, and whether the flaky kicks worked. */
 export type CiReport = Schemas['CiReport']
+/** A window's PR heads, their share green first time, its kicks, and each day's red runs: a card's figures. */
+export type CiSummary = Schemas['CiSummary']
 /** One check's runs in a window, by its name across every PR, and how often a new head fixed it. */
 export type CiCheck = Schemas['CiCheck']
 /** One local day's red check runs, by the chart's series. */
@@ -265,12 +295,56 @@ export type CiPullRequest = Schemas['CiPullRequest']
 export type CiVerdict = Schemas['CiVerdict']
 /** The window before a CI report's: its heads, green first, red runs, and fixes. */
 export type CiPrevious = Schemas['CiPrevious']
+/** How each source's runs ended over a window, how long they took, and how fresh each source reads now. */
+export type ConnectorsReport = Schemas['ConnectorsReport']
+/** Each source now, its runs over a window, and each day's short ones: the Connectors report's card's figures. */
+export type ConnectorsSummary = Schemas['ConnectorsSummary']
+/** A source that reads, as `canopy status` names it: its latest run, and how old its observations are. */
+export type ConnectorsSource = Schemas['ConnectorsSource']
+/** One source's runs in a window: how they ended, how long they took, and the lines they read. */
+export type ConnectorsSourceRuns = Schemas['ConnectorsSourceRuns']
+/** One local day's runs that read less than asked, by source. */
+export type ConnectorsDay = Schemas['ConnectorsDay']
+/** A run that read less than it was asked. */
+export type ConnectorsRun = Schemas['ConnectorsRun']
+/** One kind of line canopy refused of a source's runs in a window. */
+export type ConnectorsRefusal = Schemas['ConnectorsRefusal']
+/** The window before a Connectors report's: its runs, the short ones, and the lines refused. */
+export type ConnectorsPrevious = Schemas['ConnectorsPrevious']
+/** Which skills a window's agent runs were offered and loaded, and what each one's front matter cost. */
+export type SkillsReport = Schemas['SkillsReport']
+/** A window's skills offered, those never loaded, the loads, and the front matter a call: a card's figures. */
+export type SkillsSummary = Schemas['SkillsSummary']
+/** One skill over a window: its figures over every agent, then each agent's own. */
+export type SkillsSkill = Schemas['SkillsSkill']
+/** One agent's use of one skill over a window: the runs offered it, those that loaded it, and what it cost. */
+export type SkillsUse = Schemas['SkillsUse']
+/** One agent's runs over a window: how many the runtime answered for, and what their lists of skills cost. */
+export type SkillsAgent = Schemas['SkillsAgent']
+/** The window before a Skills report's: the skills offered, those never loaded, the loads, and the front matter. */
+export type SkillsPrevious = Schemas['SkillsPrevious']
+/** Which MCP servers and tools a window's agent runs were offered and called, and what the calls returned. */
+export type ToolsReport = Schemas['ToolsReport']
+/** A window's servers and tools offered, those never called, and the calls and failures: a card's figures. */
+export type ToolsSummary = Schemas['ToolsSummary']
+/** One MCP server or one tool over a window: its figures over every agent, then each agent's own. */
+export type ToolsRow = Schemas['ToolsRow']
+/** One agent's use of one server or tool over a window: the runs offered it, those that called it, and the calls. */
+export type ToolsUse = Schemas['ToolsUse']
+/** One agent's runs over a window: how many the runtime answered for, what they were offered, and their calls. */
+export type ToolsAgent = Schemas['ToolsAgent']
+/** The window before a Tools report's: the servers and tools offered, those never called, and the calls. */
+export type ToolsPrevious = Schemas['ToolsPrevious']
 /** Where a window's review feedback came from, how long it took, and what answering it cost. */
 export type ReviewsReport = Schemas['ReviewsReport']
+/** A window's reviews, PRs, median first review, and each day's first reviews: a card's figures. */
+export type ReviewsSummary = Schemas['ReviewsSummary']
 /** A PR in a window: its feedback, how soon its first review came, and what answering cost. */
 export type ReviewsPullRequest = Schemas['ReviewsPullRequest']
 /** Someone who left feedback in a window, trusted or not, with how soon they reviewed. */
 export type ReviewsReviewer = Schemas['ReviewsReviewer']
+/** What one reviewer left on a window's PRs on one local day: their reviews by what each said, and comments. */
+export type ReviewsActivity = Schemas['ReviewsActivity']
 /** One local day's first reviews, by how long each waited. */
 export type ReviewsDay = Schemas['ReviewsDay']
 /** A feedback plan made in a window, how it was approved, and the resumes after it. */
@@ -285,6 +359,8 @@ export type ReviewsRunCount = Schemas['ReviewsRunCount']
 export type ReviewsPrevious = Schemas['ReviewsPrevious']
 /** How a window's plans were approved, by the level their planners were offered, and what their PRs needed. */
 export type PlansReport = Schemas['PlansReport']
+/** A window's plans counted, by level and approver, and how they went: the Plans report's card's figures. */
+export type PlansSummary = Schemas['PlansSummary']
 /** A ticket plan written in a window: how it went, how long approving it took, and the resumes its ticket needed. */
 export type PlansRow = Schemas['PlansRow']
 /** A window's approved plans of one level and one outcome, and what their tickets needed after. */
@@ -329,6 +405,8 @@ export type WorktreeState = Schemas['WorktreeState']
 export type ChoreSummary = Schemas['ChoreSummary']
 /** One chore: what `canopy show chore:NAME` prints. */
 export type ChoreDetail = Schemas['ChoreDetail']
+/** How an installed example chore and the one canopy ships now have moved apart (DESIGN §19). */
+export type ChoreDrift = Schemas['ChoreDrift']
 /** What one chore's runs cost in the last day and the last 30 days (DESIGN §13). */
 export type ChoreSpend = Schemas['ChoreSpend']
 /** What one chore's runs that started in a window cost: how many, how many reported a cost, and the total. */
@@ -400,10 +478,12 @@ export type EpicMemberRemoved = Schemas['EpicMemberRemoved']
 export type EpicStopped = Schemas['EpicStopped']
 /** What submitting an epic recorded: the epic, whose plan run the next tick starts, and the repositories it reads. */
 export type EpicSubmitted = Schemas['EpicSubmitted']
-/** A text file the operator attached to a ticket or a task, for its runs to read as data (DESIGN §22). */
+/** A text file the operator attached to a ticket, a task, or an epic, for its runs to read as data (DESIGN §22). */
 export type Attachment = Schemas['Attachment']
-/** A ticket's or a task's attachments, and the limits `policy` holds them to. */
+/** A ticket's, a task's, or an epic's attachments, and the limits `policy` holds them to. */
 export type Attachments = Schemas['Attachments']
+/** The limits `policy` holds one ticket's, task's, or epic's attachments to, as the server's meta says them. */
+export type AttachmentLimits = Schemas['AttachmentLimits']
 /** What an upload recorded: the attachment, as its subject's page lists it. */
 export type Attached = Schemas['Attached']
 /** What a removal of an attachment removed: its name. */
@@ -432,6 +512,16 @@ export type SearchResults = Schemas['SearchResults']
 export type SearchHit = Schemas['SearchHit']
 /** Where a search hit is (DESIGN §22, Search), in the order the search reads them. */
 export type SearchSource = Schemas['SearchSource']
+/** The runtime's sessions, newest first, or the newest whose title holds every word, and how far the read has come. */
+export type SessionList = Schemas['SessionList']
+/** A session the runtime keeps, as the list shows it. */
+export type RuntimeSession = Schemas['RuntimeSession']
+/** The run of canopy's that made a session, or the session a subagent of it ran for, and the page it opens. */
+export type SessionRun = Schemas['SessionRun']
+/** How far the loop's read of the runtime's record has come. */
+export type SessionsProgress = Schemas['SessionsProgress']
+/** Whose sessions a list holds: those outside canopy, or canopy's runs'. */
+export type SessionsWhose = Schemas['SessionsWhose']
 /** A PR the operator asked canopy to review that no review of is running yet: it waits on a tick (DESIGN §21). */
 export type RequestedReview = Schemas['RequestedReview']
 /** One review run of a PR at a commit (DESIGN §21): canopy's own review, never on the PR (D114). */
@@ -440,6 +530,8 @@ export type ReviewSummary = Schemas['ReviewSummary']
 export type PullRequest = Schemas['PullRequest']
 /** One PR: its review runs, newest first, and the decisions that name it. */
 export type PullRequestDetail = Schemas['PullRequestDetail']
+/** A check at a PR's head its repository calls a gate, `human` or `merge` (DESIGN §30): shown apart from CI. */
+export type Gate = Schemas['Gate']
 /** One review run in full: its summary, findings anchored on its diff, the diff, and the PR's other runs. */
 export type ReviewDetail = Schemas['ReviewDetail']
 /** One finding, with the file and new-side line it falls on in the diff, when the diff shows them. */
@@ -471,6 +563,8 @@ export type DiffHunk = Schemas['DiffHunk']
 export type DiffLine = Schemas['DiffLine']
 /** A PR's review threads on the diff a run kept, and every draft for it (DESIGN §29). */
 export type PullRequestThreads = Schemas['PullRequestThreads']
+/** The drafts for one PR, or one ticket itself, that wait on the operator. */
+export type UnsentDrafts = Schemas['UnsentDrafts']
 /** Why a PR's page has no diff to put its threads on: the latest run that left its work on origin kept none. */
 export type MissingDiff = Schemas['MissingDiff']
 /** One review thread as canopy's reader last read it, where it sits on the diff, and the drafts answering it. */
@@ -565,7 +659,7 @@ export type MemoryEdited = Schemas['MemoryEdited']
 export type MemoryHistory = Schemas['MemoryHistory']
 /** The keys the settings page edits in the operator's user config, each with its value, source, and bound (M41). */
 export type ConfigSettings = Schemas['ConfigSettings']
-/** One key the settings page edits: a limit within its bound, or a trust setting that may only get stricter. */
+/** One key the settings page edits, to anything the config file would take: a retention no shorter than its bound. */
 export type ConfigKey = Schemas['ConfigKey']
 /** A config key's value: a count or minutes, a switch, a choice, a list's entries, or counts by repository. */
 export type ConfigValue = Schemas['ConfigValue']

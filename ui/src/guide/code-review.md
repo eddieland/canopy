@@ -74,10 +74,25 @@ Your CI already has opinions about whitespace; it doesn't need a second one.
 
 ## Severity, and whose bug it is
 
-Each finding is `blocking` (must not merge), `major` (fix it before merging), or `minor` (real, small, not a reason to
-hold the merge). By default a review reports at most five minor findings, the ones that matter most, because the
-sixth nit is where people stop reading. A persona may draw those lines differently, and say how many minor ones are
-worth your time.
+A finding's level says what should happen before the PR merges, and it comes from what the defect breaks, not from
+how loudly a rule is worded:
+
+- **`blocking`**: wrong results, data loss, or a security hole on a path callers take in normal use. It must not
+  merge.
+- **`major`**: a behavior bug on a rarer path or of smaller effect, such as a wrong status, a resource left open when
+  something is cancelled, or a validator that lets through what it promised to refuse; and new logic whose edge cases
+  no test tries. Fix it before merging.
+- **`minor`**: wrong or stale docs, comments, and messages, a test's style, and anything else that neither changes
+  behavior nor leaves new logic untested. It can wait.
+
+A broken rule from your docs, the ticket, or its plan takes the level of what breaks when it's ignored, and `minor`
+when nothing does, so a house convention a PR skipped doesn't outrank a write it loses. On the loop's
+own PRs, that makes [`review.min_severity = "major"`](pull-requests#when-canopy-reviews) mean what you'd hope: words
+are held for you, and behavior and its missing tests go on, to a worker once you trust `canopy:review`, and to your
+attention list until then.
+
+By default a review reports at most five minor findings, the ones that matter most, because the sixth nit is where
+people stop reading. A persona may draw those lines differently, and say how many minor ones are worth your time.
 
 A bug the code had before the PR isn't the PR's finding. The reviewer names it in the summary instead, so it doesn't
 look like the author's fault and a worker is never sent to fix code its PR didn't touch. If it matters, make it a
@@ -124,7 +139,12 @@ It's easy to catch more bugs if you don't mind flagging a lot of non-bugs, so wa
 `canopy review noise` counts the last 90 days' findings by severity, persona, and model, and why you dismissed each.
 The ones you didn't dismiss count by what the worker last said of them, `fixed` or `declined`, beside how many came
 back as rebuttals. Your dismissal outranks the worker's answer: a finding the worker called fixed and you called wrong
-counts as wrong.
+counts as wrong. The ones nobody said anything about count as `neither`; when that column is the biggest, the rates
+beside it are guesses with decimal places.
+
+Reviews of the loop's own PRs and of other people's count together. `--own` or `--others` keeps one: only the loop's
+own PRs send findings to a worker, so a finding on someone else's PR is never `fixed`, and mixing the two flatters
+nobody.
 
 - A high `wrong` rate is a reviewer worth retuning: another model, another persona, or a sharper `REVIEW.md`.
 - A high `not worth it` rate is a reviewer that's right about things you've chosen to live with. Ask for fewer minor
@@ -247,6 +267,12 @@ canopy never approves anything, so every approval it sees is a person's. If your
 on a new push, canopy sees the
 dismissal and the PR waits for its reviewer again; if it doesn't, an approval stands until the merge. That's your
 team's rule to set in GitHub, and canopy follows it rather than inventing a stricter one.
+
+canopy can't read that rule from GitHub, so it takes an approval to stand, and a reviewer's comment on an approved PR
+gets a worker like any other. For a repository that does dismiss approvals, say so in its table of
+`canopy-workspace.toml` with `push_dismisses_approval = true`. There the overseer leaves such a comment for you
+instead ([Feedback left with no worker](tickets#feedback-left-with-no-worker)), since the fix would cost the approval
+you're about to merge on.
 
 ## Your coworkers' PRs
 

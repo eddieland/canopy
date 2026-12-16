@@ -1,10 +1,11 @@
 """Journal numbers (DESIGN §35): what a cursor names, one order for every kind of item it passes.
 
-Each comment, review, review comment, and completed check run takes the next number when a source first observes it,
-and keeps it across later reads of its subject, which replace the observation's row but never its number; a canopy
-review run takes one when it ends. An item is newer than a cursor when its number is larger: it was first observed
-after the item the cursor names. Neither the source's ids, which no tracker orders, nor its times, which a late
-submission backdates, give that order.
+Each comment, review, review comment, and comment on a PR's conversation takes the next number when a source first
+observes it, and a check run or a commit status's run (by its row in `observed_status_runs`, a status having no run
+id) when a source first observes it ended, which may be after it saw it running. Each keeps its number across later
+reads of its subject, which replace the observation's row but never its number; a canopy review run takes one when it
+ends. An item is newer than a cursor when its number is larger: it was numbered after the item the cursor names.
+Neither the source's ids, which no tracker orders, nor its times, which a late submission backdates, give that order.
 
 A review item's number also records the live tick, closed `ok`, whose overseer was first shown its text and decided
 its ticket, so the state block shows a body once (DESIGN §30): as it closes, a tick marks what it showed of each ticket
@@ -13,10 +14,10 @@ the overseer decided, and a dry run marks nothing.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 from canopy.core import records, sql
-from canopy.core.vocab import NumberedItem
+from canopy.core.vocab import NumberedItem, ReviewItem
 
 if TYPE_CHECKING:
     import sqlite3
@@ -34,11 +35,45 @@ def take(conn: sqlite3.Connection, kind: NumberedItem, subject: str, ident: str 
     """
     found = str(ident)
     records.insert(records.ItemNumber, kind=kind, subject=subject, id=found, numbered_at=at).or_ignore().run(conn)
-    row = sql.execute(
-        conn,
-        sql.select("number").from_("item_numbers").where("subject = ? AND kind = ? AND id = ?", subject, kind, found),
-    ).fetchone()
-    return int(row[0])
+    numbered = (
+        sql.select("number").from_("item_numbers").where("subject = ? AND kind = ? AND id = ?", subject, kind, found)
+    )
+    [number] = records.fetch_values(conn, int, numbered)
+    return number
+
+
+def of_review(item: ReviewItem) -> NumberedItem:
+    """The kind a review item of `item`'s kind is numbered as.
+
+    Returns:
+        It.
+    """
+    match item:
+        case ReviewItem.REVIEW:
+            return NumberedItem.REVIEW
+        case ReviewItem.COMMENT:
+            return NumberedItem.REVIEW_COMMENT
+        case ReviewItem.PR_COMMENT:
+            return NumberedItem.PR_COMMENT
+        case _:
+            assert_never(item)
+
+
+def called(item: ReviewItem) -> str:
+    """What a review item of `item`'s kind is called where canopy names one for a person or an agent.
+
+    Returns:
+        `review`, `review comment`, or `PR comment`.
+    """
+    match item:
+        case ReviewItem.REVIEW:
+            return "review"
+        case ReviewItem.COMMENT:
+            return "review comment"
+        case ReviewItem.PR_COMMENT:
+            return "PR comment"
+        case _:
+            assert_never(item)
 
 
 def newer(number: int | None, cursor: int | None) -> bool:
@@ -88,7 +123,11 @@ def describe(item: records.ItemNumber) -> str:
     """Say what a cursor's number names in the source's terms, for a live read that has no numbers (DESIGN §35).
 
     Returns:
-        Its kind, the source's id for it, and when it was numbered: first observed, or a review run's end.
+        Its kind, the source's id for it, and when it was numbered: first observed, first observed ended for a commit
+        status's run, which a source may see running first, or a review run's end.
     """
-    when = "ended" if item.kind is NumberedItem.REVIEW_RUN else "first observed"
+    when = {NumberedItem.REVIEW_RUN: "ended", NumberedItem.STATUS_RUN: "first observed ended"}.get(
+        item.kind,
+        "first observed",
+    )
     return f"{item.kind.value.replace('_', ' ')} {item.id}, {when} {item.numbered_at}"

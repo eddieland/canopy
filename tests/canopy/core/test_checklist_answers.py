@@ -10,22 +10,25 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+
+import pydantic
+import pytest
 
 from canopy.cli import checklist
 from canopy.cli.main import main
 from canopy.core import checklist_answers, checklists
 from canopy.core.checklist_answers import Answer
 from canopy.core.vocab import ItemAnswer
+from canopy.runs import worker
 from tests.canopy.helpers import answered, earlier, in_zone, journal_of_answers
 
 if TYPE_CHECKING:
-    import pytest
     from syrupy.assertion import SnapshotAssertion
 
     from tests.conftest import CanopyEnv, Journals
 
-NOW = datetime(2026, 10, 8, 12, tzinfo=UTC)
+NOW: Final = datetime(2026, 10, 8, 12, tzinfo=UTC)
 
 
 def listed(repo: str, *ids: str) -> checklists.Checklist:
@@ -34,8 +37,8 @@ def listed(repo: str, *ids: str) -> checklists.Checklist:
     return checklists.Checklist(repo, *checklists.parse(repo, text))
 
 
-API = listed("api", "general-types", "newspaper", "doc-comments")
-WEB = listed("web", "no-any")
+API: Final = listed("api", "general-types", "newspaper", "doc-comments")
+WEB: Final = listed("web", "no-any")
 
 
 def test_each_item_is_recorded_as_the_run_answered_it() -> None:
@@ -71,6 +74,19 @@ def test_an_item_left_out_is_unanswered() -> None:
     assert checked.note() == ""
 
 
+def test_an_item_no_push_asked_is_unasked_unless_the_run_held_it_to_the_diff_all_the_same() -> None:
+    """Nothing, or `n/a`, of an item never asked is the harness's `unasked`; what a run found checking it stays."""
+    reported = {"api": {"general-types": "n/a", "newspaper": "fixed"}, "web": {"no-any": "pass"}}
+    unasked = {("api", "general-types"), ("api", "newspaper"), ("api", "doc-comments")}
+    checked = checklist_answers.check([API, WEB], reported).asking(unasked)
+    assert [(a.item, a.answer) for a in checked.answers] == [
+        ("general-types", ItemAnswer.UNASKED),
+        ("newspaper", ItemAnswer.FIXED),
+        ("doc-comments", ItemAnswer.UNASKED),
+        ("no-any", ItemAnswer.PASSED),
+    ]
+
+
 def test_answers_the_lists_do_not_hold_are_dropped_and_named() -> None:
     """An item or a repository the run was not given is dropped, and so is an answer that is none."""
     reported = {
@@ -95,6 +111,29 @@ def test_answers_the_lists_do_not_hold_are_dropped_and_named() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "reported",
+    [
+        "all pass",
+        {"web": "pass"},
+        {"web": {"no-any": "maybe"}},
+        {"web": {"no-any": {"answer": "held"}}},
+        {"web": {"no-any": {"answer": "pass", "reason": "It holds."}}},
+    ],
+    ids=["not-an-object", "a-repository-with-no-items", "no-such-answer", "held-without-a-reason", "a-reason-to-pass"],
+)
+def test_the_tool_refuses_answers_of_the_wrong_shape(reported: object) -> None:
+    """The run's tool holds each answer to its shape, so the worker is told while it can still send it again."""
+    asked = worker.WORKER.input([checklist_answers.GROUP])
+    held = {"answer": "held", "reason": "The helper stays where it is."}
+    asked.model_validate({"status": "done", "checklist": {"web": {"no-any": "n/a", "newspaper": held}}})
+    with pytest.raises(pydantic.ValidationError, match="checklist"):
+        asked.model_validate({"status": "done", "checklist": reported})
+    # A run given no list is asked for no answers at all.
+    with pytest.raises(pydantic.ValidationError, match="checklist"):
+        worker.WORKER.input().model_validate({"status": "done", "checklist": {"web": {"no-any": "pass"}}})
+
+
 def test_a_reason_is_bounded() -> None:
     """A `held` item's reason is the worker's text: kept to `MAX_REASON` characters."""
     reported = {"web": {"no-any": {"answer": "held", "reason": "x" * 5000}}}
@@ -109,7 +148,12 @@ def test_the_contract_names_each_repository_with_a_list() -> None:
     assert text.startswith("\n\nThe operator keeps a checklist for `api`, `web`: rules no linter checks.")
     # Where the hook reads each list, for a worker whose push's output reaches it cut short.
     assert "Each list is also in `$CANOPY_ANSWERS/checklists/<repository>.md`" in text
-    assert '"checklist":{"<repository>":' in text
+    # What each answer is, the `result` tool's input says: the prompt points at the field.
+    assert text.endswith(
+        "Answer every item of each list in your result's `checklist`, under its repository, whether or not your push "
+        "was held, leaving out only an item no push asked: the hook asks only the items whose paths a push changes, "
+        "and names the rest.",
+    )
 
 
 def test_answers_are_counted_per_repository_and_item_over_the_window(tmp_path: Path, journals: Journals) -> None:
@@ -119,17 +163,17 @@ def test_answers_are_counted_per_repository_and_item_over_the_window(tmp_path: P
     found = checklist_answers.counts(conn, NOW, 7)
     assert (found.days, found.repo) == (7, None)
     assert [(c.repo, c.item, c.reminded, *(c.of(a) for a in ItemAnswer)) for c in found.items] == [
-        # repo, item, reminded, pass, fixed, held, n/a, unanswered
-        ("api", "general-types", 3, 2, 1, 0, 0, 0),
-        ("api", "newspaper", 3, 0, 1, 1, 1, 0),
-        ("api", "doc-comments", 3, 1, 0, 0, 0, 2),
-        ("web", "no-any", 1, 0, 0, 1, 0, 0),
+        # repo, item, reminded, pass, fixed, held, n/a, unanswered, unasked: a run never asked an item is no reminder.
+        ("api", "general-types", 3, 2, 1, 0, 0, 0, 0),
+        ("api", "newspaper", 3, 0, 1, 1, 1, 0, 0),
+        ("api", "doc-comments", 2, 1, 0, 0, 0, 1, 1),
+        ("web", "no-any", 1, 0, 0, 1, 0, 0, 0),
     ]
-    assert [(c.item, c.reminded) for c in checklist_answers.counts(conn, NOW, 1).items] == [
-        ("general-types", 1),
-        ("newspaper", 1),
-        ("doc-comments", 1),
-        ("no-any", 1),
+    assert [(c.item, c.reminded, c.unasked) for c in checklist_answers.counts(conn, NOW, 1).items] == [
+        ("general-types", 1, 0),
+        ("newspaper", 1, 0),
+        ("doc-comments", 0, 1),
+        ("no-any", 1, 0),
     ]
     assert [(c.repo, c.item, c.held) for c in checklist_answers.counts(conn, NOW, 7, repo="web").items] == [
         ("web", "no-any", 1),
@@ -173,8 +217,8 @@ def test_canopy_checklist_counts_the_last_days(canopy_env: CanopyEnv, capsys: py
     assert main(["checklist"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[2:4] == [
-        "repo  item           reminded  pass  fixed  held  n/a  unanswered",
-        "api   general-types         3     2      1     0    0           0",
+        "repo  item           reminded  pass  fixed  held  n/a  unanswered  unasked",
+        "api   general-types         3     2      1     0    0           0        0",
     ]
     assert main(["checklist", "--repo", "web", "--days", "1", "--json"]) == 0
     found = json.loads(capsys.readouterr().out)
@@ -189,7 +233,9 @@ def test_canopy_checklist_counts_the_last_days(canopy_env: CanopyEnv, capsys: py
             "held": 1,
             "n/a": 0,
             "unanswered": 0,
+            "unasked": 0,
             "held_by": 1,
+            "retired": False,
         },
     ]
     # A held item's reason is the worker's text: never in the counts.

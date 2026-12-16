@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -45,6 +45,7 @@ from tests.canopy.observation_helpers import (
     observe_ticket,
     review,
     sent_draft,
+    status_run,
 )
 from tests.canopy.scenario_helpers import dispatches, pushes
 
@@ -56,10 +57,10 @@ if TYPE_CHECKING:
     from tests.canopy.scenario_helpers import Scenario
     from tests.conftest import CanopyEnv
 
-BRANCH = f"agent/{KEY}-work"
+BRANCH: Final = f"agent/{KEY}-work"
 #: When the comments and review items here were written: long before the observations, which are the real time's.
-EARLIER = "2026-10-01T10:00:00Z"
-LATER = "2026-10-01T11:00:00Z"
+EARLIER: Final = "2026-10-01T10:00:00Z"
+LATER: Final = "2026-10-01T11:00:00Z"
 
 
 @pytest.fixture
@@ -80,15 +81,42 @@ def observed(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> sqlite3.Connect
 def test_a_label_not_observed_on_the_ticket_is_unauthorized(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
     canopy_env.configure(canopy_env.user_file, TRACKER)
     held(canopy_env, conn, KEY, at=ago(hours=1))
-    observe_ticket(conn, labels={"bug": None}, at=ago())
+    read_at = ago()
+    observe_ticket(conn, labels={"bug": None}, at=read_at)
     branches_read(conn, at=ago())
     action, reason = dispatched(conn, kind="implement", label=LABEL)
     assert action == "refused:unauthorized"
-    assert reason.startswith(f"{LABEL!r} was not on {KEY} when the tracker source last read it")
+    assert reason.startswith(f"{LABEL!r} was not on {KEY} when the tracker source last read it, at {read_at}")
 
 
-def test_a_label_observed_case_insensitively_dispatches(observed: sqlite3.Connection) -> None:
-    assert dispatched(observed, kind="resume", label=LABEL.upper(), reasons=["conflict"])[0] == "dispatch:resume"
+def test_a_ticket_observed_with_no_queue_label_is_unauthorized(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    # With no label named, the guard checks the observation itself, and names when it was read, never a label (D051).
+    canopy_env.configure(canopy_env.user_file, TRACKER)
+    held(canopy_env, conn, KEY, at=ago(hours=1))
+    read_at = ago()
+    observe_ticket(conn, labels={"bug": None}, at=read_at)
+    branches_read(conn, at=ago())
+    said = f"{KEY} carried no queue label when the tracker source last read it, at {read_at}; nothing authorizes a run"
+    assert dispatched(conn, kind="implement") == ("refused:unauthorized", f"{said} of it")
+
+
+@pytest.mark.parametrize("named", [LABEL.upper(), None])
+def test_a_label_observed_dispatches_named_or_not(observed: sqlite3.Connection, named: str | None) -> None:
+    # Named case-insensitively, or left out for the harness to take from the observation, it records the configured one.
+    observed.execute("UPDATE observed_tickets SET labels = ?", (json.dumps([{"name": "bug"}, {"name": LABEL}]),))
+    action, rationale = dispatched(observed, kind="resume", label=named, reasons=["conflict"])
+    assert action == "dispatch:resume"
+    assert f"; label {LABEL};" in rationale
+
+
+def test_a_label_named_must_be_a_configured_one_though_observed(observed: sqlite3.Connection) -> None:
+    # The overseer may not pick another label it saw: the one it names must agree with config.
+    observed.execute("UPDATE observed_tickets SET labels = ?", (json.dumps([{"name": "bug"}, {"name": LABEL}]),))
+    action, reason = dispatched(observed, kind="resume", label="bug", reasons=["conflict"])
+    assert (action, reason) == (
+        "refused:unauthorized",
+        f"'bug' is not a configured queue label; name the one you read on {KEY}",
+    )
 
 
 @pytest.mark.parametrize(
@@ -98,11 +126,13 @@ def test_a_label_observed_case_insensitively_dispatches(observed: sqlite3.Connec
         pytest.param("pr", f"{KEY} in repo is stale ({PR} last observed", id="its-units-pr"),
     ],
 )
+@pytest.mark.parametrize("label", [LABEL, None])
 def test_a_dispatch_on_a_stale_subject_is_refused(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,
     stale: str,
     why: str,
+    label: str | None,
 ) -> None:
     canopy_env.configure(canopy_env.user_file, {**TRACKER, **TRUST})
     held(canopy_env, conn, KEY, at=ago(hours=2))
@@ -110,7 +140,7 @@ def test_a_dispatch_on_a_stale_subject_is_refused(
     observe_ticket(conn, at=ago(hours=1) if stale == "ticket" else ago())
     observe_pr(conn, at=ago(hours=1) if stale == "pr" else ago())
     branches_read(conn, at=ago())
-    action, reason = dispatched(conn, kind="resume", label=LABEL, reasons=["conflict"])
+    action, reason = dispatched(conn, kind="resume", label=label, reasons=["conflict"])
     assert action == "refused:stale"
     assert reason.startswith(why)
 
@@ -356,7 +386,55 @@ def test_a_resume_for_ci_alone_needs_a_failure_no_worker_had(
         assert found[1].startswith(f"every failed check at the head of {PR} (build) failed at that head at or behind")
 
 
-@pytest.mark.parametrize("role", ["human", "merge", "ignore", "rollup"])
+@pytest.mark.parametrize(
+    ("head", "recovered", "action"),
+    [
+        pytest.param(HEAD, False, "refused:handled", id="red-to-red-at-the-same-head"),
+        # A pass between the two failures does not make the later one new to a CI-alone resume (DESIGN §35).
+        pytest.param(HEAD, True, "refused:handled", id="red-green-red-at-the-same-head"),
+        pytest.param("def5678", False, "dispatch:resume", id="red-at-a-new-head"),
+    ],
+)
+def test_a_commit_statuss_failure_is_handled_by_its_runs_number(
+    observed: sqlite3.Connection,
+    head: str,
+    recovered: bool,  # noqa: FBT001
+    action: str,
+) -> None:
+    """A status has no run id, but its runs are numbered: one a worker had is behind the cursor, as a check run is."""
+    had = status_run(observed, "jenkins", "failure")
+    observed.execute("UPDATE ticket_units SET ci_cursor = ?", (had,))
+    assert dispatched(observed, kind="resume", label=LABEL, reasons=["ci"], cursors={"ci": str(had)})[0] == (
+        "refused:handled"
+    )
+    observed.execute("UPDATE observed_prs SET head_sha = ?", (head,))
+    if recovered:
+        status_run(observed, "jenkins", "success", head=head)
+    again = status_run(observed, "jenkins", "failure", head=head)
+    assert again > had
+    # The unit's cursor stays at `had`, which the guard reads: at the same head, only `had`'s run tells it was had.
+    found = dispatched(observed, kind="resume", label=LABEL, reasons=["ci"], cursors={"ci": str(again)})
+    assert found[0] == action
+
+
+def test_an_advisory_checks_failure_its_repository_says_is_ci_s_starts_a_resume_for_ci(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # The build failed at run 11, which a worker had; `manual/e2e` failed since, at run 12, and the map counts it.
+    advisory = {"manual/e2e": {"role": "advisory", "failure": "ci"}}
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": advisory}}})
+    check(observed, "build", "completed", "failure", run_id=11)
+    check(observed, "manual/e2e", "completed", "failure", run_id=12)
+    had = str(number_of(observed, NumberedItem.CHECK_RUN, 11))
+    new = str(number_of(observed, NumberedItem.CHECK_RUN, 12))
+    assert moved(dispatched(observed, kind="resume", label=LABEL, reasons=["ci"])[1]) == {"ci": new}
+    observed.execute("UPDATE ticket_units SET ci_cursor = ?", (had,))
+    action, _ = dispatched(observed, kind="resume", label=LABEL, reasons=["ci"], cursors={"ci": new})
+    assert action == "dispatch:resume"
+
+
+@pytest.mark.parametrize("role", ["human", "merge", "advisory", "ignore", "rollup"])
 def test_a_check_its_repository_says_is_not_ci_starts_no_resume_for_ci(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,
@@ -600,8 +678,23 @@ def test_a_review_cursor_past_feedback_no_worker_was_sent_names_it(observed: sql
     assert action == "refused:unexplained"
     assert f"passes feedback on {PR} that no worker was sent: {nit} (comment 2 by octocat)" in reason
     # The approval is no feedback, so it needs no name.
-    assert ticket_set(observed, {"review": str(nit)}, {str(nit): "would_reset_approval"}) == []
+    assert ticket_set(observed, {"review": str(nit)}, {str(nit): "optional"}) == []
     assert approved < nit
+
+
+def test_feedback_is_left_for_an_approval_only_where_a_push_dismisses_one(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """An approval stands where the map does not say a push dismisses it, so a fix after it gets a worker."""
+    review(observed, 1, "octocat", "approved", EARLIER)
+    fix = review(observed, 2, "octocat", None, EARLIER, "Handle the empty list.", item="comment")
+    left = {str(fix): "would_reset_approval"}
+    [(action, reason)] = ticket_set(observed, {"review": str(fix)}, left)
+    assert action == "refused:approval_stands"
+    assert f"leaves {fix} as would_reset_approval, but a push to repo dismisses no approval" in reason
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"push_dismisses_approval": True}}})
+    assert ticket_set(observed, {"review": str(fix)}, left) == []
 
 
 @pytest.mark.parametrize(

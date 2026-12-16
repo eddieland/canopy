@@ -9,6 +9,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import time
@@ -17,17 +18,19 @@ from contextlib import AbstractContextManager, ExitStack, closing, contextmanage
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, TypedDict, Unpack, cast
+from typing import Any, Final, Literal, NamedTuple, TypedDict, Unpack, cast
 from unittest import mock
 
 from rich.console import Console
 
 from canopy.cli.main import main
 from canopy.core import (
+    agent_env,
     checklist_answers,
     config,
     connector_runs,
     db,
+    epics,
     git_tools,
     observe,
     plans,
@@ -35,6 +38,7 @@ from canopy.core import (
     recorded_runs,
     records,
     replies,
+    runtime_sessions,
     sql,
     workspace,
 )
@@ -51,57 +55,91 @@ from canopy.core.vocab import (
     RunKind,
     RunStatus,
     SourceKind,
+    TicketState,
     TickStatus,
 )
 from canopy.infra import logs, procs, resources
 from canopy.loop import connectors, mcp, spawns
 from canopy.runs import drafted, epic_starts
 from canopy.runtime.implementation import Version
-from tests.conftest import FAKES_DIR, TRACKER_CMD, TRACKER_SOURCE, CanopyEnv, Journals, git
+from canopy.runtime.report import SessionPage, SessionSpend
+from tests.conftest import FAKES_DIR, TRACKER_CMD, TRACKER_SOURCE, CanopyEnv, GitPool, Journals, git
 
-KEY = "PROJ-1"
+KEY: Final = "PROJ-1"
 #: A plan as a planner writes one, for a test that needs any.
-PLAN = "# Plan\n\n## api\n\nAdd the endpoint.\n"
+PLAN: Final = "# Plan\n\n## api\n\nAdd the endpoint.\n"
 #: The prompt `prompted` gives its plan's planner.
-PLAN_PROMPT = "You are planning PROJ-1.\n\nThe operator said: keep it small.\n"
-# The branch an `implement` of KEY with slug `work` pushes.
-BRANCH = f"agent/{KEY}-work"
-# The label the test operator's tickets carry (`user_toml`).
-LABEL = "agent-ready-tester"
+PLAN_PROMPT: Final = "You are planning PROJ-1.\n\nThe operator said: keep it small.\n"
+#: The branch an `implement` of KEY with slug `work` pushes.
+BRANCH: Final = f"agent/{KEY}-work"
+#: The label the test operator's tickets carry (`user_toml`).
+LABEL: Final = "agent-ready-tester"
 #: The PR WORKER_DONE reports, as a URL that names no PR, so no source reads it.
-WORKER_PR = "https://example.test/pr/1"
-WORKER_DONE = json.dumps({"status": "done", "branch": BRANCH, "pr": WORKER_PR, "summary": "did it"})
+WORKER_PR: Final = "https://example.test/pr/1"
+#: A `done` worker's result in the tests' workspace of one repository, `repo`, as its `result` call reports it.
+WORKER_DONE: Final = json.dumps({"status": "done", "branch": BRANCH, "prs": {"repo": WORKER_PR}, "summary": "did it"})
 #: The PR a worker that sends drafts opens (`sends_drafts`).
-DRAFTS_PR = "https://github.com/acme/api/pull/7"
+DRAFTS_PR: Final = "https://github.com/acme/api/pull/7"
 #: A PR the tests' `vcs` source reads, open with nothing on it, unless a test's GitHub state says otherwise. A ticket
 #: with a unit at it reaches the overseer; one at WORKER_PR is the harness's `wait` instead (DESIGN §39).
-READ_PR = "https://github.com/acme/repo/pull/1"
+READ_PR: Final = "https://github.com/acme/repo/pull/1"
 #: Why the harness waits on a candidate with a unit at WORKER_PR.
-UNOBSERVED = (
+UNOBSERVED: Final = (
     f"unobserved: {WORKER_PR} is not a PR's URL, so it is not observed; no source reads it, so it waits until the "
     "operator forgets the ticket's work"
 )
 #: What the harness's `unobserved_pr` item says of KEY's unit in `repo` at WORKER_PR.
-UNOBSERVED_ITEM = (
+UNOBSERVED_ITEM: Final = (
     f"{KEY} in repo names {WORKER_PR} as its PR, which is not a PR's URL, so no source reads it and the ticket waits; "
     f"`canopy forget {KEY}` drops its work, and its next implement starts over"
 )
 #: The `trust` keys of the private file that hold a worker's drafts for the operator to approve:
 #: `scenario.configures("private", trust=APPROVE)`.
-APPROVE = {"review_replies": "approve"}
+APPROVE: Final = {"review_replies": "approve"}
 #: The tests' `tracker` source, as the user file names it (`tests.conftest.TRACKER_TOML`).
-TRACKER = {"kind": "tracker", "cmd": TRACKER_CMD}
+TRACKER: Final = {"kind": "tracker", "cmd": TRACKER_CMD}
 #: The `connect` keys of a source that posts to the tracker, for drafts on a ticket.
 #: The private file's sources replace the user file's whole, so they name the tests' tracker source again.
-TRACKER_POSTS = {"sources": {TRACKER_SOURCE: {**TRACKER, "post_cmd": "canopy-post-github"}}}
-# What a blocked worker asks (`blocked_result`).
-QUESTION = "Should the button be red or blue?"
-# The last line an overseer prints when it has finished its tick.
-TICK_DONE = "CANOPY_TICK_DONE"
-# Above Linux's largest pid_max, so never a live process.
-DEAD_PID = 4_194_305
-# A value for every placeholder the worker prompts take.
-PROMPT_VALUES = {
+TRACKER_POSTS: Final = {"sources": {TRACKER_SOURCE: {**TRACKER, "post_cmd": "canopy-post-github"}}}
+#: An epic's plan as its planner writes one: a requirement, a contract, and the one entry that covers and provides them.
+EPIC_PLAN: Final = """\
+# Epic: sessions
+
+## Goal
+
+Sessions survive a restart.
+
+## Requirements
+
+- **R1.** Sessions survive a restart of the API.
+
+## Contracts
+
+- **C1.** The store's read interface. Provided by B1.
+
+## Breakdown
+
+### B1. Move the store
+
+- Covers: R1
+- Provides: C1
+- Uses: none
+- Repositories: repo
+- After: none
+- Trivial: no
+
+## Decisions
+
+## Out of scope
+"""
+#: What a blocked worker asks (`blocked_result`).
+QUESTION: Final = "Should the button be red or blue?"
+#: The last line an overseer prints when it has finished its tick.
+TICK_DONE: Final = "CANOPY_TICK_DONE"
+#: Above Linux's largest pid_max, so never a live process.
+DEAD_PID: Final = 4_194_305
+#: A value for every placeholder the worker prompts take.
+PROMPT_VALUES: Final = {
     "KEY": "PROJ-1",
     "SLOT": "/pool/1/repo",
     "BRANCH": "agent/PROJ-1-work",
@@ -137,7 +175,7 @@ PROMPT_VALUES = {
     **replies.posted_values("In every comment and reply you post, start it with `CANOPY:` and a space.", "needs-human"),
 }
 #: A private ticket's worker prompts take the same, but for how they file follow-ups (DESIGN §18, §22).
-PRIVATE_PROMPT_VALUES = {
+PRIVATE_PROMPT_VALUES: Final = {
     **PROMPT_VALUES,
     "FOLLOW_UPS": prompts.follow_ups(
         5,
@@ -150,6 +188,42 @@ PRIVATE_PROMPT_VALUES = {
 
 
 # Ticks and the journal
+
+
+#: The operator's home, where `permission_rules` expands a pattern's `~/`.
+OPERATOR_HOME: Final = "/home/op"
+
+
+def permission_rules(definition: str) -> list[tuple[str, str, str]]:
+    """The definition's permission rules as OpenCode's `Permission.fromConfig` makes them, in order.
+
+    Each is (permission, path pattern, action): a scalar is its permission's rule for `*`, and a table one rule per
+    pattern, with a leading `~/` expanded to `OPERATOR_HOME`, as OpenCode expands it to the operator's home. Only the
+    frontmatter's two levels canopy writes are read, not YAML in general.
+    """
+    frontmatter = definition.split("---")[1]
+    rules: list[tuple[str, str, str]] = []
+    section = ""
+    inside = False
+    for line in frontmatter.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if line.startswith("permission:"):
+            inside = True
+            continue
+        if not inside or not line.startswith("  "):
+            inside = inside and line.startswith("  ")
+            continue
+        key, _, value = stripped.rpartition(":") if stripped.startswith('"') else stripped.partition(":")
+        key, value = key.strip().strip('"'), value.strip()
+        if line.startswith("    "):
+            rules.append((section, OPERATOR_HOME + key.removeprefix("~") if key.startswith("~/") else key, value))
+        elif value:
+            rules.append((key, "*", value))
+        else:
+            section = key
+    return rules
 
 
 def present[T](value: T | None) -> T:
@@ -223,6 +297,17 @@ def _vcs_read_lately(conn: sqlite3.Connection, minutes: int) -> bool:
         since,
     )
     return bool(query.all(conn))
+
+
+def tracker_unlabels(state: Path, *keys: str) -> None:
+    """The tests' tracker holds `keys` open with no label from its next read on, as a follow-up is filed (DESIGN §18).
+
+    `state` is the `connector_state` fixture's file, which this replaces: the `tracker` source answers for `keys` so,
+    and holds every other ticket labeled, as before.
+    """
+    none: list[dict[str, str]] = []
+    lines = [{"kind": "ticket", "key": key, "title": key, "state": "open", "labels": none} for key in keys]
+    state.write_text(json.dumps({TRACKER_SOURCE: {"lines": lines}}))
 
 
 def tick_starts(runner: procs.Runner | None = None, *, tick_id: int | None = None) -> None:
@@ -333,6 +418,35 @@ def epic_planned(env: CanopyEnv, plan: str, epic_id: int = 1) -> int:
     return run_id
 
 
+def epic_approved(env: CanopyEnv, plan: str = EPIC_PLAN) -> int:
+    """Submit epic:1, record `plan` as its plan as its planner's run would, and approve it: return the plan's id.
+
+    No planner runs, so the test needs no pool: `epic_planned` is for a test that needs the run itself.
+    """
+    assert operator("epic", "submit", "Move sessions to the new store.") == 0
+    epic_proposed(env, plan)
+    assert operator("plan", "epic:1", "--approve") == 0
+    return present(epics.approved_plan(inline_context(env).conn, 1)).id
+
+
+def epic_proposed(env: CanopyEnv, plan: str, epic_id: int = 1) -> None:
+    """Record `plan` as epic `epic_id`'s newest, `proposed`, as its planner's run would, with no planner run."""
+    ctx = inline_context(env)
+    tick_id = db.start_tick(ctx.conn, dry_run=False)
+    run = records.insert(
+        records.EpicRun,
+        epic_id=epic_id,
+        tick_id=tick_id,
+        desk_path=str(env.root / "desks" / f"epic-{epic_id}"),
+        started_at=db.now(),
+        status=RunStatus.DONE,
+        log_path=str(env.root / f"epic-{epic_id}.log"),
+    )
+    run_id = db.rowid(run.run(ctx.conn))
+    db.finish_tick(ctx.conn, tick_id, TickStatus.OK, "test")
+    epics.record_plan(ctx.conn, epic_id, run_id, epics.write_plan(ctx.state_dir, epic_id, run_id, plan))
+
+
 def running_run(ctx: Context, key: str, *, private: bool = True) -> int:
     """Record a run of `key` that is still running, in a tick of its own, and return its id."""
     tick_id = db.start_tick(ctx.conn, dry_run=False)
@@ -394,7 +508,7 @@ def journal_of_answers(conn: sqlite3.Connection, now: datetime) -> None:
     answered(conn, earlier(now, 2), "api", general_types=a.PASSED, newspaper=a.HELD, doc_comments=a.UNANSWERED)
     answered(conn, earlier(now, 1), "api", general_types=a.FIXED, newspaper=a.NOT_APPLICABLE, doc_comments=a.PASSED)
     answered(conn, earlier(now, 0), "web", no_any=a.HELD)
-    answered(conn, earlier(now, 0), "api", general_types=a.PASSED, newspaper=a.FIXED, doc_comments=a.UNANSWERED)
+    answered(conn, earlier(now, 0), "api", general_types=a.PASSED, newspaper=a.FIXED, doc_comments=a.UNASKED)
 
 
 def check_ran(conn: sqlite3.Connection, pr: str, head: str, name: str, conclusion: CheckConclusion, at: str) -> None:
@@ -444,8 +558,10 @@ def feedback_left(
     state: ReviewState | None = None,
     *,
     bot: bool = False,
+    body: str = "b",
+    thread: str | None = None,
 ) -> None:
-    """A review of `url` in `state` by `author` at `at`, or a comment without a state."""
+    """A review of `url` in `state` by `author` at `at`, or a comment without a state, on `thread` or one of its own."""
     [(count,)] = sql.execute(conn, sql.select("count(*)").from_("observed_reviews")).fetchall()
     records.insert(
         records.ObservedReview,
@@ -456,8 +572,8 @@ def feedback_left(
         bot=bot,
         state=state,
         created_at=at,
-        body="b",
-        thread_id=None if state is not None else f"t{count}",
+        body=body,
+        thread_id=None if state is not None else thread or f"t{count}",
         observed_at=at,
     ).run(conn)
 
@@ -525,14 +641,42 @@ def in_zone(zone: str) -> Iterator[None]:
 
 
 def spans(path: Path) -> list[dict[str, Any]]:
-    """Each span in a traces file, in the order written, with its attributes as a plain dict of their values."""
+    """Each span in a traces file, in the order written, with its attributes and its events' as plain dicts of values.
+
+    A span with no events has an empty list of them.
+    """
     return [
-        {**span, "attributes": {a["key"]: next(iter(a["value"].values()), None) for a in span["attributes"]}}
+        {
+            **span,
+            "attributes": _attribute_values(span["attributes"]),
+            "events": [{**e, "attributes": _attribute_values(e["attributes"])} for e in span.get("events", [])],
+        }
         for line in path.read_text().splitlines()
         for resource in json.loads(line)["resourceSpans"]
         for scope in resource["scopeSpans"]
         for span in scope["spans"]
     ]
+
+
+def points(path: Path) -> list[tuple[str, dict[str, object], dict[str, Any]]]:
+    """Each point in a metrics file, in the order written: its metric's name, its labels, and the point."""
+    found: list[tuple[str, dict[str, object], dict[str, Any]]] = []
+    if not path.exists():
+        return found
+    for line in path.read_text().splitlines():
+        for resource in json.loads(line)["resourceMetrics"]:
+            for scope in resource["scopeMetrics"]:
+                for metric in scope["metrics"]:
+                    data = metric.get("sum") or metric.get("gauge") or metric.get("histogram") or {}
+                    for point in data["dataPoints"]:
+                        labels = {a["key"]: next(iter(a["value"].values())) for a in point["attributes"]}
+                        found.append((metric["name"], labels, point))
+    return found
+
+
+def _attribute_values(listed: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """OTLP JSON's list of attributes, as a plain dict of their values."""
+    return {a["key"]: next(iter(a["value"].values()), None) for a in listed}
 
 
 def only_tick(conn: sqlite3.Connection) -> records.Tick:
@@ -557,6 +701,21 @@ type ToolRow = tuple[str, int, int, int]
 def tools_of(conn: sqlite3.Connection, table: db.RunTable | Literal["ticks"], run_id: int) -> list[ToolRow]:
     """A run's tool rollup, as (tool, calls, errors, result characters), the most characters first."""
     return [(t.tool, t.calls, t.errors, t.result_chars) for t in db.run_tools(conn, table, run_id)]
+
+
+def calls_of(
+    conn: sqlite3.Connection,
+    table: db.RunTable | Literal["ticks"],
+    run_id: int,
+) -> list[tuple[str, bool, str | None]]:
+    """Return a run's tool calls in the order they ended, as (tool, failed, the permission that refused it)."""
+    called = (
+        records.select(records.RunToolCall)
+        .where("run_table = ? AND run_id = ?", table, run_id)
+        .order_by("position")
+        .all(conn)
+    )
+    return [(c.tool, c.failed, c.refused) for c in called]
 
 
 def tools_printed(agent_log: Path, agent: str) -> list[ToolRow]:
@@ -602,7 +761,7 @@ def proposed(conn: sqlite3.Connection, state_dir: Path, text: str = PLAN, key: s
 
 def plan_prompt(conn: sqlite3.Connection, run_id: int) -> Path:
     """Where a plan run's prompt is: beside its log, as dispatch writes it."""
-    return Path(present(db.get_run(conn, run_id))["log_path"]).with_suffix(".prompt")
+    return Path(present(db.get_run(conn, run_id)).log_path).with_suffix(".prompt")
 
 
 def prompted(conn: sqlite3.Connection, state_dir: Path, prompt: str = PLAN_PROMPT, key: str = KEY) -> int:
@@ -617,18 +776,18 @@ def prompt_of(env: CanopyEnv, run_id: int) -> str:
     return (env.state_dir / "runs" / f"{run_id}.prompt").read_text()
 
 
-def wait_for_run(conn: sqlite3.Connection, run_id: int, timeout: float = 30) -> sqlite3.Row:
+def wait_for_run(conn: sqlite3.Connection, run_id: int, timeout: float = 30) -> db.ShownRun:
     """Wait for a detached run to close its row."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         row = present(db.get_run(conn, run_id))
-        if row["status"] != "running":
+        if row.status is not RunStatus.RUNNING:
             return row
         time.sleep(0.05)
     raise AssertionError(f"run {run_id} still running after {timeout}s")
 
 
-def lifelock_left(row: sqlite3.Row | records.Row, timeout: float = 30) -> bool:
+def lifelock_left(row: records.Row, timeout: float = 30) -> bool:
     """Whether the lifelock file of a closed run is still there once its process has exited.
 
     The process closes its row, then removes the file, then exits, so the file is looked for only after the exit.
@@ -655,16 +814,20 @@ def listed(state: Path, *lines: str, variants: Mapping[str, Sequence[str]] | Non
     state.write_text(json.dumps({"models": list(lines), "variants": dict(variants or {})}))
 
 
+#: Where the fake `opencode serve` says it listens.
+FAKE_SERVER: Final = "http://127.0.0.1:41234"
+
+
 def model_list(runtime: Version, *, variants: bool = False) -> tuple[list[str], str]:
-    """How canopy asks runtime `runtime` for its models: the fake `opencode`'s argv, and the command a failure names.
+    """How canopy asks runtime `runtime` for its models: the fake `opencode`'s argv, and what canopy says when it fails.
 
     OpenCode 1 lists a model's variants only with `--verbose`, which canopy asks for when a run is at one; OpenCode 2's
-    one list holds them.
+    one list holds them, and is asked of a server canopy starts, which is what a failing fake fails to start.
     """
     if runtime == Version.TWO:
-        return ["api", "--standalone", "model.list"], "opencode api model.list"
+        return ["api", "--server", FAKE_SERVER, "model.list"], "`opencode serve` exited 1; run it to see why"
     argv = ["models", "--verbose"] if variants else ["models"]
-    return argv, f"opencode {' '.join(argv)}"
+    return argv, f"`opencode {' '.join(argv)}` exited 1"
 
 
 def pool_statuses(treehouse_state: Path) -> list[str]:
@@ -746,7 +909,7 @@ def dispatch_in_tick(conn: sqlite3.Connection, move: Called, *, runner: procs.Ru
         return Dispatched(said, decisions(conn, tick_id))
 
 
-def dispatch_and_run(conn: sqlite3.Connection, move: Called, *, runner: procs.Runner | None = None) -> sqlite3.Row:
+def dispatch_and_run(conn: sqlite3.Connection, move: Called, *, runner: procs.Runner | None = None) -> db.ShownRun:
     """Dispatch as `dispatch_in_tick` does, then do the run in this process, as the detached one would.
 
     Returns:
@@ -798,8 +961,10 @@ class InlineRunner:
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
         if self.timeout_agent and "agent" in args[:3]:
             # As the real runner does, each line goes to `on_line` as it is printed.
@@ -815,8 +980,10 @@ class InlineRunner:
             timeout=timeout,
             on_start=on_start,
             on_line=on_line,
+            on_err_line=on_err_line,
             stdout_to_file=stdout_to_file,
             max_stdout=max_stdout,
+            unset=unset,
         )
 
     def spawn(self, args: Sequence[str], *, cwd: Path, log_path: Path) -> int:  # noqa: ARG002  (starts nothing)
@@ -881,9 +1048,9 @@ def chore_waits(name: str, rationale: str = "not now") -> Called:
 
 #: The overseer's tools whose call names a ticket the state block lists to it: a dispatch, a decision, an attention
 #: item, and a ticket's settings.
-_LISTED = ("canopy_dispatch", "canopy_decide", "canopy_attention", "canopy_ticket-set")
+_LISTED: Final = ("canopy_dispatch", "canopy_decide", "canopy_attention", "canopy_ticket-set")
 #: A ticket's key, as the tests name them.
-_TICKET_KEY = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
+_TICKET_KEY: Final = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 
 
 def named_tickets(moves: Iterable[list[str] | Called]) -> list[str]:
@@ -921,16 +1088,18 @@ class Behavior(TypedDict, total=False):
     session: str  # the `sessionID` on each event, with `--format json`
     step_cost: str  # each model call's cost, verbatim JSON, so a test can make it invalid
     errors: str  # a JSON list, each the `error` of an `error` event it prints at the end, with `--format json`
+    resent: str  # the result it reports when canopy continues its session to ask for one again
 
 
-# The fake's name for each of Behavior's keys, after its FAKE_<ROLE>_ prefix.
-BEHAVIOR_SETTINGS = {
+#: The fake's name for each of Behavior's keys, after its FAKE_<ROLE>_ prefix.
+BEHAVIOR_SETTINGS: Final = {
     "says": "SAYS",
     "exit_code": "EXIT",
     "sleep": "SLEEP",
     "session": "SESSION",
     "step_cost": "STEP_COST",
     "errors": "ERRORS",
+    "resent": "RESENT",
 }
 
 
@@ -1010,7 +1179,9 @@ def waits(*keys: str, rationale: str = "nothing to do yet") -> list[Called]:
 
 def with_events(env: CanopyEnv, agent: str) -> None:
     """Have the command that runs `agent` (`canopy-overseer`, ...) ask for OpenCode's JSON events, as defaults do."""
-    env.write_user(env.user_file.read_text().replace(f"--agent {agent} ", f"--agent {agent} --format json ", 1))
+    text = env.user_file.read_text()
+    if f"--agent {agent} --format json" not in text:
+        env.write_user(text.replace(f"--agent {agent} ", f"--agent {agent} --format json ", 1))
 
 
 def with_rebase(env: CanopyEnv) -> None:
@@ -1115,7 +1286,7 @@ def memories(conn: sqlite3.Connection) -> list[records.Memory]:
     return records.fetch_all(conn, records.Memory, sql.frag("SELECT * FROM memories ORDER BY id"))
 
 
-def run_with(conn: sqlite3.Connection, move: Called, **fields: object) -> sqlite3.Row:
+def run_with(conn: sqlite3.Connection, move: Called, **fields: object) -> db.ShownRun:
     """Dispatch and run the dispatch `move`, its worker committing, pushing, and sending `fields`."""
     branch = f"agent/{move.arguments['key']}-work"
     line = worker_result(**fields).replace(BRANCH, branch)
@@ -1178,13 +1349,15 @@ def chore_reports(
     report: object,
     *commands: list[str],
     tools: Sequence[Called] = (),
+    then_tools: Sequence[Called] = (),
     **behavior: Unpack[Behavior],
 ) -> Iterator[None]:
-    """Until the block ends, the fake chore prints `report`, verbatim if it is a string.
+    """Until the block ends, the fake chore reports `report`, or prints it if it is a string, which reports nothing.
 
-    It prints it after making the calls `tools` names and running `commands`, if given.
+    It does so after making the calls `tools` names, running `commands`, and making the calls `then_tools` names, if
+    given.
     """
-    with scripted("CHORE", reported(report, commands, tools), behavior):
+    with scripted("CHORE", reported(report, commands, tools, then_tools), behavior):
         yield
 
 
@@ -1212,6 +1385,7 @@ def planner_does(
     result: Mapping[str, object] | None = None,
     tools: Sequence[Called] = (),
     then_tools: Sequence[Called] = (),
+    **behavior: Unpack[Behavior],
 ) -> Iterator[None]:
     """Until the block ends, the fake planner makes the calls `tools` names, writes `plan`, and reports.
 
@@ -1222,7 +1396,7 @@ def planner_does(
     script = "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])"
     write = [["python3", "-c", script, plans.WRITTEN, plan]] if plan is not None else []
     line = json.dumps(result if result is not None else {"status": "done", "summary": "planned it"})
-    with scripted("PLANNER", reported(line, [*write, *commands], tools, then_tools)):
+    with scripted("PLANNER", reported(line, [*write, *commands], tools, then_tools), behavior):
         yield
 
 
@@ -1258,6 +1432,28 @@ def blocked_result() -> dict[str, object]:
         "summary": "half done",
         "question": QUESTION,
     }
+
+
+def branch_behind_main(git_pool: GitPool, branch: str = "agent/PROJ-1-work") -> None:
+    """Put `branch` on origin with two commits of its own, and then a commit on `main` it lacks."""
+    seed = git_pool.slots[1]
+    git("checkout", "--quiet", "-b", branch, "origin/main", cwd=seed)
+    for name in ("a", "b"):
+        (seed / f"{name}.txt").write_text(f"{name}\n")
+        git("add", f"{name}.txt", cwd=seed)
+        git("commit", "--quiet", "-m", f"PROJ-1: {name}", cwd=seed)
+    git("push", "--quiet", "origin", branch, cwd=seed)
+    git("checkout", "--quiet", "--detach", "origin/main", cwd=seed)
+    (seed / "m.txt").write_text("m\n")
+    git("add", "m.txt", cwd=seed)
+    git("commit", "--quiet", "-m", "main moves on", cwd=seed)
+    git("push", "--quiet", "origin", "HEAD:refs/heads/main", cwd=seed)
+    git("checkout", "--quiet", "--detach", cwd=seed)
+
+
+def commit_file(name: str) -> list[str]:
+    """The worker's commit that adds `NAME.txt`, holding its name, as `PROJ-1: NAME`."""
+    return ["sh", "-c", f"echo {name} > {name}.txt && git add {name}.txt && git commit --quiet -m 'PROJ-1: {name}'"]
 
 
 def commit_and_push(branch: str, message: str = "PROJ-1: the change") -> list[list[str]]:
@@ -1333,7 +1529,7 @@ def titled_workers(env: CanopyEnv) -> None:
 
     So the fake worker knows the ticket each run is of (FAKE_WORKER_FOR in the fake).
     """
-    template = "agent run --agent canopy-worker {prompt}"
+    template = "agent run --agent canopy-worker --format json {prompt}"
     text = env.user_file.read_text()
     assert template in text
     env.write_user(text.replace(template, template.replace(" {prompt}", " --title={title} {prompt}")))
@@ -1353,6 +1549,47 @@ def commands_run(agent_log: Path) -> list[list[dict[str, Any]]]:
     return [run["commands"] for run in agent_runs(agent_log)]
 
 
+#: What a loop started from an editor's integrated terminal hands each process it starts (TRUST_MODEL T4): the editor's
+#: askpass and sockets, the operator's terminal and display, and their editor and pager.
+EDITORS_TERMINAL: Final = {
+    "GIT_ASKPASS": "/editor/askpass.sh",
+    "SSH_ASKPASS": "/editor/ssh-askpass.sh",
+    "VSCODE_GIT_IPC_HANDLE": "/run/user/1000/vscode-git.sock",
+    "VSCODE_IPC_HOOK_CLI": "/run/user/1000/vscode-ipc.sock",
+    "TERM_PROGRAM": "vscode",
+    "TERM_PROGRAM_VERSION": "1.99.0",
+    "TERM": "xterm-256color",
+    "COLORTERM": "truecolor",
+    "GPG_TTY": "/dev/pts/3",
+    "DISPLAY": ":0",
+    "WAYLAND_DISPLAY": "wayland-0",
+    "EDITOR": "vi",
+    "PAGER": "less",
+}
+#: What `saw` gives for a process canopy starts, as an agent or as the operator's command in a slot, in a loop started
+#: with `EDITORS_TERMINAL`: canopy's variables that keep it from prompting, paging, or starting an editor, and none of
+#: the editor's, the terminal's, or the display's. The operator's `EDITOR` is answered as any other editor is.
+AS_AN_AGENT: Final[Mapping[str, str | None]] = {**dict.fromkeys(EDITORS_TERMINAL), **agent_env.ENV}
+#: A command that prints the whole environment it runs with, as one line of JSON, for `saw`.
+PRINTS_ENV: Final = ["python3", "-c", "import json, os; print(json.dumps(dict(os.environ)))"]
+
+
+def writes_env(path: Path) -> str:
+    """A command line, for config, that writes the whole environment it runs with to `path`, as JSON, for `saw`."""
+    script = "import json, os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(os.environ)))"
+    return shlex.join(["python3", "-c", script, str(path)])
+
+
+def saw(printed: str) -> dict[str, str | None]:
+    """What a process saw of the variables `AS_AN_AGENT` names, from what `PRINTS_ENV` or `writes_env` gave of it.
+
+    Returns:
+        Each variable's value, None for one it did not have.
+    """
+    environ: dict[str, str] = json.loads(printed.strip().splitlines()[-1])
+    return {name: environ.get(name) for name in AS_AN_AGENT}
+
+
 def state_block(agent_log: Path) -> dict[str, Any]:
     """The state block the last agent to run, an overseer, was given in its prompt: on stdin, or its last argument."""
     *_, overseer = agent_runs(agent_log)
@@ -1368,9 +1605,9 @@ def json_block(text: str) -> dict[str, Any]:
 # The overseer's tools over MCP (DESIGN §27)
 
 #: How a test starts `canopy _mcp`, as the runtime starts it for the overseer: this interpreter's canopy, here.
-MCP_SERVER = (sys.executable, "-m", "canopy", "_mcp")
+MCP_SERVER: Final = (sys.executable, "-m", "canopy", "_mcp")
 #: What a client says first, and the notification it sends once the server has answered.
-MCP_OPENING: tuple[Mapping[str, object], ...] = (
+MCP_OPENING: Final[tuple[Mapping[str, object], ...]] = (
     {
         "jsonrpc": "2.0",
         "id": 0,
@@ -1384,7 +1621,7 @@ MCP_OPENING: tuple[Mapping[str, object], ...] = (
     {"jsonrpc": "2.0", "method": "notifications/initialized"},
 )
 #: A `tools/list` request, for `mcp_session`.
-LIST_TOOLS: Mapping[str, object] = {"method": "tools/list"}
+LIST_TOOLS: Final[Mapping[str, object]] = {"method": "tools/list"}
 
 
 def logged(text: str) -> git_tools.Commits:
@@ -1473,7 +1710,12 @@ def answered_lines(stdout: str) -> list[Said]:
 
 def inline_servers(run: Mapping[str, Any]) -> dict[str, list[str]]:
     """The servers of canopy's that a fake agent run's inline config (FAKE_AGENT_LOG's `env`) gave it, with commands."""
-    return {name: entry["command"] for name, entry in _inline_entries(run).items()}
+    return {name: entry["command"] for name, entry in _inline_entries(run).items() if _is_on(entry)}
+
+
+def turned_off_servers(run: Mapping[str, Any]) -> set[str]:
+    """The operator's servers a fake agent run's inline config turned off, as its runtime's version turns one off."""
+    return {name for name, entry in _inline_entries(run).items() if not _is_on(entry)}
 
 
 def given_server(run: Mapping[str, Any], server: str, runtime: Version) -> dict[str, Any]:
@@ -1497,6 +1739,11 @@ def given_server(run: Mapping[str, Any], server: str, runtime: Version) -> dict[
 
 # The servers a run's inline config names, by name, in either runtime's shape: OpenCode 1's under `mcp`, OpenCode 2's
 # under `mcp.servers`.
+def _is_on(entry: Mapping[str, Any]) -> bool:
+    # OpenCode 1 is given `enabled` false alone; 2 a definition of its own, `disabled`.
+    return "command" in entry and not entry.get("disabled")
+
+
 def _inline_entries(run: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     inline: dict[str, Any] = json.loads(run["env"].get("OPENCODE_CONFIG_CONTENT", "{}")).get("mcp", {})
     servers = inline.get("servers")
@@ -1534,7 +1781,7 @@ def chore_toml(name: str = "build-health", *, every: int = 120, extra: str = "")
     """A `[chores.<name>]` table for the user file, its command the fake agent."""
     return (
         f"\n[chores.{name}]\nprompt = {json.dumps(str(Path.home() / 'chores' / f'{name}.md'))}\n"
-        f"cmd = 'agent run --agent canopy-chore {{prompt}}'\nevery_minutes = {every}\n{extra}"
+        f"cmd = 'agent run --agent canopy-chore --format json {{prompt}}'\nevery_minutes = {every}\n{extra}"
     )
 
 
@@ -1647,3 +1894,161 @@ def write_file(path: Path, size: int, *, hours_old: float = 0) -> Path:
         moment = time.time() - hours_old * 3600
         os.utime(path, (moment, moment))
     return path
+
+
+#: OpenCode 2.1.4's tables of sessions and their messages: the columns `canopy sessions` reads, and those a row must
+#: fill. Its spend's reader reads other columns of the same tables, which its own tests write.
+RUNTIME_RECORD: Final = """
+CREATE TABLE session_v2 (
+    id text PRIMARY KEY, project_id text NOT NULL, parent_id text, slug text NOT NULL, directory text NOT NULL,
+    title text, version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL,
+    time_archived integer
+);
+CREATE TABLE session_message (
+    id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL,
+    time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL
+);
+"""
+
+
+class Kept(NamedTuple):
+    """A session a runtime record written by hand keeps: its id, where it ran, and what it holds."""
+
+    session_id: str
+    directory: str
+    title: str | None = None
+    parent_id: str | None = None
+    archived: bool = False
+    #: Its messages, each a type and its data, as JSON or as text that may not be JSON, each with the id
+    #: `msg_<session>_<n>`, `n` its place among them.
+    messages: Sequence[tuple[str, Mapping[str, object] | str]] = ()
+    #: When the runtime last updated it, in milliseconds since the epoch.
+    updated: int = 1
+
+
+def runtime_database(home: Path | None = None) -> Path:
+    """Where the runtime keeps its record: under `home`, a sandbox role's data directory, or the operator's own."""
+    return (home or Path(os.environ["XDG_DATA_HOME"])) / "opencode" / "opencode.db"
+
+
+def runtime_record(*sessions: Kept, path: Path | None = None) -> Path:
+    """Write a runtime record that keeps `sessions`, at `path` or the operator's (`runtime_database`), closed after.
+
+    A record already there keeps its sessions, and each of `sessions` replaces its own, as the runtime updates one.
+    """
+    at = path or runtime_database()
+    at.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(at)) as conn, conn:
+        conn.executescript(RUNTIME_RECORD.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+        for s in sessions:
+            conn.execute("DELETE FROM session_v2 WHERE id = ?", (s.session_id,))
+            conn.execute("DELETE FROM session_message WHERE session_id = ?", (s.session_id,))
+        conn.executemany(
+            "INSERT INTO session_v2 VALUES (?, 'p', ?, 's', ?, ?, '2.1.4', 1, ?, ?)",
+            [(s.session_id, s.parent_id, s.directory, s.title, s.updated, 2 if s.archived else None) for s in sessions],
+        )
+        conn.executemany(
+            "INSERT INTO session_message VALUES (?, ?, ?, ?, 1, 1, ?)",
+            [
+                (f"msg_{s.session_id}_{n}", s.session_id, kind, n, data if isinstance(data, str) else json.dumps(data))
+                for s in sessions
+                for n, (kind, data) in enumerate(s.messages)
+            ],
+        )
+    return at
+
+
+def recorded(conn: sqlite3.Connection, *sessions: Kept, exclude: Sequence[str] = ()) -> None:
+    """Record `sessions` in the journal as the loop's read that keeps titles under `exclude` records them."""
+    spent = tuple(
+        SessionSpend(
+            s.session_id,
+            s.parent_id,
+            s.directory,
+            s.updated,
+            s.updated,
+            0.0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            title=s.title,
+            archived_ms=2 if s.archived else None,
+        )
+        for s in sessions
+    )
+    last = max(spent, key=lambda s: (s.updated_ms, s.session_id))
+    page = SessionPage("found", spent, cursor=(last.updated_ms, last.session_id))
+    runtime_sessions.record(conn, page, titles=runtime_sessions.titles_setting(exclude), restarted=True)
+
+
+def runtime_forgets(*session_ids: str, path: Path | None = None) -> None:
+    """Delete `session_ids` and their messages from a record `runtime_record` wrote, as the runtime deletes one."""
+    with closing(sqlite3.connect(path or runtime_database())) as conn, conn:
+        for session_id in session_ids:
+            conn.execute("DELETE FROM session_v2 WHERE id = ?", (session_id,))
+            conn.execute("DELETE FROM session_message WHERE session_id = ?", (session_id,))
+
+
+def sent(text: str) -> tuple[str, Mapping[str, object]]:
+    """A prompt a session was sent, as its record keeps it."""
+    return "user", {"text": text, "time": {"created": 1}}
+
+
+def replied(*content: Mapping[str, object]) -> tuple[str, Mapping[str, object]]:
+    """A reply its agent wrote, of `content`'s parts, as its record keeps it."""
+    model = {"providerID": "anthropic", "id": "claude"}
+    return "assistant", {"agent": "build", "model": model, "content": list(content), "time": {"created": 1}}
+
+
+def wrote(text: str) -> Mapping[str, object]:
+    """A part of a reply its agent wrote."""
+    return {"type": "text", "text": text}
+
+
+def called(tool: str, given: Mapping[str, object], returned: str) -> Mapping[str, object]:
+    """A part of a reply: a tool call given `given` that returned `returned`."""
+    state = {"status": "completed", "input": given, "content": [{"type": "text", "text": returned}]}
+    return {"type": "tool", "id": "call_1", "name": tool, "state": state, "time": {"created": 1}}
+
+
+def main_moves(git_pool: GitPool, name: str) -> None:
+    """Push a commit to `main` on origin that the ticket's branch lacks, touching `name`.txt."""
+    seed = git_pool.slots[1]
+    git("fetch", "--quiet", "origin", cwd=seed)
+    git("checkout", "--quiet", "--detach", "origin/main", cwd=seed)
+    (seed / f"{name}.txt").write_text(f"{name}\n")
+    git("add", f"{name}.txt", cwd=seed)
+    git("commit", "--quiet", "-m", f"main: {name}", cwd=seed)
+    git("push", "--quiet", "origin", "HEAD:refs/heads/main", cwd=seed)
+
+
+def done_and_merged(conn: sqlite3.Connection, *prs: str, key: str = KEY, state: PrState = PrState.MERGED) -> None:
+    """Ticket `key` is done, open in the tracker, with a unit for each of `prs`, `READ_PR` if none, read as `state`."""
+    now = db.format_time(datetime.now(UTC))
+    with db.transaction(conn):
+        db.set_ticket(conn, key, "acme", done=True)
+        records.insert(
+            records.ObservedTicket,
+            key=key,
+            title=key,
+            body="",
+            state=TicketState.OPEN,
+            labels="[]",
+            blockers="[]",
+            observed_at=now,
+        ).or_replace().run(conn)
+        for n, url in enumerate(prs or (READ_PR,)):
+            repo = f"repo{n}"
+            records.insert(records.TicketUnit, ticket_key=key, repo=repo, pr_url=url).or_replace().run(conn)
+            records.insert(
+                records.ObservedPr,
+                url=url,
+                repository="acme/repo",
+                number=int(url.rsplit("/", 1)[-1]),
+                state=state,
+                draft=False,
+                author="op",
+                observed_at=now,
+            ).or_replace().run(conn)

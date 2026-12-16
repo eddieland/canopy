@@ -1,14 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 
-import { searchQuery } from '@/api/queries'
-import type { SearchHit, SearchSource } from '@/api/types'
+import { searchQuery, sessionsQuery } from '@/api/queries'
+import type { SearchHit, SearchSource, SessionsWhose } from '@/api/types'
 import { Age } from '@/components/age'
 import { ChoreLink, ChoreRunLink } from '@/components/chore-link'
 import { MarkedText } from '@/components/marked-text'
 import { Empty, PageHeader, Panel, PanelHeader, PanelLoading } from '@/components/panel'
 import { ListRow, RowList } from '@/components/rows'
 import { RunLink } from '@/components/run-link'
+import { SessionRows, SessionsIndexLine } from '@/components/session-rows'
 import { Chip, RunDot, Word } from '@/components/status'
 import { TaskLink, TaskRunLink } from '@/components/task-link'
 import { TickLink } from '@/components/tick-link'
@@ -16,6 +17,7 @@ import { TicketLink } from '@/components/ticket-link'
 import { choreRunState } from '@/lib/chores'
 import { RUN_TEXT } from '@/lib/run-state'
 import { bySource, SEARCH_MIN, searchQueryOf, SOURCE_LABEL } from '@/lib/search'
+import { indexBehind, SESSIONS_PER_SEARCH, SESSIONS_WHOSE, WHOSE_LABEL } from '@/lib/sessions'
 import { cn } from '@/lib/utils'
 
 interface SearchParams {
@@ -38,8 +40,10 @@ function SearchPage() {
                 title={q === undefined ? 'Search' : `“${q}”`}
                 tab={q === undefined ? 'Search' : `Search “${q}”`}
             >
-                Tickets by key, title, and branch, tasks by their text, every conversation, chore runs, decisions, and
-                ticks that hold every word, newest first. Not searched: transcripts, reviews, and task reports.
+                Tickets by key, title, and branch, tasks by their text, every conversation, chore runs, decisions,
+                ticks, and the agent runtime&apos;s sessions by their titles
+                {q !== undefined && <SessionsByText q={q} />}, that hold every word, newest first. Not searched:
+                transcripts, reviews, and task reports.
             </PageHeader>
             {q === undefined ? (
                 <Panel>
@@ -54,6 +58,15 @@ function SearchPage() {
     )
 }
 
+/**
+ * What the lede adds once the sessions are searched at `text`: that what they said is searched too. Nothing at
+ * `titles` or `off`, or before the sessions are read. It reads by the first panel's key, so nothing is read twice.
+ */
+function SessionsByText({ q }: { q: string }) {
+    const { data } = useQuery(sessionsQuery({ whose: 'outside', q, limit: SESSIONS_PER_SEARCH }))
+    return data?.search === 'text' ? ' and what they said' : null
+}
+
 function Results({ q }: { q: string }) {
     const query = useQuery(searchQuery(q))
     const { data, isPlaceholderData } = query
@@ -65,19 +78,17 @@ function Results({ q }: { q: string }) {
         )
     }
     const groups = bySource(data.hits)
-    if (groups.length === 0) {
-        return (
-            <Panel>
-                <Empty size="panel">nothing in the journal holds every word</Empty>
-            </Panel>
-        )
-    }
     return (
         // The previous query's hits stay while the next one's load, dimmed so they do not read as its answer.
         <div
             className={cn('flex flex-col gap-6 transition-opacity', isPlaceholderData && 'opacity-60')}
             data-testid="search-results"
         >
+            {groups.length === 0 && (
+                <Panel>
+                    <Empty size="panel">nothing in the journal holds every word</Empty>
+                </Panel>
+            )}
             {groups.map(([source, hits]) => (
                 <Panel key={source} data-testid={`search-${source}`}>
                     <PanelHeader label={SOURCE_LABEL[source]}>
@@ -92,7 +103,87 @@ function Results({ q }: { q: string }) {
                     </RowList>
                 </Panel>
             ))}
+            {SESSIONS_WHOSE.map((whose) => (
+                <SessionsFound key={whose} q={q} whose={whose} />
+            ))}
+            <SessionsUnfound q={q} />
         </div>
+    )
+}
+
+/**
+ * One of the two panels of the runtime's sessions (DESIGN §13), after the journal's: those outside canopy, or
+ * canopy's, the newest whose title holds every word, or at `text` the best matches of title and text, each with its
+ * snippet, each opening its run's page or giving the command that reopens it. None while `sessions.search` is `off`,
+ * or none matches, as a journal source with no hits has no panel. While the index may miss a session, still building
+ * or failed, a line under the hits says how far it has come.
+ */
+function SessionsFound({ q, whose }: { q: string; whose: SessionsWhose }) {
+    const { data } = useQuery(sessionsQuery({ whose, q, limit: SESSIONS_PER_SEARCH }))
+    if (data === undefined || data.search === 'off' || data.sessions.length === 0) {
+        return null
+    }
+    return (
+        <Panel data-testid={`search-sessions-${whose}`}>
+            <PanelHeader label={WHOSE_LABEL[whose]}>
+                <span className="flex items-center gap-3">
+                    {/* The same words on the Sessions page, where its filters and the longest list are. */}
+                    <Link
+                        to="/workspace/sessions"
+                        search={{ q, canopy: whose === 'canopy' ? true : undefined }}
+                        className="text-xs text-accent underline-offset-4 hover:underline"
+                    >
+                        find in Sessions
+                    </Link>
+                    <span className="readout text-xs text-muted-foreground">
+                        {/* At text the hits are ranked, a title's word over a message's: the best, not the newest. */}
+                        {data.more
+                            ? `${data.search === 'text' ? 'best' : 'newest'} ${data.sessions.length}`
+                            : data.sessions.length}
+                    </span>
+                </span>
+            </PanelHeader>
+            <RowList kind="session" className="divide-y">
+                <SessionRows sessions={data.sessions} words={data.words} />
+            </RowList>
+            {indexBehind(data) && (
+                <p className="border-t px-3 py-2 text-xs text-muted-foreground" data-testid="search-sessions-index">
+                    <SessionsIndexLine list={data} />
+                </p>
+            )}
+        </Panel>
+    )
+}
+
+/**
+ * A panel in place of the sessions' two when neither found one and the index of their text may have missed one: not
+ * built, still building, failed, or built under another `sessions.exclude`. It says how far the index has come, so no
+ * hit is not read as no such session. Nothing once the index is whole, as a source with no hits has no panel.
+ */
+function SessionsUnfound({ q }: { q: string }) {
+    // The two panels' own reads, by the same keys, so nothing is read twice.
+    const outside = useQuery(sessionsQuery({ whose: 'outside', q, limit: SESSIONS_PER_SEARCH })).data
+    const canopy = useQuery(sessionsQuery({ whose: 'canopy', q, limit: SESSIONS_PER_SEARCH })).data
+    if (outside === undefined || canopy === undefined) {
+        return null
+    }
+    if (outside.sessions.length > 0 || canopy.sessions.length > 0 || !indexBehind(outside)) {
+        return null
+    }
+    return (
+        <Panel data-testid="search-sessions-unfound">
+            <PanelHeader label="Sessions" />
+            {/* An empty row and a foot, as a sessions panel with hits has rows and a foot: what was not found, then
+                why that may not be the whole answer. */}
+            <Empty>
+                {outside.why_titles === null
+                    ? 'no session found yet: the index of what sessions said does not hold every one'
+                    : "no session's title holds every word"}
+            </Empty>
+            <p className="border-t px-3 py-2 text-xs text-muted-foreground" data-testid="search-sessions-index">
+                <SessionsIndexLine list={outside} />
+            </p>
+        </Panel>
     )
 }
 
@@ -110,7 +201,7 @@ function Row({ hit, words }: { hit: SearchHit; words: string[] }) {
                 <Label hit={hit} />
             </span>
             {/* Text, never markup; its URLs are not linked, since a snippet may cut one short. */}
-            <p className="text-sm break-words">
+            <p className="text-sm wrap-break-word">
                 <MarkedText text={hit.snippet} words={words} />
             </p>
             <Age at={hit.at} variant="ago" className="text-right" />

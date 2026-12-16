@@ -2,8 +2,10 @@
 
 A plan is measured once, from its original, the copy kept as its planner wrote it (`plans`), by `plan_metrics`: when
 its run records it (`keep`), and for any plan without a row of the current model's version, by the live tick, a few
-at a time (`fill`): plans recorded before the cache, and every plan again when the model changes. A plan that cannot be
-measured, its original gone or not the file written, keeps a row saying why, so it is not tried again.
+at a time (`fill`): plans recorded before the cache, and every plan again when the model changes. A plan from before
+canopy kept originals has none, and is measured from its own file while that is still the file its planner wrote, by
+its hash. A plan that cannot be measured, no file of it left as written, keeps a row saying why, so it is not tried
+again.
 
 A read never writes: `read` measures a plan with no current row from its file, as `fill` would, without keeping it, so
 the report is right before the tick catches up.
@@ -11,7 +13,7 @@ the report is right before the tick catches up.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, plan_metrics, plans, records
 
@@ -21,9 +23,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 #: How many plans one live tick measures at most, so a journal of many plans fills over a few ticks, not in one.
-FILL_LIMIT = 50
+FILL_LIMIT: Final = 50
 #: Why a plan could not be measured when its original is not the file its planner wrote, by its hash.
-CHANGED = "changed"
+CHANGED: Final = "changed"
 
 
 def read(conn: sqlite3.Connection, state_dir: Path, written: Sequence[records.Plan]) -> dict[int, plan_metrics.Metrics]:
@@ -80,10 +82,13 @@ def fill(conn: sqlite3.Connection, state_dir: Path, *, limit: int = FILL_LIMIT) 
     return len(due)
 
 
-# A plan measured from its original; else why it could not be: its original's problem, or `CHANGED`.
+# A plan measured from its original, or with none from its own file, which the operator may have edited since; else
+# why it could not be: the file's problem, or `CHANGED` when it is not the file its planner wrote.
 def _measure(state_dir: Path, plan: records.Plan) -> plan_metrics.Metrics | str:
-    path = plans.path_for(state_dir, plan.ticket_key, plan.run_id).with_name(plans.original_name(plan.run_id))
-    reading = plans.read(path)
+    path = plans.path_for(state_dir, plan.ticket_key, plan.run_id)
+    reading = plans.read(path.with_name(plans.original_name(plan.run_id)))
+    if reading.problem == "missing":
+        reading = plans.read(path)
     if reading.text is None:
         return reading.problem or "unreadable"
     if reading.sha256 != plan.sha256:
@@ -110,21 +115,34 @@ def _row(plan_id: int, measured: plan_metrics.Metrics | str) -> records.Insert[r
         code_blocks=measured.code_blocks,
         tables=measured.tables,
         diagrams=measured.diagrams,
+        steps=measured.steps,
+        decisions=measured.decisions,
     ).or_replace()
 
 
-# A row's measurements; its problem when it has one. The table's check keeps every measurement set when it has none.
+# A row's measurements; its problem when it has one. The table's check keeps every measurement set when it has none,
+# but on a row of a version before steps and decisions, which is not read.
 def _metrics(row: records.PlanMetric) -> plan_metrics.Metrics | str:
     if row.problem is not None:
         return row.problem
-    match (row.words, row.lines, row.code_blocks, row.tables, row.diagrams):
-        case (int() as words, int() as lines, int() as code_blocks, int() as tables, int() as diagrams):
+    match (row.words, row.lines, row.code_blocks, row.tables, row.diagrams, row.steps, row.decisions):
+        case (
+            int() as words,
+            int() as lines,
+            int() as code_blocks,
+            int() as tables,
+            int() as diagrams,
+            int() as steps,
+            int() as decisions,
+        ):
             return plan_metrics.Metrics(
                 words=words,
                 lines=lines,
                 code_blocks=code_blocks,
                 tables=tables,
                 diagrams=diagrams,
+                steps=steps,
+                decisions=decisions,
             )
         case _:
             return "unreadable"

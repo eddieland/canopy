@@ -20,8 +20,9 @@ canopy's by itself.
 The operator submits an epic's goal in their own words, naming its repositories and, if canopy is to file its
 tickets, the tracker project; `epic:N` names it afterwards (D075). Like a task (§36), it is private, its conversation
 never touches the tracker, and it never reaches the overseer. The submission authorizes its plan runs, and its text is
-the operator's instruction; replies, approvals, stopping it, and adding or removing a member take the same channels,
-each refused inside a tick or any run (TRUST_MODEL T1).
+the operator's instruction; replies, approvals, stopping it, adding or removing a member, and its attachments (§22),
+which its plan runs and every run of its members read as data, take the same channels, each refused inside a tick or
+any run (TRUST_MODEL T1).
 
 A **member** is a ticket the operator added, or one a filing run filed for it, at any time, before its plan or after.
 A ticket is a member of at most one epic, and at most `policy.max_epic_tickets` are members of one. Membership
@@ -75,8 +76,9 @@ approves it. A member of no entry, one touching security, credentials, destructi
 whose own setting asks for a plan, is never trivial.
 
 **Upward.** A member's plan whose `Decisions` depart from a contract or a requirement names those ids, and the harness
-raises `epic_drift` (§14). The operator settles it by approving the epic plan amended to the member's choice, approving
-the member's plan as written, which accepts the departure for it alone, or asking for a new plan of either.
+raises `epic_drift` (§14); such a plan waits on the operator, whatever `policy.planner_may_approve` says. The operator
+settles it by approving the epic plan amended to the member's choice, approving the member's plan as written, which
+accepts the departure for it alone, or asking for a new plan of either.
 
 ### When its plan changes
 

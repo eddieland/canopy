@@ -9,7 +9,7 @@ alone, so the cases here write the derivation's observations fresh at `NOW` and 
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
@@ -29,6 +29,7 @@ from tests.canopy.helpers import (
     messages,
     operator,
     overseer_calls,
+    proposed,
     raises,
     running_run,
     ticket_sets,
@@ -60,7 +61,20 @@ if TYPE_CHECKING:
     from tests.conftest import CanopyEnv, GitPool
 
 #: What the harness records for a ticket a worker of which is running.
-RUNNING = harness.Decision(KEY, Phase.RUNNING, "wait", "running: a worker of it is running")
+RUNNING: Final = harness.Decision(KEY, Phase.RUNNING, "wait", "running: a worker of it is running")
+#: What the harness records for a ticket the tracker says is closed.
+CLOSED: Final = harness.Decision(KEY, None, "done", "closed: the tracker says it is closed")
+#: What the harness records for an open ticket with no queue label that the query returned.
+UNLABELED: Final = harness.Decision(KEY, None, "skip", "not_labeled: open, with no queue label")
+#: The ticket that blocks KEY in the `blocked` cases.
+BLOCKER: Final = "PROJ-9"
+#: What the harness records for a ticket blocked by BLOCKER, which has no PR to stack on.
+BLOCKED: Final = harness.Decision(
+    KEY,
+    Phase.BLOCKED,
+    "wait",
+    f"blocked_by: {BLOCKER}; none of its open blockers has a PR to stack on",
+)
 
 
 @pytest.fixture
@@ -259,6 +273,180 @@ def test_a_closed_ticket_whose_pr_is_stale_or_unobserved_is_left_to_the_overseer
     assert decided(canopy_env) == []
 
 
+@pytest.mark.parametrize("pr", [pytest.param(None, id="no-pr"), pytest.param("closed", id="pr-closed")])
+def test_a_closed_ticket_is_the_harnesss_done(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    pr: str | None,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-11-10, M38): a PR closed unmerged holds no row of its own."""
+    if pr is not None:
+        db.set_unit(observed, KEY, str(canopy_env.root), "repo", pr_url=PR)
+        observe_pr(observed)
+        observed.execute("UPDATE observed_prs SET state = ?", (pr,))
+    observed.execute("UPDATE observed_tickets SET state = 'closed'")
+    observed.commit()
+    assert decided(canopy_env) == [CLOSED]
+
+
+def test_a_closed_ticket_whose_pr_holds_a_row_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # Its PR merged: `merged` is not a row the harness decides, so the ticket is the overseer's (DESIGN §37).
+    db.set_unit(observed, KEY, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(observed)
+    observed.execute("UPDATE observed_prs SET state = 'merged'")
+    observed.execute("UPDATE observed_tickets SET state = 'closed'")
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.MERGED,)
+    assert decided(canopy_env) == []
+
+
+def test_an_unlabeled_ticket_the_query_returned_is_the_harnesss_skip(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Its row, `none`, was measured right (MEASUREMENTS 2026-11-10, M38)."""
+    observed.execute("UPDATE observed_tickets SET labels = '[]'")
+    query_read(observed, [KEY])
+    observed.commit()
+    assert decided(canopy_env) == [UNLABELED]
+
+
+def test_an_unlabeled_ticket_the_query_did_not_return_is_let_go_undecided(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # The state block leaves it out (`phases.let_go`), so no one owes it a decision (DESIGN §17).
+    observed.execute("UPDATE observed_tickets SET labels = '[]'")
+    query_read(observed, [])
+    observed.commit()
+    assert decided(canopy_env) == []
+
+
+def test_an_unlabeled_ticket_whose_pr_holds_a_row_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    db.set_unit(observed, KEY, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(observed)
+    check(observed, "build", "completed", "success")
+    observed.execute("UPDATE observed_tickets SET labels = '[]'")
+    query_read(observed, [KEY])
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.GREEN_UNREVIEWED,)
+    assert decided(canopy_env) == []
+
+
+@pytest.fixture
+def blocked(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> sqlite3.Connection:
+    """KEY, with no branch, blocked by BLOCKER, observed open and with no PR, so there is none to stack on.
+
+    Returns the journal.
+    """
+    branches_read(observed)
+    observed.execute("UPDATE observed_tickets SET blockers = ? WHERE key = ?", (f'["{BLOCKER}"]', KEY))
+    observe_ticket(observed, BLOCKER, labels={})
+    observed.commit()
+    assert held_rows(canopy_env) == {(KEY, None): (Phase.BLOCKED,)}
+    return observed
+
+
+def test_a_blocked_ticket_with_no_blocker_to_stack_on_is_the_harnesss_wait(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-12-02, M38), and the overseer records the same `wait` (§10)."""
+    assert decided(canopy_env) == [BLOCKED]
+
+
+@pytest.mark.parametrize("state", ["open", "closed"])
+def test_a_blocked_ticket_whose_blocker_has_a_pr_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+    state: str,
+) -> None:
+    """Whether to stack on an open one is judgment; one closed unmerged wants the overseer's `needs_author` (§10)."""
+    db.set_unit(blocked, BLOCKER, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(blocked)
+    blocked.execute("UPDATE observed_prs SET state = ?", (state,))
+    blocked.commit()
+    assert held_rows(canopy_env)[KEY, None] == (Phase.BLOCKED,)
+    assert decided(canopy_env) == []
+
+
+def test_a_blocked_ticket_whose_blockers_unit_names_no_pr_is_the_harnesss_wait(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+) -> None:
+    """A URL that names no PR is never observed, so the overseer could not stack on it either (DESIGN §10)."""
+    db.set_unit(blocked, BLOCKER, str(canopy_env.root), "repo", pr_url=WORKER_PR)
+    blocked.commit()
+    assert decided(canopy_env) == [BLOCKED]
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_blocked_ticket_that_needs_a_plan_waits_too_with_no_blocker_to_stack_on(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+    *,
+    approved: bool,
+) -> None:
+    """Its plan is dispatched only with a blocker to stack on, at that blocker's branch (DESIGN §10, §25)."""
+    canopy_env.configure(canopy_env.shared_file, {"policy": {"plan": "approve"}})
+    if approved:
+        run_id = proposed(blocked, context(canopy_env).state_dir)
+        db.finish_run(blocked, "runs", run_id, RunStatus.DONE, None)
+        blocked.commit()
+        assert operator("plan", KEY, "--approve") == 0
+    assert decided(canopy_env) == [BLOCKED]
+
+
+def test_a_blocked_ticket_that_needs_a_plan_is_the_overseers_once_its_blocker_has_a_pr(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+) -> None:
+    """The overseer may plan it at the blocker's branch, then stack its implement (DESIGN §10)."""
+    canopy_env.configure(canopy_env.shared_file, {"policy": {"plan": "approve"}})
+    db.set_unit(blocked, BLOCKER, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(blocked)
+    check(blocked, "build", "completed", "success")
+    blocked.commit()
+    assert decided(canopy_env) == []
+
+
+def test_a_blocked_ticket_with_another_row_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+) -> None:
+    # A public ticket's `needs_human` rests on the tracker's label, a row not enabled (DESIGN §37).
+    blocked.execute(
+        "UPDATE observed_tickets SET labels = ? WHERE key = ?",
+        (f'[{{"name": "{LABEL}", "added_at": null}}, {{"name": "needs-human", "added_at": "{FRESH}"}}]', KEY),
+    )
+    blocked.commit()
+    assert held_rows(canopy_env)[KEY, None] == (Phase.BLOCKED, Phase.NEEDS_HUMAN)
+    assert decided(canopy_env) == []
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_its_done_marks_the_ticket_done_only_in_a_live_tick(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    *,
+    dry_run: bool,
+) -> None:
+    # As the overseer's `ticket set` in a dry run: the first live tick would otherwise never see the ticket (D036).
+    with in_tick(conn, dry_run=dry_run) as tick_id:
+        harness.record(conn, tick_id, str(canopy_env.root), [CLOSED])
+    [decision] = harness.recorded(conn, tick_id)
+    assert (decision.action, decision.rationale, decision.decider) == ("done", CLOSED.rationale, Decider.HARNESS)
+    ticket = db.get_ticket(conn, KEY)
+    assert ticket is not None
+    assert bool(ticket.done) is not dry_run
+
+
 def test_a_ticket_with_an_item_the_overseer_holds_is_the_harnesss_and_the_item_stands(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,
@@ -291,7 +479,7 @@ def test_its_attention_items_are_marked_its_own_and_are_not_its_decisions(scenar
 
 
 #: What the overseer records about a ticket, through each of its tools.
-VERBS = {
+VERBS: Final = {
     "decide": decides(KEY, "wait", "r"),
     "dispatch": dispatches(),
     "attention": raises(KEY, "needs_author", "d"),

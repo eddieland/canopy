@@ -7,13 +7,14 @@ The tools are `decide`, `attention`, and `ticket-set` (DESIGN §27); the operato
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
-from importlib.metadata import version
 from pathlib import Path
+from typing import Final
 
 import pytest
 
 from canopy.core import db
 from canopy.core.vocab import TickStatus
+from canopy.infra import distribution
 from canopy.loop import attention
 from canopy.runtime.report import Usage
 from tests.canopy.helpers import (
@@ -34,11 +35,11 @@ from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
 from tests.conftest import TRACKER_SOURCE, GitPool
 
 #: A review cursor as canopy keeps one: the newest handled item's journal number (DESIGN §35).
-REVIEWED: Mapping[str, str] = {"review": "4127"}
+REVIEWED: Final[Mapping[str, str]] = {"review": "4127"}
 
 
 #: Each tool that takes a ticket's key, as a call of it that names the key given.
-KEYED: Mapping[str, Callable[[str], Called]] = {
+KEYED: Final[Mapping[str, Callable[[str], Called]]] = {
     "dispatch": dispatches,
     "decide": lambda key: decides(key, "wait", "r"),
     "attention": lambda key: raises(key, "needs_author", "d"),
@@ -238,7 +239,7 @@ def test_decisions_prints_a_ticks_plan(scenario: Scenario) -> None:
 
     lines = scenario.operator("decisions", str(first)).out.splitlines()
     assert lines[0].startswith("Tick 1: ok (dry run), started ")
-    assert lines[0].endswith(f" ago) on canopy {version('canopy')}")
+    assert lines[0].endswith(f" ago) on canopy {distribution.version()}")
     assert lines[1] == "  dry run; 2 decisions"
     assert lines[-3:] == [
         "Decisions (2):",

@@ -57,17 +57,25 @@ Controls:
   one of `tracker.labels`, and whose replies count for resuming blocked work
   (`trust.authorized_repliers`). All other text is data. Prompts say so.
 - canopy has no tracker code, so it reads labels only through a `tracker` source, and a live tick showed an overseer
-  can skip its label check for a ticket the journal remembers (D051). A dispatch refuses without a `label` naming one of
-  `tracker.labels`; that is a recorded claim a harness guard checks against config, not proof the label is on the
-  ticket. Where a `tracker` source observes the ticket, it is checked against the observation too (below). The
-  independent check is the worker's: every worker prompt has it re-read the ticket's labels and stop,
-  changing nothing, without one, and a worker prompt that cannot carry the labels is refused. Both checks are agent
-  judgment, so they reduce the chance of unlabeled work rather than exclude it; human review of every PR remains.
+  can skip its label check for a ticket the journal remembers (D051). A dispatch of a public ticket is refused unless
+  the source's fresh observation of it carries one of `tracker.labels`: a `label` the overseer names must be one it
+  observed, and one it leaves out is taken from the observation, so the guard is in code rather than a claim. It
+  proves the label was there when last read, not that it still is. The independent check is the worker's: every
+  worker prompt has it re-read the ticket's labels and stop, changing nothing, without one, and a worker prompt that
+  cannot carry the labels is refused. That check is agent judgment, so together they reduce the chance of unlabeled
+  work rather than exclude it; human review of every PR remains.
 - An approved plan (DESIGN §25) is data, not an operator instruction. A planner wrote it from ticket text, which anyone
   who can edit the ticket shapes, so the operator's approval authorizes the `implement`, not what the plan's text asks
   for. A worker's prompt names its copy and gives its outline, never its text, and says the prompt's obligations come
   before it, as before the standing instructions; a plan cannot widen what a worker may do. The worker reads the
   approved text alone: `_run` checks the file against the hash the operator approved before it writes the copy.
+- A session's title, which `sessions.search` keeps (DESIGN §13), is whatever the runtime made of the session's first
+  words or a run named it, ticket and PR text among them: data, kept on one line, bounded, with every control and
+  hidden character dropped, rendered as text, and put in no prompt. A search of titles is words found as text, never
+  a pattern, and no agent canopy runs can list or search them. At `text`, a hit's snippet is the same: whatever an
+  agent wrote or a tool read, ticket and PR text among it, read from the runtime's record when the search is made,
+  on one line, bounded, nothing hidden in it, its words marked as data beside the text, never markup, rendered as text,
+  and put in no prompt. A query is words, each matched as a word, never the index's query syntax.
 - Workers can push only to `trust.branch_prefix` branches, with one exception: the head branch of an open PR the
   operator authored and labeled with one of `tracker.labels` (PR-scoped work, ROADMAP M14, D056). Enforced by the
   worker prompt and by repository branch protection, which the operator must configure. canopy `init` prints the
@@ -90,6 +98,16 @@ Controls:
   PR; neither has a narrower name to deny: where they are granted, keeping them to labels and the PR's own text is the
   prompt's. Jira's issue edit cannot change status. Label writes replace the whole set and are not atomic; the
   tracker skills read the set immediately before writing it.
+- With `trust.done_comment` (private, off by default; DESIGN §46), the harness posts one comment of its own on a
+  public ticket it marks done, as the operator (T5): the one text canopy posts that the operator did not send word for
+  word. It is fixed words in code, naming the ticket's PRs, with the workers' marks, so no reader, canopy's or another
+  loop's, takes it for an authorized reply (D069); no model writes it, and it holds nothing the tracker acts on. The
+  done mark is the overseer's word, so the comment is noted only where the harness's own journal agrees: the `tracker`
+  source last saw the ticket open, and the `vcs` source saw each of its units' PRs merged. It goes through the
+  `tracker` source's `post_cmd` (T2), never an agent, at most once a ticket: a post whose outcome is unknown is not run
+  again. Residual: a unit's PR is a worker's word until a source reads it, so a steered worker that names someone
+  else's merged PR as its own, with an overseer that then marks the ticket done, gets the comment posted on a ticket
+  whose work did not merge; it says only that the PR merged, names it, and closes nothing.
 - Authorized repliers are matched on the tracker's stable account id, never a display name, whatever the tracker.
 - The overseer's state block carries what canopy's connectors observed (DESIGN §30): each ticket marked a candidate or
   not in code from its observed labels and state, a non-candidate by key and why with none of its text, and a
@@ -100,7 +118,8 @@ Controls:
   again, of a candidate the block listed to the overseer this tick alone, cut and marked as the block shows them, and
   records nothing; it refuses a ticket the harness decided, one the block lists no text of, and a key the journal
   lacks. The `dispatch` tool checks the overseer's claims against them in code
-  (DESIGN §7), before its other guards: the label must be one observed on the ticket, a `resume` for `reply` must cover
+  (DESIGN §7), before its other guards: a queue label must be observed on the ticket (a `label` the overseer leaves
+  out is taken from there), a `resume` for `reply` must cover
   a new comment by an authorized replier that is not a worker's or a new operator message, a `resume` for `review` must
   cover a trusted reviewer's item, or anyone else's only with an operator message after it (`unauthorized`), and each
   cursor, a tick's `ticket-set` included, must name an item observed and shown (`unobserved`). A `resume`'s
@@ -129,16 +148,24 @@ Controls:
   local store's database or starts a server of its own, leaves the ticket the worker's word, so a steered worker could
   name another ticket the journal holds: a listed author's comment on its artifact would then steer that ticket's next
   worker, and anyone else's would raise an item about it.
-- The harness records the decisions that need no judgment itself, before the overseer runs (DESIGN §37): today only
-  `wait`, for a ticket whose worker is running and for a private ticket's question the operator has not answered,
-  each read from the journal, and only when every row the derivation finds for the ticket and its units is one of
-  these, none stale. Such a ticket's text reaches no overseer that tick, and whatever the overseer records about it, a
-  decision, dispatch, attention item, or `ticket-set`, is refused `decided`, so a steered overseer cannot overrule the
-  harness; an item the overseer raised on it stands until the overseer is given the ticket again, or it is done or
-  stopped. Residual: the harness reads the absence of every other row from the
-  derivation, so a row it misses waits until the overseer is given the ticket again. Its dispatches carry no
-  model-written context: today it starts only a due chore with no `when`, whose `chore-run` and `chore-wait` the
-  overseer is refused `decided`, and no ticket's run, since each rests on an observation.
+- The harness records the decisions that need no judgment itself, before the overseer runs (DESIGN §37): today `wait`,
+  for a ticket whose worker is running and for a private ticket's question the operator has not answered, each read from
+  the journal, and `done` for a ticket the `tracker` source read closed and `skip` for one it read open with no queue
+  label that the query returned, each with no worker of it running and none of its units holding a row; and only when
+  every row the derivation finds for the ticket and its units is one of these, none stale. Such a ticket's text reaches
+  no overseer that tick, and whatever the overseer records about it, a decision, dispatch, attention item, or
+  `ticket-set`, is refused `decided`, so a steered overseer cannot overrule the harness; an item the overseer raised on
+  it stands until the overseer is given the ticket again, or it is done or stopped. Residual: the harness reads the
+  absence of every other row from the derivation, so a row it misses waits until the overseer is given the ticket again;
+  and a tracker that reports a ticket closed ends canopy's work on it, as the overseer reading the same observation
+  would, until the operator forgets the ticket. Its dispatches carry no model-written context: today it starts only a
+  due chore with no `when`, whose `chore-run` and `chore-wait` the overseer is refused `decided`, and the review the
+  operator requested of a PR that is no ticket's, at the head the `vcs` source read, under every guard of a review
+  (§21), whose `review-run`, `review-wait`, and `review-end` the overseer is refused `decided`; and no ticket's run,
+  since each rests on an observation. It ends such a request when the source read its PR merged or closed, or in no
+  repository of the workspace. Residual: a `vcs` source that reports a PR merged or closed that is not ends the
+  request with no review, as an overseer reading the same observation would, and the PR's page shows why; it costs a
+  review and adds none.
 - The attention items that need no judgment (`needs_reviewer`, `ready_to_merge`, `untrusted_review`, `attempt_limit`,
   `review_failed`, `review_limit`, `plan_review`, `plan_changed`) are the harness's, raised from the journal and the
   observations in its own words, and kept while an observation they rest on is stale (DESIGN §14). The overseer is
@@ -161,14 +188,16 @@ Controls:
   shown to the operator as text, bounded and with every control character dropped, at the terminal (`canopy show
   --diff`) as on a page, and put in no agent's prompt or state block. Its range is the harness's own reads of commits,
   never the agent's word; `canopy show run:ID`, which an agent may read through `show-run`, names the commits and the
-  files' paths, never a diff's text.
+  files' paths, never a diff's text. Its commits' subjects are a worker's text too, kept cut with every hidden
+  character named and shown to the operator alone: `canopy show` run inside a tick or a run, and `show-run`, print
+  how many commits there were and no subject.
 - Review feedback from anyone not in `trust.trusted_reviewers` (private, empty by default) starts no run on its own
   (D089). The overseer records `untrusted_review` and keeps its `review` cursor before it until the operator answers in
   canopy, with `canopy reply` or the web UI; the `resume` worker addresses such a comment only as an operator message
   about it says, and is told who is trusted. Where the `vcs` source observes the PR, the harness checks this too
-  (above); elsewhere both checks are agent judgment, as label checks are (D051). canopy's own reviewer is trusted
-  only when the list names `canopy:review`, and is known only from its journal: it posts nothing, so nothing on a PR
-  can claim to be it.
+  (above); elsewhere both checks are agent judgment, as the worker's label check is (D051). canopy's own reviewer is
+  trusted only when the list names `canopy:review`, and is known only from its journal: it posts nothing, so nothing
+  on a PR can claim to be it.
 - With `policy.feedback_plan = "approve"` (DESIGN §32, private), D089's gate becomes the operator's approval of a
   feedback plan, checked in code: every `resume` but one for `no_pr` alone is refused (`unplanned`) until the ticket
   has an approved feedback plan no `resume` has spent, and `plan_changed` once its file differs from the hash approved.
@@ -222,10 +251,10 @@ Controls:
   controls a listed tracker account can answer and resume the ticket's worker as the operator; the words are on the
   tracker, where the operator wrote them; and an edit after canopy read the comment keeps the first words. With
   `tracker.private`
-  set (private), a labeled ticket canopy never ran is started by its first dispatch instead, on the overseer's
-  `label` claim, which the harness checks against config as for any public dispatch (D119). No worker re-reads the
-  labels for it, then or later, and removing the label does not stop it: an overseer that claims a label a ticket
-  does not carry starts it for good, with nothing but its own read to catch it, until the operator runs `canopy stop`.
+  set (private), a labeled ticket canopy never ran is started by its first dispatch instead, on a queue label the
+  harness checks against the observation and config as for any public dispatch (D119). No worker re-reads the
+  labels for it, then or later, and removing the label does not stop it: a label removed since the source's last read
+  starts it for good, with nothing but that read to catch it, until the operator runs `canopy stop`.
   That is the switch's residual, beside D051's; `canopy show` and the dispatch's decision name such a start.
   A dispatch checks the start record in code, in the transaction that inserts the run, so it needs no `label`, and
   `_run` reads it again before the worker starts. A stopped ticket is dispatched by nothing, whatever
@@ -290,16 +319,24 @@ Controls:
   it `proposed`: no agent approves an epic's plan. Only the operator approves one, by `canopy plan epic:N
   --approve`, replies to ask for the next, registers members against its entries, and stops the epic, by `canopy stop
   epic:N`, so no tick plans it again, each refused as `inside_run`. Stopping one leaves its members as they are.
-  A member's planner reads its epic's approved plan from a copy checked against the hash the operator approved, and
-  is not run when it no longer matches; the epic's plan describes the work, as the ticket does, and widens nothing a
-  planner or a worker may do. A re-approval's ids are compared, as data, with the plan approved before it; a member
-  the change reaches is told the changed ids as data, never an instruction, and no run in flight is paused.
+  A member's planner, and its `implement` and `resume` after it, read its epic's approved plan from a copy checked
+  against the hash the operator approved, ignored by git where the run starts and removed before its slot goes back,
+  and none is run when it no longer matches; the epic's plan describes the work, as the ticket does, and widens nothing
+  a planner or a worker may do. An entry's `trivial` mark is its planner's word, which counts only in a plan the
+  operator approved and while `policy.planner_may_approve` is on: a member whose every entry it marks skips a plan of
+  its own, the operator's approval of the epic's plan standing for it, never one the operator asked to plan. Where a
+  member's plan departs from the epic's, the ids its result names are its word, data: canopy keeps only those the epic
+  plan holds and raises `epic_drift` naming them, and such a plan is never approved on its planner's word. A
+  re-approval's ids are compared, as data, with the plan approved before it; a member the change reaches is told the
+  changed ids as data, never an instruction, and no run in flight is paused.
 - Attachments (DESIGN §22, ROADMAP M63) are written and removed only through `runs/attachments.py` by a channel that
   authenticated the operator: `canopy attach` and `canopy detach` in the operator's shell, or the web UI behind the
-  listener secret (T8), each refused as `inside_run`, on a ticket canopy knows or a task not stopped. An attachment's
-  text is what someone sent the operator, so it is data, never an instruction: what to do with it is the operator's
-  reply or the task's text. It is kept as a plan is (T2), in the operator-only state directory, and only a run's copy
-  of it, which the run's prompt names as data, reaches an agent.
+  listener secret (T8), each refused as `inside_run`, on a ticket canopy knows or a task or an epic not stopped. An
+  attachment's text is what someone sent the operator, so it is data, never an instruction: what to do with it is the
+  operator's reply, or the task's or the epic's text. It is kept as a plan is (T2), in the operator-only state
+  directory, and only a run's copy of it, which the run's prompt names as data, reaches an agent. An epic's reaches its
+  plan runs and every run of its members, so a member's worker, public or private, can quote it as it can its own
+  ticket's; membership stays the operator's word alone (DESIGN §43).
 - Ticket notes (DESIGN §28, ROADMAP M50), with `memory.ticket_notes` at `use`: a worker may write notes its own
   ticket's later `implement` and `resume` runs read as data, the same exposure as its reports in
   `{{PREVIOUS_RUNS}}`, with one new property: a note outlives the tracker comment that steered it, bounded by the
@@ -345,7 +382,8 @@ Controls:
   line that looks like the hook's, and a forged one can only ask the agent to check its own diff against a list it
   already holds.
 - Each agent's model (DESIGN §13, M58), and the variant it runs at, is the operator's choice alone: `runtime.models`
-  and a chore's `model`, both private (T7), which canopy writes into the agent's definition, or for one ticket's worker,
+  and a chore's `model`, both private (T7), which canopy writes into the agent's definition, the first also set a
+  role at a time from the web UI's settings page (T8), or for one ticket's worker,
   planner, or reviewer an override of the model, at one of its variants or none, set with `canopy model` or the
   ticket's page (T8), or for the reviews of a PR they requested `canopy start URL --review --model` or the web UI
   (T8), each of which refuses inside a tick or a run and refuses a model the runtime does not list, or a variant
@@ -489,9 +527,17 @@ Controls:
 - Listeners follow T8. No outbound calls from the harness except through the
   configured commands, and one the operator turns on in their own config: `telemetry.traces` or `telemetry.metrics`
   set to `"otlp"` posts canopy's spans or metrics, which hold its own facts and never text it read, a metric's labels
-  only words of its closed vocabularies and configured models (D132), to the OTLP/HTTP endpoint they name, from
+  only words of its closed vocabularies and configured models (D132), under a resource naming canopy, its version, a
+  random id for the workspace, never its path, and only the attributes the operator adds, in their private
+  `telemetry.resource` or as `OTEL_RESOURCE_ATTRIBUTES` in canopy's own environment, to the OTLP/HTTP endpoint they
+  name, from
   `infra/otlp.py` alone, through no proxy, following no redirect and carrying no credential; a shared workspace file
-  can set none of these keys.
+  can set none of these keys. `canopy health`, when the operator runs it and never in a tick or a run, asks the git
+  URL canopy was installed from, as its own install metadata records it, which commit a branch is at (`git
+  ls-remote`, through `procs`, from an empty directory outside any repository, so no repository's config applies,
+  with no credential helper, no redirect followed, and git asking no one for credentials, so over HTTPS it carries no
+  credential): it sends nothing of canopy's and reads only commit ids, and no config, journal, or agent can name that
+  URL.
   canopy ships programs that make the others, each a separate distribution it runs only as a command.
   The Slack sink (DESIGN §20) runs only as a sink the operator configured, and reads its webhook or bot token from an
   operator-only file of its own, never from canopy's config, argv, journal, or logs; `canopy-connect-slack`, which
@@ -504,7 +550,11 @@ Controls:
   never reads it.
   `canopy-connect-jira` (DESIGN §30) reads an email and API token from an operator-only file of its own, held to the
   Slack sink's checks, never from canopy's config, argv, journal, or logs, and sends them only to the Jira site the
-  operator names, over https, following no redirect, through `canopy-http` (D130). Lint bans network modules in the
+  operator names, over https, following no redirect, through `canopy-http` (D130). `canopy-post-jira`, a Jira
+  `tracker` source's `post_cmd` where the operator sets one, reads the same file and sends it the same way: its one
+  write is a comment on the ticket its request names, at that site, never a transition, an edit, or a label, and one
+  that may have reached Jira is never sent again. An API token carries the whole account, so what keeps the write to
+  a comment is this program, not the token. Lint bans network modules in the
   harness (`urllib.request`, `http.client`, `socket`) but for `infra/otlp.py`'s one import of `urllib.request`, and
   `test_layers.py` bans `canopy-http`, httpx2, and any import of these programs, so the process that holds the journal
   and enforces the guards opens no connection but that export, and reads no token or sink's secret.
@@ -531,7 +581,8 @@ Controls in code, not prompts:
 - A run's progress (DESIGN §41) neither extends a run nor holds a slot: what an agent says of where it stands changes
   no guard.
 - The clock (DESIGN §33) is advice, not a limit: near its timeout an agent hears the minutes left, from the same clock
-  the harness kills it by, and nothing it does with them extends the run or holds off the kill.
+  the harness kills it by, and nothing it does with them extends the run or holds off the kill. The clock ends a shell
+  command short of the kill by cutting its call's timeout, and never lengthens one.
 - A tick that cannot acquire the lock exits immediately.
 - Reviews: one `done` review per commit, or per commit and persona for a request naming several (DESIGN §31), each
   counting toward `policy.max_reviews_per_pr` per PR (raised only by the operator, in config or
@@ -547,9 +598,9 @@ Controls in code, not prompts:
 - Chores: a chore runs no more often than its `every_minutes`, never twice at once, and never more than
   `capacity.max_chores` chore runs at once, each with its own timeout (DESIGN §19).
 - The harness's dispatches (DESIGN §37): made after the overseer, by the same guards as the overseer's and counted in
-  every limit, cooldown, and capacity, and none in a dry run. An overseer's dispatch that would leave fewer workers
-  free than the harness's runs ranked above it in §7's order hold is refused `reserved`, so new work cannot take the
-  capacity of work in flight.
+  every limit, cooldown, and capacity, and none in a dry run. An overseer's dispatch or review that would leave fewer
+  workers, or review runs, free than the harness's runs and reviews ranked above it in §7's order hold is refused
+  `reserved`, so new work cannot take the capacity of work in flight or of a review the operator requested.
 - A tick whose block leaves the overseer nothing to judge runs none and spends nothing (DESIGN §6): it makes only the
   harness's dispatches, under the guards above, and the disk check still holds them. It is paced as any tick is, by
   `loop.min_gap_minutes` and every wake, and leaves idle pacing's count as it was.
@@ -569,10 +620,11 @@ Controls in code, not prompts:
   each with the worker's timeout. A member's `implement` on a ticket with no branch, whose approved plan a change of
   its epic's plan reached, is refused (`epic_changed`), whatever the overseer asks for, until the operator approves
   the plan again or asks for a new one.
-- Attachments (DESIGN §22): only UTF-8 text with no NUL, at most `policy.max_attachments` files on one ticket or task
-  (5 by default), each at most `policy.max_attachment_kib` (512) and all together at most
+- Attachments (DESIGN §22): only UTF-8 text with no NUL, at most `policy.max_attachments` files on one ticket, task,
+  or epic (5 by default), each at most `policy.max_attachment_kib` (512) and all together at most
   `policy.max_attachments_total_kib` (1024), each under a ceiling in code (20 files, 1024 and 4096 KiB), and the
-  workspace file may only lower them. A file over its bound is refused without being read whole.
+  workspace file may only lower them. A file over its bound is refused without being read whole. A member's run
+  carries its ticket's and its epic's, each within its own limits.
 - Plans: a plan run holds a slot within `capacity.max_workers`, has the worker's timeout, and counts toward
   `policy.max_plan_attempts` per ticket, never reset, raised only by the operator, in config or per ticket with
   `canopy grant KEY plan` (DESIGN §25). A plan waiting on the operator holds no slot. The plan gate is a guard in code:
@@ -590,6 +642,10 @@ Controls in code, not prompts:
   run that rewrote its slot's git reported, is not recorded, and the harness raises `follow_up_unrecorded` naming it.
   None of them starts a run: each waits for a human's label or start, so the bounds only keep the operator's list
   short.
+- The index of sessions' words (DESIGN §13), at `sessions.search = "text"`: each step of keeping it takes new sessions
+  for a bounded time and reads each session's text within a bound of its own, so the loop's wait still ends when it is
+  due; each message and each session is indexed up to a bound in size, and a hit past one says it was cut, so no
+  session a run wrote fills the disk. `canopy gc --dry-run` reports the index's size.
 
 ### T4. Damage to the operator's machine
 
@@ -614,48 +670,65 @@ Controls now:
   a repository's definition of the same agent, allowing a command canopy's
   denies, does not make it run.
 - canopy's own code runs inside every agent process that loads its definitions: canopy's plugin, whose jobs are the
-  clock, the split, the nudge for a stale update and the answer to its question (DESIGN §41), asking a run the
-  operator stopped to wrap up (§22), telling a run that a message from the operator waits (§44), moving a shell
-  command's
-  leading `cd` into its working directory, and, under OpenCode 2, holding a session's first prompt until its MCP tools
-  are registered and explaining a call its permission rules refuse (DESIGN §33), from the snapshot. canopy takes the
-  snapshot's write permission away once it is written, the operator's included, so no run changes it through its
-  permissions or its sandbox, and the runtime installs nothing into it. The plugin reads four variables,
-  `CANOPY_DEADLINE`, `CANOPY_RUN_ID`, `CANOPY_ANSWERS`, and `CANOPY_PLAN`, the clock, the system prompt the runtime hands
-  it, which it cuts in two without changing its text, each tool call's tool and session, which the nudge counts in its
+  clock, the nudge for a stale update and the answer to its question (DESIGN §41), asking a run the operator stopped to
+  wrap up (§22), telling a run that a message from the operator waits (§44), moving a shell command's leading `cd` into
+  its working directory, holding a session's first prompt until its MCP tools are registered, and explaining a call its
+  permission rules refuse (DESIGN §33), from the snapshot. canopy takes the snapshot's write permission away once it is
+  written, the operator's included, so no run changes it through its permissions or its sandbox, and the runtime
+  installs nothing into it. The plugin reads four variables, `CANOPY_DEADLINE`, `CANOPY_RUN_ID`, `CANOPY_ANSWERS`, and
+  `CANOPY_PLAN`, the clock, a shell call's timeout, each tool call's tool and session, which the nudge counts in its
   session, the step titles of a `status` call in a run that follows a plan, which the nudge restates with the plan's
-  path, so its line carries only canopy's words and the worker's own,
-  three files, the answer, the ask to wrap up, and the mark of the newest message, an id and nothing of its text,
-  canopy writes in the run's answers directory, through the runtime's own
-  `node:fs`, and under OpenCode 2 the runtime's MCP servers' states and its tools' names, and a refused call's
-  permission and resources, whose reason, what the agent is told of the refusal, it sets; it writes no file, refuses no
-  call, grants no tool, and catches its own errors. The one call it changes is a shell command that opens with
-  `cd <dir> &&`, whose directory becomes the call's working directory, which the runtime's `external_directory` rule
-  then checks, with the rest of the command from it, as it checks any call's: so the plugin reaches nothing the `cd`
-  could not. A repository's own plugins already load in the same process (T7). The answers directory is the run's
-  own, in the state directory beside its other files, made before the agent starts and removed once it ends; a
-  sandboxed run may read it and nothing else of the state directory, and write none of it (§24); a one-off task's
-  run has one too, for the operator's messages to it. An unsandboxed run could write the ask to wrap up, as it could
-  any of the operator's files; it could only tell itself to end early, keeping its work. canopy's `messages` tool,
-  beside `status` on the run's own server, reads the messages' file in the same directory and writes nothing; it
-  opens no journal, so a sandboxed run, and the servers it starts, reach no more than before.
+  path, so its line carries only canopy's words and the worker's own, three files, the answer, the ask to wrap up, and
+  the mark of the newest message, an id and nothing of its text, canopy writes in the run's answers directory, through
+  the runtime's own `node:fs`, whether a directory a shell command's leading `mkdir -p` names, inside the agent's
+  directory, is there, the runtime's MCP servers' states and its tools' names, and a refused call's permission and
+  resources, whose reason, what the agent is told of the refusal, it sets; it writes no file, refuses no call, grants no
+  tool, and catches its own errors. The one call it changes is a shell call, in two ways. One whose command opens with
+  `cd <dir> &&` has that directory made the call's working directory, which the runtime's `external_directory` rule then
+  checks, with the rest of the command from it, as it checks any call's: so the plugin reaches nothing the `cd` could
+  not. A `mkdir -p <dir> &&` before that `cd` is dropped only when the directory is already there, so the command does
+  what it did. And one that names a timeout its command would outlast the run by has that timeout cut, so that the
+  runtime ends the command before canopy's kill would: the plugin only ever shortens a timeout the call names, so the
+  command runs no longer than it would have and reaches nothing more (T3). A repository's own plugins already load in
+  the same process (T7). The answers directory is the run's own, in the state directory beside its other
+  files, made before the agent starts and removed once it ends; a sandboxed run may read it and nothing else of the
+  state directory, and write none of it (§24); a one-off task's run has one too, for the operator's messages to it. An
+  unsandboxed run could write the ask to wrap up, as it could any of the operator's files; it could only tell itself to
+  end early, keeping its work. canopy's `messages` tool, beside `status` on the run's own server, reads the messages'
+  file in the same directory and writes nothing; it opens no journal, so a sandboxed run, and the servers it starts,
+  reach no more than before.
 - canopy's git hooks, from the same snapshot, run in every worker's git (T5). Their `pre-push` holds a worker's first
-  push of a stretch for its repository's checklist (DESIGN §42): it reads one more file, the slot's list in the run's
-  answers directory, which the run cannot write, and writes one marker, the run's id and the time, in the slot's own
-  git directory, which a sandboxed run may write and nothing on the host reads. Beside it, it notes the commit each
-  time it shows the list and each push it lets through after a hold, which the harness reads as the run ends, to keep
-  the diff of what the run changed after the list: untrusted, bounded, read through no link, a line not the run's or
-  naming no commit skipped, and each commit diffed by the harness's git with no driver or textconv, so a forged note
-  can only misrecord that diff, never run anything or reach past the slot. The push it holds is only delayed: the
-  next of the same run goes through, the repository's own `pre-push` with it, and none is held in the run's last
-  stretch (§33). What it cannot read or write lets the push through. It is a reminder, not a guard: `--no-verify`
-  skips it, as it skips the repository's own hooks.
+  push of a stretch for its repository's checklist (DESIGN §42): it reads the slot's list in the run's answers
+  directory, and its items one by one beside it, which the run cannot write, and writes one marker, the run's id and the
+  time, in the slot's own git directory, which a sandboxed run may write and nothing on the host reads. Beside it, it
+  notes the commit each time it shows the list and each push it lets through after a hold, which the harness reads as
+  the run ends, to keep the diff of what the run changed after the list: untrusted, bounded, read through no link, a
+  line not the run's or naming no commit skipped, and each commit diffed by the harness's git with no driver or
+  textconv, so a forged note can only misrecord that diff, never run anything or reach past the slot. It notes too which
+  items each push asked, by the paths the push changes, which a forged note can only turn from the run's own `n/a` or
+  silence into `unasked`. The push it holds is only delayed: the next of the same run goes through, the repository's own
+  `pre-push` with it, and none is held in the run's last stretch (§33). What it cannot read or write lets the push
+  through. It is a reminder, not a guard: `--no-verify` skips it, as it skips the repository's own hooks.
 - `runtime.setup_cmd` (DESIGN §9) runs on the host in each slot of a worker run, after the run's branch is checked out
   and before the worker starts. It runs that branch's code, which a worker wrote (install scripts, generators), outside
   the agent runtime's permissions. It is private (T7), and the code is what the worker's own shell runs a moment
   later; with the sandbox below, it runs in one too, under the `setup` role (HOST_ISOLATION §4.4). treehouse's
   `post_create` hooks run on the base, and its seeding copies only ignored files from the operator's primary clone,
   chosen by the committed `.worktreeinclude` or the operator's own (`paths.worktree_include`, private).
+- `pools.idle_cmd` (DESIGN §26), per repository, runs on the host in a slot no lease holds and none has held for
+  `idle_after_days`, under the dispatch lock, so no lease takes the slot while it runs. Like `setup_cmd` it runs in a
+  checkout whose code a worker may have written, as the slot's build tool reads it; it is private (T7), and with the
+  sandbox below it runs in one under the `setup` role. The loop's git maintenance in an idle clone runs only
+  `canopy gc --git`'s steps, which prune nothing a slot reads (§18).
+- Every agent canopy starts, the overseer, a worker, a task's, a plan run's, a chore's, and a reviewer, an eval's
+  included, and the operator's `setup_cmd` and `idle_cmd`, runs without a prompt or the operator's editor and terminal,
+  whatever the shell the loop was started from held. Over the environment it inherits, git and `gh` never prompt on a
+  terminal, call an askpass or Git Credential Manager's window, start an editor, or page, and nothing has a terminal to
+  colour or draw on (`TERM=dumb`, `NO_COLOR`); another credential helper the operator configured runs as it would. Every
+  `VSCODE_*` and `TERM_PROGRAM*` variable, `COLORTERM`, `GPG_TTY`, `DISPLAY`, `WAYLAND_DISPLAY`, and `SSH_ASKPASS` are
+  removed, so no run acts in the operator's editor window or shows a prompt on their terminal or screen. The harness's
+  own git reaches no askpass either, moves no branch a rebase did not name (`rebase.updateRefs` off), and the commits it
+  makes or rewrites, the plan archive's and a flaky kick's, are unsigned, so none waits on a pinentry.
 - A review checks out code the loop did not write. The harness runs nothing from it, and the reviewer's working
   directory is a directory of canopy's outside the checkout, holding one link to it, so the runtime loads no
   configuration from the checkout. The shipped `canopy-reviewer` cannot run commands or edit, and reads only through
@@ -710,11 +783,17 @@ Controls now:
   object directory is deleted and the slot returned, by `_run` or, for a `_run` that was killed, by reconcile (DESIGN
   §8, §15). What a run changed (DESIGN §45) is read in those steps, of every worker's and task's run: `ls-remote`,
   `rev-parse`, `merge-base`, and `diff` of commits the slot already holds, the reads a run under `approve` made before,
-  with no driver or textconv, and the push check's own reads for an unpushed slot. Nothing new is read from a slot,
-  and nothing there is fetched, pushed, or moved.
+  with no driver or textconv, the push check's own reads for an unpushed slot, and `log` and `rev-list` of the same
+  commits for their ids, subjects, and trailers, bounded, as the marks' check already read them. Nothing new is read
+  from a slot, and nothing there is fetched, pushed, or moved.
 - The sandbox canary (`tests/canopy_sandbox/test_sandbox_canary.py`, HOST_ISOLATION §6) runs a plain script, no model,
   through the real prefix and the shipped templates, and checks every sandbox denial above on the host, with positive controls
   so that a sandbox that refuses everything fails. CI runs it on Linux.
+- The runtime's record, which the index of sessions' words reads (DESIGN §13), is what runs write: an unsandboxed
+  run's the operator's own, a sandboxed one's its role's. It is opened as the spend's read opens it, read-only,
+  defensively, time-bounded, as one made to harm its reader, and each row is validated (D026); a role's record canopy
+  cannot read is passed over whole, and a record is opened by name only when it is one the runtime's own paths list.
+  The loop alone writes the index, in the state directory, which a sandboxed worker neither reads nor writes (§24).
 
 Residual: an unsandboxed run has a filesystem-wide shell as the operator, and the sandbox is opt-in; such a run could
 give the snapshot its write permission back, as it could do anything else the operator can. A sandboxed one
@@ -725,7 +804,9 @@ steered one can write any row there, as an unsandboxed one can (T5). Every proce
 for a login the operator has, or a bad one, so that the operator's OpenCode works as that account or fails until they
 log in again; it runs no code on the host. A filter
 driver the operator's own git config defines still runs on whatever a branch's `.gitattributes` selects, on a slot's
-return as on any checkout. A template the operator edits can allow anything; canopy checks only that it denies some
+return as on any checkout. So does a `textconv` the operator's global config defines for a diff driver, in a worker's
+own `git diff` or `log -p`, whose output reaches the model and the run log: canopy cannot turn off a driver it cannot
+name. A template the operator edits can allow anything; canopy checks only that it denies some
 reads and lists an allowlist.
 
 ### T5. Attribution and audit
@@ -752,7 +833,9 @@ but must be distinguishable:
   checklist and no mark to add, since their `pre-push` holds the push for the list (T4, DESIGN §42); what they add to a
   commit is the marks alone, none in such a run. Each run's range of commits is a row (DESIGN §45), the harness's
   read of origin as the run ended and before any kick, kept for good, so who put which commits on a branch can be told
-  after a kick rewrites it.
+  after a kick rewrites it; so is each commit in it, with whether it carries canopy's marks and another co-author's,
+  and whether the harness's own push, not the worker, put it on origin. The report's note on a commit that lacks a
+  mark stays.
 - PRs labeled `agent` where the runtime gives the worker a GitHub tool that sets labels (D084); every PR title carries
   the ticket key, and its branch the prefix.
 - `decisions` and `runs` tables are a complete local audit log of what the
@@ -776,7 +859,8 @@ but must be distinguishable:
   or a go-ahead. A reaction a draft stages, one of the eight GitHub offers, is part of what the hash names, and is added
   only by a send or a stage, before its review; nothing canopy reads gives a reaction meaning. The operator may stage
   the same checked text instead, as a pending review canopy opens and never submits, which only they see until they
-  submit it on GitHub; its replies' ids count as theirs from the start.
+  submit it on GitHub; its replies' ids count as theirs from the start. Where they have a pending review on the PR
+  already, the stage adds to it, keeping what it holds, and canopy never submits or deletes it.
 - Every comment and reply a worker posts starts with `trust.comment_prefix` (`CANOPY:` by default) and ends with
   `trust.comment_suffix`, whichever are set (DESIGN §8, D069). The overseer and workers never read a comment carrying
   them as an authorized reply or review feedback. The marks only take authority away, so forging
@@ -838,7 +922,8 @@ Controls:
   sent them: its prompt says to post none and to draft each instead (DESIGN §29), and both worker definitions deny the
   GitHub server's reply and review-comment tools and `gh pr comment` by name, as defense in depth; where a tracker
   source posts the ticket's drafts, the issue-comment ones too. `gh api`, the one `gh` command that reacts, is denied
-  whatever the setting. canopy posts what the operator sent through `canopy-post-github` (T2), never through an agent.
+  whatever the setting. canopy posts what the operator sent through `canopy-post-github`, and a Jira ticket's drafts
+  through `canopy-post-jira` (T2), never through an agent, and its own comment on a done ticket (T1) the same way.
 - A private ticket's worker (DESIGN §22) runs `canopy-worker-private`, whose definition canopy renders from the user
   config: every tool of the tracker's MCP server (`tracker.mcp_server`) is denied by a wildcard, then only
   `tracker.read_tools`, the provider's tools that create a ticket (`issue_write` on GitHub, `createJiraIssue` on
@@ -888,16 +973,17 @@ Controls:
   chore findings) off the machine to wherever a sink sends it. The harness sends only the fields DESIGN §20 lists,
   cut to their limits, and the Slack sink escapes Slack's markup so the text cannot mention anyone or disguise a link.
   The desktop sink passes text to its tool as arguments, never as a shell command or a script.
-- The reviewer writes nothing outside its result line (D114), and a revision of a review's draft, which runs as the
+- The reviewer writes nothing outside its result (D114), and a revision of a review's draft, which runs as the
   reviewer under the same definition, nothing outside the version it reports. Its definition denies commenting or
   replying anywhere, submitting a PR review, pushing, writing files, labels, and edits by name, as defense in depth;
   the operator's runtime need not grant it a write tool at all. Off a GitHub tracker, the tracker's server is denied
   whole but its read tools, allowed by name, as for the planner, so a write there no pattern names fails closed.
   Outside its directory it reads only the skill directories in the operator's home (`~/.claude/skills`,
   `~/.agents/skills`, OpenCode's own), so a skill's references and scripts load with it; it changes nothing there, and
-  what it reads can reach its result line as the skills' own text does. Every agent that writes is denied them.
-- A chore's only output is its result line. The shipped `canopy-chore` definition has no edit, subagent, or shell tools,
-  one tool of canopy's, `canopy_chore_history`, which reads its own chore's earlier runs and writes nothing, and denies
+  what it reads can reach its result as the skills' own text does. Every agent that writes is denied them.
+- A chore's only output is its result. The shipped `canopy-chore` definition has no edit, subagent, or shell tools,
+  two tools of canopy's, `canopy_chore_history`, which reads its own chore's earlier runs, and `canopy_chore_result`,
+  which validates its result (D133), neither of which writes anything, and denies
   MCP write tools by name. Outside its directory it reads only the operator's skill directories, as the reviewer does.
   That tool's server is named in the chore run's environment alone (DESIGN §27), lists nothing
   outside a chore's run, refuses another chore's history as the command does, and every other definition denies it.
@@ -918,6 +1004,22 @@ Controls:
   the reports their prompts read allowed: health, spend, decisions, a run's and a chore's page, the config's settings,
   and what each agent is offered for `canopy-introspect`, and memory's listings for `canopy-memory-tickets`. Neither
   has a shell.
+- Every session's title (DESIGN §13): while the private `sessions.search` is `titles`, the journal keeps the title of
+  every session the runtime keeps, as it keeps their spend: private tickets' runs' and the operator's own, in any
+  directory, among them. Only the operator reads them: `canopy sessions` refuses inside a tick or a run, the web UI
+  serves them only to the listener secret's holder (T8), and no tool, report, or prompt section serves them, so no run
+  reads another ticket's work or the operator's own through canopy. A directory `sessions.exclude` names is listed
+  nowhere, and `off`, the default, keeps no title. A title kept before either change stays in the journal until the
+  loop's next read drops it, which it does before it reads anything; until then nothing lists it, since the command
+  and the web UI list by the config in force, and the command refuses and the web UI serves none at `off`. An
+  unsandboxed run could already read the runtime's record itself, the standing residual.
+- Every session's words (DESIGN §13): while `sessions.search` is `text`, the loop keeps an index of what every session
+  said, did, and read, `sessions.db` in the state directory, derived from the same text: a private ticket's runs' and
+  the operator's own in other directories among it. It is kept as that text is: operator-only, in the state directory
+  (D053), on the machine, sent nowhere, served as the titles are and to no one else, and a snippet is read from the
+  record only for a hit shown. The index holds words and no text. A directory `sessions.exclude` names is indexed
+  nowhere, a change to it builds the index again, and a setting below `text` removes the file on the loop's next wait;
+  until then nothing reads it, since the command and the web UI search by the config in force.
 - Opt-in: a sandboxed run (T4) reads none of the operator's secrets under `$HOME` but what its template re-allows, and
   reaches the network only through `srt`'s proxy, which connects to the hosts on the operator's allowlist and to no
   other, and to no loopback, link-local, or cloud metadata address, nor the host's own, whatever name resolves there.
@@ -934,8 +1036,8 @@ those credentials is the next step (HOST_ISOLATION §8); until then this risk is
 corporate proxy, which `srt` forwards through, `srt` makes no address checks and the proxy's rules are the only ones. A
 chore steered by what it read can put up to 20 findings of its choosing in front of the operator and into `notify.cmd`,
 wherever that sends them, and a finding's link can carry data in its URL. A steered agent likewise chooses up to 500
-characters per attention item, and 300 per worker summary and question, that a sink puts in front of whoever reads its
-destination.
+characters per attention item, 300 per worker summary and question, and 2,000 per summary of a chore whose table sends
+it whole (`whole_summary`), that a sink puts in front of whoever reads its destination.
 A steered reviewer can put what it read into its findings, which reach the operator and, through `resume`, a worker on
 that ticket, who can push and comment; the worker reads them as data, as it reads any review comment. A write tool
 the operator's runtime grants anyway, on GitHub's server or another the tracker's rules do not cover, under a name the
@@ -983,7 +1085,8 @@ carries their version. Unlike build scripts a worker runs (T4), this file is rea
 worktree and before any agent starts. If it could set the runtime commands, the overseer's bash allows,
 `notify.cmd`, chores, the review query, the connectors and how old an observation may be before a dispatch on it is
 refused, prompt paths, capacity, queue labels, authorized repliers, agent memory's tiers, the agents' personas or
-models, the checklists, or which agents publish artifacts and whose comments on them count, one commit would be enough
+models, the checklists, which agents publish artifacts and whose comments on them count, or which of the runtime's
+sessions canopy lists by title, one commit would be enough
 to run commands on operators' machines, raise their spend, send what workers read off the machine, or pick who steers their
 workers.
 
@@ -1006,6 +1109,8 @@ Controls, in code:
 - A repository's `high_impact_paths` in the map only adds to `.github/workflows/`, which the harness holds high
   impact in every repository, so a commit to the workspace file cannot take CI's workflows off. It can change the rest
   of the list, which only ranks attention.
+- A repository's `push_dismisses_approval` in the map only chooses whether a trusted reviewer's feedback on an approved
+  PR gets a worker, as it does on any other PR, or is left listed for the operator. It makes no reviewer trusted.
 - No file in a code repository is read as canopy config; a `canopy.toml` there is named as not read, never loaded.
 - `trust.branch_prefix` must be non-empty and end in `/`.
 - A workspace's state is under its root, so it may be inside a checkout. canopy refuses a state directory that is not
@@ -1132,6 +1237,18 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   read from Linux's `/proc`, the kernel's threads left out. A command line holds whatever its program was given, an
   argument that is a token included, and may belong to another account on the machine; `ps` shows the same to anyone
   logged in there. It is read only while the page asks, from no path a request names, and rendered as text.
+- It serves the titles of the runtime's sessions (DESIGN §13), on the Sessions page and the search's two panels of
+  them, while the private `sessions.search` is `titles`: what it never served before, since a session outside canopy,
+  the operator's own work in any directory and another workspace's runs, has no other page, and one of canopy's keeps
+  its title past its run's log's retention. Each title is the journal's, as the loop's read kept it: one line, bounded,
+  nothing hidden in it, rendered as text; a search is words found as text, never a pattern. Beside it, the session's
+  directory, cost, and the command that reopens it in the runtime, for the operator to copy; the page runs nothing. It
+  lists none in a directory `sessions.exclude` names, and at `off`, the default, it serves no session at all, whatever
+  the journal still holds. It reads, and writes nothing. At `text`, a search there also serves snippets of what those
+  sessions said, did, and read, read from the runtime's record for the hits it shows: an agent's words, a tool's
+  output, a file a run read, the operator's own sessions' among them, past their logs' retention. To the secret's
+  holder alone, read-only, bounded, as text; over plain HTTP on a private address they cross the network as
+  transcripts do (D076). A stolen session reads them, the residual; below `text` it serves none.
 - It serves the models the runtime lists (DESIGN §13), read when the operator opens a ticket's Model menu: it runs
   the runtime's list command, as `canopy models` does, through the process seam in the workspace root with a 30-second
   timeout, taking nothing from the request, and serves only the lines that are model ids. A choice of model is looked
@@ -1166,8 +1283,8 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   drop, send, and stage them as `canopy draft edit`, `drop`, `send`, and `stage` do (DESIGN §29), choose or clear the
   persona of one of a ticket's agents as `canopy persona` does, among the personas a run could already get (DESIGN §31),
   choose or clear the model of one of a ticket's agents as `canopy model` does, among the models the runtime lists
-  (DESIGN §13), attach a text file to a ticket or a task, one a request within the body bound, and remove one, as
-  `canopy attach` and `canopy detach` do (DESIGN §22),
+  (DESIGN §13), attach a text file to a ticket, a task, or an epic, one a request within the body bound, and remove
+  one, as `canopy attach` and `canopy detach` do (DESIGN §22),
   edit a review's draft's body and comments, drop one, add one on a line of its kept diff, note what a revision of it
   should change as `canopy reply review:ID` does, publish or stage the version the page showed, named by its hash,
   as `canopy review edit` and `publish` do, and discard a draft as `canopy review discard` does (DESIGN §34), answer the
@@ -1179,7 +1296,18 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   are the operator's own words on a plan (DESIGN §25): an edit of a
   plan's file, saved as the operator's own editor would, operator-only and never through a link, only over the
   ticket's current plan, never while a plan run for it is running, and never over a file that changed since the
-  editor read it; and the operator's comments on a plan's passages, in the journal. It also writes the limits and
+  editor read it; and the operator's comments on a plan's passages, in the journal. It also writes the operator's
+  standing instructions files (DESIGN §12, D134), each agent's own: the file its `paths.<agent>_instructions` names,
+  else its default, `<paths.instructions>/<agent>.md`, never any other file, and no `paths.*` key. It edits either's
+  text, makes either when it is not there, readable by the operator alone, and deletes a default, never a file a key
+  names, which would refuse every run of its agent. Each change is refused inside a tick or run (`inside_run`), on
+  anything but the operator's own regular file, through a link, in a directory another account may write in, over a
+  file that changed since the page read it, and past the bound a run takes. Before it, the file as it was is kept in
+  the operator-only state directory, the newest ten of each agent's, which the page lists and restores from; each
+  change is logged with both hashes, never the text. Residual: as a config write does, a change outlives the secret,
+  and its text is read as the operator's words by every later run of its agent, so a stolen session could steer them,
+  or silence the operator's instructions by deleting a default, until the operator reads the page or the file and puts
+  them back from a version; a new secret does not undo it. It also writes the limits and
   trust settings below, in the workspace's private file. Nothing else, but the record of its writes above. A reload
   reads only the operator's own files, and a `serve.*` change waits for a restart, so the listener's bind and port
   never change under it. A forget must carry the ticket's key
@@ -1187,31 +1315,42 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   allows one more run a request, with `canopy grant`'s guards. A try is the operator's, as the CLI's is: it waits for
   no `every_minutes`, hours, or `capacity.max_chores` (DESIGN §19), and only a run of the same chore already running
   refuses it.
-- Its config writes (DESIGN §12, §22, D128) are an allowlist in code, by key name, never a section's wildcard, so a key
-  added later is not writable until it is named. Limits may be raised or lowered, but not past a bound in code (a
-  count's ceiling, such as `capacity.max_workers` at 32, or a pace's floor): the counts in `capacity`, the attempt,
-  follow-up, and epic limits, the attachment limits under their own ceilings, and the CI cooldown, feedback quiet time,
-  and feedback's wait on pending checks in `policy`, the paces and free-disk floor in `loop`, the tracker query's
-  spacing, the connectors' poll and stale age, a review's settle time, the worker's, reviewer's, overseer's, and
-  setup's timeouts in `runtime`, and `spend.monthly_budget_usd`, which spends nothing but would silence the sink that
-  hears the month reached it. The day counts in `retention` may be lengthened, set to 0 (forever), or shortened to a
-  floor, never past it: a shorter one removes the transcripts that show what a run did, and a removal outlives a new
-  secret. `spend.budget_alerts` is set whole, to any list the loader takes: none silences the 100% alert. Trust
-  settings move only toward stricter: `policy.stacking` to `"never"`, `policy.plan` and `policy.feedback_plan` to
-  `"approve"`, `policy.planner_may_approve` toward `"off"`, an entry removed from `trust.authorized_repliers` or
-  `trust.trusted_reviewers` (never added), `trust.review_replies` to `"approve"`, `trust.rebase` to false,
-  `trust.max_flaky_kicks` lowered, and `trust.commit_trailer` to true. Nothing that runs a command, chooses a prompt,
-  is read as words, or moves the listener: no other `runtime.*`, `review.*`, `tracker.*`, `connect.*`, or
-  `retention.*`, no `notify.*`, `chores`, `paths.*`, `memory.*`, or `serve.*`, and no comment mark or trailer name.
-  A config write outlives the secret, which is why trust only tightens: a replier added through a stolen session would
-  go on steering workers after a new secret ended it. It writes the workspace's private file alone (M49), never the
-  workspace file (T7) nor the user file, which serves every workspace: a key from the user file is written to the
-  private file, where it shadows the user file's for this workspace alone. It keeps the file as it was as
-  `config.toml.bak`; refuses a private file that is a symlink or not the operator's (D053's check), one tomlkit would
-  not write back byte for byte, and one that changed since the page read it; validates the result as any `canopy`
-  command would load it; and refuses inside a tick or run (`inside_run`). Each change is logged with its old and new
-  values. A running run keeps the prompt and permissions it started with, so a stricter setting reaches only runs
-  started after it.
+- Its config writes (DESIGN §12, §22, D128) are an allowlist in code, by key name, never a section's wildcard, so a
+  key added later is not writable until it is named. A named key may be set to anything the config loader takes, with
+  no bound or direction of the page's own. The limits: the counts in `capacity`, the attempt, follow-up, and epic
+  limits, the attachment limits under their own ceilings, and the CI cooldown, feedback quiet time, and feedback's
+  wait on pending checks in `policy`, the paces and free-disk floor in `loop`, the tracker query's spacing, the
+  connectors' poll and stale age, a review's settle time, the worker's, reviewer's, overseer's, and setup's timeouts
+  in `runtime`, a pool's upkeep in `pools` (git maintenance on or off, its thresholds and spacing, and how long a slot
+  sits idle before its idle command runs and how long that may take, never the command or the backend), whether the
+  loop's own PRs are reviewed (`review.agent_prs`, whose spend `capacity.max_reviews_per_day` caps), how often the
+  plan archive is pushed, `spend.monthly_budget_usd`, which spends nothing but, raised, silences the sink that hears
+  the month reached it, and `spend.budget_alerts`, none of whose values silences the 100% alert. And the trust
+  settings, loosened as well as tightened: `policy.stacking`, `policy.plan`, `policy.feedback_plan`,
+  `policy.planner_may_approve`, the entries of `trust.authorized_repliers` and `trust.trusted_reviewers`, added as
+  well as removed, `trust.review_replies`, `trust.rebase`, `trust.max_flaky_kicks`, `trust.commit_trailer`, the
+  `memory` tiers, `sessions.search`, the entries of `artifacts.authorized_authors` and `artifacts.publish_roles`, and
+  whether the plan archive takes prompts, conversations, and comments. And each agent's model, `runtime.models`, a
+  role at a time (DESIGN §13): only a model the runtime lists, at a variant it lists, checked in code before anything
+  is written, so a session chooses among the providers the operator set up and can name no other. A ticket's page
+  already chose so for one ticket's agents; this adds every ticket's, the overseer's, and the chores'. The retentions
+  alone keep a floor: the day
+  counts in `retention` may be lengthened, set to 0 (forever), or shortened to a floor, never past it, since a shorter
+  one removes the transcripts that show what a run did, and a removal cannot be undone. The log's rotation
+  (`retention.log_max_mib`, `retention.log_keep`) is held the same way, to its defaults as floors, since the log names
+  each change the page made. Nothing that runs a command, chooses a prompt, is read as words, or moves the listener:
+  no other `runtime.*`, `review.*`, `tracker.*`, `connect.*`, `pools.*`, `paths.*`, `artifacts.*`, or `sessions.*`, no
+  `notify.*`, `chores`, `telemetry.*`, or `serve.*`, and no comment mark or trailer name. A config write outlives the
+  secret. The page once let a trust setting only tighten for that reason; the operator settled (2026-11-24) that the
+  rule cost more than it guarded, so a replier or reviewer added through a stolen session goes on steering workers
+  after a new secret ends it, until the operator reads the private file or the log (the residual below). It writes the
+  workspace's private file alone (M49), never the workspace file (T7) nor the user file, which serves every workspace:
+  a key from the user file is written to the private file, where it shadows the user file's for this workspace alone.
+  It keeps the file as it was as `config.toml.bak`; refuses a private file that is a symlink or not the operator's
+  (D053's check), one tomlkit would not write back byte for byte, and one that changed since the page read it;
+  validates the result as any `canopy` command would load it; and refuses inside a tick or run (`inside_run`). Each
+  change is logged with its old and new values. A running run keeps the prompt and permissions it started with, so a
+  changed setting reaches only runs started after it.
 
 The mock server is not such a listener: it serves a journal seeded from fixtures, on loopback for development, or
 under public host names as the web UI's demo on a host such as Vercel (D122). It holds nothing of the operator's, so it
@@ -1240,20 +1379,27 @@ for the rest. A local user on a
 shared machine can reach loopback, and is stopped only by the secret. A browser sends a host's cookies to every port
 on it, so a local service on another port that the operator's browser visits receives the session cookie; it can then
 read the UI, and write with it only by also reading the token, which takes a same-origin page. A signed-in session
-cannot be ended alone before its 30 days: a new secret ends them all. Whoever holds a session can raise the limits up
-to their ceilings for that workspace, and that outlives a new secret until the operator reads the private file or the
-log: the residual is spend, bounded by the ceilings, never authority. It can also shorten a retention to its floor, so a
-tick removes history older than that, the floor's worth always kept. Plain HTTP on a private address can be read on
-the network (D076), transcripts included: a secret a worker's tool printed into its log is then on the network too.
-Tick now, asked again and again, runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at the
-loop's terminal would.
+cannot be ended alone before its 30 days: a new secret ends them all. Whoever holds a session can set that
+workspace's limits and trust settings as the file could, and that outlives a new secret until the operator reads the
+private file or the log, which names each change with its old and new values: the residual is spend, which no ceiling
+of the page's bounds, a model chosen among those the runtime lists, so which of the operator's providers is sent the
+tickets and the code, and authority over workers, since it can add an authorized replier or a trusted reviewer, turn
+plan approval off, or let workers post their replies and rebase. The operator accepted both (D128). It can also
+shorten a
+retention to its floor, so a tick removes history older than that, the floor's worth always kept. Plain HTTP on a
+private address can be read on the network (D076), transcripts included: a secret a worker's tool printed into its log
+is then on the network too.
+So are the titles of the operator's own sessions, at `titles`, and whoever holds a session reads what the operator's
+sessions in other directories were about, by title; `off`, the default, serves none. Tick now, asked again and again,
+runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at the loop's terminal would.
 
 ## 6. What canopy must never do
 
 - Approve, merge, or close a PR, or submit a PR review that approves or requests changes. The one review canopy
   submits is a comment review of text the operator sent through canopy word for word (DESIGN §29), or of a review's
   draft they published word for word on a PR the loop does not own (§34); the one it leaves pending holds text the
-  operator staged, word for word, for them to submit.
+  operator staged, word for word, for them to submit, beside what their own pending review held, which canopy neither
+  submits nor deletes.
 - Push to or edit a PR the loop is only reviewing. A comment review the operator published edits nothing.
 - Transition a ticket to Done.
 - Push to any branch outside `trust.branch_prefix`, except the head branch of an open, non-fork PR the operator

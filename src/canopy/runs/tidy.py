@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from canopy.core import hostgit, plans
+from canopy.core import epics, hostgit, plans
 from canopy.infra import procs
 from canopy.runs import attachments
 
@@ -24,11 +24,11 @@ if TYPE_CHECKING:
 
     from canopy.infra import logs
 
-OBJECTS_ENV = "CANOPY_GIT_OBJECTS"
-_GIT_TIMEOUT_SECONDS = 300
-# A worktree's own refs, kept in its own directory beside HEAD. Every other ref is shared, which a sandbox denies.
-_OWN_REFS = ("refs/worktree", "refs/bisect", "refs/rewritten")
-_PSEUDO_REFS = ("ORIG_HEAD", "FETCH_HEAD")
+OBJECTS_ENV: Final = "CANOPY_GIT_OBJECTS"
+_GIT_TIMEOUT_SECONDS: Final = 300
+#: A worktree's own refs, kept in its own directory beside HEAD. Every other ref is shared, which a sandbox denies.
+_OWN_REFS: Final = ("refs/worktree", "refs/bisect", "refs/rewritten")
+_PSEUDO_REFS: Final = ("ORIG_HEAD", "FETCH_HEAD")
 
 
 class GitError(Exception):
@@ -128,12 +128,16 @@ def tidy(
 
 
 def _drop_copy(slot: Path, log: logs.TickAdapter, fields: Mapping[str, object]) -> None:
-    """Remove the plan's copy at the slot's root, never following a link: a link is removed, not what it names."""
-    try:
-        (slot / plans.COPY).unlink(missing_ok=True)
-    except OSError as e:
-        # A directory a worker made in its place: it holds no plan canopy wrote, and the next copy refuses it.
-        log.warning("plan copy not removed", extra={**fields, "error": str(e)})
+    """Remove the plans' copies at the slot's root, its own and its epic's, never following a link.
+
+    A link is removed, not what it names.
+    """
+    for name in (plans.COPY, epics.EPIC_COPY):
+        try:
+            (slot / name).unlink(missing_ok=True)
+        except OSError as e:
+            # A directory a worker made in its place: it holds no plan canopy wrote, and the next copy refuses it.
+            log.warning("plan copy not removed", extra={**fields, "copy": name, "error": str(e)})
 
 
 def _drop_attachments(slot: Path, log: logs.TickAdapter, fields: Mapping[str, object]) -> None:

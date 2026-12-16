@@ -9,6 +9,9 @@
 # only output is its result line. Everything but the reports it allows is `canopy-chore`'s; keep the two in step.
 description: canopy chore that reads canopy's own health, spend, and runs. Reports findings, changes nothing.
 mode: primary
+# canopy writes the chore's model below the next line each time the chore runs: its own `model`, else
+# `runtime.models.chore`. A model set anywhere else in this file would disagree with it.
+# canopy: model
 permission:
   edit: deny
   # It reads its history and canopy's reports through canopy's tools, below, not a shell.
@@ -34,6 +37,9 @@ permission:
     "~/.config/opencode/skill/*": allow
   # Subagents run with their own, wider permissions; a chore must not reach them.
   task: deny
+  # Nor OpenCode's own question tool, which waits on a person at the session: a run has none, so the call never
+  # returns an answer. What an agent asks the operator goes through canopy, as its prompt says.
+  question: deny
   # The operator's own `canopy` skill (`canopy skill --install`) is for their sessions, not canopy's agents.
   skill:
     "canopy": deny
@@ -68,6 +74,8 @@ permission:
   # runs (DESIGN §19, History), which refuses any other chore's, and the reports its prompts name (DESIGN §27), each
   # of which writes nothing: `show-run` and `show-chore` and no ticket's page, which holds its conversation.
   "canopy_chore_history": allow
+  # And the `result` tool of the same server, which validates a result and writes nothing (DESIGN §13).
+  "canopy_chore_result": allow
   "canopy_reports_health": allow
   "canopy_reports_spend": allow
   "canopy_reports_decisions": allow

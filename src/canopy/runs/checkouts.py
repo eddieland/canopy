@@ -21,24 +21,25 @@ import shutil
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, StrictStr, ValidationError
 
 from canopy.core import db, pools
+from canopy.core.vocab import PoolKind
 from canopy.runs import checkpoint
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
 
 #: Where the operator's desks live under the workspace: one directory per ticket.
-DIR = "checkouts"
+DIR: Final = "checkouts"
 #: The file in a desk that marks it as one canopy made, holding what close needs.
-MARKER = ".canopy-checkout"
+MARKER: Final = ".canopy-checkout"
 #: The lease holder of a desk's slots, followed by the ticket's key. Not `canopy:`, so no tick returns it.
-HOLDER_PREFIX = "operator:"
+HOLDER_PREFIX: Final = "operator:"
 #: The workspace file an editor opens the desk from, named for the ticket.
-WORKSPACE_SUFFIX = ".code-workspace"
+WORKSPACE_SUFFIX: Final = ".code-workspace"
 
 
 class CheckoutError(Exception):
@@ -79,7 +80,7 @@ class Unsafe:
         """
         if self.error is not None:
             return f"{self.repo} could not be read: {self.error}"
-        parts = []
+        parts: list[str] = []
         if self.changes:
             parts.append(f"{self.changes} uncommitted change{'' if self.changes == 1 else 's'}")
         if self.commits:
@@ -230,7 +231,9 @@ def _check_out(ctx: Context, name: str, slot: Path, branch: str) -> None:
         checkpoint.SetupError: The branch is not on origin, or git failed.
     """
     git = checkpoint.Git(ctx.runner, slot, name)
-    git.run("fetch", "--quiet", "--prune", "origin")
+    if ctx.config.pools.backend is not PoolKind.CANOPY:
+        # canopy's own pool fetched and pruned as it leased; another pool's fetch may not prune.
+        git.run("fetch", "--quiet", "--prune", "origin")
     tracking = f"refs/remotes/origin/{branch}"
     if not git.ok("rev-parse", "--verify", "--quiet", tracking):
         raise checkpoint.SetupError(f"{name}: the branch {branch} is not on origin")

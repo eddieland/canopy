@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import json
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
 
 from canopy.core import db, records, review_diff, run_changes, sql
 from canopy.infra import procs
@@ -25,10 +25,10 @@ from canopy.serve.mock.reviews import PR_88, SHA_88
 if TYPE_CHECKING:
     import sqlite3
 
-RUN = 45
-# The head run 45 pushed, and its diff from the base branch: the spinner clears in a `finally` now.
-SHA = "e3a7d915" + "9" * 32
-DIFF = """\
+RUN: Final = 45
+#: The head run 45 pushed, and its diff from the base branch: the spinner clears in a `finally` now.
+SHA: Final = "e3a7d915" + "9" * 32
+DIFF: Final = """\
 diff --git a/src/search/SearchBox.tsx b/src/search/SearchBox.tsx
 index 4a1f2b3..7c9d0e1 100644
 --- a/src/search/SearchBox.tsx
@@ -74,8 +74,8 @@ index 0000000..d41c9a7
 +}
 """
 _STARTED, _ENDED = -40, -22
-_REVIEW = 4_102_337_001
-_THREADS = (
+_REVIEW: Final = 4_102_337_001
+_THREADS: Final = (
     # thread, comment, author, path, line (None: outdated), resolved, minutes, body
     (
         "PRRT_kwDOA1",
@@ -102,7 +102,7 @@ _THREADS = (
     ),
     ("PRRT_kwDOA3", 2_468_013_644, "alice", "src/search/useSearch.ts", None, True, -46, "nit: `Result` is type-only."),
 )
-_DRAFTS = (
+_DRAFTS: Final = (
     # number, kind, comment, stance, the run's text, the operator's edit, the run's reaction
     (
         1,
@@ -201,13 +201,24 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
                 change_kept=True,
                 branch_kept=True,
                 counted=run_diffs.counted(DIFF),
+                commits=(
+                    run_changes.Commit(
+                        SHA,
+                        "ABC-099: cancel the timer on unmount, as the review asks",
+                        canopy_trailer=True,
+                        runtime_trailer=True,
+                    ),
+                ),
+                commit_count=1,
             ),
         ],
     )
     _read(conn, at)
     for number, kind, comment, stance, text, edit, reaction in _DRAFTS:
         thread = next((t[0] for t in _THREADS if t[1] == comment), None)
-        found = (
+        [draft_id] = records.fetch_values(
+            conn,
+            int,
             records.insert(
                 records.Draft,
                 run_id=RUN,
@@ -223,10 +234,7 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
                 basis=at(_STARTED),
                 created_at=at(_ENDED),
                 checked_at=at(-18),
-            )
-            .returning("id")
-            .run(conn)
-            .fetchone()
+            ).returning("id"),
         )
         versions: list[tuple[int, str, str, str | None, str, str | None]] = [
             (1, text, "worker", None, at(_ENDED), reaction),
@@ -236,7 +244,7 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
         records.insert_rows(
             records.DraftVersion,
             ("draft_id", "version", "body", "author", "channel", "created_at", "reaction"),
-        ).many(conn, [(found["id"], *v) for v in versions])
+        ).many(conn, [(draft_id, *v) for v in versions])
 
 
 @dataclass
@@ -260,8 +268,10 @@ class GitHub(procs.SubprocessRunner):
         timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
+        on_err_line: Callable[[str], None] | None = None,
         stdout_to_file: bool = False,
         max_stdout: int | None = None,
+        unset: Iterable[str] = (),
     ) -> procs.Result:
         """Answer for `canopy-connect-github` and `canopy-post-github`; run anything else. See `procs.Runner.run`.
 
@@ -283,8 +293,10 @@ class GitHub(procs.SubprocessRunner):
             timeout=timeout,
             on_start=on_start,
             on_line=on_line,
+            on_err_line=on_err_line,
             stdout_to_file=stdout_to_file,
             max_stdout=max_stdout,
+            unset=unset,
         )
 
     def _hold_staged(self, request: Mapping[str, object], printed: str) -> None:
@@ -354,57 +366,56 @@ class GitHub(procs.SubprocessRunner):
     def _read(self, request: Mapping[str, list[str]]) -> str:
         conn = db.connect(self.journal)
         try:
-            prs = sql.execute(
-                conn,
-                sql.select("*")
-                .from_("observed_prs")
-                .where("url IN (SELECT value FROM json_each(?))", json.dumps(request.get("prs", []))),
-            ).fetchall()
+            prs = (
+                records.select(records.ObservedPr)
+                .where("url IN (SELECT value FROM json_each(?))", json.dumps(request.get("prs", [])))
+                .all(conn)
+            )
             lines: list[dict[str, object]] = []
             for pr in prs:
                 lines.append(
                     {
                         "kind": "pr",
-                        "url": pr["url"],
-                        "repository": pr["repository"],
-                        "number": pr["number"],
-                        "head_sha": pr["head_sha"],
-                        "base_ref": pr["base_ref"],
-                        "state": pr["state"],
-                        "draft": bool(pr["draft"]),
-                        "mergeable": pr["mergeable"],
-                        "author": pr["author"],
+                        "url": pr.url,
+                        "repository": pr.repository,
+                        "number": pr.number,
+                        "head_sha": pr.head_sha,
+                        "base_ref": pr.base_ref,
+                        "state": pr.state,
+                        "draft": bool(pr.draft),
+                        "mergeable": pr.mergeable,
+                        "author": pr.author,
                     },
                 )
-                reviews = sql.select("*").from_("observed_reviews").where("pr_url = ?", pr["url"]).order_by("id")
-                for r in sql.execute(conn, reviews):
+                reviews = records.select(records.ObservedReview).where("pr_url = ?", pr.url).order_by("id")
+                for r in reviews.all(conn):
                     thread = None
-                    if r["thread_id"] is not None:
+                    if r.thread_id is not None:
                         thread = {
-                            "id": r["thread_id"],
-                            "path": r["path"],
-                            "line": r["line"],
-                            "side": r["side"],
-                            "outdated": bool(r["outdated"]),
-                            "resolved": bool(r["resolved"]),
+                            "id": r.thread_id,
+                            "path": r.path,
+                            "line": r.line,
+                            "side": r.side,
+                            "outdated": bool(r.outdated),
+                            "resolved": bool(r.resolved),
                         }
                     lines.append(
                         {
                             "kind": "review",
-                            "item": r["item"],
-                            "pr": r["pr_url"],
-                            "id": r["id"],
-                            "author": r["author"],
-                            "bot": bool(r["bot"]),
-                            "state": r["state"],
-                            "time": r["created_at"],
-                            "body": r["body"],
-                            "url": r["url"],
-                            "review": r["review_id"],
+                            "item": r.item,
+                            "pr": r.pr_url,
+                            "id": r.id,
+                            "author": r.author,
+                            "bot": bool(r.bot),
+                            "state": r.state,
+                            "time": r.created_at,
+                            "body": r.body,
+                            "url": r.url,
+                            "review": r.review_id,
                             "thread": thread,
                         },
                     )
-            lines.append({"kind": "end", "prs": [pr["url"] for pr in prs]})
+            lines.append({"kind": "end", "prs": [pr.url for pr in prs]})
         finally:
             conn.close()
         return "".join(json.dumps(line) + "\n" for line in lines)

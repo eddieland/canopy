@@ -118,7 +118,44 @@ resumed for a coworker's review comment reads it through `feedback` and not GitH
 and not, and the comment's text is in no prompt in the journal; two weeks more in `MEASUREMENTS.md`, with the operator's
 call on stage 3 recorded on the `Status:` line.
 
-Status: not started. Drafted 2026-11-08 at the operator's ask, from the definitions, prompts, and servers as they
-stood, and from the survey in `PRIOR_ART.md` (Tools for token efficiency). Open, for the operator before stage 0: the
-command's name; the threshold each stage needs, if not the draft's tenth; and whether the measurement reads every role
-at once or the workers first.
+Status: in progress. Drafted 2026-11-08 at the operator's ask, from the definitions, prompts, and servers as they
+stood, and from the survey in `PRIOR_ART.md` (Tools for token efficiency). On 2026-11-09 the operator had stage 0 go
+ahead on the draft's defaults. Stage 0's measurement built 2026-11-09 against the fakes: `canopy tool-results`, read
+only, over `--days` (14 by default) of ended runs by when they started (`core/tool_results.py`), per role and per tool,
+gives the calls, the characters of their results in total and at the median, each tool's share of its role's, the
+results the runtime said it cut and those it said nothing of, the repeated reads of one path, and the characters each
+run's `status` calls sent; `--json` for `MEASUREMENTS.md`. Each implementation reads what a call returned and whether it
+was cut from what its runtime prints (`returned`), and a shell call's command (`command`). Chosen conservatively, for
+the operator to change: the name `canopy tool-results`; every role read at once, each run kind, `review`, `task`,
+`epic-plan`, `chore`, and `overseer`; no threshold in the command, which only reports, the operator setting each before
+reading the numbers; a shell call named by its first stage past a `cd` or an `export`, its program without its
+directory, with subcommands for `gh`'s two words and git's one alone, so `uv run pytest` is `$ uv`; a result cut where
+the runtime's metadata says `truncated`, and unknown where it says nothing, as a failed call's does in OpenCode 2.1.4;
+a repeated read a completed `read` of a path the run had read before, whatever its range; a result's characters as the
+runtime printed it, whole, each log read to the transcript's bound, which the report names, and a run past it read that
+far and marked; and `status`'s characters its input as compact JSON, refused calls included. Open, for the operator
+before the measurement: the threshold each later stage needs, if not the draft's tenth. The threshold, set by the
+operator before the measurement, is the draft's: a later stage proceeds only for a tool whose results are at least a
+tenth of its role's result characters. Measured 2026-11-10 (MEASUREMENTS "2026-11-10: M71 stage 0, where each role's
+tool results go"): at or above it, `implement`'s bash, read, and skill; `resume`'s bash and skill; the planner's read
+and grep; the reviewer's read and `canopy_git_diff`; a chore's tracker search, bash, and `github_pull_request_read`; and
+the overseer's `canopy_decide`, grep, `canopy_review-items`, and `canopy_dispatch`. `canopy_git_show` (0.072 of the
+planner's, 0.050 of the reviewer's) and `github_pull_request_read` (0.078 of `resume`'s, 0.062 of the reviewer's) are
+under it, and the shell's `gh` reads are not split out of bash. Settled 2026-11-11, at the operator's ask to resolve
+what was open, by that threshold, for the operator to change. Of stage 1, the steer on a cut `canopy_git_diff` goes
+ahead, `diff` being 0.181 of the reviewer's. `canopy_git_show`'s range is held, under a tenth of both its roles'. The
+partial `status` and the overseer's prompt are held too, chosen conservatively: neither narrows a result, so these
+numbers say nothing for them; what `status` calls sent is in the command's `--json` and not in the section. Accept's
+live checks of the range and of a step updated by title wait with those cuts. Stage 2 does not proceed on these numbers.
+For a review's run that is settled: the reviewer has no shell, and `github_pull_request_read` is 0.062 of its results.
+For a `resume` it is not: its `gh pr view` reads are inside `bash`, as stage 3's `gh run view` reads are, so stage 3
+waits the same way. This measurement cannot split them: the command names a shell call by its program where the
+runtime's reader hands it the command, and OpenCode 2's hands it for a tool named `shell` alone
+(`runtime/opencode2/transcript.py`), so the calls the operator's record names `bash` are one row. OpenCode 2.2.5's
+build, read and not run, takes `bash` as another name for its `shell`. That reader takes `bash` for the shell too since
+2026-11-11, a call being printed under the name its agent gave. So stages 2 and 3 wait only on a new measurement, in a
+section of its own, with the shell's rows and what `status` sent, read against the same threshold. Stage 1's steer on a
+cut `canopy_git_diff` built 2026-11-11 against the fakes: a cut patch ends with one line saying how many of the files
+it changed it kept whole and naming `stat` and `paths`, and a cut `stat` one saying how many it listed and naming
+`paths`, each line after the bound, where the cut's line was already. `grep` already named `offset`, and the other
+tools keep the line they had; stage 0's command, run again, measures it.

@@ -6,6 +6,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
@@ -34,6 +35,9 @@ from canopy.loop import attention
 from canopy.reviews import grants, waiting
 from canopy.serve import pr_list
 from tests.canopy.helpers import (
+    AS_AN_AGENT,
+    EDITORS_TERMINAL,
+    PRINTS_ENV,
     Called,
     InlineRunner,
     agent_runs,
@@ -53,6 +57,7 @@ from tests.canopy.helpers import (
     pool_statuses,
     present,
     raises,
+    saw,
     tick_starts,
     ticket_sets,
     told,
@@ -72,6 +77,9 @@ from tests.canopy.review_helpers import (
 from tests.canopy.scenario_helpers import Scenario, dispatches, plan_approved, pushes, review_waits, reviews
 from tests.canopy.web_helpers import signed_in_client
 from tests.conftest import CanopyEnv, GitPool, git
+
+#: The tool a reviewer reports its result with, as the runtime names it.
+RESULT: Final = "canopy_run_result"
 
 
 def test_with_reviews_off_nothing_about_them_reaches_the_overseer(scenario: Scenario) -> None:
@@ -131,15 +139,17 @@ def test_a_review_runs_outside_the_checkout_at_the_commit(
         assert rationale.startswith(f"review run 1: {sha} in ")
         assert rationale.endswith("; context=Start with src/retry.py")
 
-        # Its fixed instructions are its agent's body, which ends with the contract; it is sent the run's own.
+        # Its fixed instructions are its agent's body; it is sent the run's own.
         prompt = told(reviewer)
         assert prompt.startswith("# canopy reviewer\n")
-        assert reviewer["argv"][3].startswith("## Run\n\nThis is review 1 of at most ")
-        assert f"- Checkout: `{run_dir / 'checkout'}`" in reviewer["argv"][3]
+        assert reviewer["argv"][-1].startswith("## Run\n\nThis is review 1 of at most ")
+        assert f"- Checkout: `{run_dir / 'checkout'}`" in reviewer["argv"][-1]
         assert "Post nothing anywhere" in prompt
         assert "canopy-review" not in prompt
         assert "None: never report `low`." in prompt
-        assert prompt.index(result.CONTRACT) < prompt.index("\n## Run\n")
+        assert prompt.index("None: never report `low`.") < prompt.index("\n## Run\n")
+        # What its `result` call reports: a review's result (DESIGN §13).
+        assert reviewer["env"]["CANOPY_RESULT"] == "review"
 
 
 def test_a_review_hears_the_notice_in_force(reviewing: CanopyEnv, scenario: Scenario, git_pool: GitPool) -> None:
@@ -147,6 +157,18 @@ def test_a_review_hears_the_notice_in_force(reviewing: CanopyEnv, scenario: Scen
     scenario.operator("notice", "CI is down.")
     reviewed = scenario.review(reviews(head(git_pool)), reviewer=reviewer_reports(CLEAN))
     assert "## Notice from the operator\n\nCI is down.\n" in reviewed.prompt
+
+
+def test_a_reviewer_runs_with_no_prompt_and_none_of_the_operators_editor_or_terminal(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    with mock.patch.dict(os.environ, EDITORS_TERMINAL):
+        scenario.review(reviews(head(git_pool)), reviewer=reviewer_reports(CLEAN, PRINTS_ENV))
+    [reviewer] = agent_runs(scenario.agent_log)
+    [printed] = reviewer["commands"]
+    assert saw(printed["stdout"]) == AS_AN_AGENT
 
 
 def reviewer_instructions(scenario: Scenario, text: str | None) -> Path:
@@ -224,8 +246,8 @@ def test_reviews_share_their_reviewers_body_and_snapshot_and_are_sent_only_their
     assert body is not None
     for reviewed, run in zip((first, second), runs, strict=True):
         assert reviewed.row.sha not in body
-        assert run["argv"][3] == prompts.split(reviewed.prompt).message
-        assert f"- Commit: `{reviewed.row.sha}`" in run["argv"][3]
+        assert run["argv"][-1] == prompts.split(reviewed.prompt).message
+        assert f"- Commit: `{reviewed.row.sha}`" in run["argv"][-1]
 
 
 def test_a_tickets_reviewer_override_reaches_its_reviews_alone(
@@ -502,10 +524,14 @@ def test_a_dry_run_counts_its_reviews(reviewing: CanopyEnv, scenario: Scenario) 
 @pytest.mark.parametrize(
     ("report", "status", "note"),
     [
-        # A reviewer from before reviews stayed in canopy may still name a comment: it is ignored (D114).
-        ({**FINDINGS, "comment": f"{PR}#issuecomment-1"}, "done", ""),
+        (FINDINGS, "done", ""),
         (CLEAN, "done", "reported low impact, but review.low_impact is not set; recorded as normal"),
-        ({**CLEAN, "findings": FINDINGS["findings"]}, "unknown", "the reviewer's last line was not a valid result"),
+        # The tool takes it, each field being one of a review's, and canopy reads no result of it: clean, with findings.
+        ({**CLEAN, "findings": FINDINGS["findings"]}, "unknown", "the reviewer reported no result"),
+        # A field a review's result does not have, which the tool refuses: the comment a reviewer once posted (D114).
+        ({**FINDINGS, "comment": f"{PR}#issuecomment-1"}, "unknown", "the reviewer reported no result"),
+        # Printed, not reported: what a reviewer prints is nobody's result.
+        (f"chatter\n{json.dumps(FINDINGS)}", "unknown", "the reviewer reported no result"),
         ({"status": "failed", "summary": "cannot read the PR"}, "failed", ""),
     ],
 )
@@ -513,7 +539,7 @@ def test_the_harness_checks_what_it_can_of_a_result(
     reviewing: CanopyEnv,
     scenario: Scenario,
     git_pool: GitPool,
-    report: dict[str, object],
+    report: dict[str, object] | str,
     status: str,
     note: str,
 ) -> None:
@@ -526,19 +552,16 @@ def test_the_harness_checks_what_it_can_of_a_result(
         assert stored["impact"] == "normal"
 
 
-@pytest.mark.parametrize("events", [False, True])
-def test_a_plugin_notice_after_the_result_does_not_hide_it(
+def test_the_last_result_a_reviewer_reported_is_its_result_whatever_it_prints_after(
     reviewing: CanopyEnv,
     scenario: Scenario,
     git_pool: GitPool,
-    *,
-    events: bool,
 ) -> None:
+    """A later `result` call corrects an earlier one, one the tool refused replaces none, and text after hides none."""
+    reported = [calls(RESULT, **CLEAN), calls(RESULT, **FINDINGS), calls(RESULT, **{**FINDINGS, "status": "finished"})]
     # A plugin the operator must load prints after the agent's last word; it lands in the text (DESIGN §13).
-    if events:
-        with_events(reviewing, "canopy-reviewer")
-    reviewer = reviewer_reports(f"{json.dumps(FINDINGS)}\n[policy-plugin] session audited, 0 violations")
-    row = scenario.review(reviews(head(git_pool)), reviewer=reviewer).row
+    notice = "[policy-plugin] session audited, 0 violations"
+    row = scenario.review(reviews(head(git_pool)), reviewer=reviewer_reports(notice, then_tools=reported)).row
     assert row.status == "done"
     assert json.loads(row.result_json or "{}")["verdict"] == "findings"
 
@@ -671,6 +694,27 @@ def test_the_state_block_shows_reviewed_prs(reviewing: CanopyEnv, scenario: Scen
     assert "comment" not in latest
 
 
+def test_the_state_block_says_a_reviewed_head_is_owed_no_review_until_a_new_head(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+    github_state: Path,
+) -> None:
+    """The overseer asked again, tick after tick, for a head it knew was reviewed (#2448): the block says it is."""
+    sha = head(git_pool)
+    github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": sha}}}}))
+    scenario.review(reviews(sha, ticket="PROJ-1"), reviewer=reviewer_reports(CLEAN))
+    scenario.tick(*waits("PROJ-1"), dry_run=True)
+    [pr] = scenario.state()["reviews"]["prs"]
+    assert (pr["latest"]["sha"], pr["latest"]["verdict"], pr["head_reviewed"]) == (sha, "clean", True)
+    assert [a for a, _ in scenario.refuses(reviews(sha, ticket="PROJ-1"))] == ["refused:reviewed"]
+    # A push is a new head, owed its review again.
+    github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": "b" * 40}}}}))
+    scenario.tick(*waits("PROJ-1"), dry_run=True)
+    [pr] = scenario.state()["reviews"]["prs"]
+    assert (pr["latest"]["sha"], pr["head_reviewed"]) == (sha, False)
+
+
 def test_attention_about_a_pr_without_a_ticket(reviewing: CanopyEnv, scenario: Scenario) -> None:
     scenario.tick(
         raises(None, "flaky_rerun", "build failed again on rerun", pr=PR),
@@ -746,14 +790,17 @@ def test_a_review_run_records_what_it_cost(
     reviewer = reviewer_reports(FINDINGS, ["echo", "read it"], session="ses_review")
     reviewed = scenario.review(reviews(head(git_pool)), reviewer=reviewer)
     conn, row, run_id = scenario.conn, reviewed.row, reviewed.id
-    assert row.status == "done", reviewed.printed.out  # the result line is read from the text events
+    assert row.status == "done", reviewed.printed.out  # the result is read from the events: its `result` call
     assert row.session_id == "ses_review"
     usage = present(db.usage_of(row))
     assert usage.cost_usd == 0.25  # two model calls at 0.125
     assert (usage.first_call, usage.first_cache_write, usage.first_cache_read) == (5500, 500, 4000)
-    assert (reviewing.state_dir / definitions.RUNTIME_DIR / row.definitions_digest).is_dir()
+    assert (reviewing.state_dir / definitions.RUNTIME_DIR / present(row.definitions_digest)).is_dir()
     assert db.spent_since(conn, "2000-01-01T00:00:00Z") == 0.25
-    assert tools_of(conn, "review_runs", run_id) == [("bash", 1, 0, len("read it\n"))]
+    # Its `result` call is one of its tool calls.
+    [reporting, *ran] = tools_of(conn, "review_runs", run_id)
+    assert reporting[:3] == (RESULT, 1, 0)
+    assert ran == [("bash", 1, 0, len("read it\n"))]
     # Which models served it, read from its session as it ended (DESIGN §13).
     assert [(m.model, m.replies) for m in run_models.of_run(conn, "review_runs", run_id)] == [("anthropic/claude-x", 1)]
 
@@ -841,7 +888,7 @@ def test_a_resume_for_a_review_carries_its_findings_from_the_journal(
     review_id = scenario.review(reviews(sha, ticket="PROJ-1"), reviewer=reviewer_reports(FINDINGS)).id
     scenario.run(worker=pushes())
     resumed = scenario.run(resume(review_id, context="Address review run 1"), worker=pushes())
-    [(action, rationale)] = decisions(scenario.conn, int(resumed.row["tick_id"]))
+    [(action, rationale)] = decisions(scenario.conn, int(resumed.row.tick_id))
     assert action == "dispatch:resume"
     assert rationale.endswith(f"; review run {review_id}; for review")
     section = resumed.prompt.split("## canopy's review\n\n", 1)[1].split("\n\nThese findings", 1)[0]
@@ -1011,7 +1058,7 @@ def test_a_reviewer_reads_its_checkouts_history_through_canopys_git_tools(
     assert "Your git tools, `canopy_git_merge-base`" in reviewed.prompt
 
 
-TWO_FINDINGS = {
+TWO_FINDINGS: Final = {
     **FINDINGS,
     "findings": [
         *FINDINGS["findings"],
@@ -1123,13 +1170,14 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
     records.update(records.ReviewDismissal).set(reason=None).where("finding = ?", 3).run(scenario.conn)
 
     found = json.loads(scenario.operator("review", "noise", "--json").out)
-    assert found["reviews"] == 1
+    assert (found["whose"], found["reviews"]) == ("all", 1)
     assert found["severity"] == [
         {
             "key": "blocking",
             "findings": 2,
             "dismissed": {"wrong": 1, "unrecorded": 1},
             "answered": {},
+            "neither": 0,
             "rebuttals": 0,
             "rates": {
                 "wrong": 0.5,
@@ -1138,6 +1186,7 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
                 "out_of_scope": 0.0,
                 "fixed": 0.0,
                 "declined": 0.0,
+                "neither": 0.0,
             },
         },
         {
@@ -1145,6 +1194,7 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
             "findings": 2,
             "dismissed": {"not_worth_it": 1, "out_of_scope": 1},
             "answered": {},
+            "neither": 0,
             "rebuttals": 0,
             "rates": {
                 "wrong": 0.0,
@@ -1153,6 +1203,7 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
                 "out_of_scope": 0.5,
                 "fixed": 0.0,
                 "declined": 0.0,
+                "neither": 0.0,
             },
         },
     ]
@@ -1163,16 +1214,16 @@ def test_review_noise_counts_findings_by_severity_persona_and_model_and_why_each
     text = scenario.operator("review", "noise").out.splitlines()
     assert text[2:5] == [
         (
-            "severity  findings  wrong  intentional  not_worth_it  out_of_scope  unrecorded  fixed  declined  rebuttals"
-            "  wrong rate"
+            "severity  findings  wrong  intentional  not_worth_it  out_of_scope  unrecorded  fixed  declined  neither"
+            "  rebuttals  wrong rate"
         ),
         (
-            "blocking         2      1            0             0             0           1      0         0          0"
-            "         50%"
+            "blocking         2      1            0             0             0           1      0         0        0"
+            "          0         50%"
         ),
         (
-            "minor            2      0            0             1             1           0      0         0          0"
-            "          0%"
+            "minor            2      0            0             1             1           0      0         0        0"
+            "          0          0%"
         ),
     ]
 
@@ -1298,18 +1349,17 @@ def test_findings_sent_to_a_worker_reach_its_ticket_as_the_operators_go_ahead(
 
 
 #: What a resumed worker answers of TWO_FINDINGS, with entries `_run` refuses after the two it keeps.
-DECLINED = "It logs once per attempt, which the runbook asks for."
+DECLINED: Final = "It logs once per attempt, which the runbook asks for."
 
 
 def answers_to(review_id: int) -> list[dict[str, object]]:
-    """A worker's `review_answers` for review run `review_id`: 1 fixed, 2 declined, and three it may not give."""
+    """A worker's `review_answers` for review run `review_id`: 1 fixed, 2 declined, and three canopy does not record."""
     return [
         {"review": review_id, "finding": 1, "answer": "fixed"},
         {"review": review_id, "finding": 2, "answer": "declined", "reason": DECLINED},
         {"review": review_id, "finding": 3, "answer": "fixed"},
         {"review": 99, "finding": 1, "answer": "fixed"},
         {"review": review_id, "finding": 1, "answer": "declined"},
-        {"review": review_id, "finding": 1, "answer": ["fixed"]},
     ]
 
 
@@ -1327,17 +1377,21 @@ def test_a_declined_finding_reaches_the_next_review_and_its_rebuttal_waits_on_th
 
     # The resume is asked for an answer to each finding, and the answers `_run` can check are kept.
     ran = scenario.run(resume(first), worker=pushes(review_answers=answers_to(first)))
-    assert '"review_answers":[{"review":<review run id>' in ran.prompt
+    assert "in your result's `review_answers`, by the review run and the number it is listed under" in ran.prompt
     answered = review_answers.latest(conn, first)
     assert [(n, a.answer, a.reason) for n, a in answered.items()] == [
         (1, FindingAnswer.FIXED, None),
         (2, FindingAnswer.DECLINED, DECLINED),
     ]
-    note = json.loads(ran.row["result_json"])["harness"]
+    note = json.loads(present(ran.row.result_json))["harness"]
     assert note == (
         f"review answers not recorded: entry 3: review run {first} has no finding 3; entry 4: review run 99 is not a "
-        "done review of PROJ-1; entry 5: a decline gives no reason; entry 6: `answer` is not fixed or declined"
+        "done review of PROJ-1; entry 5: a decline gives no reason"
     )
+    # An answer that is neither is one the `result` tool refuses; the check, which reads what it took, records none.
+    misspelled = [{"review": first, "finding": 2, "answer": ["fixed"]}]
+    checked = review_answers.check(conn, misspelled, key="PROJ-1")
+    assert (list(checked.answers), list(checked.refused)) == ([], ["entry 1: `answer` is not fixed or declined"])
 
     # The next review reads them: it rebuts the decline, and repeats the fix's finding, which it may not rebut.
     rebuttal = {
@@ -1450,17 +1504,66 @@ def test_review_noise_counts_what_workers_answered_of_the_findings_not_dismissed
         ("minor", 2, {}, {"declined": 1}, 1),
     ]
     assert found["severity"][0]["rates"]["fixed"] == 0.5
+    # The rebuttal itself is the one finding neither dismissed nor answered.
+    assert [(g["key"], g["neither"], g["rates"]["neither"]) for g in found["severity"]] == [
+        ("blocking", 0, 0.0),
+        ("minor", 1, 0.5),
+    ]
     text = scenario.operator("review", "noise").out.splitlines()
     assert text[3:5] == [
         (
-            "blocking         2      1            0             0             0           0      1         0          0"
-            "         50%"
+            "blocking         2      1            0             0             0           0      1         0        0"
+            "          0         50%"
         ),
         (
-            "minor            2      0            0             0             0           0      0         1          1"
-            "          0%"
+            "minor            2      0            0             0             0           0      0         1        1"
+            "          1          0%"
         ),
     ]
+
+
+def test_review_noise_counts_the_loops_own_prs_or_other_peoples_apart(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """`--own` counts the reviews of the loop's own PRs alone, `--others` those of other people's (DESIGN §21).
+
+    Only a finding on the loop's own PR goes to a worker, so the two read apart; both flags, or neither, count both.
+    """
+    sha = head(git_pool)
+    scenario.review(reviews(sha, ticket="PROJ-1"), reviewer=reviewer_reports(TWO_FINDINGS))
+    elsewhere = scenario.review(reviews(sha, "https://github.com/acme/api/pull/8"), reviewer=reviewer_reports(FINDINGS))
+    scenario.operator("dismiss", f"review:{elsewhere.id}", "1", "--reason", "wrong")
+
+    def counted(*flags: str) -> tuple[str, int, list[tuple[str, int, int]]]:
+        found = json.loads(scenario.operator("review", "noise", "--json", *flags).out)
+        return found["whose"], found["reviews"], [(g["key"], g["findings"], g["neither"]) for g in found["severity"]]
+
+    assert counted() == ("all", 2, [("blocking", 2, 1), ("minor", 1, 1)])
+    assert counted("--own", "--others") == counted()
+    assert counted("--own") == ("own", 1, [("blocking", 1, 1), ("minor", 1, 1)])
+    assert counted("--others") == ("others", 1, [("blocking", 1, 0)])
+    assert scenario.operator("review", "noise", "--own").out.startswith("1 done reviews of the loop's own PRs since ")
+    assert scenario.operator("review", "noise", "--others").out.startswith(
+        "1 done reviews of other people's PRs since ",
+    )
+
+
+def test_review_noise_counts_a_review_of_a_pr_a_ticket_holds_as_the_loops_own(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """A review started for no ticket counts as the loop's own once a ticket's unit holds its PR, as drafts read it."""
+    held = "https://github.com/acme/api/pull/9"
+    scenario.review(reviews(head(git_pool), held), reviewer=reviewer_reports(FINDINGS))
+    db.set_unit(scenario.conn, "PROJ-1", str(reviewing.root), "repo", pr_url=held)
+
+    def counted(flag: str) -> int:
+        return json.loads(scenario.operator("review", "noise", "--json", flag).out)["reviews"]
+
+    assert (counted("--own"), counted("--others")) == (1, 0)
 
 
 def test_a_rebuttal_the_operator_dismisses_waits_on_nobody(

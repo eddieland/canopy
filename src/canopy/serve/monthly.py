@@ -11,6 +11,9 @@ where the `vcs` source read them (DESIGN §30): a ticket lands when its PRs merg
 of it was first asked for once it was ready, or from when it was ready. Where a PR has no such time read, as one read
 before canopy read them, a proxy stands in: the tick that marked the ticket done, and the end of its first worker run
 that ended `done`. Neither is backfilled, and there is no history of a ticket's phase.
+
+A month's `Stamp` is a cheap read of what its spend was read from, so a month that has ended can be served as it was
+read until it changes (`canopy.serve.closed_months`).
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import json
 import statistics
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import contract, db, pr_feedback, records, run_models, runtime_sessions, sql, tracked_prs
 from canopy.core.spend import KIND_TABLES, KINDS, done_in
@@ -30,18 +33,21 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
+    from canopy.core.run_models import RunTable
     from canopy.core.spend import Kind
 
 #: The most months a report reads, and how many it reads unless asked.
-MAX_MONTHS = 24
-DEFAULT_MONTHS = 12
+MAX_MONTHS: Final = 24
+DEFAULT_MONTHS: Final = 12
 
-# A worker's attempt at a ticket's code: what a ticket's iterations count. A plan, a feedback plan, or an old split
-# writes no code of the ticket's.
-_WORK_KINDS = (RunKind.IMPLEMENT, RunKind.FIX_CI, RunKind.RESUME)
-# The local month a row started in, as `YYYY-MM`: SQLite reads the journal's UTC time in the local time Python does.
-_MONTH_FORMAT = "%Y-%m"
-# A month's row by model: its model, and for no model, whether its runs are unread.
+#: A worker's attempt at a ticket's code: what a ticket's iterations count. A plan, a feedback plan, or an old split
+#: writes no code of the ticket's.
+_WORK_KINDS: Final = (RunKind.IMPLEMENT, RunKind.FIX_CI, RunKind.RESUME)
+#: The local month a row started in, as `YYYY-MM`: SQLite reads the journal's UTC time in the local time Python does.
+_MONTH_FORMAT: Final = "%Y-%m"
+#: The tables a month's runs are in, each once, as a `Stamp` reads them: every kind's, the overseer's ticks among them.
+_STAMPED: Final[Sequence[RunTable]] = tuple(dict.fromkeys(table for table, _ in KIND_TABLES.values()))
+#: A month's row by model: its model, and for no model, whether its runs are unread.
 type _ModelKey = tuple[str | None, bool]
 
 
@@ -208,6 +214,74 @@ class Month:
         return cost / len(self.landed) if self.landed and cost is not None else None
 
 
+@dataclass(frozen=True)
+class Span:
+    """A local calendar month, by name and bounds, before anything in it is read."""
+
+    #: The month, as `YYYY-MM`.
+    month: str
+    #: When it starts and ends, each a journal time: its first local midnight and the next month's.
+    since: str
+    until: str
+
+
+@dataclass(frozen=True)
+class Stamp:
+    """What a month's spend was read from, in figures that move whenever a row of it is written, read cheaply.
+
+    Equal stamps say the month's runs and sessions are as they were: none added, ended, or removed, no cost, tokens,
+    session, or read of a session's models landed since, and the tickets it marked done are the same ones. They say
+    nothing of what canopy learns later about those tickets' PRs, or the month's check heads and reviews, which its
+    landings, CI figures, and reviews read as they stand now.
+    """
+
+    #: The newest migration the journal has applied.
+    schema: int
+    #: Each run table's runs that started in the month, in `_STAMPED` order.
+    runs: Sequence[RunsStamp]
+    #: The runtime's sessions that started in it.
+    sessions: SessionsStamp
+    #: The tickets marked done in it as `spend.done_in` reads them, each as when, its key, and how, the earliest first:
+    #: one reopened, forgotten, or marked done again since leaves it.
+    done: Sequence[tuple[str, str, str]]
+
+
+@dataclass(frozen=True)
+class RunsStamp(records.View):
+    """One run table's runs that started in a month, as a `Stamp` reads them."""
+
+    runs: int
+    #: The newest one's id; None with none.
+    newest: int | None
+    #: How many have ended.
+    ended: int
+    #: What they cost: a `TOTAL`, 0.0 where none reported a cost, and how many reported one, so a cost of 0 shows.
+    cost: float
+    costed: int
+    #: Their tokens, by kind, each a `TOTAL`: a running run's grow as it reports, and its last report may follow its
+    #: end.
+    input: float
+    output: float
+    reasoning: float
+    cache_read: float
+    cache_write: float
+    #: How many have a session, which tells the runtime's sessions that are canopy's (`runtime_sessions.sessions_in`).
+    with_session: int
+    #: When canopy last read one's session for its models, which may fill its cost (`run_models`); None with none read.
+    read_at: str | None
+
+
+@dataclass(frozen=True)
+class SessionsStamp(records.View):
+    """The runtime's sessions that started in a month, as a `Stamp` reads them."""
+
+    sessions: int
+    #: What they cost: a `TOTAL`, 0.0 with none.
+    cost: float
+    #: When canopy last read one of them, as each read writes them all again; None with none.
+    read_at: str | None
+
+
 def months(conn: sqlite3.Connection, now: datetime, count: int = DEFAULT_MONTHS, *, state_dir: Path) -> list[Month]:
     """The last `count` local calendar months, the one holding `now` so far included, the oldest first.
 
@@ -216,9 +290,32 @@ def months(conn: sqlite3.Connection, now: datetime, count: int = DEFAULT_MONTHS,
     Returns:
         Each month, one with nothing in it among them.
     """
+    return months_of(conn, spans(now, count), state_dir=state_dir)
+
+
+def spans(now: datetime, count: int = DEFAULT_MONTHS) -> list[Span]:
+    """The last `count` local calendar months, the one holding `now` included, the oldest first, unread.
+
+    Returns:
+        Each month's name and bounds.
+    """
     firsts = _firsts(now.astimezone().date().replace(day=1), count)
-    bounds = [(f.strftime(_MONTH_FORMAT), _midnight(f), _midnight(_next(f))) for f in firsts]
-    since, until = bounds[0][1], bounds[-1][2]
+    return [Span(month=f.strftime(_MONTH_FORMAT), since=_midnight(f), until=_midnight(_next(f))) for f in firsts]
+
+
+def months_of(conn: sqlite3.Connection, found: Sequence[Span], *, state_dir: Path) -> list[Month]:
+    """Each of the months `found` names, the oldest first, as `months` reads them, which need not follow each other.
+
+    `state_dir` is as `months` takes it.
+
+    Returns:
+        Each month, in the order of `found`; none for none.
+    """
+    if not found:
+        return []
+    # Every row from the first month's start to the last's end is read, those of a month between not asked for too,
+    # and each falls in its own month's figures by name.
+    since, until = found[0].since, found[-1].until
     with db.read_snapshot(conn):
         kinds = _kinds(conn, since, until)
         models = _models(conn, since, until)
@@ -229,24 +326,51 @@ def months(conn: sqlite3.Connection, now: datetime, count: int = DEFAULT_MONTHS,
     closed = [_month_of(at) for how, at in done.values() if how == "closed"]
     return [
         Month(
-            month=name,
-            since=start,
-            until=end,
+            month=span.month,
+            since=span.since,
+            until=span.until,
             kinds=[
-                kinds.get((name, kind), KindMonth(kind=kind, runs=0, cost_usd=None, tokens=Tokens())) for kind in KINDS
+                kinds.get((span.month, kind), KindMonth(kind=kind, runs=0, cost_usd=None, tokens=Tokens()))
+                for kind in KINDS
             ],
-            models=_costliest(models.get(name, {})),
+            models=_costliest(models.get(span.month, {})),
             landed=sorted(
-                (t for t in landed if _month_of(t.landed_at) == name),
+                (t for t in landed if _month_of(t.landed_at) == span.month),
                 key=lambda t: t.landed_at,
                 reverse=True,
             ),
-            closed=closed.count(name),
-            pull_requests=sum(1 for pr in prs.values() if _month_of(pr.first_named) == name),
-            outside=outside.get(name, Outside()),
+            closed=closed.count(span.month),
+            pull_requests=sum(1 for pr in prs.values() if _month_of(pr.first_named) == span.month),
+            outside=outside.get(span.month, Outside()),
         )
-        for name, start, end in bounds
+        for span in found
     ]
+
+
+def stamps(conn: sqlite3.Connection, found: Iterable[Span]) -> dict[str, Stamp]:
+    """Each of the months `found` names, stamped: its runs and sessions as a `Stamp` reads them, by the month's name.
+
+    Each table is asked by its index on when a row started, a month at a time.
+
+    Returns:
+        Each month's stamp.
+    """
+    spans = list(found)
+    if not spans:
+        return {}
+    with db.read_snapshot(conn):
+        schema = db.schema_version(conn)
+        # Read once for every month, as the figures read it: a ticket's newest `done` decides its month.
+        done = done_in(conn, min(s.since for s in spans), max(s.until for s in spans))
+        return {
+            span.month: Stamp(
+                schema=schema,
+                runs=tuple(_runs_stamp(conn, table, span) for table in _STAMPED),
+                sessions=_sessions_stamp(conn, span),
+                done=tuple(sorted((at, key, how) for key, (how, at) in done.items() if span.since <= at < span.until)),
+            )
+            for span in spans
+        }
 
 
 def median(values: Iterable[float | None]) -> float | None:
@@ -257,6 +381,33 @@ def median(values: Iterable[float | None]) -> float | None:
     """
     known = [v for v in values if v is not None]
     return statistics.median(known) if known else None
+
+
+def _runs_stamp(conn: sqlite3.Connection, table: RunTable, span: Span) -> RunsStamp:
+    [found] = (
+        records.view(
+            RunsStamp,
+            "count(*) AS runs, max(r.id) AS newest, count(r.ended_at) AS ended, TOTAL(r.cost_usd) AS cost, "
+            "count(r.cost_usd) AS costed, TOTAL(r.tokens_input) AS input, TOTAL(r.tokens_output) AS output, "
+            "TOTAL(r.tokens_reasoning) AS reasoning, TOTAL(r.tokens_cache_read) AS cache_read, "
+            "TOTAL(r.tokens_cache_write) AS cache_write, count(r.session_id) AS with_session, "
+            "max(m.read_at) AS read_at",
+        )
+        .from_("{} r LEFT JOIN run_model_reads m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
+        .where("r.started_at >= ? AND r.started_at < ?", span.since, span.until)
+        .all(conn)
+    )
+    return found
+
+
+def _sessions_stamp(conn: sqlite3.Connection, span: Span) -> SessionsStamp:
+    [found] = (
+        records.view(SessionsStamp, "count(*) AS sessions, TOTAL(cost_usd) AS cost, max(read_at) AS read_at")
+        .from_("runtime_sessions")
+        .where("started_at >= ? AND started_at < ?", span.since, span.until)
+        .all(conn)
+    )
+    return found
 
 
 # The first day of `count` months, ending with `last`'s, the oldest first.
@@ -288,53 +439,72 @@ def _kinds(conn: sqlite3.Connection, since: str, until: str) -> dict[tuple[str, 
     found: dict[tuple[str, Kind], KindMonth] = {}
     for kind, (table, which) in KIND_TABLES.items():
         by_month = (
-            sql.select(
-                "{} AS month, count(*), SUM(cost_usd), TOTAL(tokens_input), TOTAL(tokens_output), "
-                "TOTAL(tokens_reasoning), TOTAL(tokens_cache_read), TOTAL(tokens_cache_write)",
-                _bucket(sql.frag("started_at")),
-            )
+            records.view(_Spent, _SPENT, _bucket(sql.frag("started_at")))
             .from_("{}", sql.name(table))
             .where("{}", which)
             .where("started_at >= ? AND started_at < ?", since, until)
             .group_by("month")
         )
-        for month, runs, cost, sent, out, thought, read, written in sql.execute(conn, by_month):
-            tokens = Tokens(
-                input=int(sent),
-                output=int(out),
-                reasoning=int(thought),
-                cache_read=int(read),
-                cache_write=int(written),
+        for spent in by_month.all(conn):
+            found[str(spent.month), kind] = KindMonth(
+                kind=kind,
+                runs=spent.runs,
+                cost_usd=spent.cost_usd,
+                tokens=spent.tokens(),
             )
-            found[str(month), kind] = KindMonth(kind=kind, runs=int(runs), cost_usd=cost, tokens=tokens)
     return found
+
+
+#: What `_Spent` reads of the rows a month's bucket groups, the bucket in its slot.
+_SPENT: Final = (
+    "{} AS month, count(*) AS runs, SUM(cost_usd) AS cost_usd, TOTAL(tokens_input) AS sent, "
+    "TOTAL(tokens_output) AS out, TOTAL(tokens_reasoning) AS thought, TOTAL(tokens_cache_read) AS read, "
+    "TOTAL(tokens_cache_write) AS written"
+)
+
+
+@dataclass(frozen=True)
+class _Spent(records.View):
+    """What a month's runs of one kind, or its sessions outside canopy, cost."""
+
+    #: The local month, as `YYYY-MM`; None where SQLite could not read a row's time.
+    month: str | None
+    runs: int
+    #: None when none reported a cost.
+    cost_usd: float | None
+    #: The tokens, each a `TOTAL`, which is a REAL and 0.0 where none reported any.
+    sent: float
+    out: float
+    thought: float
+    read: float
+    written: float
+
+    def tokens(self) -> Tokens:
+        """Its tokens, by kind.
+
+        Returns:
+            The tokens, each a whole number.
+        """
+        return Tokens(
+            input=int(self.sent),
+            output=int(self.out),
+            reasoning=int(self.thought),
+            cache_read=int(self.read),
+            cache_write=int(self.written),
+        )
 
 
 # The runtime's sessions outside canopy by the month they started in.
 def _outside(conn: sqlite3.Connection, since: str, until: str, state_dir: Path) -> dict[str, Outside]:
     by_month = (
-        sql.select(
-            "{} AS month, count(*), SUM(cost_usd), TOTAL(tokens_input), TOTAL(tokens_output), "
-            "TOTAL(tokens_reasoning), TOTAL(tokens_cache_read), TOTAL(tokens_cache_write)",
-            _bucket(sql.frag("started_at")),
-        )
+        records.view(_Spent, _SPENT, _bucket(sql.frag("started_at")))
         .from_("({}) AS s", runtime_sessions.sessions_in(since, until, state_dir))
         .where("NOT ours")
         .group_by("month")
     )
     return {
-        str(month): Outside(
-            sessions=int(count),
-            cost_usd=cost,
-            tokens=Tokens(
-                input=int(sent),
-                output=int(out),
-                reasoning=int(thought),
-                cache_read=int(read),
-                cache_write=int(written),
-            ),
-        )
-        for month, count, cost, sent, out, thought, read, written in sql.execute(conn, by_month)
+        str(spent.month): Outside(sessions=spent.runs, cost_usd=spent.cost_usd, tokens=spent.tokens())
+        for spent in by_month.all(conn)
     }
 
 
@@ -352,8 +522,9 @@ def _models(conn: sqlite3.Connection, since: str, until: str) -> dict[str, dict[
 
     for table, which in KIND_TABLES.values():
         named = (
-            sql.select(
-                "{} AS month, m.model, count(*), SUM(m.replies), SUM(m.cost_usd)",
+            records.view(
+                _Named,
+                "{} AS month, m.model, count(*) AS runs, SUM(m.replies) AS replies, SUM(m.cost_usd) AS cost_usd",
                 _bucket(sql.frag("r.started_at")),
             )
             .from_("{} r CROSS JOIN run_models m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
@@ -361,11 +532,12 @@ def _models(conn: sqlite3.Connection, since: str, until: str) -> dict[str, dict[
             .where("{}", which)
             .group_by("month, m.model")
         )
-        for month, model, runs, replies, cost in sql.execute(conn, named):
-            add(str(month), str(model), int(runs), int(replies), cost, unread=False)
+        for of in named.all(conn):
+            add(str(of.month), of.model, of.runs, of.replies, of.cost_usd, unread=False)
         unnamed = (
-            sql.select(
-                "{} AS month, {} AS unread, count(*), SUM(r.cost_usd)",
+            records.view(
+                _Unnamed,
+                "{} AS month, {} AS unread, count(*) AS runs, SUM(r.cost_usd) AS cost_usd",
                 _bucket(sql.frag("r.started_at")),
                 run_models.unread(table),
             )
@@ -375,9 +547,31 @@ def _models(conn: sqlite3.Connection, since: str, until: str) -> dict[str, dict[
             .where("NOT EXISTS (SELECT 1 FROM run_models m WHERE m.run_table = ? AND m.run_id = r.id)", table)
             .group_by("month, unread")
         )
-        for month, unread, runs, cost in sql.execute(conn, unnamed):
-            add(str(month), None, int(runs), 0, cost, unread=bool(unread))
+        for no_model in unnamed.all(conn):
+            add(str(no_model.month), None, no_model.runs, 0, no_model.cost_usd, unread=bool(no_model.unread))
     return found
+
+
+@dataclass(frozen=True)
+class _Named(records.View):
+    """What one model's replies cost in a month, in one kind's runs."""
+
+    month: str | None
+    model: str
+    runs: int
+    replies: int
+    cost_usd: float | None
+
+
+@dataclass(frozen=True)
+class _Unnamed(records.View):
+    """What a month's runs of one kind that no session named a model for cost, those unread apart from the rest."""
+
+    month: str | None
+    #: `run_models.unread`: 1 or 0.
+    unread: int | None
+    runs: int
+    cost_usd: float | None
 
 
 def _costliest(models: Mapping[_ModelKey, ModelMonth]) -> list[ModelMonth]:
@@ -403,28 +597,32 @@ class _Run:
 def _landed(conn: sqlite3.Connection, landed: Mapping[str, str]) -> list[Landed]:
     keys = json.dumps(sorted(landed))
     in_keys = sql.frag("ticket_key IN (SELECT value FROM json_each(?))", keys)
-    titled = sql.select("key, title").from_("tickets").where("key IN (SELECT value FROM json_each(?))", keys)
-    titles = {str(key): None if title is None else str(title) for key, title in sql.execute(conn, titled)}
+    titled = records.view(_Titled).from_("tickets").where("key IN (SELECT value FROM json_each(?))", keys)
+    titles = {ticket.key: ticket.title for ticket in titled.all(conn)}
     runs: dict[str, list[_Run]] = {}
-    of_runs = sql.select("ticket_key, kind, started_at, ended_at, status, cost_usd, result_json").from_("runs")
-    of_reviews = sql.select("ticket_key, NULL, started_at, ended_at, status, cost_usd, NULL").from_("review_runs")
+    of_runs = records.view(_Ran).from_("runs")
+    of_reviews = records.view(
+        _Ran,
+        "ticket_key, NULL AS kind, started_at, ended_at, status, cost_usd, NULL AS result_json",
+    ).from_("review_runs")
     for select in (of_runs.where("{}", in_keys), of_reviews.where("{}", in_keys)):
-        for key, kind, started, ended, status, cost, result in sql.execute(conn, select):
+        for ran in select.all(conn):
+            result = ran.result_json
             named = () if result is None else tuple(contract.stored_prs(contract.stored_object(result)))
-            runs.setdefault(str(key), []).append(
+            runs.setdefault(ran.ticket_key, []).append(
                 _Run(
-                    kind=None if kind is None else str(kind),
-                    started_at=db.parse_time(str(started)),
-                    ended_at=None if ended is None else db.parse_time(str(ended)),
-                    status=str(status),
-                    cost_usd=cost,
+                    kind=ran.kind,
+                    started_at=db.parse_time(ran.started_at),
+                    ended_at=None if ran.ended_at is None else db.parse_time(ran.ended_at),
+                    status=ran.status,
+                    cost_usd=ran.cost_usd,
                     prs=named,
                 ),
             )
-    units = sql.select("ticket_key, pr_url").from_("ticket_units").where("{} AND pr_url IS NOT NULL", in_keys)
+    units = records.view(_UnitPr).from_("ticket_units").where("{} AND pr_url IS NOT NULL", in_keys)
     prs: dict[str, set[str]] = {}
-    for key, url in sql.execute(conn, units):
-        prs.setdefault(str(key), set()).add(str(url))
+    for unit in units.all(conn):
+        prs.setdefault(unit.ticket_key, set()).add(unit.pr_url)
     for key, found in runs.items():
         prs.setdefault(key, set()).update(url for run in found for url in run.prs)
     urls = sorted({url for found in prs.values() for url in found})
@@ -442,6 +640,37 @@ def _landed(conn: sqlite3.Connection, landed: Mapping[str, str]) -> list[Landed]
         )
         for key, at in landed.items()
     ]
+
+
+@dataclass(frozen=True)
+class _Titled(records.View):
+    """A ticket's title, by its key."""
+
+    key: str
+    title: str | None
+
+
+@dataclass(frozen=True)
+class _Ran(records.View):
+    """A run on a ticket, or a review run naming it, as the journal holds it."""
+
+    ticket_key: str
+    #: None for a review run.
+    kind: str | None
+    started_at: str
+    ended_at: str | None
+    status: str
+    cost_usd: float | None
+    #: None for a review run, and for a run that left no result.
+    result_json: str | None
+
+
+@dataclass(frozen=True)
+class _UnitPr(records.View):
+    """A PR one of a ticket's units opened."""
+
+    ticket_key: str
+    pr_url: str
 
 
 def _ticket(

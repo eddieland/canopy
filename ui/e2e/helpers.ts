@@ -9,8 +9,8 @@ import { E2E_SECRET } from './secret.ts'
 export const STORAGE_KEY = 'canopy-theme'
 /** Each theme's palettes besides its default (lavender, indigo), as src/theme/palette.ts names them. */
 export const OTHER_PALETTES = {
-    light: ['off-white', 'sage', 'solarized', 'nord', 'gruvbox', 'pulp', 'rose-pine', 'acme'],
-    dark: ['grey', 'black', 'forest', 'plum', 'solarized', 'gruvbox', 'pulp', 'monokai'],
+    light: ['off-white', 'sage', 'komorebi', 'koi-pond', 'solarized', 'nord', 'gruvbox', 'pulp', 'rose-pine', 'acme'],
+    dark: ['grey', 'black', 'forest', 'plum', 'starry-skies', 'solarized', 'gruvbox', 'pulp', 'monokai'],
 } as const
 /** Where the page keeps each theme's palette: the same key as src/theme/palette.ts. */
 export const PALETTE_KEY = 'canopy-palette'
@@ -19,10 +19,12 @@ export const ROUTES = [
     'attention',
     'workspace',
     'workspace/runs',
+    'workspace/runs/38',
     'workspace/runs/39',
     'workspace/runs/41',
     'workspace/worktrees',
     'workspace/checklists',
+    'workspace/sessions',
     'tickets',
     'tickets?view=board',
     'tickets/ABC-101',
@@ -45,6 +47,7 @@ export const ROUTES = [
     'pull-requests',
     `pull-requests/pr?url=${encodeURIComponent('https://github.com/acme/web/pull/88')}`,
     'pull-requests/reviews',
+    'pull-requests/drafts',
     'pull-requests/reviews/4',
     'pull-requests/reviews/4/run',
     'pull-requests/reviews/5',
@@ -58,11 +61,15 @@ export const ROUTES = [
     'reports/checklist',
     'reports/health',
     'reports/ci',
+    'reports/connectors',
     'reports/reviews',
     'reports/plans',
+    'reports/skills',
+    'reports/tools',
     'settings',
     'settings/limits',
     'settings/skills',
+    'settings/instructions',
     'search?q=web',
     'plan-editor',
     'components',
@@ -254,6 +261,15 @@ export async function screenshotWhole(page: Page, name: string): Promise<void> {
     await expect(page).toHaveScreenshot(name)
 }
 
+/**
+ * Screenshots `part` of the page as `name`, once the page has grown to its height as for `screenshotMain`, so no
+ * sticky header sits over it.
+ */
+export async function screenshotPart(page: Page, part: Locator, name: string): Promise<void> {
+    await growToPage(page)
+    await expect(part).toHaveScreenshot(name)
+}
+
 /** Screenshots the page's main pane as `name`, without the header and the rail around it. */
 export async function screenshotMain(page: Page, name: string): Promise<void> {
     await growToPage(page)
@@ -269,6 +285,14 @@ export async function screenshotMain(page: Page, name: string): Promise<void> {
  */
 async function growToPage(page: Page): Promise<void> {
     await expect.poll(() => page.evaluate(readsInFlight)).toBe(0)
+    // A plan's Mermaid block shows its code until its diagram is drawn (src/lib/plan-diagram.ts), which loads mermaid
+    // first, then hides the code under the picture: taken before, under load, the pane changed size mid-capture.
+    await expect(page.locator('main [data-diagram=pending]')).toHaveCount(0)
+    await expect
+        .poll(() =>
+            page.locator('main img').evaluateAll((images: HTMLImageElement[]) => images.every((i) => i.complete)),
+        )
+        .toBe(true)
     const scroller = page.locator('[data-scroll-restoration-id=page]')
     const measure = (): Promise<{ height: number; scrolls: boolean }> =>
         scroller.evaluate((el) => ({
@@ -293,6 +317,20 @@ async function growToPage(page: Page): Promise<void> {
         }
         expect(scrolls).toBe(false)
     }).toPass()
+    // The window just grew, and a palette that paints the canvas through masks (Komorebi's light and shade) draws
+    // the taller one in a frame that takes a second here and several on a busy runner. A screenshot waits for the
+    // page to hold still within its own five seconds, which that one frame used up: wait for it here, outside them.
+    await page.evaluate(nextPaint)
+}
+
+/** Resolves once the page has drawn a frame and started the next: what it laid out is on screen. Run in the page. */
+async function nextPaint(): Promise<void> {
+    await new Promise((resolve) => {
+        requestAnimationFrame(resolve)
+    })
+    await new Promise((resolve) => {
+        requestAnimationFrame(resolve)
+    })
 }
 
 /**
@@ -553,6 +591,14 @@ export function plan(page: Page): Locator {
     return page.getByRole('textbox', { name: 'Plan', exact: true })
 }
 
+/** Replaces the plan in the editor with `markdown`, through its Markdown, as the operator would. */
+export async function writePlan(page: Page, markdown: string): Promise<void> {
+    const mode = page.getByRole('button', { name: 'Markdown', exact: true })
+    await mode.click()
+    await page.getByRole('textbox', { name: 'Plan as Markdown' }).fill(markdown)
+    await mode.click()
+}
+
 /**
  * What `select` and `clickIn` read of the plan's ProseMirror view, which Tiptap keeps on the element it draws in as
  * `editor`.
@@ -578,7 +624,7 @@ export async function clickIn(target: Locator): Promise<void> {
 
 // Whether the plan's editor holds its cursor inside `element`.
 function holdsCursor(element: Element): boolean {
-    const root = element.closest('[contenteditable]') as (Element & { editor: { view: PlanView } }) | null
+    const root = element.closest<Element & { editor: { view: PlanView } }>('[contenteditable]')
     if (root === null) {
         return false
     }
@@ -635,7 +681,7 @@ function startPoint(element: Element): { x: number; y: number } {
 
 // Whether the plan's editor holds its cursor, and nothing selected, at the start of `element`'s content.
 function holdsCursorAtStart(element: Element): boolean {
-    const root = element.closest('[contenteditable]') as (Element & { editor: { view: PlanView } }) | null
+    const root = element.closest<Element & { editor: { view: PlanView } }>('[contenteditable]')
     if (root === null) {
         return false
     }
@@ -667,7 +713,7 @@ function endPoint(element: Element): { x: number; y: number } {
 
 // Whether the plan's editor holds its cursor, and nothing selected, at the end of `element`'s content.
 function holdsCursorAtEnd(element: Element): boolean {
-    const root = element.closest('[contenteditable]') as (Element & { editor: { view: PlanView } }) | null
+    const root = element.closest<Element & { editor: { view: PlanView } }>('[contenteditable]')
     if (root === null) {
         return false
     }

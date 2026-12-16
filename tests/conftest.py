@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import html
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import tomllib
@@ -14,7 +16,7 @@ from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 import pytest
@@ -24,6 +26,7 @@ from canopy.core import db
 from canopy.infra import metrics, resources, tracing
 from canopy.infra.procs import SubprocessRunner
 from canopy.runtime.implementation import Version
+from canopy.runtime.opencode2 import models
 
 if TYPE_CHECKING:
     import sqlite3
@@ -31,18 +34,20 @@ if TYPE_CHECKING:
 
     import click
 
-FAKES_DIR = Path(__file__).parent / "fakes"
-# Where this interpreter's scripts live, `canopy` among them. A fake agent runs `canopy` the way an overseer does.
-SCRIPTS_DIR = Path(sys.executable).parent
-# The prefixes tests/fakes/agent records in its log's `env`. Keep in sync with it.
-RECORDED_ENV_PREFIXES = ("CANOPY_", "OPENCODE_")
-# What tests/fakes/agent reads its behavior from, for each role it plays. Keep in sync with it.
-FAKE_AGENT_PREFIXES = tuple(f"FAKE_{role}_" for role in ("AGENT", "OVERSEER", "WORKER", "PLANNER", "CHORE", "REVIEWER"))
+FAKES_DIR: Final = Path(__file__).parent / "fakes"
+#: Where this interpreter's scripts live, `canopy` among them. A fake agent runs `canopy` the way an overseer does.
+SCRIPTS_DIR: Final = Path(sys.executable).parent
+#: The prefixes tests/fakes/agent records in its log's `env`. Keep in sync with it.
+RECORDED_ENV_PREFIXES: Final = ("CANOPY_", "OPENCODE_")
+#: What tests/fakes/agent reads its behavior from, for each role it plays. Keep in sync with it.
+FAKE_AGENT_PREFIXES: Final = tuple(
+    f"FAKE_{role}_" for role in ("AGENT", "OVERSEER", "WORKER", "PLANNER", "CHORE", "REVIEWER")
+)
 
-# Commits made under test have a fixed author, and git reads no config of the operator's or the machine's. Nor does it
-# start automatic maintenance: newer git (2.55 on CI) runs it in the background after a commit or a fetch, where it
-# can prune a worktree that `git worktree add` has made but not yet locked, or leave a `maintenance.lock` a test sees.
-HERMETIC_GIT = {
+#: Commits made under test have a fixed author, and git reads no config of the operator's or the machine's. Nor does it
+#: start automatic maintenance: newer git (2.55 on CI) runs it in the background after a commit or a fetch, where it
+#: can prune a worktree that `git worktree add` has made but not yet locked, or leave a `maintenance.lock` a test sees.
+HERMETIC_GIT: Final = {
     "GIT_AUTHOR_NAME": "canopy test",
     "GIT_COMMITTER_NAME": "canopy test",
     "GIT_AUTHOR_EMAIL": "test@example.test",
@@ -54,10 +59,22 @@ HERMETIC_GIT = {
     "GIT_CONFIG_VALUE_0": "false",
 }
 #: What `--shard` takes: the slice to run, counted from 1, and how many slices there are.
-SHARD_RE = re.compile(r"(?P<index>[1-9][0-9]*)/(?P<total>[1-9][0-9]*)")
+SHARD_RE: Final = re.compile(r"(?P<index>[1-9][0-9]*)/(?P<total>[1-9][0-9]*)")
 #: The marker of a test that tells OpenCode 1's own story, such as its commands' names or its events' shape: its
 #: workspace runs OpenCode 1 whatever `--runtime` says. Those left are what keeps OpenCode 1 from being dropped.
-OPENCODE1_MARKER = "opencode1"
+OPENCODE1_MARKER: Final = "opencode1"
+#: The file GitHub Actions shows on a run's page, which a step appends Markdown to.
+STEP_SUMMARY: Final = "GITHUB_STEP_SUMMARY"
+#: How much of a failed test's report the run's page keeps, from its end, where the assertion is. A step's summary
+#: holds 1 MiB, and a report with a scenario's story or a captured log runs long.
+SUMMARY_REPORT_CHARS: Final = 6000
+#: How many failed tests the run's page shows the report of: GitHub drops a whole summary that is too long.
+SUMMARY_REPORTS: Final = 40
+#: How many failed tests the run's page names: a run that fails more than this fails for one cause, and the names of
+#: thousands would cost the page its summary.
+SUMMARY_IDS: Final = 200
+#: How many failed tests are named in an annotation each: GitHub shows ten errors of a step.
+ANNOTATIONS: Final = 10
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -70,7 +87,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--runtime",
         type=int,
         choices=[int(v) for v in Version],
-        default=int(Version.ONE),
+        default=int(Version.TWO),
         help="the runtime.version each test's workspace runs, but a test marked opencode1's",
     )
 
@@ -84,6 +101,9 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+# Last, after syrupy has recorded every test collected: one it never saw deselected would not count as a test at all,
+# and the snapshots of the tests another slice runs would fail this one as unused.
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Keep the tests of the slice `--shard` names, and deselect the rest.
 
@@ -111,6 +131,89 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     items[:] = kept
 
 
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """On GitHub Actions, name each failed test on the run's page, so none is looked for in a job's log.
+
+    The page gets the tests' ids, a command that runs them again, and each one's report; the first few are also
+    annotations, which GitHub shows on the pull request at the test's line. Under xdist this runs once, in the
+    process that holds every worker's reports.
+    """
+    path = os.environ.get(STEP_SUMMARY)
+    failed: list[pytest.TestReport] = [
+        report for outcome in ("failed", "error") for report in terminalreporter.getreports(outcome)
+    ]
+    if not path or not failed:
+        return
+    runtime = int(terminalreporter.config.getoption("--runtime"))
+    with Path(path).open("a", encoding="utf-8") as summary:
+        summary.write(failures_markdown(failed, options=() if runtime == Version.TWO else (f"--runtime={runtime}",)))
+    # A test that failed in its call and again in its teardown takes one annotation, not two.
+    by_test = {report.nodeid: report for report in reversed(failed)}
+    for report in list(reversed(by_test.values()))[:ANNOTATIONS]:
+        terminalreporter.write_line(failure_annotation(report))
+
+
+def failures_markdown(failed: Sequence[pytest.TestReport], *, options: Sequence[str] = ()) -> str:
+    """The failed tests as Markdown for a run's page: their ids, the command to run them again, and their reports.
+
+    Args:
+        failed: The reports of the tests that failed, a test's call and its teardown each one of its own.
+        options: What the command to run them again passes pytest besides the tests, such as the run's `--runtime`.
+
+    Returns:
+        The Markdown, ending in a blank line so the next step's summary starts a block of its own.
+    """
+    ids = list(dict.fromkeys(report.nodeid for report in failed))
+    named = ids[:SUMMARY_IDS]
+    # An id is escaped as HTML, not put in a Markdown code span, which a backtick in a parameter's id would end.
+    lines = [
+        f"### {len(ids)} failed",
+        "",
+        *(f"- <code>{html.escape(node)}</code>" for node in named),
+        *([f"- and {len(ids) - len(named)} more, in the job's log"] if len(ids) > len(named) else []),
+        "",
+        "```sh",
+        shlex.join(["uv", "run", "pytest", *options, *named]),
+        "```",
+        "",
+    ]
+    for report in failed[:SUMMARY_REPORTS]:
+        text = report.longreprtext
+        cut = "... (the job's log has the whole report)\n" if len(text) > SUMMARY_REPORT_CHARS else ""
+        lines += [
+            f"<details><summary><code>{html.escape(report.nodeid)}</code></summary>",
+            f"<pre>{html.escape(cut + text[-SUMMARY_REPORT_CHARS:])}</pre>",
+            "</details>",
+            "",
+        ]
+    if len(failed) > SUMMARY_REPORTS:
+        lines += [f"The job's log has the other {len(failed) - SUMMARY_REPORTS} reports.", ""]
+    return "\n".join(lines) + "\n"
+
+
+def failure_annotation(report: pytest.TestReport) -> str:
+    """The workflow command that names a failed test in an error at its line, with what it raised.
+
+    Returns:
+        The command, one line, for the job's log.
+    """
+    file, line, _ = report.location
+    # The exception's own message where the report has one; a report that is plain text gives its last line.
+    crash = getattr(report.longrepr, "reprcrash", None)
+    lines = report.longreprtext.strip().splitlines()
+    message = str(crash.message) if crash is not None else lines[-1] if lines else report.outcome
+    # GitHub reads these characters back from their escapes, and would otherwise end the command or a property early.
+    escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    title = _property(report.nodeid.replace("::", " "))
+    return f"::error file={_property(file)},line={(line or 0) + 1},title={title}::{escaped}"
+
+
+def _property(value: str) -> str:
+    """`value` as a workflow command's property, where a comma would start the next one and a colon end them all."""
+    escaped = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return escaped.replace(":", "%3A").replace(",", "%2C")
+
+
 @pytest.fixture(autouse=True)
 def hermetic_agent_env() -> Iterator[None]:
     """Drop inherited CANOPY_*, OPENCODE_*, and trace variables, so a test's environment is only what it sets.
@@ -134,6 +237,17 @@ def hermetic_agent_env() -> Iterator[None]:
             yield
     finally:
         time.tzset()
+
+
+@pytest.fixture(autouse=True)
+def model_list_at_once() -> Iterator[None]:
+    """Take the runtime's first list of its models as whole, so no test waits for a provider's fetch that no fake makes.
+
+    OpenCode 2's list fills as its providers answer, and canopy waits for it (`canopy.runtime.opencode2.models`); the
+    tests of that wait set their own times.
+    """
+    with mock.patch.object(models, "SETTLE_SECONDS", 0), mock.patch.object(models, "WANTED_SECONDS", 0):
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -277,7 +391,7 @@ class CanopyEnv:
     shared_file: Path
     journals: Journals
     #: The runtime version its user file names (`--runtime`), which a test's expectations of the runtime follow.
-    runtime: Version = Version.ONE
+    runtime: Version = Version.TWO
 
     @property
     def state_dir(self) -> Path:
@@ -330,7 +444,7 @@ class CanopyEnv:
 
 
 #: A key TOML writes bare; any other it quotes.
-_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_BARE_KEY: Final = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _merged(old: Mapping[str, object], new: Mapping[str, object]) -> dict[str, object]:
@@ -388,8 +502,8 @@ def _toml_value(value: object) -> str:
             raise TypeError(f"no TOML for {value!r} in a test's config")
 
 
-REPO_NAME = "repo"
-SHARED_TOML = f"""\
+REPO_NAME: Final = "repo"
+SHARED_TOML: Final = f"""\
 [workspace]
 name = "acme"
 
@@ -404,30 +518,36 @@ query = "project = PROJ"
 
 
 #: The name of the tests' `tracker` source, which config requires (DESIGN §30).
-TRACKER_SOURCE = "jira"
+TRACKER_SOURCE: Final = "jira"
 #: Its command: the fake connector, holding every ticket it is asked open and labeled with the tests' queue label. A
 #: test that scripts its tracker sets the source's `cmd` to `connector jira` and plays it.
-TRACKER_CMD = f"connector {TRACKER_SOURCE} --labeled agent-ready-tester"
+TRACKER_CMD: Final = f"connector {TRACKER_SOURCE} --labeled agent-ready-tester"
 #: Its table in the user file.
-TRACKER_TOML = f'[connect.sources.{TRACKER_SOURCE}]\nkind = "tracker"\ncmd = "{TRACKER_CMD}"\n'
+TRACKER_TOML: Final = f'[connect.sources.{TRACKER_SOURCE}]\nkind = "tracker"\ncmd = "{TRACKER_CMD}"\n'
 
 
-def user_toml(runtime: Version = Version.ONE) -> str:
-    """The user file a test's workspace starts with: version 1 names no `runtime.version`, the default."""
-    version = "" if runtime == Version.ONE else f"version = {int(runtime)}\n"
+def user_toml(runtime: Version = Version.TWO) -> str:
+    """The user file a test's workspace starts with: version 2 names no `runtime.version`, the default."""
+    version = "" if runtime == Version.TWO else f"version = {int(runtime)}\n"
     return f"""\
 [tracker]
 labels = ["agent-ready-tester"]
 
 [runtime]
-{version}overseer_cmd = 'env OPENCODE_CONFIG_DIR={{definitions_dir}} agent run --agent canopy-overseer {{prompt}}'
-worker_cmd = 'env OPENCODE_CONFIG_DIR={{definitions_dir}} agent run --agent canopy-worker {{prompt}}'
-private_worker_cmd = 'env OPENCODE_CONFIG_DIR={{definitions_dir}} agent run --agent canopy-worker-private {{prompt}}'
-plan_cmd = 'env OPENCODE_CONFIG_DIR={{definitions_dir}} agent run --agent canopy-planner --format json {{prompt}}'
+{version}overseer_cmd = '{_agent_cmd("canopy-overseer", events=False)}'
+worker_cmd = '{_agent_cmd("canopy-worker")}'
+private_worker_cmd = '{_agent_cmd("canopy-worker-private")}'
+plan_cmd = '{_agent_cmd("canopy-planner")}'
 
 {TRACKER_TOML}
 [paths]
 """
+
+
+def _agent_cmd(agent: str, *, events: bool = True) -> str:
+    """The template that runs the fake `agent`, printing its events unless it is the overseer's."""
+    flag = " --format json" if events else ""
+    return f"env OPENCODE_CONFIG_DIR={{definitions_dir}} agent run --agent {agent}{flag} {{prompt}}"
 
 
 @pytest.fixture

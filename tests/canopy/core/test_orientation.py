@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 import pytest
@@ -26,13 +26,14 @@ from tests.canopy.helpers import in_tick, in_zone, present
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterable
 
     from syrupy.assertion import SnapshotAssertion
 
     from tests.conftest import CanopyEnv, Journals
 
-NOW = datetime(2026, 10, 8, 12, tzinfo=UTC)
-SESSION = "ses_abc123"
+NOW: Final = datetime(2026, 10, 8, 12, tzinfo=UTC)
+SESSION: Final = "ses_abc123"
 #: A tool call each, as the log holds it: (tool, input), completed unless the input says `"failed": True`.
 type Call = tuple[str, dict[str, object]]
 
@@ -42,7 +43,7 @@ def at(start: datetime, minutes: float) -> str:
     return db.format_time(start + timedelta(minutes=minutes))
 
 
-def log_of(path: Path, calls: list[Call], *, cost: float = 0.5) -> str:
+def log_of(path: Path, calls: Iterable[Call], *, cost: float = 0.5) -> str:
     """Write a session's log at `path` that makes `calls`, a model call costing `cost` ended after each; its path."""
     lines: list[str] = []
     for tool, given in calls:
@@ -65,9 +66,9 @@ def edit(path: str) -> Call:
     return ("edit", {"filePath": path, "oldString": "a", "newString": "b"})
 
 
-GREP: Call = ("grep", {"pattern": "parse"})
-SHELL_SEARCH: Call = ("bash", {"command": "rg parse"})
-TESTS: Call = ("bash", {"command": "uv run pytest"})
+GREP: Final[Call] = ("grep", {"pattern": "parse"})
+SHELL_SEARCH: Final[Call] = ("bash", {"command": "rg parse"})
+TESTS: Final[Call] = ("bash", {"command": "uv run pytest"})
 
 
 def worker(
@@ -77,7 +78,7 @@ def worker(
     start: datetime,
     calls: list[Call] | None,
     *,
-    repos: tuple[str, ...] = ("web",),
+    repos: Iterable[str] = ("web",),
     key: str = "PROJ-1",
 ) -> int:
     """A worker's or a planner's run that started at `start` and ended, in slots of `repos`, its log making `calls`.
@@ -196,7 +197,7 @@ def uses(*touches: Touch) -> list[Use]:
     return [Use(t, completed=True, spent=float(i)) for i, t in enumerate(touches)]
 
 
-SEARCH = Touch("search")
+SEARCH: Final = Touch("search")
 
 
 def test_a_workers_anchor_is_the_first_read_of_the_file_its_first_edit_changed() -> None:
@@ -256,7 +257,7 @@ def test_a_run_whose_log_was_cut_is_read_and_not_anchored(tmp_path: Path, journa
     conn = journals.open(tmp_path / "canopy.db")
     calls = [GREP, read("/pool/web/1/src/a.py"), edit("/pool/web/1/src/a.py"), TESTS, TESTS, TESTS]
     run_id = worker(conn, tmp_path, RunKind.IMPLEMENT, NOW - timedelta(hours=1), calls)
-    log = Path(present(db.get_run(conn, run_id))["log_path"])
+    log = Path(present(db.get_run(conn, run_id)).log_path)
     # Room for the first four events of the log, its first two calls and their model calls, and no more.
     bound = sum(len(line) + 1 for line in log.read_text().splitlines()[:4])
     with mock.patch.object(transcript, "MAX_BYTES", bound):

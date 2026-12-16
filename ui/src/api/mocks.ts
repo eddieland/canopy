@@ -1,6 +1,7 @@
 // Typed fixtures for unit tests, a few of the rows canopy/serve/mock/ seeds its journal with. The dev server and the
 // end-to-end tests get the whole seeded journal from `python -m canopy.serve --mock`.
 import type {
+    AttachmentLimits,
     Attachments,
     AttentionItem,
     Capacity,
@@ -24,15 +25,18 @@ import type {
     TaskRun,
     TaskSummary,
     TicketSummary,
+    UnsentDrafts,
 } from './types'
 
-/** A ticket's or a task's attachments while it has none, under the default limits (DESIGN §22). */
-export const mockNoAttachments: Attachments = {
-    items: [],
+/** The default limits on a ticket's, a task's, or an epic's attachments: five files, 512 KiB each, 1 MiB in all. */
+export const mockAttachmentLimits: AttachmentLimits = {
     max_files: 5,
     max_file_bytes: 512 * 1024,
     max_total_bytes: 1024 * 1024,
 }
+
+/** A ticket's, a task's, or an epic's attachments while it has none, under the default limits (DESIGN §22). */
+export const mockNoAttachments: Attachments = { items: [], ...mockAttachmentLimits }
 
 /** The default `[capacity]`: two workers, one review among them, and one chore apart. */
 export const mockCapacity: Capacity = { workers: 2, reviews: 1, chores: 1 }
@@ -437,6 +441,7 @@ export const mockEpicDetails: EpicDetail[] = [
             },
         ],
         messages: [],
+        attachments: mockNoAttachments,
         plan: {
             id: 1,
             run_id: 1,
@@ -572,6 +577,7 @@ export const mockEpicDetails: EpicDetail[] = [
                 comment: null,
             },
         ],
+        attachments: mockNoAttachments,
         plan: {
             id: 3,
             run_id: 3,
@@ -658,6 +664,7 @@ export const mockEpicDetails: EpicDetail[] = [
             },
         ],
         messages: [],
+        attachments: mockNoAttachments,
         plan: null,
         outline: null,
     },
@@ -668,6 +675,7 @@ export const mockEpicDetails: EpicDetail[] = [
         max_plan_attempts: 3,
         runs: [],
         messages: [],
+        attachments: mockNoAttachments,
         plan: null,
         outline: null,
     },
@@ -907,6 +915,18 @@ export function draft(fields: Partial<Draft> = {}): Draft {
     }
 }
 
+/** PR 88's unsent drafts: run 45's reply to alice's thread, for ABC-099, `fields` over it. */
+export function unsentDrafts(fields: Partial<UnsentDrafts> = {}): UnsentDrafts {
+    return {
+        ticket_key: 'ABC-099',
+        ticket_title: 'Debounce search input',
+        pr_url: 'https://github.com/acme/web/pull/88',
+        since: '2026-10-08T11:38:00Z',
+        drafts: [draft()],
+        ...fields,
+    }
+}
+
 /**
  * Review 5's draft of a review on Carol's PR 14, waiting at its first version: the reviewer's body and a finding off
  * the diff in the body, and a comment made from finding 1 on line 15 of the diff's first file, `fields` over it.
@@ -978,6 +998,7 @@ export function reviewThread(fields: Partial<ReviewThread> = {}): ReviewThread {
                 body: 'Can it move into a `finally`?',
                 url: 'https://github.com/acme/web/pull/88#discussion_r2468013579',
                 operator_sent: false,
+                ignored: false,
             },
         ],
         drafts: [draft()],
@@ -1045,6 +1066,7 @@ export function feedbackPlan(fields: Partial<FeedbackPlan> = {}): FeedbackPlan {
         approved_message: null,
         spent_run: null,
         path: '/home/op/acme/.canopy/plans/ABC-099/46.md',
+        archive_name: '46-PROPOSED-feedback-review-of-acme-web-88.md',
         text: '# Feedback plan: ABC-099\n\n### Item 2468013579: change\n\nMove it into a `finally`.\n',
         problem: null,
         items: [

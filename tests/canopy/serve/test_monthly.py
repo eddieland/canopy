@@ -2,21 +2,24 @@
 
 import json
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 import pytest
 
-from canopy.core import db, runtime_sessions, spend
-from canopy.runtime.report import SessionPage, SessionSpend
+from canopy.core import db, run_models, runtime_sessions, spend
+from canopy.core.vocab import ModelsRead
+from canopy.runtime.report import ModelUse, SessionPage, SessionSpend
 from canopy.serve import monthly
 from tests.canopy.helpers import in_zone
 from tests.conftest import Journals
 
-NOW = datetime(2026, 10, 8, 12, tzinfo=UTC)
+NOW: Final = datetime(2026, 10, 8, 12, tzinfo=UTC)
 #: A workspace state directory none of these journals' sessions ran in.
-STATE_DIR = Path("/work/.canopy")
-PR = "https://github.com/acme/api/pull/7"
+STATE_DIR: Final = Path("/work/.canopy")
+PR: Final = "https://github.com/acme/api/pull/7"
 
 
 def at(month: int, day: int, hour: int = 12) -> str:
@@ -79,13 +82,15 @@ def said(
     state: str | None,
     bot: bool = False,
     pr: str = PR,
+    conversation: bool = False,
 ) -> None:
-    """A comment, or a review when `state` is given, on `pr`."""
-    item = "comment" if state is None else "review"
+    """A review comment, or a review when `state` is given, on `pr`; with `conversation`, a comment on the PR's."""
+    item = "review" if state is not None else "pr_comment" if conversation else "comment"
+    thread = f"t{number}" if item == "comment" else None
     conn.execute(
         "INSERT INTO observed_reviews (pr_url, item, id, author, bot, state, created_at, body, thread_id, "
         "observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'b', ?, ?)",
-        (pr, item, number, author, int(bot), state, created, None if state else f"t{number}", at(10, 8)),
+        (pr, item, number, author, int(bot), state, created, thread, at(10, 8)),
     )
 
 
@@ -179,6 +184,49 @@ def test_a_month_counts_the_sessions_outside_canopy_beside_its_runs(tmp_path: Pa
     assert (september.outside.sessions, september.cost_usd) == (1, 0.75)
 
 
+def test_a_months_stamp_moves_when_one_of_its_runs_or_sessions_is_written(tmp_path: Path, journals: Journals) -> None:
+    """A run that reports or ends, a read of its session, a ticket done again: each moves its month's stamp alone."""
+    conn = journals.open(tmp_path / "canopy.db")
+    ticket(conn, "PROJ-1", done=False)
+    ticket(conn, "PROJ-2")
+    first = tick(conn, at(9, 2), 0.5)
+    decide(conn, first, "PROJ-2", at(9, 3))
+    running = conn.execute(
+        "INSERT INTO runs (tick_id, ticket_key, kind, branch, started_at, log_path) VALUES (?, 'PROJ-1', 'implement', "
+        "'b', ?, 'l')",
+        (first, at(9, 30)),
+    ).lastrowid
+    assert running is not None
+    spans = monthly.spans(NOW, 2)
+
+    def moved(write: Callable[[], object]) -> list[str]:
+        before = monthly.stamps(conn, spans)
+        write()
+        after = monthly.stamps(conn, spans)
+        return [name for name, stamp in before.items() if after[name] != stamp]
+
+    october = tick(conn, at(10, 2), 0.25)
+    assert moved(lambda: run(conn, october, "PROJ-1", at(10, 3))) == ["2026-10"]
+    # September's run, still running, names its session, then reports a cost of nothing, then its tokens.
+    assert moved(lambda: db.set_run_progress(conn, running, "ses_run")) == ["2026-09"]
+    assert moved(lambda: conn.execute("UPDATE runs SET cost_usd = 0 WHERE id = ?", (running,))) == ["2026-09"]
+    assert moved(lambda: conn.execute("UPDATE runs SET tokens_output = 50 WHERE id = ?", (running,))) == ["2026-09"]
+    ended = "UPDATE runs SET status = 'done', ended_at = ? WHERE id = ?"
+    assert moved(lambda: conn.execute(ended, (at(10, 4), running))) == ["2026-09"]
+    due = run_models.Due("runs", running, "ses_late", 0)
+    assert moved(lambda: run_models.record(conn, due, ModelsRead.FOUND, [ModelUse("opus", 2, 0.5)])) == ["2026-09"]
+    started = int(db.parse_time(at(9, 5)).timestamp() * 1000)
+    late = SessionSpend("ses_old", None, "/home/me/notes", started, started, 0.75, 100, 20, 5, 300, 40)
+    page = SessionPage("found", (late,), cursor=(started, "ses_old"))
+    assert moved(lambda: runtime_sessions.record(conn, page)) == ["2026-09"]
+    # A ticket marked done in September and again in October is October's; reopened, it is neither's.
+    assert moved(lambda: decide(conn, october, "PROJ-2", at(10, 5))) == ["2026-09", "2026-10"]
+    assert moved(lambda: conn.execute("UPDATE tickets SET done = 0 WHERE key = 'PROJ-2'")) == ["2026-10"]
+    # Read again, nothing written: every stamp as it was.
+    assert moved(lambda: monthly.months(conn, NOW, 2, state_dir=STATE_DIR)) == []
+    assert {s.schema for s in monthly.stamps(conn, spans).values()} == {db.schema_version(conn)}
+
+
 def test_a_landed_ticket_counts_its_iterations_reviews_and_waits(tmp_path: Path, journals: Journals) -> None:
     conn = journals.open(tmp_path / "canopy.db")
     t = tick(conn, at(9, 28), 1.0)
@@ -201,6 +249,9 @@ def test_a_landed_ticket_counts_its_iterations_reviews_and_waits(tmp_path: Path,
     said(conn, 4, "gina", at(10, 3), state="approved")
     said(conn, 5, "operator", at(9, 30), state=None)  # the author's, canopy's replies among them
     said(conn, 6, "ci-bot", at(9, 30), state=None, bot=True)
+    said(conn, 3, "gina", at(9, 30), state=None, conversation=True)  # GitHub numbers these apart from review comments
+    said(conn, 7, "codecov", at(9, 30), state=None, conversation=True, bot=True)
+    said(conn, 8, "operator", at(9, 30), state=None, conversation=True)
     decide(conn, t, "PROJ-1", at(10, 4, 11))
     decide(conn, t, "PROJ-2", at(10, 5), rationale=db.CLOSED_RATIONALE)
     decide(conn, t, "PROJ-3", at(9, 30))
@@ -211,7 +262,7 @@ def test_a_landed_ticket_counts_its_iterations_reviews_and_waits(tmp_path: Path,
     assert landed.iterations == 3
     assert landed.started_at == at(9, 28, 10)
     assert landed.to_land == timedelta(days=6, hours=1)
-    assert landed.pr_comments == 1
+    assert landed.pr_comments == 2, "a person's comment on a line and one on the conversation"
     assert (landed.reviews, landed.changes_requested) == (3, 1)
     assert landed.review_wait == timedelta(hours=4)
     assert (landed.merged_at, landed.awaiting_review_at) == (None, None), "no time of GitHub's read: the proxies"

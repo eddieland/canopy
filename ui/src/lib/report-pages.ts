@@ -8,8 +8,11 @@ export interface ReportPage {
         | '/reports/checklist'
         | '/reports/health'
         | '/reports/ci'
+        | '/reports/connectors'
         | '/reports/reviews'
         | '/reports/plans'
+        | '/reports/skills'
+        | '/reports/tools'
     /** Its name. */
     label: string
     /** What it holds, for an operator who does not know it yet. */
@@ -39,6 +42,11 @@ export const REPORT_PAGES = [
         hint: 'Which checks fail, what fixing them cost, and whether flaky kicks worked',
     },
     {
+        to: '/reports/connectors',
+        label: 'Connectors',
+        hint: "How each source's runs ended, how long they took, and how fresh what it read is",
+    },
+    {
         to: '/reports/reviews',
         label: 'Reviews',
         hint: "Who reviews, how soon first reviews come, the feedback rounds, and canopy's reviewer",
@@ -47,5 +55,15 @@ export const REPORT_PAGES = [
         to: '/reports/plans',
         label: 'Plans',
         hint: 'How plans were approved, by the planner or by you, and whether their PRs needed a resume',
+    },
+    {
+        to: '/reports/skills',
+        label: 'Skills',
+        hint: 'Which skills each agent is offered, which it loads, and what their front matter costs every call',
+    },
+    {
+        to: '/reports/tools',
+        label: 'Tools',
+        hint: 'Which MCP servers and tools each agent is offered, which it calls, and what their calls return',
     },
 ] as const satisfies readonly ReportPage[]

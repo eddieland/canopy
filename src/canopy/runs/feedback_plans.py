@@ -4,7 +4,7 @@ A feedback plan is §25's plan written for what came back to a ticket's PRs, bef
 file is a plan's file (`plans.path_for`): the same operator-only directory, named for the run that wrote it, written
 once and read bounded, never through a link. The journal's `feedback_plans` row holds what canopy decides by, its
 status, the file's hash as written, and the hash the operator approved; `feedback_plan_items` holds the items its
-result line named, each a review or review comment by the id the `vcs` source observed (DESIGN §29), or a failed
+result named, each a review or review comment by the id the `vcs` source observed (DESIGN §29), or a failed
 check, a conflict with the base, or a merged blocker by the id canopy gave it (`feedback_items.check_id`). The
 repositories a plan covers are its run's slots, and what it saw of its PRs is recorded with it (`feedback_items`). A
 ticket has at most one feedback plan that is not superseded.
@@ -27,7 +27,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Final, TypedDict
 
 from canopy.core import conversation, db, plans, prompts, records, replies, sql
 from canopy.core.conversation import Refused
@@ -45,27 +45,27 @@ if TYPE_CHECKING:
     from canopy.core.workspace import Workspace
     from canopy.runs.feedback_items import Item
 
-#: The most items one plan's result line names; past it, the rest are refused, each with a harness note.
-MAX_ITEMS = 100
+#: The most items one plan's result names; past it, the rest are refused, each with a harness note.
+MAX_ITEMS: Final = 100
 #: A drafted reply's bound, in characters, as a draft's (DESIGN §29).
-MAX_REPLY = replies.MAX_DRAFT_CHARS
+MAX_REPLY: Final = replies.MAX_DRAFT_CHARS
 #: The most characters of the operator's own words an approval's message carries, after the sentence naming the
 #: plan's items, within an operator message's bound.
-MAX_WORDS = conversation.MAX_OPERATOR - 1000
+MAX_WORDS: Final = conversation.MAX_OPERATOR - 1000
 #: The most refused ids a run's harness note names one by one.
-_MAX_NAMED = 10
+_MAX_NAMED: Final = 10
 #: The most characters of an item's excerpt or of a plan's line on it, as the PR's page shows them.
-MAX_LINE = 200
-# An item's heading in a plan's file, at any level, and any heading, which ends the item before it; a fenced code
-# block holds no item's first line.
-_ITEM_HEADING_RE = re.compile(r"#{1,6}[ \t]+Item[ \t]+(\d{1,20})(?![\d])")
-_ANY_HEADING_RE = re.compile(r"#{1,6}(?:[ \t]|$)")
-_FENCE_RE = re.compile(r"(?:`{3,}|~{3,})")
+MAX_LINE: Final = 200
+#: An item's heading in a plan's file, at any level, and any heading, which ends the item before it; a fenced code
+#: block holds no item's first line.
+_ITEM_HEADING_RE: Final = re.compile(r"#{1,6}[ \t]+Item[ \t]+(\d{1,20})(?![\d])")
+_ANY_HEADING_RE: Final = re.compile(r"#{1,6}(?:[ \t]|$)")
+_FENCE_RE: Final = re.compile(r"(?:`{3,}|~{3,})")
 
 
 @dataclass(frozen=True)
 class Named:
-    """An item the planner's result line names: its id, what it proposes, and the reply it would draft."""
+    """An item the planner's result names: its id, what it proposes, and the reply it would draft."""
 
     id: int
     proposal: Proposal
@@ -129,7 +129,7 @@ def match(offered: Sequence[Item], named: Sequence[Named]) -> Matched:
             refused.append(f"{item.id}, named again")
         else:
             seen.add(item.id)
-            answers = found[0].item in (PlanItem.REVIEW, PlanItem.COMMENT)
+            answers = found[0].item in (PlanItem.REVIEW, PlanItem.COMMENT, PlanItem.PR_COMMENT)
             reply = item.reply if answers and item.proposal in (Proposal.CHANGE, Proposal.DECLINE) else None
             kept.append((found[0], Named(item.id, item.proposal, reply)))
     return Matched(kept=kept, refused=refused)
@@ -247,7 +247,7 @@ def history(conn: sqlite3.Connection, key: str) -> list[records.FeedbackPlan]:
 
 
 def items(conn: sqlite3.Connection, plan_id: int) -> list[records.FeedbackPlanItem]:
-    """The items a feedback plan covers, in the order its result line named them.
+    """The items a feedback plan covers, in the order its result named them.
 
     Returns:
         The items' rows, by number.
@@ -271,11 +271,15 @@ def repos(conn: sqlite3.Connection, plan: records.FeedbackPlan) -> tuple[str, ..
     Returns:
         Their names, in order.
     """
-    rows = sql.execute(
-        conn,
-        sql.select("repo").from_("run_slots").where("run_id = ?", plan.run_id).order_by("repo"),
-    ).fetchall()
-    return tuple(str(r[0]) for r in rows)
+    rows = records.view(_Repo).from_("run_slots").where("run_id = ?", plan.run_id).order_by("repo").all(conn)
+    return tuple(str(r.repo) for r in rows)
+
+
+@dataclass(frozen=True)
+class _Repo(records.View):
+    """The repository of a slot a run leased."""
+
+    repo: str | None
 
 
 def rationales(text: str) -> dict[int, str]:
@@ -405,14 +409,13 @@ def spend(conn: sqlite3.Connection, plan_id: int, run_id: int) -> bool:
     Returns:
         False when the plan is no longer approved and unspent, and nothing was recorded: the run must not start.
     """
-    row = (
+    spent = (
         records.update(records.FeedbackPlan)
         .set(spent_run_id=run_id)
         .where("id = ? AND status = ? AND spent_run_id IS NULL", plan_id, PlanStatus.APPROVED)
         .returning("id")
-        .run(conn)
-    ).fetchone()
-    return row is not None
+    )
+    return records.exists(conn, spent)
 
 
 def dispatch_refusal(
@@ -786,28 +789,29 @@ def changes_asked(conn: sqlite3.Connection, ticket: records.Ticket) -> str | Non
     plan = current(conn, key)
     if plan is not None and plan.status is PlanStatus.APPROVED:
         return None
-    started = sql.execute(
+    started = records.fetch_value(
         conn,
+        str,
         sql.select("max(started_at)")
         .from_("runs")
         .where("ticket_key = ? AND kind = ? AND id > ?", key, RunKind.FEEDBACK_PLAN, ticket.forgotten_run_id or 0),
-    ).fetchone()[0]
+    )
     replied = _replied(conn, ticket)
-    since = max(plan.created_at if plan is not None else "", str(started) if started is not None else "")
+    since = max(plan.created_at if plan is not None else "", started if started is not None else "")
     return replied if replied is not None and since and replied > since else None
 
 
 def _replied(conn: sqlite3.Connection, ticket: records.Ticket) -> str | None:
     # An approval's own message is an instruction: it answers no question and asks for no change.
-    found = sql.execute(
+    return records.fetch_value(
         conn,
+        str,
         sql.select("max(at)")
         .from_("messages")
         .where("subject_kind = ? AND subject_id = ?", conversation.TICKET, ticket.key)
         .where("source = 'operator' AND id > ?", ticket.forgotten_message_id or 0)
         .where("coalesce(submission, '') NOT GLOB ?", f"{conversation.INSTRUCTION}*"),
-    ).fetchone()[0]
-    return None if found is None else str(found)
+    )
 
 
 class NewestFeedbackPlan(TypedDict):

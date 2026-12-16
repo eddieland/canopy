@@ -26,11 +26,17 @@ Write it as you would a reply, with the same toolbar, and the same microphone wh
 - **Tracker project**, optional: where its tickets are filed. With none, the epic files no tickets.
 - **Tracker epic**, optional: a [tracker epic](glossary#tracker-epic) whose tickets are put to you as suggestions.
   They're only that: none becomes a member until you add it.
+- **Attach a file**, optional: text files for the epic, such as the spec the goal is about, listed under the goal with
+  a ✕ to drop one. Each is checked as you choose it, against the same limits as the epic's page, so a PDF or one
+  file too many is refused before anything is recorded. Once the epic is, each is attached to it, the same as
+  `canopy attach epic:N FILE`, so its first plan run reads them. Say in the goal what to do with them.
 
 **Submit**, or the send key, records it and opens the epic's page, `queued`: the next tick starts its plan run, before
 the overseer, within `capacity.max_workers`. A submission refuses as the command does, naming the guard: an empty goal,
 a repository the workspace hasn't got, a project or tracker epic that isn't a plain key, and anything sent from inside
-a tick or a run.
+a tick or a run. Should the server still refuse a file after the epic is recorded, say because someone lowered a limit
+between your choosing it and your pressing Submit, the epic stands, the other files are attached, and a toast names
+the one that wasn't: attach it on the epic's page before the next tick, or reply once it is.
 
 From the shell it is the same:
 
@@ -60,7 +66,15 @@ A member is a ticket you add to the epic, usually one you filed for an entry of 
 [the epic's page](#an-epics-page): **Register a ticket** beside an entry's `none yet`, or **Add a ticket** under the
 breakdown. A ticket is a member of one epic at most, and an epic holds `policy.max_epic_tickets` at most. Being a
 member authorizes no work: a member is worked once you label it or start it, like any other ticket, and then its
-planner reads the epic's approved plan beside its own ticket.
+planner reads the epic's approved plan beside its own ticket, and so does each worker after it, so the contracts its
+siblings build against are in front of the one doing the building.
+
+A member whose every entry the approved plan marks `trivial` skips its own plan: approving the epic's plan approved it,
+and its implement goes straight to work with the epic's copy. Its plan card says `not needed` and, on hover, the
+plan's reason. The mark only counts while `policy.planner_may_approve` is on, and never for a ticket you asked to plan
+(`canopy plan KEY`), a member of no entry, or one registered against an entry the plan no longer holds. Approve a plan
+that drops the mark and the member waits on a plan of its own again, which is the point: the epic planner's "it's only
+a config change" holds until you approve otherwise.
 
 A member's own page says whose it is: its **Work** panel reads `member of epic:2 · B1`, or `of no entry`, one click
 from the epic. Its plan's page names the epic plan its planner read, by hash, and when you approved it, and says when
@@ -153,6 +167,15 @@ board, who covers it under **Requirements and contracts**, so a requirement no e
 order. A plan run is named `epic:N#M`, the epic's plan run number M, counted across every epic's plan runs. A question
 a plan run asked wears `waiting on you` until you reply.
 
+Under it, **Attach a file**, or a drop on the list, uploads text files for the whole epic, such as the spec everyone
+keeps forwarding you, each the same as `canopy attach epic:N FILE`. Every plan run of the epic gets a copy, and so does
+every run of every member ticket, its plan, its implement, and its resumes, in `.canopy-attachments/_epic/` beside the
+ticket's own files: one spec, attached once, rather than pasted into each ticket and drifting in four directions. A file
+reaches a ticket only while it is a member, and only runs that start after you attach it. The limits are a ticket's,
+counted for the epic on its own: [Attaching files](tickets#attaching-files) has them. Your goal or a reply says what to
+do with the file, and attaching one plans nothing by itself: reply to ask for a new plan that reads it. The ✕ beside a
+file removes it, and a stopped epic keeps its list and takes no more files.
+
 **Requirements and contracts** lists each `R` and `C` with what the plan says of it. **Plan runs** lists every run of
 the planner, the first first: how it ended, `epic:N#M`, cost, how long it took, and what it said.
 
@@ -203,8 +226,17 @@ While the plan waits on you, its foot, stuck to the bottom of the window as you 
   meantime still works, and is your later word. Approve stays off while a note is written, since an approval carries
   none, and a note you meant to send shouldn't vanish into a plan you approved instead.
 
+An epic's planner writes the choices your goal left open the way a ticket's does, under Decisions, and the page asks
+them the same way: **Open decisions**, under the plan, each with the planner's choice picked, and `↓ 2 open decisions`
+in the foot to take you there. The difference is where an answer goes. A ticket's approval can carry a note to its
+implement; an epic's can't, because the members' planners read the approved plan itself, and a plan that says A with
+a note that says B is how you get half of each. So picking another option is asking for a new plan: the answer goes
+with **Ask for changes**, and **Approve** waits until you send it or pick the planner's choice again. With nothing
+answered, the button reads **Approve as planned**. See [Approving, or asking for
+changes](plans#approving-or-asking-for-changes) for the rest.
+
 Both refuse inside a tick or a run, as the commands do. Once you've [stopped the epic](#stopping-one), its plan offers
-**Approve** alone: a stopped epic takes no reply, so nothing would plan it again.
+**Approve** alone, and asks no decisions: a stopped epic takes no reply, so nothing would plan it again.
 
 **Earlier plans** lists the plans this one replaced, the newest first, each folded. Open one to read it as it was, in
 the same editor.

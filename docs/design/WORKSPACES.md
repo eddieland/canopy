@@ -148,7 +148,7 @@ attempt limits and the CI cooldown count per unit; capacity counts runs, not slo
 The branch has one name in every repository. Branch setup, push verification (§8 steps 2 and 5), and the shadowing check
 (§13) cover each worktree; the run is `unpushed` if any is. A joint run's worker runs in a desk of links to its
 worktrees (TRUST_MODEL T4); canopy makes desks only where no symlink redirects them, never follows their links on
-removal, and removes only desks it marked as its own. The result line names a PR per repository (§8), and each PR links
+removal, and removes only desks it marked as its own. The result names a PR per repository (§8), and each PR links
 its siblings and says which to merge first.
 
 ### The operator's desk
@@ -170,11 +170,15 @@ any ticket. canopy records the follow-ups an `implement` or `resume` run, public
 `created` (§8), at most `policy.max_follow_ups` per run, and none from a follow-up's own run or from a run that rewrote
 its slot's git, checking only each key's text (D003). It then tells the operator once: the run's `follow_ups.filed`
 event (§20) names each, a point event and not an attention item, since a follow-up left unlabeled is a fine answer. A
-refused entry never changes the run's status; it raises `follow_up_unrecorded`. An authorized reply asking for a split
-is guidance to the ticket's next run, whose worker files the pieces as follow-ups, ordered with the tracker's blocker
-relation. Splitting is no longer a run kind; `split` survives only as the kind of old runs. Rejected: working a
-follow-up under its parent's label, since a worker would then authorize work for itself; a standing attention item per
-follow-up, which canopy could clear only on a run, a start, or done, so a declined one stayed until its parent was.
+refused entry never changes the run's status; it raises `follow_up_unrecorded`. The tracker source reads each follow-up
+about hourly until it is seen closed or a few reads in a row miss it, and the journal keeps what became of it: when it
+first carried a queue label, its first run, and when it closed and how, done or declined, where the tracker says;
+`canopy show` on its parent lists them. An authorized reply asking for a split is guidance to the ticket's next run,
+whose worker files the pieces as follow-ups, ordered with the tracker's blocker relation. A planner may recommend a
+split before any code (§25); no run files its pieces until the operator approves the split. Splitting is no longer a run
+kind; `split` survives only as the kind of old runs. Rejected: working a follow-up under its parent's label, since a
+worker would then authorize work for itself; a standing attention item per follow-up, which canopy could clear only on a
+run, a start, or done, so a declined one stayed until its parent was.
 
 ### Open
 

@@ -10,11 +10,16 @@ Being built (ROADMAP M38). It waits on §35, and each row on a measurement (belo
 records before the overseer, each marked as its own; a ticket taken or left whole; `decided`; the duties owed only for
 the tickets left (§6); the state block's `harness`, naming each ticket taken; and "Order and capacity", the order now
 in §7. The rows enabled are those read from the journal alone: `wait` for `running`, and for a private ticket's
-`needs_human`; and `chore run` for a due chore with no `when` (§19). No ticket's dispatch is enabled: each rests on an
-observation. Of the attention list held in code, built: the items the harness raises from their causes, in §14, which
-the overseer is refused (`raised`); the three the overseer keeps, below; and its other items held through a tick that
-does not give the overseer their subject, until one that does leaves them out or the ticket is done or stopped (§14),
-so a ticket with one is the harness's for a `wait`, though not for a run. Of the cursors, built: the harness's moves
+`needs_human`; and `chore run` for a due chore with no `when` (§19); and, on their measurement, `done` for a closed
+ticket and `skip` for an open one with no queue label that the query returned, each with no worker running and no unit
+holding a row, `wait` for `blocked` where no open blocker has a PR, and the
+operator's review request on a PR that is no ticket's: its review at an unreviewed head, with no context, its wait,
+and its end. No ticket's dispatch is enabled: each rests on an observation. Of the attention
+list held in code, built:
+the items the harness raises from their causes, in §14, which the overseer is refused (`raised`); the three the overseer
+keeps, below; and its other items held through a tick that does not give the overseer their subject, until one that
+does leaves them out or the ticket is done or stopped (§14), so a ticket with one is the harness's for a `wait`, though
+not for a run. Of the cursors, built: the harness's moves
 past what needs no handling, and a dispatch's default cursors, for a `resume` of a public ticket, read from fresh
 observations, the harness's own `resume` moving them as the overseer's does (What the overseer is left). The rest is
 designed, not built. Until it is, §8, §21, and TRUST_MODEL describe canopy as it is; this section says what changes,
@@ -47,7 +52,8 @@ dispatches carry fixed contexts, never model-written text, and pass §8's guards
 A ticket is the harness's only when every row that holds for it and for each of its units is one the harness decides,
 and none rests on a stale observation. One row of judgment anywhere leaves the whole ticket to the overseer, with the
 harness's reading of the rest, so one `resume` still carries everything a unit needs (§8). A ticket whose next run a
-plan gates (§25, §32) is left to it too. A subject's phase is the first row of §7 that holds, so the table's order
+plan gates (§25, §32) is left to it too, but for a `blocked` one with no blocker to stack on: its plan, too, waits for
+one (§10). A subject's phase is the first row of §7 that holds, so the table's order
 becomes normative, and the harness records it for the tickets it decides.
 
 ### The evidence gate
@@ -72,10 +78,10 @@ The harness records its decisions before the overseer runs and makes its dispatc
 overseer's run ended as; a tick that closes before running it (§6 step 5) starts none, and a dry run none (D036). The
 state block names them and the capacity they hold, and leaves their tickets out, as it does those decided. The plan is
 read from the journal (the tick's derivation, the attention list, the chores' runs) wherever it is needed, never kept,
-so the block, the overseer's tools, and the dispatches after it read the same. A dispatch of the overseer's that would
-leave too little for the harness's that rank above it is refused `reserved`: a human waiting goes ahead of a conflict,
-and `ready` gets what is left. Rejected: the harness dispatching first and reserving for the overseer, whose
-dispatches it cannot foresee.
+so the block, the overseer's tools, and the dispatches after it read the same. A dispatch or review of the overseer's
+that would leave too little for the harness's that rank above it is refused `reserved`: a requested review goes ahead
+of every other start, a human waiting ahead of a conflict, and `ready` gets what is left. Rejected: the harness
+dispatching first and reserving for the overseer, whose dispatches it cannot foresee.
 
 ### The attention list, held in code
 

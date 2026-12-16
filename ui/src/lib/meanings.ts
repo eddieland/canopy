@@ -17,6 +17,8 @@ export const REASON_MEANINGS: Readonly<Record<string, string>> = {
         'A ticket changed since you approved its plan, which goes ahead: approve it again, plan anew, or skip.',
     epic_changed:
         'Its epic’s plan changed since you approved its plan, so its implement waits: approve it again, or plan anew.',
+    epic_drift:
+        'A member’s plan departs from its epic’s plan: approve it as written, or reply to either for a new one.',
     drafts_waiting: 'A run drafted replies for you: edit, drop, or send each.',
     review_waiting: 'A review you asked for is done: read its draft, then publish or discard it.',
     review_unsettled: 'A review you staged waits for you to submit or delete it on GitHub, or its publish is unknown.',

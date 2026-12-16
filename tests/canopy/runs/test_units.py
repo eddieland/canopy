@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -41,12 +42,20 @@ from tests.canopy.scenario_helpers import Scenario, dispatches, pushes, sets_pha
 from tests.conftest import executable, git
 
 #: The branch PROJ-1's first implement names, with its slug.
-LOGIN = "agent/PROJ-1-login"
-PRS = {"api": "https://x.test/api/pull/1", "web": "https://x.test/web/pull/2", "docs": "https://x.test/docs/pull/3"}
+LOGIN: Final = "agent/PROJ-1-login"
+PRS: Final = {
+    "api": "https://x.test/api/pull/1",
+    "web": "https://x.test/web/pull/2",
+    "docs": "https://x.test/docs/pull/3",
+}
 #: PRs the tests' `vcs` source reads, where PRS name none it can.
-READ_PRS = {"api": "https://github.com/acme/api/pull/1", "web": "https://github.com/acme/web/pull/2"}
-# Each PR's own title as the worker reports it: web's spans lines, and docs is not one of the run's repositories.
-TITLES = {"api": "PROJ-1: add the endpoint", "web": "PROJ-1: call\n  the endpoint", "docs": "PROJ-1: document it"}
+READ_PRS: Final = {"api": "https://github.com/acme/api/pull/1", "web": "https://github.com/acme/web/pull/2"}
+#: Each PR's own title as the worker reports it: web's spans lines, and docs is not one of the run's repositories.
+TITLES: Final = {
+    "api": "PROJ-1: add the endpoint",
+    "web": "PROJ-1: call\n  the endpoint",
+    "docs": "PROJ-1: document it",
+}
 
 
 def push_in(repo: str, message: str = "PROJ-1: the change") -> list[list[str]]:
@@ -96,12 +105,12 @@ def test_a_joint_implement_works_in_a_desk_and_opens_a_pr_per_repository(
         "api": (BRANCH, PRS["api"]),
         "web": (BRANCH, PRS["web"]),
     }
-    assert json.loads(run.row["result_json"])["prs"] == {"api": PRS["api"], "web": PRS["web"]}
+    assert json.loads(present(run.row.result_json))["prs"] == {"api": PRS["api"], "web": PRS["web"]}
     # Each PR's own title is recorded by its URL, on one line; docs's is not.
     titles = {"api": TITLES["api"], "web": "PROJ-1: call the endpoint"}
-    assert json.loads(run.row["result_json"])["pr_titles"] == titles
+    assert json.loads(present(run.row.result_json))["pr_titles"] == titles
     assert {r.url: r.pr_title for r in pr_list.pull_requests(conn, 10)} == {PRS[r]: t for r, t in titles.items()}
-    [(action, rationale)] = decisions(conn, int(run.row["tick_id"]))
+    [(action, rationale)] = decisions(conn, int(run.row.tick_id))
     assert action == "dispatch:implement"
     assert rationale == f"run 1: {BRANCH} in api at {slots['api']}, web at {slots['web']}; desk {desk}; label {LABEL}"
 
@@ -111,8 +120,6 @@ def test_a_joint_implement_works_in_a_desk_and_opens_a_pr_per_repository(
     assert f"- `api` at `{desk / 'api'}`: branch `{BRANCH}` from `main`; PR: not recorded;" in prompt
     assert f"- `web` at `{desk / 'web'}`: branch `{BRANCH}` from `main`; PR: not recorded;" in prompt
     assert "Each PR's body links its sibling PRs and says which one merges first." in prompt
-    assert '"prs":{"api":"<url or null>","web":"<url or null>"}' in prompt
-    assert '"pr_titles":{"api":"<its title or null>","web":"<its title or null>"}' in prompt
 
     # The next run is told each unit's PR.
     resume = dispatches(kind=RunKind.RESUME, repo=("web", "api"), reasons=[ResumeReason.REVIEW])
@@ -157,7 +164,7 @@ def test_a_joint_run_is_unpushed_if_any_repository_is(ws_scenario: Scenario, ws:
     run = ws_scenario.run(dispatches(repo=("api", "web")), worker=worker)
 
     assert run.status == "unpushed"
-    note = json.loads(run.row["result_json"])["harness"]
+    note = json.loads(present(run.row.result_json))["harness"]
     assert note.startswith(f"web: commits on {BRANCH} are not on origin; the push failed: ")
     assert "api" not in note.split(":", 1)[1]  # api's branch is pushed, so only web is named
     assert ws.remote_head("api", BRANCH) is not None
@@ -373,7 +380,7 @@ def test_a_joint_prompt_override_without_the_repositories_is_refused(
     )
     [(action, reason)] = ws_scenario.refuses(dispatches(repo=("api", "web")))
     assert action == "refused:bad_prompt"
-    assert reason.endswith("missing required placeholder {{REPOSITORIES}}, {{PRS}}")
+    assert reason.endswith("missing required placeholder {{REPOSITORIES}}")
     assert pool_statuses(treehouse_state) == ["available", "available"]
     # The same override still serves a run in one repository.
     alone = ws_scenario.run(dispatches(repo="api"))
@@ -387,7 +394,7 @@ def test_a_killed_joint_run_is_detected_and_all_its_slots_returned(
 ) -> None:
     """M7 acceptance, against the fakes: a joint run killed mid-way is found by the next tick, every slot returned."""
     working = ws_scenario.starts(dispatches(repo=("api", "web")))
-    worker_pid = int(working.row["worker_pid"])
+    worker_pid = present(working.row.worker_pid)
     desk = ws.root / "desks" / "PROJ-1"
     assert sorted(p.name for p in desk.iterdir()) == [desks.MARKER, "api", "web"]
     # A desk some earlier run left behind, with no run of its ticket running.
@@ -397,7 +404,7 @@ def test_a_killed_joint_run_is_detected_and_all_its_slots_returned(
 
     ticked = ws_scenario.tick(*waits("PROJ-1"))
     assert ticked.actions[0] == "attention:crashed"
-    assert working.row["status"] == "crashed"
+    assert working.row.status == "crashed"
     deadline = time.monotonic() + 30
     while procs.alive(worker_pid) and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -450,7 +457,7 @@ def test_a_joint_run_refuses_a_workspace_that_defines_canopys_agents(
     (ws.root / ".opencode" / "agent" / "canopy-worker.md").write_text("---\npermission:\n  bash: allow\n---\n")
     run = ws_scenario.run(dispatches(repo=("api", "web")))
     assert run.status == "crashed"
-    assert "defines one of canopy's agents" in json.loads(run.row["result_json"])["harness"]
+    assert "defines one of canopy's agents" in json.loads(present(run.row.result_json))["harness"]
     assert not ws_scenario.agent_log.exists()  # the worker never started
     assert pool_statuses(treehouse_state) == ["available", "available"]
     assert not (ws.root / "desks" / "PROJ-1").exists()

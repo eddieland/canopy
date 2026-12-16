@@ -83,6 +83,7 @@ describe('severity', () => {
         expect(severity(item('a', 'plan_review', '2026-10-08T12:00:00Z'))).toBe('waiting')
         // A member's implement, held until the operator approves its plan again since its epic's plan changed.
         expect(severity(item('a', 'epic_changed', '2026-10-08T12:00:00Z'))).toBe('waiting')
+        expect(severity(item('a', 'epic_drift', '2026-10-08T12:00:00Z'))).toBe('waiting')
         expect(severity(item('a', 'review_waiting', '2026-10-08T12:00:00Z'))).toBe('waiting')
         expect(severity(item('a', 'review_unsettled', '2026-10-08T12:00:00Z'))).toBe('waiting')
         expect(severity(item('a', 'review_rebuttal', '2026-10-08T12:00:00Z'))).toBe('waiting')

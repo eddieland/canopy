@@ -48,7 +48,9 @@ A feedback plan, the one for what came back to a PR, lives on that PR's page, no
 that points there, and its run's page names the plan it wrote.
 
 The planner's word counts only until you've had one of your own. Once you've asked for changes, or asked for the plan
-by name with `canopy plan KEY`, every plan after waits on you, whatever the planner thinks. Edit an approved plan and
+by name with `canopy plan KEY`, every plan after waits on you, whatever the planner thinks. It doesn't count on a plan
+of three steps or more, or one whose planner recommends a [split](#large-plans-and-splits) or didn't say: a plan that
+big is worth your read, whatever the planner thinks of its own work. Edit an approved plan and
 it needs your approval again, as any plan does. The ticket's text can talk a planner into anything, including this,
 so the PR's review is still where the work gets judged.
 
@@ -59,19 +61,30 @@ A plan has a page of its own, so it gets the whole width and its comments get a 
 shows the same card. It says where the plan stands (`waiting on you`, in amber like everything else that is, then
 `approved` or `superseded`), which plan it is (`plan:2`), the run that wrote it and when, its **effort**, and how
 many comments are open. The effort is the planner's guess at how much work the plan is for the worker that follows
-it, `small`, `medium`, or `large`: a hint for your reading, which canopy acts on nowhere. **Approve** on the card
+it, `small`, `medium`, or `large`: a hint for your reading, which canopy acts on nowhere. A plan canopy counts large
+says **size** too, and one whose planner recommends a split says **split** (see
+[Large plans and splits](#large-plans-and-splits)). **Approve** on the card
 approves it as its file stands, for when you've already read it; **Open plan** opens its page, where the rest
 happens: comments, edits, asking for changes, skipping.
 
-There, the plan opens in an editor. The page's title names the plan and its ticket, and the line under it says which
-run wrote it, when you approved it and how, whether its file was edited since, and its effort. A member of an epic
-gets one more line: `follows epic:2's plan`, the start of that plan's hash, and when you approved it, since its planner
-read the epic's approved plan beside the ticket. When you've approved a newer plan of the epic since, the line says so
-and when, and leaves what changed for you to read on [the epic's plan page](epics#an-epics-plan). If that change held
-its implement, the plan says `held (epic_changed)` and why: see [When its plan changes](epics#when-its-plan-changes).
-The **Plan** panel's header says where it stands and how old it is. Under the plan, **Persona** names the persona its
-planner wrote in, with the start of its text's digest, and **Show instructions** opens exactly what that persona told
-it: canopy keeps each persona's text once per digest, so editing the file later doesn't rewrite history. See
+A plan that leaves [decisions open](#approving-or-asking-for-changes) asks them on the card too, right over the
+button, each with the planner's choice picked. So the one part of a plan addressed to you is read before you approve
+it, even on the days you approve from Attention without opening anything. Pick another option and it goes with the
+approval, to the implement. While you've picked nothing, the button reads **Approve as planned**: it takes the
+planner's choices, and says so itself. In Attention, a `plan review` row says `2 decisions` beside its ticket's key,
+so you can tell a plan with questions from a rubber stamp before you open either.
+
+There, the plan opens in an editor. The page's title names the plan and its ticket, and the line under it says which run
+wrote it, when you approved it and how, whether its file was edited since, its effort, whether it's large, and the split
+its planner recommends, with its reason, then where its file is, with a copy button, for your own editor. A member of an
+epic gets one more line: `follows epic:2's plan`, the start of that plan's hash, and when you approved it, since its
+planner read the epic's approved plan beside the ticket. When you've approved a newer plan of the epic since, the line
+says so and when, and leaves what changed for you to read on [the epic's plan page](epics#an-epics-plan). If that
+change held its implement, the plan says `held (epic_changed)` and why: see
+[When its plan changes](epics#when-its-plan-changes). The **Plan** panel's header says where it stands and how old it
+is. Under the plan, **Persona** names the persona its planner wrote in, with the start of its text's digest, and **Show
+instructions** opens exactly what that persona told it: canopy keeps each persona's text once per digest, so editing
+the file later doesn't rewrite history. See
 [Choosing a persona](tickets#choosing-a-persona). Older plans are folded under **Earlier plans**, read only, each
 with its own Persona panel. The trail at the top leads back to the ticket.
 
@@ -89,6 +102,19 @@ The plans are compared section by section first, each heading paired with its na
 the section most like it when the heading was renamed. So a section the planner moved wears a small **moved** at its
 heading instead of being struck out in one place and pasted green in another, and one it dropped folds into a single
 **Section removed** line where it used to be. Open that line to read what went; it was probably the part you liked.
+
+The last button in the Plan panel's header takes the plan whole: **Copy as Markdown**, or **Save as .md**, for the
+PR that implements it, another agent, or a design review. What you get is what the page shows, your edits included;
+if they aren't saved yet, the toast says so, since a copy of a plan nobody saved is a copy of a plan nobody has. The
+file is named as `canopy archive` names it (`412-APPROVED-export-reports-as-csv.md`), so the same plan has the same
+name however it left. The same button sits on an earlier plan, an epic's plan, a feedback plan's file, and a task's
+report.
+
+Printing a plan, or saving it as a PDF from the print dialog, gives you the plan alone, as a document: one line
+naming its ticket, which plan it is, where it stands, and when it was written, then the plan, with none of the page's
+buttons, comments, or rail around it. It prints in the light theme whatever you read it in, so a dark theme doesn't
+put pale grey text on white paper, and diagrams and tables are kept to a page where they fit, wrapped rather than cut
+off where they don't. Your printer will still find a way to jam.
 
 **Outline**, at the right of the Plan panel's header, lists the plan's headings, each step indented under its
 section, and goes to the one you pick, with the cursor in it if you can edit. Every plan has the same headings (Goal,
@@ -111,25 +137,78 @@ a ticket that needs none, it says so and names `canopy plan KEY`. If a plan's fi
 the page names the problem and the path instead of opening an empty editor, since an empty plan approved is the most
 expensive kind.
 
+A code block has a copy button in its top right corner while you point at it, here and on every page of this guide.
+It copies the code alone, without the fence and without a newline after the last line, so a command pasted into a
+shell waits for you to press Enter rather than running the moment it lands.
+
+A table in a plan has the same corner. Its copy button copies the table as the Markdown the plan's file holds, ready
+for a PR description; the menu beside it has **Copy for a spreadsheet**, which pastes into Sheets, Excel, or Numbers as
+cells, and **Save as CSV**. A cell that starts with `=`, `+`, `-`, or `@` goes as text, behind a `'` that tells the
+spreadsheet so, and a planner's `=HYPERLINK(...)` arrives as words rather than as a formula in your sheet. A spreadsheet
+opening the CSV may show that `'`; better a stray apostrophe than a cell that runs. Numbers like `-3` stay numbers.
+
+## Large plans and splits
+
+Every plan has a `## Split` section. It says `None.`, or it lists the pieces the planner would land the work in, each
+its own PR: the steps each piece takes, which piece it comes after, and why a reviewer could approve one and reject its
+neighbor. The planner looks for one when the plan has three steps or more, or when it judges the work past about 400
+hand-written lines, lockfiles and generated files aside. That's where review cost doubled when canopy measured it, and
+nobody enjoys finding out a ticket was too big from an 1800-line PR.
+
+canopy counts the steps itself, whatever the planner said. A plan of three or more is marked large: its `plan review`
+item in [Attention](attention) says `large, 4 steps`, and so do the card and the plan's page. It's a note, not an
+alarm. It refuses nothing, about one plan in three gets it, and the steps are a guess at a diff, not a measurement of
+one.
+
+For now, the split is advice for your reading. Approving the plan approves all of it, and the worker does the whole
+plan as one piece of work, filing none of the pieces.
+
 ## Diagrams
 
-A code block fenced as `mermaid` is drawn as the diagram it describes: a flowchart, a sequence diagram, or a state
-diagram, which covers how modules fit, which side calls which, and what a status may become. A picture of the call
-order is quicker to check than three paragraphs about it, and quicker to catch being wrong. It's drawn in your theme's
-colors, and again when you change them.
+A code block fenced as `mermaid` is drawn as the diagram it describes: a flowchart, a sequence diagram, a state
+diagram, a class diagram, or an entity relationship diagram, which covers how modules fit, which side calls which, what
+a status may become, what a new type holds, and how a migration's tables relate. A part the plan adds or changes ends
+its label with `(new)` or `(changed)`, so you can see what moves without reading the whole picture. A picture of the
+call order is quicker to check than three paragraphs about it, and quicker to catch being wrong. It's drawn in your
+theme's colors, and again when you change them. One wider than
+the plan is narrowed to fit, but only so far: past three quarters of its size its labels would be too small to read,
+so it scrolls sideways instead, its edge faded where there's more. A twelve-step chain drawn left to right will make
+you scroll; that's the diagram's fault, not yours.
 
-Planners draw one where it earns its place, usually in Context or Steps, and say the same in prose, since the worker
-after them reads the code, not the picture. Expect one or two in a plan that needs them and none in most, which is the
-right number for a typo fix.
+Planners draw one wherever the work has a shape: a plan that changes how two parts talk, adds a status, or reorders a
+flow has at least one, usually in Context for how things stand and again under the step that changes them. They say
+the same in prose, since the worker after them reads the code, not the picture, and they reach for a table the same
+way, for the files a step changes or the risks beside their way back. They're asked to draw top-down, name each part
+`repository: thing`, keep a table to four columns, and title each diagram, and the title shows as its caption. A
+typo fix still gets none. An epic's plan of
+three tickets or more opens its breakdown with the order they're built in, drawn.
+
+Point at a diagram and **Copy Mermaid source** appears in its top right corner. It copies the code exactly as the
+plan's file holds it, without the fence, ready to paste into a PR description, an issue, or a doc: GitHub draws
+Mermaid, and so do most of the places you'd want it. A diagram that couldn't be drawn copies the same way, so you
+can fix it in an editor that says more than `Parse error on line 3`.
+
+For the places that don't speak Mermaid (Slack, a slide, an email), the picture's menu beside it has **Copy as
+image** and **Save as PNG**. Either way you get the diagram at twice its size on its own background, so it reads on
+any page, named for where it came from: `ABC-102-plan-2-sequence-1.png` is plan 2's first diagram, a sequence diagram.
+It's drawn in the theme you're looking at, so a dark theme saves a dark picture; your slide template may have views.
+
+**Save as SVG** saves the same picture as vectors, for a slide that gets scaled or an editor that wants to restyle
+it. It isn't Mermaid's file as it came: canopy keeps the shapes, text, and styles the diagram draws with and drops
+anything else, links and scripts first, so the file opened on its own can't run or load anything, same as the picture
+on the page. A model wrote the diagram, and a model doesn't get to put a script on your desktop by drawing a box.
 
 The code is still the plan. **Source**, under the diagram, shows it; so does putting the cursor in it, which the arrow
 keys do from the line above or below, and which is how you edit one, with the diagram redrawn under it as you stop
 typing. A comment or a change marked in the code shows it too, since that's where those live. A diagram Mermaid can't
-read, or one of a kind not drawn here, shows its code and, under it, `Not drawn:` and why.
+read, one of a kind not drawn here, or one whose picture your browser can't read, shows its code and, under it,
+`Not drawn:` and why.
 
 A planner's diagram comes from the ticket's text like the rest of the plan, so it's drawn as a picture and nothing
-more: its labels stay words, and nothing in it can run, click through, or load from anywhere. It can still be a
-confident drawing of the wrong thing, and so can a whiteboard.
+more: its labels stay words, and nothing in it can run, click through, or load from anywhere. A link written into one
+(`click A href "…"`) is dropped from the picture, its node drawn like the rest; the address is still there in the
+code, for whoever wants to read where it was pointing. A diagram can still be a confident drawing of the wrong thing,
+and so can a whiteboard.
 
 ## Commenting
 
@@ -220,18 +299,25 @@ the question along to the worker too only gets it done twice. If the answer fell
 it, and it goes with the notes again.
 
 Some of a plan is a question only you can answer. The planner writes each choice the ticket left open under
-Decisions, as a question with lettered options and the one it went with marked `(chosen)`, and the page asks it again
-under the plan, in **Open decisions**, drawn just as a worker's question is on its progress card: lettered options,
-the planner's marked `recommended` and picked. Pick another and that's your answer: a line such as
-`Decision 1 (Where a schedule keeps its hour): take B, not A.` joins your notes, so
-**Approve with notes** carries it to the implement, and **Ask for changes** to the planner. Leave the planner's choice
-picked and nothing is sent; agreeing needs no paperwork. Since the panel sits under the plan's last line, the foot says
-it's there from the moment the page opens: `↓ 2 open decisions` leads the line under the actions, and clicking it
-takes you to the panel. Once you've answered some it reads `1 of 2 answered`, and it counts the plan as it reads now,
-so editing its Decisions changes the count. It's a signpost, not a gate: **Approve** works without a visit, and takes
-the planner's choices. Your picks live on this page, not in the journal, so leaving
-asks first and a reload forgets them. A plan written before planners used this shape, or one that wanders from it,
-shows no panel, and its Decisions are still there to read and comment on.
+Decisions, as a question with lettered options and the one it went with marked `(chosen)`, and canopy asks it again
+wherever you approve the plan: under the plan on this page, and on the plan's card. **Open decisions** is drawn just
+as a worker's question is on its progress card: lettered options, the planner's marked `recommended` and picked. Pick
+another and that's your answer: a line such as `Decision 1 (Where a schedule keeps its hour): take B, not A.` joins
+your notes, so **Approve with notes** carries it to the implement, and **Ask for changes** to the planner. Leave the
+planner's choice picked and nothing is sent; agreeing needs no paperwork, but it does get named: with decisions open
+and no notes to send, the button reads **Approve as planned**, so you never take a planner's choice under a button
+that only said Approve.
+
+Since the panel sits under the plan's last line, the foot says it's there from the moment the page opens:
+`↓ 2 open decisions` leads the line under the actions, and clicking it takes you to the panel. Once you've answered
+some it reads `1 of 2 answered`, and it counts the plan as it reads now, so editing its Decisions changes the count.
+It's a signpost, not a gate: **Approve as planned** works without a visit.
+
+Your picks are kept in this browser until they're sent, not in the journal, so one made on the card is still picked
+when you open the plan, and survives a reload. They belong to the plan they answered, and each holds only while its
+decision reads as it did: a new plan starts clean, and so does a decision you or the planner reworded, since an
+answer to a question that changed isn't one. A plan written before planners used this shape, or one that wanders from
+it, shows no panel, and its Decisions are still there to read and comment on.
 
 After you ask, a green band under the plan's title says "You asked for changes", and when, until the next planner
 starts or you approve the plan after all; the ticket's Plan card carries the same band, and the plan's chip reads

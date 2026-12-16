@@ -6,18 +6,19 @@ operator's word alone. A plan run records the plan it wrote here, as a file in t
 hashes, `proposed`, never approved: only the operator approves one. A tracker's epic, parent, or sub-issue link never
 makes a ticket a member, and membership authorizes no work on it: a member is worked only once a label or a start says
 so, as any ticket is. The overseer never reads an epic. `policy.max_epic_tickets` bounds the members of one,
-a guard in code (§4). Stopping an epic, the operator's word too, ends its planning and leaves its members alone.
+a guard in code (§4). Stopping an epic, the operator's word too, ends its planning and leaves its members alone. A
+member's plan whose planner said it departs from the approved plan waits on the operator as `epic_drift` (`drift`).
 """
 
 from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from canopy.core import conversation, db, epic_changes, epic_outline, plans, records, sql
+from canopy.core import conversation, db, epic_changes, epic_outline, plans, records
 from canopy.core.conversation import Refused
-from canopy.core.vocab import PlanStatus, RunStatus
+from canopy.core.vocab import PlannerApproval, PlanSetting, PlanStatus, RunStatus
 from canopy.infra import lock
 
 if TYPE_CHECKING:
@@ -25,23 +26,24 @@ if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
     from pathlib import Path
 
+    from canopy.core.config import Policy
     from canopy.core.workspace import Workspace
 
 #: The most an epic's text holds, as an operator message does.
-MAX_TEXT = conversation.MAX_OPERATOR
+MAX_TEXT: Final = conversation.MAX_OPERATOR
 #: A tracker project's key, or a tracker epic's, as a ticket key spells it (DESIGN §18).
-KEY_RE = conversation.KEY_RE
-MAX_KEY = conversation.MAX_KEY
+KEY_RE: Final = conversation.KEY_RE
+MAX_KEY: Final = conversation.MAX_KEY
 #: The copy of an approved plan's text, kept beside its file when the operator approves it: what the next approval is
 #: compared with, whatever later becomes of the file. Named for the run and the text's hash,
 #: `<run>.<sha256>.approved.md`, so an approval retried after one that wrote its copy and then failed finds the copy it
 #: would write already there.
-APPROVED_SUFFIX = ".approved.md"
+APPROVED_SUFFIX: Final = ".approved.md"
 #: The copy of a member's epic's approved plan in its planner's desk, read as the operator approved it (DESIGN §43).
-EPIC_COPY = ".canopy-epic-plan.md"
+EPIC_COPY: Final = ".canopy-epic-plan.md"
 #: Where an epic's plans are kept, `<state_dir>/epics/<id>/<run_id>.md`, readable only by the operator, as a
 #: ticket's plans are (DESIGN §25, §43).
-PLANS_DIR = "epics"
+PLANS_DIR: Final = "epics"
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,17 @@ class MemberEpic:
     entries: Sequence[str]
     #: Those it was registered against that a later approval dropped.
     dropped: Sequence[str]
+
+
+@dataclass(frozen=True)
+class Drift:
+    """A member's plan that departs from its epic's plan, waiting on the operator to settle it (DESIGN §43)."""
+
+    epic_id: int
+    #: The member's plan, which names the epic plan it was written against.
+    plan: records.Plan
+    #: The requirements and contracts of that epic plan it departs from, as its planner named them.
+    ids: Sequence[str]
 
 
 @dataclass(frozen=True)
@@ -524,6 +537,81 @@ def member_epic(conn: sqlite3.Connection, state_dir: Path, key: str) -> MemberEp
     return MemberEpic(epic_id=member.epic_id, plan=plan, entries=entries, dropped=dropped)
 
 
+def drift(conn: sqlite3.Connection, ticket: records.Ticket) -> Drift | None:
+    """Return `ticket`'s plan that departs from its epic's, while that waits on the operator: `epic_drift` (§43).
+
+    It waits while the plan does (`plans.waits`), the ticket is still a member of the epic whose approved plan it was
+    written against, that is still the epic's latest approved plan, and no reply to the epic came after it. So the
+    operator ends it by approving the member's plan as written, by approving the epic's plan again, or by asking for a
+    new plan of either. The ids were held to that epic plan when the plan was recorded.
+
+    Returns:
+        The plan and its ids, or None while no departure waits.
+    """
+    plan = plans.current(conn, ticket.key)
+    if plan is None or plan.epic_drift is None or plan.epic_plan_id is None or not plans.waits(conn, ticket):
+        return None
+    read = records.select(records.EpicPlan).where("id = ?", plan.epic_plan_id).one(conn)
+    member = membership(conn, ticket.key)
+    if read is None or member is None or member.epic_id != read.epic_id:
+        return None
+    latest = approved_plan(conn, read.epic_id)
+    if latest is None or latest.id != read.id:
+        return None
+    if any(m.at > plan.created_at for m in messages_of(conn, read.epic_id)):
+        return None
+    return Drift(epic_id=read.epic_id, plan=plan, ids=plan.epic_drift.split(plans.DRIFT_SEPARATOR))
+
+
+def plan_needed(
+    conn: sqlite3.Connection,
+    state_dir: Path,
+    policy: Policy,
+    key: str,
+    setting: PlanSetting | None,
+) -> bool:
+    """Whether ticket `key` waits on an approved plan of its own before its implement (DESIGN §25, §43).
+
+    `plans.needed`, with whether it is a trivial member read here: every reader of whether a ticket needs a plan
+    decides it so, the dispatch's guard, the state block, the harness, and what the operator is shown.
+
+    Returns:
+        True when its own setting, `setting`, asks for a plan, or it has none, `policy.plan` is `"approve"`, and it is
+        not a trivial member of its epic.
+    """
+    found = trivial(conn, state_dir, key, policy.planner_may_approve) if setting is None else None
+    return plans.needed(policy.plan, setting, trivial=found is not None)
+
+
+def trivial(conn: sqlite3.Connection, state_dir: Path, key: str, level: PlannerApproval) -> str | None:
+    """Return why ticket `key` is a trivial member of its epic, which skips its own plan (DESIGN §43, A trivial member).
+
+    Read from the epic's plan as approved, so an approval that no longer marks the member's entries trivial makes it
+    planned again, and one that still does approves it again. The marks are the epic planner's, at `level`,
+    `policy.planner_may_approve`, which its prompt named; with `level` off no member is trivial, whatever a plan says.
+
+    Returns:
+        Each entry it was registered against and why the plan marks it trivial, `B1: why`, joined by `; `; None when
+        it is a member of no epic, of no entry, or of one the approved plan does not hold or mark trivial, when its
+        epic has no approved plan or its copy cannot be read as approved, or when `level` is off.
+    """
+    if level is PlannerApproval.OFF:
+        return None
+    member = membership(conn, key)
+    plan = approved_plan(conn, member.epic_id) if member is not None else None
+    text = approved_text(state_dir, plan) if plan is not None else None
+    if member is None or text is None:
+        return None
+    try:
+        outline = epic_outline.read(text)
+    except epic_outline.OutlineError:
+        return None
+    registered = frozenset(entries_of(conn, member.id))
+    if not epic_outline.trivial(outline, registered):
+        return None
+    return "; ".join(f"{e}: {outline.entries[e].trivial}" for e in epic_outline.ordered(registered))
+
+
 def approved_text(state_dir: Path, plan: records.EpicPlan) -> str | None:
     """Return `plan`'s text as the operator approved it, from its kept copy, checked against its approved hash.
 
@@ -555,13 +643,22 @@ def newest_messages(conn: sqlite3.Connection) -> dict[int, int]:
     Returns:
         The ids.
     """
-    query = (
-        sql.select("subject_id, max(id)")
+    newest = (
+        records.view(_NewestMessage, "subject_id, max(id) AS message_id")
         .from_("messages")
         .where("subject_kind = ?", conversation.EPIC)
         .group_by("subject_id")
+        .all(conn)
     )
-    return {int(r[0]): int(r[1]) for r in sql.execute(conn, query)}
+    return {int(n.subject_id): n.message_id for n in newest}
+
+
+@dataclass(frozen=True)
+class _NewestMessage(records.View):
+    """An epic's newest message: the epic's id, as a message names its subject, and the message's."""
+
+    subject_id: str
+    message_id: int
 
 
 def _keep_approved(state_dir: Path, epic_id: int, run_id: int, text: str, sha256: str) -> None:

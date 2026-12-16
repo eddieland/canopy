@@ -26,25 +26,39 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import Final
 
 from canopy.core import db, hostgit, records
-from canopy.core.pools import AVAILABLE, QUARANTINED, Lease, PoolError, Process, ReturnOutcome, Slot, holder_for
+from canopy.core.pools import (
+    AVAILABLE,
+    QUARANTINED,
+    Lease,
+    PoolError,
+    Process,
+    RefusedError,
+    ReturnOutcome,
+    Slot,
+    given_back,
+    holder_for,
+    taken,
+)
+from canopy.core.vocab import PoolKind
 from canopy.infra import cwds, lock, procs
 
-POOLS_DIR = "pools"
-# A pool with no declared size stops here, as treehouse's default `max_trees` does.
-MAX_SLOTS = 16
-LOCK_NAME = ".lock"
-LEASED = "leased"
-IN_USE = "in-use"
-DIRTY = "dirty"
-DAMAGED = "damaged"
-UNVERIFIED = "unverified"
-# git takes no optional lock, so reading a slot's status never writes its index.
-ENV = {**hostgit.ENV, "GIT_OPTIONAL_LOCKS": "0"}
-_GIT_TIMEOUT_SECONDS = 300
-_FETCH_TIMEOUT_SECONDS = 900
-_WORKTREES = "worktrees"
+POOLS_DIR: Final = "pools"
+#: A pool with no declared size stops here, as treehouse's default `max_trees` does.
+MAX_SLOTS: Final = 16
+LOCK_NAME: Final = ".lock"
+LEASED: Final = "leased"
+IN_USE: Final = "in-use"
+DIRTY: Final = "dirty"
+DAMAGED: Final = "damaged"
+UNVERIFIED: Final = "unverified"
+#: git takes no optional lock, so reading a slot's status never writes its index.
+ENV: Final = {**hostgit.ENV, "GIT_OPTIONAL_LOCKS": "0"}
+_GIT_TIMEOUT_SECONDS: Final = 300
+_FETCH_TIMEOUT_SECONDS: Final = 900
+_WORKTREES: Final = "worktrees"
 
 
 @dataclass(frozen=True)
@@ -103,7 +117,7 @@ class CanopyPool:
             PoolError: The declared slots are all busy, none can be reused and the pool is at its bound, or the slot
                 could not be fetched, reset, made, or seeded.
         """
-        return self._lease(holder_for(key), base=base, fetch=True, refuse_busy=True)
+        return taken(PoolKind.CANOPY, self._lease(holder_for(key), base=base, fetch=True, refuse_busy=True))
 
     def lease_as(self, holder: str, *, base: str | None = None, fetch: bool = True) -> Lease:
         """Lease any slot for `holder`, making one if none can be reused, up to the pool's bound.
@@ -117,7 +131,7 @@ class CanopyPool:
             PoolError: No slot can be reused and the pool is at its bound, or the slot could not be fetched, reset,
                 made, or seeded.
         """
-        return self._lease(holder, base=base, fetch=fetch, refuse_busy=False)
+        return taken(PoolKind.CANOPY, self._lease(holder, base=base, fetch=fetch, refuse_busy=False))
 
     def return_slot(self, path: Path, *, lease_id: str, lease_holder: str) -> ReturnOutcome:
         """Return slot `path` only if it is still held under this exact lease, forced.
@@ -137,8 +151,8 @@ class CanopyPool:
         with self._locked():
             row = self._row(path)
             if row is None or row.lease_holder is None or (row.lease_id, row.lease_holder) != (lease_id, lease_holder):
-                return ReturnOutcome.FAILED
-            return self._free(path, row)
+                return given_back(PoolKind.CANOPY, ReturnOutcome.FAILED)
+            return given_back(PoolKind.CANOPY, self._free(path, row))
 
     def release(self, path: Path) -> ReturnOutcome:
         """Return slot `path` only if a failed seeding still holds it (`QUARANTINED`), as `return_slot` frees a lease.
@@ -156,8 +170,8 @@ class CanopyPool:
         with self._locked():
             row = self._row(path)
             if row is None or row.lease_id is not None or row.lease_holder != QUARANTINED:
-                return ReturnOutcome.FAILED
-            return self._free(path, row)
+                return given_back(PoolKind.CANOPY, ReturnOutcome.FAILED)
+            return given_back(PoolKind.CANOPY, self._free(path, row))
 
     def destroy(self, path: Path) -> str | None:
         """Remove slot `path` if nothing in it could be lost: unleased, idle, clean, and merged.
@@ -198,23 +212,24 @@ class CanopyPool:
             The slot's new path.
 
         Raises:
-            PoolError: It is not a worktree of this clone canopy can vouch for, has changes or a process in it, the
-                pool is at its bound, or git could not move it.
+            RefusedError: It is not a worktree of this clone canopy can vouch for, has changes or a process in it, or
+                the pool is at its bound.
+            PoolError: Whether a process is in it could not be told, or git could not move it.
         """
         with self._locked():
             if not _sound(self.clone, path):
-                raise PoolError(f"{path} is not a worktree of {self.clone} whose git link canopy can vouch for")
+                raise RefusedError(f"{path} is not a worktree of {self.clone} whose git link canopy can vouch for")
             if self._dirty(path):
-                raise PoolError(f"{path} has changes")
+                raise RefusedError(f"{path} has changes")
             try:
                 if cwds.inside(self.runner, path):
-                    raise PoolError(f"{path} has a process in it")
+                    raise RefusedError(f"{path} has a process in it")
             except cwds.CwdError as e:
                 raise PoolError(str(e)) from e
             rows = self._rows()
             bound = self.slots if self.slots is not None else MAX_SLOTS
             if len(rows) >= bound:
-                raise PoolError(self._full(len(rows), bound))
+                raise RefusedError(self._full(len(rows), bound))
             number = max((int(r.name) for r in rows if r.name.isdigit()), default=0) + 1
             while (self.directory / str(number)).exists():
                 number += 1
@@ -265,7 +280,9 @@ class CanopyPool:
     def _lease(self, holder: str, *, base: str | None, fetch: bool, refuse_busy: bool) -> Lease:
         manifest = self._manifest_file()
         if fetch and self._git.ok(self.clone, "remote", "get-url", "origin"):
-            self._git.run(self.clone, "fetch", "--quiet", "origin", timeout=_FETCH_TIMEOUT_SECONDS)
+            # --prune: a run in the slot fetches nothing more (`checkpoint.check_out`), and a remote-tracking ref kept
+            # from an earlier fetch would hide a branch since deleted on origin.
+            self._git.run(self.clone, "fetch", "--quiet", "--prune", "origin", timeout=_FETCH_TIMEOUT_SECONDS)
         branch = self._resolve_base(base)
         commit = _commit(self._git, self.clone, branch)
         with self._locked():

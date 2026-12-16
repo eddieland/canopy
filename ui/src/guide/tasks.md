@@ -81,7 +81,8 @@ Stop.
 **Report** is the page's main content: the newest report a run left, laid out as a document. It is the agent's
 Markdown, drawn as a plan is, so headings, lists, and code read as they should and anything else (HTML, an image, a
 link) stays its characters. The header names the run that left it, and says `edited` when the file changed since its
-run wrote it. Under it is the file's path, to open in your editor. When there is no report yet, or its file is gone,
+run wrote it, and its last button copies the report as Markdown or saves it as `task-4-report.md`. Under it is the
+file's path, to open in your editor. When there is no report yet, or its file is gone,
 the panel says so.
 
 **What it left** gathers the rest: the repository, the branch (with a link out once a run pushed it), each run's
@@ -108,8 +109,8 @@ first push is held for the list too, and its answers sit in a **Checklist** pane
 the list under them, as on [a worker run's page](runs#a-runs-page). A one-off task doesn't get a pass on the house rules
 just for being one-off.
 
-Then its **Diff**, what the run changed in the task's repository, its files and lines, with the diff itself behind
-**Show diff**, as on [a worker run's page](runs#a-runs-page). A task that went three rounds of `blocked` and your
+Then its **Diff**, what the run changed in the task's repository, its files, lines, and commits, with the diff itself
+behind **Show diff**, as on [a worker run's page](runs#a-runs-page). A task that went three rounds of `blocked` and your
 replies has three runs, and each one's diff is its own round's work, so you can see what your answer to its question
 actually bought.
 
@@ -129,10 +130,11 @@ no next run starts for it. Otherwise the next one waits for it to end, and the l
 is. A task never retries on its own; a run that failed stays failed until you say what to do differently. What you
 write is kept while the tab is open, and a reply sent twice after a flaky connection is recorded once.
 
-Under Stop, **Attach a file** uploads a text file for the task's runs to read, such as the design doc you want
-checked against the code, the same as `canopy attach task:N FILE`; your text or a reply says what to do with it. Each
-later run gets a copy in its worktree, and the ✕ beside a file removes it. It works as on a ticket, limits and all:
-[Attaching files](tickets#attaching-files) has the details. A stopped task keeps its list and takes no more files.
+Under Stop, **Attach a file** uploads text files for the task's runs to read, such as the design doc you want checked
+against the code, each the same as `canopy attach task:N FILE`, and so does dropping them on the list; your text or a
+reply says what to do with it. Each later run gets a copy in its worktree, and the ✕ beside a file removes it. It works
+as on a ticket, limits and all: [Attaching files](tickets#attaching-files) has the details. A stopped task keeps its
+list and takes no more files.
 
 Stop ends the task, and it asks once more first, because nothing starts a stopped task again: there is no Start for a
 task, only a new one. A queued run is dropped, and a running one finishes its work. Stop now, there while a run

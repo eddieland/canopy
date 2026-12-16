@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Middleware } from 'openapi-fetch'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { api } from '@/api/client'
 import type { PlanSummary, TicketPlans } from '@/api/types'
+import { STORAGE_KEY } from '@/lib/plan-picks'
 import { renderRouted } from '@/test-utils'
 
 import { PlanCard } from './plan-card'
@@ -17,12 +18,17 @@ const PLAN: PlanSummary = {
     approved_channel: null,
     approved_reason: null,
     effort: null,
+    split: null,
+    split_reason: null,
+    steps: 2,
+    large: false,
     epic_plan: null,
 }
 
 const PLANS: TicketPlans = {
     needed: true,
     setting: null,
+    trivial: null,
     policy: 'approve',
     planning: null,
     changes_asked: null,
@@ -30,6 +36,7 @@ const PLANS: TicketPlans = {
     newest: {
         plan: PLAN,
         path: '/state/plans/ABC-1/41.md',
+        archive_name: '41-PROPOSED-a-plan.md',
         text: '# Plan\n',
         problem: null,
         sha256: 'abc',
@@ -82,6 +89,8 @@ const server: Middleware = {
 beforeEach(() => {
     sent = []
     api.use(server)
+    // The picks on a plan's open decisions are this browser's: none carries from one test to the next.
+    localStorage.clear()
 })
 
 afterEach(() => {
@@ -198,6 +207,21 @@ describe('PlanCard', () => {
         expect((await screen.findByTestId('plan-card')).textContent).not.toContain('effort')
     })
 
+    it('says canopy counts a plan large, and a split its planner recommends, and neither under the bar', async () => {
+        const plan = { ...PLAN, steps: 4, large: true, split: 'recommended' as const, split_reason: 'Two PRs.' }
+        const newest = PLANS.newest === null ? null : { ...PLANS.newest, plan }
+        await renderCard({ newest })
+        const card = (await screen.findByTestId('plan-card')).textContent
+        expect(card).toContain('sizelarge, 4 steps')
+        expect(card).toContain('splitrecommended')
+        cleanup()
+
+        await renderCard()
+        const plain = (await screen.findByTestId('plan-card')).textContent
+        expect(plain).not.toContain('large')
+        expect(plain).not.toContain('split')
+    })
+
     it('says changes are asked of a proposed plan, which waits on the planner now, not on you', async () => {
         await renderCard({ changes_asked: '2026-10-08T11:40:00Z' })
         const card = await screen.findByTestId('plan-card')
@@ -213,6 +237,21 @@ describe('PlanCard', () => {
             'policy.plan is approve: every implement waits on a plan you approve.',
         )
         expect(card.textContent).toContain('Run 7 is writing a new plan.')
+    })
+
+    it('says a trivial member of an epic needs no plan, and why on hover', async () => {
+        await renderCard({
+            newest: null,
+            plans: [],
+            threads: [],
+            needed: false,
+            trivial: 'B4: a one-line config change',
+        })
+        await screen.findByTestId('plan-card')
+        expect(screen.getByText('not needed').closest('[title]')?.getAttribute('title')).toBe(
+            "Its epic's plan marks it trivial (B4: a one-line config change): " +
+                'your approval of that plan stands for its own.',
+        )
     })
 
     it('says changes you asked for in a band of their own, until a planner starts on them', async () => {
@@ -236,5 +275,126 @@ describe('PlanCard', () => {
         await renderCard({ changes_asked: '2026-10-08T11:40:00Z', needed: false, newest, plans: [superseded] })
         expect((await screen.findByTestId('plan-card')).textContent).toContain('superseded')
         expect(screen.queryByRole('region', { name: 'Changes asked' })).toBeNull()
+    })
+
+    describe("the plan's open decisions", () => {
+        const DECIDING = [
+            '# Plan',
+            '',
+            '## Decisions',
+            '',
+            '### Decision 1: Which encoding the file is in',
+            '',
+            '- **A (chosen):** UTF-8, as the other exports are.',
+            '- **B:** Latin-1, for the old spreadsheet.',
+            '',
+        ].join('\n')
+        const SECOND = [
+            '### Decision 2: Where the file is written',
+            '',
+            '- **A (chosen):** Beside the report.',
+            '- **B:** In the exports folder.',
+            '',
+        ].join('\n')
+        const ANSWER = 'Decision 1 (Which encoding the file is in): take B, not A.'
+
+        function deciding(text = DECIDING, plan = PLAN): Partial<TicketPlans> {
+            return { newest: PLANS.newest === null ? null : { ...PLANS.newest, plan, text }, plans: [plan] }
+        }
+
+        it("asks each over Approve, the planner's choice picked, and approves as planned with no note", async () => {
+            await renderCard(deciding())
+            const decisions = await screen.findByRole('region', { name: 'Open decisions' })
+            const group = within(decisions).getByRole('radiogroup', {
+                name: 'Decision 1: Which encoding the file is in',
+            })
+            const radios = within(group).getAllByRole('radio')
+            expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+            expect(within(group).getByRole('radio', { name: /^A: UTF-8.*, recommended$/u })).toBe(radios[0])
+            // Its own words say whose choices it takes, and so does the line beside it.
+            expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+            expect(screen.getByTestId('plan-card').textContent).toContain(
+                "Approving takes the planner's choice on its open decision. " +
+                    'Its 1 open comment is not sent: open the plan to ask for changes.',
+            )
+            fireEvent.click(screen.getByRole('button', { name: 'Approve as planned' }))
+            await screen.findByRole('status')
+            expect(sent).toEqual([{ path: '/api/tickets/ABC-1/plan', body: { action: 'approve' } }])
+        })
+
+        it('sets its options as the planner wrote them, and names each without its markers', async () => {
+            await renderCard(
+                deciding(
+                    DECIDING.replace(
+                        'UTF-8, as the other exports are.',
+                        'UTF-8, **the default**, as `export_csv` *already* writes.',
+                    ),
+                ),
+            )
+            const option = await screen.findByRole('radio', {
+                name: /^A: UTF-8, the default, as export_csv already writes\./u,
+            })
+            expect(option.textContent).toContain('UTF-8, the default, as export_csv already writes.')
+            expect(within(option).getByRole('strong').textContent).toBe('the default')
+            expect(within(option).getByRole('code').textContent).toBe('export_csv')
+            expect(within(option).getByRole('emphasis').textContent).toBe('already')
+        })
+
+        it('approves with another option picked as a note for the implement, and says it went', async () => {
+            await renderCard({ ...deciding(), threads: [] })
+            fireEvent.click(await screen.findByRole('radio', { name: /^B: Latin-1/u }))
+            expect(screen.getByTestId('plan-card').textContent).toContain(
+                'Approving sends your answer to the implement. Open the plan to ask the planner for changes instead.',
+            )
+            fireEvent.click(screen.getByRole('button', { name: 'Approve with notes' }))
+            expect((await screen.findByRole('status')).textContent).toBe(
+                'Plan 2 of ABC-1 is approved as its file stands now. The next tick can implement it. ' +
+                    'Your notes went with it, to its implement.',
+            )
+            expect(sent).toEqual([{ path: '/api/tickets/ABC-1/plan', body: { action: 'approve', message: ANSWER } }])
+            // Sent: the plan's page asks none of them again.
+            await waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toBe('{}'))
+        })
+
+        it("says whose choice stands on each decision left as the planner's", async () => {
+            await renderCard({ ...deciding(`${DECIDING}\n${SECOND}`), threads: [] })
+            const card = await screen.findByTestId('plan-card')
+            expect(card.textContent).toContain("Approving takes the planner's choice on each of its 2 open decisions.")
+            fireEvent.click(screen.getByRole('radio', { name: /^B: In the exports folder/u }))
+            expect(card.textContent).toContain(
+                "Approving sends your answer to the implement, and takes the planner's choice on the other.",
+            )
+        })
+
+        it("keeps a pick in this browser, for the plan's page and the next visit", async () => {
+            await renderCard(deciding())
+            fireEvent.click(await screen.findByRole('radio', { name: /^B: Latin-1/u }))
+            cleanup()
+            await renderCard(deciding())
+            const picked = await screen.findByRole('radio', { name: /^B: Latin-1/u })
+            expect(picked.getAttribute('aria-checked')).toBe('true')
+            expect(screen.getByRole('button', { name: 'Approve with notes' })).toBeTruthy()
+            cleanup()
+            // A new plan is asked afresh.
+            await renderCard(deciding(DECIDING, { ...PLAN, id: 3 }))
+            expect((await screen.findByRole('radio', { name: /^A: UTF-8/u })).getAttribute('aria-checked')).toBe('true')
+        })
+
+        it('asks none of a plan that waits on no answer: one approved, or one a planner is replacing', async () => {
+            const approved = { ...PLAN, status: 'approved' as const, approved_at: '2026-10-08T11:30:00Z' }
+            const changed =
+                PLANS.newest === null
+                    ? null
+                    : { ...PLANS.newest, plan: approved, text: DECIDING, ticket_changed: ['title' as const] }
+            await renderCard({ newest: changed, plans: [approved] })
+            await screen.findByTestId('plan-card')
+            expect(screen.queryByRole('region', { name: 'Open decisions' })).toBeNull()
+            expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
+            cleanup()
+
+            await renderCard({ ...deciding(), planning: 7 })
+            await screen.findByTestId('plan-card')
+            expect(screen.queryByRole('region', { name: 'Open decisions' })).toBeNull()
+        })
     })
 })

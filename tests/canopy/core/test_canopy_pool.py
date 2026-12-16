@@ -15,17 +15,18 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
 
 from canopy.core import pool, pools, workspace
 from canopy.infra import cwds, logs, procs
-from canopy.runs import reconcile
+from canopy.runs import checkpoint, reconcile
 from tests.canopy.helpers import present
 from tests.conftest import HERMETIC_GIT, CanopyEnv, Journals, git
 
-REPO = "repo"
+REPO: Final = "repo"
 
 
 @dataclass(frozen=True)
@@ -70,9 +71,9 @@ def ws(tmp_path: Path, journals: Journals) -> Iterator[Ws]:
         yield Ws(root, origin, clone, tmp_path / "canopy.db", journals)
 
 
-# Run in a process of its own: lease a slot of the pool at argv[1] (root) for argv[3], recording it in the journal at
-# argv[2], and print the lease.
-LEASE_SCRIPT = """
+#: Run in a process of its own: lease a slot of the pool at argv[1] (root) for argv[3], recording it in the journal at
+#: argv[2], and print the lease.
+LEASE_SCRIPT: Final = """
 import sys
 from pathlib import Path
 from canopy.core import db, pool
@@ -230,3 +231,17 @@ def test_the_shadow_logs_where_canopy_and_treehouse_disagree_and_changes_nothing
         assert call.args == ("pool_shadow_mismatch",)
         assert call.kwargs["extra"] == {"repo": REPO, "slot": str(dirty), "treehouse": "available", "canopy": "dirty"}
         assert (dirty / "scratch.txt").exists()
+
+
+def test_a_lease_prunes_a_branch_origin_dropped_and_the_checkout_after_it_fetches_nothing(ws: Ws) -> None:
+    git("push", "--quiet", "origin", "HEAD:refs/heads/gone", cwd=ws.clone)
+    git("update-ref", "-d", "refs/heads/gone", cwd=ws.origin)
+    lease = ws.pool().lease("PROJ-1")
+    assert not git("for-each-ref", "refs/remotes/origin/gone", cwd=ws.clone)
+    run = procs.SubprocessRunner.run
+    with mock.patch.object(procs.SubprocessRunner, "run", autospec=True, side_effect=run) as ran:
+        slot = checkpoint.Git(procs.SubprocessRunner(), lease.path, REPO)
+        start = checkpoint.check_out(slot, "main", "gone", fetched=True)
+    assert start.commit == git("rev-parse", "refs/heads/main", cwd=ws.origin)
+    assert ran.call_count
+    assert not [call.args[1] for call in ran.call_args_list if "fetch" in call.args[1]]

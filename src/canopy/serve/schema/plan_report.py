@@ -93,6 +93,9 @@ class PlansGroup(Model):
 
     level: PlanLevel | None = None
     """The level their plan runs were offered; None for the runs that kept none."""
+    replan: bool
+    """Whether they are replans, each written after an earlier plan of its ticket, which is offered `off` while that
+    plan is current; else their tickets' first plans. A replan the operator approved is `revised`."""
     outcome: Literal["planner", "as_written", "revised"]
     """How they were approved."""
     plans: int
@@ -142,10 +145,33 @@ class PlansReport(Model):
     plans: list[PlansRow]
     """The newest first."""
     groups: list[PlansGroup]
-    """By level, `off` to `lenient`, then none kept; within each, the planner's, as written, then revised."""
+    """The first plans, then the replans; within each, by level, `off` to `lenient`, then none kept; within each, the
+    planner's, as written, then revised."""
     lengths: list[PlansLength]
     """The shortest first; only those with a plan. A plan that could not be measured is in none."""
     page_lines: int
     """How many of the plan editor's lines the page counts as a page, which the lengths are cut at multiples of."""
+    outcomes: dict[str, int]
+    """How many of the window's plans went each way, every outcome named, 0 for none."""
+
+
+class PlansSummary(Model):
+    """How the window's plans were approved, in the figures a card shows: the plans report's, without its plans.
+
+    Each figure is the full report's over the same days.
+    """
+
+    days: int
+    """How many local days the window holds, today's so far included."""
+    since: datetime
+    """When the window starts: local midnight on its first day."""
+    until: datetime
+    """When it ends: local midnight after today."""
+    plans: int
+    """The plans written in the window: how many the full report lists."""
+    implemented: int
+    """Of those, the plans an `implement` followed: the full report's groups' `implemented`, summed."""
+    with_resume: int
+    """Of those, the plans whose PR needed a resume: the groups' `with_resume`, summed."""
     outcomes: dict[str, int]
     """How many of the window's plans went each way, every outcome named, 0 for none."""
