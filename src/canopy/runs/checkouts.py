@@ -80,7 +80,7 @@ class Unsafe:
         """
         if self.error is not None:
             return f"{self.repo} could not be read: {self.error}"
-        parts = []
+        parts: list[str] = []
         if self.changes:
             parts.append(f"{self.changes} uncommitted change{'' if self.changes == 1 else 's'}")
         if self.commits:

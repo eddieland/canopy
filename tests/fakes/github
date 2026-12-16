@@ -124,7 +124,7 @@ def connect(state: dict[str, Any], request: Mapping[str, Any]) -> int:
 
 def branches(state: Mapping[str, Any], repositories: Iterable[dict[str, str]]) -> list[str]:
     """Print each repository's branches, and return the names of those read whole."""
-    whole = []
+    whole: list[str] = []
     for repo in repositories:
         if repo["name"] in state.get("unread", []):
             continue
@@ -293,7 +293,7 @@ def add_comments(
     comments: Iterable[dict[str, Any]],
 ) -> list[dict[str, object]]:
     """Add each reply to its thread and each comment on a thread of its own, returning the lines to print."""
-    lines = []
+    lines: list[dict[str, object]] = []
     reviews = state["prs"][url]["reviews"]
     for reply in replies:
         answered = next(r for r in reviews if r.get("item") == "comment" and r["id"] == reply["comment"])

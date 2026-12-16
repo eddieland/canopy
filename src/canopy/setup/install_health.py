@@ -30,6 +30,8 @@ from canopy.core import hostgit
 from canopy.infra import distribution, procs, text
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from canopy.infra.procs import Runner
 
 #: The file PEP 610 has an installer write in the dist-info of a distribution installed from a URL.
@@ -211,7 +213,7 @@ def _names_no_branch(revision: str) -> bool:
     return revision.startswith("refs/") and not revision.startswith(BRANCHES)
 
 
-def _ls_remote(runner: Runner, url: str, refs: tuple[str, ...]) -> tuple[dict[str, str] | None, str | None]:
+def _ls_remote(runner: Runner, url: str, refs: Iterable[str]) -> tuple[dict[str, str] | None, str | None]:
     """Ask `url` which commit each of `refs` is at, from an empty directory outside any repository.
 
     git looks for a repository no higher than that directory, and the variables that would point it at one are unset,

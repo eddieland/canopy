@@ -26,6 +26,7 @@ from canopy.runs import drafts, drafts_manage
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterable
 
 #: The channel a send or an edit from the shell is recorded with (DESIGN §22).
 CLI: Final = "cli"
@@ -42,7 +43,7 @@ def _run_ref(value: str) -> int:
     return int(found.group(1))
 
 
-def _wanted(run_id: int, wanted: tuple[str, ...]) -> list[drafts_manage.Wanted]:
+def _wanted(run_id: int, wanted: Iterable[str]) -> list[drafts_manage.Wanted]:
     named: list[drafts_manage.Wanted] = []
     for item in wanted:
         found = _WANTED.fullmatch(item)

@@ -7,7 +7,7 @@ import itertools
 import json
 import os
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Final
 from unittest import mock
@@ -436,7 +436,7 @@ def test_a_read_only_store_refuses_every_write_and_reads(client: Client, opener:
         ("artifact_publish", {"title": "t", "content_type": "text/html", "content": "x", "artifact_id": "a_missing"}),
     ],
 )
-def test_an_id_the_store_does_not_have_is_not_found(client: Client, name: str, arguments: dict[str, object]) -> None:
+def test_an_id_the_store_does_not_have_is_not_found(client: Client, name: str, arguments: Mapping[str, object]) -> None:
     assert client.refused(name, **arguments) == "not_found"
 
 
@@ -489,7 +489,7 @@ def test_what_is_over_its_bound_is_too_long(client: Client) -> None:
         ("comment_reply", {"thread_id": "t_1", "body": "  \n"}),
     ],
 )
-def test_arguments_the_tool_cannot_use_are_invalid(client: Client, name: str, arguments: dict[str, object]) -> None:
+def test_arguments_the_tool_cannot_use_are_invalid(client: Client, name: str, arguments: Mapping[str, object]) -> None:
     assert client.refused(name, **arguments) == "invalid"
 
 
@@ -671,6 +671,6 @@ def test_a_symlinked_store_directory_is_refused(tmp_path: Path) -> None:
     "options",
     [["--origin", "no-equals"], ["--origin", "=v"], ["--namespace", "two words"], ["--agent", "two words"]],
 )
-def test_options_that_name_no_scope_are_refused(store_dir: Path, options: list[str]) -> None:
+def test_options_that_name_no_scope_are_refused(store_dir: Path, options: Iterable[str]) -> None:
     assert invoke(cli.main, ["serve", "--store", str(store_dir), *options]).exit_code == 2
     assert not store_dir.exists()

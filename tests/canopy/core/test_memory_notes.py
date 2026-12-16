@@ -32,6 +32,8 @@ from tests.canopy.helpers import (
 from tests.canopy.scenario_helpers import Ran, Scenario, dispatches, pushes
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
     from pydantic import JsonValue
 
     from tests.conftest import CanopyEnv, GitPool
@@ -58,7 +60,7 @@ def test_with_memory_off_a_note_a_worker_sends_is_stored_nowhere(
     scenario: Scenario,
     git_pool: GitPool,
     agent_log: Path,
-    sent: dict[str, object],
+    sent: Mapping[str, object],
 ) -> None:
     """A run no tier reaches is asked for no memory field, so its tool refuses a result that carries one."""
     conn = scenario.conn
@@ -159,7 +161,7 @@ def test_notes_from_a_failed_run_are_kept(scenario: Scenario, git_pool: GitPool)
     ],
     ids=["the-result", "the-note"],
 )
-def test_a_result_cannot_name_a_notes_ticket(named: dict[str, object]) -> None:
+def test_a_result_cannot_name_a_notes_ticket(named: Mapping[str, object]) -> None:
     """A note is its own run's ticket's: the tool's input has no field that names another."""
     asked = worker.WORKER.input(["notes"])
     asked.model_validate({"status": "done", "notes": [{"key": "lint", "text": NOTE}]})
@@ -504,7 +506,7 @@ def test_ticket_notes_counts_each_tickets_notes_in_force_the_newest_first(conn: 
 
 
 @pytest.mark.parametrize("args", [["forget", "1"], ["purge", "--all"]])
-def test_forget_and_purge_refuse_inside_a_run(canopy_env: CanopyEnv, args: list[str]) -> None:
+def test_forget_and_purge_refuse_inside_a_run(canopy_env: CanopyEnv, args: Iterable[str]) -> None:
     with_memory(canopy_env, ticket_notes="record")
     with in_run(7):
         assert main(["memory", *args]) == 1

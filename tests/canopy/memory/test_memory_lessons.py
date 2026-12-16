@@ -45,6 +45,8 @@ from tests.canopy.scenario_helpers import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from tests.conftest import CanopyEnv, GitPool
 
 #: The overseer dispatches KEY's implement on its `work` branch.
@@ -499,7 +501,7 @@ def test_review_dates_raise_one_lesson_review_once_lessons_are_in_use(
 def test_promote_reject_renew_pin_and_edit_refuse_inside_a_run(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,
-    args: list[str],
+    args: Iterable[str],
 ) -> None:
     with_memory(canopy_env, proposals="use")
     proposed(conn)
@@ -779,7 +781,7 @@ def test_edit_refuses_what_changes_nothing_or_breaks_the_bounds(
     canopy_env: CanopyEnv,
     conn: sqlite3.Connection,
     capsys: pytest.CaptureFixture[str],
-    args: list[str],
+    args: Iterable[str],
     refusal: str,
 ) -> None:
     with_memory(canopy_env, proposals="record")

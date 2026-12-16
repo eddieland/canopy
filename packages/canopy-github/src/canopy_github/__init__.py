@@ -188,7 +188,7 @@ def gh_token(host: str) -> str:
     return token
 
 
-def _gh(args: list[str], host: str) -> subprocess.CompletedProcess[str]:
+def _gh(args: Iterable[str], host: str) -> subprocess.CompletedProcess[str]:
     argv = ["gh", *args]
     try:
         return subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False)  # noqa: S603

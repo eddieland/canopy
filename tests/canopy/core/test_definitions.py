@@ -5,7 +5,7 @@ import os
 import shutil
 import stat
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Final
@@ -1526,7 +1526,7 @@ MODEL_ROLES: Final = [
 def test_each_agents_model_is_rendered_into_its_definitions_and_no_others(
     canopy_env: CanopyEnv,
     role: str,
-    chosen: tuple[str, ...],
+    chosen: Collection[str],
 ) -> None:
     before = config.load(canopy_env.root, canopy_env.user_file)
     canopy_env.configure(canopy_env.user_file, {"runtime": {"models": {role: "acme/fake-model-1"}}})
