@@ -34,9 +34,10 @@ Write it as you would a reply, with the same toolbar, and the same microphone wh
 **Submit**, or the send key, records it and opens the epic's page, `queued`: the next tick starts its plan run, before
 the overseer, within `capacity.max_workers`. A submission refuses as the command does, naming the guard: an empty goal,
 a repository the workspace hasn't got, a project or tracker epic that isn't a plain key, and anything sent from inside
-a tick or a run. Should the server still refuse a file after the epic is recorded, say because someone lowered a limit
-between your choosing it and your pressing Submit, the epic stands, the other files are attached, and a toast names
-the one that wasn't: attach it on the epic's page before the next tick, or reply once it is.
+a tick or a run. Submitting again after an unclear failure, say a dropped connection, files the epic once. Should the
+server still refuse a file after the epic is recorded, say because someone lowered a limit between your choosing it and
+your pressing Submit, the epic stands, the other files are attached, and a toast names the one that wasn't: attach it on
+the epic's page before the next tick, or reply once it is.
 
 From the shell it is the same:
 
