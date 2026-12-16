@@ -39,6 +39,8 @@ from canopy.core import (
     review_answers,
     sandboxing,
     ticket_models,
+    trials,
+    worker_rules,
 )
 from canopy.core.context import DISPATCH_LOCK
 from canopy.core.vocab import PlannerApproval, PoolKind, RecordedKind, ResumeReason, RunKind, RunStatus, StartStatus
@@ -235,6 +237,7 @@ def start(
                 reasons=reasons,
                 persona=guarded.persona,
                 model=guarded.model,
+                model_rule=guarded.model_rule,
             )
         except BaseException:
             _return_all(ctx, leases)
@@ -340,6 +343,8 @@ class _Guarded:
     limit: int
     persona: personas.Persona | None
     model: str | None
+    #: The `runtime.worker_model_rules` rule that chose `model`, named by what it matches; None for none.
+    model_rule: str | None = None
 
 
 def _checked(
@@ -387,8 +392,8 @@ def _checked(
     # Fixed now, before a slot is leased: a persona that cannot be used refuses the run whole (DESIGN §31).
     persona = _check_persona(ctx, key, kind)
     # And its model, looked up in the runtime's list now: one it lacks refuses the run whole (DESIGN §13).
-    model = _check_model(ctx, key, kind, private=plan.private)
-    return _Guarded(plan, attempt, limit, persona, model)
+    model, rule = _check_model(ctx, key, kind, private=plan.private)
+    return _Guarded(plan, attempt, limit, persona, model, rule)
 
 
 def check_kind(kind: str) -> None:
@@ -824,18 +829,21 @@ def _check_persona(ctx: Context, key: str, kind: str) -> personas.Persona | None
         raise Refusal(e.guard, e.reason, attention=e.guard) from e
 
 
-def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> str | None:
+def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> tuple[str | None, str | None]:
     """Return the model a `kind` run asks for, looked up now in the list the runtime would look it up in (DESIGN §13).
 
-    The model is the one ticket `key`'s override chooses for the run's agent, else the one `runtime.models` chooses for
-    the agent the run's template runs, which canopy writes into that agent's definition. The list is read in the
-    workspace root, not a repository's clone or slot, whose own runtime config could change it. It is never fallen back
-    from: a run on a model nobody chose would read as the one the operator chose. A refusal spends no attempt and leases
-    no slot, and raises an attention item of its guard's name, since only the operator can fix it.
+    The model is the one ticket `key`'s override chooses for the run's agent, else, for a worker, the arm of a
+    `runtime.trials.worker` trial that drew the ticket (`trials`, drawing it now at its first implement), else the one
+    a `runtime.worker_model_rules` rule chose by the ticket's approved plan (`worker_rules`), else the one
+    `runtime.models` chooses for the agent the run's template runs, which canopy writes into that agent's definition.
+    The list is read in the workspace root, not a repository's clone or slot, whose own runtime config could change it.
+    It is never fallen back from: a run on a model nobody chose would read as the one the operator chose. A refusal
+    spends no attempt and leases no slot, and raises an attention item of its guard's name, since only the operator can
+    fix it.
 
     Returns:
-        The model as the run records it, `provider/model` or `provider/model@variant`, or None when neither the
-        ticket nor config chooses one for the agent, which runs on the runtime's default.
+        The model as the run records it, `provider/model` or `provider/model@variant`, or None when nothing chooses one
+        for the agent, which runs on the runtime's default; and the rule that chose it, or None for none.
 
     Raises:
         Refusal: `model_missing`, when the runtime does not list the model or its variant, or `model_list_failed`, when
@@ -845,12 +853,26 @@ def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> str | N
     agent = ticket_models.agent_of(kind)
     worker = runtime.private_worker_cmd if private else runtime.worker_cmd
     template = runtime.plan_cmd if agent == "planner" else worker
-    model = agent_models.of_template(ticket_models.models_for(ctx.conn, ctx.config, key, agent), template)
+    models = ticket_models.models_for(ctx.conn, ctx.config, key, agent)
+    mine = ticket_models.override(ctx.conn, key, agent)
+    worker = agent == "worker" and mine is None
+    drawn = trials.for_run(ctx.conn, ctx.config, key, kind) if worker else None
+    arm = drawn.arm if drawn is not None else None
+    ruled = worker_rules.for_run(ctx.conn, ctx.config, ctx.state_dir, key, kind) if worker and arm is None else None
+    if arm is not None:
+        models[agent] = arm
+    elif ruled is not None:
+        models[agent] = ruled.model
+    model = agent_models.of_template(models, template)
     if model is None:
-        return None
-    if ticket_models.override(ctx.conn, key, agent) == model.name:
+        return None, None
+    if mine == model.name:
         # A code span, so the web UI sets the command as code, as any other item's command (ui/DESIGN.md).
         chosen = f"for {key}'s {agent} runs (`canopy model {key}{_agent_flag(agent)}`)"
+    elif drawn is not None and arm is not None:
+        chosen = f"by runtime.trials.worker (until {drawn.until}), which drew {key} into this arm"
+    elif ruled is not None:
+        chosen = f"by runtime.worker_model_rules ({ruled.rule}) for {key}'s approved plan"
     else:
         chosen = "in runtime.models"
     try:
@@ -864,7 +886,7 @@ def _check_model(ctx: Context, key: str, kind: str, *, private: bool) -> str | N
         )
     except agent_models.ModelError as e:
         raise Refusal(e.guard, e.reason, attention=e.guard) from e
-    return model.name
+    return model.name, ruled.rule if ruled is not None else None
 
 
 def _agent_flag(agent: ticket_models.Agent) -> str:
@@ -1110,8 +1132,10 @@ def _spawn(
     reasons: Collection[str] = (),
     persona: personas.Persona | None = None,
     model: str | None = None,
+    model_rule: str | None = None,
 ) -> Started:
     # `model` is what the run's agent runs on, as `_check_model` found it listed; None for the runtime's default.
+    # `model_rule` is the rule that chose it, if one did.
     cfg = ctx.config
     branch = plan.branch
     # A stacked run starts from, and opens its PRs against, the other ticket's branch; `_run` checks it is on origin.
@@ -1272,6 +1296,7 @@ def _spawn(
         persona_digest=persona.digest if persona is not None else None,
         persona_text=persona.text if persona is not None else None,
         model=model,
+        model_rule=model_rule,
         plan_review=offered if planning else None,
     )
     pid = _launch(ctx, run_id, prompt)

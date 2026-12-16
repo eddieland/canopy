@@ -112,6 +112,26 @@ class RunFiles(Row):
 
 
 @dataclass(frozen=True)
+class TrialDraw(Row):
+    """A ticket drawn into a model trial of one of its agents, and the arm it keeps for its life (DESIGN §13)."""
+
+    TABLE: ClassVar[LiteralString] = "trial_draws"
+
+    ticket_key: str
+    #: The agent the trial is of: `worker`.
+    agent: str
+    #: The date the trial ends, `YYYY-MM-DD`, as configured when the ticket was drawn: with `agent`, the trial's name.
+    until: str
+    #: The plan size it was drawn within: its planner's effort, or `unsized` for a plan that gave none.
+    bucket: str
+    #: The arm's model, as `runtime.models` spells one; None for the control, whose runs take their model as before.
+    arm: str | None
+    #: The approved plan it was drawn by.
+    plan_id: int | None
+    drawn_at: str
+
+
+@dataclass(frozen=True)
 class RunModelRead(Row):
     """How canopy's last read of an agent run's session for its models ended (DESIGN §13): the run, by table and id."""
 

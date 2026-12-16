@@ -23,6 +23,8 @@ CLI: Final = "cli"
 #: How `canopy model KEY` names where each agent's model comes from.
 SOURCES: Final[dict[ticket_models.Source, str]] = {
     "ticket": "this ticket's override",
+    "trial": "runtime.trials.worker",
+    "rule": "runtime.worker_model_rules",
     "config": "[runtime.models]",
     "default": "nothing sets one",
 }
@@ -65,7 +67,7 @@ def cmd_model(
         raise click.UsageError("give MODEL or --clear, not both")
     ctx = open_context(click_ctx)
     if model is None and not clear:
-        found = ticket_models.next_for(ctx.conn, ctx.config, ref.id)
+        found = ticket_models.next_for(ctx.conn, ctx.config, ref.id, ctx.state_dir)
         for line in show(ref.id, [n for n in found if agent is None or n.agent == agent]):
             click.echo(line)
         return 0
@@ -84,6 +86,7 @@ def cmd_model(
                 variants=variants,
             ),
             channel=CLI,
+            state_dir=ctx.state_dir,
         )
     except conversation.Refused as r:
         raise CliError(f"model refused ({r.guard}): {r.reason}") from None
@@ -146,7 +149,7 @@ def said(key: str, now: ticket_models.Next) -> str:
     dropped = (
         f" (config's variant `{now.dropped_variant}` no longer applies)" if now.dropped_variant is not None else ""
     )
-    return f"{key}'s {now.agent} runs use {named(now.model)} from their next run: {SOURCES[now.source]}{dropped}."
+    return f"{key}'s {now.agent} runs use {named(now.model)} from their next run: {source(now)}{dropped}."
 
 
 def show(key: str, found: Sequence[ticket_models.Next]) -> list[str]:
@@ -156,8 +159,17 @@ def show(key: str, found: Sequence[ticket_models.Next]) -> list[str]:
         The lines, without line ends: a heading, then a line per agent.
     """
     lines = [f"{key}'s models, from each agent's next run:"]
-    lines.extend(f"  {n.agent:<8}  {named(n.model)}  ({SOURCES[n.source]})" for n in found)
+    lines.extend(f"  {n.agent:<8}  {named(n.model)}  ({source(n)})" for n in found)
     return lines
+
+
+def source(found: ticket_models.Next) -> str:
+    """Where an agent's next model comes from, as `canopy model` names it: a rule or a trial by what names it.
+
+    Returns:
+        The words.
+    """
+    return f"{SOURCES[found.source]}: {found.rule}" if found.rule is not None else SOURCES[found.source]
 
 
 def render(

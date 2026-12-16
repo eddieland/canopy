@@ -31,6 +31,7 @@ function worker(source: AgentModel['source']): AgentModel {
         source,
         variant: null,
         dropped_variant: null,
+        rule: null,
         last_served: null,
     }
 }

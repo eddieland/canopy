@@ -204,8 +204,16 @@ export function personaText(ticketKey: string, now: AgentPersona): string {
  */
 export const MODEL_SOURCES: Record<AgentModel['source'], string> = {
     ticket: "this ticket's override",
+    trial: 'runtime.trials.worker',
+    rule: 'runtime.worker_model_rules',
     config: '[runtime.models]',
     default: RUNTIME_DEFAULT,
+}
+
+/** Where an agent's model comes from, as `canopy model` names it: a rule or a trial by what names it. */
+export function modelSource(now: Pick<AgentModel, 'source' | 'rule'>): string {
+    const source = now.source === 'default' ? 'nothing sets one' : MODEL_SOURCES[now.source]
+    return now.rule === null ? source : `${source}: ${now.rule}`
 }
 
 /** An agent's model as a ticket's page names it: its id, or the runtime's default when nothing sets one. */
@@ -218,7 +226,7 @@ export function modelName(model: string | null): string {
  * sets it aside.
  */
 export function modelText(ticketKey: string, now: AgentModel): string {
-    const source = now.source === 'default' ? 'nothing sets one' : MODEL_SOURCES[now.source]
+    const source = modelSource(now)
     const model = now.model ?? "the runtime's default"
     const dropped =
         now.dropped_variant === null ? '' : ` (config's variant \`${now.dropped_variant}\` no longer applies)`
