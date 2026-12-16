@@ -450,6 +450,18 @@ export async function messageRun(id: number, body: string, submission: string): 
     )
 }
 
+/**
+ * The operator's reply to a ticket, `messageId`, sent to the ticket while run `id` worked, sent to that run now, as if
+ * it had been (DESIGN §44): the same message, now the run's. Telling the run again records nothing new.
+ */
+export async function tellRun(id: number, messageId: number): Promise<RunMessaged> {
+    return unwrap(
+        await api.PUT('/api/runs/{run_id}/messages/{message_id}', {
+            params: { path: { run_id: id, message_id: messageId } },
+        }),
+    )
+}
+
 /** A note to a chore, as `canopy reply chore:NAME`: its next runs read it (DESIGN §19). */
 export async function replyChore(name: string, body: string, submission: string): Promise<Replied> {
     return unwrap(

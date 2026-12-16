@@ -282,6 +282,23 @@ export function runMessagedText(id: number, messaged: RunMessaged): string {
     const head = messaged.new
         ? `Recorded message ${messaged.message_id} to ${ref}.`
         : `Message ${messaged.message_id} to ${ref} already says this; nothing new recorded.`
+    return heardText(head, messaged)
+}
+
+/**
+ * What telling a running run a reply sent to its ticket did (DESIGN §44): the same message, now the run's, and whether
+ * its agent hears of it.
+ */
+export function toldRunText(id: number, messaged: RunMessaged): string {
+    const ref = runRef(id)
+    const head = messaged.new
+        ? `Sent message ${messaged.message_id} to ${ref}, rather than its ticket's next run.`
+        : `Message ${messaged.message_id} was already sent to ${ref}; nothing new recorded.`
+    return heardText(head, messaged)
+}
+
+/** `head`, then whether the run's agent hears of the message, or why the ticket's next run reads it instead. */
+function heardText(head: string, messaged: RunMessaged): string {
     if (messaged.told) {
         return `${head} Its agent hears that it waits on its next tool call, and reads it through canopy's tool.`
     }

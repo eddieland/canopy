@@ -124,6 +124,10 @@ The box starts unchecked and clears after each send, and the page never remember
 usually meant for the next run, and redirecting an agent halfway through an edit should be something you meant to
 do. It isn't offered while the box answers a question, since the run is waiting on a letter, not an essay.
 
+Hit Enter before you checked it? The line that says your reply was recorded offers **Tell `run:41` now instead**.
+Click it and the same message goes to the run, exactly as if the box had been checked: it isn't recorded twice, and the
+next run reads it only if this one never does. The offer lasts until your next reply or the run ends.
+
 Either way it's one message in one conversation, recorded on the ticket. On its next tool call the agent hears that
 you wrote, never what: it reads your words through canopy's own tool, so a line dressed up as canopy's can at worst send
 it to check an empty inbox. Its head says `to run:41`, and in place of `waiting for the next tick` and `seen` it wears

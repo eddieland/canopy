@@ -20,9 +20,12 @@ hold: no line canopy adds to a tool's result can be forged into an instruction.
 A message to a running run is an operator message in its subject's conversation (§22), recorded through the function
 every channel calls, with its guards, and naming the run it is for. Only the operator's channels send one, `canopy
 reply run:ID` with words rather than a letter, or the run's page in the web UI, refused inside a tick or any run
-(TRUST_MODEL T1), and refused for a run that has ended, which has the subject's reply instead. A task's run is sent one
-by a reply to its task while it runs, which is the task's next instruction as before (§36). It ends the loop's wait
-as any operator message does (§6); the tick finds the run working and leaves it. A review's run takes none, for now.
+(TRUST_MODEL T1), and refused for a run that has ended, which has the subject's reply instead. A reply the operator
+sent its ticket while the run worked may be sent to the run after, from the web UI: the same message, now naming the
+run, as if it had been sent there, refused when it answered a question or came before the run started. A task's run is
+sent one by a reply to its task while it runs, which is the task's next instruction as before (§36). It ends the loop's
+wait as any operator message does (§6); the tick finds the run working and leaves it. A review's run takes none, for
+now.
 
 ### How it reaches the agent
 

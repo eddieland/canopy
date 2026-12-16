@@ -1316,7 +1316,10 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   `review:ID` do (DESIGN §41), ask the loop to read its config files again as SIGHUP does, and ask it for a tick now as
   `t` at its terminal does.
   Beyond the CLI's verbs it writes what no command would, through a function of its own with the same guards: the
-  marks of what the operator has seen (DESIGN §22), which authorize nothing and no agent reads, and two things that
+  marks of what the operator has seen (DESIGN §22), which authorize nothing and no agent reads; a reply the operator
+  sent a ticket while a run worked it, sent to that run after, as if `canopy reply run:ID` had sent it (DESIGN §44):
+  the same operator message, with that verb's guards, refused unless it is the operator's reply on the run's ticket,
+  answering nothing, recorded since the run started; and two things that
   are the operator's own words on a plan (DESIGN §25): an edit of a
   plan's file, saved as the operator's own editor would, operator-only and never through a link, only over the
   ticket's current plan, never while a plan run for it is running, and never over a file that changed since the
