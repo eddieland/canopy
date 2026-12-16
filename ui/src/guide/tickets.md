@@ -325,14 +325,15 @@ With `[runtime.trials.worker]` in your private config, canopy draws a share of t
 implement, into the trial's arms, and leaves the rest to its control. A drawn ticket says so beside its title, so a
 model you didn't pick never sneaks up on you: **trial arm** when its workers run on one of the arms, and **trial
 control** when they run on what they would have without the trial, the baseline the arms are measured against. Hover
-the chip for the trial, named by its last day, the model the ticket keeps for its life, and the
+the chip for what that means: the model the ticket keeps for its life, the trial named by its last day, and the
 `canopy trial report worker --until DAY` that compares the arms. An arm's worker row says so too, as
 `runtime.trials.worker: until=DAY`; a control's names whatever chose its model as usual, which is the point of a
 control.
 
 The draw sticks, even past the trial's last day. Set an override afterwards and the ticket's runs leave their arm, but
 the chip stays and its tip says the override now chooses: the report still counts the ticket, so an override on a
-trial ticket is a thumb on the scale. Use one when the ticket needs it, not to rescue the arm's numbers.
+trial ticket is a thumb on the scale. The workers' model menu warns you before you pick, and clearing the override
+puts the runs back where the trial drew them. Use one when the ticket needs it, not to rescue the arm's numbers.
 
 ## Attaching files
 

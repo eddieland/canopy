@@ -8,7 +8,7 @@ import type { AgentModel } from '@/api/types'
 import { Field, Fields } from '@/components/fields'
 import { ModelPicker } from '@/components/model-picker'
 import { Notice } from '@/components/notice'
-import { sameModel } from '@/lib/models'
+import { sameModel, trialCaution } from '@/lib/models'
 import { modelSource, modelText } from '@/lib/outcomes'
 
 /** A choice the server saved, confirmed in its agent's row until the ticket's models change after it. */
@@ -66,7 +66,8 @@ export function TicketModels({
  * `models` change again: `saved`, saying so when it sets aside config's variant, or `cleared`; a choice refused says
  * why under the row. A model or variant the runtime no longer lists refuses the agent's next run rather than run it on
  * another: its menu's trigger is in the failure color, as its attention item is, once the list says so, which a row
- * that names a model reads as it shows (`fresh`, as `TicketModels` says).
+ * that names a model reads as it shows (`fresh`, as `TicketModels` says). The workers' menu of a ticket a model trial
+ * drew says, before a choice, what one does to the draw.
  */
 export function ModelChoice({
     ticketKey,
@@ -121,6 +122,7 @@ export function ModelChoice({
                     // The choice being saved, while the server reads the runtime's list again to check it, for up to
                     // 30 seconds.
                     saving={choose.isPending ? { model: choose.variables ?? null } : undefined}
+                    caution={trialCaution(row) ?? undefined}
                     onChoose={(model) => choose.mutate(model)}
                 />
                 {said === null ? (

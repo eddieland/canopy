@@ -548,6 +548,31 @@ describe('TicketModels', () => {
         expect((await offered(list)).map((o) => o.getAttribute('title'))).toEqual([long, `${long}@high`])
     })
 
+    it("warns in the workers' menu of a ticket a trial drew what a choice does to its draw", () => {
+        const drawn: AgentModel = {
+            ...WORKER,
+            model: 'acme/fast-1',
+            source: 'trial',
+            trial: { arm: 'acme/fast-1', until: '2026-12-31' },
+        }
+        const { reads } = renderModels([drawn, PLANNER])
+        openPicker('worker model: acme/fast-1')
+        expect(screen.getByText(/takes its worker runs off it/u).textContent).toBe(
+            "Drawn into the trial's arm: a model chosen here takes its worker runs off it, though the trial still " +
+                'counts it.',
+        )
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+        reads([{ ...drawn, model: 'acme/deep-2', source: 'ticket' }, PLANNER])
+        openPicker('worker model: acme/deep-2')
+        expect(screen.getByText(/clearing the override puts its worker runs back/u)).toBeDefined()
+    })
+
+    it("warns of no trial in a menu other than the workers', nor for a ticket never drawn", () => {
+        renderModels()
+        openPicker('worker model: acme/deep-2')
+        expect(screen.queryByText(/^Drawn into/u)).toBeNull()
+    })
+
     it('shows nothing for a ticket the server sent no models for', () => {
         const { container } = renderModels([])
         expect(container.childElementCount).toBe(0)

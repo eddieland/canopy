@@ -234,27 +234,61 @@ export function trialWord(trial: NonNullable<AgentModel['trial']>): string {
     return trial.arm === null ? 'trial control' : 'trial arm'
 }
 
-/** What a ticket drawn into a trial's control is told of its worker runs. */
+/** What a ticket's tip says of its draw into a workers' model trial: what it means, then what more there is to know. */
+export interface TrialTip {
+    /** What the draw means for the ticket's worker runs, the trial named by its last day. */
+    fact: string
+    /** An override's effect on the draw, when there is one, then the command that compares the arms, each a line. */
+    detail: string
+}
+
+/** What a ticket drawn into a trial's control is told of its worker runs, after the trial's name. */
 const CONTROL =
-    "Drawn at random into the workers' model trial's control: its worker runs keep the model they would have had " +
-    'without the trial, the baseline each arm is read against.'
-/** What a ticket drawn into a trial's arm is told of its worker runs, before the arm's model. */
-const ARM = "Drawn at random into an arm of the workers' model trial: its worker runs are on"
-/** What a drawn ticket is told once its override chooses its workers' model. */
-const OVERRIDDEN = "This ticket's override now chooses its workers' model instead, though the trial still counts it."
+    'its worker runs keep the model they would have had without the trial, the baseline each arm is read against.'
 
 /**
  * What a ticket's draw into a workers' model trial means for its worker runs, from its workers' model: an arm's model
  * for the ticket's life, or the control's, the model they would have had without the trial; an override set after the
  * draw takes its runs off either, though `canopy trial report` still counts the ticket. Null for a ticket never drawn.
  */
-export function trialMeaning(worker: Pick<AgentModel, 'source' | 'trial'>): string | null {
+export function trialTip(worker: Pick<AgentModel, 'source' | 'trial'>): TrialTip | null {
     const { trial } = worker
     if (trial === null) {
         return null
     }
-    const drawn = trial.arm === null ? CONTROL : `${ARM} ${trial.arm} for the ticket's life.`
-    const overridden = worker.source === 'ticket' ? ` ${OVERRIDDEN}` : ''
-    // A tip is plain text, so the command goes without the backticks it would wear in the guide.
-    return `${drawn}${overridden} Compare the arms with: canopy trial report worker --until ${trial.until}`
+    const named = `the workers' model trial ending ${trial.until}`
+    const fact =
+        trial.arm === null
+            ? `Drawn at random into the control of ${named}: ${CONTROL}`
+            : `Drawn at random into an arm of ${named}: its worker runs are on ${trial.arm} for the ticket's life.`
+    const lines = worker.source === 'ticket' ? [`But ${overridden(trial)}`] : []
+    // A tip is plain text, so the command goes without the backticks it would wear in the guide, on a line of its own
+    // so a narrow tip never breaks it inside its date.
+    lines.push('Compare the arms with:', `canopy trial report worker --until ${trial.until}`)
+    return { fact, detail: lines.join('\n') }
+}
+
+/**
+ * What choosing the workers' model of a ticket a trial drew does to the draw, for its model menu to say before the
+ * choice is made: a model chosen takes its runs off the arm or control the trial drew it into, and clearing the
+ * override puts them back. Null for a ticket never drawn, and for an agent other than its workers.
+ */
+export function trialCaution(model: Pick<AgentModel, 'agent' | 'source' | 'trial'>): string | null {
+    const { trial } = model
+    if (model.agent !== 'worker' || trial === null) {
+        return null
+    }
+    const side = trial.arm === null ? "the trial's control" : "the trial's arm"
+    return model.source === 'ticket'
+        ? `Drawn into ${side}: clearing the override puts its worker runs back there.`
+        : `Drawn into ${side}: a model chosen here takes its worker runs off it, though the trial still counts it.`
+}
+
+/** What an override set after a ticket's draw has done to it, as a clause. */
+function overridden(trial: NonNullable<AgentModel['trial']>): string {
+    const side = trial.arm === null ? 'control' : 'arm'
+    return (
+        `this ticket's override now chooses its workers' model, which takes its runs off the ${side}; ` +
+        "the trial's report still counts the ticket."
+    )
 }

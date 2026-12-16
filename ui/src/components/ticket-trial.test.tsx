@@ -26,13 +26,14 @@ function worker(source: AgentModel['source'], arm: string | null, drawn = true):
 const PLANNER: AgentModel = { ...worker('config', null, false), agent: 'planner' }
 
 describe('TrialChip', () => {
-    it('names an arm, the trial by its last day in its tip, and the model the ticket keeps for its life', () => {
+    it('says in its tip what an arm means: the trial by its last day, the model the ticket keeps for its life', () => {
         render(<TrialChip models={[worker('trial', 'acme/strong@high'), PLANNER]} />)
         const chip = screen.getByText('trial arm')
         const tip = tipOf(chip)
-        expect(tip).toContain(`runtime.trials.worker: until=${UNTIL}`)
+        expect(tip).toContain(`Drawn at random into an arm of the workers' model trial ending ${UNTIL}`)
         expect(tip).toContain("its worker runs are on acme/strong@high for the ticket's life")
-        expect(tip).toContain(`canopy trial report worker --until ${UNTIL}`)
+        expect(tip).toContain(`\ncanopy trial report worker --until ${UNTIL}`)
+        expect(tip).not.toContain('runtime.trials.worker')
     })
 
     it('names the control, which runs on what it would without the trial', () => {
@@ -45,7 +46,7 @@ describe('TrialChip', () => {
     it("says an override after the draw chooses the workers' model instead", () => {
         render(<TrialChip models={[worker('ticket', 'acme/strong@high')]} />)
         expect(tipOf(screen.getByText('trial arm'))).toContain(
-            "This ticket's override now chooses its workers' model instead",
+            "But this ticket's override now chooses its workers' model, which takes its runs off the arm",
         )
     })
 
