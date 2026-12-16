@@ -9,17 +9,16 @@ name: Release
 # like a token are dropped before they are uploaded. If Claude fails, the release still goes out with GitHub's own
 # generated notes. Beside the notes, it builds the packages canopy ships from the tag and publishes them to PyPI
 # (D046), whatever becomes of the notes.
-# The Tag workflow makes the tag and starts this one on it by hand, since a tag its token pushes starts nothing: a run
-# on a tag is the whole release, as a push is. Run it by hand from a branch, with a tag, to write, or rewrite, the notes
-# of a release already made; that publishes nothing.
+# The Tag workflow, run by hand and approved, pushes the tag as a GitHub App, which starts this one as anyone's push
+# does. Run it by hand with a tag to write, or rewrite, the notes of a release already made; that publishes nothing.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: The tag whose release notes to rewrite, such as v0.2.0; empty, the tag the run is on
-        required: false
+        description: The tag to release, or whose release notes to rewrite, such as v0.2.0
+        required: true
 
 permissions:
   contents: read
@@ -243,10 +242,9 @@ jobs:
           fi
 
   # The packages canopy ships, built from the tag for PyPI (D046): canopy and each workspace member it requires, never
-  # the review bench. Only a run on the tag builds them, pushed or started by the Tag workflow; a manual run from a
-  # branch rewrites a release's notes and publishes nothing.
+  # the review bench. Only a tag push builds them; a manual run rewrites a release's notes and publishes nothing.
   build:
-    if: ${{ github.ref_type == 'tag' && (!inputs.tag || inputs.tag == github.ref_name) }}
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

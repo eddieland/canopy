@@ -51,12 +51,14 @@ plan's, names no model at all. A run that got none of what it asked for says so,
 `github-copilot/auto` and something else serving is the whole idea, so that reads `asked auto → gpt-5`, an arrow
 rather than a complaint. canopy takes any model whose id ends in `/auto` for a router; one that goes by another name
 you list yourself, `routers = ["github-copilot/fusion"]` under `[runtime]` in your private config, and it gets the
-arrow here and everywhere else a router does. A run that got what it asked for and switched partway
-leads with it and sets the `+1` apart. Neither is amber: a run that went elsewhere waits on nothing, it just bears
-knowing. Asking for `openai/gpt-5@medium`, the default effort, and being served `openai/gpt-5` is no surprise either,
-since the session names a variant only when it isn't the default. A ticket's Runs panel shows the same line, so a
-ticket with a model override reads straight down its runs: opus, opus, opus, and not a sonnet slipped in where you
-weren't looking.
+arrow here and everywhere else a router does. Its commits own up to it as well: their trailer reads
+`github-copilot/auto (router, canopy worker)`, since canopy writes it before the router has picked anything, and the
+comment canopy posts on the ticket once the run ends names the models that actually did the work. A run that got what
+it asked for and switched partway leads with it and sets the `+1` apart. Neither is amber: a run that went elsewhere
+waits on nothing, it just bears knowing. Asking for `openai/gpt-5@medium`, the default effort, and being served
+`openai/gpt-5` is no surprise either, since the session names a variant only when it isn't the default. A ticket's Runs
+panel shows the same line, so a ticket with a model override reads straight down its runs: opus, opus, opus, and not a
+sonnet slipped in where you weren't looking.
 
 A long summary shows its first four lines and **show N more lines** for the rest, so one worker with a lot to say
 doesn't push the other rows off the page. In a narrow window, such as half a monitor, the cost goes first and then
@@ -349,7 +351,9 @@ ended keeps its last progress, so you can see where it thought it was when it st
 The agent may ask you a question it can work around while you decide: the question, two to five options lettered from
 A, and the one it recommends and works toward meanwhile. It sits in an amber box reading `asks you` until you answer.
 Click an option, or run `canopy reply run:ID LETTER` (`review:ID` for a review), and the agent hears your letter on its
-next tool call; click another to change your mind, as long as it runs. An answer is a letter, never words: you choose
+next tool call; click another to change your mind, as long as it runs. An agent that finishes its work around the
+question doesn't slam the door: it waits a few minutes from when it asked (`runtime.question_hold_minutes`, 5 by
+default), and your letter in that time wakes it to act on it. An answer is a letter, never words: you choose
 among its options, which is also all a line forged to look like canopy's could do. A question it can't work around
 still ends the run as `blocked`, as before. A task's run asks none here: its questions end the run, and your reply
 starts the next. While a question waits, it's an item on [the attention list](attention#the-list) too, answerable

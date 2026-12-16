@@ -14,11 +14,13 @@ the derivation's rows and the journal, and records it marked as its own, so no i
 - `plan_review`, while a plan waits on the operator, saying when it is large or its planner recommends a split, and
   `plan_changed`, while an approved plan's file is no longer the text they approved (§25, §32).
 
-Beside them it raises four the overseer never recorded (`attention.ONLY_FROM_CAUSES`): `ticket_changed`, a warning
+Beside them it raises five the overseer never recorded (`attention.ONLY_FROM_CAUSES`): `ticket_changed`, a warning
 that refuses nothing, while a ticket's title or description as observed is not what it was when its current plan was
-approved, until the plan is approved again, superseded, or skipped (§25); `epic_drift`, while a member's plan whose
-planner said it departs from its epic's approved plan waits on the operator, until they approve it, approve the epic's
-plan again, or reply to either (`epics.drift`, §43); `check_stuck`, for a unit
+approved, until the plan is approved again, superseded, or skipped (§25); `epic_changed`, while a change of a member's
+epic's plan holds its `implement`, as the dispatch guard reads it (`epic_changes.held`), until the operator approves
+the plan again or asks for a new one, the ticket gets a branch, or it leaves the epic (§43); `epic_drift`, while a
+member's plan whose planner said it departs from its epic's approved plan waits on the operator, until they approve it,
+approve the epic's plan again, or reply to either (`epics.drift`, §43); `check_stuck`, for a unit
 `ci_running` on one check alone, or on the checks its repository requires that have not reported, still pending
 `STUCK_AFTER` past every other check at its head finishing, which may not be CI or may be misnamed, until it completes,
 the head moves, or its repository's map gives it a role (§30); and `unobserved_pr`, for a
@@ -45,7 +47,19 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit, urlunsplit
 
-from canopy.core import conversation, db, epics, observe, passed_reviews, plan_lengths, plans, records, review_runs, sql
+from canopy.core import (
+    conversation,
+    db,
+    epic_changes,
+    epics,
+    observe,
+    passed_reviews,
+    plan_lengths,
+    plans,
+    records,
+    review_runs,
+    sql,
+)
 from canopy.core.vocab import CheckStatus, Phase, PlanSplit, PlanStatus, PrState, ResumeReason, ReviewRunStatus, RunKind
 from canopy.core.workspace import CheckRole
 from canopy.loop import attention
@@ -75,6 +89,7 @@ CHECK_STUCK: Final = attention.CHECK_STUCK
 UNOBSERVED_PR: Final = attention.UNOBSERVED_PR
 TICKET_CHANGED: Final = attention.TICKET_CHANGED
 EPIC_DRIFT: Final = attention.EPIC_DRIFT
+EPIC_CHANGED: Final = attention.EPIC_CHANGED
 #: Every reason this module raises: those of `attention.FROM_CAUSES`, and those only the harness has ever recorded.
 REASONS: Final[frozenset[str]] = attention.FROM_CAUSES | attention.ONLY_FROM_CAUSES
 #: The reasons whose cause rests on what a connector observed, so a stale observation keeps their item.
@@ -603,7 +618,7 @@ def _from_journal(ctx: Context, subjects: _Subjects, now: datetime) -> Iterator[
 
 
 def _plans(ctx: Context, ticket: records.Ticket) -> Iterator[Raised]:
-    """A ticket's `plan_review`, `plan_changed`, `ticket_changed`, and `epic_drift` (§25, §32, §43).
+    """A ticket's `plan_review`, `plan_changed`, `ticket_changed`, `epic_changed`, and `epic_drift` (§25, §32, §43).
 
     Yields:
         Each.
@@ -628,6 +643,9 @@ def _plans(ctx: Context, ticket: records.Ticket) -> Iterator[Raised]:
             "or skip it (--skip)"
         )
         yield Raised(key, TICKET_CHANGED, detail)
+    held = epic_changes.held(conn, key)
+    if held is not None:
+        yield Raised(key, EPIC_CHANGED, held.detail())
     drift = epics.drift(conn, ticket)
     if drift is not None:
         epic = f"epic:{drift.epic_id}"

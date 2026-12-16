@@ -26,6 +26,7 @@ from tests.canopy.helpers import (
     in_run,
     present,
     reads,
+    report_events,
     sources,
     thread,
     tick_reads,
@@ -322,6 +323,41 @@ def test_canopy_posts_a_runs_ticket_comment_itself_marked_and_named_by_its_key(
     assert draft.issue_url == "https://jira.example/browse/PROJ-1"
     assert draft.sent_url is not None
     assert drafted.waiting(conn) == []
+
+
+@pytest.mark.usefixtures("git_pool")
+@pytest.mark.parametrize(
+    ("model", "served", "said"),
+    [
+        # A router: the comment names the models it sent the run on to, which the commits' trailer cannot.
+        (
+            "acme/auto",
+            [["anthropic", "claude-x", 0.4], ["openai", "gpt-y", 0.1]],
+            "\n\nThe router acme/auto served this run with anthropic/claude-x, openai/gpt-y.",
+        ),
+        # A model that served its own run: the comment is the worker's alone.
+        ("anthropic/claude-x", [["anthropic", "claude-x", 0.4]], ""),
+    ],
+)
+def test_the_ticket_comment_of_a_run_on_a_router_names_the_models_that_served_it(
+    scenario: Scenario,
+    github_state: Path,
+    opencode_state: Path,
+    model: str,
+    served: list[list[object]],
+    said: str,
+) -> None:
+    opencode_state.write_text(json.dumps({"models": [model], "sessions": {"ses_w1": served}}))
+    scenario.configures(runtime={"models": {"worker": model}})
+    ticket = {"on": "ticket", "url": ISSUE, "text": "Which base should this target?"}
+    with report_events(scenario.env):
+        drafted_run(scenario, github_state, [ticket], TRACKER_POSTS)
+    assert reads(github_state, "post") == [
+        {"ticket": "PROJ-1", "body": f"CANOPY: Which base should this target?{said}"},
+    ]
+    # The draft keeps the worker's words alone: the operator sends those, should a post fail.
+    [draft] = all_drafts(scenario.conn)
+    assert drafts.text_of(scenario.conn, draft.id).body == ticket["text"]
 
 
 @pytest.mark.usefixtures("git_pool")

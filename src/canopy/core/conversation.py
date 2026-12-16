@@ -23,7 +23,7 @@ import sqlite3
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, NotRequired, TypedDict
 
 from canopy.core import (
     cards,
@@ -62,6 +62,8 @@ MAX_PR_URL: Final = 300
 #: The channel of a start record the loop wrote: with `tracker.private` set, a labeled ticket's first dispatch starts
 #: it privately, as if the operator had (DESIGN §22).
 LABEL: Final = "label"
+#: What a refusal that suggests `canopy start` adds, since nothing makes a started ticket public again (DESIGN §22).
+START_KEEPS_PRIVATE: Final = "a started ticket stays private whatever labels it carries"
 #: A submission id a channel's form draws when it is rendered (DESIGN §22).
 SUBMISSION_RE: Final = re.compile(r"[A-Za-z0-9_-]{8,64}")
 #: Where the recorded submission of an operator message that answers no question starts: one an operator verb writes
@@ -434,7 +436,7 @@ def reply(
     if ref.kind == RUN:
         return _message_run(conn, ref, text, channel=channel, submission=submission, event=event, state_dir=state_dir)
     with db.transaction(conn):
-        check_subject(conn, ref)
+        check_subject(conn, ref, "reply")
         # A form sent first to the ticket's running run, and again to the ticket once the run ended (§44).
         sent = _sent_by_form(conn, ref, channel, submission, to_run=True) if ref.kind == TICKET else None
         if sent is not None:
@@ -449,6 +451,52 @@ def reply(
     # Written once it is recorded: the files never hold a message the journal does not (`run_inbox.deliver`).
     told = run_inbox.deliver(conn, "task_runs", running.id, cards.task_answers_dir(Path(running.log_path)))
     return dataclasses.replace(replied, told=told)
+
+
+def tell_run(conn: sqlite3.Connection, run_id: int, message_id: int, *, state_dir: Path) -> Replied:
+    """Send running run `run_id` the operator's reply `message_id`, sent to its ticket while it ran, as a message (§44).
+
+    The ticket's reply form chooses before a send whether a reply goes to the running run; this is the same choice made
+    after it, for a reply sent to the ticket instead. The message is the one recorded, now naming the run, as if it had
+    been sent there: the conversation holds it once, and the next run reads it only if this one never fetches it or
+    ends without its report (`run_inbox.HEARD`). It is written where the run's agent reads it as any message to the run
+    is (`run_inbox.deliver`), and telling the run again records nothing new.
+
+    Returns:
+        The message, `new` when it was sent to the run now, and whether its agent can hear of it.
+
+    Raises:
+        Refused: `inside_run` inside a tick or a run; `unknown` for a run canopy has no record of, or for a message
+            that is not the operator's reply on the run's ticket; `ended` and `too_many` as for any message to the
+            run; `sent` for a message already sent to another run; `answers` for one that answered a question, which
+            stays its answer; `before` for one recorded before the run started, whose prompt held it.
+    """
+    check_operator()
+    ref = Ref(RUN, str(run_id))
+    with db.transaction(conn):
+        run = records.select(records.Run).where("id = ?", run_id).one(conn)
+        if run is None:
+            raise Refused("unknown", f"canopy has no record of {ref}")
+        message = db.get_message(conn, message_id)
+        if message is None or (message.subject_kind, message.subject_id, message.source, message.kind) != (
+            TICKET,
+            run.ticket_key,
+            "operator",
+            "reply",
+        ):
+            raise Refused("unknown", f"{run.ticket_key} has no reply of yours numbered {message_id}")
+        if message.to_run_id == run_id:
+            return Replied(message_id=message_id, answers=None, new=False)
+        if message.to_run_id is not None:
+            raise Refused("sent", f"message {message_id} was sent to run:{message.to_run_id}, not {ref}")
+        if message.answers is not None:
+            raise Refused("answers", f"message {message_id} answers message {message.answers}, and stays its answer")
+        if message.at < run.started_at:
+            raise Refused("before", f"message {message_id} was recorded before {ref} started, so its prompt held it")
+        _check_run_takes(conn, ref, run)
+        run_inbox.mark_sent(conn, "runs", run_id, message_id)
+    told = run_inbox.deliver(conn, "runs", run_id, cards.answers_dir(state_dir, str(run_id)))
+    return Replied(message_id=message_id, answers=None, new=True, told=told)
 
 
 def _body(body: str) -> str:
@@ -696,31 +744,33 @@ def write_reply(
     return Replied(message_id=message_id, answers=answered, new=new)
 
 
-def check_subject(conn: sqlite3.Connection, ref: Ref) -> None:
-    """Check that a subject can take a reply or an attachment: a ticket canopy knows, a task or an epic not stopped.
+def check_subject(conn: sqlite3.Connection, ref: Ref, verb: Literal["reply", "attach"]) -> None:
+    """Check that a subject can take a reply or an attachment, as `verb` says: a task or an epic not stopped.
 
-    A chore takes either too.
+    A ticket must be one canopy knows to take a reply, which answers a run; an attachment waits for any ticket's first
+    run (DESIGN §22). A chore takes either too. A refusal names the verb it refused.
 
     Raises:
-        Refused: (`unknown`) a ticket that was neither started nor seen by a tick, or a task or an epic canopy has
-            no record of; (`stopped`) a task or an epic the operator stopped.
+        Refused: (`unknown`) a ticket that was neither started nor seen by a tick, for a reply, or a task or an epic
+            canopy has no record of; (`stopped`) a task or an epic the operator stopped.
     """
     if ref.kind == TICKET:
-        if db.get_start(conn, TICKET, ref.id) is None and db.get_ticket(conn, ref.id) is None:
+        if verb == "reply" and db.get_start(conn, TICKET, ref.id) is None and db.get_ticket(conn, ref.id) is None:
             raise Refused(
                 "unknown",
-                f"canopy has no record of {ref}: start it, or label it and let a tick see it, before replying",
+                f"canopy has no record of {ref}: label it and let a tick see it, or start it ({START_KEEPS_PRIVATE}), "
+                "before replying, and put what its first run should know in the ticket's text",
             )
     elif ref.kind == TASK:
         task = records.view(_Stopped).from_("tasks").where("id = ?", int(ref.id)).one(conn)
         if task is None:
-            raise Refused("unknown", f"canopy has no {ref}")
+            raise Refused("unknown", f"canopy has no {ref} to {verb} to")
         if task.stopped_at is not None:
             raise Refused("stopped", f"{ref} is stopped, and nothing starts it again; submit a new task instead")
     elif ref.kind == EPIC:
         epic = records.view(_Stopped).from_("epics").where("id = ?", int(ref.id)).one(conn)
         if epic is None:
-            raise Refused("unknown", f"canopy has no {ref}")
+            raise Refused("unknown", f"canopy has no {ref} to {verb} to")
         if epic.stopped_at is not None:
             # A reply asks for its next plan, which no tick starts once it is stopped.
             raise Refused("stopped", f"{ref} is stopped, and nothing plans it again; submit a new epic instead")

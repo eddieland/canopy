@@ -46,7 +46,7 @@ from canopy.loop.render import (
 )
 from canopy.notify import deliver
 from canopy.reviews import evals, review_requests
-from canopy.runs import drafted, tasks
+from canopy.runs import attachments, drafted, tasks
 from canopy.runtime.implementation import deprecation
 
 if TYPE_CHECKING:
@@ -194,6 +194,7 @@ def cmd_status(click_ctx: click.Context, *, every: bool) -> int:
 
     _print_attention(attention.listed(ctx))
     _print_started(ctx, every=every)
+    _print_unseen(ctx)
     _print_review_requests(ctx)
     _print_workers(ctx)
     _print_recent_runs(ctx)
@@ -312,6 +313,17 @@ def _print_attention(items: Sequence[attention.Item]) -> None:
 def _flat(text: str) -> str:
     # A detail may break its lines (an agent's, or a question it quotes); the list keeps each item to one line.
     return " ".join(printable(text).split())
+
+
+def _print_unseen(ctx: Context) -> None:
+    """A line per ticket no tick has seen that holds attachments for its first run, so a mistyped key is found (§22)."""
+    unseen = attachments.unseen(ctx.conn)
+    if not unseen:
+        return
+    click.echo(f"\nAttached, not seen yet ({len(unseen)}):")
+    for key, held in unseen.items():
+        names = ", ".join(a.name for a in held)
+        click.echo(f"  {key}  {names}; its first run gets them, or `canopy detach {key} NAME`")
 
 
 def _print_started(ctx: Context, *, every: bool) -> None:

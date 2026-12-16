@@ -228,8 +228,11 @@ Rules:
 - The commit trailer keys set the `Co-authored-by` trailer git adds to a worker's commits, through canopy's hooks (§8,
   TRUST_MODEL T5). It names agent work, never a person: it is how a reader tells the work is an agent's.
   Left as the default, its name credits the model canopy chose for the worker (§13, Each agent's model), and a
-  second trailer that of the planner whose approved plan it follows (§25). `trust.commit_prefix`, private too, is
-  text git puts before each subject, `{key}` naming the ticket.
+  second trailer that of the planner whose approved plan it follows (§25). A router is named as one,
+  `provider/auto (router, canopy worker)`, so it does not read as the model that wrote the code: the trailer is
+  written before the run, and what the router sent it on to is known only once its session is read, so the run's
+  ticket comment canopy posts (§29) names those models instead. `trust.commit_prefix`, private too, is text git puts
+  before each subject, `{key}` naming the ticket.
 - `trust.rebase` lets workers rebase and push with `--force-with-lease` instead of merging a base in, for hosts that
   refuse merge commits; `_run`'s own push leases the commit the run started from (§8, TRUST_MODEL T1).
   `trust.max_flaky_kicks` lets `_run` rebase and lease a branch to rerun checks a worker judged flaky, that many times
@@ -245,10 +248,12 @@ Rules:
   than §24 says. It writes no config (D117).
 - `canopy sandbox check` tries, through the wrapper and the operator's worker template, what a sandboxed worker must
   not do and what it must still do, in a worktree it makes and removes, and exits 1 where the sandbox did not hold.
+- `canopy doctor` checks, for the operator alone, what a first tick depends on, each with its fix, and exits 1 when one
+  fails: it runs local commands only, writes nothing, and starts no agent, so it is safe to run again after an upgrade.
 - Pool sizes (`capacity.slots_per_repo`, `[capacity.repo_slots]`) are private, so a team's map cannot grow the
   operator's disk use; unset leaves pools unmanaged (§18). `pools.backend` may be switched with runs in flight.
 - Remotes should be HTTPS with a credential helper: a sandboxed worker cannot reach the SSH agent socket. `canopy
-  workspace sync` warns about push URLs over SSH; nothing else checks the remote.
+  workspace sync` and `canopy doctor` warn about push URLs over SSH; nothing else checks the remote.
 
 **Command templates.** A template is split into words with `shlex`, and `{prompt}`, `{definitions_dir}`, and
 `{title}` are replaced inside each word. No shell runs, so the prompt is always exactly one argument, or, in a
@@ -466,7 +471,8 @@ promises:
 - **The operator alone chooses.** A run's model is its ticket's override for its agent, else that agent's default in
   `[runtime.models]`, else the runtime's default, fixed when the run starts; a chore's own `model` comes before the
   chore's default (§19). A review request may name a model for its reviews, in every persona, which comes before
-  the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is. A model
+  the ticket's override, as the more specific and more recent ask (§21), and is checked as the override is; or
+  several models, one review on each of the same head, side by side, with one persona at most. A model
   may name the variant it runs at, such as a reasoning effort, as
   `provider/model@variant`. `runtime.models` is private (T7): a model
   is what the operator's spend buys, and its provider is sent the ticket and the code. The web UI's settings page
@@ -581,10 +587,12 @@ Under OpenCode 1, or a SQLite too old to delete from an index of no text, `text`
 ### The operator's skill
 
 `canopy skill` prints a skill that teaches an agent in the operator's own session the canopy CLI and how to read the
-journal read-only. canopy installs it only when asked; it is not in the snapshot and grants nothing, and every agent
-canopy ships denies it by name, wherever it is installed. Shell completion leaves out ticket keys, which would open
-the journal on every Tab. `--help` and completion leave out the commands only the overseer runs, though each still
-answers its own `--help`.
+journal read-only: a short `SKILL.md` every session reads, and references, one per job, it reads only when a task needs
+one, as the Agent Skills spec's progressive disclosure has it. A test holds every command to the command reference, so
+none ships unknown to the skill. canopy installs it only when asked, whole, replacing an older copy; it is not in the
+snapshot and grants nothing, and every agent canopy ships denies it by name, wherever it is installed. Shell
+completion leaves out ticket keys, which would open the journal on every Tab. `--help` and completion leave out the
+commands only the overseer runs, though each still answers its own `--help`.
 
 ## 14. Attention list
 
@@ -593,11 +601,12 @@ grouped by reason. Items disappear when their cause is gone; there is no manual 
 too, with the loop's state and the running and recent runs.
 
 Reasons are the phase table's attention rows (§7), the run reasons below, `attempt_limit`, and those the sections that
-raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override` and `notice_rerun` (§8), `repo_missing`,
+raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`, `notice_rerun`, and `work_remains`
+(§8), `repo_missing`,
 `auto_maintenance_on`, `multi_repo`, and `follow_up_unrecorded` (§18), `chore_failed` and chore findings (§19),
 `review_failed`, `review_limit`, `review_rebuttal`, and `review_late` (§21), `awaiting_reply` (§22, §25),
 `flaky_rerun` (§23), `plan_review`, `plan_changed`, `ticket_changed`, and `archive_unpushed` (§25), `memory_proposal`,
-`lesson_review`, and `lesson_wrong` (§28),
+`lesson_review`, and `lesson_wrong` (§28), `epic_changed` (§43),
 `drafts_waiting` (§29), `connector_failed` and `check_stuck` (§30), `persona_missing` and `bad_persona` (§31),
 `model_missing`, `model_list_failed`, and `trial_ended` (§13), `git_too_old` (§8),
 `review_waiting` and `review_unsettled` (§34),
@@ -632,8 +641,9 @@ From their causes, before the overseer runs, the harness raises the phase table'
 `untrusted_review` while that row holds on a unit, `attempt_limit` for a unit or a ticket's plan whose next run is past
 its limit, `review_limit` for one of the loop's PRs unreviewed at its limit, `review_failed` while a PR's latest review
 run failed, and `plan_review` and `plan_changed` while a plan waits on the operator or its file is no longer what they
-approved; and four the overseer never recorded: `ticket_changed`, while a ticket's text is not what it was when its
-plan was approved (§25), `epic_drift`, while a member's plan that departs from its epic's waits on the operator (§43),
+approved; and five the overseer never recorded: `ticket_changed`, while a ticket's text is not what it was when its
+plan was approved (§25), `epic_changed`, while a change of its epic's plan holds a member's `implement` (§43),
+`epic_drift`, while a member's plan that departs from its epic's waits on the operator (§43),
 `check_stuck`, for a unit one check holds at `ci_running` long after
 the rest finished (§30), and `unobserved_pr`, for a unit whose PR URL names no PR, which no source reads, so its ticket
 waits (§37) until the unit names a PR or the operator forgets the ticket's work. Each is open while its cause holds in

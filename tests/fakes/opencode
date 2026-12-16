@@ -2,7 +2,7 @@
 """Fake `opencode` for tests: plays OpenCode 1's and 2's commands from a state file.
 
 It plays OpenCode 1's `export ID --sanitize`, `debug`, and `models`, and OpenCode 2's `serve`, `api`, and
-`session export`, and hands `opencode run` to the fake agent beside it.
+`session export`, and either's `--version`, and hands `opencode run` to the fake agent beside it.
 
 The two versions' commands share no name, so one fake plays whichever `runtime.version` canopy runs. On PATH ahead of
 any real one, so no test reaches the operator's OpenCode or its sessions. Configured through the environment:
@@ -39,6 +39,7 @@ Keys of the state besides `sessions`, each optional, each read by both versions 
             prints `stderr` and exits 1, and counts it down in the state file. Default none.
     limits  OpenCode 2's only: each model's `limit` by its line, `{"context": N, "input": N}`, which `model.list`
             lists with it. Default none.
+    release  the release `--version` prints. Default 2.1.4.
     compactions  OpenCode 2's only: how many `compaction` messages each session's export holds, by its id, after its
             replies. Default none.
 
@@ -64,6 +65,8 @@ DEFAULTS: Final = [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.en
 RENAMED: Final = {"bash": "shell", "task": "subagent", "write": "edit", "patch": "edit"}
 #: Where `serve` says it listens.
 URL: Final = "http://127.0.0.1:41234"
+#: The release `--version` prints when the state names none: the oldest canopy runs on version 2.
+RELEASE: Final = "2.1.4"
 
 
 def main() -> int:  # noqa: PLR0911 - one return for each command it plays
@@ -83,6 +86,9 @@ def main() -> int:  # noqa: PLR0911 - one return for each command it plays
             return models(verbose=True)
         case ["session", "export", "--standalone", "--sanitize", session_id]:
             return session_export(session_id)
+        case ["--version"]:
+            print(read_state().get("release", RELEASE))
+            return 0
         case ["serve", "--hostname", "127.0.0.1", "--port", "0"]:
             return serve()
         case ["api", "--server", _, operation]:
@@ -94,7 +100,7 @@ def main() -> int:  # noqa: PLR0911 - one return for each command it plays
         case _:
             sys.stderr.write(
                 "fake opencode plays only 1's `export ID --sanitize`, `debug`, and `models`, 2's `serve`, `api`, and "
-                f"`session export`, and `run`, not {sys.argv[1:]}\n",
+                f"`session export`, `--version`, and `run`, not {sys.argv[1:]}\n",
             )
             return 2
 

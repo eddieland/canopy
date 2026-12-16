@@ -109,10 +109,12 @@ _FILE_MODE: Final = 0o600
 _FRONT_MATTER: Final = "---\n"
 #: Bumped whenever `document` or `name` changes, or what `_Seen` keeps of a plan, so every plan exported before is read
 #: and compared again.
-_FORMAT: Final = 9
+_FORMAT: Final = 10
 #: A plan's columns its front matter leaves out: the hashes of its ticket's text at approval, which tell a reader of the
 #: archive nothing the plan does not, and would bury the plan's own lines, so an approval no longer reads as a rename.
 _UNEXPORTED: Final = frozenset({"approved_title_sha256", "approved_body_sha256"})
+#: A plan's flags its front matter carries only when set, so a plan from before one existed exports as it did.
+_ONLY_WHEN_SET: Final = frozenset({"approved_split"})
 #: The decimal places of a cost in a front matter: a millionth of a dollar, below what any run's cost is reported to.
 _COST_DIGITS: Final = 6
 #: The most characters of a title a file's name carries.
@@ -397,7 +399,7 @@ def document(
     lines = [_FRONT_MATTER, f"kind: {json.dumps(kind)}\n"]
     for field in dataclasses.fields(row):
         value: object = getattr(row, field.name)
-        if value is not None and field.name not in _UNEXPORTED:
+        if value is not None and field.name not in _UNEXPORTED and (value or field.name not in _ONLY_WHEN_SET):
             lines.append(f"{field.name}: {json.dumps(value)}\n")
     if planner is not None:
         if planner.persona is not None:

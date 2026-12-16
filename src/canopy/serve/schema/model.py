@@ -19,6 +19,16 @@ type ModelAgent = Annotated[
 ]
 
 
+class TrialDraw(Model):
+    """A ticket's draw into a workers' model trial (DESIGN §13): one of its arms, or the control the arms face."""
+
+    arm: str | None = None
+    """The arm's model, as `provider/model`, then `@variant` when it names one; None for the control, whose workers run
+    on what they would without the trial."""
+    until: str
+    """The trial's last day, which names it, as `canopy trial report worker --until` takes it."""
+
+
 class AgentModel(Model):
     """The model one of a ticket's agents runs on at its next run, and where that choice comes from (DESIGN §13)."""
 
@@ -50,6 +60,10 @@ class AgentModel(Model):
     What served may differ from `model`: a run before the choice changed, or the runtime's default, which `model` cannot
     name.
     """
+    trial: TrialDraw | None = None
+    """For the workers, the ticket's draw into a `runtime.trials.worker` trial, which it keeps for its life whatever
+    chooses its model now: an override set after the draw takes its runs off their arm, though the trial's report still
+    counts the ticket. None for a ticket never drawn, and for the other agents."""
 
 
 class ModelRequest(Model):

@@ -75,11 +75,13 @@ edit replaced, keeps its text until the operator forgets it.
   run's citation of the old version reaches it. An old key is free for another lesson to take.
 - At `use`, lessons are in the prompts of `implement`, `resume`, `plan`, and `feedback-plan` runs (§8), framed as the
   operator's words that the prompt's obligations come before; capped, pinned lessons kept first, and a lesson naming a
-  repository only in runs that lease it.
-- A lesson unused for a while comes up for review: the operator renews it, pins it, graduates it into a repository's
-  AGENTS.md or a skill through a PR they merge, or forgets it. A pinned lesson never comes up for review, and keeps its
-  pin through each new version under its key until the operator unpins it; a run's report that it is wrong still
-  raises `lesson_wrong`.
+  repository only in runs that lease it. A plan and a feedback plan hear only the lessons naming a repository they
+  lease: planners rarely cite one for every repository, and each plan paid for all of them.
+- A lesson unused for a while comes up for review, and so, before its date, does one many runs read since it was last
+  vouched for and none cited; past the cap, those are left out first. The operator renews it, pins it, graduates it into
+  a repository's AGENTS.md or a skill through a PR they merge, or forgets it. A pinned lesson never comes up for review,
+  and keeps its pin through each new version under its key until the operator unpins it; a run's report that it is
+  wrong still raises `lesson_wrong`.
 - The attention items (§14), none while proposals are off: `memory_proposal` once a ticket is done, so proposals are
   judged after a merge checked the work, and at `use`, `lesson_review` and `lesson_wrong`.
 

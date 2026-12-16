@@ -56,6 +56,9 @@ class Next:
     #: What chose it: for `rule`, the `runtime.worker_model_rules` rule, named by what it matches; for `trial`, the
     #: trial, named by its `until`, such as `until=2026-12-31`; None otherwise.
     rule: str | None = None
+    #: For the workers, the ticket's draw into a `runtime.trials.worker` trial, its arm or the control, which it keeps
+    #: for its life whatever chooses its model now; None for a ticket never drawn, and for the other agents.
+    trial: trials.Drawn | None = None
 
 
 def agent_of(kind: str) -> Agent:
@@ -109,15 +112,15 @@ def next_for(conn: sqlite3.Connection, config: Config, ticket: str, state_dir: P
         ruled = worker_rules.for_run(conn, config, state_dir, ticket, RunKind.IMPLEMENT) if agent == "worker" else None
         if mine is not None:
             dropped = _variant(configured) if _variant(mine) is None else None
-            found.append(Next(agent, mine, "ticket", dropped))
+            found.append(Next(agent, mine, "ticket", dropped, trial=drawn))
         elif drawn is not None and drawn.arm is not None:
-            found.append(Next(agent, drawn.arm, "trial", rule=f"until={drawn.until}"))
+            found.append(Next(agent, drawn.arm, "trial", rule=f"until={drawn.until}", trial=drawn))
         elif ruled is not None:
-            found.append(Next(agent, ruled.model, "rule", rule=ruled.rule))
+            found.append(Next(agent, ruled.model, "rule", rule=ruled.rule, trial=drawn))
         elif configured is not None:
-            found.append(Next(agent, configured, "config"))
+            found.append(Next(agent, configured, "config", trial=drawn))
         else:
-            found.append(Next(agent, None, "default"))
+            found.append(Next(agent, None, "default", trial=drawn))
     return found
 
 

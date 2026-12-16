@@ -178,6 +178,7 @@ def offerings(
     return Offerings(
         servers=tuple(loaded.servers),
         disabled_servers=tuple(name for name, server in loaded.servers.items() if server.disabled),
+        code_mode=tuple(name for name, server in loaded.servers.items() if server.codemode and not server.disabled),
         skills=loaded.skills,
         agents=tuple(_offer(loaded, agent) for agent in agents),
     )

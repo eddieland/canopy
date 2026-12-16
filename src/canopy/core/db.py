@@ -898,8 +898,9 @@ def finish_run(
     `then`, when this call closes the run, writes what the run reported beside its result in the same transaction.
     A worker run that reports messages closes with `finish_ticket_run` instead. A review run that ends `done`
     also ends its PR's open review request, as `reviewed`, in the same transaction (DESIGN §21): the request asked for
-    one review, and this is it. A request the operator chose personas for asked for one in each (§31): it ends once
-    each has a `done` review of the PR started since the request was made.
+    one review, and this is it. A request the operator chose personas for asked for one in each (§31), and one with
+    several models one on each (§13): it ends once each has a `done` review of the PR started since the request was
+    made.
 
     Returns:
         True if this call closed the run.
@@ -920,6 +921,12 @@ def finish_run(
                     "NOT EXISTS (SELECT 1 FROM review_request_personas p WHERE p.request_id = review_requests.id "
                     "AND NOT EXISTS (SELECT 1 FROM review_runs r WHERE r.pr_url = review_requests.pr_url "
                     "AND r.persona = p.persona AND r.status = 'done' AND r.revises IS NULL "
+                    "AND r.started_at >= review_requests.created_at))",
+                )
+                .where(
+                    "NOT EXISTS (SELECT 1 FROM review_request_models m WHERE m.request_id = review_requests.id "
+                    "AND NOT EXISTS (SELECT 1 FROM review_runs r WHERE r.pr_url = review_requests.pr_url "
+                    "AND r.model = m.model AND r.status = 'done' AND r.revises IS NULL "
                     "AND r.started_at >= review_requests.created_at))",
                 )
                 .run(conn)

@@ -9,12 +9,14 @@
 // it can: it reads only what it is handed for that job (the clock, CANOPY_DEADLINE, the time, and a shell call's
 // timeout; the nudge, CANOPY_RUN_ID and each call's tool and session, and in a run that follows a plan, CANOPY_PLAN and
 // the steps of each `status` call; the answer, the wrap-up, and the message, CANOPY_RUN_ID and each its one file canopy
-// writes in the directory CANOPY_ANSWERS names; the directory, a shell call's command and working directory, and
+// writes in the directory CANOPY_ANSWERS names, and the answer also the question of each `status` call,
+// CANOPY_QUESTION_HOLD, and CANOPY_DEADLINE; the directory, a shell call's command and working directory, and
 // whether a directory its leading `mkdir -p` names is there; the wait, the MCP servers' names and states and the tools'
 // names; the model, the session's agent, its model, and the models the runtime lists; the refusal, a refused call's
-// permission and resources, and a refused shell call's command), changes only what its hook is handed, writes no file,
-// refuses no call, and grants no tool. Each job's hooks run in its own try, in the order of `JOBS`, so a job that
-// throws neither fails a call that has already run nor keeps the jobs after it from theirs.
+// permission and resources, and a refused shell call's command), changes only what its hook is handed, but for the
+// answer, which may wake a session that waits on it with the answer's line, writes no file, refuses no call, and grants
+// no tool. Each job's hooks run in its own try, in the order of `JOBS`, so a job that throws neither fails a call that
+// has already run nor keeps the jobs after it from theirs.
 //
 // Its second is the nudge (DESIGN §41): in a worker's, planner's, reviewer's, or one-off task's run, after a number of
 // tool calls with no call of canopy's `status` tool, one line on the next tool call's result asks the agent to post an
@@ -22,7 +24,9 @@
 // steps the worker last reported working and next.
 //
 // Its third is the answer (DESIGN §41): in a run that keeps its progress, when the operator has answered the question
-// it asks, one line on the next tool call's result tells the agent the letter and the option it names, once.
+// it asks, one line on the next tool call's result tells the agent the letter and the option it names, once. A session
+// that ends its turn while its question waits is held, for the minutes canopy names and never into the clock's warning,
+// and woken with that line if the answer comes meanwhile.
 //
 // Its fourth is the directory (DESIGN §33): a shell command that opens with `cd <dir> &&` runs with that directory as
 // its working directory instead, which the runtime checks as it checks the `cd`, so the rest of the command is checked
@@ -66,15 +70,17 @@
 /** @typedef {{ name: string, status: { status: string } }} McpServer */
 /** @typedef {Parameters<Parameters<Context["session"]["hook"]>[1]>[0]} SessionEvent */
 /** @typedef {Extract<SessionEvent, { delivery: unknown }>} PromptEvent */
+/** @typedef {Extract<SessionEvent, { background: unknown }>} IdleEvent */
 /**
  * A job's hooks, each called as the runtime calls its own: `prompt` before a session's prompt goes on, `before` each
- * tool call, whose input it may change in place, and `after` each, with the content of the call's result, to put a
- * line first in, or null for a call that failed, which has none.
+ * tool call, whose input it may change in place, `after` each, with the content of the call's result, to put a line
+ * first in, or null for a call that failed, which has none, and `idle` as a session ends its turn, before it goes idle.
  *
  * @typedef {object} Job
  * @property {(event: PromptEvent) => Promise<void>} [prompt]
  * @property {(event: BeforeEvent) => Promise<void>} [before]
  * @property {(event: AfterEvent, content: Content[] | null) => Promise<void>} [after]
+ * @property {(event: IdleEvent) => Promise<void>} [idle]
  */
 
 /** The share of the time the run had when the clock loaded that it warns in: its last fifth. */
@@ -104,6 +110,15 @@ const MOST_STEPS = 40;
 const MOST_TITLE = 200;
 /** The file in a run's answers directory that holds the operator's latest answer. */
 const ANSWER_FILE = "answer.json";
+/** The seconds a session that asks a question may be held for its answer, from when it first asked, as
+ * CANOPY_QUESTION_HOLD names them: canopy's `runtime.question_hold_minutes`. */
+const HOLD_SECONDS = /^[0-9]{1,6}$/;
+/** How often a held session reads the answer's file again, in milliseconds. */
+const HOLD_POLL_MS = 2_000;
+/** What the answer's line adds when it wakes a session that had ended its turn. */
+const WOKEN =
+    " You had ended your turn while it waited: if the answer changes what you did, change that now, then report your" +
+    " result again as the last thing you do.";
 /** The file in it that asks the agent to wrap up. */
 const WRAP_UP_FILE = "wrap_up.json";
 /** The file in it that marks the newest message the operator sent the run, by its id alone, never its text. */
@@ -215,6 +230,10 @@ async function setup(ctx) {
         }
     }
     await ctx.session.hook("prompt", (event) => inTurn(jobs, (job) => job.prompt?.(event)));
+    // The runtime calls it as every session ends a turn, so it is registered only for a job that holds one.
+    if (jobs.some((job) => job.idle !== undefined)) {
+        await ctx.session.hook("experimental.idle", (event) => inTurn(jobs, (job) => job.idle?.(event)));
+    }
     await ctx.tool.hook("execute.before", (event) => inTurn(jobs, (job) => job.before?.(event)));
     await ctx.tool.hook("execute.after", async (event) => {
         try {
@@ -296,8 +315,7 @@ function clock() {
     if (deadline === null) {
         return {};
     }
-    const loaded = Date.now() / 1000;
-    const warnFrom = deadline - Math.min(Math.max(deadline - loaded, 0) / SHARE, MOST_SECONDS);
+    const warnFrom = warningStart(deadline);
     // In whole milliseconds, as the shell tool takes a timeout and the runtime's clock tells the time.
     const endBy = Math.floor((deadline - (deadline - warnFrom) / RUN_INTO) * 1000);
     /** @type {Set<string>} */
@@ -332,6 +350,18 @@ function readDeadline() {
         return null;
     }
     return Number(raw);
+}
+
+/**
+ * When the clock starts to warn, in Unix seconds, for a run that must end by `deadline`: its last fifth, counted from
+ * now, as the plugin loads at the session's start, and at most `MOST_SECONDS`.
+ *
+ * @param {number} deadline
+ * @returns {number}
+ */
+function warningStart(deadline) {
+    const loaded = Date.now() / 1000;
+    return deadline - Math.min(Math.max(deadline - loaded, 0) / SHARE, MOST_SECONDS);
 }
 
 /**
@@ -545,34 +575,124 @@ function oneLine(title) {
 }
 
 /**
- * The answer's hooks: the one that tells a tool call's result the operator's answer to the question the run asks.
+ * The answer's hooks: the one that tells a tool call's result the operator's answer to the question the run asks, and
+ * the one that holds a session that ends its turn while its question waits.
  *
  * A worker, a planner, or a reviewer may ask the operator a question in its progress, with lettered options, and work
  * around it meanwhile (DESIGN §41). canopy writes the operator's answer, a letter, to a file in the run's answers
  * directory, which CANOPY_ANSWERS names and a sandboxed run may read but not write. After each tool call, the job
  * reads that file and, for an answer this session has not been told, adds one line to the call's result, the way the
  * clock adds its line, so the agent hears it between calls. A later answer, to the same question or another, is told
- * in turn. It keeps what it last told each session, and nothing else; without the variable, or in a run whose progress
- * asks nothing, it has no hook. A file it cannot read, or that is not an answer, tells nothing.
+ * in turn.
  *
+ * An agent that finishes its work around the question ends its turn before the operator could answer, and its run
+ * with it. So in a run that CANOPY_QUESTION_HOLD gives a number of seconds, a session whose last `status` call asked a
+ * question this session has not been told the answer to is held as it ends its turn: the job reads the file every
+ * `HOLD_POLL_MS` until those seconds have passed since the session first asked it, and in a run with a deadline no
+ * later than the clock starts to warn, so the agent keeps the warning to act on what it hears. An answer to it in that
+ * time wakes the session with the answer's line, which then asks the agent to report its result again; none lets the
+ * session go idle, and the run end, as before. It holds the run no longer than its timeout, which canopy keeps
+ * (TRUST_MODEL T3), and a forged answer could only choose one of the agent's own options.
+ *
+ * It keeps what it last told each session, and each session's question with when it first asked it, and nothing else;
+ * without the variable, or in a run whose progress asks nothing, it has no hook. A file it cannot read, or that is not
+ * an answer, tells nothing.
+ *
+ * @param {Context} ctx
  * @returns {Job} The answer's hooks.
  */
-function answer() {
+function answer(ctx) {
     const file = answersFile(ANSWER_FILE);
     if (file === null) {
         return {};
     }
     /** @type {Map<string, string>} */
     const told = new Map();
-    return {
+    /** @type {Map<string, { ask: string, since: number }>} */
+    const asking = new Map();
+    const holdUntil = holdEnd();
+    /** @type {Job} */
+    const job = {
         after: async (event, content) => {
-            const said = answerLine(await readOwn(file));
             const session = event.sessionID;
+            if (event.tool === STATUS_TOOL && event.status === "completed") {
+                const ask = questionOf(event.input);
+                const was = asking.get(session);
+                if (ask === null) {
+                    asking.delete(session);
+                } else if (was?.ask !== ask) {
+                    asking.set(session, { ask, since: Date.now() });
+                }
+            }
+            const said = readAnswer(await readOwn(file))?.line ?? null;
             if (said !== null && told.get(session) !== said && tell(content, said)) {
                 told.set(session, said);
             }
         },
     };
+    if (holdUntil === null) {
+        return job;
+    }
+    job.idle = async (event) => {
+        const session = event.sessionID;
+        const asked = asking.get(session);
+        if (asked === undefined) {
+            return;
+        }
+        const until = holdUntil(asked.since);
+        for (;;) {
+            const found = readAnswer(await readOwn(file));
+            if (found !== null && found.ask === asked.ask) {
+                // Told already, it ended its turn knowing the answer.
+                if (told.get(session) !== found.line) {
+                    await ctx.session.synthetic({ sessionID: session, text: found.line + WOKEN, resume: true });
+                    told.set(session, found.line);
+                }
+                return;
+            }
+            const left = until - Date.now();
+            if (left <= 0) {
+                return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, Math.min(HOLD_POLL_MS, left)));
+        }
+    };
+    return job;
+}
+
+/**
+ * When a hold of a question first asked at `since`, in milliseconds, ends, as a function, or null in a run that holds
+ * none: without CANOPY_QUESTION_HOLD, or with it 0 or not a whole number of seconds.
+ *
+ * @returns {((since: number) => number) | null}
+ */
+function holdEnd() {
+    const raw = process.env.CANOPY_QUESTION_HOLD;
+    if (typeof raw !== "string" || !HOLD_SECONDS.test(raw) || Number(raw) === 0) {
+        return null;
+    }
+    const hold = Number(raw) * 1000;
+    const deadline = readDeadline();
+    const stop = deadline === null ? Infinity : warningStart(deadline) * 1000;
+    return (since) => Math.min(since + hold, stop);
+}
+
+/**
+ * The question a `status` call's input asks, on one line, or null when it asks none.
+ *
+ * @param {unknown} input
+ * @returns {string | null}
+ */
+function questionOf(input) {
+    if (input === null || typeof input !== "object") {
+        return null;
+    }
+    const question = /** @type {{ question?: unknown }} */ (input).question;
+    if (question === null || typeof question !== "object") {
+        return null;
+    }
+    const ask = /** @type {{ ask?: unknown }} */ (question).ask;
+    return typeof ask === "string" && oneLine(ask) !== "" ? oneLine(ask) : null;
 }
 
 /**
@@ -609,12 +729,13 @@ async function readOwn(file) {
 }
 
 /**
- * The line that tells the agent the answer in `text`, or null when `text` is no answer canopy writes.
+ * The answer in `text`: the question it answers, on one line, and the line that tells the agent it; or null when
+ * `text` is no answer canopy writes.
  *
  * @param {string | null} text
- * @returns {string | null}
+ * @returns {{ ask: string, line: string } | null}
  */
-function answerLine(text) {
+function readAnswer(text) {
     if (text === null) {
         return null;
     }
@@ -631,10 +752,10 @@ function answerLine(text) {
     if (typeof ask !== "string" || typeof option !== "string" || typeof letter !== "string" || !LETTER.test(letter)) {
         return null;
     }
-    return (
+    const line =
         `${MARK} The operator answers your question "${ask}": ${letter}, ${option}. Go on with it, and drop the` +
-        " question from your next update."
-    );
+        " question from your next update.";
+    return { ask: oneLine(ask), line };
 }
 
 /**

@@ -336,7 +336,8 @@ the ticket again; it is not listed meanwhile.
   canopy observed and its journal, `needs_reviewer`, `ready_to_merge`, `untrusted_review`, `attempt_limit`,
   `review_failed`, `review_limit`, `plan_review`, and `plan_changed`, which `canopy_attention` refuses (`raised`).
   Where a row's action is one of these, record `wait`. A follow-up is an ordinary ticket, a candidate only once it is
-  labeled or started.
+  labeled or started. `work_remains` is the harness's too: a run said its PR does not do the whole ticket, so
+  `canopy_decide` refuses its `done` until the operator answers; record `wait`, merged PR or not.
 
 ## Phase table
 

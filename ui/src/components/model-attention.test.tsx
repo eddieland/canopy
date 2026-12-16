@@ -17,6 +17,7 @@ const MODELS: AgentModel[] = [
         dropped_variant: null,
         rule: null,
         last_served: null,
+        trial: null,
     },
     {
         agent: 'planner',
@@ -26,6 +27,7 @@ const MODELS: AgentModel[] = [
         dropped_variant: null,
         rule: null,
         last_served: null,
+        trial: null,
     },
     {
         agent: 'reviewer',
@@ -35,6 +37,7 @@ const MODELS: AgentModel[] = [
         dropped_variant: null,
         rule: null,
         last_served: null,
+        trial: null,
     },
 ]
 
