@@ -1,4 +1,4 @@
-import type { AttentionItem, TicketSummary } from '@/api/types'
+import type { AttentionItem, LeftFeedback, TicketSummary } from '@/api/types'
 import { splitLinks } from '@/lib/links'
 import { pullRequestUrl } from '@/lib/pull-request-label'
 import { codeSpans } from '@/lib/rich-text'
@@ -304,6 +304,19 @@ const REVIEW_REF = /\breview:(\d+)\b/u
 export function reviewOf(item: AttentionItem): number | null {
     const match = REVIEW_REF.exec(item.detail)
     return match?.[1] === undefined ? null : Number(match[1])
+}
+
+/**
+ * The feedback an item's detail counts as left with no worker, for its operator to read before the merge: on a
+ * `ready_to_merge` item, the ticket's `left` items on the PR its detail names, or all of them when it names none; on
+ * any other item, none.
+ */
+export function leftBeforeMerge(item: AttentionItem, left: readonly LeftFeedback[]): LeftFeedback[] {
+    if (item.reason !== 'ready_to_merge') {
+        return []
+    }
+    const url = pullRequestOf(item)
+    return left.filter((l) => url === null || l.pr_url === url)
 }
 
 /**

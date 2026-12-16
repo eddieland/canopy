@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple, assert_never
 
-from canopy.core import memory_text, personas
+from canopy.core import agent_models, memory_text, personas
 from canopy.core.config import (
     CANOPY_REVIEWER,
     DEFAULT_TRAILER_EMAIL,
@@ -273,6 +273,9 @@ REQUIRED_PREVIOUS_REVIEW: Final = ("PREVIOUS_REVIEW",)
 COMMITS: Final = (RunKind.IMPLEMENT, RunKind.RESUME)
 #: The role a second trailer names when a worker follows an approved plan: its planner, beside `DEFAULT_TRAILER_NAME`.
 PLANNER_TRAILER_NAME: Final = "canopy planner"
+#: What a trailer says before its role when the model it names is a router, so it reads as what canopy asked for, not
+#: as the model that wrote the code: `github-copilot/auto (router, canopy worker)`.
+ROUTER_TRAILER_MARK: Final = "router"
 REQUIRED_TRAILER: Final = ("COMMIT_ATTRIBUTION", "COMMIT_TRAILER")
 REQUIRED_NO_TRAILER: Final = ("COMMIT_ATTRIBUTION",)
 #: How the workers that commit bring a base branch in: merge it, or with `trust.rebase`, rebase and push with a lease
@@ -876,13 +879,15 @@ def commit_trailer(config: Config, model: str | None = None) -> str:
 
     `model` is the one canopy chose for the worker (DESIGN §13), as the run records it, or None for the runtime's
     default. While `trust.commit_trailer_name` is the default, the name credits it, as `provider/model (canopy worker)`,
-    its variant included (`provider/model@high`); a name the operator set is used as it is (TRUST_MODEL T5).
+    its variant included (`provider/model@high`); a name the operator set is used as it is (TRUST_MODEL T5). A router
+    is named as one, `provider/auto (router, canopy worker)`: the trailer is written before the run, and which models
+    it routed to is known only once its session is read.
     """
     name = config.trust.commit_trailer_name
     if model is not None and name == DEFAULT_TRAILER_NAME:
         # A `runtime.models` value is `provider/model`, maybe with `@variant`, with no space, backtick, or angle bracket
         # (`agent_models`), so it ends neither the name nor the backticks the prompts quote the trailer in.
-        name = f"{model} ({DEFAULT_TRAILER_NAME})"
+        name = f"{model} ({_role(config, model, DEFAULT_TRAILER_NAME)})"
     return f"Co-authored-by: {name} <{config.trust.commit_trailer_email}>"
 
 
@@ -907,12 +912,19 @@ def planner_trailer(config: Config, model: str | None) -> str | None:
     did the work, and a name the operator set is theirs to keep whole (TRUST_MODEL T5).
 
     Returns:
-        The trailer, as `provider/model (canopy planner)`, or None.
+        The trailer, as `provider/model (canopy planner)`, or `provider/auto (router, canopy planner)` for a router, as
+        `commit_trailer` names one; or None.
     """
     if model is None or config.trust.commit_trailer_name != DEFAULT_TRAILER_NAME:
         return None
     # A `runtime.models` value has no space, backtick, or angle bracket, as `commit_trailer` says.
-    return f"Co-authored-by: {model} ({PLANNER_TRAILER_NAME}) <{config.trust.commit_trailer_email}>"
+    role = _role(config, model, PLANNER_TRAILER_NAME)
+    return f"Co-authored-by: {model} ({role}) <{config.trust.commit_trailer_email}>"
+
+
+# The role a default trailer names after `model`: `role` alone, or after `ROUTER_TRAILER_MARK` for a router.
+def _role(config: Config, model: str, role: str) -> str:
+    return f"{ROUTER_TRAILER_MARK}, {role}" if agent_models.is_router(model, config.runtime.routers) else role
 
 
 def commit_attribution(
