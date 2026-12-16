@@ -862,6 +862,26 @@ def test_a_runtime_version_canopy_does_not_run_is_refused(canopy_env: CanopyEnv,
         load(canopy_env.root, canopy_env.user_file)
 
 
+def test_a_providers_prompt_cache_lifetime_is_its_id_and_a_whole_number_with_a_unit(canopy_env: CanopyEnv) -> None:
+    """`runtime.cache_ttl` is OpenCode 2's alone: with version 1 it would do nothing, so it is refused."""
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"version": 2, "cache_ttl": {"anthropic": "1h"}}})
+    runtime = load(canopy_env.root, canopy_env.user_file).runtime
+    assert (runtime.cache_ttl, runtime.question_hold_minutes) == ({"anthropic": "1h"}, 5)
+    for bad in ({"anthropic": "1 h"}, {"anthropic": "0m"}, {"anthropic": "1w"}, {"a/b": "1h"}, {"anthropic": 60}):
+        # Each in place of the last, whose keys a merge would keep.
+        canopy_env.configure(canopy_env.user_file, {"runtime": {"cache_ttl": None}})
+        canopy_env.configure(canopy_env.user_file, {"runtime": {"cache_ttl": bad}})
+        with pytest.raises(ConfigError, match=r"runtime\.cache_ttl"):
+            load(canopy_env.root, canopy_env.user_file)
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"cache_ttl": None}})
+    canopy_env.configure(
+        canopy_env.user_file,
+        {"runtime": {"version": 1, "review_cmd": REVIEW_CMD, "cache_ttl": {"anthropic": "1h"}}},
+    )
+    with pytest.raises(ConfigError, match=r"needs runtime\.version 2"):
+        load(canopy_env.root, canopy_env.user_file)
+
+
 def test_xdg_config_home(tmp_path: Path) -> None:
     with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(tmp_path)}):
         assert config.user_config_path() == tmp_path / "canopy" / "config.toml"

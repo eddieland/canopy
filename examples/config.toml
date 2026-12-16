@@ -77,6 +77,13 @@ plan_cmd     = '''env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent
 # review_temperature = 0.1
 overseer_timeout_minutes = 15
 worker_timeout_minutes = 45
+# How long a worker, planner, or reviewer that finishes while a question it asked you waits is held for your answer,
+# from when it first asked, never past its timeout; 0 holds none (DESIGN §41). A held run keeps its slot.
+# question_hold_minutes = 5
+# Optional: how long each provider keeps a run's prompt cache, written into every run's inline config, as OpenCode 2's
+# providers.<id>.settings.cache.ttl. A hold longer than the provider's own, often 5 minutes, otherwise sends the whole
+# context again uncached; a longer cache costs more to write. Runtime version 2 only.
+# cache_ttl = { anthropic = "1h" }
 # Optional: a skill of yours that workers open PRs with, and in no other way, instead of the GitHub MCP (DESIGN §8).
 # Put it where your runtime reads skills (a $HOME skill must be a single SKILL.md), and any program it runs on the PATH
 # of the shell that runs canopy. If a worker cannot find it, the run fails rather than using the MCP.

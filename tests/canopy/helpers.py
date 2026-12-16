@@ -1744,8 +1744,14 @@ def _is_on(entry: Mapping[str, Any]) -> bool:
     return "command" in entry and not entry.get("disabled")
 
 
+def inline_config(run: Mapping[str, Any]) -> dict[str, Any]:
+    """The whole inline config a fake agent run (FAKE_AGENT_LOG's `env`) was given; empty with none."""
+    found: dict[str, Any] = json.loads(run["env"].get("OPENCODE_CONFIG_CONTENT", "{}"))
+    return found
+
+
 def _inline_entries(run: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    inline: dict[str, Any] = json.loads(run["env"].get("OPENCODE_CONFIG_CONTENT", "{}")).get("mcp", {})
+    inline: dict[str, Any] = inline_config(run).get("mcp", {})
     servers = inline.get("servers")
     found: dict[str, dict[str, Any]] = servers if isinstance(servers, dict) else inline
     return found

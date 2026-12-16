@@ -349,7 +349,9 @@ ended keeps its last progress, so you can see where it thought it was when it st
 The agent may ask you a question it can work around while you decide: the question, two to five options lettered from
 A, and the one it recommends and works toward meanwhile. It sits in an amber box reading `asks you` until you answer.
 Click an option, or run `canopy reply run:ID LETTER` (`review:ID` for a review), and the agent hears your letter on its
-next tool call; click another to change your mind, as long as it runs. An answer is a letter, never words: you choose
+next tool call; click another to change your mind, as long as it runs. An agent that finishes its work around the
+question doesn't slam the door: it waits a few minutes from when it asked (`runtime.question_hold_minutes`, 5 by
+default), and your letter in that time wakes it to act on it. An answer is a letter, never words: you choose
 among its options, which is also all a line forged to look like canopy's could do. A question it can't work around
 still ends the run as `blocked`, as before. A task's run asks none here: its questions end the run, and your reply
 starts the next. While a question waits, it's an item on [the attention list](attention#the-list) too, answerable
