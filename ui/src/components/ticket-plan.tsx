@@ -157,6 +157,12 @@ export function PlanState({ plans }: { plans: TicketPlans }) {
             </span>,
         ])
     }
+    if (plan.split_approved) {
+        next.push([
+            'split-approved',
+            'You approved its split: its implement does the first piece and files the rest as follow-ups.',
+        ])
+    }
     if (plans.planning !== null) {
         next.push(['planning', `Run ${plans.planning} is writing a new plan.`])
     }

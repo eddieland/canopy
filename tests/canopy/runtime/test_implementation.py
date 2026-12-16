@@ -71,5 +71,6 @@ def test_only_version_1_is_deprecated() -> None:
     assert deprecation(Version.TWO) is None
     told = deprecation(Version.ONE)
     assert told is not None
-    assert "deprecated" in told
-    assert "remove `version = 1` from [runtime]" in told
+    assert "deprecated" in told.said
+    assert "remove `version = 1` from [runtime]" in told.fix
+    assert str(told) == f"{told.said}: {told.fix}"

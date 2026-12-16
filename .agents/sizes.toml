@@ -18,11 +18,11 @@
 "prompts/reviser.md" = 6187
 "prompts/task.md" = 8900
 "prompts/worker-feedback-plan.md" = 14187
-"prompts/worker-implement-private.md" = 10411
-"prompts/worker-implement.md" = 10727
+"prompts/worker-implement-private.md" = 10223
+"prompts/worker-implement.md" = 10539
 "prompts/worker-plan.md" = 17380
-"prompts/worker-resume-private.md" = 13751
-"prompts/worker-resume.md" = 14248
+"prompts/worker-resume-private.md" = 13563
+"prompts/worker-resume.md" = 14060
 "skills/canopy-artifacts/SKILL.md" = 3076
 "skills/tracker-github/SKILL.md" = 3777
 "skills/tracker-jira/SKILL.md" = 3054
