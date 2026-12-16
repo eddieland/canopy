@@ -365,6 +365,8 @@ function agentModel(agent: string, model: string | null) {
         source: model === null ? 'default' : 'ticket',
         variant: model?.endsWith('@high') === true ? 'high' : null,
         dropped_variant: null,
+        rule: null,
         last_served: LONG,
+        trial: null,
     }
 }
