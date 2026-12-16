@@ -63,6 +63,7 @@ from canopy.core.records.agents import (
     RunTool,
     RunToolCall,
     TicketOverride,
+    TrialDraw,
 )
 from canopy.core.records.chores import (
     ChoreRun,
@@ -306,6 +307,7 @@ __all__ = [
     "TicketGrant",
     "TicketOverride",
     "TicketUnit",
+    "TrialDraw",
     "UnitChange",
     "Update",
     "UpkeepRun",

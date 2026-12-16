@@ -204,12 +204,13 @@ export function personaText(ticketKey: string, now: AgentPersona): string {
  */
 export const MODEL_SOURCES: Record<AgentModel['source'], string> = {
     ticket: "this ticket's override",
+    trial: 'runtime.trials.worker',
     rule: 'runtime.worker_model_rules',
     config: '[runtime.models]',
     default: RUNTIME_DEFAULT,
 }
 
-/** Where an agent's model comes from, as `canopy model` names it: a rule by the facts of the plan it matched. */
+/** Where an agent's model comes from, as `canopy model` names it: a rule or a trial by what names it. */
 export function modelSource(now: Pick<AgentModel, 'source' | 'rule'>): string {
     const source = now.source === 'default' ? 'nothing sets one' : MODEL_SOURCES[now.source]
     return now.rule === null ? source : `${source}: ${now.rule}`

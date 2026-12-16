@@ -170,6 +170,13 @@ Controls:
   repository of the workspace. Residual: a `vcs` source that reports a PR merged or closed that is not ends the
   request with no review, as an overseer reading the same observation would, and the PR's page shows why; it costs a
   review and adds none.
+- With `loop.overseer_per_subject` on (DESIGN §40), private and off by default, a tick runs the overseer once for each
+  subject left to it: a ticket, a PR to review, or the due chores. A run's message is the state block's shared part,
+  the workspace's config, repositories, and the operator's notices, then its one subject's text, and nothing of any
+  other subject's. Its tools refuse anything it records about another subject (`decided`), and record the refusal. So
+  text on one ticket cannot steer a decision about another, nor its failing run hold up another's: each run owes its
+  own subject's duty, and the next goes on. Residual: a ticket's text still steers its own run, bounded as any
+  overseer decision is; the standing instructions and the notices, in the shared part, reach every run.
 - The attention items that need no judgment (`needs_reviewer`, `ready_to_merge`, `untrusted_review`, `attempt_limit`,
   `review_failed`, `review_limit`, `plan_review`, `plan_changed`) are the harness's, raised from the journal and the
   observations in its own words, and kept while an observation they rest on is stale (DESIGN §14). The overseer is
@@ -394,7 +401,9 @@ Controls:
   the model lacks. `runtime.worker_model_rules`, private too, choose a worker's model among those the operator listed
   by facts of the ticket's approved plan: the steps the harness counts, and the planner's effort only on a plan the
   operator approved, so a planner approving its own plan under `planner_may_approve` cannot raise its effort to get
-  a costlier model or another provider. The overseer, a dispatch, ticket text, and labels choose none, the
+  a costlier model or another provider. A `runtime.trials.worker` trial, private too, puts a drawn ticket's workers
+  on one of the arms the operator listed, picked at random; the planner's effort only balances the draw across plan
+  sizes, so no agent's word picks the arm. The overseer, a dispatch, ticket text, and labels choose none, the
   overseer's own included, and a `runtime` template, prefix, or suffix that passes a model or a variant is a config
   error, as is a chore's command that does while it runs canopy's chore agent, so no agent's command line overrides
   it unseen. A worker run whose model or variant the runtime does not list, or whose list cannot be read, is refused
@@ -583,6 +592,9 @@ Controls in code, not prompts:
   it, after the overseer's run, under every guard again. One its tick did not start, because the tick ended early or
   its process died, is closed unstarted as that tick closes or by the next tick, counts toward no limit, and is never
   started by a later tick. A dry run records none.
+- Run once per subject (DESIGN §40), a tick makes at most one overseer run per subject, one at a time, each with
+  `runtime.overseer_timeout_minutes`; the tick starts the runs they recorded after the last. Once no worker is free, a
+  ticket of new work alone gets the harness's `wait` and no run.
 - Workers exit when their work is pushed. They may push again for a fix found after a push (D116), but do not poll
   CI or retry a rejected push; the run timeout bounds the rest.
 - A run's progress (DESIGN §41) neither extends a run nor holds a slot: what an agent says of where it stands changes
@@ -1035,6 +1047,9 @@ Controls:
 - A run's code outline (DESIGN §47) is of the trees of its own repositories, in the slots it leased, read by the
   harness from git's objects: never a path an agent, a ticket, or a prompt names, so a steered agent is shown no other
   project through it. It holds file names, which the run could list itself.
+- With `loop.overseer_per_subject` on (DESIGN §40), each overseer run reads the state block's shared part and one
+  subject's state, not the workspace's whole, so what a steered run records, a rationale, a dispatch's context, an
+  attention item's detail, can carry nothing of another ticket's text.
 - Opt-in: a sandboxed run (T4) reads none of the operator's secrets under `$HOME` but what its template re-allows, and
   reaches the network only through `srt`'s proxy, which connects to the hosts on the operator's allowlist and to no
   other, and to no loopback, link-local, or cloud metadata address, nor the host's own, whatever name resolves there.
@@ -1100,9 +1115,9 @@ carries their version. Unlike build scripts a worker runs (T4), this file is rea
 worktree and before any agent starts. If it could set the runtime commands, the overseer's bash allows,
 `notify.cmd`, chores, the review query, the connectors and how old an observation may be before a dispatch on it is
 refused, prompt paths, capacity, queue labels, authorized repliers, agent memory's tiers, the agents' personas or
-models or the rules that choose a worker's, the checklists, which agents publish artifacts and whose comments on them
-count, which of the runtime's sessions canopy lists by title, or whether a prompt holds a code outline, how large, and
-of which files, one commit would be enough
+models, the rules that choose a worker's, or a trial's arms, the checklists, which agents publish artifacts and whose
+comments on them count, which of the runtime's sessions canopy lists by title, or whether a prompt holds a code
+outline, how large, and of which files, one commit would be enough
 to run commands on operators' machines, raise their spend, send what workers read off the machine, or pick who steers their
 workers.
 
