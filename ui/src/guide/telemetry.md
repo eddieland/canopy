@@ -55,12 +55,13 @@ per export, which is what a collector's `otlp_json_file` receiver reads. A span 
 30 seconds and as each process exits, so a run that dies early loses little. Nothing leaves the machine, and a live
 tick rotates both files as it rotates `canopy.log`, past `retention.log_max_mib`.
 
-**`otlp`** posts the same to the OTLP/HTTP endpoint you name: spans to `/v1/traces` under it, metrics to
-`/v1/metrics`, as JSON. It's the one network call canopy itself makes, through no proxy and following no redirect, so
-they reach that endpoint or nothing does. An export the endpoint refuses is dropped, never sent again, so a collector
-that's down costs you spans, never a step. `canopy status` ends with a Telemetry section saying where each signal goes
-and whether its last export was taken, and the metrics count each signal's exports, taken or not, on the next one
-that is ([Running the loop](running-the-loop#checking-on-it)).
+**`otlp`** posts the same to the OTLP/HTTP endpoint you name: spans to `/v1/traces` under it, metrics to `/v1/metrics`,
+as gzipped JSON. A backend that takes each signal at a URL of its own gets `traces_endpoint` and `metrics_endpoint`,
+each posted to as written, in place of its path under `endpoint`. It's the one network call canopy itself makes, through
+no proxy and following no redirect, so they reach that endpoint or nothing does. An export the endpoint refuses is
+dropped, never sent again, so a collector that's down costs you spans, never a step. `canopy status` ends with a
+Telemetry section saying where each signal goes and whether its last export was taken, and the metrics count each
+signal's exports, taken or not, on the next one that is ([Running the loop](running-the-loop#checking-on-it)).
 
 Use `file` when the collector runs on the same machine as you, and `otlp` when it doesn't, or you'd rather canopy
 didn't keep the files. Either way it's the same data.
@@ -69,7 +70,7 @@ didn't keep the files. Either way it's the same data.
 `~/.config/canopy/telemetry-headers`, beside your config, readable by you alone (`chmod 600`), as the backend's own
 guide gives it for `OTEL_EXPORTER_OTLP_HEADERS`: `name=value` pairs split by commas or lines, each value
 percent-encoded, such as `x-honeycomb-team=your-key` or `Authorization=Basic%20...`. Each `otlp` post carries them,
-to your endpoint alone, so `endpoint` names the backend's OTLP/HTTP base URL, `https` unless it's this machine. A file
+to your endpoints alone, so `endpoint` names the backend's OTLP/HTTP base URL, `https` unless it's this machine. A file
 others can read, or one canopy can't make sense of, sends nothing rather than posting without it: `canopy status` says
 `headers refused`, and `canopy.log` says why, never what the file holds.
 

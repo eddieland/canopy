@@ -544,10 +544,10 @@ Controls:
   under a resource naming canopy, its version, a random id for the workspace, never its path, and only the attributes
   the operator adds, in their private
   `telemetry.resource` or as `OTEL_RESOURCE_ATTRIBUTES` in canopy's own environment, to the OTLP/HTTP endpoint they
-  name, from
+  name, or to the URL they name for that signal, from
   `infra/otlp.py` alone, through no proxy and following no redirect. Its one credential is what a hosted backend
   asks for: the headers the operator writes in `telemetry-headers` beside their user config, a file of theirs that
-  others cannot read, never a config key, read only while a signal is `otlp`, sent to that endpoint alone, and over
+  others cannot read, never a config key, read only while a signal is `otlp`, sent to those URLs alone, and over
   plain HTTP only to this machine; a file that fails a check sends nothing. A shared workspace file can set none of
   these keys. `canopy health`, when the operator runs it and never in a tick or a run, asks the git
   URL canopy was installed from, as its own install metadata records it, which commit a branch is at (`git

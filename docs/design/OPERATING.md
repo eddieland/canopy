@@ -313,10 +313,11 @@ its route as canopy spells it, with the status it was answered with, never the p
 the body, and never joining a trace a client names. A span holds canopy's own facts (ids, kinds, statuses, counts,
 cost), never text canopy read, which is untrusted and may be private (TRUST_MODEL T2). Spans go to
 `<state_dir>/traces.jsonl`, readable by the operator alone, as OTLP JSON for a collector they run to read, or, with
-`traces = "otlp"`, are posted to the OTLP/HTTP endpoint the operator names: in batches, following no redirect, with the
-headers a hosted backend asks for read from the operator's own `telemetry-headers` file, never config, and dropped when
-the endpoint does not take them, so a collector that is down costs a span, never a step (D132). While traces are on,
-each line of `canopy.log` names the trace and span it was logged in, which no caller can set.
+`traces = "otlp"`, are posted to the OTLP/HTTP endpoint the operator names, or the URL they name for spans: in gzipped
+batches, following no redirect, with the headers a hosted backend asks for read from the operator's own
+`telemetry-headers` file, never config, and dropped when the endpoint does not take them, so a collector that is down
+costs a span, never a step (D132). While traces are on, each line of `canopy.log` names the trace and span it was
+logged in, which no caller can set.
 
 **Metrics.** `telemetry.metrics` does the same for metrics: how many runs of each role ended and how, how long they ran,
 what they cost, and their tokens, by model; each tick, how long it and each of its steps took, and its decisions, made

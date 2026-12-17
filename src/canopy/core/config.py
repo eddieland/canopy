@@ -1486,9 +1486,13 @@ def _otlp_endpoint(value: str) -> str:
     """Refuse an OTLP endpoint that is not a plain `http` or `https` URL with a host, as `_ui_url` refuses.
 
     Returns:
-        `value`, without a trailing `/`, for `/v1/traces` to follow.
+        `value`, without a trailing `/`, for `/v1/traces` to follow, or to post to as written.
     """
     return _ui_url(value).rstrip("/")
+
+
+#: An OTLP/HTTP endpoint's URL, `http` or `https`, with a host, and no user part, query, or fragment.
+OtlpUrl = Annotated[StrictStr, AfterValidator(_otlp_endpoint)]
 
 
 #: How many attributes `telemetry.resource` may add, and how long each name and value may be.
@@ -1568,7 +1572,12 @@ class Telemetry(Section):
     metrics: Annotated[Metrics, Scope.PRIVATE] = "off"
     #: An OTLP/HTTP endpoint's base URL, such as a collector's `http://localhost:4318`: spans go to `/v1/traces` under
     #: it, and metrics to `/v1/metrics`. Read only while `traces` or `metrics` is `otlp`, which needs it.
-    endpoint: Annotated[Annotated[StrictStr, AfterValidator(_otlp_endpoint)] | None, Scope.PRIVATE] = None
+    endpoint: Annotated[OtlpUrl | None, Scope.PRIVATE] = None
+    #: The URL spans are posted to, as written, in place of `/v1/traces` under `endpoint`, for a backend that takes each
+    #: signal at a URL of its own.
+    traces_endpoint: Annotated[OtlpUrl | None, Scope.PRIVATE] = None
+    #: The URL metrics are posted to, as written, in place of `/v1/metrics` under `endpoint`.
+    metrics_endpoint: Annotated[OtlpUrl | None, Scope.PRIVATE] = None
     #: Attributes every span's and metric's resource adds to canopy's own, such as `deployment.environment.name` or
     #: `host.name`: sent as written, so it holds only what the operator chooses to send.
     resource: Annotated[
@@ -1579,9 +1588,15 @@ class Telemetry(Section):
 
     @model_validator(mode="after")
     def _otlp_needs_an_endpoint(self) -> Telemetry:
-        for signal, value in (("traces", self.traces), ("metrics", self.metrics)):
-            if value == "otlp" and self.endpoint is None:
-                msg = f"telemetry.{signal} = 'otlp' needs telemetry.endpoint, the OTLP/HTTP endpoint to send it to"
+        for signal, value, own in (
+            ("traces", self.traces, self.traces_endpoint),
+            ("metrics", self.metrics, self.metrics_endpoint),
+        ):
+            if value == "otlp" and self.endpoint is None and own is None:
+                msg = (
+                    f"telemetry.{signal} = 'otlp' needs telemetry.endpoint, the OTLP/HTTP endpoint to send it to, "
+                    f"or telemetry.{signal}_endpoint"
+                )
                 raise ValueError(msg)
         return self
 
