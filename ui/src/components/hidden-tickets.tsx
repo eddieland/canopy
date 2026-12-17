@@ -14,25 +14,10 @@ import { counted } from '@/lib/descriptions'
 import { stamp } from '@/lib/time'
 
 /**
- * The tickets hidden from the attention list, so a hidden ticket is never mistaken for a quiet one: a muted line per
- * ticket, saying until when, with the button that lists it again, as `canopy hide KEY --undo` does. Nothing while none
- * is hidden. The page shows it in the list's place when hides leave the list empty.
- */
-export function HiddenTickets() {
-    const hidden = useQuery(hiddenTicketsQuery).data
-    if (hidden === undefined || hidden.length === 0) {
-        return null
-    }
-    return (
-        <section className="text-sm text-muted-foreground" aria-label="Hidden tickets">
-            <HiddenList hidden={hidden} />
-        </section>
-    )
-}
-
-/**
- * How many tickets are hidden from the attention list, in the list's header: a button that opens them (`HiddenTickets`)
- * over the page, so the list keeps its height when a hide is made or lapses. Nothing while none is hidden.
+ * How many tickets are hidden from the attention list, so a hidden ticket is never mistaken for a quiet one: a button,
+ * in the list's header, that opens them over the page, each saying until when, with the button that lists it again,
+ * as `canopy hide KEY --undo` does. Over the page, so the list keeps its height when a hide is made or lapses. Nothing
+ * while none is hidden.
  */
 export function HiddenTicketsCount() {
     const hidden = useQuery(hiddenTicketsQuery).data

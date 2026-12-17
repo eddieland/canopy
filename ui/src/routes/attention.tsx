@@ -32,7 +32,7 @@ import { useDismissFinding } from '@/components/dismiss-finding'
 import { EpicLink } from '@/components/epic-link'
 import { FeedbackPlanWaits } from '@/components/feedback-plan-card'
 import { GrantLimits } from '@/components/grant-limits'
-import { HiddenTickets, HiddenTicketsCount } from '@/components/hidden-tickets'
+import { HiddenTicketsCount } from '@/components/hidden-tickets'
 import { useHideTicket } from '@/components/hide-ticket'
 import { Leaf } from '@/components/leaf'
 import { LeftBeforeMerge } from '@/components/left-feedback'
@@ -191,20 +191,18 @@ function AttentionPage() {
         void navigate({ search: { item: next.id } })
     }
 
+    const empty = items?.length === 0 && !clearing
     return (
         <>
-            <PageHeader title="Attention" help={HELP} />
+            {/* With no list to head, the hidden tickets are counted here: a hide's all clear is not one. */}
+            <PageHeader title="Attention" help={HELP} controls={empty ? <HiddenTicketsCount /> : undefined} />
             <HiddenFindings />
-            {items !== undefined && items.length === 0 && !clearing ? (
+            {empty ? (
                 // The page's arrival (`stagger`) brings the all clear in only after the last item's exit, which earned
                 // it: a read that finds the list empty just shows it.
-                <>
-                    {/* With no list to sit under, the hidden tickets are named here: a hide's all clear is not one. */}
-                    <HiddenTickets />
-                    <div className={cn(!cleared && 'animate-none!')}>
-                        <EmptyAttention />
-                    </div>
-                </>
+                <div className={cn(!cleared && 'animate-none!')}>
+                    <EmptyAttention />
+                </div>
             ) : (
                 // Side by side from 48rem of the page's width; under it, the list and the item take turns, full width.
                 <div ref={pane} className="@container">

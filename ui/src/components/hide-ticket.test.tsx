@@ -10,7 +10,7 @@ import { ToastContext } from '@/hooks/use-toast'
 import type { NewToast } from '@/lib/toasts'
 import { renderRouted } from '@/test-utils'
 
-import { HiddenTickets } from './hidden-tickets'
+import { HiddenTicketsCount } from './hidden-tickets'
 import { useHideTicket } from './hide-ticket'
 
 const HIDDEN: HiddenTicket = {
@@ -112,19 +112,20 @@ describe('useHideTicket', () => {
     })
 })
 
-describe('HiddenTickets', () => {
-    it('names each hidden ticket and until when, and lists one again as canopy hide --undo does', async () => {
+describe('HiddenTicketsCount', () => {
+    it('counts the hidden tickets, names each and until when, and lists one again as --undo does', async () => {
         const client = new QueryClient()
         client.setQueryData(keys.hiddenTickets, [HIDDEN])
-        await renderRouted(<HiddenTickets />, { client })
-        const hidden = screen.getByRole('region', { name: 'Hidden tickets' })
+        await renderRouted(<HiddenTicketsCount />, { client })
+        fireEvent.click(screen.getByRole('button', { name: '1 hidden' }))
+        const hidden = screen.getByRole('dialog', { name: 'Hidden tickets' })
         expect(hidden.textContent).toContain('1 ticket hidden from this list.')
         expect(hidden.textContent).toContain('ABC-103')
         expect(hidden.textContent).toContain('until you list it again')
 
         fireEvent.click(within(hidden).getByRole('button', { name: 'List ABC-103 again' }))
         await waitFor(() => {
-            expect(screen.queryByRole('region', { name: 'Hidden tickets' })).toBeNull()
+            expect(screen.queryByRole('button', { name: '1 hidden' })).toBeNull()
         })
         expect(sent).toEqual([{ path: '/api/tickets/ABC-103/hide', body: { undo: true } }])
     })
@@ -132,7 +133,7 @@ describe('HiddenTickets', () => {
     it('shows nothing while no ticket is hidden', async () => {
         const client = new QueryClient()
         client.setQueryData(keys.hiddenTickets, [])
-        const { container } = await renderRouted(<HiddenTickets />, { client })
+        const { container } = await renderRouted(<HiddenTicketsCount />, { client })
         expect(container.textContent).toBe('')
     })
 })
