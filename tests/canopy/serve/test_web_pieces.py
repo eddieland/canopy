@@ -2,7 +2,8 @@
 
 Each piece is listed in the order filed, with where it stands.
 
-Over the mock journal, whose ABC-150 filed three pieces, the first worked by a run, and ABC-154, work found outside it.
+Over the mock journal, whose ABC-150 filed three pieces, the first started by its label, and ABC-154, work found outside
+it.
 """
 
 from __future__ import annotations

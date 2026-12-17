@@ -102,7 +102,7 @@ def test_the_stream_reads_the_same_lists_over_a_long_history(backend: Backend) -
     [tickets] = [e for e in events if isinstance(e, live.TicketsUpdated)]
     # The mock's eight of the day, newest first, the two it landed in October, its feedback plans' seven of eight days
     # before, the rest it landed, then the history's newest.
-    # The split ticket and its first piece, from August, among them by when each was last active.
+    # The split ticket, from May, among them by when it was last active.
     dated = [(t.done_at, t.key) for t in serve_history.TICKETS] + [(at, k) for k, at in mock_splits.ACTIVE.items()]
     landed = [key for _, key in sorted(dated, reverse=True)]
     newest = ["ABC-101", "ABC-104", "ABC-102", "ABC-105", "ABC-099", "ABC-103", "ABC-107", "ABC-100", *landed[:2]]
