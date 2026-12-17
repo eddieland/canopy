@@ -98,6 +98,18 @@ so while a cost is set each subagent gets a row of its own, marked `subagent`, a
 forty-cent parent of a nine-dollar subagent shouldn't get to hide it. canopy narrows the list before it picks the
 newest, so the count and the link to the newest 500 follow. The bound lives in the address as `?cost=gte:5`.
 
+## Filtering by date
+
+Before `cost` sits `started`: two dates, read as `started` one day `to` another. Fill both and the list holds the
+sessions that started from the first day through the last, both included; fill one and the other end stays open, so
+a lone first day means "since then". Type a date or pick it from the calendar, in whatever order your system writes
+dates. "Sometime last week" is a perfectly good memory of a session, and this is the filter for it.
+
+The days are your calendar's, midnight to midnight on your clock, not UTC's. A subagent stays under the session it
+ran for, whenever it started, since a conversation that began at 23:50 is still one conversation. Put the last day
+before the first and the fields turn red and the list says so, rather than quietly showing nothing. The range lives
+in the address as `?from=2026-10-01&to=2026-10-08`, and works with the words, the cost, and every other filter.
+
 Search, the box at the top of every page, finds sessions too, among everything else in the journal, 20 of each kind:
 see [Search](overview#search). Each of its session panels has a `find in Sessions` link that brings the same words
 here. The command line has the same list, `canopy sessions` for yours and

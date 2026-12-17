@@ -11,8 +11,9 @@ from typing import Annotated, Final
 
 from fastapi import APIRouter, Query
 from fastapi.exceptions import RequestValidationError
+from pydantic import AwareDatetime  # noqa: TC002  FastAPI reads a parameter's annotation when the route is made.
 
-from canopy.core import session_list
+from canopy.core import db, session_list
 from canopy.serve import search, session_views
 from canopy.serve.api.deps import BackendDep
 from canopy.serve.schema.sessions import SessionList, SessionsWhose
@@ -65,6 +66,14 @@ def sessions(
         float | None,
         Query(ge=0, allow_inf_nan=False, description="List only the sessions that cost at least this, in dollars."),
     ] = None,
+    started_from: Annotated[
+        AwareDatetime | None,
+        Query(description="List only the sessions that started at this moment or after it."),
+    ] = None,
+    started_before: Annotated[
+        AwareDatetime | None,
+        Query(description="List only the sessions that started before this moment."),
+    ] = None,
     limit: Annotated[
         int,
         Query(ge=1, le=session_list.MAX_LISTED, description="How many sessions to list at most, newest first."),
@@ -75,7 +84,9 @@ def sessions(
     With `q`, the newest whose title holds every word, subagents' among them; at `text`, those whose title and one
     message hold every word, the best match first, each with a snippet. With `directory`, only those that ran in
     it; one `sessions.exclude` names lists none. With a bound on the cost, only those whose own cost, a subagent's
-    apart, is within every bound given, a subagent's in a row of its own. Each outside canopy carries the command that
+    apart, is within every bound given, a subagent's in a row of its own. With `started_from` or `started_before`,
+    only those that started within them, each a moment with its offset, a subagent's under the one it ran for
+    whenever it started; a span that ends before it starts lists none. Each outside canopy carries the command that
     reopens it in the runtime, and each of canopy's the run that made it. While `sessions.search` is `off` it lists
     none. A query of too many words is a 422, as the search's is.
     """
@@ -86,6 +97,10 @@ def sessions(
         session_list.CostBound("gte", cost_gte) if cost_gte is not None else None,
     )
     costs = [bound for bound in bounds if bound is not None]
+    started = session_list.Started(
+        since=db.format_time(started_from) if started_from is not None else None,
+        until=db.format_time(started_before) if started_before is not None else None,
+    )
     with backend.open() as ctx:
         try:
             return session_views.listed(
@@ -95,6 +110,7 @@ def sessions(
                 archived=archived,
                 directory=directory,
                 costs=costs,
+                started=started,
                 limit=limit,
             )
         except search.BadQueryError as e:
