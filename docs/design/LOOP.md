@@ -178,7 +178,7 @@ of `attention.md` and the `text` format, and the Slack sink escapes it (§20).
 | `approved` | approved, not merged | attention: ready to merge |
 | `merged` | every unit's PR merged, and no other repository left to change (§18) | mark ticket `done` in the journal; humans handle the tracker transition, which canopy may say on the ticket (§46) |
 | `needs_human` | `needs_human_label` present, no authorized reply newer than it | wait |
-| `human_replied` | authorized reply newer than the label or past the comment cursor, or an operator message newer than the message cursor | dispatch `resume` pointing at the reply; the worker removes the label |
+| `human_replied` | authorized reply newer than the label, or past the comment cursor with no label, or an operator message newer than the message cursor | dispatch `resume` pointing at the reply; the worker removes the label |
 
 The attention these rows name, but `needs_author`'s and `flaky_rerun`'s, which are judgment, is the harness's, raised
 from its cause (§14); the overseer records `wait` there.
