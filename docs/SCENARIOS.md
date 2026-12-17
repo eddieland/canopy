@@ -203,6 +203,12 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   Expect your one pending review to hold its earlier comments and body, with canopy's body below yours, and canopy's
   comment and reply added. Stage again: expect nothing added twice. This is the fakes' stand-in checked against
   GitHub: that a pending comment reads back its `line` or `originalLine`, and a pending reply its `replyTo`.
+- **S90. One feedback plan for a round, approved by item** (M54). With `policy.feedback_plan = "approve"`, on one of
+  the loop's PRs, have a coworker and a bot each leave review comments. Expect one feedback plan covering both, no
+  `resume` yet. Before approving it, add a comment and turn a check red: expect the plan marked stale, naming both
+  changes, and one new plan after `policy.feedback_quiet_minutes`. Approve it from the PR's page with one item unticked:
+  expect the `resume` that follows to address exactly the ticked items, and the left one offered again in the next
+  plan.
 
 ### Notifications and notices
 
@@ -308,6 +314,12 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   packs and loose objects down) and how long that tick's `upkeep` step took, then no look again within
   `git_every_hours`. With `[pools.idle_cmd]` naming `bazel clean --expunge`, and a slot idle `idle_after_days`, expect
   its output base gone and the next run there building cold; a leased slot's untouched.
+- **S91. What a run changed, shown** (M69). On a toy ticket, expect the worker's run page to show the diff it pushed,
+  the same change GitHub's compare of the run's two commits shows, with its commits under it. Leave a review comment:
+  the `resume`'s page shows only the fix. A joint run shows each repository's diff; a worker held by a checklist shows
+  the stretch under its answers; with `trust.review_replies = "post"`, the PR's page shows its threads on the diff;
+  after a flaky kick, the run's diff still reads, and the PR's runs list shows the branch's commits run by run with the
+  kick between them, matching `git log` of the branch.
 
 ### Telemetry
 
@@ -420,6 +432,9 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   size within a quarter of the runtime's database and each search within 0.25 s, the thresholds stage 0 measured
   against, and record them in `MEASUREMENTS.md` beside its 2026-11-10 section. Run it again once the record has grown
   a lot.
+- **S92. The kept diffs over a week** (M69). After a week of `canopy loop` against the real queue, record in
+  `MEASUREMENTS.md` beside its 2026-11-10 M69 section: the disk the kept diff files take per run and per day, apart
+  from the run's other files, and how many runs kept none and why (`canopy show run:ID` and the run's Diff panel say).
 
 ## Retired
 
