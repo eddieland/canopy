@@ -11,6 +11,10 @@
 An unattended, local agent loop that takes a ticket from your issue tracker to a green, reviewed PR, and keeps it there
 until you merge it.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/eddieland/canopy/main/docs/logo.png" width="350" alt="canopy logo"/>
+</p>
+
 Start a ticket in canopy, or label it in your tracker. canopy can plan the work first and revise the plan with you until
 it is right, before any worker spends a run on code. Then it implements the plan and opens the PR, and keeps the PR
 moving: it fixes red CI, brings in a base that moved, and answers review comments, each in a fresh run on the same
