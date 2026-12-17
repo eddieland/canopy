@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import json
 import os
 import re
@@ -55,6 +56,8 @@ class _Endpoint(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.headers.get("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
         body = json.loads(raw) if raw else {}
         status = _Endpoint.status
         headers = {k.lower(): v for k, v in self.headers.items()}
@@ -115,6 +118,7 @@ def test_spans_are_posted_as_otlp_json_to_the_endpoints_traces_path(tmp_path: Pa
         tracing.configure(tmp_path, "off")
     [heard] = _Endpoint.heard
     assert (heard.method, heard.path, heard.content_type) == ("POST", tracing.TRACES_PATH, "application/json")
+    assert heard.headers["content-encoding"] == "gzip"
     assert span_names(heard) == ["state", "tick"]
     assert not (tmp_path / tracing.TRACES_FILE_NAME).exists()
 
@@ -143,6 +147,29 @@ def test_an_endpoint_that_is_down_fails_the_batch_and_nothing_else(tmp_path: Pat
 def test_otlp_without_an_endpoint_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"needs telemetry\.endpoint"):
         tracing.configure(tmp_path, "otlp")
+
+
+def test_a_signals_own_url_is_posted_to_as_written_in_place_of_its_path_under_the_endpoint(
+    scenario: Scenario,
+) -> None:
+    with endpoint() as url:
+        own = {"traces_endpoint": f"{url}/otlp/spans", "metrics_endpoint": f"{url}/otlp/metrics/"}
+        scenario.configures("private", telemetry={"traces": "otlp", "metrics": "otlp", **own})
+        scenario.tick()
+        tracing.configure(scenario.env.state_dir, "off")
+        metrics.configure(scenario.env.state_dir, "off")
+        status = scenario.operator("status").out
+    assert {h.path for h in _Endpoint.heard} == {"/otlp/spans", "/otlp/metrics/"}
+    assert f"{url}/otlp/spans" in status
+    assert f"{url}/otlp/metrics/" in status
+
+
+def test_otlp_with_neither_an_endpoint_nor_its_own_url_is_refused(scenario: Scenario) -> None:
+    with endpoint() as url:
+        scenario.configures("private", telemetry={"traces": "otlp", "metrics": "otlp", "traces_endpoint": url})
+        refused = scenario.operator("status", code=2)
+    assert "telemetry.metrics = 'otlp' needs telemetry.endpoint" in refused.err + refused.out
+    assert "or telemetry.metrics_endpoint" in refused.err + refused.out
 
 
 def test_a_proxy_the_environment_names_is_not_used(tmp_path: Path) -> None:
@@ -311,6 +338,7 @@ def test_without_a_headers_file_posts_carry_no_credential(tmp_path: Path) -> Non
     assert set(heard.headers) <= {
         "accept-encoding",
         "connection",
+        "content-encoding",
         "content-length",
         "content-type",
         "host",

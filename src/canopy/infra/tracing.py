@@ -267,21 +267,22 @@ def configure(
     traces: Traces,
     endpoint: str | None = None,
     *,
+    url: str | None = None,
     resource: Mapping[str, str] | None = None,
     headers_file: Path | None = None,
 ) -> None:
     """Turn this process's tracing on or off, as `traces` says, as every command does when it opens its workspace.
 
-    `otlp` sends spans to `endpoint`, an OTLP/HTTP endpoint's base URL, which config requires for it, each post
+    `otlp` sends spans to `url`, if given, or under `endpoint`, an OTLP/HTTP endpoint's base URL, each post
     carrying the headers in `headers_file`, if there is one (`otlp_headers`). Every span's
     resource names this workspace (`otlp.resource`), with the operator's own `resource` attributes. Turned on, the
     process's first span continues the trace `TRACEPARENT` names, if its parent passed one. A second call with the same
     settings, as each of `canopy _mcp`'s tool calls makes, changes nothing.
 
     Raises:
-        ValueError: `traces` is `otlp` and `endpoint` names none.
+        ValueError: `traces` is `otlp` and neither `url` nor `endpoint` names one.
     """
-    target = destination(state_dir, traces, endpoint)
+    target = destination(state_dir, traces, endpoint, url=url)
     # The resource is a setting only while spans go somewhere: off is off, whatever workspace it is in.
     # The headers file is read only while posting: a file the operator keeps for `otlp` changes nothing else.
     headers = headers_file if traces == "otlp" else None
@@ -295,14 +296,16 @@ def configure(
             _tracing.start(settings)
 
 
-def destination(state_dir: Path, traces: Traces, endpoint: str | None) -> str | None:
+def destination(state_dir: Path, traces: Traces, endpoint: str | None, *, url: str | None = None) -> str | None:
     """Where `traces` sends a workspace's spans: a file's path, an endpoint's URL, or nowhere.
+
+    `otlp` sends them to `url`, the signal's own URL, as written, or else to the signal's path under `endpoint`.
 
     Returns:
         The path or the URL, or None while traces are off.
 
     Raises:
-        ValueError: `traces` is `otlp` and `endpoint` names none.
+        ValueError: `traces` is `otlp` and neither `url` nor `endpoint` names one.
     """
     match traces:
         case "off":
@@ -310,8 +313,10 @@ def destination(state_dir: Path, traces: Traces, endpoint: str | None) -> str | 
         case "file":
             return str(state_dir / TRACES_FILE_NAME)
         case "otlp":
+            if url:
+                return url
             if not endpoint:
-                msg = "telemetry.traces = 'otlp' needs telemetry.endpoint"
+                msg = "telemetry.traces = 'otlp' needs telemetry.endpoint or telemetry.traces_endpoint"
                 raise ValueError(msg)
             return endpoint.rstrip("/") + TRACES_PATH
 

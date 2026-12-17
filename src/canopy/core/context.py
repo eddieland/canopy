@@ -42,6 +42,7 @@ def open_at(start: Path, runner: procs.Runner, *, migrate: bool = True) -> Conte
         ws.state_dir,
         telemetry.traces,
         telemetry.endpoint,
+        url=telemetry.traces_endpoint,
         resource=telemetry.resource,
         headers_file=headers,
     )
@@ -49,6 +50,7 @@ def open_at(start: Path, runner: procs.Runner, *, migrate: bool = True) -> Conte
         ws.state_dir,
         telemetry.metrics,
         telemetry.endpoint,
+        url=telemetry.metrics_endpoint,
         resource=telemetry.resource,
         headers_file=headers,
     )

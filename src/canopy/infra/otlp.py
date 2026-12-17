@@ -1,22 +1,23 @@
 """Spans in OTLP's JSON encoding, their exporters, and how any signal is appended to a file or posted to an endpoint.
 
 The encoding is OTLP/JSON's export request: what an OpenTelemetry Collector's `otlpjsonfile` receiver reads from a file,
-a request per line, and what an OTLP/HTTP endpoint takes as `application/json`. `otlp_metrics` encodes metrics the same
-way, through `append_line` and `Poster`. Only `tracing` and `metrics` import these modules, and only once their signal
-is on, since importing them loads OpenTelemetry's SDK.
+a request per line, and what an OTLP/HTTP endpoint takes as `application/json`, gzipped. `otlp_metrics` encodes metrics
+the same way, through `append_line` and `Poster`. Only `tracing` and `metrics` import these modules, and only once their
+signal is on, since importing them loads OpenTelemetry's SDK.
 
 Each exporter tells its `exports.Ledger` how each export went, and `SpanBatcher` each span its queue had no room for,
 so what was lost is counted and `canopy status` can say whether each signal is taken.
 
-`Poster` is the harness's one network call (TRUST_MODEL T2): made only to the endpoint the operator names in their own
+`Poster` is the harness's one network call (TRUST_MODEL T2): made only to the endpoints the operator names in their own
 config, carrying canopy's spans and metrics and nothing else, through no proxy and following no redirect, so they reach
-that endpoint or none. Its one credential is the headers the operator writes in their own file (`otlp_headers`), which
-go to that endpoint alone, and over plain HTTP only to this machine.
+those URLs or none. Its one credential is the headers the operator writes in their own file (`otlp_headers`), which go
+to those URLs alone, and over plain HTTP only to this machine.
 """
 
 from __future__ import annotations
 
 import contextlib
+import gzip
 import ipaddress
 import json
 import logging
@@ -238,8 +239,10 @@ class Poster:
             return False
         posted = Request(  # noqa: S310  (config holds the URL to http or https)
             self.url,
-            data=json.dumps(request, separators=(",", ":")).encode(),
-            headers={**self._headers, "Content-Type": "application/json"},
+            # gzip, which every OTLP/HTTP endpoint takes: a batch of spans is mostly repeated names, and shrinks to a
+            # fraction, which a hosted backend's ingest is metered by.
+            data=gzip.compress(json.dumps(request, separators=(",", ":")).encode()),
+            headers={**self._headers, "Content-Type": "application/json", "Content-Encoding": "gzip"},
             method="POST",
         )
         try:
