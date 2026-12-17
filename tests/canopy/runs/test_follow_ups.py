@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import os
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -545,6 +546,41 @@ def pieces_line(scenario: Scenario) -> str:
     """What `canopy show` on the parent says of its split's pieces."""
     [line] = [line for line in scenario.operator("show", KEY).out.splitlines() if line.startswith("Pieces of")]
     return line
+
+
+def test_start_pieces_starts_the_open_unstarted_pieces_in_the_order_filed_and_never_work_found(
+    scenario: Scenario,
+    git_pool: GitPool,
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """ROADMAP M74: `canopy start KEY --pieces` starts each piece left as `canopy start` starts one, and no other."""
+    pieces = [FOLLOW_UP, "PROJ-15", "PROJ-16", "PROJ-17"]
+    scenario.run(worker=pushes(created={**dict.fromkeys(pieces), "PROJ-18": None}, pieces=pieces))
+    # Work found outside the ticket is no piece of its split, so a parent with only that has none to start.
+    assert scenario.operator("start", FOLLOW_UP, "--pieces", code=1).err.startswith(
+        "Error: start refused (no_pieces): ",
+    )
+    unlabeled = [ticket_line(k) for k in (FOLLOW_UP, "PROJ-15", "PROJ-17", "PROJ-18")]
+    tracker_says(connector_state, *unlabeled, ticket_line("PROJ-16", "closed", closed_as="declined"))
+    asked = observe.Request(tickets=[observe.AskedTicket("PROJ-16")])
+    observe.observe(ctx.conn, ctx.config, ctx.runner, ctx.config.connect.tracker(), asked, log=logs.for_tick(None))
+    scenario.operator("start", "PROJ-15")
+    # Never from inside one of canopy's own runs, where it starts none.
+    with mock.patch.dict(os.environ, {conversation.RUN_ID_ENV: "7"}):
+        refused = scenario.operator("start", KEY, "--pieces", code=1).err
+    assert refused.startswith("Error: start refused (inside_run): ")
+    assert conversation.start_of(scenario.conn, FOLLOW_UP) is None
+
+    out = scenario.operator("start", KEY, "--pieces").out
+    assert out.splitlines()[0] == f"Started 2 pieces of {KEY}'s split, in the order filed: PROJ-14 then PROJ-17."
+    started = records.select(records.Start).order_by("rowid").all(scenario.conn)
+    assert [s.subject_id for s in started] == ["PROJ-15", FOLLOW_UP, "PROJ-17"]
+    assert conversation.start_of(scenario.conn, "PROJ-18") is None
+    assert pieces_line(scenario) == "Pieces of its split (4): every one started or closed"
+    refused = scenario.operator("start", KEY, "--pieces", code=1).err
+    assert refused.startswith(f"Error: start refused (none_left): every piece of {KEY}'s split is started or closed")
+    assert "--pieces takes no other option" in scenario.operator("start", KEY, "--pieces", "--plan", code=2).err
 
 
 def test_a_follow_up_is_asked_for_hourly_oldest_attempt_first_and_left_after_a_few_misses(

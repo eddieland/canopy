@@ -1,6 +1,7 @@
 """The tickets canopy has a record of, and the operator's verbs on one: start, stop, reply, send, forget, grant, choose.
 
-Choosing is of the persona or the model one of the ticket's agents runs in or on.
+Choosing is of the persona or the model one of the ticket's agents runs in or on. A split's pieces left are started
+in one action, each as a ticket is (ROADMAP M74).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from fastapi import APIRouter, HTTPException
 from canopy.core import conversation, db, passed_reviews, personas, plans, ticket_models
 from canopy.core.vocab import PlanSetting
 from canopy.infra import lock, logs
-from canopy.runs import drafts
+from canopy.runs import drafts, follow_ups
 from canopy.runtime.report import ModelList
 from canopy.serve import views
 from canopy.serve.api.deps import BackendDep
@@ -29,6 +30,7 @@ from canopy.serve.schema.ticket import (
     GrantRequest,
     LeftSendRequest,
     LeftSent,
+    PiecesStarted,
     Started,
     StartRequest,
     Stopped,
@@ -124,6 +126,29 @@ def start(key: TicketKey, backend: BackendDep, body: StartRequest | None = None)
         running_run=run.id if run is not None else None,
         running_private=run.private if run is not None else None,
     )
+
+
+@router.post(
+    "/tickets/{key}/pieces/start",
+    operation_id="startPieces",
+    summary="Start the pieces of a ticket's split left to start",
+    responses=REFUSED,
+)
+def start_pieces(key: TicketKey, backend: BackendDep) -> PiecesStarted:
+    """`canopy start KEY --pieces`: start each piece of the ticket's split not yet started, in the order filed.
+
+    Each is started as `canopy start` starts a ticket, privately, all in one transaction: a refusal starts none.
+    Refused `inside_run` inside canopy's own ticks and runs, `no_pieces` for a ticket whose runs filed none, and
+    `none_left` when every piece is started or closed. Work found outside the ticket is never started here.
+    """
+    ref = ticket_ref(key, "start")
+    with backend.open() as ctx:
+        try:
+            started = follow_ups.start_pieces(ctx.conn, ctx.config, ref.id, repo=ctx.repo, channel=WEB)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    _log.info("pieces started", extra={"ticket": ref.id, "pieces": started, "channel": WEB})
+    return PiecesStarted(started=started)
 
 
 @router.post("/tickets/{key}/stop", operation_id="stopTicket", summary="Stop a ticket", responses=REFUSED)

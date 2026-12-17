@@ -217,6 +217,11 @@ def cmd_notice(click_ctx: click.Context, text: str | None, duration: str | None,
     "Give it again for a review on each, side by side.",
 )
 @click.option("--plan", is_flag=True, help="Plan it first: its implement waits on a plan you approve.")
+@click.option(
+    "--pieces",
+    is_flag=True,
+    help="Start every piece of REF's split not yet started, in the order filed, each as a ticket is started.",
+)
 @click.pass_context
 def cmd_start(
     click_ctx: click.Context,
@@ -227,6 +232,7 @@ def cmd_start(
     chosen: tuple[str, ...],
     models: tuple[str, ...],
     plan: bool,
+    pieces: bool,
 ) -> int:
     """Work a ticket privately, or with --review have canopy review someone else's PR.
 
@@ -237,6 +243,10 @@ def cmd_start(
 
     With --plan, a planner writes down how the work will be done first, and nothing is implemented until you approve
     it with `canopy plan KEY --approve`, whatever `policy.plan` says.
+
+    With --pieces, REF is a ticket whose split was filed as follow-ups (ROADMAP M74): every piece not yet labeled,
+    started, worked, or closed is started, in the order filed, each privately as a ticket is. Work its workers found
+    outside it is never started so. It takes no other option.
 
     --persona NAME, one `canopy personas` lists, is the persona of the ticket's next worker run alone, or its planner's
     with --plan, as `canopy persona KEY NAME --next` sets it; the runs after it take the ticket's override or
@@ -259,6 +269,10 @@ def cmd_start(
         raise click.UsageError("--notes is for a PR's review, with --review")
     if models and not review:
         raise click.UsageError("--model is for a PR's review, with --review; a ticket's is `canopy model KEY MODEL`")
+    if pieces:
+        if review or plan or chosen:
+            raise click.UsageError("--pieces takes no other option: each piece is started as a ticket is")
+        return _start_pieces(click_ctx, subject)
     if review:
         if plan:
             raise click.UsageError("--plan is for a ticket; a PR's review has no plan")
@@ -305,6 +319,28 @@ def _start_ticket(click_ctx: click.Context, subject: Ref, persona: str | None, *
         click.echo(f"Run {run.id} ({run.kind}, {kind}) is still working it.")
     else:
         click.echo("The next tick picks it up. Follow it with `canopy show`; answer questions with `canopy reply`.")
+    return 0
+
+
+def _start_pieces(click_ctx: click.Context, subject: Ref) -> int:
+    ctx = open_context(click_ctx)
+    if subject.kind != conversation.TICKET:
+        raise CliError(
+            f"start refused (unsupported): --pieces is for a ticket's split, and {subject} is a {subject.kind}",
+        )
+    try:
+        started = follow_ups.start_pieces(ctx.conn, ctx.config, subject.id, repo=ctx.repo, channel=CLI)
+    except conversation.Refused as r:
+        raise CliError(f"start refused ({r.guard}): {r.reason}") from None
+    logs.for_tick(None).info("pieces started", extra={"ticket": subject.id, "pieces": started})
+    count = f"{len(started)} {'piece' if len(started) == 1 else 'pieces'}"
+    click.echo(f"Started {count} of {subject}'s split, in the order filed: {' then '.join(started)}.")
+    click.echo("Each is worked privately, as any ticket you start: workers read it and write nothing to it.")
+    click.echo(
+        "Each is blocked by the one before it in the tracker. For a started ticket that order is the overseer's to "
+        "keep: canopy holds no private ticket for its blockers in code.",
+    )
+    click.echo("The next tick picks them up. Follow each with `canopy show`; answer questions with `canopy reply`.")
     return 0
 
 

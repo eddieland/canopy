@@ -748,7 +748,8 @@ reader, so no table repeats them.
   of its split` and how many are left to start, then a row per piece in the order filed, the order they land in: a dot
   in a run state's color (`blocked`'s for one left to start, which waits on the operator, `running`'s once started,
   `done`'s for one closed done, `stopped`'s for one closed otherwise), its key, its repository, and where it stands in
-  words at the right. A ticket never split has no such section.
+  words at the right. While any piece is left, `Start the N left` under the rows asks once, saying what it does, then
+  starts each privately in order. A ticket never split has no such section.
 - **The tickets list**: where the ticket stands (`TicketState`), the key, the phase, the `public` or `private` chip,
   the title in the free column, and the age. Where it stands is the running run or `waiting on you`, each with its
   run's dot, else `done` or `open` with the dot of a run that ended so, so every row has a dot and the column is never

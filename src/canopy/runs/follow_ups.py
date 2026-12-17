@@ -8,7 +8,9 @@ outside its own and name them in its result's `created` field, each with the rep
 result, and raises `follow_up_unrecorded` (`unrecorded`) until the run's ticket is done or forgotten. A recorded
 follow-up authorizes nothing: the run's close tells the sinks once (`follow_ups.filed`, DESIGN §20); a label or the
 operator's start authorizes it, as any ticket. What became of it the tracker source records as it reads it, asked for
-each one not seen closed (`ask`, `note_read`), and `fates` reads back with its first run.
+each one not seen closed (`ask`, `note_read`), and `fates` reads back with its first run. The follow-ups filed as
+pieces of a split (`pieces`) are started by the operator in one action, those left in the order filed
+(`start_pieces`), each as `canopy start` starts a ticket.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Set as AbstractSet
     from datetime import datetime
+
+    from canopy.core.config import Config
 
 #: Where a run's stored result keeps the entries `_run` refused: the valid keys, and how many were not valid keys.
 STORED: Final = "follow_ups_unrecorded"
@@ -295,6 +299,40 @@ def pieces(conn: sqlite3.Connection, parent: str) -> list[Fate]:
         Each piece, with what became of it, in the order filed, which is the order they are worked in.
     """
     return [f for f in fates(conn, parent) if f.reason is FollowUpReason.PIECE]
+
+
+def start_pieces(conn: sqlite3.Connection, config: Config, parent: str, *, repo: str, channel: str) -> list[str]:
+    """Start every piece of `parent`'s split left to start, in the order filed, as `canopy start` starts a ticket (M74).
+
+    Each is started privately through `conversation.start`, in one transaction, so a refusal starts none. A piece
+    started, labeled, worked, or seen closed is left as it is, and work its worker found outside the ticket, filed as no
+    piece, is never started here: that is the operator's choice, one ticket at a time.
+
+    Returns:
+        The keys of the pieces started, in the order filed.
+
+    Raises:
+        Refused: `inside_run` inside one of canopy's own ticks or runs, `no_pieces` for a ticket whose runs filed no
+            piece, `none_left` when every piece is started or closed, and what `conversation.start` refuses.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        found = pieces(conn, parent)
+        if not found:
+            raise conversation.Refused(
+                "no_pieces",
+                f"no run of {parent} filed a piece of its split; work it found outside the ticket is started one "
+                "ticket at a time",
+            )
+        left = [f.key for f in found if f.left]
+        if not left:
+            raise conversation.Refused(
+                "none_left",
+                f"every piece of {parent}'s split is started or closed: {', '.join(f.key for f in found)}",
+            )
+        for key in left:
+            conversation.start(conn, config, conversation.Ref(conversation.TICKET, key), repo=repo, channel=channel)
+    return left
 
 
 def ask(conn: sqlite3.Connection, now: datetime, *, room: int, skip: AbstractSet[str]) -> list[str]:

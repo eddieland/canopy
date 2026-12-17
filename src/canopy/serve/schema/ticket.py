@@ -229,6 +229,13 @@ class Started(Model):
     """Whether that run is private; a public one may still write to the ticket."""
 
 
+class PiecesStarted(Model):
+    """What starting a split's pieces did (ROADMAP M74): the pieces started, each as a ticket is, in order."""
+
+    started: list[str]
+    """The keys of the pieces started, in the order filed."""
+
+
 class StopRequest(Model):
     """A stop, and whether to end the running run now, as `canopy stop --now` does."""
 

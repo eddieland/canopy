@@ -45,6 +45,7 @@ import type {
     MemoryUnpinned,
     NoticeChanged,
     PauseChanged,
+    PiecesStarted,
     PlanChanged,
     PlanSaved,
     PlanThreadView,
@@ -99,6 +100,14 @@ export async function signOut(): Promise<Session> {
  */
 export async function startTicket(key: string, chosen?: StartRequest): Promise<Started> {
     return unwrap(await api.POST('/api/tickets/{key}/start', { params: { path: { key } }, body: chosen }))
+}
+
+/**
+ * `canopy start KEY --pieces`: every piece of the ticket's split that no label, run, or start has started and the
+ * tracker has not closed, started privately as `canopy start` starts one, in the order filed.
+ */
+export async function startPieces(key: string): Promise<PiecesStarted> {
+    return unwrap(await api.POST('/api/tickets/{key}/pieces/start', { params: { path: { key } } }))
 }
 
 /** `canopy stop`, or `canopy stop --now` with `now`, which also ends the run working it. */
