@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -11,7 +12,7 @@ import pytest
 from canopy.cli import sessions as sessions_cli
 from canopy.cli.main import main
 from canopy.core import db, records, runtime_sessions, session_list
-from canopy.core.session_list import CostBound, MadeBy
+from canopy.core.session_list import CostBound, MadeBy, Started
 from canopy.runtime.report import ModelUse, SessionPage, SessionSpend
 from tests.canopy.helpers import in_run
 
@@ -84,6 +85,7 @@ def listed(
     limit: int = session_list.LISTED,
     model: str | None = None,
     costs: Sequence[CostBound] = (),
+    started: Started | None = None,
 ) -> list[Listed]:
     """The sessions a list holds."""
     return list(
@@ -98,6 +100,7 @@ def listed(
             limit=limit,
             model=model,
             costs=costs,
+            started=started,
         ).sessions,
     )
 
@@ -201,6 +204,36 @@ def test_a_list_held_to_a_cost_holds_the_sessions_within_it_each_on_a_line_of_it
     assert tree(listed(conn, costs=[CostBound("gte", 2.0)], archived=True)) == ["ses_gone", "ses_sub", "ses_dear"]
     assert tree(listed(conn, costs=[CostBound("gte", 1.0)], words=["dear"])) == ["ses_dear"]
     assert listed(conn, costs=[CostBound("gt", 3.0)]) == []
+
+
+def test_a_list_held_to_a_span_holds_the_sessions_that_started_in_it_each_subagents_under_it(
+    conn: sqlite3.Connection,
+) -> None:
+    read(
+        conn,
+        kept("ses_early", "Early", minute=1),
+        kept("ses_mid", "Middle", minute=5),
+        # A subagent is part of the session it ran for: under it whenever it started, and never listed apart.
+        kept("ses_sub", "Its subagent", minute=9, parent="ses_mid"),
+        kept("ses_late", "Late", minute=10, cost=2.0),
+        kept("ses_gone", "Archived", minute=5, archived=True),
+    )
+
+    def at(minute: int) -> str:
+        return db.format_time(db.parse_time("2026-10-24T12:00:00Z") + timedelta(minutes=minute))
+
+    mid = ("ses_mid", ["ses_sub"])
+    # From a moment on, that moment included; before one, that moment left out.
+    assert tree(listed(conn, started=Started(since=at(5)))) == ["ses_late", mid]
+    assert tree(listed(conn, started=Started(until=at(5)))) == ["ses_early"]
+    assert tree(listed(conn, started=Started(since=at(5), until=at(10)))) == [mid]
+    assert tree(listed(conn, started=Started(since=at(8), until=at(10)))) == []
+    # With the list's other filters: the archived, a cost, and a title's words.
+    assert tree(listed(conn, started=Started(until=at(10)), archived=True)) == ["ses_gone", mid, "ses_early"]
+    assert tree(listed(conn, started=Started(since=at(5)), costs=[CostBound("gte", 1.0)])) == ["ses_late"]
+    assert tree(listed(conn, started=Started(since=at(5)), words=["subagent"])) == ["ses_sub"]
+    # A span that ends before it starts holds none.
+    assert listed(conn, started=Started(since=at(10), until=at(1))) == []
 
 
 def test_a_list_narrowed_to_a_model_holds_the_sessions_asked_for_it_or_served_by_it(conn: sqlite3.Connection) -> None:

@@ -1,4 +1,4 @@
-"""`canopy latency`: how long an external event waited for the tick that acted on it, and its run (DESIGN §39)."""
+"""`canopy latency`: how long an external event waited for the tick that acted on it (DESIGN §39, ROADMAP M39)."""
 
 from __future__ import annotations
 
@@ -16,12 +16,14 @@ from canopy.loop import latency
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from canopy.loop.latency import By, KindLatency, Latencies
+    from canopy.loop.latency import By, KindLatency, Latencies, RunLatency
 
 #: The table's columns after the kind, each right-aligned to the widest of its heading and its values.
 _COLUMNS: Final = ("items", "acted", "by poll", "not acted", "backfilled", "median", "p90", "from observed")
-#: The second table's columns after the kind: the items the acting tick started a run for, and their wait to it.
-_RUN_COLUMNS: Final = ("ran", "median", "p90", "from observed")
+#: The answered table's columns after the kind: the items a run answered, and their wait to its start.
+_ANSWER_COLUMNS: Final = ("ran", "median", "p90", "from observed")
+#: The runs table's columns after the kind, aligned as `_COLUMNS` are.
+_RUN_COLUMNS: Final = ("runs", "asked", "ask median", "ask p90", "events", "event median", "event p90", "from observed")
 #: The seconds in a minute and in an hour.
 _MINUTE, _HOUR = 60, 3600
 #: How the table names each kind of item.
@@ -69,8 +71,13 @@ def cmd_latency(click_ctx: click.Context, *, days: int, by: By | None, as_json: 
     read of their kind on their PR or ticket first observed that were made before canopy observed any item of their
     kind, as when a release begins to read one.
 
-    A second table measures the same items to the run that answered them: the first worker's run the acting tick
-    started on their ticket. Ran counts the items whose tick started one; a tick that only waited started none.
+    Then the events a run answered, per kind of event: Ran counts those whose acting tick started a run on their
+    ticket, timed to that run's start. A tick that only waited started none.
+
+    Then each kind of run a live tick started: a worker's, a review, a revision, or a chore. Asked counts the runs the
+    overseer asked for, timed from its ask to the run's start; the harness's own record no ask. Events counts the
+    external events whose acting tick started a run of that kind on their ticket, the first it started there, timed
+    from the event's time at its source, and from observed, to that run's start.
     """
     ctx = open_context(click_ctx)
     found = latency.measure(ctx.conn, datetime.now(UTC), days, by)
@@ -87,22 +94,27 @@ def render(found: Latencies) -> list[str]:
     days = f"{found.days} day{'s' if found.days != 1 else ''}"
     head = f"External events over {days}, since {since_text(found.since)}: how long each waited for a tick to act."
     rows = [*found.kinds, found.total]
-    names = [_name(k) for k in rows]
-    lines = [head, "", *_table("kind", names, _COLUMNS, [_cells(r) for r in rows])]
+    lines = [head, "", *_table("kind", [_name(k) for k in rows], rows)]
     if found.by is not None:
         buckets = found.buckets
-        cells = [_cells(b.total) for b in buckets]
-        lines.extend(["", *_table(_BY_HEADS[found.by], [b.at for b in buckets], _COLUMNS, cells)])
+        lines.extend(["", *_table(_BY_HEADS[found.by], [b.at for b in buckets], [b.total for b in buckets])])
+    runs = [*found.runs, *(() if found.runs_total is None else (found.runs_total,))]
     lines.extend(
         [
             "",
-            "To the start of the run that tick started on the item's ticket, for the items it started one for:",
+            "Of those, the events whose acting tick started a run on their ticket: how long each waited for its start.",
             "",
-            *_table("kind", names, _RUN_COLUMNS, [_run_cells(r) for r in rows]),
+            *_aligned("kind", [_name(k) for k in rows], _ANSWER_COLUMNS, [_answer_cells(r) for r in rows]),
+            "",
+            f"Runs started over {days}: how long each waited from its ask, and the events it answered from theirs.",
+            "",
+            *_aligned("run kind", [r.kind for r in runs], _RUN_COLUMNS, [_run_cells(r) for r in runs]),
             "",
             "Latency runs from the item's time at its source; from observed, from when canopy first observed it.",
             "A check or status run has no source time: its latency is unknown, and the total's reads the other kinds.",
             "Backfilled: made before canopy read its kind, and first observed by its first read; in no other column.",
+            "Asked: the runs the overseer asked for, timed from the ask; the harness's own record no ask.",
+            "Events: those whose acting tick started a run of the kind on their ticket, timed to its start.",
         ],
     )
     return lines
@@ -124,19 +136,23 @@ def duration_text(seconds: float | None) -> str:
     return f"{sign}{whole // _HOUR}h{whole % _HOUR // _MINUTE:02d}m"
 
 
-def _table(
-    heading: str,
-    names: Sequence[str],
-    columns: Sequence[str],
-    cells: Sequence[Sequence[str]],
-) -> list[str]:
-    """A table of `cells`, a row for each of `names` in its first column under `heading`, then `columns`.
+def _table(heading: str, names: Sequence[str], rows: Sequence[KindLatency]) -> list[str]:
+    """A table of `rows`, each named in its first column, under `heading`, with its counts and durations after.
 
     Returns:
         Its heading line, then a line per row.
     """
-    width = max(len(heading), *(len(n) for n in names))
-    widths = [max(len(c), *(len(r[i]) for r in cells)) for i, c in enumerate(columns)]
+    return _aligned(heading, names, _COLUMNS, [_cells(r) for r in rows])
+
+
+def _aligned(heading: str, names: Sequence[str], columns: Sequence[str], cells: Sequence[Sequence[str]]) -> list[str]:
+    """A table of `cells`, a row each, named in its first column under `heading`, each value under its column.
+
+    Returns:
+        Its heading line, then a line per row.
+    """
+    width = max([len(heading), *(len(n) for n in names)])
+    widths = [max([len(c), *(len(r[i]) for r in cells)]) for i, c in enumerate(columns)]
     lines = [f"{heading:<{width}}" + "".join(f"  {c:>{w}}" for c, w in zip(columns, widths, strict=True))]
     lines.extend(
         f"{n:<{width}}" + "".join(f"  {v:>{w}}" for v, w in zip(r, widths, strict=True))
@@ -164,11 +180,25 @@ def _cells(row: KindLatency) -> tuple[str, ...]:
     )
 
 
-def _run_cells(row: KindLatency) -> tuple[str, ...]:
-    # The row's values after its name, in `_RUN_COLUMNS`' order.
+def _answer_cells(row: KindLatency) -> tuple[str, ...]:
+    # The row's values after its name, in `_ANSWER_COLUMNS`' order.
     return (
         str(row.ran),
         duration_text(row.run_median),
         duration_text(row.run_p90),
         duration_text(row.run_observed_median),
+    )
+
+
+def _run_cells(row: RunLatency) -> tuple[str, ...]:
+    # A runs row's values after its kind, in `_RUN_COLUMNS`' order.
+    return (
+        str(row.runs),
+        str(row.asked),
+        duration_text(row.ask_median),
+        duration_text(row.ask_p90),
+        str(row.events),
+        duration_text(row.event_median),
+        duration_text(row.event_p90),
+        duration_text(row.event_observed_median),
     )

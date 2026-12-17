@@ -201,11 +201,12 @@ def _review_one(
     )
 
 
-def spawn_review(ctx: Context, recorded: records.RecordedRun) -> None:
-    """Start the review `recorded` names, as its tick does once the overseer's run has ended (DESIGN §40).
+def spawn_review(ctx: Context, recorded: records.RecordedRun, *, slot_later: bool = False) -> None:
+    """Start the review `recorded` names, as its tick does, as it is asked for or once the overseer's run has ended.
 
     Every guard is checked again, and the review's decision recorded as it starts, or its refusal as one at the ask
-    would be.
+    would be (DESIGN §40). With `slot_later`, a pool with no slot to lease leaves it recorded, for the tick's start
+    after the overseer.
     """
     one, context = review_start.recorded_request(recorded)
     tick_id = recorded.tick_id
@@ -214,18 +215,34 @@ def spawn_review(ctx: Context, recorded: records.RecordedRun) -> None:
     try:
         started = review_start.start(ctx, tick_id=tick_id, request=one, context=context, spawning=recorded.id)
     except review_start.Refusal as r:
+        if _slot_later(recorded, r, slot_later=slot_later):
+            return
         recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED)
         tick = db.get_tick(ctx.conn, tick_id)
         if tick is not None:
             _record_refused(ctx, tick, one, r)
         return
-    recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
     rationale = truncate(f"review run {started.run_id}: {one.sha} in {started.slot}{in_persona}{on_context}")
     db.record_decision(ctx.conn, tick_id, one.ticket, review_start.DISPATCH_ACTION, rationale, pr=one.pr)
     logs.for_tick(tick_id).info(
         "review started",
         extra={"pr": one.pr, "review_run_id": started.run_id, "pid": started.pid, "persona": one.persona},
     )
+
+
+def _slot_later(recorded: records.RecordedRun, r: review_start.Refusal, *, slot_later: bool) -> bool:
+    """Whether `r` leaves `recorded` recorded, for the tick's start after the overseer: with `slot_later`, no slot.
+
+    Returns:
+        True when it does, and it was logged.
+    """
+    if not (slot_later and r.guard == recorded_runs.NO_SLOT):
+        return False
+    logs.for_tick(recorded.tick_id).info(
+        "no slot for a recorded run yet",
+        extra={"recorded_run_id": recorded.id, "reason": r.reason},
+    )
+    return True
 
 
 def _record_refused(
@@ -403,21 +420,23 @@ def review_revise(ctx: Context, request: ReviewRevise) -> Outcome[RevisionStarte
     )
 
 
-def spawn_revision(ctx: Context, recorded: records.RecordedRun) -> None:
-    """Start the revision `recorded` names, as its tick does once the overseer's run has ended (DESIGN §40).
+def spawn_revision(ctx: Context, recorded: records.RecordedRun, *, slot_later: bool = False) -> None:
+    """Start the revision `recorded` names, as its tick does, as it is asked for or once the overseer's run has ended.
 
     Every guard is checked again, and the revision's decision recorded as it starts, or its refusal as one at the ask
-    would be.
+    would be (DESIGN §40). With `slot_later`, a pool with no slot to lease leaves it recorded, for the tick's start
+    after the overseer.
     """
     request = ReviewRevise.model_validate(recorded_runs.request_of(recorded))
     tick_id, run_id, pr = recorded.tick_id, request.run, recorded.pr_url
     try:
         started = revise.begin(ctx, tick_id=tick_id, run_id=run_id, spawning=recorded.id)
     except review_start.Refusal as r:
+        if _slot_later(recorded, r, slot_later=slot_later):
+            return
         recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED)
         _revision_refused(ctx, tick_id, run_id, pr, r)
         return
-    recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
     rationale = truncate(f"revision run {started.run_id} of review run {run_id}'s draft in {started.slot}")
     db.record_decision(ctx.conn, tick_id, None, review_start.DISPATCH_ACTION, rationale, pr=pr)
     logs.for_tick(tick_id).info(

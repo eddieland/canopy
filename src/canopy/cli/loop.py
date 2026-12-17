@@ -214,6 +214,8 @@ def _print_connectors(ctx: Context) -> None:
             click.echo(f"  {s.name}  {s.kind}  never ran")
             continue
         how = f"{s.latest.status}: {s.latest.missed}" if s.latest.missed else str(s.latest.status)
+        if s.latest.reused_by is not None:
+            how += f", read for tick {s.latest.reused_by}"
         ages = [f"oldest observation {attention.age(s.oldest)} old"] if s.oldest is not None else []
         if s.through is not None:
             # An artifact store's feed is read past a cursor, never whole: its one observation is how far.
