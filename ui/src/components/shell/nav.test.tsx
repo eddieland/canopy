@@ -81,6 +81,7 @@ const REPORTS = [
     'Connectors',
     'Reviews',
     'Plans',
+    'Trials',
     'Skills',
     'Tools',
 ] as const
@@ -156,6 +157,7 @@ describe('Nav', () => {
         ['Connectors', '/reports/connectors?days=30', REPORTS],
         ['Reviews', '/reports/reviews?days=30', REPORTS],
         ['Plans', '/reports/plans?days=90', REPORTS],
+        ['Trials', '/reports/trials?until=2026-10-31', REPORTS],
         ['Skills', '/reports/skills?days=30', REPORTS],
         ['Tools', '/reports/tools?days=30', REPORTS],
     ] as const)('marks %s current on its own page, not the section over it', async (page, at, opened) => {

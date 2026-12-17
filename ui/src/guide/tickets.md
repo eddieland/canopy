@@ -335,7 +335,8 @@ implement, into the trial's arms, and leaves the rest to its control. A drawn ti
 model you didn't pick never sneaks up on you: **trial arm** when its workers run on one of the arms, and **trial
 control** when they run on what they would have without the trial, the baseline the arms are measured against. Hover
 the chip for what that means: the model the ticket keeps for its life, the trial named by its last day, and the
-`canopy trial report worker --until DAY` that compares the arms. An arm's worker row says so too, as
+`canopy trial report worker --until DAY` that compares the arms, which the
+[Trials page](reports#the-trials-page) shows too. An arm's worker row says so too, as
 `runtime.trials.worker: until=DAY`; a control's names whatever chose its model as usual, which is the point of a
 control.
 

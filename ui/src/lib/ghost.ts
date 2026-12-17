@@ -170,6 +170,13 @@ export const GHOST_TIPS = {
         "Grimoire: tokens are like engrams. You don't notice them until they're on the bill.",
         "Dear Traveler, the bars went up again. I've seen Cabal walls go up slower.",
     ],
+    '/reports/spend_/router': [
+        'Eyes up, Guardian. You asked for auto. Something answered. This page says what.',
+        "Field report: the router sent one run to two models. Even a fireteam doesn't split loot like that.",
+        'Grimoire: a router is a Cryptarch. You hand over the engram and find out later what it was.',
+        'Scanning... the colors changed mid-month. The provider rerolled. No one was consulted.',
+        'Dear Traveler, the high variant picked the same model as the low one. I have questions.',
+    ],
     '/reports/checklist': [
         'Eyes up, Guardian. The checklist. Like a raid briefing, except the workers actually listen.',
         'Grimoire: an item always n/a guards a planet nobody visits. Reword it or let it go.',
@@ -211,6 +218,13 @@ export const GHOST_TIPS = {
         'Grimoire: strict is a locked door. Lenient is the same door, propped open with a chair.',
         'Scanning... no resumes after that approval. Clean run, Guardian.',
         'Dear Traveler, a plan sent back twice. Third time, it walked out of the Darkness on its own.',
+    ],
+    '/reports/trials': [
+        'Eyes up, Guardian. A ticket drawn into an arm. It did not volunteer. None of us did.',
+        'Field report: the control did nothing new, on purpose. Hardest job in the fireteam.',
+        'Grimoire: under ten tickets is a rumor. Over ten is intel. Act on intel.',
+        "Scanning... an override on a trial ticket. That's a thumb on the scale, Guardian.",
+        'Dear Traveler, the cheap arm won on cost and lost on resumes. A draw. Trials have those.',
     ],
     '/reports/skills': [
         'Eyes up, Guardian. A skill offered to every run and loaded by none. Dead weight in the pack.',

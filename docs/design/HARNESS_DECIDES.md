@@ -90,12 +90,13 @@ Every item the overseer recorded but three is the harness's, raised from its cau
 rests on is stale (§14). No item hangs on the overseer recording it again: none can flap (MEASUREMENTS 2026-10-13) or
 go because a tick could not read its cause, and nothing needs to tell a partial tick from a whole one.
 
-The overseer keeps the three that are judgment: `needs_author`, `multi_repo`, and `notice_rerun` (§8). It records each
-once, about a ticket, naming what it is about, and the harness holds it whatever later ticks record, until the cursor
-passes the item a `needs_author` names, a newer run of the check a `notice_rerun` names is observed, the operator
-answers on the ticket after a `needs_author` or `multi_repo` (a tracker reply is not theirs), or the ticket is done or
-stopped. One naming nothing that could end it is refused (`unnamed`). The block lists them with what each names, so
-none is recorded twice; the overseer drops one only by moving a cursor past what it names.
+The overseer keeps the four that are judgment: `needs_author`, `multi_repo`, `notice_rerun`, and `flaky_rerun` (§8,
+§23). It records each once, about a ticket, naming what it is about, and the harness holds it whatever later ticks
+record, until the cursor passes the item a `needs_author` names, a newer run of the check a `notice_rerun` or
+`flaky_rerun` names is observed, the operator answers on the ticket after a `needs_author`, `multi_repo`, or
+`flaky_rerun` (a tracker reply is not theirs), or the ticket is done or stopped. One naming nothing that could end it is
+refused (`unnamed`). The block lists them with what each names, so none is recorded twice; the overseer drops one only
+by moving a cursor past what it names.
 
 ### What the overseer is left
 

@@ -21,8 +21,9 @@ if TYPE_CHECKING:
 
     from canopy.setup.doctor import Finding
 
-#: How wide the status and the check's name are printed, so the findings line up.
+#: How wide the status is printed, so the check names line up.
 _STATUS_WIDTH: Final = 6
+#: How wide a check's name is printed at least; a longer name widens every line's, keeping a space after the longest.
 _CHECK_WIDTH: Final = 14
 
 
@@ -50,12 +51,12 @@ def cmd_doctor(click_ctx: click.Context, *, as_json: bool) -> int:
 
 
 def render(found: Sequence[Finding]) -> list[str]:
-    """The findings as `canopy doctor` prints them: one line each, its fix after what it found.
+    """The findings as `canopy doctor` prints them: one line each, what it found lined up, its fix after.
 
     Returns:
         Its lines, without line ends.
     """
+    width = max([_CHECK_WIDTH, *(len(f.check) + 1 for f in found)])
     return [
-        f"{f.status:<{_STATUS_WIDTH}}{f.check:<{_CHECK_WIDTH}}{f.found}" + (f". Fix: {f.fix}" if f.fix else "")
-        for f in found
+        f"{f.status:<{_STATUS_WIDTH}}{f.check:<{width}}{f.found}" + (f". Fix: {f.fix}" if f.fix else "") for f in found
     ]

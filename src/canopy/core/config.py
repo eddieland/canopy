@@ -1491,6 +1491,22 @@ def _otlp_endpoint(value: str) -> str:
     return _ui_url(value).rstrip("/")
 
 
+def _otlp_signal_url(value: str) -> str:
+    """Refuse a signal's own OTLP URL as `_otlp_endpoint` refuses an endpoint.
+
+    Returns:
+        `value` as written, a trailing `/` kept, since it is posted to as it stands.
+    """
+    _ui_url(value)
+    return value
+
+
+#: An OTLP/HTTP endpoint's base URL, `http` or `https`, with a host, and no user part, query, or fragment.
+OtlpUrl = Annotated[StrictStr, AfterValidator(_otlp_endpoint)]
+#: One signal's OTLP/HTTP URL, refused as `OtlpUrl` is and kept as written.
+OtlpSignalUrl = Annotated[StrictStr, AfterValidator(_otlp_signal_url)]
+
+
 #: How many attributes `telemetry.resource` may add, and how long each name and value may be.
 MAX_RESOURCE_ATTRIBUTES: Final = 32
 MAX_RESOURCE_KEY: Final = 128
@@ -1567,8 +1583,14 @@ class Telemetry(Section):
     #: as traces are: how many runs and ticks ended, how long they took, what they cost, and how many are at work.
     metrics: Annotated[Metrics, Scope.PRIVATE] = "off"
     #: An OTLP/HTTP endpoint's base URL, such as a collector's `http://localhost:4318`: spans go to `/v1/traces` under
-    #: it, and metrics to `/v1/metrics`. Read only while `traces` or `metrics` is `otlp`, which needs it.
-    endpoint: Annotated[Annotated[StrictStr, AfterValidator(_otlp_endpoint)] | None, Scope.PRIVATE] = None
+    #: it, and metrics to `/v1/metrics`. Read only while `traces` or `metrics` is `otlp`, which needs it or that
+    #: signal's own URL below.
+    endpoint: Annotated[OtlpUrl | None, Scope.PRIVATE] = None
+    #: The URL spans are posted to, as written, in place of `/v1/traces` under `endpoint`, for a backend that takes each
+    #: signal at a URL of its own.
+    traces_endpoint: Annotated[OtlpSignalUrl | None, Scope.PRIVATE] = None
+    #: The URL metrics are posted to, as written, in place of `/v1/metrics` under `endpoint`.
+    metrics_endpoint: Annotated[OtlpSignalUrl | None, Scope.PRIVATE] = None
     #: Attributes every span's and metric's resource adds to canopy's own, such as `deployment.environment.name` or
     #: `host.name`: sent as written, so it holds only what the operator chooses to send.
     resource: Annotated[
@@ -1579,9 +1601,15 @@ class Telemetry(Section):
 
     @model_validator(mode="after")
     def _otlp_needs_an_endpoint(self) -> Telemetry:
-        for signal, value in (("traces", self.traces), ("metrics", self.metrics)):
-            if value == "otlp" and self.endpoint is None:
-                msg = f"telemetry.{signal} = 'otlp' needs telemetry.endpoint, the OTLP/HTTP endpoint to send it to"
+        for signal, value, own in (
+            ("traces", self.traces, self.traces_endpoint),
+            ("metrics", self.metrics, self.metrics_endpoint),
+        ):
+            if value == "otlp" and self.endpoint is None and own is None:
+                msg = (
+                    f"telemetry.{signal} = 'otlp' needs telemetry.endpoint, the OTLP/HTTP endpoint to send it to, "
+                    f"or telemetry.{signal}_endpoint"
+                )
                 raise ValueError(msg)
         return self
 

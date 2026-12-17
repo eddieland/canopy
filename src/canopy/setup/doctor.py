@@ -41,6 +41,10 @@ TREEHOUSE_INSTALL: Final = (
 TRACKER_ROLES: Final[Sequence[agent_models.Role]] = ("worker", "planner")
 #: What a check that needs the config says when it did not load.
 _NO_CONFIG: Final = "the config did not load"
+#: How many config keys that start a missing program are named before the rest are counted.
+_KEYS_NAMED: Final = 2
+#: The options of `env` that take their argument as the next word, so that word is not the program it runs.
+_ENV_TAKES_A_WORD: Final = frozenset({"-u", "--unset", "-C", "--chdir"})
 
 
 @dataclass(frozen=True)
@@ -170,20 +174,23 @@ def _runtime(runner: procs.Runner, cfg: Config) -> Finding:
     Returns:
         The finding: a `fail` for a program missing or a release too old or unread, a `warn` for a deprecated version.
     """
-    missing: dict[str, str] = {}
+    missing: dict[str, list[str]] = {}
     for _, key, words in sandbox_health.commands(cfg):
         if (word := _program(words)) is not None and not _on_path(word):
-            missing.setdefault(word, key)
-    if missing:
-        said = "; ".join(f"`{word}`, which {key} starts, is not on PATH" for word, key in missing.items())
-        return Finding("runtime", "fail", said, "install it, or correct the template that names it")
+            missing.setdefault(word, []).append(key)
+    problems = [f"`{word}`, which {_keys(keys)}, is not on PATH" for word, keys in missing.items()]
+    fixes = ["install it, or correct the template that names it"] if missing else []
     version = cfg.runtime.version
     found = release.installed(runner, version=version)
     if found.problem is not None:
-        return Finding("runtime", "fail", f"the runtime's release could not be read: {found.problem}", found.upgrade)
-    if found.too_old:
+        problems.append(f"the runtime's release could not be read: {found.problem}")
+        fixes.append(found.upgrade)
+    elif found.too_old:
         said = f"the runtime is {found.found}, older than {found.least}, the oldest runtime.version {version} runs"
-        return Finding("runtime", "fail", said, found.upgrade)
+        problems.append(said)
+        fixes.append(found.upgrade)
+    if problems:
+        return Finding("runtime", "fail", "; ".join(problems), "; ".join(fixes))
     said = f"runtime.version {version}, release {found.found}; every command's program is on PATH"
     deprecated = implementation.deprecation(version)
     if deprecated is not None:
@@ -360,14 +367,33 @@ def _sandbox(runner: procs.Runner, cfg: Config) -> Finding:
 
 
 def _program(words: Sequence[str]) -> str | None:
-    """The program a command's `words` run: the first, or, after `env`, the first that is no option or assignment.
+    """The program a command's `words` run: the first, or, after `env`, the first not an option, its value, or NAME=X.
 
     Returns:
         The program's word, or None when `env` names none. A template is never empty: `command_words` refuses one.
     """
     if Path(words[0]).name != "env":
         return words[0]
-    return next((w for w in words[1:] if not w.startswith("-") and "=" not in w), None)
+    rest = iter(words[1:])
+    for word in rest:
+        if word in _ENV_TAKES_A_WORD:
+            next(rest, None)
+        elif not word.startswith("-") and "=" not in word:
+            return word
+    return None
+
+
+def _keys(keys: Sequence[str]) -> str:
+    """Name the config keys that start one program: each of two or fewer, or the first and how many more.
+
+    Returns:
+        The keys and the verb that follows them, such as `chores.a.cmd and 7 more start`.
+    """
+    if len(keys) == 1:
+        return f"{keys[0]} starts"
+    if len(keys) <= _KEYS_NAMED:
+        return f"{' and '.join(keys)} start"
+    return f"{keys[0]} and {len(keys) - 1} more start"
 
 
 def _on_path(word: str) -> bool:

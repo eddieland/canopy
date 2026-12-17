@@ -55,6 +55,9 @@ from tests.conftest import HERMETIC_GIT, CanopyEnv, GitPool, executable, git, us
 #: slot's own directory first on the import path.
 WRAPPER: Final = Path(sys.executable).parent / "canopy-sandbox"
 ROLES: Final = ("worker", "setup", "chore", "review", "overseer")
+#: The private address ranges every shipped template denies an allowed name resolving to: RFC 1918, shared (CGNAT,
+#: as Tailscale uses), and IPv6 unique-local.
+PRIVATE_RANGES: Final = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
 FAKES: Final = Path(__file__).resolve().parents[1] / "fakes"
 SRT_PACKAGE: Final = "@anthropic-ai/sandbox-runtime"
 #: Quotes, a line break, and what a shell would expand: the command must receive it as it was given (§5 item 3).
@@ -258,6 +261,7 @@ def test_a_worker_runs_under_a_policy_made_for_its_slot(sandbox: Sandbox, tmp_pa
     assert filesystem["denyWrite"] == [str(p) for p in protected]
     assert "#" not in json.dumps(call["settings"])
     assert call["settings"]["network"]["allowedDomains"][0] == "api.anthropic.com"
+    assert call["settings"]["network"]["deniedResolvedAddresses"] == list(PRIVATE_RANGES)
     # git's own variables are the run's git's to set, in the run's worktrees only; it is first on PATH, and readable.
     bin_dir = str(Path(tmp).parent / "bin")
     assert call["env"].pop("PATH").split(os.pathsep)[0] == bin_dir
@@ -276,6 +280,14 @@ def test_a_worker_runs_under_a_policy_made_for_its_slot(sandbox: Sandbox, tmp_pa
     }
     assert Path(tmp).parent.parent == sandbox.runs_root()
     assert list(sandbox.runs_root().iterdir()) == []  # the policy and the temp directory are gone
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_every_template_keeps_allowed_names_out_of_the_private_network(role: str) -> None:
+    """A name a template allows cannot resolve to a private address: srt denies only loopback and its kind itself."""
+    template = json.loads((canopy_sandbox.TEMPLATES / f"{role}.json").read_text(encoding="utf-8"))
+
+    assert template["network"]["deniedResolvedAddresses"] == list(PRIVATE_RANGES)
 
 
 def test_a_joint_runs_desk_names_every_worktree_it_links_to(sandbox: Sandbox, tmp_path: Path) -> None:

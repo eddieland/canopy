@@ -778,19 +778,31 @@ class _World:
             return found
         seen = self.observed[key]
         label = next((x for x in labels_of(seen) if x["name"] == self.ctx.config.tracker.needs_human_label), None)
-        replied = False
+        comments = self.comments.get(key, [])
+        repliers = set(self.ctx.config.trust.authorized_repliers)
+        # Without the label, an authorized replier's tracker comment past the `comment` cursor is a reply: the one the
+        # claims check takes for a `resume` for `reply` (§35), every comment when the cursor is unset, as there.
+        replied = (
+            label is None
+            and record is not None
+            and any(
+                c.source == "tracker" and c.author in repliers and item_numbers.newer(c.number, record.comment_cursor)
+                for c in comments
+            )
+        )
         if label is not None:
             # Without label history, the worker's question comment is the reference point (DESIGN §17).
-            comments = self.comments.get(key, [])
             since = label.get("added_at") or next(
                 (c.commented_at for c in reversed(comments) if c.source == "worker"),
                 None,
             )
-            repliers = set(self.ctx.config.trust.authorized_repliers)
-            replied = since is not None and any(
+            answered = since is not None and any(
                 c.source == "tracker" and c.author in repliers and c.commented_at > since for c in comments
             )
-            if not replied:
+            # While the label is on, only a reply newer than it counts, so `needs_human` and `human_replied` never
+            # both hold.
+            replied = answered
+            if not answered:
                 found.append(Phase.NEEDS_HUMAN)
         # A comment on one of its artifacts that is authority is a reply as an operator message is (DESIGN §38).
         authors = frozenset(self.ctx.config.artifacts.authorized_authors)
