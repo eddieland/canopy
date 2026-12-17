@@ -5,9 +5,9 @@ start its review at the PR's head, wait, or end the request. It reads as the ove
 repository of the workspace, or in one with no clone, ends `unknown_repo`, observed or not; one the `vcs` source left
 stale, or never read, waits on it, recorded as stale; a merged or closed one ends so; one whose head has its `done`
 review already, in each persona owed one, ends `reviewed`, as the `review-run` tool's refusal ends it; one with a review
-running in each persona still owed, or a draft, waits; any other starts. The rows go in `request_derivations`, and the
-harness acts on those it takes (`loop.harness_reviews`); a request on one of the loop's own PRs stays the overseer's,
-with the derivation beside it in shadow.
+running in each persona still owed waits; any other starts, a draft too, since the operator asked for its review. The
+rows go in `request_derivations`, and the harness acts on those it takes (`loop.harness_reviews`); a request on one
+of the loop's own PRs stays the overseer's, with the derivation beside it in shadow.
 
 Agreement is computed from those rows and the overseer's decisions about the PR in the same tick, never stored
 (`compare`): a start agrees when the overseer asked for the review, whether a guard then refused it or it started, but
@@ -203,7 +203,7 @@ def _derived(ctx: Context, request: records.ReviewRequest, cutoff: datetime) -> 
         return Derived(request.id, url, RequestAction.END, _ENDS[pr.state])
     if pr.head_sha is None:
         return Derived(request.id, url, RequestAction.WAIT, stale=f"{url}'s head not observed")
-    return _at_head(ctx.conn, request, pr, pr.head_sha)
+    return _at_head(ctx.conn, request, pr.head_sha)
 
 
 def _stale(url: str, pr: records.ObservedPr | None, cutoff: datetime) -> str | None:
@@ -214,11 +214,11 @@ def _stale(url: str, pr: records.ObservedPr | None, cutoff: datetime) -> str | N
     return None
 
 
-def _at_head(conn: sqlite3.Connection, request: records.ReviewRequest, pr: records.ObservedPr, sha: str) -> Derived:
-    """What the harness would do with `request`, whose open PR `pr` a fresh read saw at head `sha`.
+def _at_head(conn: sqlite3.Connection, request: records.ReviewRequest, sha: str) -> Derived:
+    """What the harness would do with `request`, whose open PR a fresh read saw at head `sha`, a draft or not.
 
     Returns:
-        The derivation: an end when the head has its reviews, a wait while they run or on a draft, else a start.
+        The derivation: an end when the head has its reviews, a wait while they run, else a start.
     """
     url = request.pr_url
     runs = review_runs.review_runs_of(conn, url)
@@ -227,8 +227,6 @@ def _at_head(conn: sqlite3.Connection, request: records.ReviewRequest, pr: recor
         return Derived(request.id, url, RequestAction.END, review_requests.REVIEWED, head_sha=sha)
     if not _startable(runs, owed):
         return Derived(request.id, url, RequestAction.WAIT, "a review of it is running", head_sha=sha)
-    if pr.draft:
-        return Derived(request.id, url, RequestAction.WAIT, "a draft", head_sha=sha)
     return Derived(request.id, url, RequestAction.START, head_sha=sha)
 
 
