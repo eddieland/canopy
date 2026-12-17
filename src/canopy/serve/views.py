@@ -35,7 +35,7 @@ from canopy.core import (
 from canopy.core import spend as spending
 from canopy.core.items import fingerprint
 from canopy.core.vocab import ModelsRead, ReviewRunStatus, RunKind, RunStatus
-from canopy.runs import attachments, drafts, worker
+from canopy.runs import attachments, drafts, follow_ups, worker
 from canopy.runs import changes as changes_kept
 from canopy.serve import change_views, checklist_views, desk_views, draft_views, feedback_plan_views, memory_views
 from canopy.serve.schema import (
@@ -80,7 +80,15 @@ from canopy.serve.schema import (
 from canopy.serve.schema.model import AgentModel, TrialDraw
 from canopy.serve.schema.persona import AgentPersona, PersonaChoice
 from canopy.serve.schema.spend import SpendModel
-from canopy.serve.schema.ticket import LeftFeedback, TicketDetail, TicketForget, TicketMembership, Unit
+from canopy.serve.schema.ticket import (
+    LeftFeedback,
+    Piece,
+    PieceState,
+    TicketDetail,
+    TicketForget,
+    TicketMembership,
+    Unit,
+)
 from canopy.serve.transcript_views import raw_output, removed_after, session_transcript
 
 if TYPE_CHECKING:
@@ -808,7 +816,19 @@ def ticket(backend: Backend, ctx: Context, key: str) -> TicketDetail | None:
         left_feedback=[left_feedback(p) for p in _left(ctx, key)],
         desk=desk_views.ticket_desk(backend, ctx, key),
         membership=membership(ctx, key),
+        pieces=[piece(p) for p in follow_ups.pieces(ctx.conn, key)],
     )
+
+
+def piece(found: follow_ups.Fate) -> Piece:
+    """A piece of a ticket's split, as the API sends it: closed once seen closed, else started or not (ROADMAP M74).
+
+    Returns:
+        It, by key, with its repository and where it stands.
+    """
+    state: PieceState = "closed" if found.closed_at is not None else "started" if found.started else "not_started"
+    closed_as = found.closed_as.value if found.closed_as is not None else None
+    return Piece(key=found.key, repo=found.repo, state=state, closed_as=closed_as)
 
 
 def membership(ctx: Context, key: str) -> TicketMembership | None:

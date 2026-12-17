@@ -171,6 +171,12 @@ label or start it, so a split nobody finishes is a few quiet tickets, not a runa
 page approves whole only; the split is a decision worth the page. Once a run is working on the plan, approving it
 again can't switch between whole and split until that run ends.
 
+The parent keeps count. Its page lists the pieces of its split in its Work panel, in the order they were filed, which
+is the order they're meant to land, each opening its own page, with where it stands: not started, started (labeled,
+started in canopy, or worked by a run), or closed, and how when the tracker says. `canopy show KEY` ends its follow-ups
+with the same count and names the ones still waiting on you. Work the worker found outside the ticket is a follow-up
+too, but no piece, so it stays off the list: that one really is optional.
+
 ## Diagrams
 
 A code block fenced as `mermaid` is drawn as the diagram it describes: a flowchart, a sequence diagram, a state

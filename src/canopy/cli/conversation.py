@@ -69,7 +69,7 @@ from canopy.runs import attachments, drafts, feedback_items, feedback_plans, fol
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from canopy.core import records
     from canopy.core.context import Context
@@ -1050,24 +1050,43 @@ def _show_follow_ups(ctx: Context, key: str) -> None:
         return
     click.echo(f"\nFollow-ups ({len(found)}): each is worked only once labeled or started")
     for f in found:
-        said = [f"filed {_FILED_AS.get(f.reason, '')}{attention.age(f.at)} ago by run:{f.run_id}"]
-        if f.labeled_at is not None:
-            said.append(f"labeled {attention.age(f.labeled_at)} ago")
-        if f.first_run_id is not None and f.first_run_at is not None:
-            said.append(f"first run run:{f.first_run_id} {attention.age(f.first_run_at)} ago")
-        if f.labeled_at is None and f.first_run_id is None:
-            said.append("not labeled or started")
-        if f.closed_at is not None:
-            how = f" as {f.closed_as}" if f.closed_as is not None else ""
-            said.append(f"closed{how} {attention.age(f.closed_at)} ago")
-        elif f.misses >= follow_ups.MAX_MISSES:
-            said.append(f"the tracker source could not read it {f.misses} times in a row, so it is no longer asked for")
-        elif f.read_at is None:
-            said.append("not read yet")
-        else:
-            said.append(f"open when read {attention.age(f.read_at)} ago")
         repo = f" ({f.repo})" if f.repo is not None else ""
-        click.echo(f"  {f.key}{repo}  {'; '.join(said)}")
+        click.echo(f"  {f.key}{repo}  {'; '.join(_fate_said(f))}")
+    pieces = [f for f in found if f.reason is FollowUpReason.PIECE]
+    if pieces:
+        click.echo(_pieces_line(pieces))
+
+
+def _fate_said(f: follow_ups.Fate) -> list[str]:
+    """What `show` says became of one follow-up: who filed it and why, how it was started, and where it stands."""
+    said = [f"filed {_FILED_AS.get(f.reason, '')}{attention.age(f.at)} ago by run:{f.run_id}"]
+    if f.labeled_at is not None:
+        said.append(f"labeled {attention.age(f.labeled_at)} ago")
+    if f.started_at is not None:
+        said.append(f"started privately {attention.age(f.started_at)} ago")
+    if f.first_run_id is not None and f.first_run_at is not None:
+        said.append(f"first run run:{f.first_run_id} {attention.age(f.first_run_at)} ago")
+    if not f.started:
+        said.append("not labeled or started")
+    if f.closed_at is not None:
+        how = f" as {f.closed_as}" if f.closed_as is not None else ""
+        said.append(f"closed{how} {attention.age(f.closed_at)} ago")
+    elif f.misses >= follow_ups.MAX_MISSES:
+        said.append(f"the tracker source could not read it {f.misses} times in a row, so it is no longer asked for")
+    elif f.read_at is None:
+        said.append("not read yet")
+    else:
+        said.append(f"open when read {attention.age(f.read_at)} ago")
+    return said
+
+
+def _pieces_line(pieces: Sequence[follow_ups.Fate]) -> str:
+    """How many pieces the ticket's split has, and those not started, in the order filed, which is theirs to work."""
+    left = [p.key for p in pieces if p.left]
+    head = f"Pieces of its split ({len(pieces)})"
+    if not left:
+        return f"{head}: every one started or closed"
+    return f"{head}: {len(left)} not started, {' then '.join(left)}"
 
 
 def _forget_line(forget: records.Forget) -> str:

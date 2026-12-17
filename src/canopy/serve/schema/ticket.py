@@ -17,6 +17,10 @@ from canopy.serve.schema.model import AgentModel, ModelRequest
 from canopy.serve.schema.persona import AgentPersona, PersonaRequest
 from canopy.serve.schema.spend import SpendModel
 
+type PieceState = Annotated[
+    Literal["not_started", "started", "closed"],
+    Field(description="Where a piece of a split stands: left to start, started, or seen closed (ROADMAP M74)."),
+]
 type GrantKind = Annotated[
     Literal["implement", "resume"],
     Field(description="A kind of run a ticket's unit is limited in, which `canopy grant` raises (DESIGN §8, §22)."),
@@ -124,6 +128,20 @@ class TicketMembership(Model):
     """When the operator made it a member."""
 
 
+class Piece(Model):
+    """A piece of a ticket's split (ROADMAP M74): a follow-up its worker filed as part of the ticket's work (§18)."""
+
+    key: str
+    """Its ticket's key, a ticket of the tracker's that canopy may have no record of yet."""
+    repo: str | None = None
+    """The repository its worker named for it; None leaves that to the overseer."""
+    state: PieceState
+    """Whether it is left to start, started (labeled, started privately, or worked by a run), or seen closed, whether
+    or not it was started first."""
+    closed_as: Literal["done", "declined"] | None = None
+    """How it closed, where the tracker says; None while open, or closed and the tracker does not say."""
+
+
 class TicketDetail(Model):
     """One ticket: what `canopy show` prints, and the latest decisions about it."""
 
@@ -168,6 +186,9 @@ class TicketDetail(Model):
     """The operator's own checkout of its branch (DESIGN §18): what a desk would cover, and the desk while open."""
     membership: TicketMembership | None = None
     """The epic it is a member of, and the entries it fulfils; none for a ticket of no epic."""
+    pieces: list[Piece] = []
+    """The pieces of its split its workers filed (ROADMAP M74), in the order filed, which is the order they are worked
+    in; empty for a ticket never split."""
 
 
 class StartRequest(Model):

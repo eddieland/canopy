@@ -313,6 +313,21 @@ test('a ticket the journal does not know offers to start it', async ({ page }) =
     )
 })
 
+test("a split ticket's page lists its pieces in the order filed, each opening its own page", async ({ page }) => {
+    await page.goto('tickets/ABC-150')
+    await settled(page)
+    const pieces = page.getByRole('region', { name: 'Pieces' })
+    await expect(pieces.getByTestId('ticket-pieces-left')).toHaveText('2 of 3 not started')
+    // ABC-154, the work its worker found outside it, is no piece.
+    await expect(pieces.getByRole('listitem')).toHaveText([
+        'ABC-151apistarted',
+        'ABC-152apinot started',
+        'ABC-153apinot started',
+    ])
+    await pieces.getByRole('link', { name: 'ABC-152', exact: true }).click()
+    await expect(page).toHaveURL(/\/tickets\/ABC-152$/u)
+})
+
 test("a ticket's page links to it in the tracker, from tracker.ticket_url, under its title", async ({ page }) => {
     await page.goto('tickets/ABC-102')
     // In the page's header, by its title, not down in a panel.
