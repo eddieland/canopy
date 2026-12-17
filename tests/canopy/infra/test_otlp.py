@@ -159,9 +159,9 @@ def test_a_signals_own_url_is_posted_to_as_written_in_place_of_its_path_under_th
         tracing.configure(scenario.env.state_dir, "off")
         metrics.configure(scenario.env.state_dir, "off")
         status = scenario.operator("status").out
-    assert {h.path for h in _Endpoint.heard} == {"/otlp/spans", "/otlp/metrics"}
+    assert {h.path for h in _Endpoint.heard} == {"/otlp/spans", "/otlp/metrics/"}
     assert f"{url}/otlp/spans" in status
-    assert f"{url}/otlp/metrics" in status
+    assert f"{url}/otlp/metrics/" in status
 
 
 def test_otlp_with_neither_an_endpoint_nor_its_own_url_is_refused(scenario: Scenario) -> None:
