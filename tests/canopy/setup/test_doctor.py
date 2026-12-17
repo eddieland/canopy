@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 
+from canopy.cli import doctor as cli_doctor
 from canopy.cli.main import main
 from canopy.core import config, conversation
 from canopy.runtime.implementation import Version
@@ -121,6 +122,15 @@ def test_a_program_missing_from_many_templates_and_an_old_release_show_in_one_ru
     assert "older than 2.1.4" in str(runtime["found"])
     assert "install it, or correct the template that names it" in str(runtime["fix"])
     assert "2.1.4 or later" in str(runtime["fix"])
+
+
+def test_a_long_check_name_widens_every_line_and_keeps_a_space_after_it() -> None:
+    """A repository's check, `repo` and its name, may be longer than the width the short checks take."""
+    found = [doctor.Finding("config", "ok", "loaded"), doctor.Finding("repo a-long-repository-name", "ok", "cloned")]
+    lines = cli_doctor.render(found)
+    starts = {line.index(text) for line, text in zip(lines, ("loaded", "cloned"), strict=True)}
+    assert len(starts) == 1
+    assert "repo a-long-repository-name cloned" in lines[1]
 
 
 @pytest.mark.usefixtures("treehouse_state", "agent_log")
