@@ -4,7 +4,8 @@ A tick is the overseer's turn, paced by `loop.*`; a poll only reads the world in
 `connect.every_minutes`, so an operator who ticks rarely still has observations as fresh as they ask for. A poll runs
 the sources a tick runs, under the tick lock, so it never overlaps a tick or a `canopy tick` run by hand, and checks the
 drafts the `vcs` run read (DESIGN §29). It records its runs with no tick and raises nothing: the attention list is a
-tick's, and the next tick runs every source again before it records its items.
+tick's, and the next tick runs every source again before it records its items, or takes the read of a poll that
+just ended and read everything it would ask (`connectors.run`).
 """
 
 from __future__ import annotations

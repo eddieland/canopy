@@ -21,8 +21,9 @@ from canopy.core.vocab import (
 )
 from canopy.infra import logs
 from canopy.loop import connectors, poll
-from tests.canopy.helpers import context, reads, waits
+from tests.canopy.helpers import LABEL, context, reads, waits
 from tests.canopy.observation_helpers import artifact_change
+from tests.canopy.scenario_helpers import dispatches
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -530,6 +531,102 @@ def test_a_slack_source_read_short_raises_connector_failed(scenario: Scenario, w
     [failed] = connector_runs.failures(scenario.conn, ticked.tick.id)
     assert failed.detail == "slack (slack) partial: did not read the Slack threads of PROJ-2"
     assert (None, connector_runs.FAILED_REASON) in scenario.attention()
+
+
+def polls(scenario: Scenario) -> None:
+    """Run the loop's poll between ticks, which reads every source."""
+    assert poll.run(context(scenario.env), logs.for_tick(None)) is not None
+
+
+def times_asked(state: Path) -> tuple[int, int]:
+    """How many times the fake connector was asked as `jira`, and as `github`."""
+    return len(asked(state, "jira")), len(asked(state, "github"))
+
+
+def test_a_tick_right_after_a_whole_poll_runs_no_source_and_records_the_poll_it_took(
+    scenario: Scenario,
+    watched: Path,
+) -> None:
+    polls(scenario)
+    polled = runs(scenario)
+    ticked = scenario.tick(*waits(*KEYS))
+    assert ticked.tick.status == "ok"
+    # Each source ran once, for the poll: the tick took its read, and says which on the poll's own row.
+    assert times_asked(watched) == (1, 1)
+    assert [(r.id, r.tick_id, r.reused_by) for r in runs(scenario)] == [(r.id, None, ticked.tick.id) for r in polled]
+    assert connector_runs.read_whole(scenario.conn, ticked.tick.id)
+    assert connector_runs.ran_none(scenario.conn, ticked.tick.id)
+    assert connector_runs.failures(scenario.conn, ticked.tick.id) == []
+    assert f"ago, ok, read for tick {ticked.tick.id};" in scenario.operator("status").out
+
+    # A poll stands in for one tick: the next reads for itself.
+    again = scenario.tick(*waits(*KEYS))
+    assert times_asked(watched) == (2, 2)
+    assert [r.tick_id for r in runs(scenario)[len(polled) :]] == [again.tick.id, again.tick.id]
+    assert not connector_runs.ran_none(scenario.conn, again.tick.id)
+
+
+@pytest.mark.parametrize(
+    ("case", "read"),
+    [
+        pytest.param("older", (2, 2), id="its-poll-ended-longer-ago-than-the-bound"),
+        pytest.param("off", (2, 2), id="the-bound-is-0"),
+        pytest.param("short", (2, 1), id="its-poll-read-less-than-asked"),
+        pytest.param("ticket", (2, 1), id="it-asks-a-ticket-the-poll-was-not-asked"),
+        pytest.param("pr", (1, 2), id="it-asks-a-pr-the-poll-was-not-asked"),
+    ],
+)
+def test_a_tick_reads_a_source_itself_when_its_poll_cannot_stand_in(
+    scenario: Scenario,
+    watched: Path,
+    case: str,
+    read: tuple[int, int],
+) -> None:
+    other = "https://github.com/acme/api/pull/8"
+    if case == "off":
+        scenario.configures("private", connect={"reuse_poll_seconds": 0})
+    if case == "short":
+        plays(watched, jira={"end": {"tickets": ["PROJ-1"]}})
+    polls(scenario)
+    plays(watched)
+    if case == "older":
+        scenario.time_passes(minutes=1.5)
+    if case == "ticket":
+        scenario.seen("PROJ-3")
+    if case == "pr":
+        db.set_unit(scenario.conn, "PROJ-2", str(scenario.env.root), "repo", pr_url=other)
+    ticked = scenario.tick(*waits(*KEYS, *(["PROJ-3"] if case == "ticket" else [])))
+    assert ticked.tick.status == "ok"
+    assert times_asked(watched) == read
+    ran = {r.source for r in runs(scenario) if r.tick_id == ticked.tick.id}
+    taken = {r.source for r in runs(scenario) if r.reused_by == ticked.tick.id}
+    assert (ran, taken) == (
+        {n for n, times in zip(("jira", "github"), read, strict=True) if times == 2},
+        {"jira", "github"} - ran,
+    )
+    # A source read whole again raises nothing, as one taken from a whole poll does not.
+    assert connector_runs.failures(scenario.conn, ticked.tick.id) == []
+    if case == "pr":
+        assert asked(watched, "github")[-1]["request"]["prs"] == [PR, other]
+
+
+def test_a_dispatch_on_a_taken_polls_read_is_refused_once_that_read_is_stale(
+    scenario: Scenario,
+    watched: Path,
+) -> None:
+    """A tick that takes a poll's read takes its age with it: the claims check holds each dispatch to it (§35)."""
+    scenario.configures("private", connect={"max_age_minutes": 2, "every_minutes": 1, "reuse_poll_seconds": 120})
+    plays(watched, jira={"lines": [ticket("PROJ-1", labels=[{"name": LABEL, "added_at": "2026-10-18T09:00:00"}])]})
+    polls(scenario)
+    scenario.time_passes(minutes=1.5)
+    with scenario.ticking() as tick_id:
+        ran = connectors.run(context(scenario.env), tick_id, logs.for_tick(tick_id), dry_run=False)
+        assert set(ran.reused) == {"jira", "github"}
+        assert ran.read == frozenset(), "the poll checked the drafts its read covered"
+        # The overseer's run outlasts what is left of the read's age.
+        scenario.time_passes(minutes=1)
+        said = scenario.overseer(dispatches("PROJ-1"), error=True)
+    assert "PROJ-1 is stale (PROJ-1 last observed" in said.text
 
 
 def test_a_clone_url_reaches_a_connector_without_its_credentials() -> None:

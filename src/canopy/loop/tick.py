@@ -793,9 +793,14 @@ def _start_epic_plans(
 
 
 def _observe(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:
-    """Run the sources: after the reconcile, and before the harness's items, as a failing source raises one (§30)."""
-    with _step(Step.CONNECTORS):
-        drafted.reconcile(ctx, connectors.run(ctx, tick_id, log, dry_run=dry_run).read, log)
+    """Run the sources: after the reconcile, and before the harness's items, as a failing source raises one (§30).
+
+    A source a poll read moments ago is not run again: the tick takes that poll's read (`connectors.run`, DESIGN §6).
+    """
+    with _step(Step.CONNECTORS) as traced:
+        ran = connectors.run(ctx, tick_id, log, dry_run=dry_run)
+        traced.set(reused=len(ran.reused))
+        drafted.reconcile(ctx, ran.read, log)
         # What moved on a waiting feedback plan's PRs, first seen now: its quiet period runs from the newest (§32).
         feedback_plans.note_moves(ctx.conn, ctx.config, ctx.workspace)
 
