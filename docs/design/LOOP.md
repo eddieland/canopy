@@ -26,11 +26,13 @@ in order:
    agent killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every
    pool (§18). Memory proposals expire (§28). A live tick starts the operator's queued tasks (§36). Each source that
    reads runs its connector once, and what it read whole replaces what the journal held; a source that fails changes
-   nothing and the tick goes on (§30). Drafts are checked against what the `vcs` run read (§29). Capacity is
-   `max_workers` less the running runs, review runs, and task runs. If the pool cannot be read or a return fails, the
-   tick fails and the overseer does not run. The tick records the newest journal message it could read, which marks
-   what was acknowledged (§22) and what idle pacing compares against, and records the harness's own attention items
-   (§14).
+   nothing and the tick goes on (§30). A source whose newest run is the loop's poll that read all the tick would ask,
+   ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once, and records which;
+   the claims check still holds each dispatch to the read's age (§35). Drafts are checked against what the `vcs` run
+   read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the pool cannot be read
+   or a return fails, the tick fails and the overseer does not run. The tick records the newest journal message it
+   could read, which marks what was acknowledged (§22) and what idle pacing compares against, and records the
+   harness's own attention items (§14).
 
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can
@@ -117,8 +119,8 @@ A tick is the overseer's turn and costs a model run; a poll only runs the connec
 during each wait the loop runs every source every `connect.every_minutes` after the last read, a tick's or a poll's,
 whatever `loop.interval_minutes` and `loop.min_gap_minutes` are. A poll takes the tick lock, and is skipped, not waited
 for, while a tick holds it; none runs while the loop is paused. It records its runs with no tick and checks the drafts
-its `vcs` run read (§29). It raises no attention item, since the list is a tick's and the next tick runs every source
-again before recording its items.
+its `vcs` run read (§29). It raises no attention item, since the list is a tick's and the next tick reads every source
+again, or takes a whole poll's read (§6 step 3), before recording its items.
 
 A poll that read every source whole ends the wait when a tick would now record or list what the latest tick, as it
 ended, did not: a decision, or a ticket, a row on one, an item past a cursor (§7), a due chore, or a PR the review query

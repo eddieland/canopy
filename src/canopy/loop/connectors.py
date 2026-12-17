@@ -9,6 +9,12 @@ sink's thread is their message, as `canopy reply` records one (§22, `slack_repl
 
 The sources' connectors run side by side, so a tick's read takes as long as its slowest source, not their sum; what
 each printed is recorded on the tick's own thread, in config's order, as it was when they ran one after another.
+
+A tick runs no source whose newest run is the loop's poll that read everything, asked all the tick would ask now, and
+ended within `connect.reuse_poll_seconds` (DESIGN §6): it takes that poll's read as its own, and records so on the
+poll's row. A poll is taken once, so a second tick reads for itself. What the poll read, the claims check still holds
+to its age (§35), and the drafts it covered it already checked: a reused `vcs` read checks none again, so a draft
+recorded after the poll waits for the next read rather than being settled by an older one (§29).
 """
 
 from __future__ import annotations
@@ -16,9 +22,9 @@ from __future__ import annotations
 import contextvars
 import json
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final, assert_never
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Final, assert_never
 from urllib.parse import urlsplit, urlunsplit
 
 from canopy.core import connector_runs, conversation, db, observe, records, review_drafts_manage, sql
@@ -32,7 +38,7 @@ MAX_TICKETS: Final = 1000
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from canopy.core.config import Source
     from canopy.core.context import Context
@@ -45,8 +51,11 @@ class Ran:
 
     #: How each source's run ended, by the source's name, in the order they ran.
     observed: Mapping[str, observe.Observed]
-    #: The PRs the `vcs` run read whole, which the drafts that wait on them are checked against.
+    #: The PRs the `vcs` run read whole, which the drafts that wait on them are checked against; none when the tick
+    #: took a poll's read, whose drafts that poll checked.
     read: frozenset[str]
+    #: The sources whose run a tick took from the loop's poll, each the id of that poll's run, by the source's name.
+    reused: Mapping[str, int] = field(default_factory=dict[str, int])
 
 
 def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bool) -> Ran:
@@ -55,11 +64,12 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
     Each source's request is built first, then every connector runs at once, each on a thread of its own: a run is an
     external process and touches no journal. What each printed is recorded on this thread, the journal's, in config's
     order, each as soon as it and those before it have ended, so the tick waits for the slowest read, not their sum.
-    `tick_id` is the tick running them, or None for the loop's poll between ticks (`poll.run`). In a dry run, the
-    `slack` source records no operator message (D036).
+    `tick_id` is the tick running them, or None for the loop's poll between ticks (`poll.run`). A tick runs no source
+    whose newest run is a poll it may take instead (`_reused`). In a dry run, the `slack` source records no operator
+    message (D036).
 
     Returns:
-        How each source's run ended, and the PRs the `vcs` run read whole.
+        How each source's run ended, the PRs the `vcs` run read whole, and the polls the tick took.
     """
     # No request reads what another source's run records: the `vcs` one reads units, drafts, PRs, and review requests,
     # and the `tracker` run records tickets' observations, comments, and follow-ups.
@@ -67,6 +77,8 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
         _Asked(name, source, SourceKind(source.kind), _request(ctx, name, source))
         for name, source in ctx.config.connect.named().items()
     ]
+    reused = {} if tick_id is None else _reused(ctx, tick_id, asked, log)
+    asked = [a for a in asked if a.name not in reused]
     observed_by: dict[str, observe.Observed] = {}
     read: frozenset[str] = frozenset()
     with ThreadPoolExecutor(max_workers=max(1, len(asked)), thread_name_prefix="canopy-source") as pool:
@@ -89,7 +101,7 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
             # Config allows one source of each kind (`Connect._one_per_kind`), so this is the one `vcs` read.
             if a.kind is SourceKind.VCS:
                 read = observed.whole.prs
-    return Ran(observed_by, read)
+    return Ran(observed_by, read, reused)
 
 
 @dataclass(frozen=True)
@@ -100,6 +112,100 @@ class _Asked:
     source: Source
     kind: SourceKind
     request: observe.Request
+
+
+def _reused(ctx: Context, tick_id: int, asked: Iterable[_Asked], log: logs.TickAdapter) -> dict[str, int]:
+    """Take, for tick `tick_id`, the read of each source in `asked` whose newest run is a poll it may stand in for.
+
+    That poll ended `ok` within `connect.reuse_poll_seconds`, no tick took it before, and its request covers what the
+    tick asks now (`_covers`): a ticket, PR, or repository the poll was not asked about has the tick read the source.
+    The poll's row records the tick that took it, so it stands in for one tick.
+
+    Returns:
+        The id of each poll's run taken, by its source's name.
+    """
+    bound = ctx.config.connect.reuse_poll_seconds
+    if bound == 0:
+        return {}
+    since = datetime.now(UTC) - timedelta(seconds=bound)
+    found: dict[str, int] = {}
+    for a in asked:
+        newest = (
+            records.select(records.ConnectorRun).where("source = ?", a.name).order_by("id DESC").limit(1).one(ctx.conn)
+        )
+        if newest is None or not _stands_for(newest, a, since):
+            continue
+        with db.transaction(ctx.conn):
+            taken = (
+                records.update(records.ConnectorRun)
+                .set(reused_by=tick_id)
+                .where("id = ? AND reused_by IS NULL", newest.id)
+                .run(ctx.conn)
+            )
+        if taken.rowcount:
+            found[a.name] = newest.id
+            log.info("took a poll's read", extra={"source": a.name, "connector_run": newest.id})
+    return found
+
+
+def _stands_for(run: records.ConnectorRun, asked: _Asked, since: datetime) -> bool:
+    """Whether `run` is a poll no tick took that read everything, ended after `since`, and covers `asked`'s request.
+
+    Returns:
+        True when a tick may take its read for `asked`'s source.
+    """
+    poll = run.tick_id is None and run.reused_by is None and run.kind is asked.kind
+    whole = run.status is ConnectorRunStatus.OK and db.parse_time(run.ended_at) >= since
+    return poll and whole and _covers(json.loads(run.request), asked.request.to_json())
+
+
+def _covers(polled: Mapping[str, Any], asked: Mapping[str, Any]) -> bool:
+    """Whether a poll asked `polled`, as its run recorded it, read all a tick's `asked` would, both as `to_json` makes.
+
+    Each value asked must be one the poll asked: the same query, review query, branch prefix, and workspace; every
+    PR, repository, operator, and ticket among the poll's; each ticket's comments since no later than the tick asks;
+    and an `artifacts` feed from no later a cursor.
+
+    Returns:
+        True when the poll's read stands for the tick's.
+    """
+    return all(key in polled and _value_covers(key, polled[key], value) for key, value in asked.items())
+
+
+def _value_covers(key: str, polled: Any, asked: Any) -> bool:  # noqa: ANN401 - a request's JSON value, by its key
+    """Whether `polled`, the poll's value of request key `key`, asked for all that `asked`, the tick's, does.
+
+    Returns:
+        True when it does.
+    """
+    match key:
+        case "prs" | "operators":
+            return set(asked) <= set(polled)
+        case "repositories":
+            return {json.dumps(r, sort_keys=True) for r in asked} <= {json.dumps(r, sort_keys=True) for r in polled}
+        case "tickets":
+            since = {t["key"]: t.get("comments_since") for t in polled}
+            return all(t["key"] in since and _no_later(since[t["key"]], t.get("comments_since")) for t in asked)
+        case "since":
+            return polled <= asked
+        case _:
+            return polled == asked
+
+
+def _no_later(polled: str | None, asked: str | None) -> bool:
+    """Whether comments read since `polled` include all those since `asked`: None is every comment.
+
+    Returns:
+        True when they do; False when either time cannot be read.
+    """
+    if polled is None or polled == asked:
+        return True
+    if asked is None:
+        return False
+    try:
+        return db.parse_time(polled) <= db.parse_time(asked)
+    except ValueError:
+        return False
 
 
 def _request(ctx: Context, name: str, source: Source) -> observe.Request:
