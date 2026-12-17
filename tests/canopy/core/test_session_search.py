@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Final
+from unittest import mock
 
 from canopy.cli.main import main
 from canopy.core import db, records, session_index, session_list, session_search
+from canopy.core.session_list import Started
 from canopy.core.session_search import Mark
 from canopy.runtime.implementation import Version
 from tests.canopy.helpers import Kept, called, recorded, replied, runtime_forgets, runtime_record, sent, wrote
@@ -32,7 +34,7 @@ def kept(ctx: Context, *sessions: Kept) -> None:
     session_index.step(ctx.conn, ctx.state_dir, version=Version.TWO, exclude=())
 
 
-def hits(ctx: Context, words: str, whose: Whose = "outside") -> list[Listed]:
+def hits(ctx: Context, words: str, whose: Whose = "outside", *, started: Started | None = None) -> list[Listed]:
     """The sessions a search of `words` finds, best first, as the list shows them."""
     return list(
         session_list.listing(
@@ -42,6 +44,7 @@ def hits(ctx: Context, words: str, whose: Whose = "outside") -> list[Listed]:
             exclude=(),
             words=words.split(),
             text=Version.TWO,
+            started=started,
         ).sessions,
     )
 
@@ -126,6 +129,27 @@ def test_hits_are_ranked_a_word_in_a_title_weighing_more_and_say_how_many_more_m
     assert [s.session_id for s in found] == ["ses_title", "ses_body"]
     assert found[1].hit is not None
     assert found[1].hit.more == 1
+
+
+def test_a_search_held_to_a_span_is_made_among_its_sessions_so_a_better_match_outside_it_crowds_none_out(
+    ctx: Context,
+) -> None:
+    kept(
+        ctx,
+        # The word in every session: the old one's title holds it, the best match there is.
+        Kept("ses_old", "/home/me", title="Gannet", messages=[sent("gannet gannet")], updated=NOON_MS),
+        Kept("ses_new", "/home/me", title="Errands", messages=[sent("buy a gannet print")], updated=NOON_MS + 60_000),
+    )
+    since = Started(since=db.format_time(db.parse_time("2026-11-17T12:00:30Z")))
+
+    assert [s.session_id for s in hits(ctx, "gannet")] == ["ses_old", "ses_new"]
+    # With room in the index's read for one row alone, the best of every session's is the old one's.
+    with mock.patch.object(session_search, "MAX_ROWS", 1):
+        assert [s.session_id for s in hits(ctx, "gannet")] == ["ses_old"]
+        found = hits(ctx, "gannet", started=since)
+    assert [s.session_id for s in found] == ["ses_new"]
+    assert snippets(found) == ["buy a *gannet* print"]
+    assert hits(ctx, "gannet", started=Started(until=since.since)) == hits(ctx, "gannet")[:1]
 
 
 def test_a_name_is_found_however_it_is_written_and_marked_whole(ctx: Context) -> None:
