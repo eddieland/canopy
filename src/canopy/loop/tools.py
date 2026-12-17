@@ -779,13 +779,13 @@ class Attention(Request):
         PrUrl | None,
         Field(description="A PR the loop reviews; in place of key for a PR with no ticket."),
     ] = None
-    #: The journal number of what a `needs_author` waits on, or of the check run a `notice_rerun` holds.
+    #: The journal number of what a `needs_author` waits on, or of the check run a rerun item holds.
     item: Annotated[
         StrictInt | None,
         Field(
             ge=1,
-            description="needs_author and notice_rerun: the number, as the state block shows it, of the comment, "
-            "review item, or review run a needs_author waits on, or of the check run a notice_rerun holds.",
+            description="needs_author, notice_rerun, and flaky_rerun: the number, as the state block shows it, of the "
+            "comment, review item, or review run a needs_author waits on, or of the check run a rerun item holds.",
         ),
     ] = None
 
@@ -794,7 +794,9 @@ class Attention(Request):
         if self.key is None and self.pr is None:
             raise ValueError("key or pr is required: an item is about a ticket, or a PR with no ticket")
         if self.item is not None and self.reason not in kept_items.NAMING:
-            raise ValueError("item is only for needs_author and notice_rerun: what one waits on, or the check it holds")
+            raise ValueError(
+                "item is only for needs_author, notice_rerun, and flaky_rerun: what one waits on, or its check",
+            )
         return self
 
 
@@ -1354,7 +1356,7 @@ def _refuse_unnamed(ctx: Context, tick_id: int, request: Attention, *, repo: str
     recorded, as a guard's is, and counts as the ticket's decision.
 
     Raises:
-        Refused: It names no ticket, a `notice_rerun` names no check run, or `item` is not one of its subject's.
+        Refused: It names no ticket, a rerun item names no check run, or `item` is not one of its subject's.
     """
     why = kept_items.unnamed(ctx.conn, key=request.key, reason=request.reason, repo=repo, item=request.item)
     if why is None:

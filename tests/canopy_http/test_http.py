@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 import re
 import ssl
 import threading
@@ -10,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, ClassVar, Final, override
 from unittest import mock
 
@@ -346,3 +348,53 @@ def test_a_certificate_that_is_not_trusted_is_not_sent_again() -> None:
     assert failed.value.certain
     assert sent.call_count == 1
     assert not slept.called
+
+
+def spans_in(path: Path) -> list[dict[str, Any]]:
+    """The tries recorded in `path`, one per line."""
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_each_try_is_recorded_in_the_file_canopy_names_with_its_host_and_never_its_path(tmp_path: Path) -> None:
+    spans = tmp_path / "spans"
+    spans.touch(mode=0o600)
+    with (
+        mock.patch.dict(os.environ, {canopy_http.SPANS_ENV: str(spans)}),
+        serving(Answer(status=503), Answer(body=b'{"n": 1}')) as origin,
+    ):
+        assert Client(origin, name="Svc", retry=QUICK).json("GET", "/secret/path?q=key", again=True) == {"n": 1}
+    first, second = spans_in(spans)
+    assert {k: first[k] for k in ("method", "host", "status", "error", "resend")} == {
+        "method": "GET",
+        "host": "127.0.0.1",
+        "status": 503,
+        "error": "FailedError",
+        "resend": 0,
+    }
+    assert {k: second[k] for k in ("status", "error", "resend")} == {"status": 200, "error": None, "resend": 1}
+    assert first["start_ns"] <= first["end_ns"] <= second["start_ns"] <= second["end_ns"]
+    assert "secret" not in spans.read_text()
+
+
+def test_a_try_that_never_left_is_recorded_without_a_status(tmp_path: Path) -> None:
+    spans = tmp_path / "spans"
+    spans.touch(mode=0o600)
+    with serving(Answer()) as origin:
+        pass
+    with mock.patch.dict(os.environ, {canopy_http.SPANS_ENV: str(spans)}), pytest.raises(NotSentError):
+        Client(origin, name="Svc", retry=Retry(pauses=())).send("GET", "/")
+    [span] = spans_in(spans)
+    assert (span["status"], span["error"]) == (None, "NotSentError")
+
+
+def test_nothing_is_recorded_without_the_variable_nor_a_file_made_where_it_names_none(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with serving(Answer()) as origin:
+        with mock.patch.dict(os.environ, {canopy_http.SPANS_ENV: str(missing)}):
+            Client(origin, name="Svc").send("GET", "/")
+        with mock.patch.dict(os.environ):
+            os.environ.pop(canopy_http.SPANS_ENV, None)
+            Client(origin, name="Svc").send("GET", "/")
+    # The request went through; the file it named was never canopy's to make.
+    assert tries() == 2
+    assert not missing.exists()

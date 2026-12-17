@@ -53,7 +53,7 @@ use the Tailwind utility a token generates (`bg-surface`, `text-muted-foreground
 | `spend-overseer`, `-idle`, `-workers`, `-plans`, `-chores`, `-reviews`, `-tasks`, `-dry-run` | Spend series fills. |
 | `spend-outside` | The spend series of the sessions outside canopy: no run of canopy's. |
 | `context-carried`, `context-added` | The context chart's fills: what a model call carried, and what it added. |
-| `check-1` to `check-4`, `check-other` | The CI page's checks by rank, and the rest; the Connectors page's sources. |
+| `check-1` to `check-4`, `check-other` | The CI page's checks by rank, and the rest; the Connectors page's sources; a router's models. |
 | `wait-1` to `wait-4` | How long something took, the quickest first: Reviews' first reviews, Health's run lengths. |
 | `answer-pass`, `-fixed`, `-held`, `-na`, `-unanswered` | The checklist page's answers: an item's bar, and by week. |
 | `feedback-approved`, `-changes`, `-reviewed` | A kind of review feedback: the Reviews page's activity chart. |
@@ -102,7 +102,9 @@ Rules:
   the overseer's hue, lighter, so it reads as part of it. The check fills color the CI page's red checks by their rank
   that window, the most often red first, never by name, the rest in `check-other`, the dry run's neutral; their hues
   sit apart from the spend series and the status reds and greens, so a check never reads as a kind of run or as a
-  verdict. The wait fills are a ramp of cool hues by how long a first review waited, the quickest lightest, never a
+  verdict. A router's page takes the same fills for the models it sent runs on to, by their rank in the window's
+  spend, the rest past four together in `check-other`: a model, like a check, is a series with no end. The wait
+  fills are a ramp of cool hues by how long a first review waited, the quickest lightest, never a
   status color, so a slow review never reads as a failure; the Health page's run lengths take the same ramp by their
   share of the timeout, a run at the limit in `status-failed`, since it was stopped. The answer fills are the one set
   where green and red mean what they say: a pass reads as passing and a held item as the failure a run left it. The
@@ -859,6 +861,12 @@ reader, so no table repeats them.
   legend and a table of the same numbers under it, and its window the same segmented control. A window where nothing
   happened is one `Empty` line. The month chart's picked month is marked in the accent's tint, a click on a bar picks
   its month, and the table links each month for the keyboard; with no span picked the page fits the journal.
+- **A router's page** (`/reports/spend/router`, opened from a router's name in the spend page's By router) is the
+  spend page narrowed to one router, with its window and kind. Its Sent on to table is a table of figures in groups:
+  a group's head is the runs that asked for the router at one variant, each counted once, and its rows the models that
+  served them, so a figure under a head reads as a part of it. Its mix chart is the spend chart's `DayChart`, stacked
+  by model in the check fills by rank, the window's dearest lowest, with the legend and the folded table under it. A
+  window with no run of the router's is one `Empty` line in place of both.
 - **The activity chart** (`ActivityChart`, the Reviews page's Who did what by day) is a lane per reviewer over the
   window's days, where a `DayChart` would have to color by person, a series with no end: who is the lane, when the
   day, and what the feedback fills. A lane is its reviewer's name with their window's total at the line's end, over a

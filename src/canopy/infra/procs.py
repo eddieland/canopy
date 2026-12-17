@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Final, Protocol, cast
 
-from canopy.infra import lock, tracing
+from canopy.infra import http_spans, lock, tracing
 
 #: The variable a child started with a timeout finds its deadline in, as Unix seconds: the moment `run` kills it, taken
 #: when its clock starts, so the two agree (DESIGN §33). A child started without a timeout gets none, not even one its
@@ -220,13 +220,17 @@ class SubprocessRunner:
         if on_err_line is not None and (stdout_to_file or max_stdout is not None):
             raise ValueError("on_err_line streams as on_line does, which stdout_to_file and max_stdout replace")
         program, subcommand = named(args)
-        with tracing.span(f"{program} {subcommand}" if subcommand else program) as traced:
+        with (
+            tracing.span(f"{program} {subcommand}" if subcommand else program) as traced,
+            # Its HTTP requests are spans under its own, recorded as it exits (D132).
+            http_spans.recorded() as spans_env,
+        ):
             traced.set_standard({"process.executable.name": program})
             traced.set(subcommand=subcommand)
             result = self._captured(
                 tuple(args),
                 cwd=cwd,
-                env=env,
+                env={**(env or {}), **spans_env} if spans_env else env,
                 stdin=stdin,
                 timeout=timeout,
                 idle_timeout=idle_timeout,

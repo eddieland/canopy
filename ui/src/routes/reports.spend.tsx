@@ -393,7 +393,7 @@ function SpendPage() {
                                     {routed.length}
                                 </span>
                             </PanelHeader>
-                            <RouterSpend groups={routed} kind={modelsOf} />
+                            <RouterSpend groups={routed} kind={modelsOf} range={shown} />
                         </Panel>
                     )}
                     <Panel data-testid="spend-tools">

@@ -151,20 +151,25 @@ def configure(
     metrics: Metrics,
     endpoint: str | None = None,
     *,
+    url: str | None = None,
     resource: Mapping[str, str] | None = None,
+    headers_file: Path | None = None,
 ) -> None:
     """Turn this process's metrics on or off, as `metrics` says, as every command does when it opens its workspace.
 
-    `otlp` sends them to `endpoint`, an OTLP/HTTP endpoint's base URL, which config requires for it. Their resource
+    `otlp` sends them to `url`, if given, or under `endpoint`, an OTLP/HTTP endpoint's base URL, each post
+    carrying the headers in `headers_file`, if there is one (`otlp_headers`). Their resource
     names this workspace (`otlp.resource`), with the operator's own `resource` attributes. A second call with the same
     settings changes nothing.
 
     Raises:
-        ValueError: `metrics` is `otlp` and `endpoint` names none.
+        ValueError: `metrics` is `otlp` and neither `url` nor `endpoint` names one.
     """
-    target = destination(state_dir, metrics, endpoint)
+    target = destination(state_dir, metrics, endpoint, url=url)
     # The resource is a setting only while metrics go somewhere: off is off, whatever workspace it is in.
-    settings = _Settings(metrics, target, state_dir, dict(resource or {})) if target is not None else None
+    # The headers file is read only while posting: a file the operator keeps for `otlp` changes nothing else.
+    headers = headers_file if metrics == "otlp" else None
+    settings = _Settings(metrics, target, state_dir, dict(resource or {}), headers) if target is not None else None
     # Held across the check and the change: the web server's threads may each open a workspace at once.
     with _CONFIGURING:
         if settings == _metrics.settings:
@@ -174,14 +179,16 @@ def configure(
             _metrics.start(settings)
 
 
-def destination(state_dir: Path, metrics: Metrics, endpoint: str | None) -> str | None:
+def destination(state_dir: Path, metrics: Metrics, endpoint: str | None, *, url: str | None = None) -> str | None:
     """Where `metrics` sends a workspace's metrics: a file's path, an endpoint's URL, or nowhere.
+
+    `otlp` sends them to `url`, the signal's own URL, as written, or else to the signal's path under `endpoint`.
 
     Returns:
         The path or the URL, or None while metrics are off.
 
     Raises:
-        ValueError: `metrics` is `otlp` and `endpoint` names none.
+        ValueError: `metrics` is `otlp` and neither `url` nor `endpoint` names one.
     """
     match metrics:
         case "off":
@@ -189,8 +196,10 @@ def destination(state_dir: Path, metrics: Metrics, endpoint: str | None) -> str 
         case "file":
             return str(state_dir / METRICS_FILE_NAME)
         case "otlp":
+            if url:
+                return url
             if not endpoint:
-                msg = "telemetry.metrics = 'otlp' needs telemetry.endpoint"
+                msg = "telemetry.metrics = 'otlp' needs telemetry.endpoint or telemetry.metrics_endpoint"
                 raise ValueError(msg)
             return endpoint.rstrip("/") + METRICS_PATH
 
@@ -206,6 +215,8 @@ class _Settings:
     state_dir: Path
     #: The operator's own resource attributes.
     resource: Mapping[str, str]
+    #: The file of headers each post carries (`otlp_headers`), or None while nothing is posted.
+    headers_file: Path | None = None
 
 
 @dataclass
@@ -234,7 +245,7 @@ class _Metrics:
 
         ledger = exports.Ledger(settings.state_dir, exports.Signal.METRICS, settings.target)
         exporter: MetricExporter = (
-            otlp_metrics.MetricHttpExporter(settings.target, ledger)
+            otlp_metrics.MetricHttpExporter(settings.target, ledger, settings.headers_file)
             if settings.metrics == "otlp"
             else otlp_metrics.MetricFileExporter(Path(settings.target), ledger)
         )

@@ -12,7 +12,8 @@ how often it started cold; and by week, each chore's and each model's apart, wit
 and where the runtime's version or the snapshot changed. And what each kind's tool calls put into its context, by tool:
 the reads that each later model call reads again. And what each kind spent on each model, as the runs' own sessions
 say (§13), the workspace's or one ticket's beside it, and what the runs another model served than they asked for, a
-router's, spent by what they asked for. And the local calendar month so far against the operator's
+router's, spent by what they asked for; and one router's runs alone (`routed`), by the model it sent them on to
+and by the day. And the local calendar month so far against the operator's
 monthly budget, which nothing enforces. And what every session the runtime keeps cost, canopy's apart from the rest,
 as the runtime's record says (`runtime_sessions`). A figure of all spend, the month's against its budget and
 `spent_since`'s, is canopy's runs and the sessions outside canopy together: canopy's own sessions are its runs, so they
@@ -417,6 +418,47 @@ class AskedTicket:
 
 
 @dataclass(frozen=True)
+class RoutedDay:
+    """What one kind's runs that asked for a router and started in one day spent on one model it sent them on to."""
+
+    kind: Kind
+    #: The local day they started on, `YYYY-MM-DD`, or the local hour for a window in hours, as a breakdown names its.
+    day: str
+    model: str
+    #: How many of them the model wrote a reply of: a run sent on to two models counts under each.
+    runs: int
+    #: What their sessions priced those replies at.
+    cost_usd: float
+
+
+@dataclass(frozen=True)
+class Routed:
+    """One router's runs in a window: what it was sent on to, by model and by day (§13).
+
+    The runs that asked for `router`, at any variant, and that another model served, as `AskedSpend` counts them. The
+    window is `[since, until)`, as a `Breakdown`'s is, in `days` or in `hours`.
+    """
+
+    #: The router, as `provider/model`, with no variant.
+    router: str
+    since: str
+    until: str
+    days: int | None
+    hours: int | None
+    #: Every day of the window, or every hour, by its name, oldest first, with when it starts, a journal time.
+    starts: Mapping[str, str]
+    #: Its runs by kind and by the variant asked for, each counted once: the kinds in `KINDS` order, each kind's the
+    #: most costly first.
+    asked: Sequence[AskedSpend]
+    #: What those runs spent on each model that served them, a row per kind, model, and variant asked for, `asked`
+    #: set on each: the kinds in `KINDS` order, each kind's the most costly first.
+    models: Sequence[ModelSpend]
+    #: The same spend by the day the runs started on: the kinds in `KINDS` order, each kind's days oldest first, and a
+    #: day's models the most costly first. A day with no run of its is in no row.
+    per_day: Sequence[RoutedDay]
+
+
+@dataclass(frozen=True)
 class Breakdown:
     """The window's spend: per day, oldest first, every day in it listed; in total; and by what the ticks bought.
 
@@ -683,8 +725,7 @@ def breakdown(
         The breakdown; a window with nothing in it lists each day with no costs.
     """
     start, end = window(now, days)
-    buckets = _Buckets(expression=DAY, starts=day_starts(start, days), name_of=local_day)
-    return _breakdown(conn, start, end, buckets, state_dir=state_dir, days=days, ticket=ticket)
+    return _breakdown(conn, start, end, _day_buckets(start, days), state_dir=state_dir, days=days, ticket=ticket)
 
 
 def breakdown_hours(
@@ -703,11 +744,30 @@ def breakdown_hours(
         The breakdown; a window with nothing in it lists each hour with no costs.
     """
     start, end = hour_window(now, hours)
-    starts: dict[str, str] = {}
-    for at in (start + timedelta(hours=i) for i in range(hours)):
-        starts.setdefault(_local_hour(at), db.format_time(at))
-    buckets = _Buckets(expression=_HOUR, starts=starts, name_of=lambda stamp: _local_hour(db.parse_time(stamp)))
-    return _breakdown(conn, start, end, buckets, state_dir=state_dir, hours=hours, ticket=ticket)
+    return _breakdown(conn, start, end, _hour_buckets(start, hours), state_dir=state_dir, hours=hours, ticket=ticket)
+
+
+def routed(conn: sqlite3.Connection, now: datetime, router: str, days: int) -> Routed:
+    """What the runs that asked for `router` in the last `days` local days were sent on to, by model and by day.
+
+    `router` is a model as `provider/model`; its runs at every variant are read, those another model served. The
+    window is a breakdown's of as many days (`breakdown`).
+
+    Returns:
+        The router's runs; a window with none of its has every list empty.
+    """
+    start, end = window(now, days)
+    return _routed(conn, router, start, end, _day_buckets(start, days), days=days)
+
+
+def routed_hours(conn: sqlite3.Connection, now: datetime, router: str, hours: int) -> Routed:
+    """What the runs that asked for `router` in the last `hours` clock hours were sent on to, as `routed` reads days.
+
+    Returns:
+        The router's runs, by the local hour they started in.
+    """
+    start, end = hour_window(now, hours)
+    return _routed(conn, router, start, end, _hour_buckets(start, hours), hours=hours)
 
 
 @dataclass(frozen=True)
@@ -826,6 +886,87 @@ class _BucketCost(records.View):
 
 def _local_hour(at: datetime) -> str:
     return at.astimezone().strftime(_HOUR_FORMAT)
+
+
+# A window's local days from `start`, as `window` gives it.
+def _day_buckets(start: datetime, days: int) -> _Buckets:
+    return _Buckets(expression=DAY, starts=day_starts(start, days), name_of=local_day)
+
+
+# A window's local hours from `start`, as `hour_window` gives it. An hour the clock goes back over is one name twice,
+# listed once, from its first start.
+def _hour_buckets(start: datetime, hours: int) -> _Buckets:
+    starts: dict[str, str] = {}
+    for at in (start + timedelta(hours=i) for i in range(hours)):
+        starts.setdefault(_local_hour(at), db.format_time(at))
+    return _Buckets(expression=_HOUR, starts=starts, name_of=lambda stamp: _local_hour(db.parse_time(stamp)))
+
+
+def _routed(
+    conn: sqlite3.Connection,
+    router: str,
+    start: datetime,
+    end: datetime,
+    buckets: _Buckets,
+    *,
+    days: int | None = None,
+    hours: int | None = None,
+) -> Routed:
+    since = db.format_time(start)
+    until = db.format_time(end)
+    per_day: list[RoutedDay] = []
+    # One read transaction, so a run ending between the reads is in all of them or none.
+    with db.read_snapshot(conn):
+        by_asked = asked(conn, since, until, router=router)
+        by_model = models(conn, since, until, router=router)
+        for kind in KINDS:
+            per_day.extend(
+                RoutedDay(kind=kind, day=str(d.day), model=d.model, runs=d.runs, cost_usd=d.cost_usd)
+                for d in _routed_days_of(kind, since, until, router, buckets.expression).all(conn)
+            )
+    return Routed(
+        router=router,
+        since=since,
+        until=until,
+        days=days,
+        hours=hours,
+        starts=buckets.starts,
+        asked=by_asked,
+        models=by_model,
+        per_day=per_day,
+    )
+
+
+@dataclass(frozen=True)
+class _RoutedDay(records.View):
+    """What a kind's runs that asked for a router and started in one bucket spent on one model."""
+
+    #: The bucket; None for a start SQLite reads no time from.
+    day: str | None
+    model: str
+    runs: int
+    cost_usd: float
+
+
+# One kind's runs in a window that asked for `router` and another model served, by the bucket they started in and by
+# model, read as `_named_models` reads them.
+def _routed_days_of(
+    kind: Kind,
+    since: str,
+    until: str,
+    router: str,
+    bucket: sql.Fragment,
+) -> records.Query[_RoutedDay]:
+    table, which = KIND_TABLES[kind]
+    return (
+        records.view(_RoutedDay, "{} AS day, m.model, count(*) AS runs, SUM(m.cost_usd) AS cost_usd", bucket)
+        .from_("{} r CROSS JOIN run_models m ON m.run_table = ? AND m.run_id = r.id", sql.name(table), table)
+        .where("r.started_at >= ? AND r.started_at < ?", since, until)
+        .where("{}", which)
+        .where("{}", _of_router(router))
+        .group_by("day, m.model")
+        .order_by("day, SUM(m.cost_usd) DESC, m.model")
+    )
 
 
 def _breakdown(
@@ -1540,6 +1681,7 @@ def models(
     *,
     ticket: str | None = None,
     kind: Kind | None = None,
+    router: str | None = None,
 ) -> list[ModelSpend]:
     """What each kind's runs that started in `[since, until)`, each a journal time, spent on each model (§13).
 
@@ -1548,7 +1690,9 @@ def models(
     router's did, are a row apart from those that asked for it, so what a router was sent on to is told by model.
     `kind` keeps one kind's rows. `ticket` keeps that ticket's runs, its workers', plans', and reviews', since no other
     kind's run names a ticket; each row then carries the workspace's runs of its kind on its model too, the ticket's
-    among them, so a model the ticket was moved to reads against what it costs everywhere else.
+    among them, so a model the ticket was moved to reads against what it costs everywhere else. `router` keeps the
+    runs that asked for that model, as `provider/model`, at any variant, and that another served: what a router sent
+    its runs on to, with no row of no model.
 
     Returns:
         A row per kind and model; none for a kind with no runs in the window.
@@ -1557,12 +1701,14 @@ def models(
     with db.read_snapshot(conn):
         for each in KINDS if kind is None else (kind,):
             if ticket is None:
-                found.extend(_models_of(conn, each, since, until, None))
+                found.extend(_models_of(conn, each, since, until, None, router=router))
             elif KIND_TABLES[each][0] in _TICKET_TABLES:
-                workspace = {(m.model, m.asked, m.unread): m for m in _models_of(conn, each, since, until, None)}
+                workspace = {
+                    (m.model, m.asked, m.unread): m for m in _models_of(conn, each, since, until, None, router=router)
+                }
                 found.extend(
                     _beside(m, workspace.get((m.model, m.asked, m.unread)))
-                    for m in _models_of(conn, each, since, until, ticket)
+                    for m in _models_of(conn, each, since, until, ticket, router=router)
                 )
     return found
 
@@ -1574,12 +1720,13 @@ def asked(
     *,
     ticket: str | None = None,
     kind: Kind | None = None,
+    router: str | None = None,
 ) -> list[AskedSpend]:
     """What the runs that started in `[since, until)` and another model served than they asked for spent (§13).
 
     By kind and by what they asked for, a variant apart from another: the runs `models` lists under each model that
-    served them, here counted once each. `kind` keeps one kind's rows, and `ticket` that ticket's runs, as `models`
-    takes them.
+    served them, here counted once each. `kind` keeps one kind's rows, `ticket` that ticket's runs, and `router` the
+    runs that asked for that model at any variant, as `models` takes them.
 
     Returns:
         A row per kind and model asked for, the kinds in `KINDS` order and each kind's the most costly first.
@@ -1599,7 +1746,7 @@ def asked(
                     ended=a.ended,
                     failed=a.failed,
                 )
-                for a in _asked_of(each, since, until, ticket).all(conn)
+                for a in _asked_of(each, since, until, ticket, router).all(conn)
             )
     return found
 
@@ -1618,7 +1765,13 @@ class _Asked(records.View):
 
 # One kind's runs in a window that another model served than they asked for, by what they asked for, read as
 # `_named_models` reads them. A run sent on to two models is two rows of `run_models`, so its runs are counted by id.
-def _asked_of(kind: Kind, since: str, until: str, ticket: str | None) -> records.Query[_Asked]:
+def _asked_of(
+    kind: Kind,
+    since: str,
+    until: str,
+    ticket: str | None,
+    router: str | None = None,
+) -> records.Query[_Asked]:
     table, which = KIND_TABLES[kind]
     return (
         records.view(
@@ -1633,6 +1786,7 @@ def _asked_of(kind: Kind, since: str, until: str, ticket: str | None) -> records
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
         .where("{}", which)
         .where("{}", _of_ticket(ticket))
+        .where("{}", _of_router(router))
         .where("{} IS NOT NULL", sql.frag(_ASKED_ANOTHER))
         .group_by("asked")
         .order_by("SUM(m.cost_usd) DESC, asked")
@@ -1706,8 +1860,17 @@ def _asked_tickets_of(kind: Kind, since: str, until: str, ticket: str | None) ->
 
 
 # One kind's spend by model in the window, from its runs that started in it, `ticket`'s alone when one is given; then
-# those of its runs no session named a model for, under None, the unread ones first.
-def _models_of(conn: sqlite3.Connection, kind: Kind, since: str, until: str, ticket: str | None) -> list[ModelSpend]:
+# those of its runs no session named a model for, under None, the unread ones first. With a `router`, only what its
+# runs were sent on to.
+def _models_of(
+    conn: sqlite3.Connection,
+    kind: Kind,
+    since: str,
+    until: str,
+    ticket: str | None,
+    *,
+    router: str | None = None,
+) -> list[ModelSpend]:
     found = [
         ModelSpend(
             kind=kind,
@@ -1719,8 +1882,10 @@ def _models_of(conn: sqlite3.Connection, kind: Kind, since: str, until: str, tic
             failed=m.failed,
             asked=m.asked,
         )
-        for m in _named_models(kind, since, until, ticket).all(conn)
+        for m in _named_models(kind, since, until, ticket, router).all(conn)
     ]
+    if router is not None:
+        return found
     found.extend(
         ModelSpend(
             kind=kind,
@@ -1772,7 +1937,13 @@ def _beside(row: ModelSpend, workspace: ModelSpend | None) -> ModelSpend:
 # One kind's spend by model in a window, read as `_tools_of` reads `run_tools`: the run table leads, by its `_spent`
 # index, and `run_models` is read by its key's prefix. With a ticket, only the runs naming it. A model's runs that
 # asked for another are grouped apart, under what they asked for.
-def _named_models(kind: Kind, since: str, until: str, ticket: str | None = None) -> records.Query[_NamedModel]:
+def _named_models(
+    kind: Kind,
+    since: str,
+    until: str,
+    ticket: str | None = None,
+    router: str | None = None,
+) -> records.Query[_NamedModel]:
     table, which = KIND_TABLES[kind]
     return (
         records.view(
@@ -1785,6 +1956,7 @@ def _named_models(kind: Kind, since: str, until: str, ticket: str | None = None)
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
         .where("{}", which)
         .where("{}", _of_ticket(ticket))
+        .where("{}", _of_router(router))
         .group_by("m.model, asked")
         .order_by("SUM(m.cost_usd) DESC, m.model, asked")
     )
@@ -1822,6 +1994,20 @@ def _outcomes(kind: Kind) -> sql.Fragment:
 # The condition keeping a run table's rows, `r`, that name `ticket`; every row for None.
 def _of_ticket(ticket: str | None) -> sql.Fragment:
     return _EVERY if ticket is None else sql.frag("r.ticket_key = ?", ticket)
+
+
+# The condition keeping a run table's rows, `r`, that asked for `router`, at a variant or at none, and that another
+# model, `m`, served; every row for None.
+def _of_router(router: str | None) -> sql.Fragment:
+    if router is None:
+        return _EVERY
+    return sql.frag(
+        "(r.model = ? OR substr(r.model, 1, length(?) + 1) = ? || '@') AND {} IS NOT NULL",
+        router,
+        router,
+        router,
+        sql.frag(_ASKED_ANOTHER),
+    )
 
 
 # Whether a first call started cold: it read less than half of what it was sent from the cache, where a warm one reads

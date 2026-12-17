@@ -38,12 +38,13 @@ estimate of why the check is flaky, its line on why or else its summary, cut to 
 default): the branch, the heads it replaced and pushed, and which of its kicks it was, so no forced push canopy makes
 goes unheard.
 
-Without a kick, while the same check run still fails, no newer than the `ci` cursor, the overseer records
-`flaky_rerun` (§14) naming the check, where it would otherwise wait for a newer run that no push will start. The
-operator reruns the check, or says with `canopy reply` that it is real. A rerun's checks, or a kick's, are newer than
-the cursor: green ends the item, and red is `ci_red` again, whose `resume` counts toward `max_resume_attempts` as every
-one does (D030). A steered worker can only hold its own ticket's PR on the attention list, which a person reads before
-anything is rerun, or have it kicked as many times as the operator allowed.
+Without a kick, while the same check run still fails, no newer than the `ci` cursor, the overseer records `flaky_rerun`
+(§14) once, naming the check run, where it would otherwise wait for a newer run that no push will start; the harness
+holds it (§37). The operator reruns the check, or says with `canopy reply` that it is real, which ends the item. A
+rerun's checks, or a kick's, are newer than the cursor: a newer run of the check ends the item, and red is `ci_red`
+again, whose `resume` counts toward `max_resume_attempts` as every one does (D030). A steered worker can only hold its
+own ticket's PR on the attention list, which a person reads before anything is rerun, or have it kicked as many times as
+the operator allowed.
 
 Rejected: a `triage-ci` run before each `resume` for `ci`, rerunning what it judged flaky. It took a run kind, an agent
 definition, a prompt, a limit, and trust model changes for a rerun tool, to save one `resume` attempt per flake; the
@@ -55,4 +56,3 @@ a deploy's included; a kick reruns only what a push to the PR's branch starts.
 
 - Whether a repository skill naming its known flaky tests should reach the `resume` prompt, once real use shows workers
   judging flakes wrong.
-- Whether `flaky_rerun` moves into code with §37, which needs only the run's bit and the observed check.
