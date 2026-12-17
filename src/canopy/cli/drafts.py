@@ -31,12 +31,16 @@ if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Iterable
 
+    from canopy.core.config import Config
+
 #: The channel a send or an edit from the shell is recorded with (DESIGN §22).
 CLI: Final = "cli"
 _RUN_REF: Final = re.compile(r"run:([1-9][0-9]*)")
 _WANTED: Final = re.compile(r"([1-9][0-9]*)@([0-9a-f]+)")
 #: The statuses `list` shows: what still waits on the operator, or on a read.
 _OPEN: Final = (DraftStatus.WAITING, DraftStatus.UNCHECKED, DraftStatus.UNCONFIRMED, DraftStatus.STAGED)
+#: The one place `draft edit --to` points a draft: its run's own ticket.
+_TICKET: Final = "ticket"
 
 
 def _run_ref(value: str) -> int:
@@ -82,7 +86,7 @@ def cmd_list(click_ctx: click.Context, subject: str | None) -> int:
     if not found:
         click.echo(f"\nNo drafts wait on you{f' for {subject}' if subject else ''}.")
     for draft in found:
-        _print(ctx.conn, draft)
+        _print(ctx.conn, ctx.config, draft)
     return 0
 
 
@@ -100,7 +104,7 @@ def cmd_show(click_ctx: click.Context, run_ref: str) -> int:
         return 0
     click.echo(f"Run {run_id} was rendered under review_replies = {rendered.mode}.")
     for draft in found:
-        _print(ctx.conn, draft)
+        _print(ctx.conn, ctx.config, draft)
     refused = drafts.refused_of(rendered)
     if refused:
         click.echo("\nRefused:")
@@ -121,6 +125,12 @@ def cmd_show(click_ctx: click.Context, run_ref: str) -> int:
     help="A thread's draft: the reaction it adds to the comment it answers.",
 )
 @click.option("--no-react", "unreact", is_flag=True, help="Take the draft's reaction off.")
+@click.option(
+    "--to",
+    "target",
+    type=click.Choice([_TICKET]),
+    help="A ticket's draft: point it at its run's own ticket, the page tracker.ticket_url names, in place of its URL.",
+)
 @click.pass_context
 def cmd_edit(  # noqa: PLR0917  (click passes each option)
     click_ctx: click.Context,
@@ -129,25 +139,37 @@ def cmd_edit(  # noqa: PLR0917  (click passes each option)
     text: str | None,
     path: str | None,
     reaction: str | None,
+    target: str | None,
     *,
     unreact: bool,
 ) -> int:
     """Make the words of draft N of run:ID yours: its text, its reaction, or both. The run's own are kept beside them.
 
-    What you leave out stays as it stands.
+    What you leave out stays as it stands. `--to ticket`, alone, points a ticket's draft whose URL is wrong, as a
+    worker's typo leaves one, at its run's own ticket, so a send can post it.
     """
     if text is not None and path is not None:
         raise click.UsageError("give the new text with --text or --file, not both")
     if reaction is not None and unreact:
         raise click.UsageError("give --react or --no-react, not both")
-    if text is None and path is None and reaction is None and not unreact:
-        raise click.UsageError("give the new text with --text or --file, or a reaction with --react or --no-react")
+    words_given = text is not None or path is not None or reaction is not None or unreact
+    if words_given and target is not None:
+        # One change an edit: a second, refused after the first, would leave the draft half changed.
+        raise click.UsageError("give --to ticket alone; change the words in an edit of their own")
+    if not words_given and target is None:
+        raise click.UsageError(
+            "give the new text with --text or --file, a reaction with --react or --no-react, or --to ticket",
+        )
     if text is None and path is not None:
         text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
     run_id = _run_ref(run_ref)
     try:
         conversation.check_operator()
         ctx = open_context(click_ctx)
+        if target is not None:
+            pointed = drafts_manage.to_ticket(ctx.conn, ctx.config, run_id, number)
+            click.echo(f"Run {run_id}'s draft {number} goes to {pointed.ticket_key}'s ticket now, {pointed.issue_url}.")
+            return 0
         current = drafts.text_of(ctx.conn, drafts_manage.find(ctx.conn, run_id, number).id)
         react = None if unreact else Reaction(reaction) if reaction is not None else current.reaction
         words = current.body if text is None else text
@@ -280,7 +302,7 @@ def cmd_settle(click_ctx: click.Context, run_ref: str, number: int, *, sent: boo
     return 0
 
 
-def _print(conn: sqlite3.Connection, draft: records.Draft) -> None:
+def _print(conn: sqlite3.Connection, config: Config, draft: records.Draft) -> None:
     text = drafts.text_of(conn, draft.id)
     edited = " (your edit)" if text.version > 1 else ""
     match draft.kind:
@@ -293,10 +315,8 @@ def _print(conn: sqlite3.Connection, draft: records.Draft) -> None:
             page = f", {draft.issue_url}" if draft.issue_url else ""
             where = f"a comment on {draft.ticket_key}'s ticket{page}"
     click.echo(f"\nrun:{draft.run_id} {draft.number}  {draft.status}  {where}")
-    staged = f"in the review you staged; submit or delete it at {draft.pr_url}/files"
-    note = staged if draft.status is DraftStatus.STAGED else draft.why
-    if note:
-        click.echo(f"  {note}")
+    for line in _notes(config, draft):
+        click.echo(f"  {line}")
     if draft.kind is DraftKind.THREAD and draft.thread_id is not None:
         for c in (
             records.select(records.ObservedReview)
@@ -337,3 +357,39 @@ def _print_plan(conn: sqlite3.Connection, draft: records.Draft) -> None:
     click.echo(f"  changed from the plan: {item}{left}, proposed this reply:")
     for line in planned.reply.split("\n"):
         click.echo(f"    | {visible(line)}")
+
+
+def _notes(config: Config, draft: records.Draft) -> list[str]:
+    """The lines under a draft's heading: where it stands, in the harness's words, and what to do with it if stuck.
+
+    Returns:
+        The lines, none empty.
+    """
+    staged = f"in the review you staged; submit or delete it at {draft.pr_url}/files"
+    note = staged if draft.status is DraftStatus.STAGED else draft.why
+    return [line for line in (note, _stuck_page(config, draft)) if line]
+
+
+def _stuck_page(config: Config, draft: records.Draft) -> str | None:
+    """What to do with a waiting ticket's draft whose page may not be its ticket's, which no send could post (#2621).
+
+    Returns:
+        The step, when the draft names another page than the one `tracker.ticket_url` names for its ticket, or, with
+        that unset, when a send of it posted nothing; else None.
+    """
+    if draft.kind is not DraftKind.TICKET or draft.status is not DraftStatus.WAITING:
+        return None
+    edit = f"canopy draft edit run:{draft.run_id} {draft.number} --to {_TICKET}"
+    page = config.tracker.page_of(draft.ticket_key)
+    if page is not None:
+        if page == draft.issue_url:
+            return None
+        return (
+            f"its page is not {draft.ticket_key}'s, {page}: `{edit}` points it there, or drop it and post it yourself"
+        )
+    if not (draft.why or "").startswith(drafts_manage.NOT_POSTED):
+        return None
+    return (
+        f"if the poster refused {draft.issue_url} as not {draft.ticket_key}'s page, set tracker.ticket_url and run "
+        f"`{edit}`, or drop it and post it yourself"
+    )
