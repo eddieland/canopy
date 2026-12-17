@@ -3,7 +3,6 @@
 import os
 import stat
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -15,14 +14,6 @@ from tests.canopy.helpers import spans
 
 TRACE: Final = "0af7651916cd43dd8448eb211c80319c"
 PARENT: Final = "b7ad6b7169203331"
-
-
-@pytest.fixture
-def traced(tmp_path: Path) -> Iterator[Path]:
-    """Tracing on, to the traces file in `tmp_path`, which it yields, and off again when the test ends."""
-    tracing.configure(tmp_path, "file")
-    yield tmp_path / tracing.TRACES_FILE_NAME
-    tracing.configure(tmp_path, "off")
 
 
 def test_a_span_while_tracing_is_off_records_nothing_and_loads_no_opentelemetry(tmp_path: Path) -> None:

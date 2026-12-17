@@ -11,8 +11,10 @@ when you write queries of your own.
 `reconcile`, `state`, `overseer`, `spawn`, and the rest), each command canopy ran under the step that ran it, and each
 of the overseer's tool calls under its run. Each run a tick starts is a trace of its own, linked to the `spawn` step
 that started it, with a span for each model call and each tool call its agent made, at the times the runtime printed
-them. Each request the web UI's server answers is a trace too, and a journal query slower than 50 ms is a span of its
-own. A decision recorded, a lease taken or returned, and a process killed are events on the span they happened in.
+them. Each request canopy's GitHub, Jira, and Slack programs send is a span under the command that sent it, one per
+try, so a rate limit, a retry, or a timeout shows; it names the host, never the path or anything sent or answered.
+Each request the web UI's server answers is a trace too, and a journal query slower than 50 ms is a span of its own.
+A decision recorded, a lease taken or returned, and a process killed are events on the span they happened in.
 
 **Metrics** say how much and how often: runs that ended, by role and status; what they cost and the tokens they spent,
 by model; how long ticks, their steps, and runs took; decisions, made or refused; deliveries to your notification
@@ -62,6 +64,14 @@ that is ([Running the loop](running-the-loop#checking-on-it)).
 
 Use `file` when the collector runs on the same machine as you, and `otlp` when it doesn't, or you'd rather canopy
 didn't keep the files. Either way it's the same data.
+
+**A hosted backend** wants a header naming your account, which no config key holds. Put it in
+`~/.config/canopy/telemetry-headers`, beside your config, readable by you alone (`chmod 600`), as the backend's own
+guide gives it for `OTEL_EXPORTER_OTLP_HEADERS`: `name=value` pairs split by commas or lines, each value
+percent-encoded, such as `x-honeycomb-team=your-key` or `Authorization=Basic%20...`. Each `otlp` post carries them,
+to your endpoint alone, so `endpoint` names the backend's OTLP/HTTP base URL, `https` unless it's this machine. A file
+others can read, or one canopy can't make sense of, sends nothing rather than posting without it: `canopy status` says
+`headers refused`, and `canopy.log` says why, never what the file holds.
 
 **Counts are deltas.** canopy is many short processes, the loop's, each run's, each command's you type, and each
 sends what it counted since its last export rather than a running total. A collector has to add them up before
@@ -162,6 +172,7 @@ children's included, and how long they took.
 | `execute_tool <tool>` | a tool call in a run | `gen_ai.operation.name`, `gen_ai.tool.name` |
 | `<operation>` | a journal query slower than 50 ms, named for its first word, such as `SELECT` | `db.system.name`, `db.operation.name`, `db.query.text` |
 | `<method>`, `<method> <route>` | a request the web UI's server answered, a trace of its own | `http.request.method`, `http.route`, `http.response.status_code` |
+| `<method>` | each try of a request canopy's GitHub, Jira, or Slack programs sent, a client span under the command that sent it | `http.request.method`, `server.address`, `http.response.status_code`, `http.request.resend_count`, `error.type` |
 
 A slow query's `db.query.text` is canopy's own SQL, with a `?` for each value, never a value.
 

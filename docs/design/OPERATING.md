@@ -298,22 +298,25 @@ steps, and so is each run it starts, in a process of its own, linked to the step
 starts is given the current span as `TRACEPARENT`. A run's span says what canopy chose for it (its role, kind, attempt,
 model, and sandbox), and a tick or run that ends in a failing status is a failed span, as one that raised is. Each
 command canopy runs and waits for is a span, named for its program and subcommand, `git fetch`, with its exit code,
-never its other arguments or what it read or printed. A moment inside a step is an event on its span: each decision
-recorded (its id, kind, outcome, decider, and a refusal's guard), each lease taken or returned, and each process group
-killed, by a timeout or not. Each of the overseer's tool calls is a span in canopy's MCP server, under the overseer's
-run, so a decision it records is in the tick's trace. Each span
-adds up the journal queries run under it and how long they took, and a query slower than 50 ms is a span of its own,
-holding its SQL, which is canopy's code alone, never a value bound to it. Within a run, the overseer's included, each
-model call and each tool call is a span, at the times the runtime printed, under OpenTelemetry's conventions for
-generative AI: a call's tokens and cost, or its tool's name and whether it failed, never what the model was sent or
-wrote, nor a tool's input or output. Each request the web UI's server answers is a trace of its own, a server span named
-for its method and its route as canopy spells it, with the status it was answered with, never the path's values, the
-query, a header, or the body, and never joining a trace a client names. A span holds canopy's own facts (ids, kinds,
-statuses, counts, cost), never text canopy read, which is untrusted and may be private (TRUST_MODEL T2). Spans go to
+never its other arguments or what it read or printed; each try of an HTTP request a program canopy ships sends through
+`canopy-http` is a client span under it, with its method, host, status or error's kind, and resend count, which the
+program writes to a file canopy names and canopy checks field by field as it reads it back (D132). A moment inside a
+step is an event on its span: each decision recorded (its id, kind, outcome, decider, and a refusal's guard), each lease
+taken or returned, and each process group killed, by a timeout or not. Each of the overseer's tool calls is a span in
+canopy's MCP server, under the overseer's run, so a decision it records is in the tick's trace. Each span adds up the
+journal queries run under it and how long they took, and a query slower than 50 ms is a span of its own, holding its
+SQL, which is canopy's code alone, never a value bound to it. Within a run, the overseer's included, each model call and
+each tool call is a span, at the times the runtime printed, under OpenTelemetry's conventions for generative AI: a
+call's tokens and cost, or its tool's name and whether it failed, never what the model was sent or wrote, nor a tool's
+input or output. Each request the web UI's server answers is a trace of its own, a server span named for its method and
+its route as canopy spells it, with the status it was answered with, never the path's values, the query, a header, or
+the body, and never joining a trace a client names. A span holds canopy's own facts (ids, kinds, statuses, counts,
+cost), never text canopy read, which is untrusted and may be private (TRUST_MODEL T2). Spans go to
 `<state_dir>/traces.jsonl`, readable by the operator alone, as OTLP JSON for a collector they run to read, or, with
-`traces = "otlp"`, are posted to the OTLP/HTTP endpoint the operator names: in batches, following no redirect, and
-dropped when the endpoint does not take them, so a collector that is down costs a span, never a step (D132). While
-traces are on, each line of `canopy.log` names the trace and span it was logged in, which no caller can set.
+`traces = "otlp"`, are posted to the OTLP/HTTP endpoint the operator names: in batches, following no redirect, with the
+headers a hosted backend asks for read from the operator's own `telemetry-headers` file, never config, and dropped when
+the endpoint does not take them, so a collector that is down costs a span, never a step (D132). While traces are on,
+each line of `canopy.log` names the trace and span it was logged in, which no caller can set.
 
 **Metrics.** `telemetry.metrics` does the same for metrics: how many runs of each role ended and how, how long they ran,
 what they cost, and their tokens, by model; each tick, how long it and each of its steps took, and its decisions, made

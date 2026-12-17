@@ -10,12 +10,14 @@ so what was lost is counted and `canopy status` can say whether each signal is t
 
 `Poster` is the harness's one network call (TRUST_MODEL T2): made only to the endpoint the operator names in their own
 config, carrying canopy's spans and metrics and nothing else, through no proxy and following no redirect, so they reach
-that endpoint or none.
+that endpoint or none. Its one credential is the headers the operator writes in their own file (`otlp_headers`), which
+go to that endpoint alone, and over plain HTTP only to this machine.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import logging
 import os
@@ -25,6 +27,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, override
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 # The harness's one network call: this module alone may make it (TRUST_MODEL T2).
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener  # noqa: TID251
@@ -32,7 +35,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 
-from canopy.infra import distribution
+from canopy.infra import distribution, otlp_headers
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.trace import ReadableSpan
@@ -53,6 +56,8 @@ _PROCESS_INSTANCE: Final = str(uuid.uuid4())
 UNWRITTEN: Final = "not written"
 #: How long a post may take: the longest an endpoint that is down delays a process's exit, which sends what is left.
 TIMEOUT_SECONDS: Final = 5
+#: Why a post was not made, for the state file: the headers file could not be used, and its log line says why.
+HEADERS_REFUSED: Final = "headers refused"
 
 
 class FileExporter(SpanExporter):
@@ -82,9 +87,12 @@ class FileExporter(SpanExporter):
 class HttpExporter(SpanExporter):
     """Posts each batch of spans, as OTLP JSON, to an OTLP/HTTP endpoint's spans URL."""
 
-    def __init__(self, url: str, ledger: exports.Ledger) -> None:
-        """Post to `url`, `<endpoint>/v1/traces`, which config held to `http` or `https`, and tell `ledger`."""
-        self.poster = Poster(url, ledger)
+    def __init__(self, url: str, ledger: exports.Ledger, headers_file: Path | None = None) -> None:
+        """Post to `url`, `<endpoint>/v1/traces`, which config held to `http` or `https`, and tell `ledger`.
+
+        Each post carries the headers in `headers_file`, if there is one (`otlp_headers`).
+        """
+        self.poster = Poster(url, ledger, headers_file)
 
     @override
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
@@ -199,11 +207,25 @@ def append_line(path: Path, request: Mapping[str, object]) -> bool:
 class Poster:
     """Posts OTLP/JSON export requests to one of an endpoint's URLs: the harness's one network call (TRUST_MODEL T2)."""
 
-    def __init__(self, url: str, ledger: exports.Ledger) -> None:
-        """Post to `url`, which config held to `http` or `https`, telling `ledger`, whose signal names it in logs."""
+    def __init__(self, url: str, ledger: exports.Ledger, headers_file: Path | None = None) -> None:
+        """Post to `url`, which config held to `http` or `https`, telling `ledger`, whose signal names it in logs.
+
+        Each post carries the headers in `headers_file`, read now, once, if there is one. A file that cannot be used
+        sends nothing, rather than posts without the credential it was written for: it is logged, here, and each post
+        refused is told to `ledger`, so `canopy status` says the signal is not taken.
+        """
         self.url = url
         self.ledger = ledger
         self._failing = False
+        self._headers: Mapping[str, str] = {}
+        self._refused = False
+        if headers_file is not None:
+            try:
+                self._headers = _credential(url, headers_file)
+            except otlp_headers.HeadersError as e:
+                self._refused = True
+                # The error names the file and what is wrong with it, never what it holds.
+                _LOG.warning(f"{ledger.signal} not sent: {e}", extra={"endpoint": url})
 
     def post(self, request: Mapping[str, object]) -> bool:
         """Post `request` once, never again: one the endpoint did not take is dropped.
@@ -211,10 +233,13 @@ class Poster:
         Returns:
             Whether the endpoint took it, with a 2xx.
         """
+        if self._refused:
+            self.ledger.noted(took=False, why=HEADERS_REFUSED)
+            return False
         posted = Request(  # noqa: S310  (config holds the URL to http or https)
             self.url,
             data=json.dumps(request, separators=(",", ":")).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={**self._headers, "Content-Type": "application/json"},
             method="POST",
         )
         try:
@@ -243,6 +268,37 @@ class Poster:
                 f"{self.ledger.signal} not sent; they are dropped until the endpoint takes them",
                 extra={"endpoint": self.url, "error": why},
             )
+
+
+def _credential(url: str, headers_file: Path) -> Mapping[str, str]:
+    """The headers in `headers_file`, for posts to `url`.
+
+    Returns:
+        The headers; none when there is no file.
+
+    Raises:
+        HeadersError: The file cannot be used (`otlp_headers.read`), or `url` is plain HTTP to another machine, where
+            anyone on the way could read the credential.
+    """
+    headers = otlp_headers.read(headers_file)
+    if headers and urlsplit(url).scheme == "http" and not _is_loopback(urlsplit(url).hostname or ""):
+        msg = f"{headers_file} holds a credential, which is sent over plain http only to this machine; use https"
+        raise otlp_headers.HeadersError(msg)
+    return headers
+
+
+def _is_loopback(host: str) -> bool:
+    """Whether `host` is this machine: `localhost`, or a loopback address.
+
+    Returns:
+        True for this machine alone.
+    """
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class _NoRedirect(HTTPRedirectHandler):
