@@ -97,10 +97,12 @@ def sessions(
         session_list.CostBound("gte", cost_gte) if cost_gte is not None else None,
     )
     costs = [bound for bound in bounds if bound is not None]
-    started = session_list.Started(
-        since=db.format_time(started_from) if started_from is not None else None,
-        until=db.format_time(started_before) if started_before is not None else None,
-    )
+    started = None
+    if started_from is not None or started_before is not None:
+        started = session_list.Started(
+            since=db.format_time(started_from) if started_from is not None else None,
+            until=db.format_time(started_before) if started_before is not None else None,
+        )
     with backend.open() as ctx:
         try:
             return session_views.listed(

@@ -110,6 +110,10 @@ ran for, whenever it started, since a conversation that began at 23:50 is still 
 before the first and the fields turn red and the list says so, rather than quietly showing nothing. The range lives
 in the address as `?from=2026-10-01&to=2026-10-08`, and works with the words, the cost, and every other filter.
 
+It earns its keep on a word that half your sessions hold. Search for `error` and the best match may well be two
+months old, since best is not newest. Set a first day and the search is made among the sessions since then alone,
+still best first, so last week's mention isn't buried under every better one from the spring.
+
 Search, the box at the top of every page, finds sessions too, among everything else in the journal, 20 of each kind:
 see [Search](overview#search). Each of its session panels has a `find in Sessions` link that brings the same words
 here. The command line has the same list, `canopy sessions` for yours and

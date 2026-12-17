@@ -24,6 +24,7 @@ record is what runs write, so the snippet is data (TRUST_MODEL T1), rendered as 
 from __future__ import annotations
 
 import contextlib
+import json
 import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
@@ -32,7 +33,7 @@ from canopy.core import records, session_index, sql, word_parts
 from canopy.runtime import indexed_text
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from pathlib import Path
 
     from canopy.runtime.implementation import Version
@@ -92,11 +93,20 @@ class Hit:
     cut: bool
 
 
-def found(state_dir: Path, words: Sequence[str], *, canopy: bool, limit: int = MAX_FOUND) -> list[Found]:
+def found(
+    state_dir: Path,
+    words: Sequence[str],
+    *,
+    canopy: bool,
+    limit: int = MAX_FOUND,
+    among: Collection[str] | None = None,
+) -> list[Found]:
     """Find the sessions whose title and one message hold every one of `words` between them, best first.
 
     `canopy` finds canopy's sessions, never by what they were sent; else the sessions outside canopy, by any part.
-    `words` are a query's, as memory's search reads them; with none, nothing is found.
+    `words` are a query's, as memory's search reads them; with none, nothing is found. `among` holds the search to
+    the sessions it names, before the best are picked, so a list narrowed to few sessions is not searched through the
+    best of every other one's rows first.
 
     Returns:
         At most `limit` sessions, ranked by how well they match, a word in a title weighing more and words close
@@ -115,8 +125,8 @@ def found(state_dir: Path, words: Sequence[str], *, canopy: bool, limit: int = M
         in_title = f"({in_title}) OR {{title}} : ({close})"
     try:
         with session_index.read_only(state_dir) as idx:
-            messages = _rows(idx, in_messages, title=False)
-            titles = _rows(idx, in_title, title=True)
+            messages = _rows(idx, in_messages, among, title=False)
+            titles = _rows(idx, in_title, among, title=True)
     except sqlite3.Error:
         return []
     best: dict[str, _Row] = {}
@@ -202,16 +212,24 @@ def _close(words: Sequence[str]) -> str | None:
     return f'"{" ".join(phrases)}" OR NEAR({near}, {NEAR_WORDS})'
 
 
-# The rows `match` finds, best first, at most `MAX_ROWS`: the title's rows, or the messages'.
-def _rows(idx: sqlite3.Connection, match: str, *, title: bool) -> list[_Row]:
+# The rows `match` finds, best first, at most `MAX_ROWS`: the title's rows, or the messages', given `among` only the
+# rows of the sessions it names.
+def _rows(idx: sqlite3.Connection, match: str, among: Collection[str] | None, *, title: bool) -> list[_Row]:
+    within = sql.frag("1")
+    if among is not None:
+        within = sql.frag(
+            "rowid IN (SELECT row FROM messages WHERE session_id IN (SELECT value FROM json_each(?)))",
+            json.dumps(sorted(among)),
+        )
     query = (
         records.view(_Row, "m.session_id, m.message_id, h.rank, s.record, s.updated_ms, s.cut")
         # bm25() runs only in the query of the index itself, so its rows are read first, and joined after.
         .with_(
             "h AS MATERIALIZED (SELECT rowid AS row, bm25(words, ?, 1.0, 1.0) AS rank FROM words WHERE words MATCH ?"
-            " ORDER BY rank LIMIT ?)",
+            " AND {} ORDER BY rank LIMIT ?)",
             TITLE_WEIGHT,
             match,
+            within,
             MAX_ROWS,
         )
         .from_("h")

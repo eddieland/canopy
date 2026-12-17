@@ -275,7 +275,6 @@ def _found(
     ours = whose == "canopy"
     # Each a word as memory's search reads it, never the index's query syntax.
     words = memory_search.words(" ".join(words))
-    ranked = session_search.found(state_dir, words, canopy=ours)
     with db.read_snapshot(conn):
         query = _matching(
             whose,
@@ -286,11 +285,19 @@ def _found(
             model=model,
             costs=costs,
             started=started,
-        ).where(
-            "session_id IN (SELECT value FROM json_each(?))",
-            json.dumps([f.session_id for f in ranked]),
         )
-        listed = {s.session_id: s for s in records.fetch_all(conn, _Session, query)}
+        if started is None or (started.since is None and started.until is None):
+            ranked = session_search.found(state_dir, words, canopy=ours)
+            query = query.where(
+                "session_id IN (SELECT value FROM json_each(?))",
+                json.dumps([f.session_id for f in ranked]),
+            )
+            listed = {s.session_id: s for s in records.fetch_all(conn, _Session, query)}
+        else:
+            # Held to a span, the sessions within it are read first and the index searched among them alone: the
+            # best of every session's rows would otherwise crowd out a recent one's before the span was looked at.
+            listed = {s.session_id: s for s in records.fetch_all(conn, _Session, query)}
+            ranked = session_search.found(state_dir, words, canopy=ours, among=listed)
         kept = [f for f in ranked if f.session_id in listed]
         shown = kept[:limit]
         made = _made_by(conn, [f.session_id for f in shown]) if ours else {}
