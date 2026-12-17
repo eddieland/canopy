@@ -1180,6 +1180,20 @@
             'not': dict({
             }),
           }),
+          'outage_hold_minutes': dict({
+            'default': 30,
+            'maximum': 1440,
+            'minimum': 1,
+            'title': 'Outage Hold Minutes',
+            'type': 'integer',
+          }),
+          'outage_runs': dict({
+            'default': 0,
+            'maximum': 20,
+            'minimum': 0,
+            'title': 'Outage Runs',
+            'type': 'integer',
+          }),
           'plan': dict({
             'default': 'off',
             'enum': list([
