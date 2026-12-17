@@ -72,6 +72,7 @@ from canopy.core.records.chores import (
 from canopy.core.records.controls import (
     Attachment,
     AttemptGrant,
+    AttentionHide,
     Forget,
     Message,
     Notice,
@@ -194,6 +195,7 @@ from canopy.core.records.ticks import (
 __all__ = [
     "Attachment",
     "AttemptGrant",
+    "AttentionHide",
     "ChecklistAnswer",
     "ChecklistPush",
     "ChoreRun",

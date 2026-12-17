@@ -277,6 +277,9 @@ Controls:
   it could undo the operator's pause. So does `dismiss`, which keeps a chore's finding off the attention list until it
   clears (DESIGN §19), or holds a review's finding back from workers and the overseer (§21): an agent that could
   dismiss one could hide what it was steered to hide from the operator, or spare its own change a reviewer's finding.
+  So does `hide`, which keeps a ticket's items off the attention list and out of notifications until it lapses or the
+  operator takes it back (DESIGN §14): an agent that could hide a ticket could keep from the operator what it was
+  steered to. A hide changes no dispatch, guard, or limit, and `canopy status` and the web UI name every ticket hidden.
   So does `send`, which sends a review's findings to a worker as an operator message on its ticket (§21): an agent
   that could send them could start work in the operator's name. The message names findings by number and never quotes
   them, so the reviewer's text stays data. So does the mark `canopy review show ID` makes of a review's result seen,
@@ -1301,7 +1304,8 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   reply to, and forget tickets, end a stopped ticket's run, grant a unit or a PR one more run as `canopy grant` does,
   note something to a chore as `canopy reply chore:NAME` does, try a chore as a recorded `canopy chore try` does,
   dismiss a chore's or a review's finding or take that
-  back as `canopy dismiss` does, send a review's findings, or feedback a ticket left with no worker, to a worker as
+  back as `canopy dismiss` does, hide a ticket from the attention list or take that back as `canopy hide` does,
+  send a review's findings, or feedback a ticket left with no worker, to a worker as
   `canopy send` does, make and end a
   review request on a PR, with its personas, as `canopy start URL --review` and `canopy stop URL` do, pause and
   resume the loop as `canopy pause` and `canopy resume` do, set and clear the notice to workers as `canopy notice`

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
@@ -21,6 +22,7 @@ from canopy.core import (
     contract,
     conversation,
     db,
+    hides,
     memory,
     notice,
     pause,
@@ -193,6 +195,7 @@ def cmd_status(click_ctx: click.Context, *, every: bool) -> int:
     _print_replies(ctx)
 
     _print_attention(attention.listed(ctx))
+    _print_hidden(ctx)
     _print_started(ctx, every=every)
     _print_unseen(ctx)
     _print_review_requests(ctx)
@@ -320,6 +323,19 @@ def _print_attention(items: Sequence[attention.Item]) -> None:
             click.echo(f"    {item.reason}  {attention.age(item.since)}  {_flat(item.detail)}")
     if not items:
         click.echo("  nothing needs you")
+
+
+def _print_hidden(ctx: Context) -> None:
+    """A line per ticket hidden from the list, with how many items its hide holds back; nothing with none (§14)."""
+    held = hides.hidden(ctx.conn)
+    if not held:
+        return
+    items = Counter(i.ticket_key for i in attention.withheld(ctx))
+    click.echo(f"  hidden by you ({len(held)}): `canopy hide KEY --undo` lists one again")
+    for h in held:
+        count = items[h.ticket_key]
+        until = f"until {h.until}" if h.until is not None else "until you take it back"
+        click.echo(f"    {h.ticket_key}  {count} item{'s' if count != 1 else ''}  {until}")
 
 
 def _flat(text: str) -> str:
