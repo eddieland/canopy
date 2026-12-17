@@ -89,7 +89,8 @@ def record(ctx: Context, *, tick_id: int, run_id: int) -> int:
 def begin(ctx: Context, *, tick_id: int, run_id: int, spawning: int | None = None) -> start.Started:
     """Check the guards, record the revision as a review run, lease a slot, render its prompt, and spawn `_review`.
 
-    `spawning` is the recorded revision this spawns, which the guards then do not count as running (DESIGN §40).
+    `spawning` is the recorded revision this spawns, which the guards then do not count as running, closed as started
+    with the lock still held (DESIGN §40).
 
     Returns:
         The new revision's run id, the pid of its `canopy _review`, and the slot it leased.
@@ -122,7 +123,9 @@ def begin(ctx: Context, *, tick_id: int, run_id: int, spawning: int | None = Non
         lease = start.lease_slot(ctx, revision, target.repo, base=review.base_branch)
         with start.returned_on_failure(ctx, target.repo, lease):
             prompt = _prompt(ctx, revision, target, persona)
-            return start.spawn(ctx, revision, lease, prompt)
+            started = start.spawn(ctx, revision, lease, prompt)
+        recorded_runs.started(ctx.conn, spawning, started.run_id)
+        return started
 
 
 def _guard(

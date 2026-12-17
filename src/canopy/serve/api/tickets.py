@@ -12,7 +12,7 @@ from typing import Final
 
 from fastapi import APIRouter, HTTPException
 
-from canopy.core import conversation, db, passed_reviews, personas, plans, ticket_models
+from canopy.core import conversation, db, hides, passed_reviews, personas, plans, ticket_models
 from canopy.core.vocab import PlanSetting
 from canopy.infra import lock, logs
 from canopy.runs import drafts
@@ -27,6 +27,9 @@ from canopy.serve.schema.ticket import (
     ForgetRequest,
     Forgot,
     GrantRequest,
+    Hid,
+    HiddenTicket,
+    HideRequest,
     LeftSendRequest,
     LeftSent,
     Started,
@@ -209,6 +212,46 @@ def forget(key: TicketKey, body: ForgetRequest, backend: BackendDep) -> Forgot:
             raise RefusedError(r) from None
     _log.info("ticket forgotten", extra={"ticket": ref.id, "branch": forgot.branch, "prs": forgot.prs, "channel": WEB})
     return Forgot(branch=forgot.branch, prs=forgot.prs)
+
+
+@router.get("/attention/hidden", operation_id="listHiddenTickets", summary="List the tickets hidden from attention")
+def hidden(backend: BackendDep) -> list[HiddenTicket]:
+    """The tickets the operator hid from the attention list, as `canopy status` names them (DESIGN §14)."""
+    with backend.open() as ctx:
+        return views.hidden_tickets(backend, ctx)
+
+
+@router.post(
+    "/tickets/{key}/hide",
+    operation_id="hideTicket",
+    summary="Hide a ticket from the attention list",
+    responses=REFUSED,
+)
+def hide(key: TicketKey, body: HideRequest, backend: BackendDep) -> Hid:
+    """`canopy hide KEY`: none of the ticket's items is listed or notified until the hide lapses or is taken back.
+
+    With `minutes`, `--for`: the hide lapses then. With `undo`, `--undo`: the ticket's items are listed again. The
+    loop works a hidden ticket as before.
+    """
+    ref = ticket_ref(key, "hide")
+    if body.undo and body.minutes is not None:
+        raise RefusedError(conversation.Refused("bad_duration", "taking a hide back takes no duration"))
+    with backend.open() as ctx:
+        try:
+            if body.undo:
+                hides.unhide(ctx.conn, ref)
+                until = None
+            else:
+                until = hides.hide(ctx.conn, ref, minutes=body.minutes, channel=WEB).until
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+        backend.write_attention(ctx)
+        now_hidden = views.hidden_tickets(backend, ctx)
+    _log.info(
+        "ticket unhidden" if body.undo else "ticket hidden",
+        extra={"subject": str(ref), "until": until, "channel": WEB},
+    )
+    return Hid(hidden=now_hidden)
 
 
 @router.post(

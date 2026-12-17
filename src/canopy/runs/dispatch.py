@@ -199,7 +199,8 @@ def start(
     `review`, read from the journal (DESIGN §21). A `resume` names why it runs in `reasons`, and `cursors` names the
     cursors the dispatch moves, with `review_run`: each needs its reason (DESIGN §8). `reserved` is
     the workers the harness's dispatches to come this tick hold ahead of this one, to leave free (DESIGN §37).
-    `spawning` is the recorded run this spawns, which the guards then do not count as running (DESIGN §40).
+    `spawning` is the recorded run this spawns, which the guards then do not count as running, closed as started with
+    the lock still held (DESIGN §40).
 
     Returns:
         The run that started: its id, branch, the slots it leased, the worker's pid, and its desk if it is joint.
@@ -223,7 +224,7 @@ def start(
         plan = guarded.plan
         leases = _lease_all(ctx, key, plan.repos)
         try:
-            return _spawn(
+            started = _spawn(
                 ctx,
                 tick_id=tick_id,
                 key=key,
@@ -242,6 +243,8 @@ def start(
         except BaseException:
             _return_all(ctx, leases)
             raise
+        recorded_runs.started(ctx.conn, spawning, started.run_id)
+        return started
 
 
 def record(

@@ -1,11 +1,11 @@
-"""The runs the overseer asks for, recorded at the ask and spawned by the tick after its run (DESIGN §40).
+"""The runs the overseer asks for, recorded at the ask and spawned by the tick as it runs or after (DESIGN §40).
 
 A dispatch, a review, a revision of a review's draft, or a chore's run the overseer asks for, through a tool or its
 command, passes its guards and is recorded here, never spawned from the overseer's process tree. Until the tick spawns
 it, it counts as running in every guard's count: it is its ticket's one run, and holds a worker, or a chore run, as a
-running one does (`holding`). It leases no slot. The tick spawns it once the overseer's run has ended, under its guards
-again; one it did not spawn is closed `unstarted` as the tick closes, or as the next tick starts when this one died, and
-counts toward no limit then, since only a run that started does.
+running one does (`holding`). It leases no slot. The tick spawns it as it is recorded, while the overseer's run goes on,
+or once that run has ended, under its guards again; one it did not spawn is closed `unstarted` as the tick closes, or
+as the next tick starts when this one died, and counts toward no limit then, since only a run that started does.
 """
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 HOLDS_WORKER: Final = frozenset({RecordedKind.DISPATCH, RecordedKind.REVIEW, RecordedKind.REVISION})
 #: The kinds that hold a review run, within `capacity.max_reviews` and the day's reviews, while recorded.
 HOLDS_REVIEW: Final = frozenset({RecordedKind.REVIEW, RecordedKind.REVISION})
+#: The guard a spawn is refused under when its pool has no slot to lease: the tick's start while the overseer runs
+#: leaves the run recorded then, for its start once the overseer's run has ended.
+NO_SLOT: Final = "no_slot"
 
 
 def record(
@@ -89,6 +92,16 @@ def of_tick(conn: sqlite3.Connection, tick_id: int) -> list[records.RecordedRun]
     return records.fetch_all(conn, records.RecordedRun, query.order_by("id"))
 
 
+def asked_in(conn: sqlite3.Connection, tick_id: int) -> list[records.RecordedRun]:
+    """Every run tick `tick_id` recorded, whatever became of it: all its overseer asked for that a guard let through.
+
+    Returns:
+        Them, in the order they were asked for.
+    """
+    query = sql.select("*").from_("recorded_runs").where("tick_id = ?", tick_id)
+    return records.fetch_all(conn, records.RecordedRun, query.order_by("id"))
+
+
 def get(conn: sqlite3.Connection, recorded_id: int) -> records.RecordedRun | None:
     """Return the recorded run `recorded_id`, or None."""
     query = records.select(records.RecordedRun).where("id = ?", recorded_id)
@@ -117,6 +130,16 @@ def close(conn: sqlite3.Connection, recorded_id: int, status: RecordedStatus, *,
         .where("id = ? AND status = ?", recorded_id, RecordedStatus.RECORDED)
     )
     return update.run(conn).rowcount == 1
+
+
+def started(conn: sqlite3.Connection, spawning: int | None, run_id: int) -> None:
+    """Close recorded run `spawning`, if any, as started as run `run_id`.
+
+    Its spawn calls this under the dispatch lock it took for the guards, so no guard counts both it and its run: an ask
+    can come while the tick starts what was asked before it (DESIGN §40).
+    """
+    if spawning is not None:
+        close(conn, spawning, RecordedStatus.STARTED, run_id=run_id)
 
 
 def close_unstarted(conn: sqlite3.Connection, *, tick_id: int | None = None) -> int:

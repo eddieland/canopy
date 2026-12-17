@@ -603,8 +603,15 @@ commands only the overseer runs, though each still answers its own `--help`.
 ## 14. Attention list
 
 After every tick the list is rendered to `<state_dir>/attention.md`, readable only by the operator, one line per item
-grouped by reason. Items disappear when their cause is gone; there is no manual dismissal. `canopy status` prints it
+grouped by reason. Items disappear when their cause is gone; none is dismissed by hand. `canopy status` prints it
 too, with the loop's state and the running and recent runs.
+
+The operator can hide a ticket, with `canopy hide KEY` or in the web UI, for a duration or until they take it back.
+While the hide holds, none of the ticket's items is listed or notified, those raised later included. It changes only
+what the operator is shown: the loop works the ticket as before, and the overseer's state block still lists its items.
+When it ends, the items still open are listed again and notified as new. `canopy status` and the web UI name the
+tickets hidden, so a hidden ticket is not mistaken for a quiet one. No agent canopy runs can hide one (TRUST_MODEL
+T1).
 
 Reasons are the phase table's attention rows (§7), the run reasons below, `attempt_limit`, and those the sections that
 raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`, `notice_rerun`, and `work_remains`

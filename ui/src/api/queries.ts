@@ -24,6 +24,10 @@ export interface SessionsFind {
     cost_gt?: number | undefined
     /** Only the sessions that cost at least this, in dollars. */
     cost_gte?: number | undefined
+    /** Only the sessions that started at this moment or after it, ISO with its offset. */
+    started_from?: string | undefined
+    /** Only the sessions that started before this moment, ISO with its offset. */
+    started_before?: string | undefined
     /** How many at most, newest first. */
     limit?: number | undefined
 }
@@ -39,6 +43,7 @@ export const keys = {
     unsent: ['session', 'unsent'] as const,
     meta: ['meta'] as const,
     attention: ['attention'] as const,
+    hiddenTickets: ['hidden-tickets'] as const,
     runs: ['runs'] as const,
     run: (id: number) => ['run', id] as const,
     runsSince: (since: string) => ['runs-since', since] as const,
@@ -192,6 +197,15 @@ export const metaQuery = queryOptions({
 export const attentionQuery = queryOptions({
     queryKey: keys.attention,
     queryFn: async ({ signal }) => unwrap(await api.GET('/api/attention', { signal })),
+})
+
+/**
+ * The tickets hidden from the attention list (DESIGN §14). The stream does not carry them: they are read again when
+ * the attention list changes, as when a hide lapses, and a hide or its end writes them.
+ */
+export const hiddenTicketsQuery = queryOptions({
+    queryKey: keys.hiddenTickets,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/attention/hidden', { signal })),
 })
 
 /** Running runs, then the ones that ended most recently. The stream sends the list again whenever it changes. */

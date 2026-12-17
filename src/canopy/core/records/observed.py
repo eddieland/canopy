@@ -277,6 +277,8 @@ class ConnectorRun(Row):
     query_result: str | None
     #: The review query's result, the URLs in order, as a JSON list, when it read it to the end.
     review_query_result: str | None
+    #: For a poll, the tick that took its read as its own (DESIGN §6); None for a tick's run, and a poll no tick took.
+    reused_by: int | None
 
 
 @dataclass(frozen=True)

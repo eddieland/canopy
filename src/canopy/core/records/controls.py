@@ -143,6 +143,20 @@ class Notice(Row):
 
 
 @dataclass(frozen=True)
+class AttentionHide(Row):
+    """A ticket the operator hid from the attention list (DESIGN §14), while its row holds and has not lapsed."""
+
+    TABLE: ClassVar[LiteralString] = "attention_hides"
+
+    ticket_key: str
+    hidden_at: str
+    #: When the hide lapses; None for one that holds until the operator takes it back.
+    hidden_until: str | None
+    #: `cli` or `web`: where the operator hid it.
+    channel: str
+
+
+@dataclass(frozen=True)
 class Pause(Row):
     """The loop's pause, while the operator has it paused."""
 

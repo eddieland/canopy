@@ -65,7 +65,8 @@ reviewer, is observed and marked ignored, on a ticket or a PR: no feedback, in n
 until no pattern names it; a review so marked still holds its state. The key is private, as the workers' marks are
 (§8): a shared file must not pick whose words go unread.
 
-In §6 step 3, after the reconciles, the tick runs each source once, the `vcs` source's run being §29's reconcile read;
+In §6 step 3, after the reconciles, the tick runs each source once, or takes the read of a poll that just ran it, the
+`vcs` source's run being §29's reconcile read;
 a tick whose reconcile failed runs none, and a dry run observes as a live tick does. A source that fails, or reads less
 than it was asked, keeps its previous observations and raises the harness's `connector_failed` (§14), naming what was
 not read, each tick until a run reads everything; the overseer's view of the list leaves it out. The tick goes on:
