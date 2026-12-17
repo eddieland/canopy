@@ -3,6 +3,7 @@
 The figures are `canopy spend`'s, by the backend's clock, with the idle ticks in the window as the ticks list has them.
 The last day's, 30 days', and all time's are all agent spend: canopy's runs and the runtime's sessions outside canopy.
 The breakdown carries each kind's first model calls by week too, for the page's chart of their cache hit rate.
+And one router's runs over a window: what it sent them on to, by model and by day.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from datetime import timedelta
 from itertools import starmap
 from typing import TYPE_CHECKING, assert_never
 
-from canopy.core import db, runtime_sessions
+from canopy.core import agent_models, db, runtime_sessions
 from canopy.core import spend as spending
 from canopy.core.vocab import RunKind
 from canopy.serve.schema.spend import (
@@ -26,6 +27,9 @@ from canopy.serve.schema.spend import (
     SpendMonth,
     SpendPrevious,
     SpendPullRequest,
+    SpendRouter,
+    SpendRouterDay,
+    SpendRouterSent,
     SpendSessions,
     SpendShare,
     SpendSummary,
@@ -127,6 +131,56 @@ def spend_breakdown_hours(
         return _spend_breakdown(ctx, found, now)
 
 
+def spend_router(
+    backend: Backend,
+    ctx: Context,
+    router: str,
+    *,
+    days: int | None = None,
+    hours: int | None = None,
+) -> SpendRouter:
+    """What the runs that asked for `router` were sent on to over the last `hours` clock hours, or `days` local days.
+
+    By the backend's clock, as the breakdown's window of as many is read; `router` at a variant reads as the model
+    alone. With neither, `canopy spend`'s default days.
+
+    Returns:
+        Its runs by the variant asked for, by the model that served them, and by day, every day of the window listed.
+    """
+    now, model = backend.clock(), agent_models.parse(router).id
+    if hours is not None:
+        found = spending.routed_hours(ctx.conn, now, model, hours)
+    else:
+        found = spending.routed(ctx.conn, now, model, spending.DEFAULT_DAYS if days is None else days)
+    sent: dict[str, list[SpendRouterSent]] = {}
+    for d in found.per_day:
+        sent.setdefault(d.day, []).append(SpendRouterSent(kind=d.kind, model=d.model, runs=d.runs, cost_usd=d.cost_usd))
+    return SpendRouter(
+        router=found.router,
+        since=db.parse_time(found.since),
+        days=found.days,
+        hours=found.hours,
+        asked=[_spend_asked(a) for a in found.asked],
+        models=[spend_model(m) for m in found.models],
+        per_day=[
+            SpendRouterDay(day=day, start=db.parse_time(start), sent=sent.get(day, []))
+            for day, start in found.starts.items()
+        ],
+    )
+
+
+def _spend_asked(found: spending.AskedSpend) -> SpendAsked:
+    return SpendAsked(
+        kind=found.kind,
+        asked=found.asked,
+        runs=found.runs,
+        replies=found.replies,
+        cost_usd=found.cost_usd,
+        ended=found.ended,
+        failed=found.failed,
+    )
+
+
 def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> SpendBreakdown:
     month = spending.budget_month(ctx.conn, now, ctx.config.spend, state_dir=ctx.state_dir)
     # The window before, as many days or hours, ending where this one starts.
@@ -218,18 +272,7 @@ def _spend_breakdown(ctx: Context, found: spending.Breakdown, now: datetime) -> 
             )
             for w in found.worker_kinds
         ],
-        asked=[
-            SpendAsked(
-                kind=a.kind,
-                asked=a.asked,
-                runs=a.runs,
-                replies=a.replies,
-                cost_usd=a.cost_usd,
-                ended=a.ended,
-                failed=a.failed,
-            )
-            for a in found.asked
-        ],
+        asked=[_spend_asked(a) for a in found.asked],
         asked_tickets=[
             SpendAskedTicket(
                 kind=t.kind,

@@ -90,6 +90,15 @@ export const keys = {
             range.hours === undefined ? `${range.days}d` : `${range.hours}h`,
             ticket ?? null,
         ] as const,
+    // Under the breakdowns' key too: whatever marks them stale marks a router's runs stale with them.
+    spendRouter: (router: string, range: SpendBreakdownRange) =>
+        [
+            'spend',
+            'breakdown',
+            'router',
+            router,
+            range.hours === undefined ? `${range.days}d` : `${range.hours}h`,
+        ] as const,
     // Under the breakdowns' key too, so whatever marks them stale (a cost, a run's start or end, a tick's decisions)
     // marks the months stale with them.
     monthlyReport: (months: number) => ['spend', 'breakdown', 'months', months] as const,
@@ -109,6 +118,8 @@ export const keys = {
     skillsReport: (days: number) => ['spend', 'breakdown', 'skills', days] as const,
     // Under the breakdowns' key too: a run's end records what it was offered and what it called.
     toolsReport: (days: number) => ['spend', 'breakdown', 'tools', days] as const,
+    // Under the breakdowns' key too: a run's start draws its ticket, and its end changes its arm's figures.
+    trialsReport: (until: string | undefined) => ['spend', 'breakdown', 'trials', until ?? 'newest'] as const,
     // A report's summary, for its card: under the breakdowns' key too, so whatever marks its report stale marks it.
     reportSummary: (report: string, days: number) => ['spend', 'breakdown', 'summary', report, days] as const,
     tick: ['tick'] as const,
@@ -311,6 +322,19 @@ export function spendBreakdownQuery(range: SpendBreakdownRange, ticket?: string)
 }
 
 /**
+ * What the runs that asked for `router`, as `provider/model`, at any variant, were sent on to over the window, as the
+ * breakdown's is read: by the variant asked for, by the model that served them, and by day or hour. Marked stale with
+ * the spend breakdowns.
+ */
+export function spendRouterQuery(router: string, range: SpendBreakdownRange) {
+    return queryOptions({
+        queryKey: keys.spendRouter(router, range),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/spend/router', { params: { query: { ...range, router } }, signal })),
+    })
+}
+
+/**
  * What each of the last `months` local calendar months cost, by kind and by model, in dollars and tokens, and the
  * tickets it landed with what each took. Marked stale with the spend breakdowns.
  */
@@ -392,6 +416,18 @@ export function plansReportQuery(days: number) {
         queryKey: keys.plansReport(days),
         queryFn: async ({ signal }) =>
             unwrap(await api.GET('/api/reports/plans', { params: { query: { days } }, signal })),
+    })
+}
+
+/**
+ * The workers' model trial ending `until`, or the one that drew most recently: each arm against the control within
+ * each plan size, each ticket drawn, and the trials there are to read. Marked stale with the spend breakdowns.
+ */
+export function trialsReportQuery(until: string | undefined) {
+    return queryOptions({
+        queryKey: keys.trialsReport(until),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/trials', { params: { query: { until } }, signal })),
     })
 }
 
@@ -507,6 +543,12 @@ export function toolsSummaryQuery(days: number) {
             unwrap(await api.GET('/api/reports/tools/summary', { params: { query: { days } }, signal })),
     })
 }
+
+/** The workers' model trial that drew most recently, its tickets counted from the draws alone: the trials card. */
+export const trialsSummaryQuery = queryOptions({
+    queryKey: ['spend', 'breakdown', 'summary', 'trials'] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/reports/trials/summary', { signal })),
+})
 
 /** The latest tick. The stream sends it again whenever a tick starts or ends. */
 export const tickQuery = queryOptions({

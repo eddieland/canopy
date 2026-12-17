@@ -213,6 +213,65 @@ def test_the_spend_breakdown_sums_a_routers_runs_by_the_variant_asked_for(ctx: C
     ]
 
 
+def test_a_routers_spend_is_its_runs_by_variant_by_the_model_sent_on_to_and_by_day(ctx: Context) -> None:
+    conn, now = ctx.conn, datetime.now(UTC)
+    for asked, models in (("acme/fusion@high", ("acme/a", "acme/b")), ("acme/fusion", ("acme/a",)), ("acme/a", ())):
+        run_id = worker_ran(conn, RunKind.IMPLEMENT, db.format_time(now), cost=1.5)
+        conn.execute("UPDATE runs SET model = ? WHERE id = ?", (asked, run_id))
+        used = [ModelUse(m, replies=2, cost_usd=0.5) for m in models or (asked,)]
+        run_models.record(conn, run_models.Due("runs", run_id, "ses", 0), ModelsRead.FOUND, used)
+    c, _ = signed_in_client(ctx)
+    # A variant in the name reads as the router alone.
+    found = c.get("/api/spend/router", params={"router": "acme/fusion@high", "days": 2}).json()
+    assert (found["router"], found["days"], found["hours"]) == ("acme/fusion", 2, None)
+    assert [(a["asked"], a["runs"], a["cost_usd"]) for a in found["asked"]] == [
+        ("acme/fusion@high", 1, 1.0),
+        ("acme/fusion", 1, 0.5),
+    ]
+    assert [(m["model"], m["asked"], m["runs"], m["cost_usd"]) for m in found["models"]] == [
+        ("acme/a", "acme/fusion", 1, 0.5),
+        ("acme/a", "acme/fusion@high", 1, 0.5),
+        ("acme/b", "acme/fusion@high", 1, 0.5),
+    ]
+    # Every day of the window is listed, the one with no run of the router's with nothing sent.
+    before, today = found["per_day"]
+    assert (before["sent"], today["day"]) == ([], spending.local_day(db.format_time(now)))
+    assert today["sent"] == [
+        {"kind": "workers", "model": "acme/a", "runs": 2, "cost_usd": 1.0},
+        {"kind": "workers", "model": "acme/b", "runs": 1, "cost_usd": 0.5},
+    ]
+    by_hour = c.get("/api/spend/router", params={"router": "acme/fusion", "hours": 24}).json()
+    assert (by_hour["days"], by_hour["hours"], len(by_hour["per_day"])) == (None, 24, 24)
+    assert sum(len(hour["sent"]) for hour in by_hour["per_day"]) == 2
+    # A model no run asked for, and another served, reads as nothing; a window in both is refused, and so is no router.
+    assert c.get("/api/spend/router", params={"router": "acme/a"}).json()["asked"] == []
+    assert c.get("/api/spend/router", params={"router": "acme/fusion", "hours": 24, "days": 7}).status_code == 422
+    assert c.get("/api/spend/router").status_code == 422
+
+
+def test_the_mocks_30_days_hold_a_router_at_two_variants_sent_on_to_three_models(backend: Backend) -> None:
+    c = client(None, backend)
+    found = c.get("/api/spend/router", params={"router": history.ROUTER, "days": 30}).json()
+    assert [(a["asked"], a["runs"], a["cost_usd"]) for a in found["asked"]] == [
+        (f"{history.ROUTER}@high", 2, pytest.approx(3.37)),
+        (history.ROUTER, 2, pytest.approx(1.86)),
+    ]
+    assert {m["model"] for m in found["models"]} == {
+        history.COPILOT_SONNET,
+        history.COPILOT_GPT,
+        history.COPILOT_MINI,
+    }
+    sent = {day["day"]: [s["model"] for s in day["sent"]] for day in found["per_day"] if day["sent"]}
+    assert sent == {
+        "2026-09-17": [history.COPILOT_GPT],
+        "2026-09-24": [history.COPILOT_SONNET, history.COPILOT_GPT],
+        "2026-09-29": [history.COPILOT_SONNET],
+        "2026-09-30": [history.COPILOT_MINI],
+    }
+    # The week the spend page opens on holds none of them.
+    assert c.get("/api/spend/router", params={"router": history.ROUTER}).json()["asked"] == []
+
+
 def test_the_spend_breakdown_carries_the_month_against_its_budget_whatever_the_window(backend: Backend) -> None:
     c = client(None, backend)
     found = c.get("/api/spend/breakdown", params={"hours": 24}).json()["month"]
@@ -331,12 +390,12 @@ def test_a_tickets_spend_by_model_is_its_own_runs_beside_the_workspaces(backend:
     # Its workers' and reviews' runs alone, each beside the workspace's runs of its kind on its model.
     assert [(m["kind"], m["model"], m["unread"], m["runs"], m["workspace_runs"]) for m in found["models"]] == [
         ("workers", "anthropic/claude-opus-4-1", False, 1, 1),
-        ("workers", "anthropic/claude-sonnet-4-5", False, 1, 10),
+        ("workers", "anthropic/claude-sonnet-4-5", False, 1, 6),
         ("workers", None, True, 1, 5),
         ("workers", None, False, 2, 10),
         ("reviews", "openai/gpt-5", False, 2, 4),
     ]
-    assert (found["models"][1]["cost_usd"], found["models"][1]["workspace_cost_usd"]) == (0.66, pytest.approx(15.39))
+    assert (found["models"][1]["cost_usd"], found["models"][1]["workspace_cost_usd"]) == (0.66, pytest.approx(10.16))
     # Every other figure is the workspace's still, and the workspace's own rows have nothing beside them.
     assert (found["totals"], found["tickets"]) == (workspace["totals"], workspace["tickets"])
     assert {m["workspace_runs"] for m in workspace["models"]} == {None}

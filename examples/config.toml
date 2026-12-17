@@ -425,6 +425,8 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # traces = "off"                         # or "file", or "otlp"
 # metrics = "off"                        # or "file" (.canopy/metrics.jsonl), or "otlp"
 # endpoint = "http://localhost:4318"     # for "otlp": spans go to /v1/traces under it, metrics to /v1/metrics
+# traces_endpoint = "https://..."        # a signal's own URL, posted to as written, in place of its path above
+# metrics_endpoint = "https://..."
 #
 # Every span and metric names canopy, its version, and this workspace, by a random id kept in .canopy/instance-id and
 # never by its path. Attributes of your own go beside them, sent as written: at most 32, each a lowercase dotted name

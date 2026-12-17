@@ -12,7 +12,7 @@ from canopy.core import chore_view, config, db, pools, treehouse, workspace
 from canopy.core.pool import CanopyPool
 from canopy.core.vocab import PoolKind
 from canopy.core.workspace import REPOS_DIR
-from canopy.infra import lock, logs, metrics, procs, resources, tracing
+from canopy.infra import lock, logs, metrics, otlp_headers, procs, resources, tracing
 
 #: Held by every command that may start a detached run, so two cannot both pass a capacity check (DESIGN §8, §19).
 DISPATCH_LOCK: Final = "dispatch.lock"
@@ -36,8 +36,24 @@ def open_at(start: Path, runner: procs.Runner, *, migrate: bool = True) -> Conte
     workspace.ensure_state_dir(ws.state_dir)
     logs.configure(ws.state_dir)
     telemetry = cfg.telemetry
-    tracing.configure(ws.state_dir, telemetry.traces, telemetry.endpoint, resource=telemetry.resource)
-    metrics.configure(ws.state_dir, telemetry.metrics, telemetry.endpoint, resource=telemetry.resource)
+    # A hosted backend's credential, in a file of the operator's beside their config, never in it (TRUST_MODEL T2).
+    headers = config.user_config_dir() / otlp_headers.FILE_NAME
+    tracing.configure(
+        ws.state_dir,
+        telemetry.traces,
+        telemetry.endpoint,
+        url=telemetry.traces_endpoint,
+        resource=telemetry.resource,
+        headers_file=headers,
+    )
+    metrics.configure(
+        ws.state_dir,
+        telemetry.metrics,
+        telemetry.endpoint,
+        url=telemetry.metrics_endpoint,
+        resource=telemetry.resource,
+        headers_file=headers,
+    )
     conn = db.connect(db_path(ws))
     if migrate:
         # The tick migrates under its lock; everything else migrates on open, which is a no-op inside a tick.

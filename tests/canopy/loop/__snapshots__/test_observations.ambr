@@ -44,6 +44,7 @@
         ]),
         'derived': list([
           'ready',
+          'human_replied',
         ]),
         'key': 'PROJ-1',
         'labels': list([

@@ -232,6 +232,13 @@ export const TIPS = {
         'Haiku: a bar for each day / stacked by who spent what on what / none of it was me',
         'Fun fact: tokens are like leaves. You never notice them until they are on the bill.',
     ],
+    '/reports/spend_/router': [
+        'It looks like you\'re asking a router where the money went. It says "it depends". It always does.',
+        'Unhelpful tip: I also pick a model for every job. It is always me. Very consistent pricing.',
+        'Dear diary, asked for auto. Got something. Paid for something. Nobody would say which until later.',
+        'Hot take: a router is a waiter who orders for you. Sometimes you get the lobster.',
+        'Fun fact: when the bars change color, the provider changed its mind. I have never changed mine.',
+    ],
     '/reports/checklist': [
         "It looks like you're grading the workers' homework. I graded mine. I gave myself a leaf.",
         'Fun fact: an item always n/a is a rule about code nobody touches. Like my leaf.',
@@ -275,6 +282,13 @@ export const TIPS = {
         'Dear diary, the planner approved its own plan. The PR needed three resumes. We do not speak of it.',
         'Hot take: the fastest code review is a plan review. The second fastest is LGTM.',
         'Haiku: plan says two files / the diff touches eleven / resume, resume, done',
+    ],
+    '/reports/trials': [
+        "It looks like you're running an experiment. I am the control group. Nothing happens to me.",
+        'Unhelpful tip: with one ticket per arm, every model is the best model. Stop there.',
+        'Dear diary, I was drawn at random. They said it was nothing personal. It felt personal.',
+        'Hot take: the control is the only arm that never disappoints anyone. Be the control.',
+        'Haiku: three tickets, one arm / the table says too few, twice / patience is a rate',
     ],
     '/reports/skills': [
         "It looks like you're counting skills. I have one. It is leaning. Nobody loads it.",

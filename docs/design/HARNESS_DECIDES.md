@@ -45,8 +45,9 @@ dispatches carry fixed contexts, never model-written text, and pass §8's guards
   force; `wait` while the unit is stacked on a blocker whose own PR is red. A check that ran during a notice stays the
   overseer's even after the notice ends: whether the notice explains it is judgment, which §8 keeps out of code.
 - `review run` for `review_pending`, and for the review query's PRs and the operator's requests at an unreviewed head;
-  `review wait` for a draft, or a query match's pending checks; a request's end when its PR merged or closed, or is in
-  no repository of the workspace (§21).
+  `review wait` for a query match that is a draft or has pending checks, never for a request's draft, which the
+  operator asked to have reviewed as it is; a request's end when its PR merged or closed, or is in no repository of
+  the workspace (§21).
 - `chore run` for a due chore with no `when` (§19).
 
 A ticket is the harness's only when every row that holds for it and for each of its units is one the harness decides,
@@ -89,12 +90,13 @@ Every item the overseer recorded but three is the harness's, raised from its cau
 rests on is stale (§14). No item hangs on the overseer recording it again: none can flap (MEASUREMENTS 2026-10-13) or
 go because a tick could not read its cause, and nothing needs to tell a partial tick from a whole one.
 
-The overseer keeps the three that are judgment: `needs_author`, `multi_repo`, and `notice_rerun` (§8). It records each
-once, about a ticket, naming what it is about, and the harness holds it whatever later ticks record, until the cursor
-passes the item a `needs_author` names, a newer run of the check a `notice_rerun` names is observed, the operator
-answers on the ticket after a `needs_author` or `multi_repo` (a tracker reply is not theirs), or the ticket is done or
-stopped. One naming nothing that could end it is refused (`unnamed`). The block lists them with what each names, so
-none is recorded twice; the overseer drops one only by moving a cursor past what it names.
+The overseer keeps the four that are judgment: `needs_author`, `multi_repo`, `notice_rerun`, and `flaky_rerun` (§8,
+§23). It records each once, about a ticket, naming what it is about, and the harness holds it whatever later ticks
+record, until the cursor passes the item a `needs_author` names, a newer run of the check a `notice_rerun` or
+`flaky_rerun` names is observed, the operator answers on the ticket after a `needs_author`, `multi_repo`, or
+`flaky_rerun` (a tracker reply is not theirs), or the ticket is done or stopped. One naming nothing that could end it is
+refused (`unnamed`). The block lists them with what each names, so none is recorded twice; the overseer drops one only
+by moving a cursor past what it names.
 
 ### What the overseer is left
 

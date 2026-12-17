@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from unittest import mock
 
 import pytest
 
-from canopy.infra import exports, metrics, otlp, tracing
+from canopy.infra import exports, metrics, otlp, otlp_headers, tracing
 
 if TYPE_CHECKING:
     from tests.canopy.scenario_helpers import Scenario
@@ -30,13 +31,17 @@ DEADLINE_SECONDS: Final = 30
 
 @dataclass
 class Heard:
-    """A request the endpoint heard: its method, path, content type, body, and the status it was answered with."""
+    """A request the endpoint heard: its method, path, content type, body, status it was answered with, and headers.
+
+    `headers` are named in lowercase, as HTTP's names are case-blind.
+    """
 
     method: str
     path: str
     content_type: str
     body: dict[str, Any] = field(default_factory=dict)
     answered: int = 200
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 class _Endpoint(BaseHTTPRequestHandler):
@@ -51,9 +56,12 @@ class _Endpoint(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.headers.get("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
         body = json.loads(raw) if raw else {}
         status = _Endpoint.status
-        _Endpoint.heard.append(Heard("POST", self.path, self.headers.get("Content-Type", ""), body, status))
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        _Endpoint.heard.append(Heard("POST", self.path, headers.get("content-type", ""), body, status, headers))
         _Endpoint.reached.set()
         if _Endpoint.hold is not None:
             _Endpoint.hold.wait(timeout=DEADLINE_SECONDS)
@@ -110,6 +118,7 @@ def test_spans_are_posted_as_otlp_json_to_the_endpoints_traces_path(tmp_path: Pa
         tracing.configure(tmp_path, "off")
     [heard] = _Endpoint.heard
     assert (heard.method, heard.path, heard.content_type) == ("POST", tracing.TRACES_PATH, "application/json")
+    assert heard.headers["content-encoding"] == "gzip"
     assert span_names(heard) == ["state", "tick"]
     assert not (tmp_path / tracing.TRACES_FILE_NAME).exists()
 
@@ -138,6 +147,29 @@ def test_an_endpoint_that_is_down_fails_the_batch_and_nothing_else(tmp_path: Pat
 def test_otlp_without_an_endpoint_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"needs telemetry\.endpoint"):
         tracing.configure(tmp_path, "otlp")
+
+
+def test_a_signals_own_url_is_posted_to_as_written_in_place_of_its_path_under_the_endpoint(
+    scenario: Scenario,
+) -> None:
+    with endpoint() as url:
+        own = {"traces_endpoint": f"{url}/otlp/spans", "metrics_endpoint": f"{url}/otlp/metrics/"}
+        scenario.configures("private", telemetry={"traces": "otlp", "metrics": "otlp", **own})
+        scenario.tick()
+        tracing.configure(scenario.env.state_dir, "off")
+        metrics.configure(scenario.env.state_dir, "off")
+        status = scenario.operator("status").out
+    assert {h.path for h in _Endpoint.heard} == {"/otlp/spans", "/otlp/metrics/"}
+    assert f"{url}/otlp/spans" in status
+    assert f"{url}/otlp/metrics/" in status
+
+
+def test_otlp_with_neither_an_endpoint_nor_its_own_url_is_refused(scenario: Scenario) -> None:
+    with endpoint() as url:
+        scenario.configures("private", telemetry={"traces": "otlp", "metrics": "otlp", "traces_endpoint": url})
+        refused = scenario.operator("status", code=2)
+    assert "telemetry.metrics = 'otlp' needs telemetry.endpoint" in refused.err + refused.out
+    assert "or telemetry.metrics_endpoint" in refused.err + refused.out
 
 
 def test_a_proxy_the_environment_names_is_not_used(tmp_path: Path) -> None:
@@ -243,6 +275,85 @@ def test_status_says_traces_are_not_being_taken_while_the_endpoint_refuses_them(
 
 def test_status_says_nothing_of_telemetry_while_it_is_off(scenario: Scenario) -> None:
     assert "Telemetry" not in scenario.operator("status").out
+
+
+def headers_file(directory: Path, text: str, mode: int = 0o600) -> Path:
+    """A headers file in `directory` holding `text`, with `mode`."""
+    path = directory / otlp_headers.FILE_NAME
+    path.write_text(text, encoding="utf-8")
+    path.chmod(mode)
+    return path
+
+
+def test_spans_and_metrics_carry_the_headers_the_operators_file_holds(tmp_path: Path) -> None:
+    held = headers_file(tmp_path, "x-honeycomb-team=abc123,Authorization=Basic%20dXNlcjpwdw==\n")
+    with endpoint() as url:
+        tracing.configure(tmp_path, "otlp", url, headers_file=held)
+        metrics.configure(tmp_path, "otlp", url, headers_file=held)
+        with tracing.span("tick", new_trace=True, tick_id=1):
+            metrics.count("canopy.ticks", dry_run=False)
+        tracing.configure(tmp_path, "off")
+        metrics.configure(tmp_path, "off")
+    assert {h.path for h in _Endpoint.heard} == {tracing.TRACES_PATH, metrics.METRICS_PATH}
+    for heard in _Endpoint.heard:
+        assert heard.headers["x-honeycomb-team"] == "abc123"
+        assert heard.headers["authorization"] == "Basic dXNlcjpwdw=="
+        assert heard.content_type == "application/json"
+
+
+def test_a_headers_file_others_can_read_sends_nothing_and_status_says_why(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    held = headers_file(tmp_path, "x-api-key=topsecret", mode=0o644)
+    with endpoint() as url:
+        exporter = otlp.HttpExporter(url + tracing.TRACES_PATH, ledger(tmp_path, url), held)
+        assert exporter.export([]) is otlp.SpanExportResult.FAILURE
+    # Nothing posted without the credential the file was written for.
+    assert _Endpoint.heard == []
+    assert exports.read(tmp_path)[exports.Signal.TRACES].error == otlp.HEADERS_REFUSED
+    assert "chmod 600" in caplog.text
+    assert "topsecret" not in caplog.text
+
+
+def test_a_credential_goes_over_plain_http_to_this_machine_alone(tmp_path: Path) -> None:
+    held = headers_file(tmp_path, "x-api-key=topsecret")
+    # Refused before any connection: the host is never looked up.
+    far = "http://telemetry.example.invalid" + tracing.TRACES_PATH
+    assert not otlp.HttpExporter(far, ledger(tmp_path, far), held).poster.post({})
+    assert exports.read(tmp_path)[exports.Signal.TRACES].error == otlp.HEADERS_REFUSED
+    with endpoint() as url:
+        local = url.replace("127.0.0.1", "localhost") + tracing.TRACES_PATH
+        assert otlp.HttpExporter(local, ledger(tmp_path, url), held).poster.post({})
+    [heard] = _Endpoint.heard
+    assert heard.headers["x-api-key"] == "topsecret"
+
+
+def test_without_a_headers_file_posts_carry_no_credential(tmp_path: Path) -> None:
+    with endpoint() as url:
+        exporter = otlp.HttpExporter(url + tracing.TRACES_PATH, ledger(tmp_path, url), tmp_path / "absent")
+        assert exporter.export([]) is otlp.SpanExportResult.SUCCESS
+    [heard] = _Endpoint.heard
+    # urllib's own headers, and nothing else.
+    assert set(heard.headers) <= {
+        "accept-encoding",
+        "connection",
+        "content-encoding",
+        "content-length",
+        "content-type",
+        "host",
+        "user-agent",
+    }
+
+
+def test_a_command_reads_the_headers_beside_the_operators_config(scenario: Scenario) -> None:
+    headers_file(scenario.env.user_file.parent, "x-api-key=from-the-file")
+    with endpoint() as url:
+        scenario.configures("private", telemetry={"traces": "otlp", "endpoint": url})
+        scenario.tick()
+        tracing.configure(scenario.env.state_dir, "off")
+    assert _Endpoint.heard
+    assert {h.headers["x-api-key"] for h in _Endpoint.heard} == {"from-the-file"}
 
 
 def _wait_for(done: Callable[[], bool]) -> None:

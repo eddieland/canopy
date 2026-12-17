@@ -21,6 +21,15 @@ def test_a_release_is_read_and_compared_with_the_oldest_canopy_runs(tmp_path: Pa
         assert not release.installed(SubprocessRunner(), version=Version.TWO).too_old
 
 
+def test_a_release_printed_after_a_v_is_read(tmp_path: Path) -> None:
+    """OpenCode 2.5.1 prints its release as `opencode v2.5.1`, the `v` against the major number."""
+    with on_path(tmp_path, "print('opencode v2.5.1')"):
+        found = release.installed(SubprocessRunner(), version=Version.TWO)
+    assert (found.found, found.problem, found.too_old) == ("2.5.1", None, False)
+    with on_path(tmp_path, "print('opencode v1.19.3')"):
+        assert release.installed(SubprocessRunner(), version=Version.ONE).found == "1.19.3"
+
+
 def test_version_one_runs_any_release(tmp_path: Path) -> None:
     with on_path(tmp_path, "print('1.0.0')"):
         found = release.installed(SubprocessRunner(), version=Version.ONE)

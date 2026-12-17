@@ -217,6 +217,14 @@ class PlanStatus(StrEnum):
     SUPERSEDED = "superseded"
 
 
+class EpicRunKind(StrEnum):
+    """What an epic's run does, `epic_runs.kind` (DESIGN §43): write its plan, or review its merged work together."""
+
+    PLAN = "plan"
+    #: The close-out: one review of every member's merged PRs with the epic's plan, asked by the operator.
+    REVIEW = "review"
+
+
 class PlanEffort(StrEnum):
     """How much work a plan is for the worker that follows it, as its planner judged (DESIGN §25).
 

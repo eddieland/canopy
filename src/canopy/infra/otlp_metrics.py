@@ -76,10 +76,13 @@ class MetricFileExporter(MetricExporter):
 class MetricHttpExporter(MetricExporter):
     """Posts each export of metrics, as OTLP JSON, to an OTLP/HTTP endpoint's metrics URL."""
 
-    def __init__(self, url: str, ledger: exports.Ledger) -> None:
-        """Post to `url`, `<endpoint>/v1/metrics`, which config held to `http` or `https`, telling `ledger`."""
+    def __init__(self, url: str, ledger: exports.Ledger, headers_file: Path | None = None) -> None:
+        """Post to `url`, `<endpoint>/v1/metrics`, which config held to `http` or `https`, telling `ledger`.
+
+        Each post carries the headers in `headers_file`, if there is one (`otlp_headers`).
+        """
         super().__init__(preferred_temporality=dict(DELTAS))
-        self.poster = otlp.Poster(url, ledger)
+        self.poster = otlp.Poster(url, ledger, headers_file)
 
     @override
     def export(self, metrics_data: MetricsData, timeout_millis: float = 10_000, **kwargs: Any) -> MetricExportResult:
