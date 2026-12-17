@@ -171,6 +171,7 @@ export const PAGE_GUIDES = {
     '/workspace/ticks/$id': 'ticks#a-ticks-page',
     '/reports/': 'reports',
     '/reports/spend': 'reports#the-spend-page',
+    '/reports/spend_/router': 'reports#a-routers-page',
     '/reports/checklist': 'reports#the-checklist-page',
     '/reports/health': 'reports#the-health-page',
     '/reports/ci': 'reports#the-ci-page',

@@ -2,7 +2,9 @@
 
 The workspace took up canopy in April 2026, on Opus for a ticket's first run; it moved its workers to Sonnet in June,
 and its cache hit rate rose as its prompts settled. In September a prompt change made a new definitions snapshot, whose
-week's first calls read little from the cache, and the runtime was upgraded the week after. Each landed ticket has its
+week's first calls read little from the cache, and the runtime was upgraded the week after. From mid-September it
+tried GitHub Copilot's router on four runs, two of them at its `high` variant, which sent them on to three models, so
+the spend page's 30 days have a router to list and its page a mix to draw. Each landed ticket has its
 worker runs, its PR merged, and what people other than its author said on the PR, so each month has its cost by model,
 its landed tickets, and their iterations, comments, reviews, and waits. Two more tickets were closed without a merge.
 
@@ -31,6 +33,11 @@ if TYPE_CHECKING:
 
 OPUS: Final = "anthropic/claude-opus-4-1"
 SONNET: Final = "anthropic/claude-sonnet-4-5"
+#: GitHub Copilot's router, and the models it sent the runs that asked for it on to.
+ROUTER: Final = "github-copilot/auto"
+COPILOT_SONNET: Final = "github-copilot/claude-sonnet-4.5"
+COPILOT_GPT: Final = "github-copilot/gpt-5"
+COPILOT_MINI: Final = "github-copilot/gpt-5-mini"
 #: The words a branch name leaves out of its ticket's title.
 _SMALL_WORDS: Final = frozenset({"a", "an", "the", "to", "in", "on", "for", "of"})
 
@@ -45,8 +52,13 @@ class Run:
     minutes: int
     status: RunStatus
     cost_usd: float
+    #: The model that served it, and wrote most of its replies when `also` names a second.
     model: str
     summary: str
+    #: The model canopy asked for when it is another than served it, a router; None for a run that asked for none.
+    asked: str | None = None
+    #: A second model a router sent it on to, and what of `cost_usd` its replies cost; None for a run on one model.
+    also: tuple[str, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -358,7 +370,16 @@ TICKETS: Final[Sequence[Ticket]] = (
         _on(9, 16),
         [
             _implement(2.47, SONNET, "Admins can export the audit log for a date range as CSV."),
-            _resume(25, 0.97, "Capped an export at 90 days, as review asked."),
+            Run(
+                RunKind.RESUME,
+                25,
+                18,
+                RunStatus.DONE,
+                0.97,
+                COPILOT_GPT,
+                "Capped an export at 90 days, as review asked.",
+                asked=ROUTER,
+            ),
         ],
         [
             Said("dana", 21, "A year of events times out.", "changes_requested"),
@@ -374,7 +395,19 @@ TICKETS: Final[Sequence[Ticket]] = (
         "web",
         73,
         _on(9, 24),
-        [_implement(1.58, SONNET, "Removed the v1 cart and its feature flag; 2,300 lines gone.")],
+        [
+            Run(
+                RunKind.IMPLEMENT,
+                0,
+                40,
+                RunStatus.DONE,
+                1.58,
+                COPILOT_SONNET,
+                "Removed the v1 cart and its feature flag; 2,300 lines gone.",
+                asked=f"{ROUTER}@high",
+                also=(COPILOT_GPT, 0.48),
+            ),
+        ],
         [
             Said("bob", 1, "Does analytics still count abandoned carts?"),
             Said("alice", 2, "Deleting code is my favorite kind of PR.", "approved"),
@@ -387,7 +420,18 @@ TICKETS: Final[Sequence[Ticket]] = (
         "web",
         78,
         _on(9, 29),
-        [_implement(1.79, SONNET, "Checkout steps read their flags from the flag service, with safe defaults.")],
+        [
+            Run(
+                RunKind.IMPLEMENT,
+                0,
+                40,
+                RunStatus.DONE,
+                1.79,
+                COPILOT_SONNET,
+                "Checkout steps read their flags from the flag service, with safe defaults.",
+                asked=f"{ROUTER}@high",
+            ),
+        ],
         [Said("bob", 19, "Defaults look safe.", "approved")],
         51,
     ),
@@ -399,7 +443,16 @@ TICKETS: Final[Sequence[Ticket]] = (
         _on(9, 28),
         [
             _implement(2.21, SONNET, "The date picker works from the keyboard and names each day for screen readers."),
-            _resume(50, 0.89, "Escape closes the picker and returns focus, as review asked."),
+            Run(
+                RunKind.RESUME,
+                50,
+                18,
+                RunStatus.DONE,
+                0.89,
+                COPILOT_MINI,
+                "Escape closes the picker and returns focus, as review asked.",
+                asked=ROUTER,
+            ),
         ],
         [
             Said("alice", 24, "Escape should close it and return focus.", "changes_requested"),
@@ -522,6 +575,7 @@ def _run(conn: sqlite3.Connection, root: Path, run_id: int, ticket: Ticket, run:
         result_json=json.dumps(result),
         log_path=str(root.absolute() / workspace.WORKSPACE_STATE_DIR / "runs" / f"{run_id}.log"),
         session_id=f"ses_mock{run_id}",
+        model=run.asked,
         cost_usd=cost,
         tokens_input=int(cost * 40_000),
         tokens_output=int(cost * 6_000),
@@ -544,15 +598,12 @@ def _run(conn: sqlite3.Connection, root: Path, run_id: int, ticket: Ticket, run:
         read_at=read_at,
         runtime_version=RUNTIME if started >= _RUNTIME_FROM else FIRST_RUNTIME,
     ).run(conn)
-    replies = max(1, round(cost * 30))
-    records.insert(
-        records.RunModel,
-        run_table="runs",
-        run_id=run_id,
-        model=run.model,
-        replies=replies,
-        cost_usd=cost,
-    ).run(conn)
+    # Each model's replies by what they cost, so a run on two models adds up to what its row says it cost.
+    served = [(run.model, cost)] if run.also is None else [(run.model, round(cost - run.also[1], 2)), run.also]
+    records.insert_rows(records.RunModel, ("run_table", "run_id", "model", "replies", "cost_usd")).many(
+        conn,
+        [("runs", run_id, model, max(1, round(spent * 30)), spent) for model, spent in served],
+    )
 
 
 # What a run's first model call was sent, and the share of it read from the cache.

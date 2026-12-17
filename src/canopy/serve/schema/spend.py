@@ -275,6 +275,55 @@ class SpendAskedTicket(Model):
     """What their sessions priced the replies of the models that served them at, in US dollars."""
 
 
+class SpendRouterSent(Model):
+    """What one kind's runs that asked for a router and started in one day spent on one model it sent them on to."""
+
+    kind: SpendKind
+    """The kind of run; the overseer's include dry runs."""
+    model: str
+    """The model that served them, as `provider/model`."""
+    runs: int
+    """How many of the day's runs it wrote a reply of: a run sent on to two models counts under each."""
+    cost_usd: float
+    """What their sessions priced those replies at, in US dollars."""
+
+
+class SpendRouterDay(Model):
+    """One local day of a router's window, or one local hour's in a window in hours, and what its runs were sent to."""
+
+    day: str
+    """The day, `YYYY-MM-DD`, or the hour, `YYYY-MM-DDTHH`, as `SpendDay.day` is."""
+    start: datetime
+    """When it starts: the day's local midnight, or the hour's start."""
+    sent: list[SpendRouterSent]
+    """What the router's runs that started in it spent, a row per kind and model: the kinds in a fixed order, each
+    kind's models the most costly first. None for a day no run of its started in."""
+
+
+class SpendRouter(Model):
+    """One router's runs over a window of local days, or clock hours: what it sent them on to (DESIGN §13).
+
+    The runs that asked for it, at any variant, and that another model served, as `SpendBreakdown.asked` counts them.
+    """
+
+    router: str
+    """The router, as `provider/model`, with no variant."""
+    since: datetime
+    """When the window starts: local midnight on its first day, or the start of its first hour."""
+    days: int | None
+    """How many days it spans; None for a window in hours."""
+    hours: int | None = None
+    """How many hours it spans; None for a window in days."""
+    asked: list[SpendAsked]
+    """Its runs by kind and by the variant asked for, each run counted once: the kinds in a fixed order, each kind's
+    the most costly first."""
+    models: list[SpendModel]
+    """What those runs spent on each model that served them, a row per kind, model, and variant asked for, `asked`
+    set on each: a run sent on to two models counts under each."""
+    per_day: list[SpendRouterDay]
+    """Every day in the window, or every hour, oldest first, those with no run of its included."""
+
+
 class SpendFirstCallWeek(Model):
     """The first model calls of one kind's runs that started in one local ISO week of the window (DESIGN §13).
 

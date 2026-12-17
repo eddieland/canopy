@@ -14,7 +14,7 @@ from canopy.infra import distribution
 from canopy.serve import spend_views, views
 from canopy.serve.api.deps import BackendDep, SpaDep
 from canopy.serve.schema import AttentionItem, Meta
-from canopy.serve.schema.spend import Spend, SpendBreakdown, SpendSummary
+from canopy.serve.schema.spend import Spend, SpendBreakdown, SpendRouter, SpendSummary
 
 TAG: Final = "overview"
 router = APIRouter(tags=[TAG])
@@ -105,6 +105,52 @@ def spend_breakdown(
             spending.DEFAULT_DAYS if days is None else days,
             ticket=ticket,
         )
+
+
+@router.get("/spend/router", operation_id="getSpendRouter", summary="Get what a router sent its runs on to")
+def spend_router(
+    backend: BackendDep,
+    model: Annotated[
+        str,
+        Query(
+            alias="router",
+            min_length=1,
+            max_length=200,
+            description="The router, as `provider/model`: its runs at every variant are read.",
+        ),
+    ],
+    days: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            le=spending.MAX_DAYS,
+            description=(
+                f"How many local days to read, today's so far included: 1 to {spending.MAX_DAYS}; "
+                f"{spending.DEFAULT_DAYS} when neither this nor hours is given."
+            ),
+        ),
+    ] = None,
+    hours: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            le=spending.MAX_HOURS,
+            description=(
+                f"How many clock hours to read, by the hour, the current one so far included: 1 to "
+                f"{spending.MAX_HOURS}. Not with days."
+            ),
+        ),
+    ] = None,
+) -> SpendRouter:
+    """What the runs that asked for one router, and that another model served, were sent on to.
+
+    By the variant asked for, by the model that served them, and by the day, or hour, they started in. A model no run
+    asked for reads as nothing.
+    """
+    if days is not None and hours is not None:
+        raise HTTPException(status_code=422, detail="give days or hours, not both")
+    with backend.open() as ctx:
+        return spend_views.spend_router(backend, ctx, model, days=days, hours=hours)
 
 
 @router.get(
