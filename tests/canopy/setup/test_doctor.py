@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import conversation
+from canopy.core import config, conversation
 from canopy.runtime.implementation import Version
 from canopy.setup import doctor
 from tests.conftest import FAKES_DIR, SCRIPTS_DIR, CanopyEnv, git
@@ -86,6 +86,41 @@ def test_a_runtime_older_than_canopy_runs_fails_naming_both_releases(
     assert runtime["status"] == "fail"
     assert "2.1.3" in str(runtime["found"])
     assert "2.1.4" in str(runtime["found"])
+
+
+@pytest.mark.usefixtures("opencode", "treehouse_state", "agent_log")
+def test_env_unsetting_a_variable_names_no_program(canopy_env: CanopyEnv, capsys: pytest.CaptureFixture[str]) -> None:
+    """`env -u NAME` takes NAME as its own word, and the program comes after it."""
+    default = config.Runtime().review_cmd
+    unset = default.replace("env ", "env -u VIRTUAL_ENV -C . ", 1)
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"version": 2, "review_cmd": unset}})
+    assert main(["doctor"]) == 0
+    capsys.readouterr()
+    assert checks(capsys)["runtime"]["status"] == "ok"
+
+
+@pytest.mark.usefixtures("treehouse_state", "agent_log")
+def test_a_program_missing_from_many_templates_and_an_old_release_show_in_one_run(
+    canopy_env: CanopyEnv,
+    opencode: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Each key that starts a missing program is counted, and the release is still read and judged."""
+    default = config.Runtime()
+    missing = {
+        key: getattr(default, key).replace(" opencode run", " opencode-gone run")
+        for key in ("overseer_cmd", "review_cmd", "chore_cmd")
+    }
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"version": 2, **missing}})
+    opencode.write_text(json.dumps({"config": {"mcp": SERVERS}, "release": "2.1.3"}))
+    assert main(["doctor"]) == 1
+    capsys.readouterr()
+    runtime = checks(capsys)["runtime"]
+    assert runtime["status"] == "fail"
+    assert "`opencode-gone`, which runtime.overseer_cmd and 2 more start, is not on PATH" in str(runtime["found"])
+    assert "older than 2.1.4" in str(runtime["found"])
+    assert "install it, or correct the template that names it" in str(runtime["fix"])
+    assert "2.1.4 or later" in str(runtime["fix"])
 
 
 @pytest.mark.usefixtures("treehouse_state", "agent_log")
