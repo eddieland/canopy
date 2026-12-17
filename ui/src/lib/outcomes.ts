@@ -888,10 +888,18 @@ export function epicStoppedText(id: number, stopped: EpicStopped, now: boolean):
         : `${head} Its plan run ${run} was ended and its slots returned.`
 }
 
+// What approving a plan says comes next, as `canopy plan KEY --approve` says it.
+const NEXT_TICK_IMPLEMENTS = 'The next tick can implement it.'
+// What approving a plan's split adds, as `canopy plan KEY --approve --split` says it.
+const SPLIT_APPROVED =
+    'Its split is approved: its implement does the first piece, and files the others as follow-ups, in order, each ' +
+    'waiting on you to label or start it.'
+
 /** What the operator's word on a plan did, as `canopy plan` says it (canopy/cli/plans.py). */
 export function planText(key: string, changed: PlanChanged): string {
     if (changed.action === 'approve') {
-        return `Plan ${changed.plan} of ${key} is approved as its file stands now. The next tick can implement it.`
+        const approved = `Plan ${changed.plan} of ${key} is approved as its file stands now. ${NEXT_TICK_IMPLEMENTS}`
+        return changed.split ? `${approved} ${SPLIT_APPROVED}` : approved
     }
     const superseded =
         changed.superseded === null ? '' : `Plan ${changed.superseded} of ${key} is superseded; its file stays. `

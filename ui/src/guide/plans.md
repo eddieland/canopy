@@ -65,7 +65,7 @@ it, `small`, `medium`, or `large`: a hint for your reading, which canopy acts on
 says **size** too, and one whose planner recommends a split says **split** (see
 [Large plans and splits](#large-plans-and-splits)). **Approve** on the card
 approves it as its file stands, for when you've already read it; **Open plan** opens its page, where the rest
-happens: comments, edits, asking for changes, skipping.
+happens: comments, edits, asking for changes, approving a split, skipping.
 
 A plan that leaves [decisions open](#approving-or-asking-for-changes) asks them on the card too, right over the
 button, each with the planner's choice picked. So the one part of a plan addressed to you is read before you approve
@@ -160,14 +160,16 @@ item in [Attention](attention) says `large, 4 steps`, and so do the card and the
 alarm. It refuses nothing, about one plan in three gets it, and the steps are a guess at a diff, not a measurement of
 one.
 
-Approving the plan here approves all of it, and the worker does the whole plan as one piece of work, filing none of the
-pieces. To take the split instead, run `canopy plan KEY --approve --split`, which only you can, and only for a public
-ticket's plan whose `## Split` lists two pieces or more: a private ticket's follow-ups are public and carry nothing
-from its plan, so its pieces would arrive as riddles. The worker then does the first piece and files the rest as
-follow-up tickets, in order, each blocked by the one before, and later runs on the ticket keep to that first piece.
-Like any follow-up, a piece does nothing until you label or start it, so a split nobody finishes is a few quiet
-tickets, not a runaway. Once a run is working on the plan, approving it again can't switch between whole and split
-until that run ends. The plan's page says when you approved a split, but doesn't offer it as a button yet.
+**Approve** approves all of it, and the worker does the whole plan as one piece of work, filing none of the pieces.
+To take the split instead, press **Approve its split**, beside Approve on the plan's page, or run
+`canopy plan KEY --approve --split`. Only you can, and only for a public ticket's plan whose `## Split` lists two
+pieces or more, so the button shows up only there: a private ticket's follow-ups are public and carry nothing from its
+plan, so its pieces would arrive as riddles. It takes what Approve takes, your saved edits, comments, and notes
+included. The worker then does the first piece and files the rest as follow-up tickets, in order, each blocked by the
+one before, and later runs on the ticket keep to that first piece. Like any follow-up, a piece does nothing until you
+label or start it, so a split nobody finishes is a few quiet tickets, not a runaway. The plan's card on the ticket's
+page approves whole only; the split is a decision worth the page. Once a run is working on the plan, approving it
+again can't switch between whole and split until that run ends.
 
 ## Diagrams
 

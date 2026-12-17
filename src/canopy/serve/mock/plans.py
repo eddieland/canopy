@@ -1,7 +1,8 @@
 """The mock journal's planned ticket (DESIGN §25), for `python -m canopy.serve --mock`.
 
 ABC-105 is planned: its plan waits on the operator, with three comments on it, one resolved, an open decision for the
-page to offer, and an earlier plan it superseded, each written to its file under the state directory. The earlier one
+page to offer, a `## Split` of two pieces, whose approval the page offers beside approving it whole (ROADMAP M74),
+and an earlier plan it superseded, each written to its file under the state directory. The earlier one
 was superseded after the operator asked for changes; each comment's passage is in the one waiting.
 """
 
@@ -57,6 +58,17 @@ In **api**, `ReportQuery` gains `owner_timezone()`, so an hour means the owner's
 - [ ] a daily schedule runs once a day, at the owner's hour
 - [ ] a weekly schedule skips the other six days
 - [ ] the email links to the file and does not attach it
+
+## Split
+
+### Piece 1: The timezone
+
+`owner_timezone()` in **api**, and its test. It comes first, and stands alone: a reviewer can take it without the
+schedule, and nothing reads it yet.
+
+### Piece 2: The schedule
+
+The menu and `ExportJob` in **web**, and the rest of the tests. It comes after piece 1, whose hour it reads.
 
 ## Out of scope
 

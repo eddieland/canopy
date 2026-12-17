@@ -99,6 +99,13 @@ class PlanFile(Model):
     """For a member ticket's approved plan, the ids of its epic's plan whose change reached it since, while they hold
     its implement, its ticket having no branch yet: until the operator approves the plan again or asks for a new one
     (`epic_changed`, DESIGN §43). Empty while nothing holds it."""
+    split_pieces: int = 0
+    """The distinct pieces its `## Split` lists as its file stands, `### Piece N` headings, as approving its split
+    counts them; 0 for a plan with no such section."""
+    split_approvable: bool = False
+    """Whether its split may be approved as its file stands, as the ticket's newest plan (ROADMAP M74): a public
+    ticket's plan whose `## Split` lists two pieces or more. A private ticket's never is, since its follow-ups would
+    carry nothing from its plan (§18)."""
 
 
 class PlanReplyView(Model):
@@ -185,6 +192,8 @@ class PlanChanged(Model):
     """The plan a request or a skip superseded, if the ticket had one."""
     already: bool
     """Whether the ticket's setting already said so, and nothing was superseded."""
+    split: bool = False
+    """For `approve`, whether it approved the plan's split rather than the plan whole."""
 
 
 class PlanSave(Model):

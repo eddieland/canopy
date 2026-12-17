@@ -30,6 +30,8 @@ from tests.conftest import CanopyEnv, GitPool
 
 TEXT: Final = "# Plan for PROJ-1\n\n## repo\n\nAdd the button to `ui/form.tsx`, red.\n"
 PLAN: Final = dispatches(KEY, RunKind.PLAN)
+#: A plan whose `## Split` lists two pieces, as its planner writes one.
+SPLIT_TEXT: Final = f"{TEXT}\n## Split\n\n### Piece 1: The API\n\nStep 1.\n\n### Piece 2: The page\n\nStep 2.\n"
 
 
 def proposed(ctx: Context, text: str = TEXT) -> int:
@@ -151,7 +153,7 @@ def test_a_plan_whose_ticket_changed_since_says_what_and_is_approved_again_on_th
     assert c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["ticket_changed"] == ["title", "description"]
 
     again = c.post(f"/api/tickets/{KEY}/plan", json={"action": "approve"}, headers=headers)
-    assert again.json() == {"action": "approve", "plan": plan_id, "superseded": None, "already": False}
+    assert again.json() == {"action": "approve", "plan": plan_id, "superseded": None, "already": False, "split": False}
     assert c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["ticket_changed"] == []
 
 
@@ -180,6 +182,7 @@ def test_the_plan_route_approves_asks_and_skips_as_canopy_plan_does(ctx: Context
         "plan": plan_id,
         "superseded": None,
         "already": False,
+        "split": False,
     }
     plan = present(plans.current(ctx.conn, KEY))
     assert (plan.status, plan.approved_channel) == (PlanStatus.APPROVED, "web")
@@ -188,11 +191,11 @@ def test_the_plan_route_approves_asks_and_skips_as_canopy_plan_does(ctx: Context
     )
 
     asked = c.post(f"/api/tickets/{KEY}/plan", json={"action": "request"}, headers=headers)
-    assert asked.json() == {"action": "request", "plan": None, "superseded": plan_id, "already": False}
+    assert asked.json() == {"action": "request", "plan": None, "superseded": plan_id, "already": False, "split": False}
     listed = c.get(f"/api/tickets/{KEY}/plans").json()
     assert (listed["needed"], listed["setting"], listed["newest"]["plan"]["status"]) == (True, "plan", "superseded")
     skipped = c.post(f"/api/tickets/{KEY}/plan", json={"action": "skip"}, headers=headers)
-    assert skipped.json() == {"action": "skip", "plan": None, "superseded": None, "already": False}
+    assert skipped.json() == {"action": "skip", "plan": None, "superseded": None, "already": False, "split": False}
     assert c.post(f"/api/tickets/{KEY}/plan", json={"action": "merge"}, headers=headers).status_code == 422
     # A write needs the session's token, as every write does.
     assert c.post(f"/api/tickets/{KEY}/plan", json={"action": "skip"}).status_code == 403
@@ -219,17 +222,36 @@ def test_the_plan_route_approves_a_split_and_the_plans_page_says_so(ctx: Context
     c, headers = signed_in_client(ctx)
     route = f"/api/tickets/{KEY}/plan"
     whole = proposed(ctx)
+    # The page is told a plan with no `## Split` has no split to approve, so it offers none.
+    newest = c.get(f"/api/tickets/{KEY}/plans").json()["newest"]
+    assert (newest["split_pieces"], newest["split_approvable"]) == (0, False)
     assert refused(c.post(route, json={"action": "approve", "split": True}, headers=headers)).startswith(
         f"bad_plan: plan {whole} of {KEY} recommends no split",
     )
     assert refused(c.post(route, json={"action": "skip", "split": True}, headers=headers)).startswith("bad_body:")
-    split = proposed(ctx, f"{TEXT}\n## Split\n\n### Piece 1: The API\n\nStep 1.\n\n### Piece 2: The page\n\nStep 2.\n")
-    assert c.post(route, json={"action": "approve", "split": True}, headers=headers).json()["plan"] == split
+    split = proposed(ctx, SPLIT_TEXT)
+    newest = c.get(f"/api/tickets/{KEY}/plans").json()["newest"]
+    assert (newest["split_pieces"], newest["split_approvable"]) == (2, True)
+    approved = c.post(route, json={"action": "approve", "split": True}, headers=headers).json()
+    assert (approved["plan"], approved["split"]) == (split, True)
     assert present(plans.current(ctx.conn, KEY)).approved_split is True
     assert c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["plan"]["split_approved"] is True
     # Approving it again whole takes the split back.
-    assert c.post(route, json={"action": "approve"}, headers=headers).json()["plan"] == split
+    approved = c.post(route, json={"action": "approve"}, headers=headers).json()
+    assert (approved["plan"], approved["split"]) == (split, False)
     assert c.get(f"/api/tickets/{KEY}/plans").json()["newest"]["plan"]["split_approved"] is False
+
+
+def test_a_plans_page_offers_no_split_of_a_private_tickets_plan_or_one_of_a_single_piece(ctx: Context) -> None:
+    """The page offers a split only where the route takes one: a public ticket's plan of two pieces or more."""
+    c, headers = signed_in_client(ctx)
+    proposed(ctx, f"{TEXT}\n## Split\n\n### Piece 1: The API\n\nStep 1.\n\n### Piece 1: The API again\n\nStep 2.\n")
+    newest = c.get(f"/api/tickets/{KEY}/plans").json()["newest"]
+    assert (newest["split_pieces"], newest["split_approvable"]) == (1, False)
+    proposed(ctx, SPLIT_TEXT)
+    assert c.post(f"/api/tickets/{KEY}/start", headers=headers).status_code == 200
+    newest = c.get(f"/api/tickets/{KEY}/plans").json()["newest"]
+    assert (newest["split_pieces"], newest["split_approvable"]) == (2, False)
 
 
 def test_an_edit_saved_from_the_web_is_the_file_approve_takes(ctx: Context) -> None:

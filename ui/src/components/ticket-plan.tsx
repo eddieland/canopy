@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
-import { Check, Save, SkipForward } from 'lucide-react'
+import { Check, Save, SkipForward, Split } from 'lucide-react'
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 
@@ -50,6 +50,17 @@ const SAVE_KEYS = 'Mod-s'
 const APPROVE_TITLE = 'Approving takes the plan as saved, your edits included, and lets its implement go ahead.'
 // The same, while the plan's open decisions all stand as its planner chose them.
 const APPROVE_PLANNED_TITLE = `${APPROVE_TITLE} It takes the planner's choice on each open decision.`
+// What Approve its split does, on its hover, for a plan whose `## Split` lists `pieces` (ROADMAP M74).
+function splitTitle(pieces: number): string {
+    const rest =
+        pieces === 2
+            ? 'the other as a follow-up, waiting on you to label or start it'
+            : `the other ${String(pieces - 1)} as follow-ups, in order, each waiting on you to label or start it`
+    return (
+        'Approving its split takes the plan as saved, your edits included, as Approve does, but its implement does ' +
+        `the first of its ${String(pieces)} pieces alone and files ${rest}.`
+    )
+}
 // A plan that waits on no answer.
 const NO_DECISIONS: readonly PlanDecision[] = []
 
@@ -370,8 +381,9 @@ function NewestPlan({
         return () => document.removeEventListener('keydown', listener)
     }, [])
 
-    // `notes`, with Approve, are the open comments and the note on the whole plan (`approvalNotes`), for its implement.
-    function decide(action: PlanChanged['action'], notes = '') {
+    // `notes`, with Approve, are the open comments and the note on the whole plan (`approvalNotes`), for its implement;
+    // `split` approves the plan's split rather than the plan whole.
+    function decide(action: PlanChanged['action'], notes = '', split = false) {
         setConfirming(false)
         // The comments the notes carry, resolved once they are sent: the implement has them, so they ask for nothing.
         const sent = notes === '' ? [] : notable.map((thread) => thread.id)
@@ -383,7 +395,7 @@ function NewestPlan({
                 if (dirty && action === 'approve') {
                     await save()
                 }
-                const decided = await decidePlan(ticketKey, action, notes === '' ? undefined : notes)
+                const decided = await decidePlan(ticketKey, action, notes === '' ? undefined : notes, split)
                 decision.made = true
                 await Promise.all(
                     sent.map(async (id) => changePlanThread(ticketKey, await serverId(id), { resolved: true })),
@@ -478,6 +490,19 @@ function NewestPlan({
                         >
                             <Check />
                             {approveLabel({ saves: dirty, noted: notes !== '', planned: decisions.length > 0 })}
+                        </Button>
+                    )}
+                    {!confirming && approvable && newest.split_approvable && (
+                        // Beside Approve, outlined: the plan's split, offered only where canopy would take it, a
+                        // public ticket's plan whose `## Split` lists two pieces or more. It carries what Approve does.
+                        <Button
+                            variant="outline"
+                            onClick={() => decide('approve', notes, true)}
+                            disabled={busy > 0 || notes.length > MAX_NOTES}
+                            title={splitTitle(newest.split_pieces)}
+                        >
+                            <Split />
+                            Approve its split
                         </Button>
                     )}
                     {!confirming && (

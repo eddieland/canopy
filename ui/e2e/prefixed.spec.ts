@@ -975,7 +975,7 @@ test("a plan's comment is kept, its edit saved and approved, and then the plan s
     await form.getByRole('textbox').fill('Which timezone when the owner has none set?')
     await form.getByRole('button', { name: 'Comment' }).click()
     await expect(page.getByRole('article').filter({ hasText: 'owner has none set' })).toBeVisible()
-    await expect(actions.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    await expect(actions.getByRole('button', { name: 'Approve with notes' })).toBeEnabled()
     await page.reload()
     await expect(page.getByRole('article').filter({ hasText: 'owner has none set' })).toBeVisible()
 

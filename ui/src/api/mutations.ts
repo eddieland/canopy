@@ -318,13 +318,19 @@ export async function stopTask(id: number, now: boolean): Promise<TaskStopped> {
 /**
  * `canopy plan KEY --approve`, `canopy plan KEY`, or `canopy plan KEY --skip`: approve the newest plan as its file
  * stands, ask for a new one, or skip the plan (DESIGN §25). An approval's `message`, as `--message`, is written on the
- * ticket for its implement.
+ * ticket for its implement; with `split`, as `--split`, it approves the plan's split rather than the plan whole
+ * (ROADMAP M74), refused `bad_plan` for a plan whose `## Split` lists fewer than two pieces or a private ticket's.
  */
-export async function decidePlan(key: string, action: PlanChanged['action'], message?: string): Promise<PlanChanged> {
+export async function decidePlan(
+    key: string,
+    action: PlanChanged['action'],
+    message?: string,
+    split = false,
+): Promise<PlanChanged> {
     return unwrap(
         await api.POST('/api/tickets/{key}/plan', {
             params: { path: { key } },
-            body: message === undefined ? { action } : { action, message },
+            body: { action, ...(message === undefined ? {} : { message }), ...(split ? { split } : {}) },
         }),
     )
 }
