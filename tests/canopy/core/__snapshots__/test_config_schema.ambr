@@ -1710,6 +1710,18 @@
             '$ref': '#/$defs/Metrics',
             'default': 'off',
           }),
+          'metrics_endpoint': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Metrics Endpoint',
+          }),
           'resource': dict({
             'additionalProperties': dict({
               'type': 'string',
@@ -1723,6 +1735,18 @@
           'traces': dict({
             '$ref': '#/$defs/Traces',
             'default': 'off',
+          }),
+          'traces_endpoint': dict({
+            'anyOf': list([
+              dict({
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Traces Endpoint',
           }),
         }),
         'title': 'Telemetry',

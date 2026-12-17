@@ -10,8 +10,8 @@ so what was lost is counted and `canopy status` can say whether each signal is t
 
 `Poster` is the harness's one network call (TRUST_MODEL T2): made only to the endpoints the operator names in their own
 config, carrying canopy's spans and metrics and nothing else, through no proxy and following no redirect, so they reach
-that endpoint or none. Its one credential is the headers the operator writes in their own file (`otlp_headers`), which
-go to that endpoint alone, and over plain HTTP only to this machine.
+those URLs or none. Its one credential is the headers the operator writes in their own file (`otlp_headers`), which go
+to those URLs alone, and over plain HTTP only to this machine.
 """
 
 from __future__ import annotations
