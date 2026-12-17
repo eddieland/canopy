@@ -22,6 +22,7 @@ from canopy.core import (
     conversation,
     db,
     epics,
+    hides,
     items,
     notice,
     passed_reviews,
@@ -80,7 +81,14 @@ from canopy.serve.schema import (
 from canopy.serve.schema.model import AgentModel, TrialDraw
 from canopy.serve.schema.persona import AgentPersona, PersonaChoice
 from canopy.serve.schema.spend import SpendModel
-from canopy.serve.schema.ticket import LeftFeedback, TicketDetail, TicketForget, TicketMembership, Unit
+from canopy.serve.schema.ticket import (
+    HiddenTicket,
+    LeftFeedback,
+    TicketDetail,
+    TicketForget,
+    TicketMembership,
+    Unit,
+)
 from canopy.serve.transcript_views import raw_output, removed_after, session_transcript
 
 if TYPE_CHECKING:
@@ -173,6 +181,26 @@ def attention(backend: Backend, ctx: Context) -> list[AttentionItem]:
                 epic=epic,
                 run=run,
                 review=review,
+            ),
+        )
+    return found
+
+
+def hidden_tickets(backend: Backend, ctx: Context) -> list[HiddenTicket]:
+    """The tickets the operator hid from the attention list, by key (DESIGN §14), as of the backend's clock.
+
+    Returns:
+        One per hide that holds, with its ticket's title.
+    """
+    found: list[HiddenTicket] = []
+    for hide in hides.hidden(ctx.conn, backend.clock()):
+        row = db.get_ticket(ctx.conn, hide.ticket_key)
+        found.append(
+            HiddenTicket(
+                ticket_key=hide.ticket_key,
+                ticket_title=ticket_title(row.title) if row is not None else None,
+                hidden_at=db.parse_time(hide.hidden_at),
+                until=db.parse_time(hide.until) if hide.until is not None else None,
             ),
         )
     return found

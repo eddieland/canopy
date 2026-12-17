@@ -26,7 +26,7 @@ def test_the_models_sit_beside_what_config_show_lists_and_text_commands_and_path
     text = json.dumps(kept)
     assert "s3cret" not in text
     assert "build-health.md" not in text
-    assert kept["connect"] == {"every_minutes": 3, "max_age_minutes": 30}
+    assert kept["connect"] == {"every_minutes": 3, "max_age_minutes": 30, "reuse_poll_seconds": 60}
     runtime = kept["runtime"]
     assert isinstance(runtime, dict)
     assert runtime["models"] == {"worker": "acme/fake-model-1"}

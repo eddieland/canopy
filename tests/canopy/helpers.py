@@ -1539,6 +1539,47 @@ def agent_runs(agent_log: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in agent_log.read_text().splitlines()]
 
 
+#: A fake overseer's command, run with the journal's path and a condition: once the condition holds, or 30 seconds have
+#: passed, it prints how many runs of each kind the journal holds, then how many are recorded and not yet started. The
+#: condition is `now`, `settled` (none is recorded and not yet started), or `logged:` and a text canopy's log holds.
+JOURNAL_COUNTS: Final = """
+import sqlite3, sys, time
+from pathlib import Path
+journal, condition = sys.argv[1], sys.argv[2]
+c = sqlite3.connect(journal)
+log = Path(journal).with_name("canopy.log")
+def recorded():
+    return c.execute("SELECT count(*) FROM recorded_runs WHERE status = 'recorded'").fetchone()[0]
+def holds():
+    if condition == "settled":
+        return recorded() == 0
+    if condition.startswith("logged:"):
+        return log.exists() and condition.removeprefix("logged:") in log.read_text()
+    return True
+deadline = time.monotonic() + 30
+while not holds() and time.monotonic() < deadline:
+    time.sleep(0.05)
+tables = ("runs", "review_runs", "chore_runs")
+print(*(c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables), recorded())
+"""
+
+
+def journal_counts(env: CanopyEnv, *, settled: bool = False, logged: str | None = None) -> list[str]:
+    """The command a fake overseer runs to print `JOURNAL_COUNTS` of `env`'s journal, at once or once a condition holds.
+
+    With `settled`, once every run it asked for has started or been refused; with `logged`, once canopy's log holds
+    that text. Each waits with a deadline, never a fixed time, and prints the counts whether it held or not.
+    """
+    condition = "settled" if settled else f"logged:{logged}" if logged is not None else "now"
+    return [sys.executable, "-c", JOURNAL_COUNTS, str(env.state_dir / db.DB_FILE_NAME), condition]
+
+
+def overseer_said(agent_log: Path) -> str:
+    """What the latest fake overseer's last command printed, stripped."""
+    overseers = [run for run in agent_runs(agent_log) if run["argv"][:3] == ["run", "--agent", "canopy-overseer"]]
+    return str(overseers[-1]["commands"][-1]["stdout"]).strip()
+
+
 def ran_on(agent_log: Path, agent: str = "canopy-worker") -> str | None:
     """The model the definition of the latest run of `agent` names, as it loaded it; None when it names none.
 

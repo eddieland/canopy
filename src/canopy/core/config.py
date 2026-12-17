@@ -1982,6 +1982,9 @@ class Connect(Section):
     max_age_minutes: Annotated[Minutes, Scope.PRIVATE] = 30
     #: How often `canopy loop` polls the connectors between ticks, apart from how often it ticks (DESIGN §6).
     every_minutes: Annotated[Minutes, Scope.PRIVATE] = 2
+    #: How recently a poll must have ended for a tick to take its read instead of running the source (DESIGN §6); 0
+    #: has every tick read for itself. At most `max_age_minutes`, so what it takes is fresh.
+    reuse_poll_seconds: Annotated[Count, Scope.PRIVATE] = 60
     #: The comments canopy takes no notice of, such as a reviewer's required sign-off (DESIGN §30): regular
     #: expressions, a comment ignored when one matches its whole text, trimmed, whatever its case. Private, as the
     #: workers' marks are: a shared file must not pick whose comments go unread.
@@ -1997,6 +2000,8 @@ class Connect(Section):
             raise ValueError(TRACKER_REQUIRED)
         if self.max_age_minutes < self.every_minutes:
             raise ValueError("max_age_minutes must be at least every_minutes")
+        if self.reuse_poll_seconds > self.max_age_minutes * 60:
+            raise ValueError("reuse_poll_seconds must be at most max_age_minutes, in seconds")
         return self
 
     def ignores(self, body: str) -> bool:

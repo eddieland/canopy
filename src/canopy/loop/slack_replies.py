@@ -72,7 +72,23 @@ def read(
         How the run ended: `partial` when its `end` line names tickets whose threads it could not read, or says it could
         not read the channel's mentions.
     """
-    ran = observe.run(runner, source, request, log=log)
+    return recorded(conn, config, source, observe.run(runner, source, request, log=log), dry_run=dry_run, log=log)
+
+
+def recorded(
+    conn: sqlite3.Connection,
+    config: Config,
+    source: Source,
+    ran: observe.Printed | observe.Observed,
+    *,
+    dry_run: bool,
+    log: logs.TickAdapter,
+) -> observe.Observed:
+    """Record each listed operator's reply the `slack` source printed, `ran` as `observe.run` gave it, as `read` does.
+
+    Returns:
+        How the run ended: `ran` itself when it failed.
+    """
     if isinstance(ran, observe.Observed):
         return ran
     found = _read(ran.stdout)

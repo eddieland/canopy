@@ -1,33 +1,33 @@
-"""The tick starts every run the overseer asks for, once its run has ended (DESIGN §40, ROADMAP M40 stage 1)."""
+"""The tick starts every run the overseer asks for, as it asks or once its run has ended (DESIGN §40, ROADMAP M40)."""
 
 from __future__ import annotations
 
 import os
-import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Literal
 from unittest import mock
 
 import pytest
 
-from canopy.core import db, records, sql
+from canopy.core import db, pools, records, sql, treehouse
 from canopy.core.vocab import Decider, RecordedStatus, ResumeReason, RunKind, TickStatus
 from canopy.infra import procs
-from canopy.loop import harness_dispatches, spawns
-from canopy.runs import policy
+from canopy.loop import claims, harness_dispatches, spawns
+from canopy.runs import dispatch, policy
 from tests.canopy.helpers import (
     KEY,
     LABEL,
     READ_PR,
     InlineRunner,
-    agent_runs,
     ancestors,
     chore_reports,
     chore_runs,
     in_tick,
+    journal_counts,
     overseer_calls,
+    overseer_said,
     present,
     tracker_holds,
     wait_for_run,
@@ -45,23 +45,78 @@ if TYPE_CHECKING:
 
 #: A chore with no `when`, which the harness runs (DESIGN §37), and one with a `when`, which the overseer decides.
 MINE, THEIRS = "deps", "build-health"
-#: What the fake overseer runs after its asks: how many runs of each kind the journal holds then, and how many are
-#: recorded and not yet started.
-COUNTS: Final = (
-    "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); "
-    "print(*(c.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in ('runs', 'review_runs', 'chore_runs')), "
-    "c.execute(\"SELECT count(*) FROM recorded_runs WHERE status = 'recorded'\").fetchone()[0])"
-)
 
 
 @pytest.mark.usefixtures("git_pool")
-def test_a_dispatch_starts_once_the_overseer_has_exited_in_order_with_the_harnesss(scenario: Scenario) -> None:
+def test_a_dispatch_starts_as_the_overseer_asks_for_it_while_its_run_goes_on(scenario: Scenario) -> None:
+    ticked = scenario.tick(dispatches(), journal_counts(scenario.env, settled=True), hold=True)
+    # The overseer's last command, after its ask, found the run started: before the overseer's run ended.
+    assert overseer_said(scenario.agent_log) == "1 0 0 0"
+    [working] = ticked.working
+    # The tick's child, not the overseer's descendant, and it runs on now the overseer is gone.
+    assert ancestors(present(working.row.pid))[0] == os.getpid()
+    assert procs.alive(present(working.row.pid))
+    assert [(d.ticket_key, d.action, d.decider) for d in ticked.decisions if "dispatch:" in d.action] == [
+        (KEY, "dispatch:implement", Decider.OVERSEER),
+    ]
+    [recorded] = recorded_of(scenario.conn, ticked.tick.id)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.STARTED, working.row.id)
+    assert ticked.tick.status == TickStatus.OK
+    working.finishes()
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_guard_that_refuses_a_start_while_the_overseer_runs_is_recorded_as_its_refusal(scenario: Scenario) -> None:
+    # The claims, checked again at the start: the ask, served in the overseer's tools' process, passed them.
+    aged = dispatch.Refusal("stale", "the observation the dispatch rests on is past its bound")
+    with mock.patch.object(claims, "check", autospec=True, side_effect=aged):
+        ticked = scenario.tick(dispatches(), journal_counts(scenario.env, settled=True))
+    assert overseer_said(scenario.agent_log) == "0 0 0 0"
+    assert [(d.ticket_key, d.action) for d in ticked.decisions if d.action != "queried"] == [(KEY, "refused:stale")]
+    [recorded] = recorded_of(scenario.conn, ticked.tick.id)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.REFUSED, None)
+    assert ticked.tick.status == TickStatus.OK
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_an_ask_with_no_slot_to_lease_yet_starts_once_the_overseers_run_has_ended(scenario: Scenario) -> None:
+    leased: list[str] = []
+    lease = treehouse.TreehousePool.lease
+
+    def first_full(pool: treehouse.TreehousePool, key: str, *, base: str | None = None) -> pools.Lease:
+        leased.append(key)
+        if len(leased) == 1:
+            raise pools.PoolError("every slot of repo is leased")
+        return lease(pool, key, base=base)
+
+    with mock.patch.object(treehouse.TreehousePool, "lease", autospec=True, side_effect=first_full):
+        ticked = scenario.tick(
+            dispatches(),
+            journal_counts(scenario.env, logged="no slot for a recorded run yet"),
+            worker=pushes(),
+        )
+    # Left recorded while the overseer ran, with no refusal, and started after it, with a slot then.
+    assert overseer_said(scenario.agent_log) == "0 0 0 1"
+    assert len(leased) == 2
+    assert [(d.ticket_key, d.action) for d in ticked.decisions if d.action != "queried"] == [
+        (KEY, "dispatch:implement"),
+    ]
+    [run] = ticked.runs
+    [recorded] = recorded_of(scenario.conn, ticked.tick.id)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.STARTED, run.id)
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_what_is_left_to_the_overseers_end_starts_then_in_order_with_the_harnesss(scenario: Scenario) -> None:
     scenario.run(dispatches("PROJ-2"), worker=pushes(prs={"repo": READ_PR}))
     due_chore(scenario, MINE)
     asks = [dispatches(), dispatches("PROJ-2", RunKind.RESUME, reasons=[ResumeReason.CONFLICT])]
-    with chore_reports({"status": "ok", "summary": "fine", "findings": []}):
-        ticked = scenario.tick(*asks, counts(scenario.env), hold=True)
-        # While the overseer ran, after its asks, nothing it asked for had started: both were recorded.
+    # A tick that never reads its asks while the overseer runs leaves each to the start after it.
+    with (
+        mock.patch.object(spawns, "POLL_SECONDS", 3600),
+        chore_reports({"status": "ok", "summary": "fine", "findings": []}),
+    ):
+        ticked = scenario.tick(*asks, journal_counts(scenario.env), hold=True)
         assert overseer_said(scenario.agent_log) == "1 0 0 2"
         # Started after it, in §7's order: the resume, a repair, before the implement asked first, then the
         # harness's chore, after every run.
@@ -84,7 +139,7 @@ def test_a_dispatch_starts_once_the_overseer_has_exited_in_order_with_the_harnes
 
 
 @pytest.mark.usefixtures("git_pool")
-def test_a_review_and_a_chore_the_overseer_starts_run_after_its_run_and_outside_its_tree(
+def test_a_review_and_a_chore_the_overseer_asks_for_start_as_asked_and_outside_its_tree(
     reviewing: CanopyEnv,
     scenario: Scenario,
     git_pool: GitPool,
@@ -95,8 +150,8 @@ def test_a_review_and_a_chore_the_overseer_starts_run_after_its_run_and_outside_
         reviewer_reports(CLEAN, sleep=60),
         chore_reports({"status": "ok", "summary": "fine", "findings": []}, sleep=60),
     ):
-        ticked = scenario.tick(reviews(sha, ticket=KEY), chore_runs(THEIRS), counts(reviewing))
-        assert overseer_said(scenario.agent_log) == "0 0 0 2"
+        ticked = scenario.tick(reviews(sha, ticket=KEY), chore_runs(THEIRS), journal_counts(reviewing, settled=True))
+        assert overseer_said(scenario.agent_log) == "0 1 1 0"
         assert [d.action for d in ticked.decisions if "dispatch:" in d.action] == ["dispatch:review", "dispatch:chore"]
         with alive(scenario.conn, "review_runs") as review, alive(scenario.conn, "chore_runs") as chore:
             for pid in (review, chore):
@@ -172,7 +227,10 @@ def test_a_run_a_dead_tick_recorded_is_closed_unstarted_by_the_next_and_counts_t
 
 
 def test_a_run_its_tick_did_not_start_is_closed_unstarted_as_the_tick_closes(scenario: Scenario) -> None:
-    with mock.patch.object(spawns, "make", autospec=True, side_effect=RuntimeError("no spawns today")):
+    with (
+        mock.patch.object(spawns, "POLL_SECONDS", 3600),
+        mock.patch.object(spawns, "make", autospec=True, side_effect=RuntimeError("no spawns today")),
+    ):
         # A dispatch's decision is recorded as it starts: the wait is what this tick owes its ticket (DESIGN §40).
         ticked = scenario.tick(*waits(KEY), dispatches())
     # What raised is logged, never the tick's outcome; the next tick decides the ticket again.
@@ -182,21 +240,12 @@ def test_a_run_its_tick_did_not_start_is_closed_unstarted_as_the_tick_closes(sce
     assert scenario.conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
 
 
-def test_a_dry_run_records_no_run(scenario: Scenario) -> None:
-    ticked = scenario.tick(dispatches(), dry_run=True)
+def test_a_dry_run_records_no_run_and_watches_for_none(scenario: Scenario) -> None:
+    with mock.patch.object(spawns, "_Watch", autospec=True) as watch:
+        ticked = scenario.tick(dispatches(), dry_run=True)
     assert ticked.actions[-1] == "dispatch:implement"
     assert scenario.conn.execute("SELECT count(*) FROM recorded_runs").fetchone()[0] == 0
-
-
-def counts(env: CanopyEnv) -> list[str]:
-    """The command the fake overseer runs to print `COUNTS` of `env`'s journal."""
-    return [sys.executable, "-c", COUNTS, str(env.state_dir / db.DB_FILE_NAME)]
-
-
-def overseer_said(agent_log: Path) -> str:
-    """What the latest fake overseer's last command printed, stripped."""
-    overseers = [run for run in agent_runs(agent_log) if run["argv"][:3] == ["run", "--agent", "canopy-overseer"]]
-    return str(overseers[-1]["commands"][-1]["stdout"]).strip()
+    watch.assert_not_called()
 
 
 def recorded_of(conn: sqlite3.Connection, tick_id: int) -> list[records.RecordedRun]:

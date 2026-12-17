@@ -778,6 +778,12 @@
             'title': 'Max Age Minutes',
             'type': 'integer',
           }),
+          'reuse_poll_seconds': dict({
+            'default': 60,
+            'minimum': 0,
+            'title': 'Reuse Poll Seconds',
+            'type': 'integer',
+          }),
           'sources': dict({
             'additionalProperties': dict({
               '$ref': '#/$defs/Source',

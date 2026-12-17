@@ -61,6 +61,7 @@ COMMANDS: Final[dict[str, tuple[str, str]]] = {
     "forget": ("conversation", "cmd_forget"),
     "grant": ("conversation", "cmd_grant"),
     "dismiss": ("conversation", "cmd_dismiss"),
+    "hide": ("conversation", "cmd_hide"),
     "send": ("conversation", "cmd_send"),
     "show": ("conversation", "cmd_show"),
     "plan": ("plans", "cmd_plan"),

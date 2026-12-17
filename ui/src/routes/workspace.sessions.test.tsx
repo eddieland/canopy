@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { keys } from '@/api/queries'
 import type { SessionsFind } from '@/api/queries'
 import type { RuntimeSession, SessionList, SessionRun } from '@/api/types'
+import { startedSpan } from '@/lib/sessions'
 
 import { Route } from './workspace.sessions'
 
@@ -95,14 +96,14 @@ const CANOPYS: SessionList = {
 
 /**
  * The sessions page at `at`, each list it asks for already read as `lists` gives it, by whose, narrowed to `directory`
- * when one is given.
+ * when one is given, found by `q`, and held to the cost and the start `held` asks the server for.
  */
 async function renderPage(
     at: string,
     lists: Partial<Record<SessionList['whose'], SessionList>>,
     directory?: string,
     q?: string,
-    cost?: Pick<SessionsFind, 'cost_gt' | 'cost_gte' | 'cost_lt' | 'cost_lte'>,
+    held?: Pick<SessionsFind, 'cost_gt' | 'cost_gte' | 'cost_lt' | 'cost_lte' | 'started_from' | 'started_before'>,
 ) {
     // Nothing reads the server: the lists are the ones set here, and every other query stays off.
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
@@ -115,7 +116,7 @@ async function renderPage(
                     limit,
                     directory,
                     q,
-                    ...cost,
+                    ...held,
                 }
                 client.setQueryData(keys.sessions(find), list)
             }
@@ -461,11 +462,93 @@ describe('the sessions page', () => {
         expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Cost in dollars' }).value).toBe('')
     })
 
+    it('asks for the sessions that started within the days in its address, and keeps them', async () => {
+        const week: SessionList = {
+            ...OUTSIDE,
+            sessions: [session('ses_bisect', 'Bisect the flaky checkout test', '2026-10-08T00:30:00Z')],
+        }
+        const range = { from: '2026-10-01', to: '2026-10-08' }
+        await renderPage(
+            '/workspace/sessions?from=2026-10-01&to=2026-10-08',
+            { outside: week },
+            undefined,
+            undefined,
+            startedSpan(range),
+        )
+        expect(await screen.findByText('Bisect the flaky checkout test')).toBeTruthy()
+        const filter = within(screen.getByRole('group', { name: 'Filter by when it started' }))
+        expect(filter.getByLabelText<HTMLInputElement>('Started on or after').value).toBe('2026-10-01')
+        expect(filter.getByLabelText<HTMLInputElement>('Started on or before').value).toBe('2026-10-08')
+        expect(screen.getByRole('link', { name: "canopy's" }).getAttribute('href')).toBe(
+            '/workspace/sessions?canopy=true&from=2026-10-01&to=2026-10-08',
+        )
+        expect(screen.getByRole('link', { name: 'archived' }).getAttribute('href')).toBe(
+            '/workspace/sessions?archived=true&from=2026-10-01&to=2026-10-08',
+        )
+    })
+
+    it('says no session started in the days the list is held to, with the cost it is held to as well', async () => {
+        const none: SessionList = { ...OUTSIDE, sessions: [] }
+        await renderPage(
+            '/workspace/sessions?to=2026-10-07',
+            { outside: none },
+            undefined,
+            undefined,
+            startedSpan({ to: '2026-10-07' }),
+        )
+        expect(
+            await screen.findByText(
+                'no session outside canopy started on or before Oct 7, 2026, of those the runtime has not archived',
+            ),
+        ).toBeTruthy()
+        cleanup()
+
+        await renderPage(
+            '/workspace/sessions?archived=true&cost=gte:5&from=2026-10-08',
+            { outside: none },
+            undefined,
+            undefined,
+            {
+                cost_gte: 5,
+                ...startedSpan({ from: '2026-10-08' }),
+            },
+        )
+        expect(
+            await screen.findByText(
+                'no session outside canopy cost at least $5.00 and started on or after Oct 8, 2026',
+            ),
+        ).toBeTruthy()
+    })
+
+    it('says a range ends before it starts, and drops a day the calendar does not hold', async () => {
+        const none: SessionList = { ...OUTSIDE, sessions: [] }
+        const inverted = { from: '2026-10-08', to: '2026-10-01' }
+        await renderPage(
+            '/workspace/sessions?from=2026-10-08&to=2026-10-01',
+            { outside: none },
+            undefined,
+            undefined,
+            startedSpan(inverted),
+        )
+        expect(
+            await screen.findByText(
+                'no session started from Oct 8, 2026 to Oct 1, 2026: the last day is before the first',
+            ),
+        ).toBeTruthy()
+        expect(screen.getByLabelText('Started on or before').getAttribute('aria-invalid')).toBe('true')
+        cleanup()
+
+        await renderPage('/workspace/sessions?from=2026-02-30&to=soon', { outside: OUTSIDE })
+        expect(await screen.findByText('Why does the deploy script hang on staging?')).toBeTruthy()
+        expect(screen.getByLabelText<HTMLInputElement>('Started on or after').value).toBe('')
+    })
+
     it('has no field while sessions.search is off', async () => {
         const off: SessionList = { ...OUTSIDE, search: 'off', sessions: [], progress: null }
         await renderPage('/workspace/sessions', { outside: off })
         await screen.findByText(/in your private config/u)
         expect(screen.queryByRole('searchbox')).toBeNull()
         expect(screen.queryByRole('group', { name: 'Filter by cost' })).toBeNull()
+        expect(screen.queryByRole('group', { name: 'Filter by when it started' })).toBeNull()
     })
 })
