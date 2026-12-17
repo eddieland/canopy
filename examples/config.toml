@@ -77,6 +77,11 @@ plan_cmd     = '''env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent
 # review_temperature = 0.1
 overseer_timeout_minutes = 15
 worker_timeout_minutes = 45
+# Optional: end an agent run that has printed nothing for this many minutes, as a timeout ends it, rather than let a
+# hung session hold its slot until its timeout (TRUST_MODEL T3). 0, the default, is off. The runtime prints a tool call
+# only once it has ended, so a long shell command reads as silence: set it longer than the longest command a worker
+# runs, and below each timeout. Each run log's footer says the longest silence its run had, to choose it by.
+# stall_minutes = 10
 # How long a worker, planner, or reviewer that finishes while a question it asked you waits is held for your answer,
 # from when it first asked, never past its timeout; 0 holds none (DESIGN §41). A held run keeps its slot.
 # question_hold_minutes = 5

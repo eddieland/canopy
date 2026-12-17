@@ -976,13 +976,15 @@ class InlineRunner:
     """Runs processes for real, but `spawn` starts nothing and returns this process's pid.
 
     A test then runs `canopy _run <id>` in-process with `main`, which claims the run with that same pid. `timeout_agent`
-    makes the worker's run come back timed out, having printed `timeout_stdout`.
+    makes the worker's run come back timed out, having printed `timeout_stdout`. `idle_scale` scales the idle timeout
+    a run is given, so a test's `runtime.stall_minutes` of 1 can end a silent agent in a fraction of a second.
     """
 
     spawned: list[tuple[str, ...]] = field(default_factory=list)
     spawn_error: procs.ProcError | None = None
     timeout_agent: bool = False
     timeout_stdout: str = "fake agent: starting\n"
+    idle_scale: float = 1.0
 
     def run(
         self,
@@ -992,6 +994,7 @@ class InlineRunner:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
         timeout: float | None = None,
+        idle_timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_err_line: Callable[[str], None] | None = None,
@@ -1011,6 +1014,7 @@ class InlineRunner:
             env=env,
             stdin=stdin,
             timeout=timeout,
+            idle_timeout=None if idle_timeout is None else idle_timeout * self.idle_scale,
             on_start=on_start,
             on_line=on_line,
             on_err_line=on_err_line,

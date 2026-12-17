@@ -95,7 +95,9 @@ def run(
         stdout=_lines(done.stdout) + more.stdout,
         stderr=_lines(done.stderr) + more.stderr,
         timed_out=more.timed_out,
+        stalled=more.stalled,
         returncode=more.returncode if more.timed_out else done.returncode,
+        longest_quiet=_longest(done.longest_quiet, more.longest_quiet),
     )
     return joined, run_result.reported(joined.stdout, asked, server=server, version=version)
 
@@ -132,3 +134,13 @@ def _again(done: procs.Result, *, server: str, version: Version, seconds: float)
 def _lines(text: str) -> str:
     """Return `text` ending a line, so what is added to it starts a line of its own; "" stays ""."""
     return text if not text or text.endswith("\n") else f"{text}\n"
+
+
+def _longest(first: float | None, second: float | None) -> float | None:
+    """The longer of two starts' longest silences.
+
+    Returns:
+        The longer in seconds; None when neither streamed.
+    """
+    measured = [q for q in (first, second) if q is not None]
+    return max(measured) if measured else None

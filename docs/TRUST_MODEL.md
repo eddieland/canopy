@@ -586,6 +586,8 @@ Controls in code, not prompts:
 - `capacity.max_workers` cap.
 - Per-run timeout; per-kind attempt limits, raised only by the operator, in config or per unit with `canopy grant`;
   cooldowns.
+- `runtime.stall_minutes`, off by default: an agent run that prints nothing for that long is ended as a timeout ends
+  it, and counts as an attempt. It only ends runs sooner; nothing an agent prints extends the run's timeout.
 - Resumes: one limit per unit, `policy.max_resume_attempts` (6 by default), counts every `resume`, whatever its
   reasons, and every `fix-ci` run from before a resume fixed CI, with their grants (DESIGN §8, D030). The CI cooldown
   holds a `resume` whose only reason is `ci`, so a PR that keeps going red still gets one run per cooldown window; one

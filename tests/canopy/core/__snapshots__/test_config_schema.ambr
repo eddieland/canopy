@@ -1541,6 +1541,12 @@
             'not': dict({
             }),
           }),
+          'stall_minutes': dict({
+            'default': 0,
+            'minimum': 0,
+            'title': 'Stall Minutes',
+            'type': 'integer',
+          }),
           'trials': dict({
             '$ref': '#/$defs/Trials',
           }),
