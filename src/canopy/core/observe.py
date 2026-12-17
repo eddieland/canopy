@@ -206,7 +206,25 @@ def observe(
     Returns:
         How the run ended.
     """
-    ran = run(runner, source, request, log=log)
+    return recorded(conn, config, source, request, run(runner, source, request, log=log), log=log)
+
+
+def recorded(
+    conn: sqlite3.Connection,
+    config: Config,
+    source: Source,
+    request: Request,
+    ran: Printed | Observed,
+    *,
+    log: logs.TickAdapter,
+) -> Observed:
+    """Record what `source`'s connector printed for `request`, `ran` as `run` gave it, as `observe` does.
+
+    `run` touches no journal, so the tick runs its sources side by side and records each here, on its own thread.
+
+    Returns:
+        How the run ended: `ran` itself when it failed.
+    """
     if isinstance(ran, Observed):
         return ran
     started, stderr = ran.started_at, ran.stderr

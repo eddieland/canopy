@@ -60,10 +60,14 @@ def plays(state: Path, **sources: dict[str, Any]) -> None:
     state.write_text(json.dumps(sources))
 
 
-def asked(state: Path) -> list[dict[str, Any]]:
-    """What the fake connector was asked, each run in order, with the source's name."""
+def asked(state: Path, name: str) -> list[dict[str, Any]]:
+    """What the fake connector was asked as source `name`, each run in order, with the source's name.
+
+    A tick runs its sources side by side, so the order between two sources' runs is not kept.
+    """
     log = state.parent / "connector.jsonl"
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    ran = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return [r for r in ran if r["name"] == name]
 
 
 def runs(scenario: Scenario) -> list[records.ConnectorRun]:
@@ -119,7 +123,7 @@ def test_a_tick_asks_each_source_its_own_kind_and_records_what_it_read_whole(sce
     ticked = scenario.tick(*waits(*KEYS))
     assert ticked.tick.status == "ok"
 
-    tracker, vcs = asked(watched)
+    [tracker], [vcs] = asked(watched, "jira"), asked(watched, "github")
     assert tracker == {
         "name": "jira",
         "request": {"query": "project = PROJ", "tickets": [{"key": "PROJ-1"}, {"key": "PROJ-2"}]},
@@ -164,7 +168,10 @@ def test_a_tick_asks_each_source_its_own_kind_and_records_what_it_read_whole(sce
 
     # The next run asks only for comments newer than the newest the journal holds.
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[2]["request"]["tickets"][0] == {"key": "PROJ-1", "comments_since": "2026-10-18T10:00:00.000Z"}
+    assert asked(watched, "jira")[1]["request"]["tickets"][0] == {
+        "key": "PROJ-1",
+        "comments_since": "2026-10-18T10:00:00.000Z",
+    }
 
 
 def test_a_tracker_comment_the_operator_ignores_is_kept_out_of_the_conversation_until_no_pattern_names_it(
@@ -201,7 +208,10 @@ def test_a_tracker_comment_the_operator_ignores_is_kept_out_of_the_conversation_
     scenario.configures("private", connect={"ignore_comments": []})
     plays(watched, jira={"lines": [ticket("PROJ-1")]})
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[2]["request"]["tickets"][0] == {"key": "PROJ-1", "comments_since": "2026-10-18T10:00:00.000Z"}
+    assert asked(watched, "jira")[1]["request"]["tickets"][0] == {
+        "key": "PROJ-1",
+        "comments_since": "2026-10-18T10:00:00.000Z",
+    }
     taken = comments.all(scenario.conn)
     assert [(c.id, c.ignored) for c in taken] == [("10001", False), ("10002", False), ("10003", False)]
     assert (taken[0].number or 0) > (taken[1].number or 0)
@@ -218,12 +228,12 @@ def test_a_pr_last_seen_open_is_read_after_its_ticket_is_done_until_a_read_sees_
 
     plays(watched, github={"lines": [pr(state="merged")]})
     scenario.tick(*waits("PROJ-2"))
-    assert asked(watched)[-1]["request"]["prs"] == [PR]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
     [observed] = records.fetch_all(scenario.conn, records.ObservedPr, sql.frag("SELECT * FROM observed_prs"))
     assert observed.state is PrState.MERGED
 
     scenario.tick(*waits("PROJ-2"))
-    assert asked(watched)[-1]["request"]["prs"] == []
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
 
 
 def test_a_pr_with_an_open_review_request_is_read_so_its_review_knows_its_base(
@@ -234,11 +244,11 @@ def test_a_pr_with_an_open_review_request_is_read_so_its_review_knows_its_base(
     requested = "https://example.test/acme/repo/pull/8"
     scenario.operator("start", requested, "--review")
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"]["prs"] == [requested, PR]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [requested, PR]
 
     scenario.operator("stop", requested)
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"]["prs"] == [PR]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
 
 
 def test_each_pr_the_review_query_found_is_read(scenario: Scenario, watched: Path) -> None:
@@ -248,7 +258,7 @@ def test_each_pr_the_review_query_found_is_read(scenario: Scenario, watched: Pat
     scenario.tick(*waits(*KEYS))
     plays(watched)
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"]["prs"] == [PR, found]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR, found]
 
 
 def test_a_line_out_of_bounds_is_refused_its_subject_kept_and_the_rest_recorded(
@@ -299,6 +309,25 @@ def test_a_cut_off_output_keeps_the_previous_observations_and_the_tick_goes_on(
     plays(watched)
     scenario.tick(*waits(*KEYS))
     assert scenario.attention() == []
+
+
+def test_the_sources_are_read_side_by_side_and_recorded_in_order(scenario: Scenario, watched: Path) -> None:
+    """Each source awaits a file the other creates as it starts: run one after the other, the first would fail."""
+    jira, github = watched.parent / "jira.started", watched.parent / "github.started"
+    plays(
+        watched,
+        jira={"touch": str(jira), "await": str(github), "lines": [ticket("PROJ-1")]},
+        github={"touch": str(github), "await": str(jira), "lines": [pr()]},
+    )
+    ticked = scenario.tick(*waits(*KEYS))
+    assert ticked.tick.status == "ok"
+    ran = runs(scenario)
+    assert [(r.source, r.status, json.loads(r.recorded)) for r in ran] == [
+        ("jira", "ok", {"ticket": 1}),
+        ("github", "ok", {"pr": 1}),
+    ]
+    assert ran[0].id < ran[1].id
+    assert set(observed_tickets(scenario)) == {"PROJ-1"}
 
 
 def test_a_source_that_does_not_start_fails_and_the_tick_goes_on(scenario: Scenario, watched: Path) -> None:
@@ -393,8 +422,8 @@ def test_an_artifacts_source_reads_its_feed_past_its_cursor_last_and_in_shadow(
     ticked = scenario.tick(*waits(*KEYS))
     assert ticked.tick.status == "ok"
 
-    assert [r["name"] for r in asked(watched)] == ["jira", "github", "louvre"]
-    assert asked(watched)[-1]["request"] == {"since": 0}
+    assert [r.source for r in runs(scenario)] == ["jira", "github", "louvre"]
+    assert asked(watched, "louvre")[-1]["request"] == {"since": 0}
     louvre = runs(scenario)[-1]
     assert (louvre.source, louvre.kind, louvre.status, louvre.tick_id) == (
         "louvre",
@@ -420,7 +449,7 @@ def test_an_artifacts_source_reads_its_feed_past_its_cursor_last_and_in_shadow(
     assert scenario.attention() == [(KEYS[0], "untrusted_artifact_comment")]
 
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"] == {"since": 2}
+    assert asked(watched, "louvre")[-1]["request"] == {"since": 2}
     out = scenario.operator("status").out
     assert "Connectors (3):" in out
     assert "  louvre  artifacts  last ran" in out
@@ -446,7 +475,7 @@ def test_an_artifacts_source_read_short_raises_connector_failed_and_reads_the_ch
 
     plays(watched, louvre={"lines": [artifact_change(2), artifact_change(3)]})
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"] == {"since": 1}
+    assert asked(watched, "louvre")[-1]["request"] == {"since": 1}
     assert scenario.attention() == []
 
 
@@ -472,9 +501,8 @@ def test_a_slack_source_records_a_listed_operators_reply_in_a_live_tick_and_a_po
     assert scenario.tick(*waits(*KEYS), dry_run=True).tick.status == "ok"
     assert operator_replies(scenario) == []
     ticked = scenario.tick(*waits(*KEYS))
-    assert [r["name"] for r in asked(watched)][-1] == "slack"
     # Asked for the operator's replies alone: nobody else's words reach canopy.
-    assert asked(watched)[-1]["request"] == {"repo": str(scenario.env.root), "operators": [OPERATOR]}
+    assert asked(watched, "slack")[-1]["request"] == {"repo": str(scenario.env.root), "operators": [OPERATOR]}
     slack = runs(scenario)[-1]
     assert (slack.source, slack.kind, slack.status, slack.tick_id) == (
         "slack",
