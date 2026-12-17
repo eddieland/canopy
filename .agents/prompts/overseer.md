@@ -239,11 +239,12 @@ The state block's `attention` lists the items you recorded that are open now: ea
 no ticket), repository, reason, and since when. The harness holds an item on a ticket in `harness` until you are given
 the ticket again; it is not listed meanwhile.
 
-- `needs_author`, `multi_repo`, and `notice_rerun` are kept: record each once, about its ticket, and the harness holds
-  it, listed `kept` with its `item`, until what it names ends it; never record one for what a listed one names. A
-  `needs_author`'s `item` is the comment, review item, or review run it waits on: moving that cursor past it ends the
-  item, as does the operator answering on the ticket, which ends a `multi_repo` too. A `notice_rerun`'s `item` is the
-  check run it holds, until a newer run of that check. A ticket whose only action is a listed kept item gets `wait`.
+- `needs_author`, `multi_repo`, `notice_rerun`, and `flaky_rerun` are kept: record each once, about its ticket, and the
+  harness holds it, listed `kept` with its `item`, until what it names ends it; never record one for what a listed one
+  names. A `needs_author`'s `item` is the comment, review item, or review run it waits on: moving that cursor past it
+  ends the item, as does the operator answering on the ticket, which ends a `multi_repo` and a `flaky_rerun` too. A
+  `notice_rerun`'s or `flaky_rerun`'s `item` is the check run it holds, until a newer run of that check. A ticket whose
+  only action is a listed kept item gets `wait`.
 - Record any other item this prompt names every tick its cause holds, with the same reason and repository, unless you
   saw this tick that its cause is gone; then the ticket's rationale says what ended it. A cursor that has not moved
   means nothing changed, not that the cause went away.
@@ -294,15 +295,17 @@ item the harness raises, as `wait (needs_reviewer)` does, record `wait`.
   `flaky` true and `kicked` naming the unit's repository, canopy pushed its branch again to rerun its checks: `wait` for
   the new head's. With `flaky` true, the unit not in `kicked`, and the same check run still failing, the worker judged
   it a failure a rerun would pass and changed nothing for it, so no newer run will come: record attention `flaky_rerun`
-  with `repo` the unit and a detail naming the check, its run link, and the run's id, and dispatch no `resume` for it.
+  with `repo` the unit, `item` the check run's number, and a detail naming the check and its run link, and dispatch no
+  `resume` for it.
   With `flaky_cause` in `last_run`, the detail also says the worker judged it likely a flaky test (`test`), the CI
   runner (`runner`), or a service the job calls (`service`); without it, the detail names no cause, and you guess none.
   Otherwise, if it ended `done` and the same check run still fails, its fix has not reached CI or did not help: `wait`
   until a newer check run exists. If it ended `blocked`, the ticket is `needs_human`.
-- A `resume` for `ci` alone refused `handled` had no failure a worker had not: each failed at that head at or behind
-  the `ci` cursor, so a rerun went red again and another worker would see what the last one saw. Record attention
-  `flaky_rerun` with `repo` the unit and a detail naming the check, its run link, and that its rerun failed again, and
-  dispatch no `resume` for it; a new head, or an operator message carried as reason `reply`, starts one.
+- A `resume` for `ci` alone refused `handled` had no failure a worker had not: each failed at that head at or behind the
+  `ci` cursor, so a rerun went red again and another worker would see what the last one saw. Record attention
+  `flaky_rerun` with `repo` the unit, `item` the failed check run's number, and a detail naming the check, its run link,
+  and that its rerun failed again, and dispatch no `resume` for it; a new head, or an operator message carried as reason
+  `reply`, starts one.
 
 Read a PR's mergeability first: GitHub runs no checks on a PR it cannot merge, so a conflicting PR's checks look
 pending with nothing running, or show an earlier head's. A conflict (`mergeable` false, `mergeable_state` `dirty`)

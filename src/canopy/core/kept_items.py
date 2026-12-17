@@ -1,22 +1,23 @@
 """The attention items the overseer keeps: recorded once, naming what each is about, and held until that ends it.
 
-Three reasons are judgment the overseer keeps (DESIGN §14, §37): `needs_author`, a comment or review that needs a
-human; `multi_repo`, a ticket of several pieces across repositories; and `notice_rerun`, a check a notice held that
-needs a rerun canopy cannot start. Each is recorded once, marked `kept`, about a ticket, naming in `item` the journal
-number (§35) of what it is about where it names one. It is held from the `ok` tick that recorded it, whatever later
-ticks record or leave out, until what it names ends it:
+Four reasons are judgment the overseer keeps (DESIGN §14, §37): `needs_author`, a comment or review that needs a human;
+`multi_repo`, a ticket of several pieces across repositories; `notice_rerun`, a check a notice held that needs a rerun
+canopy cannot start; and `flaky_rerun`, a check a worker judged flaky that no push will run again. Each is recorded
+once, marked `kept`, about a ticket, naming in `item` the journal number (§35) of what it is about where it names one.
+It is held from the `ok` tick that recorded it, whatever later ticks record or leave out, until what it names ends it:
 
 - a `needs_author` naming an item: its ticket's comment cursor, or the review cursor of the unit whose PR it is on,
   passes that item, so the overseer has handled it;
 - a `needs_author` and a `multi_repo`: the operator answers on the ticket after it, a message that answers questions;
-- a `notice_rerun`: a newer run of the check it names, by a check run's or a commit status's run's number, is
-  observed on its PR;
+- a `notice_rerun` and a `flaky_rerun`: a newer run of the check it names, by a check run's or a commit status's run's
+  number, is observed on its PR;
+- a `flaky_rerun`: also the operator answers on the ticket after it, such as that the failure is real;
 - any of them: its ticket is done, or the operator stopped it.
 
 The overseer cannot end one itself, but by moving a cursor past the item it names (TRUST_MODEL T1). A record that names
-nothing that could end it is refused (`unnamed`): one about no ticket, a `notice_rerun` that names no check run, or an
-item that is not one of its subject's. Chosen conservatively, for the operator to change: a reply on the tracker ends
-none, nor does a comment on one of the ticket's artifacts; the operator's own message does.
+nothing that could end it is refused (`unnamed`): one about no ticket, a `notice_rerun` or `flaky_rerun` that names no
+check run, or an item that is not one of its subject's. Chosen conservatively, for the operator to change: a reply on
+the tracker ends none, nor does a comment on one of the ticket's artifacts; the operator's own message does.
 
 A record from a dry run counts only while its tick is the latest `ok` one, so a dry run changes nothing the next live
 tick reads (D036). Before these were kept, the overseer recorded each every tick its cause held; such a record is not
@@ -39,10 +40,13 @@ if TYPE_CHECKING:
 NEEDS_AUTHOR: Final = "needs_author"
 MULTI_REPO: Final = "multi_repo"
 NOTICE_RERUN: Final = "notice_rerun"
+FLAKY_RERUN: Final = "flaky_rerun"
 #: The reasons the overseer keeps.
-KEPT: Final[frozenset[str]] = frozenset({NEEDS_AUTHOR, MULTI_REPO, NOTICE_RERUN})
-#: The reasons whose record may name an item: what a `needs_author` waits on, and the check a `notice_rerun` holds.
-NAMING: Final[frozenset[str]] = frozenset({NEEDS_AUTHOR, NOTICE_RERUN})
+KEPT: Final[frozenset[str]] = frozenset({NEEDS_AUTHOR, MULTI_REPO, NOTICE_RERUN, FLAKY_RERUN})
+#: The reasons whose record may name an item: what a `needs_author` waits on, and the check a rerun item holds.
+NAMING: Final[frozenset[str]] = frozenset({NEEDS_AUTHOR, NOTICE_RERUN, FLAKY_RERUN})
+#: The reasons held until a newer run of the check they name: a `notice_rerun` and a `flaky_rerun`.
+_RERUNS: Final[frozenset[str]] = frozenset({NOTICE_RERUN, FLAKY_RERUN})
 #: What a `needs_author` may wait on: a comment on its ticket, or a review item or review run on one of its PRs.
 _AUTHOR_ITEMS: Final[frozenset[NumberedItem]] = frozenset(
     {
@@ -53,7 +57,7 @@ _AUTHOR_ITEMS: Final[frozenset[NumberedItem]] = frozenset(
         NumberedItem.REVIEW_RUN,
     },
 )
-#: What a `notice_rerun` may name: a check's run, a check run or a commit status's run.
+#: What a `notice_rerun` or a `flaky_rerun` may name: a check's run, a check run or a commit status's run.
 _RUN_ITEMS: Final[frozenset[NumberedItem]] = frozenset({NumberedItem.CHECK_RUN, NumberedItem.STATUS_RUN})
 
 
@@ -93,8 +97,8 @@ def unnamed(
     if item is not None and reason not in NAMING:
         return f"{reason} is about its ticket alone, and names no item"
     if item is None:
-        if reason == NOTICE_RERUN:
-            return "notice_rerun is held until a newer run of its check is observed: name the check run's number"
+        if reason in _RERUNS:
+            return f"{reason} is held until a newer run of its check is observed: name the check run's number"
         return None
     found = item_numbers.named(conn, [item]).get(item)
     if found is None:
@@ -217,6 +221,8 @@ def _ended(
     if reason == NOTICE_RERUN:
         # A run the journal no longer holds names no check: it stays, until its ticket is done or stopped.
         return item is not None and _rerun(conn, item)
+    if reason == FLAKY_RERUN:
+        return answered or (item is not None and _rerun(conn, item))
     return False
 
 
