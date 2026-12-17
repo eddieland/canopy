@@ -23,6 +23,9 @@ Keys of a source's entry, each optional:
     stderr  text printed on stderr.
     exit    the exit code. Default 0.
     sleep   seconds to sleep before printing anything, as a source that never answers.
+    touch   a path created as it starts, before it reads its request.
+    await   a path waited for, polled, before printing anything: by `await_seconds` (default 10) without it, it exits
+            1 having printed nothing. Two sources that each await the other's `touch` end only when run side by side.
 
 Stdlib only, no canopy imports: this runs as a separate process under whatever python3 is on PATH.
 """
@@ -43,15 +46,19 @@ def main() -> int:
         labeled = args[at + 1]
         args = args[:at] + args[at + 2 :]
     name = args[0] if args else "default"
+    path = Path(os.environ.get("FAKE_CONNECTOR_STATE", "/nonexistent"))
+    state: dict[str, Any] = (json.loads(path.read_text()) if path.is_file() else {}).get(name, {})
+    if state.get("touch"):
+        Path(state["touch"]).touch()
     request = json.loads(sys.stdin.read() or "{}")
     log = os.environ.get("FAKE_CONNECTOR_LOG")
     if log:
         with Path(log).open("a") as f:
             f.write(json.dumps({"name": name, "request": request}) + "\n")
-    path = Path(os.environ.get("FAKE_CONNECTOR_STATE", "/nonexistent"))
-    state: dict[str, Any] = (json.loads(path.read_text()) if path.is_file() else {}).get(name, {})
     if state.get("sleep"):
         time.sleep(float(state["sleep"]))
+    if state.get("await") and not awaited(Path(state["await"]), float(state.get("await_seconds", 10))):
+        return 1
     lines: list[Any] = list(state.get("lines", []))
     if labeled is not None:
         named = {line.get("key") for line in lines if isinstance(line, dict) and line.get("kind") == "ticket"}
@@ -73,6 +80,15 @@ def main() -> int:
     if state.get("stderr"):
         print(state["stderr"], file=sys.stderr)
     return int(state.get("exit", 0))
+
+
+def awaited(path: Path, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def asked(request: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:

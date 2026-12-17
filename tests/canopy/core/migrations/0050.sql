@@ -1,5 +1,5 @@
--- sha256 of 0050_attention_hides.sql: 6065aa0ca9f71b3ae44c62c4b01826ac9ede01609aa94feb771e446bd6681289
+-- sha256 of 0050_connector_runs_reused.sql: bf17ca0f4eb61d20f33cd1a04f83f934847b9cab91f824e255be9da755e43f99
 
--- A ticket hidden from the attention list for a week.
-INSERT INTO attention_hides (ticket_key, hidden_at, hidden_until, channel)
-VALUES ('PROJ-1', '2026-12-17T12:00:00Z', '2026-12-24T12:00:00Z', 'cli');
+-- Creates no table, so seeds no row; a poll a tick took as its read shows the column is taken.
+UPDATE connector_runs SET reused_by = (SELECT min(id) FROM ticks)
+WHERE id = (SELECT min(id) FROM connector_runs WHERE tick_id IS NULL);

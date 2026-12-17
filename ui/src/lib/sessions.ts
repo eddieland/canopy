@@ -84,6 +84,76 @@ export function costBoundWords(bound: CostBound): string {
     return `cost ${COST_WORDS[bound.op]} ${costText(bound.usd)}`
 }
 
+/**
+ * The days a list holds each session's start to: the page's `?from=` and `?to=`, each a day on the operator's own
+ * calendar as `2026-10-08`, both ends within it. Either may be left out, for every day before or after.
+ */
+export interface StartedRange {
+    /** The first day listed. */
+    from?: string | undefined
+    /** The last day listed. */
+    to?: string | undefined
+}
+
+/** The earliest year a day may name: one typed into a date field passes through `0002` and `0202` on its way. */
+const FIRST_YEAR = 2000
+
+// A day's year, month, and day of the month, as numbers.
+function dayParts(day: string): [number, number, number] {
+    const [year = 0, month = 0, date = 0] = day.split('-').map(Number)
+    return [year, month, date]
+}
+
+// The local midnight a day starts at, or the one `plus` days after it.
+function dayStart(day: string, plus = 0): Date {
+    const [year, month, date] = dayParts(day)
+    return new Date(year, month - 1, date + plus)
+}
+
+/** The day a `?from=` or `?to=` names, `2026-10-08`, or undefined when it names none the calendar holds. */
+export function dayOf(raw: unknown): string | undefined {
+    if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(raw)) {
+        return undefined
+    }
+    const [year, month, date] = dayParts(raw)
+    const at = dayStart(raw)
+    const real = at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === date
+    return real && year >= FIRST_YEAR ? raw : undefined
+}
+
+/** The range a page's `?from=` and `?to=` name, or undefined when they name no day. */
+export function startedRangeOf(from: string | undefined, to: string | undefined): StartedRange | undefined {
+    return from === undefined && to === undefined ? undefined : { from, to }
+}
+
+/** Whether a range ends before it starts, so no session is within it. */
+export function startedInverted(range: StartedRange): boolean {
+    return range.from !== undefined && range.to !== undefined && range.to < range.from
+}
+
+/**
+ * A range as the moments the server holds a start to: from its first day's local midnight, and before the midnight
+ * that ends its last, so both days are within it whatever the clocks did between.
+ */
+export function startedSpan(range: StartedRange | undefined): { started_from?: string; started_before?: string } {
+    return {
+        ...(range?.from !== undefined && { started_from: dayStart(range.from).toISOString() }),
+        ...(range?.to !== undefined && { started_before: dayStart(range.to, 1).toISOString() }),
+    }
+}
+
+const dayWords = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+
+/** A range as what the sessions within it did: `started from Oct 1, 2026 to Oct 8, 2026`, or `started on` one day. */
+export function startedWords(range: StartedRange): string {
+    const from = range.from === undefined ? undefined : dayWords.format(dayStart(range.from))
+    const to = range.to === undefined ? undefined : dayWords.format(dayStart(range.to))
+    if (from === undefined || to === undefined) {
+        return from === undefined ? `started on or before ${to ?? ''}` : `started on or after ${from}`
+    }
+    return from === to ? `started on ${from}` : `started from ${from} to ${to}`
+}
+
 /** A session as words name it: its title, or `session ID` for one with none. */
 export function sessionName(session: Pick<RuntimeSession, 'title' | 'session_id'>): string {
     return session.title ?? `session ${session.session_id}`

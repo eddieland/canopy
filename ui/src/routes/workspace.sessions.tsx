@@ -11,6 +11,7 @@ import { FilterField } from '@/components/filter-field'
 import { Empty, PageHeader, Panel, PanelHeader, PanelLoading } from '@/components/panel'
 import { RowList } from '@/components/rows'
 import { SessionRows, SessionsIndexLine, SessionsProgressLine } from '@/components/session-rows'
+import { StartedFilter } from '@/components/started-filter'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
 import { SEARCH_MAX, searchQueryOf } from '@/lib/search'
@@ -18,16 +19,21 @@ import {
     costBoundOf,
     costBoundText,
     costBoundWords,
+    dayOf,
     directoryTail,
     indexBehind,
     SESSIONS_LISTED,
     SESSIONS_MAX,
     SESSIONS_WHOSE,
     sessionsShown,
+    startedInverted,
+    startedRangeOf,
+    startedSpan,
+    startedWords,
     WHOSE_CHIP,
     WHOSE_LABEL,
 } from '@/lib/sessions'
-import type { CostBound } from '@/lib/sessions'
+import type { CostBound, StartedRange } from '@/lib/sessions'
 import { cn } from '@/lib/utils'
 
 interface SessionsSearch {
@@ -37,6 +43,8 @@ interface SessionsSearch {
     directory?: string | undefined
     q?: string | undefined
     cost?: string | undefined
+    from?: string | undefined
+    to?: string | undefined
 }
 
 /**
@@ -49,8 +57,10 @@ interface SessionsSearch {
  * holds every word, or at `text` whose title and one message hold them between them, best match first, each with its
  * snippet, a subagent's in a row of its own. `?cost=`, a comparison and an amount in dollars as `gte:5`, which the
  * control beside the field keeps, narrows the list to the sessions whose own cost is within it, the server narrowing
- * it, a subagent's in a row of its own then too. Nothing at all while `sessions.search` is `off`. One of Workspace's
- * pages, beside the runs and the ticks.
+ * it, a subagent's in a row of its own then too. `?from=` and `?to=`, days on the operator's calendar as `2026-10-08`,
+ * which the fields beside it keep, narrow the list to the sessions that started from the first through the last, the
+ * server narrowing it, a subagent's under the session it ran for whenever it started. Nothing at all while
+ * `sessions.search` is `off`. One of Workspace's pages, beside the runs and the ticks.
  */
 export const Route = createFileRoute('/workspace/sessions')({
     // Typed search params: each a flag, true or left out, and the directory a string or left out; anything else is
@@ -65,6 +75,9 @@ export const Route = createFileRoute('/workspace/sessions')({
         q: searchQueryOf(search['q']),
         // A bound the page does not offer is dropped, and one it does is kept as the control writes it.
         cost: costOf(search['cost']),
+        // A day the calendar does not hold is dropped.
+        from: dayOf(search['from']),
+        to: dayOf(search['to']),
     }),
     component: SessionsPage,
 })
@@ -87,8 +100,9 @@ function flag(raw: unknown): true | undefined {
 }
 
 function SessionsPage() {
-    const { canopy, archived, all, directory, q, cost } = Route.useSearch()
+    const { canopy, archived, all, directory, q, cost, from, to } = Route.useSearch()
     const bound = costBoundOf(cost)
+    const started = startedRangeOf(from, to)
     const navigate = useNavigate({ from: Route.fullPath })
     const whose: SessionsWhose = canopy === true ? 'canopy' : 'outside'
     const query = useQuery(
@@ -98,6 +112,7 @@ function SessionsPage() {
             archived: archived === true,
             directory,
             ...(bound !== undefined && { [`cost_${bound.op}`]: bound.usd }),
+            ...startedSpan(started),
             limit: all === true ? SESSIONS_MAX : SESSIONS_LISTED,
         }),
     )
@@ -107,7 +122,7 @@ function SessionsPage() {
             <PageHeader title="Sessions">
                 Sessions the agent runtime keeps, newest first. Yours come with the command that reopens them;
                 canopy&apos;s open the run that made them. Find one by its title
-                {data?.search === 'text' && ', by what it said,'} or by what it cost.
+                {data?.search === 'text' && ', by what it said'}, by when it started, or by what it cost.
             </PageHeader>
             {/* The previous list stays while the next one loads, dimmed so it does not read as its answer. */}
             <Panel className={cn('transition-opacity', isPlaceholderData && 'opacity-60')}>
@@ -125,6 +140,8 @@ function SessionsPage() {
                                         directory,
                                         q,
                                         cost,
+                                        from,
+                                        to,
                                     }}
                                     selected={w === whose}
                                 >
@@ -134,10 +151,10 @@ function SessionsPage() {
                         </nav>
                         {/* A toggle, not a third choice of whose: set apart by a rule, and pressed or not. */}
                         <span className="flex items-center border-l pl-3">
-                            <ArchivedToggle search={{ canopy, archived, all, directory, q, cost }} />
+                            <ArchivedToggle search={{ canopy, archived, all, directory, q, cost, from, to }} />
                         </span>
                         {directory !== undefined && (
-                            <Narrowed directory={directory} search={{ canopy, archived, all, q, cost }} />
+                            <Narrowed directory={directory} search={{ canopy, archived, all, q, cost, from, to }} />
                         )}
                         {data !== undefined && data.search !== 'off' && (
                             <span
@@ -165,20 +182,32 @@ function SessionsPage() {
                             maxLength={SEARCH_MAX}
                             className="max-w-xl min-w-48 flex-1"
                         />
-                        {/* At the row's end, over the costs it narrows. */}
-                        <span className="ml-auto">
-                            <CostFilter
-                                bound={bound}
+                        {/* At the row's end, over the ages and costs they narrow: when, then what it cost, as a row
+                            reads, the second behind a rule as a header's groups are. */}
+                        <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-2">
+                            <StartedFilter
+                                range={started}
                                 onFilter={(next) =>
                                     void navigate({
-                                        search: (prev) => ({
-                                            ...prev,
-                                            cost: next === undefined ? undefined : costBoundText(next),
-                                        }),
+                                        search: (prev) => ({ ...prev, from: next?.from, to: next?.to }),
                                         replace: true,
                                     })
                                 }
                             />
+                            <span className="border-l pl-3">
+                                <CostFilter
+                                    bound={bound}
+                                    onFilter={(next) =>
+                                        void navigate({
+                                            search: (prev) => ({
+                                                ...prev,
+                                                cost: next === undefined ? undefined : costBoundText(next),
+                                            }),
+                                            replace: true,
+                                        })
+                                    }
+                                />
+                            </span>
                         </span>
                     </search>
                 )}
@@ -192,6 +221,7 @@ function SessionsPage() {
                         directory={directory}
                         q={q}
                         cost={bound}
+                        started={started}
                     />
                 )}
             </Panel>
@@ -210,6 +240,7 @@ function Listed({
     directory,
     q,
     cost,
+    started,
 }: {
     list: SessionList
     archived: boolean
@@ -217,6 +248,7 @@ function Listed({
     directory: string | undefined
     q: string | undefined
     cost: CostBound | undefined
+    started: StartedRange | undefined
 }) {
     if (list.search === 'off' || list.progress === null) {
         return (
@@ -230,11 +262,7 @@ function Listed({
     return (
         <>
             {list.sessions.length === 0 ? (
-                <Empty size="panel">
-                    {q === undefined
-                        ? emptyWords(list.whose, list.progress.read_at, archived, directory, cost)
-                        : unfoundWords(list, directory, cost)}
-                </Empty>
+                <Empty size="panel">{emptyWords(list, { archived, directory, q, cost, started })}</Empty>
             ) : (
                 <RowList kind="session" className="divide-y" data-testid="sessions">
                     {/* Narrowed, every row's directory is the list's own: no link to the page it is on. */}
@@ -278,30 +306,45 @@ function Listed({
     )
 }
 
-// What an empty list says: that the loop has read nothing yet, or that the runtime keeps no such session, in the
-// directory the list is narrowed to, at the cost it is held to, or none it has not archived.
+// What an empty list says: that the loop has read nothing yet, that the days it is held to end before they start, or
+// that the runtime keeps no such session, by the words or by the filters.
 function emptyWords(
-    whose: SessionsWhose,
-    readAt: string | null,
-    archived: boolean,
-    directory: string | undefined,
-    cost: CostBound | undefined,
+    list: SessionList,
+    by: {
+        archived: boolean
+        directory: string | undefined
+        q: string | undefined
+        cost: CostBound | undefined
+        started: StartedRange | undefined
+    },
 ): string {
-    if (readAt === null) {
+    if (list.progress?.read_at === null) {
         return "no sessions yet: canopy loop reads the runtime's sessions while it waits between ticks"
     }
-    const where = noSession(whose, directory)
-    const left = archived ? '' : ', of those the runtime has not archived'
-    if (cost !== undefined) {
-        return `${where} ${costBoundWords(cost)}${left}`
+    if (by.started !== undefined && startedInverted(by.started)) {
+        return `no session ${startedWords(by.started)}: the last day is before the first`
+    }
+    // What the list is held to, as what its sessions did: `cost at least $5.00 and started on Oct 8, 2026`.
+    const held = [
+        ...(by.cost === undefined ? [] : [costBoundWords(by.cost)]),
+        ...(by.started === undefined ? [] : [startedWords(by.started)]),
+    ].join(' and ')
+    const where = noSession(list.whose, by.directory)
+    return by.q === undefined ? unlistedWords(where, held, by.archived) : unfoundWords(list, where, held)
+}
+
+// What a list found by no words says when it holds none: no such session, in the directory the list is narrowed to,
+// within what it is held to, or none the runtime has not archived.
+function unlistedWords(where: string, held: string, archived: boolean): string {
+    if (held !== '') {
+        return `${where} ${held}${archived ? '' : ', of those the runtime has not archived'}`
     }
     return archived ? `${where} yet` : `${where} the runtime has not archived`
 }
 
 // What a list found by words says when it found none: what no session holds, where, and that the index may yet.
-function unfoundWords(list: SessionList, directory: string | undefined, cost: CostBound | undefined): string {
-    const noun = noSession(list.whose, directory)
-    const where = cost === undefined ? noun : `${noun} that ${costBoundWords(cost)}`
+function unfoundWords(list: SessionList, noun: string, held: string): string {
+    const where = held === '' ? noun : `${noun} that ${held}`
     if (list.search !== 'text') {
         return `${where} has a title that holds every word`
     }

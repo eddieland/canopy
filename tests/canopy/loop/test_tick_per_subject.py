@@ -23,6 +23,8 @@ from tests.canopy.helpers import (
     agent_runs,
     chore_waits,
     decides,
+    journal_counts,
+    overseer_said,
     overseer_script,
     overseer_titles,
     raises,
@@ -109,6 +111,23 @@ def test_new_work_waits_for_capacity_in_code_with_no_run(per_subject: Scenario, 
     assert waited.rationale.startswith("capacity: no worker is free for new work (1 of 1 running or recorded)")
     assert [r.key for r in ticked.runs] == ["PROJ-1"]
     assert ticked.tick.overseer_ran == 1
+
+
+def test_a_run_one_subject_asked_for_starts_as_asked_and_holds_its_worker_for_the_next(
+    per_subject: Scenario,
+    git_pool: GitPool,
+) -> None:
+    del git_pool
+    per_subject.configures(capacity={"max_workers": 1})
+    per_subject.seen("PROJ-1", "PROJ-2")
+    settled = journal_counts(per_subject.env, settled=True)
+    ticked = per_subject.tick(overseers={"PROJ-1": overseer_script(dispatches("PROJ-1"), settled)})
+    # Started while PROJ-1's run went on, so before PROJ-2's turn, and still counted for it.
+    assert overseer_said(per_subject.agent_log) == "1 0 0 0"
+    [waited] = [d for d in ticked.decisions if d.ticket_key == "PROJ-2"]
+    assert (waited.action, waited.decider) == ("wait", Decider.HARNESS)
+    assert waited.rationale.startswith("capacity: no worker is free for new work (1 of 1 running or recorded)")
+    assert [r.key for r in ticked.runs] == ["PROJ-1"]
 
 
 def test_the_due_chores_run_last_in_a_run_of_their_own(per_subject: Scenario) -> None:

@@ -24,6 +24,10 @@ export interface SessionsFind {
     cost_gt?: number | undefined
     /** Only the sessions that cost at least this, in dollars. */
     cost_gte?: number | undefined
+    /** Only the sessions that started at this moment or after it, ISO with its offset. */
+    started_from?: string | undefined
+    /** Only the sessions that started before this moment, ISO with its offset. */
+    started_before?: string | undefined
     /** How many at most, newest first. */
     limit?: number | undefined
 }

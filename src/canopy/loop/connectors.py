@@ -6,14 +6,25 @@ or whose output cannot be recorded, keeps its previous observations, and the tic
 reconcile read, so the drafts it covers are checked after it. The `artifacts` source is in shadow: what it reads
 reaches no conversation, state block, or dispatch. The `slack` source is not: a listed operator's reply in the Slack
 sink's thread is their message, as `canopy reply` records one (§22, `slack_replies`), except in a dry run.
+
+The sources' connectors run side by side, so a tick's read takes as long as its slowest source, not their sum; what
+each printed is recorded on the tick's own thread, in config's order, as it was when they ran one after another.
+
+A tick runs no source whose newest run is the loop's poll that read everything, asked all the tick would ask now, and
+ended within `connect.reuse_poll_seconds` (DESIGN §6): it takes that poll's read as its own, and records so on the
+poll's row. A poll is taken once, so a second tick reads for itself. What the poll read, the claims check still holds
+to its age (§35), and the drafts it covered it already checked: a reused `vcs` read checks none again, so a draft
+recorded after the poll waits for the next read rather than being settled by an older one (§29).
 """
 
 from __future__ import annotations
 
+import contextvars
 import json
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final, assert_never
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Final, assert_never
 from urllib.parse import urlsplit, urlunsplit
 
 from canopy.core import connector_runs, conversation, db, observe, records, review_drafts_manage, sql
@@ -27,8 +38,9 @@ MAX_TICKETS: Final = 1000
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
+    from canopy.core.config import Source
     from canopy.core.context import Context
     from canopy.infra import logs
 
@@ -39,65 +51,214 @@ class Ran:
 
     #: How each source's run ended, by the source's name, in the order they ran.
     observed: Mapping[str, observe.Observed]
-    #: The PRs the `vcs` run read whole, which the drafts that wait on them are checked against.
+    #: The PRs the `vcs` run read whole, which the drafts that wait on them are checked against; none when the tick
+    #: took a poll's read, whose drafts that poll checked.
     read: frozenset[str]
+    #: The sources whose run a tick took from the loop's poll, each the id of that poll's run, by the source's name.
+    reused: Mapping[str, int] = field(default_factory=dict[str, int])
 
 
 def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bool) -> Ran:
-    """Run every source that reads, recording each run.
+    """Run every source that reads, side by side, recording each run in config's order.
 
-    `tick_id` is the tick running them, or None for the loop's poll between ticks (`poll.run`). In a dry run, the
-    `slack` source records no operator message (D036).
+    Each source's request is built first, then every connector runs at once, each on a thread of its own: a run is an
+    external process and touches no journal. What each printed is recorded on this thread, the journal's, in config's
+    order, each as soon as it and those before it have ended, so the tick waits for the slowest read, not their sum.
+    `tick_id` is the tick running them, or None for the loop's poll between ticks (`poll.run`). A tick runs no source
+    whose newest run is a poll it may take instead (`_reused`). In a dry run, the `slack` source records no operator
+    message (D036).
 
     Returns:
-        How each source's run ended, and the PRs the `vcs` run read whole.
+        How each source's run ended, the PRs the `vcs` run read whole, and the polls the tick took.
     """
+    # No request reads what another source's run records: the `vcs` one reads units, drafts, PRs, and review requests,
+    # and the `tracker` run records tickets' observations, comments, and follow-ups.
+    asked = [
+        _Asked(name, source, SourceKind(source.kind), _request(ctx, name, source))
+        for name, source in ctx.config.connect.named().items()
+    ]
+    reused = {} if tick_id is None else _reused(ctx, tick_id, asked, log)
+    asked = [a for a in asked if a.name not in reused]
     observed_by: dict[str, observe.Observed] = {}
     read: frozenset[str] = frozenset()
-    for name, source in ctx.config.connect.named().items():
-        kind = SourceKind(source.kind)
-        match kind:
-            case SourceKind.TRACKER:
-                request = tracker_request(ctx)
-            case SourceKind.VCS:
-                request = vcs_request(ctx)
+    with ThreadPoolExecutor(max_workers=max(1, len(asked)), thread_name_prefix="canopy-source") as pool:
+        # Each thread runs in a copy of this one's context, so its process's span is the tick's step's child.
+        printing = [
+            (
+                a,
+                db.now(),
+                pool.submit(contextvars.copy_context().run, observe.run, ctx.runner, a.source, a.request, log=log),
+            )
+            for a in asked
+        ]
+        for a, started, printed in printing:
+            observed = _recorded(ctx, a, printed, started, log, dry_run=dry_run)
+            connector_runs.record(ctx.conn, tick_id, name=a.name, source=a.source, request=a.request, observed=observed)
+            _note_follow_ups(ctx, a.kind, a.request, observed)
+            counts = {"recorded": observed.recorded, "refused": observed.refused, "ignored": observed.ignored}
+            log.info("connector ran", extra={"source": a.name, "status": observed.status, **counts})
+            observed_by[a.name] = observed
+            # Config allows one source of each kind (`Connect._one_per_kind`), so this is the one `vcs` read.
+            if a.kind is SourceKind.VCS:
+                read = observed.whole.prs
+    return Ran(observed_by, read, reused)
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """A source the tick runs, and what it asks it."""
+
+    name: str
+    source: Source
+    kind: SourceKind
+    request: observe.Request
+
+
+def _reused(ctx: Context, tick_id: int, asked: Iterable[_Asked], log: logs.TickAdapter) -> dict[str, int]:
+    """Take, for tick `tick_id`, the read of each source in `asked` whose newest run is a poll it may stand in for.
+
+    That poll ended `ok` within `connect.reuse_poll_seconds`, no tick took it before, and its request covers what the
+    tick asks now (`_covers`): a ticket, PR, or repository the poll was not asked about has the tick read the source.
+    The poll's row records the tick that took it, so it stands in for one tick.
+
+    Returns:
+        The id of each poll's run taken, by its source's name.
+    """
+    bound = ctx.config.connect.reuse_poll_seconds
+    if bound == 0:
+        return {}
+    since = datetime.now(UTC) - timedelta(seconds=bound)
+    found: dict[str, int] = {}
+    for a in asked:
+        newest = (
+            records.select(records.ConnectorRun).where("source = ?", a.name).order_by("id DESC").limit(1).one(ctx.conn)
+        )
+        if newest is None or not _stands_for(newest, a, since):
+            continue
+        with db.transaction(ctx.conn):
+            taken = (
+                records.update(records.ConnectorRun)
+                .set(reused_by=tick_id)
+                .where("id = ? AND reused_by IS NULL", newest.id)
+                .run(ctx.conn)
+            )
+        if taken.rowcount:
+            found[a.name] = newest.id
+            log.info("took a poll's read", extra={"source": a.name, "connector_run": newest.id})
+    return found
+
+
+def _stands_for(run: records.ConnectorRun, asked: _Asked, since: datetime) -> bool:
+    """Whether `run` is a poll no tick took that read everything, ended after `since`, and covers `asked`'s request.
+
+    Returns:
+        True when a tick may take its read for `asked`'s source.
+    """
+    poll = run.tick_id is None and run.reused_by is None and run.kind is asked.kind
+    whole = run.status is ConnectorRunStatus.OK and db.parse_time(run.ended_at) >= since
+    return poll and whole and _covers(json.loads(run.request), asked.request.to_json())
+
+
+def _covers(polled: Mapping[str, Any], asked: Mapping[str, Any]) -> bool:
+    """Whether a poll asked `polled`, as its run recorded it, read all a tick's `asked` would, both as `to_json` makes.
+
+    Each value asked must be one the poll asked: the same query, review query, branch prefix, and workspace; every
+    PR, repository, operator, and ticket among the poll's; each ticket's comments since no later than the tick asks;
+    and an `artifacts` feed from no later a cursor.
+
+    Returns:
+        True when the poll's read stands for the tick's.
+    """
+    return all(key in polled and _value_covers(key, polled[key], value) for key, value in asked.items())
+
+
+def _value_covers(key: str, polled: Any, asked: Any) -> bool:  # noqa: ANN401 - a request's JSON value, by its key
+    """Whether `polled`, the poll's value of request key `key`, asked for all that `asked`, the tick's, does.
+
+    Returns:
+        True when it does.
+    """
+    match key:
+        case "prs" | "operators":
+            return set(asked) <= set(polled)
+        case "repositories":
+            return {json.dumps(r, sort_keys=True) for r in asked} <= {json.dumps(r, sort_keys=True) for r in polled}
+        case "tickets":
+            since = {t["key"]: t.get("comments_since") for t in polled}
+            return all(t["key"] in since and _no_later(since[t["key"]], t.get("comments_since")) for t in asked)
+        case "since":
+            return polled <= asked
+        case _:
+            return polled == asked
+
+
+def _no_later(polled: str | None, asked: str | None) -> bool:
+    """Whether comments read since `polled` include all those since `asked`: None is every comment.
+
+    Returns:
+        True when they do; False when either time cannot be read.
+    """
+    if polled is None or polled == asked:
+        return True
+    if asked is None:
+        return False
+    try:
+        return db.parse_time(polled) <= db.parse_time(asked)
+    except ValueError:
+        return False
+
+
+def _request(ctx: Context, name: str, source: Source) -> observe.Request:
+    """What source `name` is asked, by its kind.
+
+    Returns:
+        The request.
+    """
+    kind = SourceKind(source.kind)
+    match kind:
+        case SourceKind.TRACKER:
+            return tracker_request(ctx)
+        case SourceKind.VCS:
+            return vcs_request(ctx)
+        case SourceKind.ARTIFACTS:
+            return observe.Request(since=artifact_feed.cursor(ctx.conn, name))
+        case SourceKind.SLACK:
+            return observe.Request(repo=ctx.repo, operators=source.operators)
+        case _:
+            assert_never(kind)
+
+
+def _recorded(
+    ctx: Context,
+    asked: _Asked,
+    printed: Future[observe.Printed | observe.Observed],
+    started: str,
+    log: logs.TickAdapter,
+    *,
+    dry_run: bool,
+) -> observe.Observed:
+    """Wait for `asked`'s connector to end, `printed`, and record what it printed by its source's kind.
+
+    Returns:
+        How its run ended: `failed`, from `started`, when running it or recording its output raised.
+    """
+    try:
+        ran = printed.result()
+        match asked.kind:
             case SourceKind.ARTIFACTS:
-                request = observe.Request(since=artifact_feed.cursor(ctx.conn, name))
+                return artifact_feed.recorded(ctx.conn, ctx.config, asked.request, ran, name=asked.name, log=log)
             case SourceKind.SLACK:
-                request = observe.Request(repo=ctx.repo, operators=source.operators)
+                return slack_replies.recorded(ctx.conn, ctx.config, asked.source, ran, dry_run=dry_run, log=log)
+            case SourceKind.TRACKER | SourceKind.VCS:
+                return observe.recorded(ctx.conn, ctx.config, asked.source, asked.request, ran, log=log)
             case _:
-                assert_never(kind)
-        started = db.now()
-        try:
-            if kind is SourceKind.ARTIFACTS:
-                observed = artifact_feed.read(ctx.conn, ctx.config, ctx.runner, source, request, name=name, log=log)
-            elif kind is SourceKind.SLACK:
-                observed = slack_replies.read(
-                    ctx.conn,
-                    ctx.config,
-                    ctx.runner,
-                    source,
-                    request,
-                    dry_run=dry_run,
-                    log=log,
-                )
-            else:
-                observed = observe.observe(ctx.conn, ctx.config, ctx.runner, source, request, log=log)
-        except Exception as e:
-            # A bug, or a journal constraint the model let through, must not end the tick (DESIGN §30): what the run
-            # was recording rolled back with its transaction, so the source keeps its old rows, as a failed run does.
-            log.exception("connector's output not recorded", extra={"source": name})
-            why = f"its output was not recorded: {type(e).__name__}: {e}"
-            observed = observe.Observed(ConnectorRunStatus.FAILED, started, db.now(), missed=why)
-        connector_runs.record(ctx.conn, tick_id, name=name, source=source, request=request, observed=observed)
-        _note_follow_ups(ctx, kind, request, observed)
-        counts = {"recorded": observed.recorded, "refused": observed.refused, "ignored": observed.ignored}
-        log.info("connector ran", extra={"source": name, "status": observed.status, **counts})
-        observed_by[name] = observed
-        # Config allows one source of each kind (`Connect._one_per_kind`), so this is the one `vcs` read.
-        if kind is SourceKind.VCS:
-            read = observed.whole.prs
-    return Ran(observed_by, read)
+                assert_never(asked.kind)
+    except Exception as e:
+        # A bug, or a journal constraint the model let through, must not end the tick (DESIGN §30): what the run
+        # was recording rolled back with its transaction, so the source keeps its old rows, as a failed run does.
+        log.exception("connector's output not recorded", extra={"source": asked.name})
+        why = f"its output was not recorded: {type(e).__name__}: {e}"
+        return observe.Observed(ConnectorRunStatus.FAILED, started, db.now(), missed=why)
 
 
 def _note_follow_ups(ctx: Context, kind: SourceKind, request: observe.Request, observed: observe.Observed) -> None:
