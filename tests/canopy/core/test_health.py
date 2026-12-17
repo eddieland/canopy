@@ -259,8 +259,11 @@ def test_failures_are_grouped_by_the_harness_note_and_the_agents_words_as_other(
     assert sum(c.runs for c in found.causes) == len(found.failures)
 
 
-def test_a_run_ended_for_its_silence_is_a_cause_apart_from_a_full_timeout(tmp_path: Path, journals: Journals) -> None:
-    """Both end `timeout`; the harness's note says which bound fired (`runtime.stall_minutes`)."""
+def test_a_run_ended_for_its_silence_or_its_cost_is_a_cause_apart_from_a_full_timeout(
+    tmp_path: Path,
+    journals: Journals,
+) -> None:
+    """All end `timeout`; the harness's note says which bound fired (`runtime.stall_minutes`, `max_run_cost_usd`)."""
     conn = journals.open(tmp_path / "canopy.db")
     ticked = tick(conn, earlier(NOW, 1), "ok")
     conn.execute(
@@ -270,6 +273,7 @@ def test_a_run_ended_for_its_silence_is_a_cause_apart_from_a_full_timeout(tmp_pa
     for minutes, note in (
         (1, "the worker printed nothing for 10 minutes"),
         (2, "the worker timed out after 45 minutes"),
+        (3, "the worker was stopped at $12.40, past runtime.max_run_cost_usd of $10"),
     ):
         conn.execute(
             "INSERT INTO runs (tick_id, ticket_key, kind, branch, started_at, status, result_json, log_path) "
@@ -280,6 +284,7 @@ def test_a_run_ended_for_its_silence_is_a_cause_apart_from_a_full_timeout(tmp_pa
     assert sorted((c.note, c.runs) for c in found.causes) == [
         ("the worker printed nothing for 10 minutes", 1),
         ("the worker timed out after 45 minutes", 1),
+        ("the worker was stopped at $12.40, past runtime.max_run_cost_usd of $10", 1),
     ]
 
 

@@ -579,6 +579,13 @@ def test_overseer_timeout(canopy_env: CanopyEnv, treehouse_state: Path) -> None:
     assert (tick.status, tick.summary) == ("overseer_failed", "overseer timed out after 15 minutes")
 
 
+def test_max_run_cost_usd_does_not_stop_the_overseer(scenario: Scenario) -> None:
+    """A tick's recorded decisions would stand but its duties would not; `overseer_timeout_minutes` bounds it."""
+    scenario.configures(runtime={"max_run_cost_usd": 1})
+    ticked = scenario.tick(*waits(KEY), dry_run=True, step_cost="5")
+    assert ticked.tick.status == "ok"
+
+
 def test_missing_overseer_command(scenario: Scenario) -> None:
     command = "no-such-program OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-overseer {prompt}"
     scenario.configures(runtime={"overseer_cmd": command})

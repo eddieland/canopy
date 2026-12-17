@@ -588,6 +588,9 @@ Controls in code, not prompts:
   cooldowns.
 - `runtime.stall_minutes`, off by default: an agent run that prints nothing for that long is ended as a timeout ends
   it, and counts as an attempt. It only ends runs sooner; nothing an agent prints extends the run's timeout.
+- `runtime.max_run_cost_usd`, unset by default: an agent run other than the overseer's whose spend passes it is ended as
+  a timeout ends it, and counts as an attempt. The spend is the runtime's price for each finished model call, so a run
+  overshoots by at most the call in flight, and a run whose events give no readable cost runs to its timeout.
 - Resumes: one limit per unit, `policy.max_resume_attempts` (6 by default), counts every `resume`, whatever its
   reasons, and every `fix-ci` run from before a resume fixed CI, with their grants (DESIGN §8, D030). The CI cooldown
   holds a `resume` whose only reason is `ci`, so a PR that keeps going red still gets one run per cooldown window; one

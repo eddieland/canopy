@@ -58,6 +58,19 @@ class CommandNotFoundError(ProcError):
     """The executable is not on PATH or not executable."""
 
 
+class Stop(Exception):  # noqa: N818 - it asks for a stop; it reports no error
+    """Raised by a streamed pipe's callback to end the child: its group is killed as at its timeout.
+
+    `Runner.run` does not raise it again: the result is `timed_out`, with `stopped` the reason given, so the caller
+    closes the run as it closes one that timed out.
+    """
+
+    def __init__(self, reason: str) -> None:
+        """Ask for the child to end, for `reason`, which the result keeps as `stopped`."""
+        super().__init__(reason)
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class Result:
     """What came back from one process run.
@@ -76,6 +89,8 @@ class Result:
     #: The longest time, in seconds, a streamed child printed no line: from its start to its first line, between two,
     #: or from its last to its end. None for a run that streamed no pipe.
     longest_quiet: float | None = None
+    #: Why a streamed pipe's callback ended the child by raising `Stop`, `timed_out` set with it; None when none did.
+    stopped: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -84,7 +99,9 @@ class Result:
 
     @property
     def killed(self) -> str:
-        """What a run log's exit line adds for a run that was killed: ` (stalled)`, ` (timed out)`, or nothing."""
+        """What a run log's exit line adds for a killed run: ` (stopped)`, ` (stalled)`, ` (timed out)`, or nothing."""
+        if self.stopped is not None:
+            return " (stopped)"
         if self.stalled:
             return " (stalled)"
         return " (timed out)" if self.timed_out else ""
@@ -124,8 +141,9 @@ class Runner(Protocol):
                 never does. Only with `on_line` or `on_err_line`.
             on_start: Called with the child's pid, which is also its process group id, once it has started.
             on_line: Called with each line of the child's stdout, its newline kept, as the child prints it, on the
-                calling thread. `stdout` in the result holds the same lines. An exception it raises kills the child
-                and propagates.
+                calling thread. `stdout` in the result holds the same lines. `Stop` raised by it kills the child's group
+                as at `timeout`, the result's `stopped` and `timed_out` set. Any other exception it raises kills the
+                child and propagates.
             on_err_line: Called as `on_line` is, with each line of the child's stderr, which the result's `stderr`
                 holds. A carriage return ends a line as a newline does, and reads as one, so each update a progress
                 meter draws over the last arrives as a line of its own, once the child prints the next character,
@@ -567,7 +585,7 @@ def _stream(
 
     Returns:
         The exit code and captured output, `timed_out` set when `timeout` expired and the child's group was killed, and
-        `stalled` with it when `idle_timeout` did.
+        `stalled` with it when `idle_timeout` did, or `stopped` when a callback raised `Stop`.
     """
     # `run` opened both as pipes.
     out, err = cast("IO[str]", proc.stdout), cast("IO[str]", proc.stderr)
@@ -608,6 +626,7 @@ def _stream(
         timed_out=deadline.expired,
         stalled=quiet.stalled,
         longest_quiet=round(quiet.longest, 3),
+        stopped=deadline.stopped,
     )
 
 
@@ -670,6 +689,8 @@ class _Deadline:
         self.pgid = pgid
         self.at = None if timeout is None else time.monotonic() + timeout
         self.expired = False
+        #: Why a callback ended the child early (`Stop`); None while none has.
+        self.stopped: str | None = None
 
     def left(self) -> float | None:
         return None if self.at is None else max(0.0, self.at - time.monotonic())
@@ -678,6 +699,12 @@ class _Deadline:
         _kill_group(self.pgid, timed_out=True)
         self.expired = True
         self.at = None
+
+    def stop(self, reason: str) -> None:
+        """End the child early, for `reason`; only the first reason is kept, and the group is killed once."""
+        if self.stopped is None and not self.expired:
+            self.stopped = reason
+            self.expire()
 
 
 class _Quiet:
@@ -723,8 +750,12 @@ def _pump(lines: queue.SimpleQueue[_Line], pipes: int, deadline: _Deadline, quie
         quiet.heard()
         if line is None:
             pipes -= 1
-        else:
+            continue
+        try:
             take(line)
+        except Stop as e:
+            # What the group printed before the kill is still read, and still passed on.
+            deadline.stop(e.reason)
 
 
 def _kept(into: list[str], callback: Callable[[str], None]) -> Callable[[str], None]:

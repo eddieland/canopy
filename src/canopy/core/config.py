@@ -1083,6 +1083,11 @@ class Runtime(Section):
     #: minutes, reads its whole context again uncached. Empty leaves each provider's own (DESIGN §41). Version 2 only.
     #: Private: it changes what the operator's spend buys, as a longer cache costs more to write.
     cache_ttl: Annotated[dict[ProviderId, CacheTtl], Scope.PRIVATE] = {}
+    #: In US dollars: what one agent run may spend, as its runtime prices each model call, before canopy ends it as it
+    #: ends one that timed out (TRUST_MODEL T3). None, the default, sets no such bound. It covers worker, planner,
+    #: task, review, and chore runs, not the overseer's, and a run overshoots it by at most the call in flight; a run
+    #: whose events give no readable cost is never stopped by it.
+    max_run_cost_usd: Annotated[Annotated[StrictFloat, Field(gt=0)] | None, Scope.PRIVATE] = None
     # The skill workers open PRs with, instead of the GitHub MCP; empty means the MCP (DESIGN §8). Private: it
     # chooses what workers are told to do, which a shared workspace file must not (TRUST_MODEL T7).
     pr_skill: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_skill_name)] = ""
