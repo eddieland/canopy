@@ -141,6 +141,12 @@ def test_a_tick_asks_each_source_its_own_kind_and_records_what_it_read_whole(sce
     assert json.loads(jira.query_result or "") == ["PROJ-2", "PROJ-1"]
     assert (github.status, json.loads(github.recorded)) == ("ok", {"branch": 1, "check": 1, "pr": 1})
     assert json.loads(github.review_query_result or "") == []
+    # Each run's row keeps how its time split and what of its read was news: on a first read, all of it.
+    assert (json.loads(jira.changed or ""), json.loads(github.changed or "")) == (
+        {"comment": 1, "ticket": 1},
+        {"branch": 1, "check": 1, "pr": 1},
+    )
+    assert None not in (jira.fetch_seconds, jira.record_seconds, github.fetch_seconds, github.record_seconds)
 
     [seen] = observed_tickets(scenario).values()
     assert (seen.key, seen.state, json.loads(seen.blockers)) == ("PROJ-1", TicketState.OPEN, ["PROJ-9"])
@@ -173,6 +179,13 @@ def test_a_tick_asks_each_source_its_own_kind_and_records_what_it_read_whole(sce
         "key": "PROJ-1",
         "comments_since": "2026-10-18T10:00:00.000Z",
     }
+    # That read found everything as the journal held it, so it recorded it again and counted none of it changed.
+    *_, jira, github = runs(scenario)
+    assert (json.loads(github.recorded), github.changed, jira.changed) == (
+        {"branch": 1, "check": 1, "pr": 1},
+        "{}",
+        "{}",
+    )
 
 
 def test_a_tracker_comment_the_operator_ignores_is_kept_out_of_the_conversation_until_no_pattern_names_it(

@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -187,6 +188,13 @@ class Observed:
     #: The query's and the review query's results, in order, when the run read them to the end.
     query_result: Sequence[str] | None = None
     review_query_result: Sequence[str] | None = None
+    #: The seconds its connector took to print what it read; None when it printed nothing to record.
+    fetch_seconds: float | None = None
+    #: The seconds canopy took to check and record what it printed; None when nothing was recorded.
+    record_seconds: float | None = None
+    #: The rows of each kind the read left different from what the journal held, new and removed ones among them;
+    #: None when nothing was recorded.
+    changed: Mapping[str, int] | None = None
 
 
 def observe(
@@ -228,6 +236,7 @@ def recorded(
     if isinstance(ran, Observed):
         return ran
     started, stderr = ran.started_at, ran.stderr
+    began = time.monotonic()
     kind = SourceKind(source.kind)
     read = _read(ran.stdout, kind, request.branch_prefix or config.trust.branch_prefix)
     if read.end is None:
@@ -245,7 +254,7 @@ def recorded(
             whole = Whole()
         case _:
             assert_never(kind)
-    recorded, ignored = _record(conn, config, kind, read, whole, operators=frozenset(source.operators))
+    recorded, ignored, changed = _record(conn, config, kind, read, whole, operators=frozenset(source.operators))
     query = list(read.end.query) if request.query is not None and read.end.query is not None else None
     review = (
         list(read.end.review_query) if request.review_query is not None and read.end.review_query is not None else None
@@ -266,6 +275,9 @@ def recorded(
         stderr=stderr,
         query_result=query,
         review_query_result=review,
+        fetch_seconds=ran.seconds,
+        record_seconds=time.monotonic() - began,
+        changed=changed,
     )
 
 
@@ -277,6 +289,8 @@ class Printed:
     stdout: str
     #: The last `MAX_STDERR` characters of its stderr.
     stderr: str
+    #: The seconds it ran.
+    seconds: float = 0.0
 
 
 def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.TickAdapter) -> Printed | Observed:
@@ -287,6 +301,7 @@ def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.Tic
         which records nothing.
     """
     started = db.now()
+    began = time.monotonic()
     printed = _Printed()
     try:
         result = runner.run(
@@ -304,7 +319,7 @@ def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.Tic
         return failed(log, started, f"it did not finish in {source.timeout_minutes} minutes", stderr)
     if len(result.stdout) > MAX_OUTPUT:
         return failed(log, started, f"it printed more than {MAX_OUTPUT // (1024 * 1024)} MiB", stderr)
-    return Printed(started, result.stdout, stderr)
+    return Printed(started, result.stdout, stderr, time.monotonic() - began)
 
 
 def failed(
@@ -711,7 +726,7 @@ def _record(
     whole: Whole,
     *,
     operators: AbstractSet[str],
-) -> tuple[dict[str, int], int]:
+) -> tuple[dict[str, int], int, dict[str, int]]:
     """Replace what the journal holds of each subject read whole with what the run read of it, in one transaction.
 
     `operators` are the source's: the tracker accounts whose comments on a private ticket are the operator's messages.
@@ -719,12 +734,14 @@ def _record(
     tracker comment recorded ignored that it no longer names is taken up (`_release`).
 
     Returns:
-        The lines recorded of each kind, and how many of them are ignored.
+        The lines recorded of each kind, how many of them are ignored, and the rows of each kind the read left
+        different from what the journal held.
     """
     recorded: Counter[str] = Counter()
     ignored = 0
     now = db.now()
     with db.transaction(conn):
+        before = _held(conn, whole)
         if kind is SourceKind.TRACKER:
             for key in sorted(whole.tickets):
                 records.delete(records.ObservedTicket).where("key = ?", key).run(conn)
@@ -745,7 +762,54 @@ def _record(
                 ignored += isinstance(line, _Comment | _Review) and _ignores(config, line)
         if kind is SourceKind.TRACKER:
             _release(conn, config, now, operators=operators)
-    return dict(recorded), ignored
+        changed = _changed(before, _held(conn, whole))
+    # A comment is recorded once, when first read, so each one recorded is news.
+    if recorded["comment"]:
+        changed["comment"] = recorded["comment"]
+    return dict(recorded), ignored, changed
+
+
+#: A row of a subject read whole, by its line's kind and its table's key.
+type _Held = dict[tuple[object, ...], records.Row]
+
+
+def _held(conn: sqlite3.Connection, whole: Whole) -> _Held:
+    """What the journal holds of the subjects in `whole`, the rows a read of them replaces.
+
+    Returns:
+        Each row by its line's kind and its key, its `observed_at` blanked: a read that found it as it was writes
+        the same row but for that.
+    """
+    tickets, prs, repositories = sorted(whole.tickets), sorted(whole.prs), sorted(whole.repositories)
+    found: _Held = {}
+    if tickets:
+        for t in records.select(records.ObservedTicket).where_in("key", tickets).all(conn):
+            found["ticket", t.key] = replace(t, observed_at="")
+    if prs:
+        for p in records.select(records.ObservedPr).where_in("url", prs).all(conn):
+            found["pr", p.url] = replace(p, observed_at="")
+        for r in records.select(records.ObservedReview).where_in("pr_url", prs).all(conn):
+            found["review", r.pr_url, r.item, r.id] = replace(r, observed_at="")
+        for c in records.select(records.ObservedCheck).where_in("pr_url", prs).all(conn):
+            found["check", c.pr_url, c.name] = replace(c, observed_at="")
+    if repositories:
+        for b in records.select(records.ObservedBranch).where_in("repository", repositories).all(conn):
+            found["branch", b.repository, b.name] = replace(b, observed_at="")
+    return found
+
+
+def _changed(before: _Held, after: _Held) -> dict[str, int]:
+    """Count the rows a read left different: new, changed in any column but `observed_at`, or removed.
+
+    Returns:
+        How many, by the kind of line, a kind with none left out.
+    """
+    changed: Counter[str] = Counter()
+    for key, row in after.items():
+        changed[str(key[0])] += before.get(key) != row
+    for key in before.keys() - after.keys():
+        changed[str(key[0])] += 1
+    return {kind: n for kind, n in sorted(changed.items()) if n}
 
 
 def heeded(rows: Iterable[records.ObservedReview]) -> list[records.ObservedReview]:
