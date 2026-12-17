@@ -8,6 +8,8 @@ from unittest import mock
 
 import pytest
 from canopy_artifacts import tools as store_tools
+from hypothesis import given
+from hypothesis import strategies as st
 
 from canopy.cli.main import main
 from canopy.core import config, workspace
@@ -333,6 +335,83 @@ def test_unknown_keys_are_errors(canopy_env: CanopyEnv, where: str) -> None:
         load(canopy_env.root, canopy_env.user_file)
 
 
+@pytest.mark.parametrize(
+    ("toml", "says"),
+    [
+        pytest.param(
+            "[policy]\nmax_resume_atempts = 2\n",
+            "unknown key policy.max_resume_atempts; did you mean policy.max_resume_attempts?",
+            id="misspelled",
+        ),
+        pytest.param(
+            "[policy]\nmax_workers = 2\n",
+            "unknown key policy.max_workers; did you mean capacity.max_workers?",
+            id="wrong section",
+        ),
+        pytest.param(
+            "[capcity]\nmax_workers = 2\n",
+            "unknown key capcity.max_workers; did you mean capacity.max_workers?",
+            id="misspelled section",
+        ),
+        pytest.param(
+            "max_workers = 2\n",
+            "unknown key max_workers; did you mean capacity.max_workers?",
+            id="above any section",
+        ),
+        pytest.param("[policy]\nzzz = 2\n", "unknown key policy.zzz", id="nothing near"),
+    ],
+)
+def test_an_unknown_key_names_the_nearest_known_one(canopy_env: CanopyEnv, toml: str, says: str) -> None:
+    """The commonest config mistake corrects itself: the error names the key meant, when one is near enough."""
+    canopy_env.write_private(toml)
+    with pytest.raises(ConfigError) as e:
+        load(canopy_env.root, canopy_env.user_file)
+    assert str(e.value) == f"{canopy_env.private_file}: {says}"
+    assert main(["status"]) == 2
+
+
+def test_an_unknown_key_in_a_named_table_names_the_nearest_key_of_that_table(canopy_env: CanopyEnv) -> None:
+    """It is pydantic that refuses it, but the message says so as for any unknown key, not "Extra inputs"."""
+    canopy_env.write_private('[chores.deps]\nprompt = "~/chores/deps.md"\nevery_minutes = 60\ntimeout_minute = 5\n')
+    with pytest.raises(ConfigError) as e:
+        load(canopy_env.root, canopy_env.user_file)
+    assert str(e.value) == (
+        f"{canopy_env.private_file}: unknown key chores.deps.timeout_minute; did you mean chores.deps.timeout_minutes?"
+    )
+    canopy_env.write_private('[chores.deps]\nprompt = "~/chores/deps.md"\nevery_minutes = 60\nzzz = 1\n')
+    with pytest.raises(ConfigError) as e:
+        load(canopy_env.root, canopy_env.user_file)
+    assert str(e.value) == f"{canopy_env.private_file}: unknown key chores.deps.zzz"
+
+
+def test_an_unknown_key_in_a_list_of_tables_is_named_with_its_index(canopy_env: CanopyEnv) -> None:
+    canopy_env.write_private('[[review.eval_cases]]\nnam = "first"\n')
+    says = r"unknown key review\.eval_cases\[0\]\.nam; did you mean review\.eval_cases\[0\]\.name\?"
+    with pytest.raises(ConfigError, match=says):
+        load(canopy_env.root, canopy_env.user_file)
+
+
+def test_a_removed_key_keeps_its_own_message_and_is_never_suggested(canopy_env: CanopyEnv) -> None:
+    canopy_env.write_private("[policy]\nmax_split_attempts = 1\n")
+    with pytest.raises(ConfigError, match=r"policy\.max_split_attempts was removed: delete it; workers file"):
+        load(canopy_env.root, canopy_env.user_file)
+    assert all(config.nearest_key(name) not in config.REMOVED_KEYS for name in config.REMOVED_KEYS)
+
+
+@given(
+    st.one_of(
+        st.text(max_size=40),
+        # A known key with one character dropped, which is near enough to be offered most of the time.
+        st.sampled_from(sorted(config.SPECS)).flatmap(
+            lambda k: st.integers(0, len(k) - 1).map(lambda i: k[:i] + k[i + 1 :]),
+        ),
+    ),
+)
+def test_a_suggestion_is_always_a_key_canopy_reads(name: str) -> None:
+    suggestion = config.nearest_key(name)
+    assert suggestion is None or (suggestion in config.SPECS and suggestion not in config.REMOVED_KEYS)
+
+
 def test_workspace_policy_only_tightens(canopy_env: CanopyEnv) -> None:
     canopy_env.append_shared("[policy]\nmax_implement_attempts = 9\nci_cooldown_minutes = 5\nmax_resume_attempts = 1\n")
     policy = load(canopy_env.root, canopy_env.user_file).policy
@@ -481,7 +560,7 @@ def test_required_keys_name_both_files(canopy_env: CanopyEnv) -> None:
         ("[runtime.mcp_servers.reviewer]\ndisabled = ['canopy']\n", "'canopy' is one of canopy's own MCP servers"),
         (
             "[runtime.mcp_servers.tester]\ndisabled = ['x']\n",
-            r"runtime\.mcp_servers\[tester\]: Extra inputs are not permitted",
+            r"unknown key runtime\.mcp_servers\.tester$",
         ),
         # Workers write to the tracker through its server, here the Jira provider's default.
         (

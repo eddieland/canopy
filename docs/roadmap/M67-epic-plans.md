@@ -108,3 +108,8 @@ held to that plan's requirements and contracts, recorded with its plan, and the 
 member while that plan waits, ending as §43 says, a reply to the epic after the plan being its ask for a new epic plan,
 or once the ticket is done or stopped. Chosen conservatively, for the operator to change: the item also ends when the
 ticket leaves the epic, and a plan with drift is never approved on its planner's word.
+Built 2026-12-16, the close-out's ask: `canopy epic review epic:N [--notes]` records the operator's request, refused
+inside a run, for an epic not stopped, with an approved plan, members, and every member's PRs merged as the harness
+counted them, at most one open; `--withdraw` ends it before a tick starts it. Chosen conservatively, for the operator to
+change: a member with no PR, or one closed unmerged, holds it until the operator removes the member, and a stopped epic
+refuses it. The review run itself is next.

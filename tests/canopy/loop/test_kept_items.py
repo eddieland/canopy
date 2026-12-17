@@ -1,7 +1,7 @@
 """The attention items the overseer keeps: recorded once, naming what each is about, and held until that ends it.
 
-`needs_author`, `multi_repo`, and `notice_rerun` (DESIGN §14, §37, `core.kept_items`). The journals are written by
-hand: the overseer's record made through its tool, the ticks around it closed as the case needs.
+`needs_author`, `multi_repo`, `notice_rerun`, and `flaky_rerun` (DESIGN §14, §37, `core.kept_items`). The journals are
+written by hand: the overseer's record made through its tool, the ticks around it closed as the case needs.
 """
 
 from __future__ import annotations
@@ -170,6 +170,32 @@ def test_a_notice_rerun_ends_on_a_newer_status_run_the_latest_read_shows_running
 
 
 @pytest.mark.usefixtures("unit")
+def test_a_flaky_rerun_is_held_until_a_newer_run_of_its_check_is_observed(conn: sqlite3.Connection) -> None:
+    """A check a worker judged flaky stays on the list, recorded once, until its rerun: no push will run it again."""
+    check(conn, "build", "completed", "failure", run_id=11)
+    [held_run] = conn.execute("SELECT number FROM observed_check_runs WHERE run_id = 11").fetchone()
+    recorded = records_item(conn, "flaky_rerun", repo=REPO, item=held_run)
+    [decision] = db.decisions_for_tick(conn, recorded)
+    assert (decision.kept, decision.item) == (True, held_run)
+    ticks(conn, TickStatus.OK, TickStatus.SKIPPED, TickStatus.OVERSEER_FAILED, TickStatus.OK)
+    assert open_items(conn) == [(KEY, "flaky_rerun", REPO)]
+    check(conn, "build", "completed", "failure", run_id=14)  # its rerun, red again: ci_red's, not this item's
+    assert open_items(conn) == []
+
+
+@pytest.mark.usefixtures("unit")
+def test_a_flaky_rerun_ends_when_the_operator_answers_after_it(conn: sqlite3.Connection) -> None:
+    """The operator may say the failure is real rather than rerun it, as `canopy reply` does."""
+    check(conn, "build", "completed", "failure", run_id=11)
+    [held_run] = conn.execute("SELECT number FROM observed_check_runs").fetchone()
+    records_item(conn, "flaky_rerun", repo=REPO, item=held_run)
+    ticks(conn, TickStatus.OK)
+    assert open_items(conn) == [(KEY, "flaky_rerun", REPO)]
+    answers(conn)
+    assert open_items(conn) == []
+
+
+@pytest.mark.usefixtures("unit")
 @pytest.mark.parametrize("how", ["done", "stopped"])
 def test_each_kept_item_goes_once_its_ticket_is_done_or_stopped(conn: sqlite3.Connection, how: str) -> None:
     check(conn, "build", "completed", "failure", run_id=11)
@@ -238,6 +264,10 @@ UNNAMED: Final = {
         raises(KEY, "notice_rerun", "d", repo=REPO),
         "notice_rerun is held until a newer run of its check is observed: name the check run's number",
     ),
+    "no flaky check run": (
+        raises(KEY, "flaky_rerun", "d", repo=REPO),
+        "flaky_rerun is held until a newer run of its check is observed: name the check run's number",
+    ),
     "nothing observed": (
         raises(KEY, "needs_author", "d", item=999),
         "item 999 names nothing the journal observed",
@@ -272,7 +302,7 @@ def test_a_kept_item_naming_what_is_not_its_own_is_refused(conn: sqlite3.Connect
         # Not a guard's refusal: `item` on a reason that names none is a field the tool cannot take.
         invalid = overseer_calls(raises(KEY, "multi_repo", "d", item=run))
         assert invalid.error
-        assert "item is only for needs_author and notice_rerun" in invalid.text
+        assert "item is only for needs_author, notice_rerun, and flaky_rerun" in invalid.text
     assert [why for _, why in decisions(conn, tick_id)] == [
         f"item {elsewhere} is a comment on another ticket",
         f"item {run} is a check_run, which no needs_author names",

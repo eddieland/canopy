@@ -1,6 +1,7 @@
 """`canopy config show`: the keys a person or an agent tunes, with each one's value, default, and the file that set it.
 
-And `canopy config commands`: the commands canopy starts its agents with, rendered, for the operator alone.
+And `canopy config commands`: the commands canopy starts its agents with, rendered, for the operator alone. And
+`canopy config schema`: a JSON Schema of a config file, for the operator's editor, which reads no config at all.
 
 Both read only, but for the definitions snapshot `config commands` writes if it is missing, the one a run would write.
 Config is changed in the files, with the operator's editor: no command here writes one (ROADMAP M41).
@@ -17,13 +18,14 @@ import click
 
 from canopy.cli import agent_commands
 from canopy.cli.common import CliError, open_context
-from canopy.core import config, conversation, definitions, reports, settings
+from canopy.core import config, config_schema, conversation, definitions, reports, settings
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
     from pathlib import Path
 
     from canopy.cli.agent_commands import Command
+    from canopy.core.config_schema import ConfigFile
     from canopy.core.settings import Setting
 
 
@@ -90,6 +92,25 @@ def cmd_commands(click_ctx: click.Context, *, as_json: bool) -> int:
         return 0
     for line in render_commands(found):
         click.echo(line)
+    return 0
+
+
+@config_group.command("schema")
+@click.option(
+    "--file",
+    "file",
+    type=click.Choice(config_schema.FILES),
+    default="private",
+    show_default=True,
+    help="The file to describe: the private and user files take every key, the workspace file only shared ones.",
+)
+def cmd_schema(file: ConfigFile) -> int:
+    """Print a JSON Schema of a config file, so your editor completes its keys and flags a mistake as you type it.
+
+    Write it to a file and name that file in a `#:schema` line at the top of the config file, which Taplo and the
+    editors built on it read. It is built from canopy's own models and reads no config, so it works anywhere.
+    """
+    click.echo(json.dumps(config_schema.schema(file), indent=2))
     return 0
 
 

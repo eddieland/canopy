@@ -43,9 +43,9 @@ type Attribute = str | int | float | bool | None
 #: The file spans are appended to, as OTLP JSON, a line per span, in the state directory.
 TRACES_FILE_NAME: Final = "traces.jsonl"
 #: The semantic conventions whose attributes a span may carry by their own names: the database's, for slow journal
-#: queries, generative AI's, for model calls, HTTP's, for the web UI's requests, and process's, for the commands canopy
-#: runs.
-STANDARD_PREFIXES: Final = ("db.", "gen_ai.", "http.", "process.")
+#: queries, generative AI's, for model calls, HTTP's, for the web UI's requests and the requests of the programs canopy
+#: ships, with the server's and the error's that HTTP's client spans name, and process's, for the commands canopy runs.
+STANDARD_PREFIXES: Final = ("db.", "error.", "gen_ai.", "http.", "process.", "server.")
 #: Where an OTLP/HTTP endpoint takes spans, under its base URL.
 TRACES_PATH: Final = "/v1/traces"
 #: The variable a child process finds its parent's span in, as OpenTelemetry names it for an environment.
@@ -211,10 +211,13 @@ def interval(
     start_ns: int,
     end_ns: int,
     failed: bool = False,
+    client: bool = False,
     standard: Mapping[str, Attribute] | None = None,
     **attributes: Attribute,
 ) -> None:
     """Record a span of what already happened, from `start_ns` to `end_ns`, under the span `here` gave.
+
+    `client` makes it a client span, as a request canopy's programs sent is.
 
     `standard` holds attributes OpenTelemetry's semantic conventions name, such as `gen_ai.usage.input_tokens`, which
     keep their names; the rest are named `canopy.<keyword>`, as `span`'s are. Nothing is recorded while tracing is off.
@@ -225,10 +228,11 @@ def interval(
     tracer = _tracing.tracer
     if tracer is None or under is None:
         return
-    from opentelemetry.trace import StatusCode  # noqa: PLC0415
+    from opentelemetry.trace import SpanKind, StatusCode  # noqa: PLC0415
 
     named = {**_named(attributes), **_standard(standard or {})}
-    inner = tracer.start_span(name, context=under.context, start_time=start_ns, attributes=named)  # pyrefly: ignore[bad-argument-type]
+    kind = SpanKind.CLIENT if client else SpanKind.INTERNAL
+    inner = tracer.start_span(name, context=under.context, kind=kind, start_time=start_ns, attributes=named)  # pyrefly: ignore[bad-argument-type]
     if failed:
         inner.set_status(StatusCode.ERROR)
     inner.end(end_time=end_ns)
@@ -263,21 +267,26 @@ def configure(
     traces: Traces,
     endpoint: str | None = None,
     *,
+    url: str | None = None,
     resource: Mapping[str, str] | None = None,
+    headers_file: Path | None = None,
 ) -> None:
     """Turn this process's tracing on or off, as `traces` says, as every command does when it opens its workspace.
 
-    `otlp` sends spans to `endpoint`, an OTLP/HTTP endpoint's base URL, which config requires for it. Every span's
+    `otlp` sends spans to `url`, if given, or under `endpoint`, an OTLP/HTTP endpoint's base URL, each post
+    carrying the headers in `headers_file`, if there is one (`otlp_headers`). Every span's
     resource names this workspace (`otlp.resource`), with the operator's own `resource` attributes. Turned on, the
     process's first span continues the trace `TRACEPARENT` names, if its parent passed one. A second call with the same
     settings, as each of `canopy _mcp`'s tool calls makes, changes nothing.
 
     Raises:
-        ValueError: `traces` is `otlp` and `endpoint` names none.
+        ValueError: `traces` is `otlp` and neither `url` nor `endpoint` names one.
     """
-    target = destination(state_dir, traces, endpoint)
+    target = destination(state_dir, traces, endpoint, url=url)
     # The resource is a setting only while spans go somewhere: off is off, whatever workspace it is in.
-    settings = _Settings(traces, target, state_dir, dict(resource or {})) if target is not None else None
+    # The headers file is read only while posting: a file the operator keeps for `otlp` changes nothing else.
+    headers = headers_file if traces == "otlp" else None
+    settings = _Settings(traces, target, state_dir, dict(resource or {}), headers) if target is not None else None
     # Held across the check and the change: the web server's threads may each open a workspace at once.
     with _CONFIGURING:
         if settings == _tracing.settings:
@@ -287,14 +296,16 @@ def configure(
             _tracing.start(settings)
 
 
-def destination(state_dir: Path, traces: Traces, endpoint: str | None) -> str | None:
+def destination(state_dir: Path, traces: Traces, endpoint: str | None, *, url: str | None = None) -> str | None:
     """Where `traces` sends a workspace's spans: a file's path, an endpoint's URL, or nowhere.
+
+    `otlp` sends them to `url`, the signal's own URL, as written, or else to the signal's path under `endpoint`.
 
     Returns:
         The path or the URL, or None while traces are off.
 
     Raises:
-        ValueError: `traces` is `otlp` and `endpoint` names none.
+        ValueError: `traces` is `otlp` and neither `url` nor `endpoint` names one.
     """
     match traces:
         case "off":
@@ -302,8 +313,10 @@ def destination(state_dir: Path, traces: Traces, endpoint: str | None) -> str | 
         case "file":
             return str(state_dir / TRACES_FILE_NAME)
         case "otlp":
+            if url:
+                return url
             if not endpoint:
-                msg = "telemetry.traces = 'otlp' needs telemetry.endpoint"
+                msg = "telemetry.traces = 'otlp' needs telemetry.endpoint or telemetry.traces_endpoint"
                 raise ValueError(msg)
             return endpoint.rstrip("/") + TRACES_PATH
 
@@ -319,6 +332,8 @@ class _Settings:
     state_dir: Path
     #: The operator's own resource attributes.
     resource: Mapping[str, str]
+    #: The file of headers each post carries (`otlp_headers`), or None while nothing is posted.
+    headers_file: Path | None = None
 
 
 @dataclass
@@ -354,7 +369,9 @@ class _Tracing:
         if settings.traces == "otlp":
             # Sent in batches, by a thread of the SDK's, so no step waits on the network; what is left is sent as the
             # process exits, within the exporter's timeout, so an endpoint that is down delays an exit by that alone.
-            provider.add_span_processor(otlp.SpanBatcher(otlp.HttpExporter(settings.target, ledger)))
+            provider.add_span_processor(
+                otlp.SpanBatcher(otlp.HttpExporter(settings.target, ledger, settings.headers_file)),
+            )
         else:
             # Each span is written as it ends: a detached run may be killed before a batch would have been.
             provider.add_span_processor(SimpleSpanProcessor(otlp.FileExporter(Path(settings.target), ledger)))

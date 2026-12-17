@@ -1264,6 +1264,45 @@ def test_runs_another_model_served_are_summed_by_ticket_and_by_what_each_did(
     assert [t.ticket for t in spend.asked_tickets(conn, since, until, ticket="PROJ-2")] == ["PROJ-2"]
 
 
+def test_a_routers_runs_are_read_alone_by_the_model_each_was_sent_on_to_and_by_day(
+    tmp_path: Path,
+    journals: Journals,
+) -> None:
+    conn = journals.open(tmp_path / "canopy.db")
+    journal_of_a_router_at_variants(conn, NOW)
+    # A sixth run, the day before, at the low variant, sent on to a model no other run was.
+    run(conn, 1, "PROJ-1", earlier(NOW, 1, 3), 1.0, None)
+    conn.execute("UPDATE runs SET model = 'copilot/fusion@low' WHERE id = 6")
+    served(conn, "runs", 6, ("copilot/mini-z", 2, 0.25))
+    found = spend.routed(conn, NOW, "copilot/fusion", 2)
+    assert (found.router, found.days, found.hours) == ("copilot/fusion", 2, None)
+    today, yesterday = spend.local_day(db.format_time(NOW)), spend.local_day(earlier(NOW, 1, 3))
+    assert list(found.starts) == [yesterday, today]
+    # Each run once, by the variant it asked for: the run that asked for the model that served it is in no row.
+    assert [(a.asked, a.runs, a.cost_usd, a.failed) for a in found.asked] == [
+        ("copilot/fusion@high", 3, 10.0, 1),
+        ("copilot/fusion@low", 2, 0.75, 0),
+    ]
+    # What each variant's runs were sent on to, a run on two models under each, and no row of no model.
+    assert [(m.model, m.asked, m.runs, m.replies, m.cost_usd, m.ended, m.failed) for m in found.models] == [
+        ("copilot/gpt-x", "copilot/fusion@high", 2, 5, 7.0, 2, 1),
+        ("copilot/claude-y", "copilot/fusion@high", 2, 2, 3.0, 2, 0),
+        ("copilot/gpt-x", "copilot/fusion@low", 1, 1, 0.5, 1, 0),
+        ("copilot/mini-z", "copilot/fusion@low", 1, 2, 0.25, 1, 0),
+    ]
+    assert [(d.kind, d.day, d.model, d.runs, d.cost_usd) for d in found.per_day] == [
+        ("workers", yesterday, "copilot/mini-z", 1, 0.25),
+        ("workers", today, "copilot/gpt-x", 3, 7.5),
+        ("workers", today, "copilot/claude-y", 2, 3.0),
+    ]
+    # Another router's name that this one's starts with reads none of its runs, and a window in hours reads by hour.
+    assert spend.routed(conn, NOW, "copilot/fus", 2).asked == []
+    by_hour = spend.routed_hours(conn, NOW, "copilot/fusion", 6)
+    assert (by_hour.days, by_hour.hours, len(by_hour.starts)) == (None, 6, 6)
+    assert {d.day for d in by_hour.per_day} == {earlier(NOW, 0, 3)[:13]}
+    assert all(d.day in by_hour.starts for d in by_hour.per_day)
+
+
 def test_canopy_spend_lists_a_router_by_the_variant_asked_for_with_what_it_was_sent_on_to(
     canopy_env: CanopyEnv,
     capsys: pytest.CaptureFixture[str],

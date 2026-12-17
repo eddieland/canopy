@@ -373,7 +373,7 @@ test("a ticket's worker models, beside the workspace's, open By model for the ti
     // Opus and sonnet both served its workers; sonnet's other runs are the workspace's, the reviewer's gpt-5 is not.
     const line = page.getByTestId('ticket-model-spend')
     await expect(line).toContainText('claude-opus-4-1: 1 run, $1.65/run · workspace $1.65/run')
-    await expect(line).toContainText('claude-sonnet-4-5: 1 run, $0.66/run · workspace $1.54/run')
+    await expect(line).toContainText('claude-sonnet-4-5: 1 run, $0.66/run · workspace $1.69/run')
     await expect(line).not.toContainText('gpt-5')
     await line.getByRole('link', { name: 'worker spend, 30 days' }).click()
     await expect(page).toHaveURL(/\/reports\/spend\?days=30&ticket=ABC-099$/u)
@@ -385,7 +385,7 @@ test("a ticket's worker models, beside the workspace's, open By model for the ti
     // Its two models, then its resume no tick has read yet and its feedback plan, which reported no session.
     await expect(models).toHaveCount(4)
     await expect(models.nth(1).getByRole('rowheader')).toHaveText('anthropic/claude-sonnet-4-5')
-    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '41', '$0.66', '$0.66', '0', '$1.54'])
+    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '41', '$0.66', '$0.66', '0', '$1.69'])
     await expect(models.nth(2).getByRole('rowheader')).toHaveText('unread')
     await expect(models.last().getByRole('rowheader')).toHaveText('none: no session named one')
     // Every kind of its runs, the reviewer's among them, then every ticket's again, at the kind chosen.
@@ -643,4 +643,56 @@ test("each kind's first calls by week mark where a runtime or snapshot changed, 
     await page.getByTestId('spend-window-7').click()
     await expect(panel.getByTestId(/^first-call-bar-/u)).toHaveCount(1)
     await expect(panel.getByRole('list', { name: 'What changed' })).toHaveCount(0)
+})
+
+test("By router lists the month's router, whose name opens its page: each variant's models and the mix by day", async ({
+    page,
+}) => {
+    await page.goto('reports/spend')
+    await settled(page)
+    // The week holds no run that asked for a router; September's four did (history.py).
+    await expect(page.getByTestId('spend-routers')).toHaveCount(0)
+    await page.getByTestId('spend-window-30').click()
+    const routers = page.getByTestId('spend-routers')
+    await expect(routers.getByRole('rowheader')).toHaveText(['github-copilot/auto', '@high', 'default'])
+    await routers.getByRole('link', { name: 'github-copilot/auto' }).click()
+    await expect(page).toHaveURL(/\/reports\/spend\/router\?router=github-copilot%2Fauto&days=30$/u)
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('github-copilot/auto')
+    await expect(page.getByText('$5.23 over 30 days · 4 runs sent on to 3 models')).toBeVisible()
+
+    // All its runs first, then each variant, each over the models that served it, the dearest first.
+    const sent = page.getByTestId('router-sent-table')
+    await expect(sent.getByRole('rowheader')).toHaveText([
+        /^github-copilot\/auto\s*every variant$/u,
+        'github-copilot/claude-sonnet-4.5',
+        'github-copilot/gpt-5',
+        'github-copilot/gpt-5-mini',
+        'github-copilot/auto@high',
+        'github-copilot/claude-sonnet-4.5',
+        'github-copilot/gpt-5',
+        'github-copilot/auto',
+        'github-copilot/gpt-5',
+        'github-copilot/gpt-5-mini',
+    ])
+    // A bar a day, the four days a run of its started on stacked by model, the rest stubs.
+    const mix = page.getByTestId('router-mix')
+    await expect(mix.getByTestId(/^router-mix-bar-/u)).toHaveCount(30)
+    await expect(mix.getByTestId('router-mix-stub')).toHaveCount(26)
+    await expect(mix.getByTestId('router-mix-bar-2026-09-24').getByTestId(/^router-mix-segment-/u)).toHaveCount(2)
+    await expect(mix.getByTestId('router-mix-bar-2026-09-24')).toHaveAttribute(
+        'title',
+        'Sep 24: $1.58, claude-sonnet-4.5 $1.10 (70%), gpt-5 $0.48 (30%)',
+    )
+    await expect(mix.getByTestId('router-mix-legend').getByRole('listitem')).toHaveText([
+        'claude-sonnet-4.5',
+        'gpt-5',
+        'gpt-5-mini',
+    ])
+
+    // The week holds none of them, and says so; the trail leads back to Spend over the window shown.
+    await page.getByTestId('router-window-7').click()
+    await expect(page.getByText('no run asked for it over 7 days')).toBeVisible()
+    await expect(page.getByTestId('router-mix')).toHaveCount(0)
+    await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Spend' }).click()
+    await expect(page).toHaveURL(/\/reports\/spend$/u)
 })

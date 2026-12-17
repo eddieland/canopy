@@ -717,16 +717,16 @@ def test_the_state_block_says_a_reviewed_head_is_owed_no_review_until_a_new_head
 
 def test_attention_about_a_pr_without_a_ticket(reviewing: CanopyEnv, scenario: Scenario) -> None:
     scenario.tick(
-        raises(None, "flaky_rerun", "build failed again on rerun", pr=PR),
+        raises(None, "needs_human", "build failed again on rerun", pr=PR),
         *waits("PROJ-1"),
     )
     conn = scenario.conn
     assert [(i.subject, i.reason, i.detail) for i in attention.current(conn)] == [
-        (f"pr:{PR}", "flaky_rerun", "build failed again on rerun"),
+        (f"pr:{PR}", "needs_human", "build failed again on rerun"),
     ]
-    assert f"pr:{PR}  attention:flaky_rerun" in scenario.operator("decisions").out
+    assert f"pr:{PR}  attention:needs_human" in scenario.operator("decisions").out
     with scenario.ticking() as tick_id:
-        unnamed = scenario.overseer(raises(None, "flaky_rerun", "x"), error=True)
+        unnamed = scenario.overseer(raises(None, "needs_human", "x"), error=True)
         assert "key or pr is required" in unnamed.text
         plain = scenario.overseer(raises(None, "flaky_rerun", "x", pr="http://plain"), error=True)
         assert "pr: must be a plain https:// URL" in plain.text
