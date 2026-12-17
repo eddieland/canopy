@@ -242,8 +242,18 @@ def _print_telemetry(ctx: Context) -> None:
     """A line per signal, while either is on: where it goes, and whether its exports are taken (DESIGN §12)."""
     telemetry = ctx.config.telemetry
     destinations = {
-        exports.Signal.TRACES: tracing.destination(ctx.state_dir, telemetry.traces, telemetry.endpoint),
-        exports.Signal.METRICS: metrics.destination(ctx.state_dir, telemetry.metrics, telemetry.endpoint),
+        exports.Signal.TRACES: tracing.destination(
+            ctx.state_dir,
+            telemetry.traces,
+            telemetry.endpoint,
+            url=telemetry.traces_endpoint,
+        ),
+        exports.Signal.METRICS: metrics.destination(
+            ctx.state_dir,
+            telemetry.metrics,
+            telemetry.endpoint,
+            url=telemetry.metrics_endpoint,
+        ),
     }
     if not any(destinations.values()):
         return

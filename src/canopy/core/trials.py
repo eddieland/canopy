@@ -13,7 +13,8 @@ one arm and make it look costly: among the arms, the control counted as one, tha
 than their share of them, one is picked at random, weighted by its share. Which bucket a plan falls in only balances
 the arms; it chooses no model, so a planner's own effort counts here even on a plan it approved itself.
 
-`report` compares each arm with the control within each size, as `canopy trial report` prints it.
+`report` compares each arm with the control within each size, as `canopy trial report` prints it and the web UI's
+Trials page shows it, with each drawn ticket behind its lines; `listed` names every trial that drew one.
 """
 
 from __future__ import annotations
@@ -82,7 +83,7 @@ def for_run(conn: sqlite3.Connection, config: Config, key: str, kind: str) -> Dr
     if found is not None or kind != RunKind.IMPLEMENT:
         return found
     trial = config.runtime.trials.worker
-    if trial is None or _today() > dt.date.fromisoformat(trial.until):
+    if trial is None or past(trial):
         return None
     approved = plans.approved_of(conn, key)
     if approved is None:
@@ -111,12 +112,40 @@ def ended(config: Config) -> str | None:
         What the operator can do; None while no trial is configured, or it still draws.
     """
     trial = config.runtime.trials.worker
-    if trial is None or _today() <= dt.date.fromisoformat(trial.until):
+    if trial is None or not past(trial):
         return None
     return (
         f"the workers' model trial drew its last ticket on {trial.until}; `canopy trial report worker` compares its "
         "arms with the control, and removing [runtime.trials.worker] from the private config clears this"
     )
+
+
+def past(trial: WorkerTrial) -> bool:
+    """Whether `trial` is past its `until` on this machine's clock, so it draws no more.
+
+    Returns:
+        True from the day after its last.
+    """
+    return _today() > dt.date.fromisoformat(trial.until)
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """A ticket a trial drew, and what its workers' runs came to."""
+
+    key: str
+    bucket: str
+    #: The arm's model, or `CONTROL`.
+    arm: str
+    drawn_at: str
+    runs: int
+    resumes: int
+    #: Runs that ended failed, crashed, timed out, unpushed, or unknown.
+    failed: int
+    #: What its runs cost, those whose cost is not known left out.
+    cost_usd: float
+    #: Whether a run of its has no known cost.
+    uncosted: bool
 
 
 @dataclass(frozen=True)
@@ -156,6 +185,45 @@ class Report:
     until: str
     #: Each size's control, then its arms, in the order the sizes and arms are listed.
     lines: Sequence[Line]
+    #: Each ticket it drew, the newest draw first.
+    tickets: Sequence[Ticket] = ()
+
+
+@dataclass(frozen=True)
+class Trial:
+    """A workers' trial that drew a ticket, named by its last day."""
+
+    until: str
+    tickets: int
+    #: Of those, the tickets drawn into an arm; the rest are its control's.
+    in_arms: int
+    #: The arms a ticket was drawn into, the control aside.
+    arms: int
+    first_drawn_at: str
+    last_drawn_at: str
+
+
+def listed(conn: sqlite3.Connection) -> list[Trial]:
+    """Name every workers' trial a ticket was drawn into, without reading a run.
+
+    Returns:
+        Each trial, the one that drew most recently first, as `latest` picks it.
+    """
+    by_until: dict[str, list[records.TrialDraw]] = {}
+    for draw in records.select(records.TrialDraw).where("agent = ?", WORKER).order_by("drawn_at").all(conn):
+        by_until.setdefault(draw.until, []).append(draw)
+    found = [
+        Trial(
+            until=until,
+            tickets=len(draws),
+            in_arms=sum(draw.arm is not None for draw in draws),
+            arms=len({draw.arm for draw in draws if draw.arm is not None}),
+            first_drawn_at=draws[0].drawn_at,
+            last_drawn_at=draws[-1].drawn_at,
+        )
+        for until, draws in by_until.items()
+    ]
+    return sorted(found, key=lambda trial: trial.last_drawn_at, reverse=True)
 
 
 def latest(conn: sqlite3.Connection) -> str | None:
@@ -172,15 +240,21 @@ def report(conn: sqlite3.Connection, until: str) -> Report:
     """Compare the arms of the workers' trial ending `until` with its control, within each plan size.
 
     Returns:
-        A line for each arm and size that drew a ticket.
+        A line for each arm and size that drew a ticket, and each ticket drawn.
     """
-    draws = records.select(records.TrialDraw).where("agent = ? AND until = ?", WORKER, until).all(conn)
-    by_line: dict[tuple[str, str], list[records.TrialDraw]] = {}
-    for draw in draws:
-        by_line.setdefault((draw.bucket, draw.arm or CONTROL), []).append(draw)
+    draws = (
+        records.select(records.TrialDraw)
+        .where("agent = ? AND until = ?", WORKER, until)
+        .order_by("drawn_at DESC, ticket_key")
+        .all(conn)
+    )
     runs = _worker_runs(conn, {d.ticket_key for d in draws})
-    lines = [_line(bucket, arm, found, runs) for (bucket, arm), found in by_line.items()]
-    return Report(until, sorted(lines, key=_order))
+    tickets = [_ticket(draw, runs.get(draw.ticket_key, ())) for draw in draws]
+    by_line: dict[tuple[str, str], list[Ticket]] = {}
+    for ticket in tickets:
+        by_line.setdefault((ticket.bucket, ticket.arm), []).append(ticket)
+    lines = [_line(bucket, arm, found) for (bucket, arm), found in by_line.items()]
+    return Report(until, sorted(lines, key=_order), tickets)
 
 
 def _counts(conn: sqlite3.Connection, until: str, bucket: str) -> dict[str | None, int]:
@@ -258,23 +332,40 @@ def _worker_runs(conn: sqlite3.Connection, keys: AbstractSet[str]) -> dict[str, 
     return found
 
 
-def _line(bucket: str, arm: str, draws: Sequence[records.TrialDraw], runs: Mapping[str, Sequence[_WorkerRun]]) -> Line:
-    """Total the worker runs of one arm's tickets of one size.
+def _ticket(draw: records.TrialDraw, runs: Sequence[_WorkerRun]) -> Ticket:
+    """Total the worker runs of one drawn ticket.
+
+    Returns:
+        The ticket.
+    """
+    return Ticket(
+        key=draw.ticket_key,
+        bucket=draw.bucket,
+        arm=draw.arm or CONTROL,
+        drawn_at=draw.drawn_at,
+        runs=len(runs),
+        resumes=sum(run.kind == RunKind.RESUME for run in runs),
+        failed=sum(run.status in FAILED_RUNS for run in runs),
+        cost_usd=sum(run.cost_usd or 0.0 for run in runs),
+        uncosted=any(run.cost_usd is None for run in runs),
+    )
+
+
+def _line(bucket: str, arm: str, tickets: Sequence[Ticket]) -> Line:
+    """Total one arm's tickets of one size.
 
     Returns:
         The line.
     """
-    mine = [run for draw in draws for run in runs.get(draw.ticket_key, ())]
-    uncosted = {run.ticket_key for run in mine if run.cost_usd is None}
     return Line(
         bucket=bucket,
         arm=arm,
-        tickets=len(draws),
-        runs=len(mine),
-        resumes=sum(run.kind == RunKind.RESUME for run in mine),
-        failed=sum(run.status in FAILED_RUNS for run in mine),
-        cost_usd=sum(run.cost_usd or 0.0 for run in mine),
-        uncosted=len(uncosted),
+        tickets=len(tickets),
+        runs=sum(ticket.runs for ticket in tickets),
+        resumes=sum(ticket.resumes for ticket in tickets),
+        failed=sum(ticket.failed for ticket in tickets),
+        cost_usd=sum(ticket.cost_usd for ticket in tickets),
+        uncosted=sum(ticket.uncosted for ticket in tickets),
     )
 
 

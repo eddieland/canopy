@@ -11,6 +11,7 @@ export interface ReportPage {
         | '/reports/connectors'
         | '/reports/reviews'
         | '/reports/plans'
+        | '/reports/trials'
         | '/reports/skills'
         | '/reports/tools'
     /** Its name. */
@@ -55,6 +56,11 @@ export const REPORT_PAGES = [
         to: '/reports/plans',
         label: 'Plans',
         hint: 'How plans were approved, by the planner or by you, and whether their PRs needed a resume',
+    },
+    {
+        to: '/reports/trials',
+        label: 'Trials',
+        hint: "A model trial's arms against its control: runs, resumes, failed runs, and cost per ticket, by plan size",
     },
     {
         to: '/reports/skills',

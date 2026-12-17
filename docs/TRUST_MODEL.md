@@ -539,12 +539,17 @@ Controls:
 - Listeners follow T8. No outbound calls from the harness except through the
   configured commands, and one the operator turns on in their own config: `telemetry.traces` or `telemetry.metrics`
   set to `"otlp"` posts canopy's spans or metrics, which hold its own facts and never text it read, a metric's labels
-  only words of its closed vocabularies and configured models (D132), under a resource naming canopy, its version, a
-  random id for the workspace, never its path, and only the attributes the operator adds, in their private
+  only words of its closed vocabularies and configured models (D132), a request's span from a program it ships only
+  its method, host, status, resend count, and error's kind, each checked as `procs` reads it back,
+  under a resource naming canopy, its version, a random id for the workspace, never its path, and only the attributes
+  the operator adds, in their private
   `telemetry.resource` or as `OTEL_RESOURCE_ATTRIBUTES` in canopy's own environment, to the OTLP/HTTP endpoint they
-  name, from
-  `infra/otlp.py` alone, through no proxy, following no redirect and carrying no credential; a shared workspace file
-  can set none of these keys. `canopy health`, when the operator runs it and never in a tick or a run, asks the git
+  name, or to the URL they name for that signal, from
+  `infra/otlp.py` alone, through no proxy and following no redirect. Its one credential is what a hosted backend
+  asks for: the headers the operator writes in `telemetry-headers` beside their user config, a file of theirs that
+  others cannot read, never a config key, read only while a signal is `otlp`, sent to those URLs alone, and over
+  plain HTTP only to this machine; a file that fails a check sends nothing. A shared workspace file can set none of
+  these keys. `canopy health`, when the operator runs it and never in a tick or a run, asks the git
   URL canopy was installed from, as its own install metadata records it, which commit a branch is at (`git
   ls-remote`, through `procs`, from an empty directory outside any repository, so no repository's config applies,
   with no credential helper, no redirect followed, and git asking no one for credentials, so over HTTPS it carries no

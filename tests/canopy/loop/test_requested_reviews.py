@@ -112,12 +112,19 @@ def test_a_head_already_reviewed_ends_the_request_reviewed(ctx: Context) -> None
     assert derived(ctx) == [(PR, RequestAction.END, review_requests.REVIEWED, None)]
 
 
-def test_a_request_waits_on_its_review_running_and_on_a_draft(ctx: Context) -> None:
-    """An older head's review, failed, leaves the head owed its own."""
+def test_a_draft_starts_as_any_other_pr_does(ctx: Context) -> None:
+    """The operator asked for its review, so it is not held until it is marked ready."""
     requested(ctx.conn)
     observed(ctx.conn, draft=True)
+    assert derived(ctx) == [(PR, RequestAction.START, None, None)]
+
+
+def test_a_request_waits_on_its_review_running(ctx: Context) -> None:
+    """An older head's review, failed, leaves the head owed its own."""
+    requested(ctx.conn)
+    observed(ctx.conn)
     review_ran(ctx, ReviewRunStatus.FAILED, sha="b" * 40)
-    assert derived(ctx) == [(PR, RequestAction.WAIT, "a draft", None)]
+    assert derived(ctx) == [(PR, RequestAction.START, None, None)]
     review_ran(ctx, ReviewRunStatus.RUNNING)
     assert derived(ctx) == [(PR, RequestAction.WAIT, "a review of it is running", None)]
 
@@ -193,7 +200,7 @@ def test_each_move_of_the_overseers_agrees_with_its_derivation_or_says_why_not(c
         (one, [("refused:capacity", "full"), ("attention:review_limit", "limit")], "agrees"),
         (one, [("wait", "busy")], "disagrees"),
         (one, [("refused:reviewed", "done")], "disagrees"),
-        (requested_reviews.Derived(1, PR, RequestAction.WAIT, "a draft"), [], "agrees"),
+        (requested_reviews.Derived(1, PR, RequestAction.WAIT, "a review of it is running"), [], "agrees"),
         (requested_reviews.Derived(1, PR, RequestAction.END, "merged"), [("review:end", "merged")], "agrees"),
         (requested_reviews.Derived(1, PR, RequestAction.END, "merged"), [("review:end", "closed")], "disagrees"),
         (requested_reviews.Derived(1, PR, RequestAction.END, "reviewed"), [("refused:reviewed", "done")], "agrees"),
@@ -373,12 +380,13 @@ def present_request(conn: sqlite3.Connection, url: str) -> records.ReviewRequest
     return found
 
 
-def test_the_harness_waits_on_a_draft_and_on_a_pr_never_read(ctx: Context) -> None:
+def test_the_harness_waits_on_a_review_running_and_on_a_pr_never_read(ctx: Context) -> None:
     """Each wait is its own decision about the PR, and the request stays open."""
     requested(ctx.conn)
     assert answers(ctx)[1] == [("wait", f"stale: {PR} never observed; it waits for the vcs source to read it")]
-    observed(ctx.conn, draft=True)
-    assert answers(ctx)[1] == [("wait", "a draft")]
+    observed(ctx.conn)
+    review_ran(ctx, ReviewRunStatus.RUNNING)
+    assert answers(ctx)[1] == [("wait", "a review of it is running")]
     assert review_requests.open_request(ctx.conn, PR) is not None
 
 
@@ -418,7 +426,8 @@ def test_the_harness_ends_a_request_whose_head_is_reviewed_already(ctx: Context)
 def test_the_harness_answers_no_request_on_one_of_the_loops_own_prs(canopy_env: CanopyEnv, ctx: Context) -> None:
     """Chosen conservatively: its ticket's rows are the overseer's to weigh beside it."""
     requested(ctx.conn)
-    observed(ctx.conn, draft=True)
+    observed(ctx.conn)
+    review_ran(ctx, ReviewRunStatus.RUNNING)
     db.set_unit(ctx.conn, KEY, str(canopy_env.root), "repo", pr_url=PR)
     tick_id, made = answers(ctx)
     assert (made, harness_reviews.taken(ctx.conn, tick_id)) == ([], frozenset())
@@ -509,9 +518,10 @@ def test_a_guard_that_refuses_the_harnesss_review_is_recorded_as_its_refusal(
 def test_a_request_the_harness_decided_is_not_compared(ctx: Context) -> None:
     """The overseer decided nothing about it."""
     requested(ctx.conn)
-    observed(ctx.conn, draft=True)
+    observed(ctx.conn)
+    review_ran(ctx, ReviewRunStatus.RUNNING)
     tick_id, made = answers(ctx)
-    assert (made, compared(ctx.conn, tick_id)) == ([("wait", "a draft")], [])
+    assert (made, compared(ctx.conn, tick_id)) == ([("wait", "a review of it is running")], [])
 
 
 def test_the_state_block_names_the_harnesss_reviews_to_come_and_lists_no_request_it_takes(ctx: Context) -> None:
@@ -534,11 +544,12 @@ def test_the_state_block_names_the_harnesss_reviews_to_come_and_lists_no_request
 def test_a_poll_finds_a_review_the_harness_would_start_and_no_news_in_its_wait(ctx: Context) -> None:
     """A start names its head, so it wakes the loop once; a wait is the same poll after poll."""
     requested(ctx.conn)
-    observed(ctx.conn, draft=True)
+    observed(ctx.conn)
+    review_ran(ctx, ReviewRunStatus.RUNNING)
     now = datetime.now(UTC)
     waiting = outlook.read(ctx, now)
-    assert ("request", PR, "wait", "a draft") in waiting
-    records.update(records.ObservedPr).set(draft=False).where("url = ?", PR).run(ctx.conn)
+    assert ("request", PR, "wait", "a review of it is running") in waiting
+    records.update(records.ReviewRun).set(status=ReviewRunStatus.FAILED, ended_at=db.now()).everything().run(ctx.conn)
     assert outlook.news(waiting, outlook.read(ctx, now)) == [("request", PR, "start", HEAD)]
 
 

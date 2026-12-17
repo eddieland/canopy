@@ -279,10 +279,10 @@ RECORDS: Final = [
     pytest.param(
         Verb(
             "attention",
-            {"reason": "flaky_rerun", "detail": "build failed again on rerun", "pr": PR},
-            said=f"recorded attention flaky_rerun for pr:{PR}",
+            {"reason": "needs_human", "detail": "build failed again on rerun", "pr": PR},
+            said=f"recorded attention needs_human for pr:{PR}",
             writes=("decisions",),
-            result={"reason": "flaky_rerun", "key": None, "repo": None, "pr": PR},
+            result={"reason": "needs_human", "key": None, "repo": None, "pr": PR},
         ),
         id="attention-pr",
     ),

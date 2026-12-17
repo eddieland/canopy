@@ -44,3 +44,8 @@ What it promises:
 `send` returns the 2xx `Reply`; `json` asks for JSON and returns it parsed. Its `failed`, if given, reads the parsed
 reply and names a failure the service reports in a 2xx, as GitHub's GraphQL API does for a query it could not run:
 that try raises `FailedError`, so `again=True` sends it again. httpx2 is the transport.
+
+- **Traced by canopy, without OpenTelemetry.** While canopy traces, it names a file it made in `CANOPY_HTTP_SPANS`,
+  and each try appends a line of JSON to it: the method, the host, the status or the error's kind, the try's number,
+  and its times, never the path, the query, a header, or the body. canopy reads the file back as client spans under
+  the command's own when it exits (D132). Without the variable, or the file, nothing is written.

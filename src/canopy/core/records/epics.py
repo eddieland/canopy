@@ -1,6 +1,7 @@
 """Epics: work spanning several tickets, the operator's own subject (DESIGN §43).
 
-Each epic, the repositories its plan reads, its member tickets, its plan runs and their slots, and its plans.
+Each epic, the repositories its plan reads, its member tickets, its runs and their slots, its plans, and the
+operator's asks for its close-out review.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from typing import ClassVar, LiteralString
 from canopy.core.orm import Row
 
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is read.
-from canopy.core.vocab import PlanStatus, PoolKind, RunStatus
+from canopy.core.vocab import EpicRunKind, PlanStatus, PoolKind, RunStatus
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ class EpicMember(Row):
 
 @dataclass(frozen=True)
 class EpicRun(Row):
-    """A run of an epic's planner (DESIGN §43): its desk, how it ended, and what it spent."""
+    """A run for an epic (DESIGN §43), its plan or its close-out review: its desk, how it ended, and what it spent."""
 
     TABLE: ClassVar[LiteralString] = "epic_runs"
 
@@ -105,6 +106,27 @@ class EpicRun(Row):
     #: When the operator asked to end it now (`canopy stop --now`), before its processes were killed: reconcile closes
     #: it `stopped` should it find it gone; None when no one did.
     stop_asked_at: str | None
+    #: What it does: write the epic's plan, or review its members' merged PRs together.
+    kind: EpicRunKind
+
+
+@dataclass(frozen=True)
+class EpicReviewRequest(Row):
+    """The operator's ask for an epic's close-out review (DESIGN §43), one open per epic, and what became of it."""
+
+    TABLE: ClassVar[LiteralString] = "epic_review_requests"
+
+    id: int
+    epic_id: int
+    asked_at: str
+    #: `cli` or `web`: where the operator asked.
+    asked_channel: str
+    #: The operator's words to the reviewer; None for none.
+    notes: str | None
+    #: The review run a tick started for it; None until one starts.
+    run_id: int | None
+    #: When the operator withdrew it before its run started; None while it was not withdrawn.
+    withdrawn_at: str | None
 
 
 @dataclass(frozen=True)

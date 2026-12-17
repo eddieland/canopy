@@ -1,7 +1,7 @@
 """The harness answers the operator's review requests (DESIGN §21, §37, ROADMAP M38): the row `review_request`.
 
 Each tick derives what to do with each open request (`loop.requested_reviews`). For a request it takes, the harness
-does it in code. Before the overseer runs it records its `wait`, on a review running, a draft, or a PR the `vcs`
+does it in code. Before the overseer runs it records its `wait`, on a review running or a PR the `vcs`
 source left stale or never read, and ends a request whose PR merged or closed first, is in no repository of the
 workspace, or was reviewed at its head already. After the overseer's run, whatever it ended as, the tick starts the
 review of each one at an unreviewed head, first in §7's order, in each persona still owed one, under every guard an

@@ -600,9 +600,11 @@ such as a shipped migration, may still cite one, and git history has its text.
 - It holds canopy's own facts, never text it read (T2): a failed span names its exception's type alone, and a metric's
   labels come from closed sets (statuses, kinds, steps, configured models), never a ticket key, a path, or text.
 - `procs` passes the current span to every child as `TRACEPARENT`: a tick and each run start their own traces, a run's
-  linked to the tick's step that started it.
-- None of it leaves the machine unasked: canopy sends it only to the OTLP endpoint the operator names in private
-  config, from `infra/otlp.py` alone, its one network call (T2); a scrape of it through a listener follows T8.
+  linked to the tick's step that started it. A program canopy ships loads no OpenTelemetry: `canopy-http` writes each
+  try's facts to a file `procs` names, which `procs` checks and records as client spans; a host counts as canopy's own.
+- None of it leaves the machine unasked: canopy sends it only to the OTLP endpoints the operator names in private
+  config, from `infra/otlp.py` alone, its one network call (T2), with no credential but the headers the operator
+  keeps in an operator-only file, never config; a scrape of it through a listener follows T8.
 
 ## D133. An agent reports its result by a tool call, whose schema is the contract
 
