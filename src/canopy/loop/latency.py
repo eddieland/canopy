@@ -32,7 +32,8 @@ a live tick started in the window, by its start, is counted by its kind: a worke
 of a review's draft, or a chore. One the overseer asked for is timed from its ask, the moment its recorded run was
 recorded, to its start; the harness's own record no ask, so they are counted and not timed. An item a tick acted on is
 timed to the start of the first run that tick started on its ticket, a worker's or a review's, and counted under that
-run's kind; one whose tick started none there has no run.
+run's kind; one whose tick started none there has no run. Each kind of item counts those a run answered as well, and
+their wait to it, since a comment and a red check do not wait alike.
 """
 
 from __future__ import annotations
@@ -175,6 +176,13 @@ class KindLatency:
     observed_median: float | None
     #: The items a connector backfilled, left out of every other count.
     backfilled: int = 0
+    #: The items whose acting tick started a run on their ticket, whatever its kind.
+    ran: int = 0
+    #: The median and 90th percentile, by the nearest rank, from the item's source time to that run's start.
+    run_median: float | None = None
+    run_p90: float | None = None
+    #: The median of canopy's own part of that wait, from when it first observed the item.
+    run_observed_median: float | None = None
 
     @property
     def not_acted(self) -> int:
@@ -185,8 +193,9 @@ class KindLatency:
         """Return the counts and durations as one JSON object.
 
         Returns:
-            `kind`, `items`, `acted`, `by_poll`, `not_acted`, `backfilled`, and `median_s`, `p90_s`, and
-            `observed_median_s`, each in seconds to a tenth, or null.
+            `kind`, `items`, `acted`, `by_poll`, `not_acted`, `backfilled`, `ran`, and `median_s`, `p90_s`,
+            `observed_median_s`, `run_median_s`, `run_p90_s`, and `run_observed_median_s`, each in seconds to a tenth,
+            or null.
         """
         return {
             "kind": self.kind,
@@ -198,6 +207,10 @@ class KindLatency:
             "median_s": _tenths(self.median),
             "p90_s": _tenths(self.p90),
             "observed_median_s": _tenths(self.observed_median),
+            "ran": self.ran,
+            "run_median_s": _tenths(self.run_median),
+            "run_p90_s": _tenths(self.run_p90),
+            "run_observed_median_s": _tenths(self.run_observed_median),
         }
 
 
@@ -612,6 +625,8 @@ def _row(kind: str, items: Sequence[Item]) -> KindLatency:
     acted = [i for i in counted if i.observed is not None]
     latencies = sorted(i.latency for i in acted if i.latency is not None)
     observed = [i.observed for i in acted if i.observed is not None]
+    to_runs = sorted(i.to_run for i in acted if i.to_run is not None)
+    run_observed = [i.to_run_observed for i in acted if i.to_run_observed is not None]
     return KindLatency(
         kind=kind,
         items=len(counted),
@@ -621,6 +636,10 @@ def _row(kind: str, items: Sequence[Item]) -> KindLatency:
         p90=_high(latencies),
         observed_median=_median(observed),
         backfilled=len(items) - len(counted),
+        ran=len(run_observed),
+        run_median=_median(to_runs),
+        run_p90=_high(to_runs),
+        run_observed_median=_median(run_observed),
     )
 
 

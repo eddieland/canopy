@@ -75,7 +75,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy sessions [WORDS]` | The agent runtime's sessions outside canopy, newest first, with the command that reopens each; `--canopy` for canopy's runs'. |
 | `canopy agreement [--days N]` | How the harness's phase table agreed with the overseer's decisions, by row and pattern (M38); `--json`. |
 | `canopy cards [--days N]` | How often runs' progress cards went stale, per role; `--json`. |
-| `canopy latency [--days N]` | How long an external event (a comment, a review, a check) waited for the tick that acted on it, and each kind of run from its ask and from the event to its start; `--json`. |
+| `canopy latency [--days N]` | How long an external event (a comment, a review, a check) waited for the tick that acted on it, each kind of event to the run that answered it, and each kind of run from its ask and from the event to its start; `--json`. |
 | `canopy orientation [--days N]` | What runs spent before reaching their work, per role and repository; `--json`. |
 | `canopy tool-results [--days N]` | What tool calls returned into runs' context, per role and tool; `--json`. |
 | `canopy plans [--days N]` | How ticket plans were approved, by the level the planner was offered; `--json`. |

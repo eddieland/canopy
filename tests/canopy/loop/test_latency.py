@@ -506,6 +506,11 @@ def test_an_event_is_timed_to_the_first_run_its_acting_tick_started_on_its_ticke
         "review": (1, 0, None, None, 0, None, None, None),
         "all": (3, 2, 60.0, 60.0, 2, 240.0, 240.0, 165.0),
     }
+    # Each kind of event counts those a run answered, and their wait to it.
+    answered = {k.kind: (k.acted, k.ran, k.run_median, k.run_p90, k.run_observed_median) for k in found.kinds}
+    assert answered["comment"] == (2, 1, 240.0, 240.0, 180.0)
+    assert answered["check_run"] == (1, 1, None, None, 150.0)
+    assert (found.total.ran, found.total.run_median, found.total.run_observed_median) == (2, 240.0, 165.0)
 
 
 def test_the_overseers_dispatch_is_timed_from_its_ask(scenario: Scenario) -> None:
@@ -545,6 +550,17 @@ def test_the_report_is_printed_as_a_table(conn: sqlite3.Connection) -> None:
         "status run          1      1        1          0           0       -      -            45s",
         "all                 5      4        4          1           0   2m15s  2m15s          1m00s",
         "",
+        "Of those, the events whose acting tick started a run on their ticket: how long each waited for its start.",
+        "",
+        "kind            ran  median    p90  from observed",
+        "comment           2   3m30s  3m30s          2m30s",
+        "review            0       -      -              -",
+        "review comment    0       -      -              -",
+        "PR comment        0       -      -              -",
+        "check run         1       -      -          2m00s",
+        "status run        1       -      -          2m00s",
+        "all               4   3m30s  3m30s          2m15s",
+        "",
         "Runs started over 7 days: how long each waited from its ask, and the events it answered from theirs.",
         "",
         "run kind  runs  asked  ask median  ask p90  events  event median  event p90  from observed",
@@ -583,6 +599,10 @@ def test_canopy_latency_prints_the_last_days(canopy_env: CanopyEnv, capsys: pyte
         "median_s": 120.0,
         "p90_s": 120.0,
         "observed_median_s": 60.0,
+        "ran": 0,
+        "run_median_s": None,
+        "run_p90_s": None,
+        "run_observed_median_s": None,
     }
     assert [k["kind"] for k in found["kinds"]] == [
         "comment",

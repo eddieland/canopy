@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 #: The table's columns after the kind, each right-aligned to the widest of its heading and its values.
 _COLUMNS: Final = ("items", "acted", "by poll", "not acted", "backfilled", "median", "p90", "from observed")
+#: The answered table's columns after the kind: the items a run answered, and their wait to its start.
+_ANSWER_COLUMNS: Final = ("ran", "median", "p90", "from observed")
 #: The runs table's columns after the kind, aligned as `_COLUMNS` are.
 _RUN_COLUMNS: Final = ("runs", "asked", "ask median", "ask p90", "events", "event median", "event p90", "from observed")
 #: The seconds in a minute and in an hour.
@@ -69,6 +71,9 @@ def cmd_latency(click_ctx: click.Context, *, days: int, by: By | None, as_json: 
     read of their kind on their PR or ticket first observed that were made before canopy observed any item of their
     kind, as when a release begins to read one.
 
+    Then the events a run answered, per kind of event: Ran counts those whose acting tick started a run on their
+    ticket, timed to that run's start. A tick that only waited started none.
+
     Then each kind of run a live tick started: a worker's, a review, a revision, or a chore. Asked counts the runs the
     overseer asked for, timed from its ask to the run's start; the harness's own record no ask. Events counts the
     external events whose acting tick started a run of that kind on their ticket, the first it started there, timed
@@ -96,6 +101,10 @@ def render(found: Latencies) -> list[str]:
     runs = [*found.runs, *(() if found.runs_total is None else (found.runs_total,))]
     lines.extend(
         [
+            "",
+            "Of those, the events whose acting tick started a run on their ticket: how long each waited for its start.",
+            "",
+            *_aligned("kind", [_name(k) for k in rows], _ANSWER_COLUMNS, [_answer_cells(r) for r in rows]),
             "",
             f"Runs started over {days}: how long each waited from its ask, and the events it answered from theirs.",
             "",
@@ -168,6 +177,16 @@ def _cells(row: KindLatency) -> tuple[str, ...]:
         duration_text(row.median),
         duration_text(row.p90),
         duration_text(row.observed_median),
+    )
+
+
+def _answer_cells(row: KindLatency) -> tuple[str, ...]:
+    # The row's values after its name, in `_ANSWER_COLUMNS`' order.
+    return (
+        str(row.ran),
+        duration_text(row.run_median),
+        duration_text(row.run_p90),
+        duration_text(row.run_observed_median),
     )
 
 
