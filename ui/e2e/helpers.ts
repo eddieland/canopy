@@ -58,6 +58,7 @@ export const ROUTES = [
     'workspace/ticks/2',
     'reports',
     'reports/spend',
+    'reports/spend/router?router=github-copilot%2Fauto&days=30',
     'reports/checklist',
     'reports/health',
     'reports/ci',

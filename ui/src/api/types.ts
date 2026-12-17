@@ -191,6 +191,10 @@ export type SpendModel = Schemas['SpendModel']
 export type SpendAsked = Schemas['SpendAsked']
 /** What one ticket's runs of one sort that asked for one model and were served by another spent. */
 export type SpendAskedTicket = Schemas['SpendAskedTicket']
+/** One router's runs over a spend window: what it sent them on to, by variant, by model, and by day. */
+export type SpendRouter = Schemas['SpendRouter']
+/** One day, or hour, of a router's window, and what its runs that started in it were sent on to. */
+export type SpendRouterDay = Schemas['SpendRouterDay']
 /** One week of a kind's first model calls, or one chore's or one model's of the kind: their size and cache hit rate. */
 export type SpendFirstCallWeek = Schemas['SpendFirstCallWeek']
 /** The local month so far against the operator's monthly budget. */

@@ -1,7 +1,8 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { RouterGroup, RouterRow } from '@/lib/router-spend'
+import { renderRouted } from '@/test-utils'
 
 import { RouterSpend } from './router-spend'
 
@@ -40,8 +41,8 @@ const FUSION: RouterGroup = {
 const AUTO: RouterGroup = { router: 'copilot/auto', total: row('copilot/auto', 2, 4), variants: [] }
 
 describe('RouterSpend', () => {
-    it("heads each router's rows with its own, and names those under it by the variant asked for", () => {
-        render(<RouterSpend groups={[FUSION, AUTO]} kind={undefined} />)
+    it("heads each router's rows with its own, and names those under it by the variant asked for", async () => {
+        await renderRouted(<RouterSpend groups={[FUSION, AUTO]} kind={undefined} range={{ days: 7 }} />)
         const table = screen.getByRole('table')
         const heads = within(table).getAllByRole('rowheader')
         expect(heads.map((head) => head.textContent)).toEqual(['acme/fusion', '@high', 'default', 'copilot/auto'])
@@ -60,13 +61,22 @@ describe('RouterSpend', () => {
         ).toEqual(expect.arrayContaining(['8', '$12.00', '$1.50', '1']))
     })
 
-    it("sets an implement's cost apart from a resume's when it shows the workers' runs alone", () => {
-        render(<RouterSpend groups={[AUTO]} kind="workers" />)
+    it("sets an implement's cost apart from a resume's when it shows the workers' runs alone", async () => {
+        await renderRouted(<RouterSpend groups={[AUTO]} kind="workers" range={{ days: 7 }} />)
         const heads = screen.getAllByRole('columnheader').map((head) => head.textContent)
         expect(heads).toEqual(expect.arrayContaining(['implement', 'resume', 'per ticket']))
         expect(heads).not.toContain('per run')
         const cells = within(screen.getByRole('row', { name: /copilot\/auto/u })).getAllByRole('cell')
         // An implement at $2.00 a run, a resume at $0.50, and each of its two tickets $2.00.
         expect(cells.map((cell) => cell.textContent)).toEqual(expect.arrayContaining(['$2.00', '$0.50']))
+    })
+
+    it("links a router's name to its page over the window and the kind shown, a variant's row to nothing", async () => {
+        const { router } = await renderRouted(<RouterSpend groups={[FUSION]} kind="workers" range={{ days: 30 }} />)
+        expect(within(screen.getByRole('row', { name: /@high/u })).queryByRole('link')).toBeNull()
+        const link = screen.getByRole('link', { name: 'acme/fusion' })
+        expect(router.buildLocation({ to: link.getAttribute('href') ?? '' }).href).toBe(
+            '/reports/spend/router?router=acme%2Ffusion&days=30&kind=workers',
+        )
     })
 })

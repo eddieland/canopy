@@ -90,6 +90,15 @@ export const keys = {
             range.hours === undefined ? `${range.days}d` : `${range.hours}h`,
             ticket ?? null,
         ] as const,
+    // Under the breakdowns' key too: whatever marks them stale marks a router's runs stale with them.
+    spendRouter: (router: string, range: SpendBreakdownRange) =>
+        [
+            'spend',
+            'breakdown',
+            'router',
+            router,
+            range.hours === undefined ? `${range.days}d` : `${range.hours}h`,
+        ] as const,
     // Under the breakdowns' key too, so whatever marks them stale (a cost, a run's start or end, a tick's decisions)
     // marks the months stale with them.
     monthlyReport: (months: number) => ['spend', 'breakdown', 'months', months] as const,
@@ -307,6 +316,19 @@ export function spendBreakdownQuery(range: SpendBreakdownRange, ticket?: string)
         queryKey: keys.spendBreakdown(range, ticket),
         queryFn: async ({ signal }) =>
             unwrap(await api.GET('/api/spend/breakdown', { params: { query: { ...range, ticket } }, signal })),
+    })
+}
+
+/**
+ * What the runs that asked for `router`, as `provider/model`, at any variant, were sent on to over the window, as the
+ * breakdown's is read: by the variant asked for, by the model that served them, and by day or hour. Marked stale with
+ * the spend breakdowns.
+ */
+export function spendRouterQuery(router: string, range: SpendBreakdownRange) {
+    return queryOptions({
+        queryKey: keys.spendRouter(router, range),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/spend/router', { params: { query: { ...range, router } }, signal })),
     })
 }
 

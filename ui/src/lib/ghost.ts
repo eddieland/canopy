@@ -170,6 +170,13 @@ export const GHOST_TIPS = {
         "Grimoire: tokens are like engrams. You don't notice them until they're on the bill.",
         "Dear Traveler, the bars went up again. I've seen Cabal walls go up slower.",
     ],
+    '/reports/spend_/router': [
+        'Eyes up, Guardian. You asked for auto. Something answered. This page says what.',
+        "Field report: the router sent one run to two models. Even a fireteam doesn't split loot like that.",
+        'Grimoire: a router is a Cryptarch. You hand over the engram and find out later what it was.',
+        'Scanning... the colors changed mid-month. The provider rerolled. No one was consulted.',
+        'Dear Traveler, the high variant picked the same model as the low one. I have questions.',
+    ],
     '/reports/checklist': [
         'Eyes up, Guardian. The checklist. Like a raid briefing, except the workers actually listen.',
         'Grimoire: an item always n/a guards a planet nobody visits. Reword it or let it go.',
