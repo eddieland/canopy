@@ -92,6 +92,7 @@ from canopy.core.records.epics import (
     EpicMemberEntry,
     EpicPlan,
     EpicRepo,
+    EpicReviewRequest,
     EpicRun,
     EpicRunSlot,
 )
@@ -209,6 +210,7 @@ __all__ = [
     "EpicMemberEntry",
     "EpicPlan",
     "EpicRepo",
+    "EpicReviewRequest",
     "EpicRun",
     "EpicRunSlot",
     "FeedbackPlan",
