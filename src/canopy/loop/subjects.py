@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, overseer_runs, recorded_runs
-from canopy.core.vocab import Decider, Phase, ReviewRunStatus
+from canopy.core.vocab import Decider, Phase, RecordedStatus, ReviewRunStatus
 from canopy.loop import duties, harness_dispatches, phases
 from canopy.loop.harness_dispatches import Rank
 
@@ -102,13 +102,16 @@ def listed(ctx: Context, tick_id: int, block: OverseerState, owed: duties.Duties
 def capacity(ctx: Context, tick_id: int, base: Capacity, subject: Subject) -> CapacityState:
     """The capacity left to `subject`'s run in tick `tick_id`, of `base`, what reconcile left (DESIGN §40).
 
-    The workers the runs recorded so far this tick hold are running; those the harness's dispatches ranked above the
-    subject hold are not available to it.
+    The workers the runs recorded so far this tick hold are running, whether the tick has started them yet or not;
+    those the harness's dispatches ranked above the subject hold are not available to it.
 
     Returns:
         Its `capacity`, as the state block says it.
     """
-    held = len(recorded_runs.workers(recorded_runs.of_tick(ctx.conn, tick_id)))
+    # `base` counts the runs reconcile left, so one the tick started as it was asked for still counts here, its own.
+    holding = (RecordedStatus.RECORDED, RecordedStatus.STARTED)
+    asked = [r for r in recorded_runs.asked_in(ctx.conn, tick_id) if r.status in holding]
+    held = len(recorded_runs.workers(asked))
     above = sum(r.rank < subject.rank for r in harness_dispatches.runs(ctx, tick_id))
     running = base.running + held
     return {

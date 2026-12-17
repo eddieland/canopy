@@ -1,13 +1,13 @@
 """One tick of the loop (DESIGN §6): lock, migrate, reconcile, check the overseer's tools, run and check it, publish.
 
 A live tick starts the operator's queued one-off tasks after reconcile, in code, before the overseer (DESIGN §36). The
-runs the overseer asks for are recorded, and the tick starts them once its run has ended, with the harness's own
-(`spawns.py`, DESIGN §40); one it did not start is closed unstarted as it closes, or by the next tick if it died. Its
-overseer's run is recorded as it starts and as it ends (`core/overseer_runs.py`). With `loop.overseer_per_subject` on,
-it runs the overseer once for each subject left to it instead, one at a time in §7's order, each run given the state
-block's shared part and that subject alone (`subjects.py`, §40): a run that fails, or leaves its subject's duty undone,
-holds up no other, and the tick closes `overseer_failed` naming each such subject. A tick that closes `ok` notes, on
-each ticket, what it did about the operator's messages it read (`acknowledge.py`).
+runs the overseer asks for are recorded, and the tick starts each as it is recorded, or once its run has ended with the
+harness's own (`spawns.py`, DESIGN §40); one it did not start is closed unstarted as it closes, or by the next tick if
+it died. Its overseer's run is recorded as it starts and as it ends (`core/overseer_runs.py`). With
+`loop.overseer_per_subject` on, it runs the overseer once for each subject left to it instead, one at a time in §7's
+order, each run given the state block's shared part and that subject alone (`subjects.py`, §40): a run that fails, or
+leaves its subject's duty undone, holds up no other, and the tick closes `overseer_failed` naming each such subject. A
+tick that closes `ok` notes, on each ticket, what it did about the operator's messages it read (`acknowledge.py`).
 """
 
 from __future__ import annotations
@@ -645,7 +645,8 @@ def _steps(
     )
     if halted is not None:
         return finish(*halted)
-    with _step(Step.OVERSEER) as traced:
+    # Each run the overseer asks for starts as it is recorded, from this process, while its runs go on (DESIGN §40).
+    with _step(Step.OVERSEER) as traced, spawns.as_asked(ctx, tick_id, log, dry_run=dry_run):
         failure, usage = _overseers(
             ctx,
             tick_id,
@@ -661,8 +662,8 @@ def _steps(
             cost_usd=usage.cost_usd if usage is not None else None,
             new_tokens=usage.new_tokens if usage is not None else None,
         )
-    # After the overseer, whatever its run ended as, every run it recorded and the harness's own; a tick halted before
-    # it starts none (DESIGN §37, §40).
+    # After the overseer, whatever its run ended as, every run it recorded that is not started yet, and the harness's
+    # own; a tick halted before it starts none (DESIGN §37, §40).
     _after_overseer(ctx, tick_id, log, dry_run=dry_run)
     if failure is not None:
         return finish(TickStatus.OVERSEER_FAILED, failure, usage)
@@ -1047,7 +1048,7 @@ def _harness_answers_requests(ctx: Context, tick_id: int, log: logs.TickAdapter,
 
 
 def _spawn(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
-    """Start the runs the overseer recorded and the harness's, after the overseer, in §7's order (DESIGN §37, §40).
+    """Start the runs the overseer recorded and are left, and the harness's, after it, in §7's order (§37, §40).
 
     Each is checked against every guard again. What it raises is logged, never the tick's outcome: what it started
     stands, and what it did not is closed unstarted with the tick, and waits for a later tick to decide again.
