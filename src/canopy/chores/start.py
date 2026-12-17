@@ -151,7 +151,8 @@ def start(ctx: Context, *, tick_id: int, name: str, context: str | None, spawnin
     """Check the guards, record the chore run, render its prompt, and spawn `canopy _chore` for it.
 
     Serialized with dispatches by the dispatch lock, so two cannot both pass the capacity check. `spawning` is the
-    recorded run this spawns, which the guards then do not count as running (DESIGN §40).
+    recorded run this spawns, which the guards then do not count as running, closed as started with the lock still held
+    (DESIGN §40).
 
     Returns:
         The new chore run's id and the pid of its `canopy _chore`.
@@ -169,7 +170,9 @@ def start(ctx: Context, *, tick_id: int, name: str, context: str | None, spawnin
         except prompts.PromptError as e:
             raise Refusal("bad_prompt", str(e)) from e
         state = next(s for s in view.states(ctx.conn, ctx.config, ctx.workspace) if s.name == name)
-        return launch(ctx, tick_id=tick_id, state=state, body=body, context=context)
+        started = launch(ctx, tick_id=tick_id, state=state, body=body, context=context)
+        recorded_runs.started(ctx.conn, spawning, started.run_id)
+        return started
 
 
 def launch(ctx: Context, *, tick_id: int | None, state: view.ChoreState, body: str, context: str | None) -> Started:

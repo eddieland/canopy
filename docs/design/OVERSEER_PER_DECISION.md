@@ -65,8 +65,9 @@ share of each tick that decided it.
 ### The tick starts every run
 
 A run the overseer asks for, a dispatch, a review, or a chore's, is recorded, never spawned from the overseer's process
-tree: the tick spawns it once the overseer's runs have ended, with the harness's own (§37), in §7's order. This holds
-whether a tick makes one overseer run or many, so it can be built first.
+tree: the tick's own process spawns it as it is recorded, while the overseer's runs go on, or once they have ended, with
+the harness's own (§37), in §7's order. This holds whether a tick makes one overseer run or many, so it can be built
+first.
 
 - At the ask, every guard of §8 step 1 is checked, and a refusal goes back to the run as it does today. The recorded
   run counts as running: it is its ticket's one run and holds its capacity in every guard's count, `reserved`'s among
@@ -77,6 +78,9 @@ whether a tick makes one overseer run or many, so it can be built first.
   it starts, or its refusal then, so a tick's decisions name the run each dispatch started. Within a rank of §7's
   order the harness's go first, as it planned them before the overseer ran, and every chore goes after every run, the
   overseer's before the harness's.
+- An ask starts as it is recorded unless a start ahead of it in that order waits for the overseer's runs to end: the
+  harness's, or an ask whose pool had no slot to lease yet, which then waits too, unrefused. Capacity was taken at the
+  ask, so starting it then changes when a worker starts, not which.
 - A recorded run belongs to its tick. One the tick did not spawn, because it ended early or its process died, is
   closed unstarted when the tick closes or when step 2 closes the tick abandoned, and counts toward no limit; no later
   tick spawns it, since that tick decides again from what it reads. A dry run records and spawns none (D036).
@@ -98,8 +102,6 @@ spawning through an intermediate, as §27's server did, which escapes the runtim
 
 ### Open
 
-- Spawning a run's asks as soon as that run ends, not after the last. Recommended: not until a tick's length is
-  measured to delay work, since one spawn point keeps §7's order whole.
 - Runs in parallel. Recommended: not before a queue is measured long enough that a tick's runs hold up the next tick.
 - A model per run, by the subject's rows: the strongest for `ready`, review feedback, and a reply, a cheaper one for the
   rest. Recommended: a private key from phase to model beside `runtime.models`, the operator's alone (T7), with the

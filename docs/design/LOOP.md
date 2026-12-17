@@ -59,9 +59,9 @@ in order:
    the tick closes `overseer_failed`. Every decision is about a ticket: with no server to read (§13), it has no outage
    to skip over.
 
-   Once its run ends, whatever it ended as, the tick starts every run it asked for, each recorded at the ask and none
-   in its process tree, with the harness's own, in §7's order, each under its guards again (§8, §40). One the tick
-   does not start is closed unstarted as it closes.
+   The tick starts every run it asks for, each recorded at the ask and none in its process tree, under its guards
+   again (§8, §40): as it is recorded, while the run goes on, or once the run ends, whatever it ended as, with the
+   harness's own, in §7's order. One the tick does not start is closed unstarted as it closes.
 
    **The overseer's duties.** A successful run is then checked for what a tick owes: a decision for every ticket in
    the block and every ticket the query returned (§7), except those stopped, recently done, or decided by the harness
@@ -281,8 +281,8 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
 
 1. Check the guards, which are in code and not overridable from the prompt. A refusal is recorded as a decision naming
    the guard and why, and the call is a tool error; a dry run checks them and stops (§6, D036). The overseer's
-   dispatch is then recorded, and counts as running until the tick starts it, after the overseer's run, checking
-   these guards again before step 2 (§40). Dispatch is refused when:
+   dispatch is then recorded, and counts as running until the tick starts it, checking these guards again before
+   step 2 (§40). Dispatch is refused when:
    - a claim rests on a stale observation or one that does not bear it out (`stale`, `unauthorized`, `unobserved`),
      or a `resume` for CI alone has only failures a worker already had at that head (`handled`), checked first (§7).
    - the label is not a queue label, or a started ticket's (§22) start record does not allow the run; the worker checks
