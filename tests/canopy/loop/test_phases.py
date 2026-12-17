@@ -579,7 +579,7 @@ def test_a_tracker_reply_past_the_comment_cursor_is_a_reply_without_the_label(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,
 ) -> None:
-    """An authorized replier's comment the cursor has not passed makes `human_replied` hold, as the claims take it."""
+    """An authorized replier's comment past the cursor, or any while it is unset, is a reply, as the claims take it."""
     canopy_env.configure(canopy_env.user_file, {"trust": {"authorized_repliers": ["acc-1"]}})
     green(canopy_env, observed)
     comment(observed, "2026-10-20T11:58:00.000Z", author="stranger")
@@ -598,6 +598,19 @@ def test_a_tracker_reply_past_the_comment_cursor_is_a_reply_without_the_label(
     observed.commit()
     [own] = [d for d in derived(canopy_env) if d.repo is None]
     assert Phase.HUMAN_REPLIED not in own.phases
+
+
+def test_while_the_label_is_on_only_a_reply_newer_than_it_counts(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """A reply older than the label, the cursor short of it, leaves the ticket needing a human and nothing else."""
+    case_needs_human(canopy_env, observed)
+    canopy_env.configure(canopy_env.user_file, {"trust": {"authorized_repliers": ["acc-1"]}})
+    comment(observed, "2026-10-20T11:00:00.000Z")
+    observed.commit()
+    [own] = [d for d in derived(canopy_env) if d.repo is None]
+    assert (Phase.NEEDS_HUMAN in own.phases, Phase.HUMAN_REPLIED in own.phases) == (True, False)
 
 
 def test_a_private_ticket_needs_a_human_from_the_journal_alone(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
