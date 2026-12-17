@@ -575,6 +575,31 @@ def test_a_comment_on_an_artifact_that_is_authority_is_a_reply(
     assert Phase.HUMAN_REPLIED in own.phases
 
 
+def test_a_tracker_reply_past_the_comment_cursor_is_a_reply_without_the_label(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """An authorized replier's comment the cursor has not passed makes `human_replied` hold, as the claims take it."""
+    canopy_env.configure(canopy_env.user_file, {"trust": {"authorized_repliers": ["acc-1"]}})
+    green(canopy_env, observed)
+    comment(observed, "2026-10-20T11:58:00.000Z", author="stranger")
+    observed.commit()
+    [own] = [d for d in derived(canopy_env) if d.repo is None]
+    assert Phase.HUMAN_REPLIED not in own.phases
+    at = "2026-10-20T11:59:30.000Z"
+    comment(observed, at)
+    number = item_numbers.take(observed, NumberedItem.COMMENT, KEY, at, at=FRESH)
+    observed.execute("UPDATE observed_comments SET number = ? WHERE ticket = ? AND id = ?", (number, KEY, at))
+    observed.commit()
+    [own] = [d for d in derived(canopy_env) if d.repo is None]
+    assert (Phase.NEEDS_HUMAN in own.phases, Phase.HUMAN_REPLIED in own.phases) == (False, True)
+    # Once a `resume` for `reply` moves the cursor to it, it is answered.
+    observed.execute("UPDATE tickets SET comment_cursor = ? WHERE key = ?", (number, KEY))
+    observed.commit()
+    [own] = [d for d in derived(canopy_env) if d.repo is None]
+    assert Phase.HUMAN_REPLIED not in own.phases
+
+
 def test_a_private_ticket_needs_a_human_from_the_journal_alone(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
     seen(conn, canopy_env)
     conn.execute(
