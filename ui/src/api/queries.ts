@@ -118,6 +118,8 @@ export const keys = {
     skillsReport: (days: number) => ['spend', 'breakdown', 'skills', days] as const,
     // Under the breakdowns' key too: a run's end records what it was offered and what it called.
     toolsReport: (days: number) => ['spend', 'breakdown', 'tools', days] as const,
+    // Under the breakdowns' key too: a run's start draws its ticket, and its end changes its arm's figures.
+    trialsReport: (until: string | undefined) => ['spend', 'breakdown', 'trials', until ?? 'newest'] as const,
     // A report's summary, for its card: under the breakdowns' key too, so whatever marks its report stale marks it.
     reportSummary: (report: string, days: number) => ['spend', 'breakdown', 'summary', report, days] as const,
     tick: ['tick'] as const,
@@ -418,6 +420,18 @@ export function plansReportQuery(days: number) {
 }
 
 /**
+ * The workers' model trial ending `until`, or the one that drew most recently: each arm against the control within
+ * each plan size, each ticket drawn, and the trials there are to read. Marked stale with the spend breakdowns.
+ */
+export function trialsReportQuery(until: string | undefined) {
+    return queryOptions({
+        queryKey: keys.trialsReport(until),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/trials', { params: { query: { until } }, signal })),
+    })
+}
+
+/**
  * Which skills the agent runs of the last `days` local days were offered and loaded, by agent, and what each one's
  * front matter added to the runs' model calls. Read from the journal alone, so it starts no runtime, as the skills
  * page's list does. Marked stale with the spend breakdowns.
@@ -529,6 +543,12 @@ export function toolsSummaryQuery(days: number) {
             unwrap(await api.GET('/api/reports/tools/summary', { params: { query: { days } }, signal })),
     })
 }
+
+/** The workers' model trial that drew most recently, its tickets counted from the draws alone: the trials card. */
+export const trialsSummaryQuery = queryOptions({
+    queryKey: ['spend', 'breakdown', 'summary', 'trials'] as const,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/reports/trials/summary', { signal })),
+})
 
 /** The latest tick. The stream sends it again whenever a tick starts or ends. */
 export const tickQuery = queryOptions({

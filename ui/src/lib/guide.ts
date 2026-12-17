@@ -178,6 +178,7 @@ export const PAGE_GUIDES = {
     '/reports/connectors': 'reports#the-connectors-page',
     '/reports/reviews': 'reports#the-reviews-page',
     '/reports/plans': 'reports#the-plans-page',
+    '/reports/trials': 'reports#the-trials-page',
     '/reports/skills': 'reports#the-skills-page',
     '/reports/tools': 'reports#the-tools-page',
     '/memory': 'memory',

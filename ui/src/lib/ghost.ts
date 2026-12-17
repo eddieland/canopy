@@ -219,6 +219,13 @@ export const GHOST_TIPS = {
         'Scanning... no resumes after that approval. Clean run, Guardian.',
         'Dear Traveler, a plan sent back twice. Third time, it walked out of the Darkness on its own.',
     ],
+    '/reports/trials': [
+        'Eyes up, Guardian. A ticket drawn into an arm. It did not volunteer. None of us did.',
+        'Field report: the control did nothing new, on purpose. Hardest job in the fireteam.',
+        'Grimoire: under ten tickets is a rumor. Over ten is intel. Act on intel.',
+        "Scanning... an override on a trial ticket. That's a thumb on the scale, Guardian.",
+        'Dear Traveler, the cheap arm won on cost and lost on resumes. A draw. Trials have those.',
+    ],
     '/reports/skills': [
         'Eyes up, Guardian. A skill offered to every run and loaded by none. Dead weight in the pack.',
         "Field report: the tracker's skill, loaded every run. The prompt gave the order. It was followed.",

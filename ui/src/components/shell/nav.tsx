@@ -69,6 +69,7 @@ interface SubPage {
         | '/reports/connectors'
         | '/reports/reviews'
         | '/reports/plans'
+        | '/reports/trials'
         | '/reports/skills'
         | '/reports/tools'
     label: string
@@ -152,8 +153,8 @@ const ITEMS: { to: Section; icon: LucideIcon; hint: string; pages?: SubPage[] }[
         icon: ChartColumn,
         hint:
             'What canopy cost and got done month by month, what agent runs cost each day and how they ended, ' +
-            'how workers answered your checklists, which checks fail, who reviews, how plans were approved, and ' +
-            'which skills and tools the agents use',
+            'how workers answered your checklists, which checks fail, who reviews, how plans were approved, how a ' +
+            'model trial is going, and which skills and tools the agents use',
         pages: [...REPORT_PAGES],
     },
     {

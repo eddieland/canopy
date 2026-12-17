@@ -12,6 +12,7 @@ const PAGES = [
     'reports/ci',
     'reports/reviews',
     'reports/plans',
+    'reports/trials',
     'reports/skills',
     'reports/tools',
     'chores/deps',
