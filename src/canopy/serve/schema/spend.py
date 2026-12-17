@@ -297,7 +297,7 @@ class SpendRouterDay(Model):
     """When it starts: the day's local midnight, or the hour's start."""
     sent: list[SpendRouterSent]
     """What the router's runs that started in it spent, a row per kind and model: the kinds in a fixed order, each
-    kind's models the most costly first. None for a day no run of its started in."""
+    kind's models the most costly first. Empty for a day no run of its started in."""
 
 
 class SpendRouter(Model):

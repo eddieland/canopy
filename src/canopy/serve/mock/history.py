@@ -55,7 +55,7 @@ class Run:
     #: The model that served it, and wrote most of its replies when `also` names a second.
     model: str
     summary: str
-    #: The model canopy asked for when it is another than served it, a router; None for a run that asked for none.
+    #: The model canopy asked for when it is another than served it, a router; None for a run that asked for `model`.
     asked: str | None = None
     #: A second model a router sent it on to, and what of `cost_usd` its replies cost; None for a run on one model.
     also: tuple[str, float] | None = None
@@ -575,7 +575,7 @@ def _run(conn: sqlite3.Connection, root: Path, run_id: int, ticket: Ticket, run:
         result_json=json.dumps(result),
         log_path=str(root.absolute() / workspace.WORKSPACE_STATE_DIR / "runs" / f"{run_id}.log"),
         session_id=f"ses_mock{run_id}",
-        model=run.asked,
+        model=run.asked or run.model,
         cost_usd=cost,
         tokens_input=int(cost * 40_000),
         tokens_output=int(cost * 6_000),

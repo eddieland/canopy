@@ -162,8 +162,9 @@ export interface MixDay extends Pick<SpendRouterDay, 'day' | 'start'> {
 
 /**
  * The mix chart's series, of `kind`'s runs or every kind's: the models the router sent runs on to in the window, by
- * what was spent on each, the most first, in the check fills by rank. Past four, the rest are one series in the
- * neutral, named for how many they are, so the chart's colors stay few enough to tell apart. A series' key is its
+ * what was spent on each, the most first, in the check fills by rank. Two or more past four are one series in the
+ * neutral, named for how many they are, so the chart's colors stay few enough to tell apart; a fifth alone keeps its
+ * name, in the neutral. A series' key is its
  * rank, `model-0`, since a model's id holds a slash.
  */
 export function mixSeries(found: Pick<SpendRouter, 'per_day'>, kind: SpendKind | undefined): MixSeries[] {
