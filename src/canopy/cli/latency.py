@@ -1,4 +1,4 @@
-"""`canopy latency`: how long an external event waited for the tick that acted on it (DESIGN §39, ROADMAP M39)."""
+"""`canopy latency`: how long an external event waited for the tick that acted on it, and its run (DESIGN §39)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 #: The table's columns after the kind, each right-aligned to the widest of its heading and its values.
 _COLUMNS: Final = ("items", "acted", "by poll", "not acted", "backfilled", "median", "p90", "from observed")
+#: The second table's columns after the kind: the items the acting tick started a run for, and their wait to it.
+_RUN_COLUMNS: Final = ("ran", "median", "p90", "from observed")
 #: The seconds in a minute and in an hour.
 _MINUTE, _HOUR = 60, 3600
 #: How the table names each kind of item.
@@ -66,6 +68,9 @@ def cmd_latency(click_ctx: click.Context, *, days: int, by: By | None, as_json: 
     woke; not acted on, the items no tick has. Backfilled counts apart, in no other column, the items canopy's first
     read of their kind on their PR or ticket first observed that were made before canopy observed any item of their
     kind, as when a release begins to read one.
+
+    A second table measures the same items to the run that answered them: the first worker's run the acting tick
+    started on their ticket. Ran counts the items whose tick started one; a tick that only waited started none.
     """
     ctx = open_context(click_ctx)
     found = latency.measure(ctx.conn, datetime.now(UTC), days, by)
@@ -82,12 +87,18 @@ def render(found: Latencies) -> list[str]:
     days = f"{found.days} day{'s' if found.days != 1 else ''}"
     head = f"External events over {days}, since {since_text(found.since)}: how long each waited for a tick to act."
     rows = [*found.kinds, found.total]
-    lines = [head, "", *_table("kind", [_name(k) for k in rows], rows)]
+    names = [_name(k) for k in rows]
+    lines = [head, "", *_table("kind", names, _COLUMNS, [_cells(r) for r in rows])]
     if found.by is not None:
         buckets = found.buckets
-        lines.extend(["", *_table(_BY_HEADS[found.by], [b.at for b in buckets], [b.total for b in buckets])])
+        cells = [_cells(b.total) for b in buckets]
+        lines.extend(["", *_table(_BY_HEADS[found.by], [b.at for b in buckets], _COLUMNS, cells)])
     lines.extend(
         [
+            "",
+            "To the start of the run that tick started on the item's ticket, for the items it started one for:",
+            "",
+            *_table("kind", names, _RUN_COLUMNS, [_run_cells(r) for r in rows]),
             "",
             "Latency runs from the item's time at its source; from observed, from when canopy first observed it.",
             "A check or status run has no source time: its latency is unknown, and the total's reads the other kinds.",
@@ -113,16 +124,20 @@ def duration_text(seconds: float | None) -> str:
     return f"{sign}{whole // _HOUR}h{whole % _HOUR // _MINUTE:02d}m"
 
 
-def _table(heading: str, names: Sequence[str], rows: Sequence[KindLatency]) -> list[str]:
-    """A table of `rows`, each named in its first column, under `heading`, with its counts and durations after.
+def _table(
+    heading: str,
+    names: Sequence[str],
+    columns: Sequence[str],
+    cells: Sequence[Sequence[str]],
+) -> list[str]:
+    """A table of `cells`, a row for each of `names` in its first column under `heading`, then `columns`.
 
     Returns:
         Its heading line, then a line per row.
     """
-    cells = [_cells(r) for r in rows]
     width = max(len(heading), *(len(n) for n in names))
-    widths = [max(len(c), *(len(r[i]) for r in cells)) for i, c in enumerate(_COLUMNS)]
-    lines = [f"{heading:<{width}}" + "".join(f"  {c:>{w}}" for c, w in zip(_COLUMNS, widths, strict=True))]
+    widths = [max(len(c), *(len(r[i]) for r in cells)) for i, c in enumerate(columns)]
+    lines = [f"{heading:<{width}}" + "".join(f"  {c:>{w}}" for c, w in zip(columns, widths, strict=True))]
     lines.extend(
         f"{n:<{width}}" + "".join(f"  {v:>{w}}" for v, w in zip(r, widths, strict=True))
         for n, r in zip(names, cells, strict=True)
@@ -146,4 +161,14 @@ def _cells(row: KindLatency) -> tuple[str, ...]:
         duration_text(row.median),
         duration_text(row.p90),
         duration_text(row.observed_median),
+    )
+
+
+def _run_cells(row: KindLatency) -> tuple[str, ...]:
+    # The row's values after its name, in `_RUN_COLUMNS`' order.
+    return (
+        str(row.ran),
+        duration_text(row.run_median),
+        duration_text(row.run_p90),
+        duration_text(row.run_observed_median),
     )

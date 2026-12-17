@@ -23,7 +23,12 @@ tick has acted on yet is counted as not acted on, never dropped.
 
 The tick had the item from when it started, or from when its own read observed it, if that was later: an item a
 tick's own read of the sources first observed is credited to that tick, not the next. The latency is from the item's
-time at its source to then, and canopy's own part of it from when canopy first observed the item to then. Read only,
+time at its source to then, and canopy's own part of it from when canopy first observed the item to then.
+
+The run that answered an item is the first worker's run the acting tick started on the item's ticket, by when it
+started: the wait to it is what the operator feels, the tick's own length included. A tick that acted without starting
+one, as a `wait` does, answered with no run, and a later tick's run on the ticket is not counted for the item:
+nothing in the journal says that run was about it. Read only,
 over a window of local days by the item's source time (`spend.window`), a check or status run's by when it was first
 observed; split, when asked, by that time's local day or local hour of the day, every kind together.
 """
@@ -105,6 +110,12 @@ class Item:
     observed: float | None
     #: Whether a poll of the connectors woke the tick that acted on it.
     by_poll: bool
+    #: When the acting tick's first run on its ticket started; None when that tick started none.
+    ran_at: str | None = None
+    #: The seconds from the source's time to `ran_at`; None without either.
+    run_latency: float | None = None
+    #: The seconds from canopy first observing it to `ran_at`; None when the acting tick started no run.
+    run_observed: float | None = None
 
     @property
     def at(self) -> str:
@@ -115,8 +126,8 @@ class Item:
         """Return the item as one JSON object.
 
         Returns:
-            Its fields, each journal time as the journal holds it, and `latency_s` and `observed_s` in seconds to a
-            tenth, or null.
+            Its fields, each journal time as the journal holds it, and `latency_s`, `observed_s`, `run_latency_s`,
+            and `run_observed_s` in seconds to a tenth, or null.
         """
         return {
             "kind": str(self.kind),
@@ -128,6 +139,9 @@ class Item:
             "by_poll": self.by_poll,
             "latency_s": _tenths(self.latency),
             "observed_s": _tenths(self.observed),
+            "ran_at": self.ran_at,
+            "run_latency_s": _tenths(self.run_latency),
+            "run_observed_s": _tenths(self.run_observed),
         }
 
 
@@ -152,6 +166,13 @@ class KindLatency:
     observed_median: float | None
     #: The items a connector backfilled, left out of every other count.
     backfilled: int = 0
+    #: The items whose acting tick started a run on their ticket.
+    ran: int = 0
+    #: The median and 90th percentile, by the nearest rank, of the wait from the item's source time to that run's start.
+    run_median: float | None = None
+    run_p90: float | None = None
+    #: The median of canopy's own part of that wait, from when it first observed the item.
+    run_observed_median: float | None = None
 
     @property
     def not_acted(self) -> int:
@@ -162,8 +183,9 @@ class KindLatency:
         """Return the counts and durations as one JSON object.
 
         Returns:
-            `kind`, `items`, `acted`, `by_poll`, `not_acted`, `backfilled`, and `median_s`, `p90_s`, and
-            `observed_median_s`, each in seconds to a tenth, or null.
+            `kind`, `items`, `acted`, `by_poll`, `not_acted`, `backfilled`, `ran`, and `median_s`, `p90_s`,
+            `observed_median_s`, `run_median_s`, `run_p90_s`, and `run_observed_median_s`, each in seconds to a tenth,
+            or null.
         """
         return {
             "kind": self.kind,
@@ -175,6 +197,10 @@ class KindLatency:
             "median_s": _tenths(self.median),
             "p90_s": _tenths(self.p90),
             "observed_median_s": _tenths(self.observed_median),
+            "ran": self.ran,
+            "run_median_s": _tenths(self.run_median),
+            "run_p90_s": _tenths(self.run_p90),
+            "run_observed_median_s": _tenths(self.run_observed_median),
         }
 
 
@@ -252,10 +278,12 @@ class _Item(records.View):
 
 @dataclass(frozen=True)
 class _Acted(records.View):
-    """The tick that acted on an item: when it started, and what started it."""
+    """The tick that acted on an item: when it started, what started it, and the run it answered with."""
 
     started_at: str
     woken_by: str | None
+    #: When its first run on the item's ticket started; None when it started none.
+    ran_at: str | None
 
 
 def measure(conn: sqlite3.Connection, now: datetime, days: int, by: By | None = None) -> Latencies:
@@ -361,7 +389,10 @@ def _measured(conn: sqlite3.Connection, item: _Item) -> Item:
         How long it waited, or no durations when no tick has acted on it.
     """
     query = (
-        sql.select("t.started_at, t.woken_by")
+        sql.select(
+            "t.started_at, t.woken_by, "
+            "(SELECT min(r.started_at) FROM runs r WHERE r.tick_id = t.id AND r.ticket_key = d.ticket_key) AS ran_at",
+        )
         .from_("decisions d")
         .join("ticks t ON t.id = d.tick_id")
         .where("d.ticket_key = ? AND d.created_at >= ? AND t.dry_run = 0", item.ticket, item.observed_at)
@@ -384,13 +415,18 @@ def _measured(conn: sqlite3.Connection, item: _Item) -> Item:
     if acted is None:
         return found
     observed = db.parse_time(item.observed_at)
+    source = None if item.source_at is None else db.parse_time(item.source_at)
     had = max(db.parse_time(acted.started_at), observed)
+    ran = None if acted.ran_at is None else db.parse_time(acted.ran_at)
     return replace(
         found,
         acted_at=db.format_time(had),
-        latency=None if item.source_at is None else (had - db.parse_time(item.source_at)).total_seconds(),
+        latency=None if source is None else (had - source).total_seconds(),
         observed=(had - observed).total_seconds(),
         by_poll=acted.woken_by == POLL,
+        ran_at=acted.ran_at,
+        run_latency=None if ran is None or source is None else (ran - source).total_seconds(),
+        run_observed=None if ran is None else (ran - observed).total_seconds(),
     )
 
 
@@ -402,18 +438,36 @@ def _row(kind: str, items: Sequence[Item]) -> KindLatency:
     """
     counted = [i for i in items if not i.backfilled]
     acted = [i for i in counted if i.observed is not None]
-    latencies = sorted(i.latency for i in acted if i.latency is not None)
     observed = [i.observed for i in acted if i.observed is not None]
+    ran = [i.run_observed for i in acted if i.run_observed is not None]
+    median, p90 = _spread([i.latency for i in acted if i.latency is not None])
+    run_median, run_p90 = _spread([i.run_latency for i in acted if i.run_latency is not None])
     return KindLatency(
         kind=kind,
         items=len(counted),
         acted=len(acted),
         by_poll=sum(i.by_poll for i in acted),
-        median=statistics.median(latencies) if latencies else None,
-        p90=latencies[math.ceil(_HIGH * len(latencies)) - 1] if latencies else None,
+        median=median,
+        p90=p90,
         observed_median=statistics.median(observed) if observed else None,
         backfilled=len(items) - len(counted),
+        ran=len(ran),
+        run_median=run_median,
+        run_p90=run_p90,
+        run_observed_median=statistics.median(ran) if ran else None,
     )
+
+
+def _spread(seconds: Sequence[float]) -> tuple[float | None, float | None]:
+    """The median and the 90th percentile, by the nearest rank, of `seconds`.
+
+    Returns:
+        Both; None each when there are none.
+    """
+    if not seconds:
+        return None, None
+    ordered = sorted(seconds)
+    return statistics.median(ordered), ordered[math.ceil(_HIGH * len(ordered)) - 1]
 
 
 def _buckets(items: Sequence[Item], by: By, start: datetime, days: int) -> tuple[Bucket, ...]:

@@ -3,7 +3,8 @@
 A comment, a review, a review comment, a check run, and a commit status's run each wait for the first live tick that
 decided about their ticket after canopy observed them, the harness's decision as much as the overseer's; a cursor the
 harness moved and a refusal decide nothing; an item no tick acted on, and one a connector backfilled, are counted apart;
-the window is by the item's source time; and the report splits by local day or hour, and gives each item as data.
+the window is by the item's source time; and the report splits by local day or hour, and gives each item as data. An
+item whose acting tick started a run on its ticket is measured to that run's start as well.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import pytest
 from canopy.cli import latency as latency_cli
 from canopy.cli.main import main
 from canopy.core import db, item_numbers, records
-from canopy.core.vocab import CheckConclusion, Decider, NumberedItem, ReviewItem
+from canopy.core.vocab import CheckConclusion, Decider, NumberedItem, ReviewItem, RunKind, RunStatus
 from canopy.loop import harness, latency
 from tests.canopy.helpers import in_zone
 
@@ -146,6 +147,20 @@ def ticked(
     return tick_id.lastrowid
 
 
+def ran(conn: sqlite3.Connection, tick_id: int, key: str, started_at: str) -> None:
+    """A worker's run on `key` that tick `tick_id` started at `started_at`."""
+    records.insert(
+        records.Run,
+        tick_id=tick_id,
+        ticket_key=key,
+        kind=RunKind.RESUME,
+        branch=f"agent/{key}",
+        started_at=started_at,
+        status=RunStatus.DONE,
+        log_path="l",
+    ).run(conn)
+
+
 def rows(found: latency.Latencies) -> dict[str, tuple[object, ...]]:
     """Each row of `found` by kind: items, acted, by poll, not acted, median, p90, and from observed."""
     return {
@@ -178,6 +193,31 @@ def test_each_kind_waits_for_the_first_live_tick_after_it_was_observed(conn: sql
         "status_run": (0, 0, 0, 0, None, None, None),
         "all": (5, 5, 5, 0, 90.0, 120.0, 60.0),
     }
+
+
+def test_an_item_is_measured_to_the_run_its_acting_tick_started(conn: sqlite3.Connection) -> None:
+    """The acting tick's first run on the ticket answers the item; a tick that only waited answers with none."""
+    ticket(conn, "PROJ-1", PR)
+    ticket(conn, "PROJ-2")
+    base = NOW - timedelta(hours=2)
+    commented(conn, "PROJ-1", "c1", at(base, 0), at(base, 1))
+    check_completed(conn, 21, at(base, 1.5))
+    commented(conn, "PROJ-2", "c2", at(base, 0), at(base, 1))
+    waited = ticked(conn, at(base, 2), {"PROJ-1": "dispatch:resume", "PROJ-2": "wait"})
+    ran(conn, waited, "PROJ-1", at(base, 4.5))
+    ran(conn, waited, "PROJ-1", at(base, 5))
+    # A later tick's run on the ticket is not the comment's answer: nothing says it was about it.
+    later = ticked(conn, at(base, 30), {"PROJ-2": "dispatch:resume"})
+    ran(conn, later, "PROJ-2", at(base, 31))
+    found = latency.measure(conn, NOW, 7)
+    by_kind = {k.kind: (k.acted, k.ran, k.run_median, k.run_p90, k.run_observed_median) for k in found.kinds}
+    assert by_kind["comment"] == (2, 1, 270.0, 270.0, 210.0)
+    # No source time: only canopy's own part of the wait to the run.
+    assert by_kind["check_run"] == (1, 1, None, None, 180.0)
+    assert (found.total.ran, found.total.run_median, found.total.run_observed_median) == (2, 270.0, 195.0)
+    answered, unanswered = (i for i in found.items if i.kind is latency.Kind.COMMENT)
+    assert (answered.ticket, answered.ran_at, answered.run_latency) == ("PROJ-1", at(base, 4.5), 270.0)
+    assert (unanswered.ticket, unanswered.ran_at, unanswered.run_observed) == ("PROJ-2", None, None)
 
 
 def test_the_harness_deciding_acts_and_a_cursor_or_a_refusal_does_not(conn: sqlite3.Connection) -> None:
@@ -318,7 +358,8 @@ def test_the_report_is_printed_as_a_table(conn: sqlite3.Connection) -> None:
     commented(conn, "PROJ-1", "c2", at(base, 0), at(base, 1))
     check_completed(conn, 21, at(base, 1.5))
     status_ended(conn, at(base, 1.5), CheckConclusion.SUCCESS)
-    ticked(conn, at(base, 2.25), {"PROJ-1": "wait"}, woken_by=latency.POLL)
+    acting = ticked(conn, at(base, 2.25), {"PROJ-1": "wait"}, woken_by=latency.POLL)
+    ran(conn, acting, "PROJ-1", at(base, 5))
     commented(conn, "PROJ-1", "c3", at(base, 60), at(base, 61))
     with in_zone("UTC"):
         lines = latency_cli.render(latency.measure(conn, NOW, 7))
@@ -333,6 +374,17 @@ def test_the_report_is_printed_as_a_table(conn: sqlite3.Connection) -> None:
         "check run           1      1        1          0           0       -      -            45s",
         "status run          1      1        1          0           0       -      -            45s",
         "all                 5      4        4          1           0   2m15s  2m15s          1m00s",
+        "",
+        "To the start of the run that tick started on the item's ticket, for the items it started one for:",
+        "",
+        "kind            ran  median    p90  from observed",
+        "comment           2   5m00s  5m00s          4m00s",
+        "review            0       -      -              -",
+        "review comment    0       -      -              -",
+        "PR comment        0       -      -              -",
+        "check run         1       -      -          3m30s",
+        "status run        1       -      -          3m30s",
+        "all               4   5m00s  5m00s          3m45s",
         "",
         "Latency runs from the item's time at its source; from observed, from when canopy first observed it.",
         "A check or status run has no source time: its latency is unknown, and the total's reads the other kinds.",
@@ -363,6 +415,10 @@ def test_canopy_latency_prints_the_last_days(canopy_env: CanopyEnv, capsys: pyte
         "median_s": 120.0,
         "p90_s": 120.0,
         "observed_median_s": 60.0,
+        "ran": 0,
+        "run_median_s": None,
+        "run_p90_s": None,
+        "run_observed_median_s": None,
     }
     assert [k["kind"] for k in found["kinds"]] == [
         "comment",
@@ -385,6 +441,9 @@ def test_canopy_latency_prints_the_last_days(canopy_env: CanopyEnv, capsys: pyte
             "by_poll": True,
             "latency_s": 120.0,
             "observed_s": 60.0,
+            "ran_at": None,
+            "run_latency_s": None,
+            "run_observed_s": None,
         },
     ]
     assert main(["latency", "--by", "hour", "--json"]) == 0
