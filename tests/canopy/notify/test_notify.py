@@ -67,7 +67,7 @@ def done_with_no_pr() -> Script:
 
 def needing_reviewers(*keys: str) -> list[Called]:
     """The overseer raises each of `keys` on the attention list, an item it records every tick its cause holds."""
-    return [raises(key, "flaky_rerun") for key in keys]
+    return [raises(key, "needs_human") for key in keys]
 
 
 @pytest.mark.parametrize(
@@ -120,21 +120,21 @@ def test_notify_cmd_is_the_sink_named_default(scenario: Scenario, sink_script: P
     conn = scenario.conn
     conn.execute(
         "INSERT INTO notifications (sink, fingerprint, ticket_key, reason, repo, sent_at) "
-        "VALUES ('default', ?, 'PROJ-3', 'flaky_rerun', NULL, 'x')",
-        (fingerprint("PROJ-3", "flaky_rerun"),),
+        "VALUES ('default', ?, 'PROJ-3', 'needs_human', NULL, 'x')",
+        (fingerprint("PROJ-3", "needs_human"),),
     )
     out = tmp_path / "notified.txt"
     scenario.configures(notify={"cmd": f"{sink_script} {out}"})
     scenario.tick(*needing_reviewers("PROJ-3"))
     assert messages(out) == []
     rows = [tuple(r) for r in conn.execute("SELECT sink, ticket_key, reason FROM notifications")]
-    assert rows == [("default", "PROJ-3", "flaky_rerun")]
+    assert rows == [("default", "PROJ-3", "needs_human")]
 
     # Renamed to a sink of its own, it is new there and hears about every open item once.
     scenario.configures(notify={"cmd": None, "sinks": {"mine": {"format": "text", "cmd": f"{sink_script} {out}"}}})
     scenario.tick(*needing_reviewers("PROJ-3"))
     [message] = messages(out)
-    assert "+ PROJ-3 flaky_rerun: PROJ-3 detail\n" in message
+    assert "+ PROJ-3 needs_human: PROJ-3 detail\n" in message
     assert [tuple(r) for r in conn.execute("SELECT sink FROM notifications")] == [("mine",)]
 
 
@@ -157,7 +157,7 @@ def test_a_json_sink_hears_about_runs(scenario: Scenario, git_pool: GitPool, sin
             "ticket": "PROJ-9",
             "title": None,  # not named yet
             "repo": None,
-            "reason": "flaky_rerun",
+            "reason": "needs_human",
             "detail": "PROJ-9 detail",
             "since": message["attention"]["added"][0]["since"],
             "ui": None,  # a tick run by hand serves no web UI to link to
@@ -179,7 +179,7 @@ def test_a_json_sink_hears_about_runs(scenario: Scenario, git_pool: GitPool, sin
     assert ended["line"].startswith("< PROJ-1 run 1 implement ended blocked: x question: Should the retry")
     assert message["omitted"] == 0
     assert message["digest"] is None
-    assert message["text"].startswith("canopy attention: 1 new, 0 resolved\n+ PROJ-9 flaky_rerun: PROJ-9 detail\n> ")
+    assert message["text"].startswith("canopy attention: 1 new, 0 resolved\n+ PROJ-9 needs_human: PROJ-9 detail\n> ")
 
     # Delivered events are not sent again.
     scenario.tick(*needing_reviewers("PROJ-9"), *waits("PROJ-1"))

@@ -55,6 +55,8 @@ if TYPE_CHECKING:
 HASH_CHARS: Final = 12
 #: The channel a run's ticket comment the harness posts itself is recorded with, beside the operator's `cli` and `web`.
 HARNESS: Final = "harness"
+#: How a draft's `why` starts when a send posted nothing and it waits again, as a refused post leaves it.
+NOT_POSTED: Final = "nothing was posted"
 #: How much of a comment a `thread_changed` refusal quotes, and of the poster's stderr a failure says.
 _MAX_QUOTED: Final = 100
 _MAX_STDERR: Final = 300
@@ -138,6 +140,52 @@ def edit(
             reaction=reaction,
         ).run(conn)
     return drafts.text_of(conn, draft.id)
+
+
+def to_ticket(conn: sqlite3.Connection, config: Config, run_id: int, number: int) -> records.Draft:
+    """Point a ticket's draft at its run's own ticket: the page `tracker.ticket_url` names for the ticket's key.
+
+    An older run's draft records the URL its worker gave, and a typo in it leaves a draft the poster refuses every
+    send of (#2621). This puts the ticket's page in its place, which a send names, so the poster checks it as before.
+    The draft's words, and so its hash, stay as they are. Pointing one at the page it names already changes nothing.
+
+    Returns:
+        The draft as it now stands.
+
+    Raises:
+        Refused: (`inside_run`); (`unknown`) no such draft; a status that takes no edit, named for it; (`not_ticket`)
+            a PR's draft, which goes where its PR is; (`no_page`) `tracker.ticket_url` is unset, so canopy knows no
+            page for the ticket.
+    """
+    conversation.check_operator()
+    draft = find(conn, run_id, number)
+    _check_open(draft)
+    where = f"run {run_id}'s draft {number}"
+    if draft.kind is not DraftKind.TICKET:
+        raise conversation.Refused("not_ticket", f"{where} is not a ticket's; it goes to {draft.pr_url}")
+    page = config.tracker.page_of(draft.ticket_key)
+    if page is None:
+        raise conversation.Refused(
+            "no_page",
+            f"tracker.ticket_url is unset, so canopy knows no page for {draft.ticket_key}; set it, or drop {where} "
+            "and post its words yourself",
+        )
+    if page == draft.issue_url:
+        return draft
+    with db.transaction(conn):
+        # Only while it still waits: a send that claimed it since names the page it had. The refusal its last send met
+        # was about the page it no longer names, so it goes too.
+        changed = (
+            records.update(records.Draft)
+            .set(issue_url=page, why=None)
+            .where("id = ?", draft.id)
+            .where("status = ?", DraftStatus.WAITING)
+            .run(conn)
+        ).rowcount
+    found = find(conn, run_id, number)
+    if not changed:
+        raise conversation.Refused(found.status, f"{where} is {found.status}")
+    return found
 
 
 def drop(conn: sqlite3.Connection, run_id: int, numbers: Iterable[int], *, undo: bool = False) -> list[records.Draft]:
@@ -613,8 +661,9 @@ def _claim(conn: sqlite3.Connection, chosen: Iterable[records.Draft], seen: Mapp
     come in meanwhile; once claimed, a draft takes no edit, so what posts is the version claimed.
 
     Raises:
-        Refused: (`stale`) a text changed since the operator saw it; (`sending`, or the status it now has) another send
-            claimed one first, or it changed since it was read.
+        Refused: (`stale`) a text changed since the operator saw it; (`moved`) a ticket's draft was pointed at another
+            page since it was read; (`sending`, or the status it now has) another send claimed one first, or it changed
+            since it was read.
     """
     now = db.now()
     with db.transaction(conn):
@@ -629,12 +678,19 @@ def _claim(conn: sqlite3.Connection, chosen: Iterable[records.Draft], seen: Mapp
                 .set(status=DraftStatus.SENDING, send_started_at=now, send_version=version, sent_channel=channel)
                 .where("id = ?", draft.id)
                 .where("status = ?", DraftStatus.WAITING)
+                # A ticket's draft pointed elsewhere since it was read (`to_ticket`) would post where it no longer goes.
+                .where("issue_url IS ?", draft.issue_url)
                 .run(conn)
             ).rowcount
             if not claimed:
                 now_is = drafts.get(conn, draft.id)
-                status = now_is.status if now_is is not None else "unknown"
                 where = f"run {draft.run_id}'s draft {draft.number}"
+                if now_is is not None and now_is.issue_url != draft.issue_url:
+                    raise conversation.Refused(
+                        "moved",
+                        f"{where} was pointed at {now_is.issue_url} as this send checked it",
+                    )
+                status = now_is.status if now_is is not None else "unknown"
                 raise conversation.Refused(status, f"{where} became {status} while this send checked it")
 
 
@@ -704,11 +760,11 @@ def _post(
             _unconfirmed(conn, group, pending, outcome)
     elif end is not None:
         # Nothing was posted; or a stage stopped part way into the operator's own pending review, left as it was.
-        why = f"nothing was posted: {said or 'the post command refused'}"
+        why = f"{NOT_POSTED}: {said or 'the post command refused'}"
         _back(conn, group, outcome, _stopped_in_joined(group, lines, said) if end.get("joined") is True else why, end)
     elif key.pr is not None and pending is None:
         # It opened no review, so it posted nothing. A ticket's comment has no review: without an end it may be posted.
-        _back(conn, group, outcome, f"nothing was posted: {said or 'the post command failed'}", None)
+        _back(conn, group, outcome, f"{NOT_POSTED}: {said or 'the post command failed'}", None)
     else:
         _unconfirmed(conn, group, pending, outcome)
     log.info(

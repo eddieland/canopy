@@ -16,7 +16,7 @@ import click
 from canopy.cli import attachments as attachments_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
-from canopy.core import conversation, epic_outline, epics, outbox, plans
+from canopy.core import conversation, epic_outline, epic_reviews, epics, outbox, plans
 from canopy.core.items import age
 from canopy.core.vocab import PlanStatus, RunStatus
 from canopy.infra import logs
@@ -189,6 +189,42 @@ def cmd_epic_remove(click_ctx: click.Context, ref: str, keys: tuple[str, ...]) -
     return 0
 
 
+@epic_group.command("review")
+@click.argument("ref", metavar="epic:N")
+@click.option("--notes", metavar="TEXT", help="What the reviewer should look at most, your words to it.")
+@click.option("--withdraw", is_flag=True, help="Withdraw the ask before a tick starts its review.")
+@click.pass_context
+def cmd_epic_review(click_ctx: click.Context, ref: str, notes: str | None, *, withdraw: bool) -> int:
+    """Ask for one review of every member's merged PRs together, read with epic epic:N's plan (DESIGN §43).
+
+    It looks for defects at the seams between members that no PR's own review saw. Asked only once every member's
+    PRs have merged; the next tick starts it. Its findings stay in canopy, on the epic, and nothing is posted:
+    `canopy show epic:N` shows them.
+    """
+    epic_id = _epic(ref, "review")
+    if withdraw and notes is not None:
+        raise CliError("epic review refused (bad_option): --withdraw takes no --notes")
+    ctx = open_context(click_ctx)
+    if withdraw:
+        try:
+            ended = epic_reviews.withdraw(ctx.conn, epic_id)
+        except conversation.Refused as r:
+            raise CliError(f"epic review refused ({r.guard}): {r.reason}") from None
+        logs.for_tick(None).info("epic review withdrawn", extra={"epic": epic_id, "request": ended.id})
+        click.echo(f"Withdrew the close-out review of epic:{epic_id}.")
+        return 0
+    try:
+        asked = epic_reviews.ask(ctx.conn, epic_id, notes=notes, channel=CLI)
+    except conversation.Refused as r:
+        raise CliError(f"epic review refused ({r.guard}): {r.reason}") from None
+    logs.for_tick(None).info(
+        "epic review asked",
+        extra={"epic": epic_id, "request": asked.id, "channel": CLI},
+    )
+    click.echo(f"Asked for a close-out review of epic:{epic_id}: the next tick starts it.")
+    return 0
+
+
 def show(ctx: Context, epic_id: int) -> None:
     """Print epic `epic_id`: its text, repositories, project, tracker epic, members, attachments, and plan.
 
@@ -223,6 +259,7 @@ def show(ctx: Context, epic_id: int) -> None:
     # Read by its plan runs and every run of its members (DESIGN §22, §43).
     attachments_cli.listed(ctx, conversation.Ref(conversation.EPIC, str(found.id)))
     _show_plan(ctx, found)
+    _show_close_out(ctx, found.id)
 
 
 def _show_plan(ctx: Context, epic: records.Epic) -> None:
@@ -251,6 +288,25 @@ def _show_plan(ctx: Context, epic: records.Epic) -> None:
         )
         click.echo("  for changes.")
     _show_breakdown(ctx, epic_id)
+
+
+def _show_close_out(ctx: Context, epic_id: int) -> None:
+    """Print the operator's latest ask for the epic's close-out review, if they made one (DESIGN §43)."""
+    asked = epic_reviews.requests_of(ctx.conn, epic_id)
+    if not asked:
+        return
+    latest = asked[0]
+    click.echo(f"\nClose-out review: asked {age(latest.asked_at)} ago via {latest.asked_channel}")
+    if latest.withdrawn_at is not None:
+        click.echo(f"  withdrawn {age(latest.withdrawn_at)} ago")
+    elif latest.run_id is None:
+        click.echo(f"  waiting for the next tick; `canopy epic review epic:{epic_id} --withdraw` withdraws it")
+    else:
+        click.echo(f"  run {latest.run_id}")
+    if latest.notes:
+        click.echo("  Notes:")
+        for line in printable(latest.notes).splitlines():
+            click.echo(f"    {line}")
 
 
 def _show_breakdown(ctx: Context, epic_id: int) -> None:

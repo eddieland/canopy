@@ -20,7 +20,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import (
     AfterValidator,
@@ -425,6 +425,15 @@ class Workspace:
         # A clone the map no longer lists still has its pool, which sync empties before it removes the clone.
         cwd = clone if clone is not None and (clone / ".git").exists() else self.root
         return treehouse.Pool(cwd=cwd, root=self.root)
+
+
+def map_schema() -> dict[str, Any]:
+    """Return the JSON Schema of the workspace file's map tables, `[workspace]` and `[repos.<name>]`.
+
+    Returns:
+        The schema pydantic writes for them: an object of the two tables, its models in `$defs`.
+    """
+    return _Map.model_json_schema()
 
 
 def default_name(root: Path) -> str:

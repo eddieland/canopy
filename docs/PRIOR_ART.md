@@ -4,8 +4,9 @@ A survey of open-source projects that overlap with canopy, and what their issue 
 way. Surveyed 2026-09-29, aide 2026-10-18, shared plans across tickets 2026-11-02 ([Shared plans across
 tickets](#shared-plans-across-tickets)), tools for token efficiency 2026-11-08 ([Tools for token
 efficiency](#tools-for-token-efficiency)), a session plugin's hooks 2026-11-10 ([Hooks inside a
-session](#hooks-inside-a-session)), and planners of multi-ticket work 2026-11-11 ([Planning an
-epic](#planning-an-epic)). Why canopy is built anyway is D050.
+session](#hooks-inside-a-session)), planners of multi-ticket work 2026-11-11 ([Planning an
+epic](#planning-an-epic)), and Paseo 2026-12-17, which the operator is weighing a switch to ([Paseo](#paseo)). Why
+canopy is built anyway is D050.
 
 The canopy statuses below are as of those dates and are not kept current. Check the code before acting on one.
 
@@ -35,6 +36,103 @@ A bare § is a section of the design (`design/`); other documents are named, as 
   verify, and docs stages. Unlike canopy: no tracker, loop, PRs, or CI follow-up; the orchestrator is the operator's
   interactive session; agents write memory and decisions through its CLI. Read from its code and commit history at
   [457e4e6](https://github.com/jmylchreest/aide/commit/457e4e6) (2026-10-12).
+- **[Paseo](https://github.com/getpaseo/paseo)**: a daemon that runs agent CLIs in worktrees, with desktop, mobile,
+  web, and CLI clients, and a separate Hub that starts agents from tracker events (Apache-2.0). Unlike canopy: the
+  operator's own sessions come first and the ticket loop is the newer, optional part; no Jira; no CI follow-up; its
+  limits and its "never merge" are prompt lines and the provider's own options. Weighed whole in [Paseo](#paseo).
+
+## Paseo
+
+Surveyed 2026-12-17, asked by the operator, who is weighing a switch to it. Read in source at
+[bec7229](https://github.com/getpaseo/paseo/commit/bec7229) (v0.21.5, that day): its README, `SECURITY.md`, `docs/`,
+and `public-docs/`, which its site serves. The Hub's own repository, [getpaseo/hub](https://github.com/getpaseo/hub),
+was read by its README alone, and the issues by their opening text. Nothing was run. The canopy comparisons are as of
+that date.
+
+### What it is
+
+- **A daemon and its clients.** The daemon runs on the operator's machine, starts agent CLIs (Claude Code, Codex,
+  OpenCode, and others, more by plugin), and keeps their sessions, in JSON files and a database under `~/.paseo`.
+  The desktop, iOS, Android, web, and CLI clients connect to it, directly or through an optional relay that is
+  end-to-end encrypted, and a TypeScript SDK speaks the same protocol. It sends no telemetry and needs no account. It
+  is one maintainer's project, by its README, with a large plugin registry around it.
+- **A workspace per task.** A worktree on its own branch, set up by commands in a `paseo.json` the repository holds,
+  with the agent's conversation, an editor, terminals, the diff, and the pull request with its checks in one window.
+  The operator merges, or turns auto-merge on, from the app.
+- **Orchestration by an agent.** An agent Paseo starts gets Paseo's own MCP tools: create a workspace, start another
+  agent on any provider, prompt it, subscribe to its finishing, create a cron schedule, or a heartbeat that prompts
+  the same agent again on a cadence. What is delegated, to whom, and when to stop is the lead agent's judgment.
+- **Hub, the ticket loop.** A second program, hosted or self-hosted, which its README says is in early development
+  with breaking changes and data loss expected. A trigger, a YAML file, maps an event to a daemon, a directory, an
+  agent, and a prompt. Events are GitHub issues, pull requests, comments, labels, and pushes, Linear issues and
+  comments, Slack and Discord mentions, schedules, and inbound webhooks. The agent answers through Hub's `reply`
+  tool and ends with `finish_execution`.
+
+### What a switch would gain
+
+- The clients: the whole app on a phone, with pairing by QR code and no VPN. canopy's web UI is a page on loopback
+  or a private network (TRUST_MODEL T8), and its phone surface is notifications.
+- Interactive work: a session the operator steers, with the diff, a terminal, and a browser beside it. canopy runs
+  workers to a result line and has no such session.
+- Any provider per task, and a maintained integration for each. canopy knows one runtime (D009).
+
+### What a switch would give up
+
+- **Jira.** Hub has no Jira trigger, and the word appears nowhere in its docs. Intake would be a webhook trigger fed
+  by Jira's automation, or a schedule whose agent searches, each written by the operator.
+- **The loop after the PR opens.** Hub has no event for a check run or a commit status, so a failed CI starts
+  nothing. A review comment can start a run, through GitHub's raw event names. There is no phase table: what happens
+  to a ticket next is whatever each trigger's prompt says.
+- **Guards in code.** A trigger bounds one run, by `max_runtime`, `idle_timeout`, and a cap on replies, and who may
+  start it, by `from_users`. Nothing counts attempts on a ticket (D030), holds one worker to it, or refuses a merge:
+  an agent given `contents: write` and `pull_requests: write` is kept from merging by its prompt and branch
+  protection, as in agent-orchestrator.
+- **A fresh run per attempt.** Events on one issue or PR continue the same agent session by default, and one that
+  arrives while it is busy steers it. This is the shape §6 and §9 avoid; `continuation: { mode: new }` turns it off.
+- **Cost per run** (§13). Paseo's usage sources report a plan's quota per account. Nothing in the docs read prices
+  a run.
+
+### Where its trust model differs
+
+- Its own docs say plainly that it sandboxes nothing: the agent runs as the daemon's user, and a connected client
+  can read any file that user can. Isolation is the provider's own options, a container, or a separate OS user.
+- A trigger may live in the repository, `.paseo/triggers/*.yml`, and so may `paseo.json`, whose setup commands run on
+  the host; only a pull request from another repository is held until the operator runs setup. TRUST_MODEL T7 keeps
+  both kinds of file private.
+- `hub.execute` is daemon-wide: a Hub that holds it can prompt, cancel, and read every agent on the machine, not
+  only the ones it started.
+- An agent can answer another agent's permission request (`respond_to_permission`). canopy rejects an `ask` and
+  raises attention (D021).
+- The dashboard's default audience for a GitHub, Slack, or Discord trigger is everyone, `from_users: ["*"]`.
+
+### Not either-or
+
+Nothing read shows the two in conflict if the operator's interactive sessions move to Paseo while canopy keeps the
+ticket loop: they would share only the repository's git, and Paseo's worktrees are its own, apart from treehouse's
+slots. Not tried. Whether Paseo would show canopy's runs is not known; they are processes it did not start.
+
+### What its issues show
+
+- **Removing a worktree deleted uncommitted work.** Archive warned from a git snapshot taken before the last edit,
+  or not at all when git failed ([#9649](https://github.com/getpaseo/paseo/issues/9649),
+  [#9701](https://github.com/getpaseo/paseo/issues/9701)), and a mode that keeps a changed worktree followed
+  ([#11294](https://github.com/getpaseo/paseo/issues/11294)). canopy's `return --force` is the open question under
+  Gaps.
+- **A message into a busy session killed its turn.** One self-hosted orchestration counted 299 aborted turns, 59
+  with work lost, each reported as a normal turn end
+  ([#3999](https://github.com/getpaseo/paseo/issues/3999)); a heartbeat into a busy agent is recorded failed, and a
+  finish notice to an archived parent is dropped ([#7531](https://github.com/getpaseo/paseo/issues/7531), open).
+  More evidence for What not to copy's long-lived sessions.
+- **A cron slot fired twice**, the second run starting as the first ended, and the next slot was skipped
+  ([#2819](https://github.com/getpaseo/paseo/issues/2819)). Hub's docs also say an event sent again while its daemon
+  is offline starts a second run. canopy's dispatch lock and pid claim (D029) are the answer to both.
+- **Idle found by a timer.** A two-minute collector killed runtimes whose CLI still had background work, and the
+  next message to one was lost ([#2444](https://github.com/getpaseo/paseo/issues/2444),
+  [#2568](https://github.com/getpaseo/paseo/issues/2568)). canopy reads a process's exit and its result line.
+- **Retries that cannot double.** The daemon journals an agent's id before it creates it and takes an idempotency
+  key per creation and per message, so a retry after a lost acknowledgement returns the same agent; a delivery it
+  cannot account for after a restart is reported unknown rather than sent again (`docs/hub.md`). canopy's web UI
+  does the first by submission id; the second is worth keeping in mind where canopy sends anything outward.
 
 ## Shared plans across tickets
 

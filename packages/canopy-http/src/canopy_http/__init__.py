@@ -16,13 +16,20 @@ timeout once already, which a connector's run cannot spend many times over. Each
 It honors the environment's proxy (`HTTPS_PROXY`) and certificates (`SSL_CERT_FILE`), as urllib did: an operator
 behind a proxy reaches the service through it, which sees the request as it would any other of theirs.
 
+Each try is a record of what canopy may trace, while the process that started this one traces: the method, the host,
+the status or the error's kind, the try's number, and when it started and ended, appended as a line of JSON to the file
+`SPANS_ENV` names, which canopy made and reads back as a client span when this program exits (D132). Never the path,
+the query, a header, or the body: a credential, a ticket's key, or what the service said is no fact canopy records.
+
 httpx2 for the transport, and nothing from canopy.
 """
 
 from __future__ import annotations
 
+import contextlib
 import email.utils
 import json
+import os
 import random
 import ssl
 import time
@@ -45,6 +52,9 @@ _WAIT_STATUSES: Final = frozenset({403, 429})
 _TOO_MANY: Final = 429
 #: How far down the errors one was raised from `_untrusted` looks: httpx2's wraps its transport's, which wraps TLS's.
 _MAX_CHAIN: Final = 10
+#: The variable naming the file each try is recorded in, set by canopy only while it traces; the file is canopy's to
+#: make, so a try is recorded only where it already is.
+SPANS_ENV: Final = "CANOPY_HTTP_SPANS"
 
 
 class HttpError(Exception):
@@ -238,14 +248,20 @@ class Client:
         tries = 0
         while True:
             tries += 1
+            started = time.time_ns()
             try:
-                return read(self._once(request))
+                reply = self._once(request)
+                result = read(reply)
             except HttpError as e:
+                _record(request, started, tries, e.status, type(e).__name__)
                 wait = self._wait(e, pauses, again=again)
                 if wait is None:
                     e.tries = tries
                     raise
                 time.sleep(wait)
+            else:
+                _record(request, started, tries, reply.status, None)
+                return result
 
     def _request(
         self,
@@ -355,6 +371,36 @@ class Client:
         # The wait a refusal asked for is moved too, so clients it refused together do not all try again at once, but
         # only later: never shorter than it asked.
         return max(pauses.pop(0) * drawn, (error.wait or 0.0) * max(drawn, 1.0))
+
+
+def _record(request: httpx2.Request, started: int, tries: int, status: int | None, error: str | None) -> None:
+    """Append one try of `request` to the file `SPANS_ENV` names, if any: never failing the request it records.
+
+    `tries` counts from 1; `error` is the kind of `HttpError` it failed with, None for a success.
+    """
+    path = os.environ.get(SPANS_ENV)
+    if not path:
+        return
+    line = json.dumps(
+        {
+            "method": request.method,
+            "host": request.url.host,
+            "status": status,
+            "error": error,
+            "resend": tries - 1,
+            "start_ns": started,
+            "end_ns": time.time_ns(),
+        },
+        separators=(",", ":"),
+    )
+    # Appended only to a file canopy made, in one write, so lines from threads or children never interleave; a file
+    # that is gone, or anything else, costs a span, never the request.
+    with contextlib.suppress(OSError):
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+        try:
+            os.write(fd, (line + "\n").encode())
+        finally:
+            os.close(fd)
 
 
 def _untrusted(error: BaseException) -> bool:

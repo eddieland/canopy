@@ -19,7 +19,7 @@ from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 from canopy.core import agent_models, config, db, hostgit
 from canopy.core.context import Context
-from canopy.infra import resources
+from canopy.infra import resources, tracing
 from canopy.serve import mock as serve_mock
 from canopy.serve.backend import Backend
 from tests.canopy.helpers import context, titled_workers
@@ -274,3 +274,11 @@ def seed_pools(ws: Ws, treehouse_state: Path) -> None:
 def th(treehouse_state: Path) -> dict[str, list[object]]:
     state: dict[str, list[object]] = json.loads(treehouse_state.read_text())
     return state
+
+
+@pytest.fixture
+def traced(tmp_path: Path) -> Iterator[Path]:
+    """Tracing on, to the traces file in `tmp_path`, which it yields, and off again when the test ends."""
+    tracing.configure(tmp_path, "file")
+    yield tmp_path / tracing.TRACES_FILE_NAME
+    tracing.configure(tmp_path, "off")

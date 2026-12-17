@@ -1,15 +1,15 @@
 """The attention list: what needs a human, derived from the journal (DESIGN §14).
 
-Attention items are decisions with action `attention:<reason>`, recorded every tick the cause holds: by the overseer
-for what it judges, and by the harness for runs that ended in a way a human must look at (`from_runs`) and for the
-causes it reads from the journal and the observations (`FROM_CAUSES`, `loop.harness_items`), kept while an observation
-one rests on is stale. The current list is therefore the items of the latest `ok` tick; an item disappears when a tick
-no longer records it. One the overseer recorded is held through a tick that did not give the overseer its subject, such
-as a ticket the harness decided, or any subject in a tick that ran no overseer, and goes once its ticket is done or
-stopped (`current`, DESIGN §37, §39). The three it keeps, `needs_author`, `multi_repo`, and `notice_rerun`, it records
-once, and each is held until what it names ends it (`core.kept_items`). A tick that could not run the overseer because
-`canopy` does not work for it, or its model cannot be used (§13), adds one item of its own to that list, while it is the
-latest tick.
+Attention items are decisions with action `attention:<reason>`, recorded every tick the cause holds: by the overseer for
+what it judges, and by the harness for runs that ended in a way a human must look at (`from_runs`) and for the causes it
+reads from the journal and the observations (`FROM_CAUSES`, `loop.harness_items`), kept while an observation one rests
+on is stale. The current list is therefore the items of the latest `ok` tick; an item disappears when a tick no longer
+records it. One the overseer recorded is held through a tick that did not give the overseer its subject, such as a
+ticket the harness decided, or any subject in a tick that ran no overseer, and goes once its ticket is done or stopped
+(`current`, DESIGN §37, §39). The four it keeps, `needs_author`, `multi_repo`, `notice_rerun`, and `flaky_rerun`, it
+records once, and each is held until what it names ends it (`core.kept_items`). A tick that could not run the overseer
+because `canopy` does not work for it, or its model cannot be used (§13), adds one item of its own to that list, while
+it is the latest tick.
 
 A chore's open findings are on the list too, from its latest `ok` run, and a chore whose latest run failed has a
 `chore_failed` item the harness records each tick (DESIGN §19). Both are about a chore, named `chore:<name>` where a

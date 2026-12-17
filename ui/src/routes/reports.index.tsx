@@ -13,6 +13,7 @@ import {
     skillsSummaryQuery,
     spendSummaryQuery,
     toolsSummaryQuery,
+    trialsSummaryQuery,
 } from '@/api/queries'
 import type { ReportKind, ReportModel, ReportMonth, ReportTicket, ReportTokens } from '@/api/types'
 import { ChartTable } from '@/components/chart-table'
@@ -75,6 +76,7 @@ import { skillsLine } from '@/lib/skill-report'
 import { modelKey, SERIES, shareText, spendLine } from '@/lib/spend'
 import { toolsLine } from '@/lib/tool-report'
 import { tokenCount } from '@/lib/transcript'
+import { trialsLine } from '@/lib/trial-report'
 import { cn } from '@/lib/utils'
 
 interface ReportsSearch {
@@ -275,7 +277,8 @@ function spanText(months: readonly ReportMonth[], picked: number | undefined): s
 }
 
 /**
- * A card for each page under Reports, in the nav's order, each a link to the page over the same 30 days: its name,
+ * A card for each page under Reports, in the nav's order, each a link to the page over the same 30 days (Trials has
+ * no window: its card is the trial that drew most recently): its name,
  * its description line as the page itself gives it (`$41.20 over 30 days · 3 tickets done`), and a sparkline of its
  * by-day series where it has one. The nav's hint for the page is the card's hover. Each reads its own report's
  * summary, the figures the card shows and none of the report's lists, so the page reads little, and one slow or failed
@@ -289,6 +292,7 @@ function ReportCards() {
     const connectors = useQuery(connectorsSummaryQuery(CARD_DAYS))
     const reviews = useQuery(reviewsSummaryQuery(CARD_DAYS))
     const plans = useQuery(plansSummaryQuery(CARD_DAYS))
+    const trials = useQuery(trialsSummaryQuery)
     const skills = useQuery(skillsSummaryQuery(CARD_DAYS))
     const tools = useQuery(toolsSummaryQuery(CARD_DAYS))
     const [
@@ -299,6 +303,7 @@ function ReportCards() {
         connectorsPage,
         reviewsPage,
         plansPage,
+        trialsPage,
         skillsPage,
         toolsPage,
     ] = REPORT_PAGES
@@ -336,6 +341,7 @@ function ReportCards() {
                 series={(found) => found.per_day.map((day) => ({ key: day.day, value: sum(day.first_reviews) }))}
             />
             <ReportCard page={plansPage} query={plans} line={plansLine} />
+            <ReportCard page={trialsPage} query={trials} line={trialsLine} windowed={false} />
             <ReportCard page={skillsPage} query={skills} line={skillsLine} />
             <ReportCard page={toolsPage} query={tools} line={toolsLine} />
         </nav>
@@ -349,26 +355,29 @@ function sum(counts: readonly number[]): number {
 
 /**
  * One report page's card: its name over its description line, read from `query`, and its by-day `series` as a
- * sparkline, if it has one. While the report is read, a line's skeleton holds the line's place; a read that failed
- * says so in the line, and the page itself says why.
+ * sparkline, if it has one. Its link names the cards' window unless the page is not `windowed`. While the report is
+ * read, a line's skeleton holds the line's place; a read that failed says so in the line, and the page itself says
+ * why.
  */
 function ReportCard<T>({
     page,
     query,
     line,
     series,
+    windowed = true,
 }: {
     page: ReportPage
     query: UseQueryResult<T>
     line: (found: T) => string
     series?: (found: T) => SparkPoint[]
+    windowed?: boolean
 }) {
     const { data } = query
     const key = page.to.replace('/reports/', '')
     return (
         <Link
             to={page.to}
-            search={{ days: CARD_DAYS }}
+            search={windowed ? { days: CARD_DAYS } : {}}
             title={page.hint}
             className={cn(
                 'flex min-w-0 flex-col gap-1.5 rounded-md border border-edge bg-surface p-3 shadow-panel',

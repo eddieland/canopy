@@ -2,8 +2,8 @@
 
 And how worker runs answered each repository's checklist over the last days, how the last days' runs ended, as
 `canopy health` reads them, what CI did on the PRs canopy observed, where their review feedback came from, how plans
-were approved, how each connector's runs ended, and which skills, MCP servers, and tools the agents were offered and
-used. Reads only.
+were approved, how each connector's runs ended, which skills, MCP servers, and tools the agents were offered and
+used, and a workers' model trial's arms against its control. Reads only.
 
 Each report but the month's has a summary beside it, `/summary` under its path: the figures the Reports page's card
 for it shows, read without the report's lists or the window before, so the page's cards read little.
@@ -21,7 +21,7 @@ from fastapi import APIRouter, Query
 
 from canopy.core import config
 from canopy.core import spend as spending
-from canopy.serve import checklist_views, monthly, report_views
+from canopy.serve import checklist_views, monthly, report_views, trial_views
 from canopy.serve.api.deps import BackendDep
 from canopy.serve.schema.checklist import ChecklistCounts, ChecklistSummary
 from canopy.serve.schema.ci import CiReport, CiSummary
@@ -32,6 +32,7 @@ from canopy.serve.schema.reports import MonthlyReport
 from canopy.serve.schema.review_report import ReviewsReport, ReviewsSummary
 from canopy.serve.schema.skill_report import SkillsReport, SkillsSummary
 from canopy.serve.schema.tool_report import ToolsReport, ToolsSummary
+from canopy.serve.schema.trial_report import TrialsReport, TrialsSummary
 
 TAG: Final = "reports"
 router = APIRouter(tags=[TAG])
@@ -395,3 +396,39 @@ def tools_summary(
     """The tools report's servers and tools offered, those never called, and its calls and failures alone."""
     with backend.open() as ctx:
         return report_views.tools_summary(backend, ctx, days)
+
+
+@router.get(
+    "/reports/trials",
+    operation_id="getTrialsReport",
+    summary="Get a workers' model trial, each arm against its control",
+)
+def trials_report(
+    backend: BackendDep,
+    until: Annotated[
+        str | None,
+        Query(
+            pattern=r"^\d{4}-\d{2}-\d{2}$",
+            description="The trial to report, by its last day; the one that drew most recently when not given.",
+        ),
+    ] = None,
+) -> TrialsReport:
+    """A trial's tickets by plan size and arm, with their worker runs, resumes, failed runs, and cost, and each ticket.
+
+    As `canopy trial report worker` reads it: each arm is read against the control of its size, and a line with too
+    few tickets says so. With it, every trial that drew a ticket, and the one the private config names now. A day no
+    trial ended on reports no line.
+    """
+    with backend.open() as ctx:
+        return trial_views.trials_report(ctx, until)
+
+
+@router.get(
+    "/reports/trials/summary",
+    operation_id="getTrialsSummary",
+    summary="Get the trials report's figures for a card",
+)
+def trials_summary(backend: BackendDep) -> TrialsSummary:
+    """The trial that drew most recently, its tickets counted, and the trial configured now, and no run read."""
+    with backend.open() as ctx:
+        return trial_views.trials_summary(ctx)

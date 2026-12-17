@@ -38,7 +38,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy memory history ID` | Every version of a lesson or note, newest first, with how each was made. |
 | `canopy memory forget ID`, `purge` | Deletes one memory's text, or many (`--ticket`, `--run`, `--all`); the rows stay. |
 | `canopy draft list [KEY\|URL]` | PR comments workers drafted for you under `trust.review_replies = "approve"`, and ticket comments canopy could not post, with hashes. |
-| `canopy draft send run:ID N@HASH...` | Posts drafts as your words, one comment review a PR; also `edit` (text, `--react`), `drop`, `settle`. |
+| `canopy draft send run:ID N@HASH...` | Posts drafts as your words, one comment review a PR; also `edit` (text, `--react`, `--to ticket` for a ticket draft's wrong page), `drop`, `settle`. |
 | `canopy notice 'TEXT' [--for 4h]` | Every run dispatched until it lapses hears TEXT, such as a CI outage (`-` reads stdin); `--clear` lifts it. |
 | `canopy decisions [TICK]` | A tick's decisions and rationales (default: latest) and its overseer output file; `--ticket KEY`. |
 | `canopy waiting [--since TIME]` | JSON of what waits on the operator: the attention list, open PRs' reviews and unhandled feedback by author, and counts since TIME (default a day). The `briefing` chore reads it. |

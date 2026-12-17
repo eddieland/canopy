@@ -159,8 +159,9 @@ refuses a template with an unknown one, with no `denyRead`, or with no `allowedD
 - your tracker's MCP endpoint, and every internal MCP service your agents use: an internal host needs its own entry;
 - the package registries your builds and tests fetch from, in `worker.json` and `setup.json` alike.
 
-To keep allowed names from resolving to your private network, list its ranges in `network.deniedResolvedAddresses`,
-unless an internal MCP service lives there. Behind a corporate proxy, which `srt` forwards through when
+The templates list the private address ranges in `network.deniedResolvedAddresses`, so that an allowed name cannot
+resolve to your private network. Take out the range an internal service you list lives in, such as an MCP host or a
+package registry on your network. Behind a corporate proxy, which `srt` forwards through when
 `HTTPS_PROXY` is set, `srt` makes none of its address checks, loopback and metadata addresses included: the proxy's
 own rules are the only ones.
 

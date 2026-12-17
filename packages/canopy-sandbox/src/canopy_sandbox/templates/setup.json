@@ -8,13 +8,16 @@
   "network": {
     "#": [
       "Everything not listed is refused. Setup reaches no model and no MCP service: add only the package registries",
-      "it installs from."
+      "it installs from.",
+      "deniedResolvedAddresses keeps an allowed name from resolving into a private network. Take out the range",
+      "of an internal service you list, such as an MCP host on your network."
     ],
     "allowedDomains": [
       "github.com",
       "*.githubusercontent.com"
     ],
-    "deniedDomains": []
+    "deniedDomains": [],
+    "deniedResolvedAddresses": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
   },
   "filesystem": {
     "#": [

@@ -64,6 +64,9 @@ The smallest setup: canopy works tickets in one repository.
    a ticket, and your GitHub login to `trust.trusted_reviewers`, so your review comments send a worker back to its PR.
    `examples/config.toml` lists every key with its default. What should hold in every workspace, such as the runtime
    templates, goes in `~/.config/canopy/config.toml` instead.
+   For completion and checks as you type, write the config's JSON Schema beside it,
+   `canopy config schema > .canopy/config.schema.json`, and make `#:schema ./config.schema.json` the file's first line:
+   Taplo, and the editors built on it, read it. `--file user` and `--file workspace` write the other files' schemas.
 
 5. Add your queue label to a ticket, then run `canopy loop --dry-run --ticks 1` in the workspace and read the plan it
    prints. `canopy decisions` shows it again.

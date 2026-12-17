@@ -9,7 +9,9 @@
     "#": [
       "Everything not listed is refused. Add your model provider's API host, your tracker's MCP endpoint, every",
       "internal MCP service your agents use, and the package registries your builds and tests fetch from. Git pushes",
-      "go over HTTPS: a sandbox cannot reach the SSH agent's socket."
+      "go over HTTPS: a sandbox cannot reach the SSH agent's socket.",
+      "deniedResolvedAddresses keeps an allowed name from resolving into a private network. Take out the range",
+      "of an internal service you list, such as an MCP host on your network."
     ],
     "allowedDomains": [
       "api.anthropic.com",
@@ -18,7 +20,8 @@
       "*.githubusercontent.com",
       "api.githubcopilot.com"
     ],
-    "deniedDomains": []
+    "deniedDomains": [],
+    "deniedResolvedAddresses": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
   },
   "filesystem": {
     "#": [

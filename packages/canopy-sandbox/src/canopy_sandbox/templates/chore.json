@@ -7,14 +7,17 @@
   "network": {
     "#": [
       "Everything not listed is refused. Add your model provider's API host and the MCP services your chores read",
-      "from."
+      "from.",
+      "deniedResolvedAddresses keeps an allowed name from resolving into a private network. Take out the range",
+      "of an internal service you list, such as an MCP host on your network."
     ],
     "allowedDomains": [
       "api.anthropic.com",
       "api.github.com",
       "api.githubcopilot.com"
     ],
-    "deniedDomains": []
+    "deniedDomains": [],
+    "deniedResolvedAddresses": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
   },
   "filesystem": {
     "#": [
