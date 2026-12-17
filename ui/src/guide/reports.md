@@ -5,8 +5,9 @@ dollar and token here is what the agent runtime reported, so if a runtime under-
 mirror, not an audit. Beside them, the checklist page counts how workers answered your checklists, item by item, the
 CI page says which checks fail, the Connectors page says how reliably canopy reads your tracker and your PRs, the
 Reviews page says who reviews canopy's PRs and how soon, the Plans page says how you approve plans and what their
-PRs needed after, the Skills page says which skills your agents are offered, which they load, and what the rest
-cost you, and the Tools page says the same of their MCP servers and tools.
+PRs needed after, the Trials page says how a model trial's arms are doing against its control, the Skills page says
+which skills your agents are offered, which they load, and what the rest cost you, and the Tools page says the same
+of their MCP servers and tools.
 
 Every report keeps its window in the same place, at the top right beside its title, so changing it from the bottom of
 a long page is one scroll up rather than a hunt. A column name with a dotted underline has more to say about what it
@@ -562,6 +563,36 @@ measures any it hasn't reached yet itself, so the report is complete from your f
 canopy measures changes, every plan is measured again the same way. A plan from before canopy kept that copy is
 measured from its own file, as long as you never edited it. A plan with no file left as its planner wrote it shows a
 dash, and stays out of the length table.
+
+## The Trials page
+
+The Trials page, **Trials** under [Reports](/reports) in the nav, is where a
+[model trial](tickets#a-model-trial) reports back: the tickets `[runtime.trials.worker]` drew at random into its arms
+and its control, and what their worker runs came to. It shows the same figures as `canopy trial report worker`, which
+also takes `--json` when the numbers are headed for a write-up. The line under the title is the trial at a glance,
+`trial until 2026-10-31 · 12 tickets drawn, 3 into an arm · still drawing`. A trial is named by its last day. The page
+opens on the one that drew most recently, and once there have been several, a toggle beside the title picks among
+them.
+
+- **Arms against the control**: a group for each plan size (`small`, `medium`, `large`, or `unsized` where the planner
+  gave no estimate), its control first, then each arm by its model. Each line has its tickets, its worker **runs per
+  ticket** and **resumes per ticket**, the share of its runs that **failed** (ended failed, crashed, timed out,
+  unpushed, or unknown, so they pushed nothing a reviewer could read), and its cost **per ticket**. Hover a rate for
+  the counts behind it. A cost that leaves out a run whose cost is unknown says so on its hover.
+- **Each ticket**: every ticket the trial drew, newest draw first, with its size, its arm, its runs, resumes, failed
+  runs, and cost, and when it was drawn. The key opens the ticket.
+
+Read each arm against the control of its own size, never across sizes: the draw is balanced within a size, so a large
+plan in one arm is answered by a large plan in the control, and comparing a small arm to a large control compares
+nothing. A line with fewer than 10 tickets is marked **too few**. Believe it. One ticket per arm will crown any model
+you like, and the page has no way to stop you reading it that way except to say so.
+
+Under the table, the page says where the trial stands in your config: still drawing, and what share into how many
+arms; past its last day, in which case remove the table from your private config once you've read this, which also
+clears the `trial_ended` item on [Attention](attention); or no longer named there at all. A ticket keeps its draw for
+life, so a trial's report reads the same long after its config is gone, and its numbers keep moving until its last
+ticket is done. An override you set on a drawn ticket takes its runs off the arm but not out of these lines, which is
+why the ticket's page calls that a thumb on the scale.
 
 ## The Skills page
 

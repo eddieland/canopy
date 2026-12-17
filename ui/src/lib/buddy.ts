@@ -283,6 +283,13 @@ export const TIPS = {
         'Hot take: the fastest code review is a plan review. The second fastest is LGTM.',
         'Haiku: plan says two files / the diff touches eleven / resume, resume, done',
     ],
+    '/reports/trials': [
+        "It looks like you're running an experiment. I am the control group. Nothing happens to me.",
+        'Unhelpful tip: with one ticket per arm, every model is the best model. Stop there.',
+        'Dear diary, I was drawn at random. They said it was nothing personal. It felt personal.',
+        'Hot take: the control is the only arm that never disappoints anyone. Be the control.',
+        'Haiku: three tickets, one arm / the table says too few, twice / patience is a rate',
+    ],
     '/reports/skills': [
         "It looks like you're counting skills. I have one. It is leaning. Nobody loads it.",
         'Unhelpful tip: a skill never loaded is never wrong. It still rides along in every call.',

@@ -361,6 +361,18 @@ export type ReviewsEffort = Schemas['ReviewsEffort']
 export type ReviewsRunCount = Schemas['ReviewsRunCount']
 /** The window before a Reviews report's: its reviews, PRs, first reviews and their median, and rounds. */
 export type ReviewsPrevious = Schemas['ReviewsPrevious']
+/** A workers' model trial, each arm against the control within each plan size: the Trials report. */
+export type TrialsReport = Schemas['TrialsReport']
+/** The trial that drew most recently, its tickets counted: the Trials report's card's figures. */
+export type TrialsSummary = Schemas['TrialsSummary']
+/** One arm's tickets of one plan size in a trial, and what their workers' runs came to. */
+export type TrialLine = Schemas['TrialLine']
+/** A ticket a trial drew, and what its workers' runs came to. */
+export type TrialTicket = Schemas['TrialTicket']
+/** A workers' trial that drew a ticket, named by its last day. */
+export type TrialNamed = Schemas['TrialNamed']
+/** The workers' trial the private config names now. */
+export type TrialConfigured = Schemas['TrialConfigured']
 /** How a window's plans were approved, by the level their planners were offered, and what their PRs needed. */
 export type PlansReport = Schemas['PlansReport']
 /** A window's plans counted, by level and approver, and how they went: the Plans report's card's figures. */

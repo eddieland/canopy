@@ -65,6 +65,7 @@ export const ROUTES = [
     'reports/connectors',
     'reports/reviews',
     'reports/plans',
+    'reports/trials',
     'reports/skills',
     'reports/tools',
     'settings',
