@@ -19,6 +19,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy reply chore:NAME TEXT` | A note the chore's next runs follow, such as a finding to leave out until a date. |
 | `canopy dismiss chore:NAME ID...` | Keeps findings off the attention list until the chore stops reporting them; `--undo`. |
 | `canopy dismiss review:ID N...` | Holds a review's findings back from workers and the overseer; `--undo`. |
+| `canopy hide KEY... [--for DURATION]` | Keeps a ticket's items off the attention list and out of notifications, for a while or until `--undo`; the loop works it as before. |
 | `canopy send review:ID N...` | Sends findings to a worker: a reply on the review's ticket, the operator's go-ahead. |
 | `canopy start URL --review` | Reviews another's PR once, at its head; nothing is posted. `--notes TEXT`: what to look at; `--persona NAME`: its voice, again for one review in each. |
 | `canopy stop URL` | Ends a PR's review request; a running review finishes. `canopy show URL` shows it and its reviews. |

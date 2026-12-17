@@ -32,6 +32,8 @@ import { useDismissFinding } from '@/components/dismiss-finding'
 import { EpicLink } from '@/components/epic-link'
 import { FeedbackPlanWaits } from '@/components/feedback-plan-card'
 import { GrantLimits } from '@/components/grant-limits'
+import { HiddenTickets, HiddenTicketsCount } from '@/components/hidden-tickets'
+import { useHideTicket } from '@/components/hide-ticket'
 import { Leaf } from '@/components/leaf'
 import { LeftBeforeMerge } from '@/components/left-feedback'
 import { LessonsDue, LessonsWrong, ProposalsWaiting } from '@/components/memory-attention'
@@ -196,9 +198,13 @@ function AttentionPage() {
             {items !== undefined && items.length === 0 && !clearing ? (
                 // The page's arrival (`stagger`) brings the all clear in only after the last item's exit, which earned
                 // it: a read that finds the list empty just shows it.
-                <div className={cn(!cleared && 'animate-none!')}>
-                    <EmptyAttention />
-                </div>
+                <>
+                    {/* With no list to sit under, the hidden tickets are named here: a hide's all clear is not one. */}
+                    <HiddenTickets />
+                    <div className={cn(!cleared && 'animate-none!')}>
+                        <EmptyAttention />
+                    </div>
+                </>
             ) : (
                 // Side by side from 48rem of the page's width; under it, the list and the item take turns, full width.
                 <div ref={pane} className="@container">
@@ -234,6 +240,7 @@ function AttentionPage() {
                                             {items?.length}
                                         </span>
                                     </span>
+                                    <HiddenTicketsCount />
                                 </PanelHeader>
                                 {items === undefined ? (
                                     <PanelLoading query={attention} className="min-h-40" />
@@ -676,6 +683,10 @@ function Head({
     body?: ReactNode
     links?: boolean
 }) {
+    // A ticket's item, which `canopy hide` takes off the list with the ticket's others; a running run's question is
+    // its run's, and stays.
+    const hides = item.ticket_key !== null && item.run === null && item.review === null
+    const hide = useHideTicket(hides ? item.ticket_key : null)
     return (
         <div className="flex flex-col gap-2 border-b p-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -688,6 +699,7 @@ function Head({
                 </span>
                 <Age at={item.since} className="ml-auto" />
                 {action}
+                {hide.button}
             </div>
             {body ?? (
                 <p className="text-sm wrap-break-word whitespace-pre-wrap">
@@ -700,6 +712,7 @@ function Head({
                 </p>
             )}
             {notice}
+            {hide.notice}
         </div>
     )
 }
