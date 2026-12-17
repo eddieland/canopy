@@ -80,6 +80,9 @@ def record(
             review_query_result=(
                 None if observed.review_query_result is None else json.dumps(list(observed.review_query_result))
             ),
+            fetch_seconds=observed.fetch_seconds,
+            record_seconds=observed.record_seconds,
+            changed=None if observed.changed is None else json.dumps(dict(sorted(observed.changed.items()))),
         ).run(conn)
     run_metrics.counted("canopy.connector.runs", kind=kind, status=observed.status)
     return int(cur.lastrowid or 0)
