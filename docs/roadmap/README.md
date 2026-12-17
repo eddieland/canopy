@@ -113,6 +113,7 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
   not started.
 - [M74. The planner recommends a split](M74-the-planner-recommends-a-split.md): in progress.
 - [M75. Chores in steps](M75-chores-in-steps.md): not started.
+- [M76. A PR's size by kind of file, sent to sinks](M76-a-prs-size-by-kind-of-file.md): not started.
 
 ## Deferred, with the trigger that would unblock each
 
