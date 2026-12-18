@@ -395,23 +395,26 @@ class _Polls:
     def ticked(self, outcome: tick.Outcome) -> float:
         """Note that the tick that ended with `outcome` has just ended, and read what it left for the polls after it.
 
-        It ran the connectors, unless its reconcile failed, so the next poll waits. Whether it read every source whole
+        It ran the connectors, unless its reconcile failed, so the next poll waits; one that took every source's read
+        from a poll ran none, so the next poll is due from that poll's (DESIGN §6). Whether it read every source whole
         is where the polls go on from, and what a tick would record and list now is what they are compared with.
 
         Returns:
             The time, on `clock`.
         """
-        self.last = self.delivered = self.clock()
+        ctx = self.settings.ctx
+        now = self.delivered = self.clock()
+        if outcome.tick_id is None or not connector_runs.ran_none(ctx.conn, outcome.tick_id):
+            self.last = now
         if self.backlog is not None:
             self.backlog.ticked()
-        ctx = self.settings.ctx
         self.woke = False
         whole = None if outcome.tick_id is None else connector_runs.read_whole(ctx.conn, outcome.tick_id)
         if whole is not None:
             self.failing = not whole
         # With no source, no poll reads anything to compare.
         self.seen = self._outlook(ctx) if ctx.config.connect.named() else None
-        return self.last
+        return now
 
     def step(self) -> None:
         """Read the config again if asked to, as every step of a wait does, then poll if one is due and not paused.

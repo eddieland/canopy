@@ -28,6 +28,7 @@ from canopy.runtime.watch import Watch
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
+    from canopy.infra import procs
     from canopy.runtime.implementation import Version
     from canopy.runtime.report import Called
 
@@ -53,6 +54,39 @@ ENDED: Final = (
 _WORD_RE: Final = re.compile(r"[a-z][a-z_]{0,39}")
 #: How many groups a value may name: more than any contract has.
 _MAX_GROUPS: Final = 20
+
+
+def killed(who: str, done: procs.Result, *, minutes: int, stall_minutes: int) -> str:
+    """What a run's note says when canopy killed it, `done`: `who` was stopped, went quiet, or timed out.
+
+    Args:
+        who: The run's agent as the note names it, such as `the worker`.
+        done: Its process, killed at its timeout, at `runtime.stall_minutes` (`stalled`), or by what read its output
+            (`stopped`, such as at `runtime.max_run_cost_usd`).
+        minutes: The run's timeout.
+        stall_minutes: `runtime.stall_minutes`.
+
+    Returns:
+        The note, which tells a stop or a silence from a full timeout, so `canopy health` groups them apart.
+    """
+    if done.stopped is not None:
+        return f"{who} was {done.stopped}"
+    if done.stalled:
+        return f"{who} printed nothing for {stall_minutes} minute{'' if stall_minutes == 1 else 's'}"
+    return f"{who} timed out after {minutes} minutes"
+
+
+def exit_lines(who: str, done: procs.Result) -> str:
+    """The lines a run log ends `who`'s process with: its exit, and the longest it printed nothing.
+
+    Returns:
+        The exit line, ` (stopped)`, ` (stalled)`, or ` (timed out)` when canopy killed it, then for a process whose
+        output streamed, the longest silence in whole seconds, for an operator choosing `runtime.stall_minutes`.
+    """
+    lines = f"--- {who} exit {done.returncode}{done.killed} ---\n"
+    if done.longest_quiet is not None:
+        lines += f"--- {who} longest silence {round(done.longest_quiet)}s ---\n"
+    return lines
 
 
 # Compared by identity: a contract is one of a few constants, and so the key its inputs are kept by.

@@ -35,6 +35,7 @@ from canopy.core import (
     conversation,
     db,
     epics,
+    hides,
     notice,
     passed_reviews,
     pause,
@@ -744,6 +745,48 @@ def _grant_reviews(ctx: Context, subject: Ref, *, repo: str | None, runs: int) -
         f"{subject} has had {granted.runs} review runs, and may now have {granted.limit}. "
         "The next tick decides whether to review it.",
     )
+    return 0
+
+
+@click.command("hide")
+@click.argument("keys", nargs=-1, required=True, metavar="KEY...")
+@click.option(
+    "--for",
+    "duration",
+    metavar="DURATION",
+    help="How long the hide lasts, such as 90m, 4h, or 2d; without it, until you take it back.",
+)
+@click.option("--undo", is_flag=True, help="Take the hides back: the tickets' items are listed again.")
+@click.pass_context
+def cmd_hide(click_ctx: click.Context, keys: tuple[str, ...], duration: str | None, *, undo: bool) -> int:
+    """Hide tickets from the attention list, for a while or until you take it back.
+
+    None of a hidden ticket's items is listed or notified, whatever raises them, new ones included. The loop works the
+    ticket as before; only the list changes. When a hide lapses or is taken back, the items still open are listed
+    again, and your sinks hear of them as new. Hiding a hidden ticket replaces its hide. `canopy status` names the
+    tickets hidden.
+    """
+    _operator("hide")
+    if undo and duration is not None:
+        raise click.UsageError("--undo takes no --for")
+    refs = [_ref(key, "hide") for key in dict.fromkeys(keys)]
+    ctx = open_context(click_ctx)
+    log = logs.for_tick(None)
+    try:
+        minutes = notice.parse_duration(duration) if duration is not None else None
+        for ref in refs:
+            if undo:
+                held = hides.unhide(ctx.conn, ref)
+                log.info("ticket unhidden", extra={"subject": str(ref), "held": held, "channel": CLI})
+                click.echo(f"{ref} is listed again." if held else f"{ref} was not hidden.")
+                continue
+            found = hides.hide(ctx.conn, ref, minutes=minutes, channel=CLI)
+            log.info("ticket hidden", extra={"subject": str(ref), "until": found.until, "channel": CLI})
+            until = f"until {found.until}" if found.until is not None else f"until `canopy hide {ref} --undo`"
+            click.echo(f"{ref} is hidden from the attention list {until}. The loop works it as before.")
+    except conversation.Refused as r:
+        raise CliError(f"hide refused ({r.guard}): {r.reason}") from None
+    attention.write(ctx, log)
     return 0
 
 
