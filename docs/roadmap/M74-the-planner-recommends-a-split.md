@@ -87,6 +87,7 @@ start; and `canopy start KEY --pieces`, or `Start the N left` on the parent's pa
 the order filed, as `canopy start` starts one, never work found outside the ticket, refused inside any run. Chosen
 conservatively, for the operator to change: a private ticket's split is refused, so its plan is approved whole (Open, A
 private ticket's pieces); whether a split is approved does not change while the ticket's `implement` or `resume` runs;
-and the plan's card on the ticket's page approves whole only. Learned: a started piece waits on the one before it only
-by the overseer's judgment, since no code guard holds a private ticket behind its blockers. Stage 2 is built but for the
+and the plan's card on the ticket's page approves whole only. Learned: a started piece waited on the one before it
+only by the overseer's judgment, so the operator had a private ticket derive `blocked` from the tracker's last read of
+its blockers, as a public one does; one never read holds none. Stage 2 is built but for the
 Open points on the parent's end and pieces filed twice, which stay the operator's; then the live check in Accept.

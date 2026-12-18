@@ -337,8 +337,7 @@ def _start_pieces(click_ctx: click.Context, subject: Ref) -> int:
     click.echo(f"Started {count} of {subject}'s split, in the order filed: {' then '.join(started)}.")
     click.echo("Each is worked privately, as any ticket you start: workers read it and write nothing to it.")
     click.echo(
-        "Each is blocked by the one before it in the tracker. For a started ticket that order is the overseer's to "
-        "keep: canopy holds no private ticket for its blockers in code.",
+        "Each is blocked by the one before it in the tracker, and waits while the tracker last read that one open.",
     )
     click.echo("The next tick picks them up. Follow each with `canopy show`; answer questions with `canopy reply`.")
     return 0

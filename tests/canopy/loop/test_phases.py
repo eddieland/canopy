@@ -633,6 +633,47 @@ def test_a_private_ticket_needs_a_human_from_the_journal_alone(canopy_env: Canop
     )
 
 
+@pytest.mark.parametrize(
+    ("observed_as", "phase"),
+    [("open", Phase.BLOCKED), ("closed", Phase.READY), (None, Phase.READY)],
+    ids=["blocker-open", "blocker-closed", "blocker-unread"],
+)
+def test_a_private_ticket_is_blocked_while_the_tracker_last_read_a_blocker_open(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    observed_as: str | None,
+    phase: Phase,
+) -> None:
+    """A started ticket waits on its blockers as a public one does, read from the tracker; one never read holds none."""
+    seen(conn, canopy_env)
+    conn.execute(
+        "INSERT INTO starts (subject_kind, subject_id, status, started_at, channel) "
+        "VALUES ('ticket', ?, 'started', ?, 'cli')",
+        (KEY, FRESH),
+    )
+    observe_ticket(conn, blockers=["PROJ-9"])
+    if observed_as is not None:
+        observe_ticket(conn, "PROJ-9", state=observed_as, labels={})
+    branches_read(conn)
+    conn.commit()
+    [own] = [d for d in derived(canopy_env) if d.ticket_key == KEY and d.repo is None]
+    assert own.phases == (phase,)
+
+
+def test_a_private_ticket_the_tracker_never_read_is_ready(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """A private ticket's row is the journal's, so with no observation of it there is no blocker to wait on."""
+    seen(conn, canopy_env)
+    conn.execute(
+        "INSERT INTO starts (subject_kind, subject_id, status, started_at, channel) "
+        "VALUES ('ticket', ?, 'started', ?, 'cli')",
+        (KEY, FRESH),
+    )
+    branches_read(conn)
+    conn.commit()
+    [own] = [d for d in derived(canopy_env) if d.ticket_key == KEY and d.repo is None]
+    assert own.phases == (Phase.READY,)
+
+
 def test_an_untrusted_review_waits_on_an_operator_reply_and_no_verbs_instruction(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,

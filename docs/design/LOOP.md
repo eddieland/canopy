@@ -234,7 +234,9 @@ a subject no source observes keep their claims, checked again by the worker (D05
 
 A private ticket (§22) needs no label, and its own phases come from the journal: `needs_human` when its latest run
 ended `blocked` with no operator message after it, `human_replied` when an operator message is newer than its message
-cursor. Its PR phases are as above.
+cursor. It is `blocked` while the tracker's last read of it names a blocker last read open, as a public ticket is, so
+a split's pieces started together keep their order (§25); unread, it waits on none, since its row waits on no read.
+Its PR phases are as above.
 
 Cursors (`comment`, `review`, `ci`, and a private ticket's `message`) hold the newest item of each kind the loop has
 handled; "newer than cursor" means not handled yet. The comment cursor is the ticket's; the review and ci cursors are
