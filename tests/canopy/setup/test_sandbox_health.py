@@ -144,6 +144,34 @@ def test_the_repositories_sandbox_repos_names_are_said(
     assert lines[9:] == ["  worker.json, review.json, setup.json load"]
 
 
+@pytest.mark.usefixtures("machine")
+def test_runtime_sandbox_puts_every_command_in_its_roles_template(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    canopy_env.configure(
+        canopy_env.user_file,
+        {
+            "runtime": {"sandbox": True, "setup_cmd": "sh -c true"},
+            "chores": {"deps": {"prompt": "~/deps.md", "every_minutes": 60, "cmd": "deps-check {prompt}"}},
+        },
+    )
+
+    assert health(capsys) == [
+        "Sandbox, by the config in force (! outside it, or what keeps a run from starting in it):",
+        "  overseer        overseer.json",
+        "  worker          worker.json",
+        "  private worker  worker.json",
+        "  planner         worker.json",
+        "  reviewer        review.json",
+        "  chore           chore.json",
+        "  chore deps      chore.json",
+        "  setup           setup.json",
+        f"  srt {sandbox.pinned_version()}, as pinned",
+        "  overseer.json, worker.json, review.json, chore.json, setup.json load",
+    ]
+
+
 def test_an_srt_off_the_pin_and_a_template_a_run_would_refuse_are_flagged(
     machine: Machine,
     canopy_env: CanopyEnv,

@@ -7,7 +7,6 @@ canopy writes nothing into a code repository (D016).
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -55,19 +54,18 @@ Branch protection canopy relies on (TRUST_MODEL §7). Configure it on the reposi
   - Workers push only to branches under {prefix}; nothing else should be pushable by the loop.
 """
 
-#: The wrapper canopy installs beside itself, and the prefix it gives a worker run's commands (DESIGN §24).
-SANDBOX_WRAPPER: Final = config.SANDBOX_WRAPPER
-SANDBOX_PREFIX: Final = f"{SANDBOX_WRAPPER} worker --read {config.DEFINITIONS_DIR} --"
+#: The line that starts every run in the sandbox, each in its role's template (DESIGN §24).
+SANDBOX_LINE: Final = "sandbox = true"
 SANDBOX_SUGGESTION: Final = """\
-Optional: run workers in a sandbox, so a steered worker cannot read your secrets or change canopy's config. Run
+Optional: run every agent in a sandbox, so a steered one cannot read your secrets or change canopy's config. Run
 `canopy sandbox setup` (https://github.com/eddieland/canopy/blob/main/docs/SANDBOX.md), then set this in
-{user_file}, which prefixes worker_cmd, private_worker_cmd, and plan_cmd:
+{user_file}, which starts the overseer, workers, setup, reviews, and chores in the sandbox:
   [runtime]
   {line}
 """
 #: What `canopy sandbox setup` prints instead, having just done that.
 SANDBOX_NEXT: Final = """\
-Then set this in {user_file}, which prefixes worker_cmd, private_worker_cmd, and plan_cmd
+Then set this in {user_file}, which starts the overseer, workers, setup, reviews, and chores in the sandbox
 (https://github.com/eddieland/canopy/blob/main/docs/SANDBOX.md, step 5):
   [runtime]
   {line}
@@ -104,27 +102,21 @@ def ssh_push_urls(runner: procs.Runner, clone: Path) -> list[str]:
 
 
 def sandbox_suggestion(runtime: config.Runtime, user_file: Path, *, text: str = SANDBOX_SUGGESTION) -> str:
-    """Return how to sandbox workers: `runtime.worker_cmd_prefix` behind `canopy-sandbox`'s, as a line of `user_file`.
+    """Return how to sandbox every run: `runtime.sandbox`, as a line of `user_file`.
 
     `text` says it, with `{user_file}` and `{line}` in it: `canopy init`'s, by default.
 
     Printed, never written: the sandbox is opt-in, and needs `canopy sandbox setup` run first (DESIGN §24).
 
     Returns:
-        The text to print, or "" when `worker_cmd` already runs through `canopy-sandbox`, by its prefix or its own,
-        or `runtime.sandbox_repos` chooses the repositories whose runs do.
+        The text to print, or "" when runs are sandboxed already: by `runtime.sandbox`, by `runtime.sandbox_repos`, or
+        by a prefix of the operator's on `worker_cmd`, which config would refuse beside `runtime.sandbox`.
     """
-    if runtime.sandbox_repos:
+    if runtime.sandbox or runtime.sandbox_repos:
         return ""
-    if Path(config.command_words(runtime.worker_template(runtime.worker_cmd))[0]).name == SANDBOX_WRAPPER:
+    if config.starts_sandboxed(runtime.worker_template(runtime.worker_cmd)):
         return ""
-    value = " ".join(part for part in (SANDBOX_PREFIX, runtime.worker_cmd_prefix) if part)
-    line = f"worker_cmd_prefix = '{value}'"
-    # A prefix TOML reads from a basic string can hold what a literal one cannot: a quote, a control character.
-    with contextlib.suppress(tomllib.TOMLDecodeError):
-        if tomllib.loads(line)["worker_cmd_prefix"] == value:
-            return text.format(user_file=user_file, line=line)
-    return text.format(user_file=user_file, line=f"worker_cmd_prefix = {json.dumps(value, ensure_ascii=False)}")
+    return text.format(user_file=user_file, line=SANDBOX_LINE)
 
 
 @dataclass

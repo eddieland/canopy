@@ -455,7 +455,8 @@ such as a shipped migration, may still cite one, and git history has its text.
 ## D118. The sandbox is an opt-in prefix on the command templates, and the boundary for the runs it wraps
 
 - The harness never learns whether a run is sandboxed, beyond adding the prefix itself for a repository the private
-  `runtime.sandbox_repos` names (the operator's ask, 2026-10-23); it passes only `CANOPY_GIT_OBJECTS`, which an
+  `runtime.sandbox_repos` names (the operator's ask, 2026-10-23), or for every run under the private `runtime.sandbox`
+  (#2314); it passes only `CANOPY_GIT_OBJECTS`, which an
   unsandboxed run ignores. Every agent command can be wrapped, the overseer's too, since the tick starts every run it
   asks for (DESIGN §40); its role writes, of the state, the journal's files alone.
 - What the harness runs on the host after a run (git, treehouse) reads nothing a sandboxed run can write (TRUST_MODEL

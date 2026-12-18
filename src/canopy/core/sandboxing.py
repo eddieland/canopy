@@ -1,8 +1,10 @@
-"""Which runs canopy puts in the sandbox itself: those in the repositories `runtime.sandbox_repos` names (DESIGN §24).
+"""Which runs canopy puts in the sandbox itself: every run, or those in some repositories (DESIGN §24).
 
-A run in one of them starts in `canopy-sandbox`, the wrapper canopy installs beside itself, with the role that picks
-its policy template, as the prefix in DESIGN §24 would start it. A joint run whose repositories disagree is refused at
-dispatch (`mixed`); one that disagrees by the time it runs, after the config changed, is sandboxed.
+`runtime.sandbox` puts every run there, and `runtime.sandbox_repos` those in the repositories it names. Such a run
+starts in `canopy-sandbox`, the wrapper canopy installs beside itself, with the role that picks its policy template, as
+the prefix in DESIGN §24 would start it. `sandbox_repos` reaches the runs that have a repository: a worker run's,
+setup's, and a review's; `sandbox` reaches the overseer's and the chores' too. A joint run whose repositories disagree
+is refused at dispatch (`mixed`); one that disagrees by the time it runs, after the config changed, is sandboxed.
 """
 
 from __future__ import annotations
@@ -19,8 +21,8 @@ from canopy.core import config
 #: run's directory first on the import path.
 WRAPPER: Final = Path(sys.executable).parent / config.SANDBOX_WRAPPER
 
-#: The wrapper's roles canopy starts a run in: a worker run's, `setup_cmd`'s, and a review's.
-type Role = Literal["worker", "setup", "review"]
+#: The wrapper's roles canopy starts a run in: a worker run's, `setup_cmd`'s, a review's, a chore's, and the overseer's.
+type Role = Literal["worker", "setup", "review", "chore", "overseer"]
 
 #: The role `runtime.sandbox_repos` starts each command in, by what it starts, as `canopy config commands` names it: a
 #: worker run's commands, setup, and the reviewer. `canopy config commands` and `canopy health` both read it.
@@ -31,6 +33,22 @@ COMMAND_ROLES: Final[Mapping[str, Role]] = {
     "reviewer": "review",
     "setup": "setup",
 }
+#: The role `runtime.sandbox` starts each command in: those, the overseer, and every chore, by `runtime.chore_cmd` or,
+#: as `chore <name>`, its own.
+EVERY_RUN_ROLES: Final[Mapping[str, Role]] = {**COMMAND_ROLES, "overseer": "overseer", "chore": "chore"}
+
+
+def role_of(runtime: config.Runtime, what: str) -> Role | None:
+    """Return the role canopy starts the command `what` in, as `canopy config commands` names it, by the config alone.
+
+    Returns:
+        Its role, or None when canopy adds no wrapper to it: no switch is on, or `sandbox_repos` reaches no such run.
+    """
+    if runtime.sandbox:
+        return EVERY_RUN_ROLES.get("chore" if what.startswith("chore ") else what)
+    if runtime.sandbox_repos:
+        return COMMAND_ROLES.get(what)
+    return None
 
 
 def wrap(
@@ -40,10 +58,11 @@ def wrap(
     argv: Sequence[str],
     definitions_dir: Path | None = None,
 ) -> list[str]:
-    """Return `argv` behind the wrapper, as `role`, when a repository in `repos` is sandboxed; else `argv` as it is.
+    """Return `argv` behind the wrapper, as `role`, when the run is sandboxed (`sandboxed`); else `argv` as it is.
 
     `definitions_dir` is canopy's agent definitions, which the wrapper lets the run read (D040); setup runs no agent and
-    takes none. A repository that is None, a review's in a workspace of one, is never sandboxed.
+    takes none. A run with no repository, the overseer's or a chore's, passes none, and is sandboxed only by
+    `runtime.sandbox`.
 
     Returns:
         The words to run.
@@ -55,8 +74,12 @@ def wrap(
 
 
 def sandboxed(runtime: config.Runtime, repos: Iterable[str | None]) -> bool:
-    """Return whether any of `repos` is one `runtime.sandbox_repos` names."""
-    return any(repo in runtime.sandbox_repos for repo in repos)
+    """Return whether a run in `repos` is sandboxed.
+
+    Every run is, by `runtime.sandbox`; else one in a repository `runtime.sandbox_repos` names. A repository that is
+    None, a review's in a workspace of one, is named by none.
+    """
+    return runtime.sandbox or any(repo in runtime.sandbox_repos for repo in repos)
 
 
 def mixed(runtime: config.Runtime, repos: Sequence[str]) -> str | None:
@@ -65,8 +88,10 @@ def mixed(runtime: config.Runtime, repos: Sequence[str]) -> str | None:
     One run is one command, so it runs in one sandbox or none.
 
     Returns:
-        The refusal's reason, or None when every repository agrees.
+        The refusal's reason, or None when every repository agrees, as every one does under `runtime.sandbox`.
     """
+    if runtime.sandbox:
+        return None
     inside = [repo for repo in repos if repo in runtime.sandbox_repos]
     outside = [repo for repo in repos if repo not in runtime.sandbox_repos]
     if not inside or not outside:

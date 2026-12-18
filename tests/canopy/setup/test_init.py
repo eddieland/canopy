@@ -1,6 +1,4 @@
 import contextlib
-import json
-import shlex
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -222,7 +220,7 @@ def test_init_warns_about_copies_of_canopys_agents(canopy_env: CanopyEnv, capsys
     assert old.exists()
 
 
-def test_init_suggests_a_sandbox_prefix_and_writes_none(
+def test_init_suggests_the_sandbox_switch_and_writes_none(
     canopy_env: CanopyEnv,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -230,18 +228,14 @@ def test_init_suggests_a_sandbox_prefix_and_writes_none(
     assert main(["init"]) == 0
     out = capsys.readouterr().out
 
-    assert "Optional: run workers in a sandbox" in out
-    suggested = _suggested_prefix(out)
-    assert shlex.split(suggested) == SANDBOX_PREFIX
+    assert "Optional: run every agent in a sandbox" in out
+    suggested = tomllib.loads(out[out.index("  [runtime]\n") :])["runtime"]
+    assert suggested == {"sandbox": True}
     assert canopy_env.user_file.read_text() == before
 
-    # The suggestion is a prefix the config accepts, and every command a worker run starts goes through the wrapper.
-    canopy_env.write_user(
-        before.replace("\n[runtime]\n", f"\n[runtime]\nworker_cmd_prefix = {json.dumps(suggested)}\n"),
-    )
-    runtime = load(canopy_env.root, canopy_env.user_file).runtime
-    for template in (runtime.worker_cmd, runtime.private_worker_cmd, runtime.plan_cmd):
-        assert shlex.split(runtime.worker_template(template)) == [*SANDBOX_PREFIX, *shlex.split(template)]
+    # The suggestion is a key the config accepts beside the templates init wrote.
+    canopy_env.write_user(before.replace("\n[runtime]\n", "\n[runtime]\nsandbox = true\n"))
+    assert load(canopy_env.root, canopy_env.user_file).runtime.sandbox
 
 
 @pytest.mark.parametrize(
@@ -249,6 +243,8 @@ def test_init_suggests_a_sandbox_prefix_and_writes_none(
     [
         "\nworker_cmd = '/opt/bin/canopy-sandbox worker --read {definitions_dir} -- env",
         "\nworker_cmd_prefix = '/opt/bin/canopy-sandbox worker --read {definitions_dir} --'\nworker_cmd = 'env",
+        "\nsandbox_repos = ['api']\nworker_cmd = 'env",
+        "\nsandbox = true\nworker_cmd = 'env",
     ],
 )
 def test_init_suggests_nothing_once_workers_are_sandboxed(
@@ -260,32 +256,13 @@ def test_init_suggests_nothing_once_workers_are_sandboxed(
     assert main(["init"]) == 0
     out = capsys.readouterr().out
     assert "Branch protection" in out
-    assert "Optional: run workers in a sandbox" not in out
+    assert "Optional: run every agent in a sandbox" not in out
 
 
-@pytest.mark.parametrize(
-    "prefix",
-    [
-        "",
-        "nice -n 10",
-        # What a TOML literal string cannot hold, so the suggestion falls back to a basic one.
-        'env SEP="\'"',
-        'env SEP="\x07"',
-    ],
-)
-def test_sandbox_suggestion_puts_the_wrapper_before_the_prefix(prefix: str, tmp_path: Path) -> None:
-    out = sandbox_suggestion(config.Runtime(worker_cmd_prefix=prefix), tmp_path / "config.toml")
+def test_sandbox_suggestion_names_the_user_file(tmp_path: Path) -> None:
+    out = sandbox_suggestion(config.Runtime(worker_cmd_prefix="nice -n 10"), tmp_path / "config.toml")
     assert str(tmp_path / "config.toml") in out
-    assert shlex.split(_suggested_prefix(out)) == [*SANDBOX_PREFIX, *shlex.split(prefix)]
-
-
-SANDBOX_PREFIX: Final = ["canopy-sandbox", "worker", "--read", "{definitions_dir}", "--"]
-
-
-def _suggested_prefix(out: str) -> str:
-    """Read the `worker_cmd_prefix` that init suggests, from the `[runtime]` table it prints."""
-    value: str = tomllib.loads(out[out.index("  [runtime]\n") :])["runtime"]["worker_cmd_prefix"]
-    return value
+    assert "  [runtime]\n  sandbox = true\n" in out
 
 
 def test_init_needs_provider_when_not_interactive(empty: Path, capsys: pytest.CaptureFixture[str]) -> None:

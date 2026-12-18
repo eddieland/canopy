@@ -119,6 +119,26 @@ def test_the_commands_a_sandboxed_repositorys_runs_start_follow_wrapped(
     assert found["setup in api, web"]["argv"] == [wrapper, "setup", "--", "make"]
 
 
+def test_under_runtime_sandbox_every_command_shows_wrapped_in_its_role(
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    canopy_env.configure(canopy_env.private_file, {"runtime": {"sandbox": True, "setup_cmd": "make"}})
+    assert main(["config", "commands", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    found = {c["role"]: c for c in data["commands"]}
+    wrapper = str(sandboxing.WRAPPER)
+    read = ["--read", data["definitions_dir"], "--"]
+
+    # Each command once, as canopy starts it: no copy left outside the sandbox to read past.
+    assert list(found) == ["overseer", "worker", "private worker", "planner", "reviewer", "chore", "setup"]
+    roles = {"overseer": "overseer", "private worker": "worker", "reviewer": "review", "chore": "chore"}
+    for role, as_role in roles.items():
+        assert found[role]["argv"][:5] == [wrapper, as_role, *read], role
+        assert found[role]["keys"][0] == {"key": "runtime.sandbox", "set_in": "private"}
+    assert found["setup"]["argv"] == [wrapper, "setup", "--", "make"]
+
+
 def test_the_text_quotes_each_command_for_a_shell(canopy_env: CanopyEnv, capsys: pytest.CaptureFixture[str]) -> None:
     canopy_env.configure(canopy_env.private_file, {"runtime": {"plan_cmd": PLAN_CMD}})
     assert main(["config", "commands"]) == 0

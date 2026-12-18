@@ -31,8 +31,8 @@ A write the policy refuses under `$HOME` may look as if it worked: `srt` puts an
 directory, and what is written there is gone when the run ends. Nothing reaches the host.
 
 What it does not cover: a worker can still send anything to a host you allowed, with the credentials it has, such as
-your GitHub token; the overseer is not wrapped yet ([The overseer](#the-overseer)); and the sandbox shares the kernel,
-so it is no defense against an exploit written to escape it (DESIGN §24).
+your GitHub token; the overseer is wrapped only once you turn it on ([The overseer](#the-overseer)); and the sandbox
+shares the kernel, so it is no defense against an exploit written to escape it (DESIGN §24).
 
 You log in once, as without a sandbox: each run's OpenCode starts with a copy of your OpenCode logins, and a token it
 refreshes comes back to yours (section 2).
@@ -103,7 +103,7 @@ template for its role from `$XDG_CONFIG_HOME/canopy/sandbox/` (`~/.config/canopy
 | `setup.json` | `setup_cmd` |
 | `chore.json` | `chore_cmd` and each chore's own `cmd` |
 | `review.json` | `review_cmd` |
-| `overseer.json` | `overseer_cmd`, once canopy takes the prefix there ([The overseer](#the-overseer)) |
+| `overseer.json` | `overseer_cmd` ([The overseer](#the-overseer)) |
 
 It runs the `srt` in `~/.local/share/canopy/sandbox-runtime/` (under `$XDG_DATA_HOME` when that is set), or else the
 first on `PATH`. It drops every relative entry from `PATH`, so `git`, and any other `srt`, must be on `PATH` through
@@ -214,10 +214,28 @@ gh auth setup-git    # or any credential helper
 
 `canopy workspace sync` warns about every push URL git would reach over SSH, after `insteadOf` rewrites.
 
-## 5. Prefix the commands
+## 5. Turn it on
 
-In `~/.config/canopy/config.toml`, never a workspace file (TRUST_MODEL T7), put `canopy-sandbox`, its role, and `--`
-before each command. `--read {definitions_dir}` lets the agent read canopy's agent definitions (D040).
+In `~/.config/canopy/config.toml`, or the workspace's private file, never a workspace file (TRUST_MODEL T7), set one
+key, which `canopy init` prints:
+
+```toml
+[runtime]
+sandbox = true
+```
+
+canopy then starts every run in `canopy-sandbox` itself, each with its role from the table in section 2: the
+overseer, a worker run's commands, `setup_cmd` and `pools.idle_cmd`, a review, and every chore, one with a `cmd` of its
+own too. It runs the wrapper by its absolute path beside canopy's own Python, so a relative `PATH` entry cannot find a
+branch's file in its place, and passes it `--read {definitions_dir}` for an agent's run. `canopy config commands`
+prints each command as canopy starts it. Leave the templates without a prefix: canopy refuses `sandbox` beside a
+template, or a chore's `cmd`, that already starts in `canopy-sandbox`, which would sandbox that run twice, and beside
+`sandbox_repos`.
+
+### Or prefix the commands yourself
+
+To wrap some commands and not others, put `canopy-sandbox`, its role, and `--` before each command instead.
+`--read {definitions_dir}` lets the agent read canopy's agent definitions (D040).
 `worker_cmd_prefix` goes before all three commands a worker run starts, `worker_cmd`, `private_worker_cmd`, and
 `plan_cmd`; `canopy init` prints its line.
 
@@ -247,7 +265,7 @@ setup_cmd = "canopy-sandbox setup -- sh -c 'pnpm install --frozen-lockfile'"
 
 ### Or sandbox some repositories only
 
-To sandbox the runs of some repositories and leave the rest as they are, name them instead of writing the prefixes,
+To sandbox the runs of some repositories and leave the rest as they are, name them instead of `sandbox` or the prefixes,
 also in `~/.config/canopy/config.toml` or the workspace's private file:
 
 ```toml
@@ -275,7 +293,7 @@ empty.
 The overseer reads the most hostile text the loop sees, ticket text, and without a sandbox its OpenCode permissions are
 its only limit. `overseer.json` is its policy, for the `overseer` role. Every run the overseer asks for is started by
 the tick once the overseer's run has ended (DESIGN §40), outside its sandbox, so no run inherits the overseer's policy
-or dies with it. The prefix is the same as the others':
+or dies with it. `sandbox = true` wraps it; by hand, the prefix is the same as the others':
 
 ```toml
 [runtime]
