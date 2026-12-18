@@ -8,14 +8,15 @@ read whole keeps the age of the read that did.
 
 Beside them, for the web UI's Connectors report, each source's runs over a window of local days, as `canopy health`
 reads its window (DESIGN §11): how they ended, a tick's apart from a poll's, how long they took against the source's
-timeout, the lines they recorded and canopy refused, each day's that read less than asked, and the newest of those.
+timeout, how a read's time split between fetching and recording, the lines they recorded, canopy refused, and found
+changed, each day's that read less than asked, and the newest of those.
 """
 
 from __future__ import annotations
 
 import json
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final, Literal, cast
 
@@ -41,8 +42,8 @@ _MINUTES: Final = sql.frag("max(coalesce((julianday(ended_at) - julianday(starte
 type _Observed = Literal["observed_tickets", "observed_prs"]
 #: The column naming each of its rows' subject.
 type _Subject = Literal["key", "url"]
-#: A run's lines by kind: those it recorded, or those canopy refused.
-type _Lines = Literal["recorded", "refused"]
+#: A run's lines by kind: those it recorded, those canopy refused, or the rows it left different.
+type _Lines = Literal["recorded", "refused", "changed"]
 
 
 def record(
@@ -80,6 +81,9 @@ def record(
             review_query_result=(
                 None if observed.review_query_result is None else json.dumps(list(observed.review_query_result))
             ),
+            fetch_seconds=observed.fetch_seconds,
+            record_seconds=observed.record_seconds,
+            changed=None if observed.changed is None else json.dumps(dict(sorted(observed.changed.items()))),
         ).run(conn)
     run_metrics.counted("canopy.connector.runs", kind=kind, status=observed.status)
     return int(cur.lastrowid or 0)
@@ -136,15 +140,27 @@ def query_result(conn: sqlite3.Connection) -> list[str]:
 def read_whole(conn: sqlite3.Connection, tick_id: int) -> bool | None:
     """Whether tick `tick_id` read every source whole: what the loop's polls after it go on from (DESIGN §39).
 
+    A poll the tick took as its read (DESIGN §6) counts as its run, and it read everything.
+
     Returns:
         True when each of its runs read everything it was asked, False when one did not, and None when it ran no
         source: none is configured, or its reconcile failed.
     """
-    query = sql.select("status").from_("connector_runs").where("tick_id = ?", tick_id)
+    query = sql.select("status").from_("connector_runs").where("tick_id = ? OR reused_by = ?", tick_id, tick_id)
     statuses = records.fetch_values(conn, ConnectorRunStatus, query)
     if not statuses:
         return None
     return all(status is ConnectorRunStatus.OK for status in statuses)
+
+
+def ran_none(conn: sqlite3.Connection, tick_id: int) -> bool:
+    """Whether tick `tick_id` took every source's read from a poll and ran none itself (DESIGN §6).
+
+    Returns:
+        True when it took at least one poll's read and made no run of its own.
+    """
+    runs = records.select(records.ConnectorRun)
+    return runs.where("reused_by = ?", tick_id).exists(conn) and not runs.where("tick_id = ?", tick_id).exists(conn)
 
 
 @dataclass(frozen=True)
@@ -235,6 +251,14 @@ class SourceRuns:
     recorded: Mapping[str, int]
     #: The lines canopy refused of its runs, by kind of line.
     refused: Mapping[str, int]
+    #: Its runs that measured their read: those that recorded a `tracker` or `vcs` read.
+    measured: int = 0
+    #: The mean seconds its connector took to print what it read, over the runs that measured it; None for none.
+    fetch_seconds: float | None = None
+    #: The mean seconds canopy took to check and record what it printed, over those runs; None for none.
+    record_seconds: float | None = None
+    #: The rows its runs left different from what the journal held, new and removed ones among them, by kind of line.
+    changed: Mapping[str, int] = field(default_factory=dict[str, int])
 
     @property
     def polls(self) -> int:
@@ -325,6 +349,7 @@ def between(conn: sqlite3.Connection, config: Config, start: datetime, end: date
         )
         recorded = _lines(conn, "recorded", since, until)
         refused = _lines(conn, "refused", since, until)
+        changed = _lines(conn, "changed", since, until)
         newest = (
             records.select(records.ConnectorRun)
             .where(*window)
@@ -339,7 +364,17 @@ def between(conn: sqlite3.Connection, config: Config, start: datetime, end: date
         since=since,
         until=until,
         days=spend.days_between(start, end),
-        sources=[_source_runs(tallies[name], lengths[name], configured.get(name), recorded, refused) for name in names],
+        sources=[
+            _source_runs(
+                tallies[name],
+                lengths[name],
+                configured.get(name),
+                recorded=recorded,
+                refused=refused,
+                changed=changed,
+            )
+            for name in names
+        ],
         per_day=_per_day(shorts, names, start, end),
         newest=newest,
         refusals=[r for name in names for r in sorted(refused.get(name, ()), key=lambda r: (-r.lines, r.line))],
@@ -432,7 +467,9 @@ def _tallies(conn: sqlite3.Connection, since: str, until: str) -> list[_Tally]:
         records.view(
             _Tally,
             "source, kind, max(id) AS newest, count(*) AS runs, sum(tick_id IS NOT NULL) AS ticks, "
-            "sum(status = ?) AS ok, sum(status = ?) AS partial, sum(status = ?) AS failed",
+            "sum(status = ?) AS ok, sum(status = ?) AS partial, sum(status = ?) AS failed, "
+            "count(fetch_seconds) AS measured, avg(fetch_seconds) AS fetch_seconds, "
+            "avg(record_seconds) AS record_seconds",
             ConnectorRunStatus.OK,
             ConnectorRunStatus.PARTIAL,
             ConnectorRunStatus.FAILED,
@@ -464,6 +501,12 @@ class _Tally(records.View):
     partial: int
     #: The ones that recorded nothing.
     failed: int
+    #: The ones that measured their read.
+    measured: int
+    #: The mean seconds their connector took, over those; None for none.
+    fetch_seconds: float | None
+    #: The mean seconds canopy took to record what they printed, over those; None for none.
+    record_seconds: float | None
 
 
 # Each source's runs' lengths in the window that its median, p90, and longest are read from: by rank, shortest first.
@@ -524,8 +567,10 @@ def _source_runs(
     tally: _Tally,
     lengths: Mapping[int, float],
     source: Source | None,
+    *,
     recorded: Mapping[str, Sequence[Lines]],
     refused: Mapping[str, Sequence[Lines]],
+    changed: Mapping[str, Sequence[Lines]],
 ) -> SourceRuns:
     n = tally.runs
     return SourceRuns(
@@ -542,6 +587,10 @@ def _source_runs(
         limit_minutes=None if source is None else source.timeout_minutes,
         recorded={r.line: r.lines for r in recorded.get(tally.source, ())},
         refused={r.line: r.lines for r in refused.get(tally.source, ())},
+        measured=tally.measured,
+        fetch_seconds=tally.fetch_seconds,
+        record_seconds=tally.record_seconds,
+        changed={r.line: r.lines for r in changed.get(tally.source, ())},
     )
 
 
@@ -556,8 +605,8 @@ def _per_day(shorts: Iterable[_Short], names: Sequence[str], start: datetime, en
     return [Day(day=day, start=at, short=short[day]) for day, at in starts.items()]
 
 
-# The lines the window's runs recorded, or canopy refused, by source, each kind with its lines, the runs that had any,
-# and when the latest of those started.
+# The lines the window's runs recorded, canopy refused, or found changed, by source, each kind with its lines, the runs
+# that had any, and when the latest of those started.
 def _lines(conn: sqlite3.Connection, column: _Lines, since: str, until: str) -> dict[str, list[Lines]]:
     summed = (
         records.view(
@@ -566,7 +615,8 @@ def _lines(conn: sqlite3.Connection, column: _Lines, since: str, until: str) -> 
         )
         .from_("connector_runs AS r, json_each(r.{}) AS j", sql.name(column))
         .where("r.started_at >= ? AND r.started_at < ?", since, until)
-        # Most runs record or refuse no line: those are passed over before their JSON is read.
+        # Most runs refuse no line, and a run that measured nothing has no `changed`: those are passed over before
+        # their JSON is read.
         .where("r.{} != ?", sql.name(column), "{}")
         .where("j.value > 0")
         .group_by("r.source, j.key")

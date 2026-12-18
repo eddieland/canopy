@@ -77,6 +77,10 @@ const REPORT: ConnectorsReport = {
             limit_minutes: 2,
             recorded: { ticket: 120, comment: 7 },
             refused: { comment: 1 },
+            measured: 18,
+            fetch_seconds: 8.42,
+            record_seconds: 0.31,
+            changed: { comment: 7, ticket: 2 },
         },
         {
             source: 'github',
@@ -93,6 +97,10 @@ const REPORT: ConnectorsReport = {
             limit_minutes: 2,
             recorded: { pr: 40 },
             refused: {},
+            measured: 0,
+            fetch_seconds: null,
+            record_seconds: null,
+            changed: {},
         },
     ],
     per_day: [
@@ -217,10 +225,14 @@ describe('the Connectors page', () => {
                 '15s',
                 '30s',
                 '2.0m',
+                '8.4s',
+                '0.3s',
                 '120 ticket, 7 comment',
+                '7 comment, 2 ticket',
                 '1 comment',
             ],
-            ['github', '20', '4', '16', '19', '0', '1', '5%', '', '1.6m', '1.9m', '2.0m', '40 pr', '–'],
+            // A source with no run that measured its read shows a dash for each.
+            ['github', '20', '4', '16', '19', '0', '1', '5%', '', '1.6m', '1.9m', '2.0m', '–', '–', '40 pr', '–', '–'],
         ])
         const limits = screen.getByTestId('connectors-limits').textContent
         expect(limits).toContain('a source that reads everything and finds nothing new is ok')

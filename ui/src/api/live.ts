@@ -30,6 +30,8 @@ export function applyStreamEvent(client: QueryClient, event: StreamEvent): void 
             client.setQueryData(keys.attention, event.items)
             // A draft written, sent, or dropped moves its attention item: the drafts that wait, which no event carries.
             void client.invalidateQueries({ queryKey: keys.unsentDrafts, refetchType: 'active' })
+            // A hide that lapsed lists its ticket's items again: the hidden tickets, which no event carries.
+            void client.invalidateQueries({ queryKey: keys.hiddenTickets, refetchType: 'active' })
             break
         }
         case 'runs.updated': {

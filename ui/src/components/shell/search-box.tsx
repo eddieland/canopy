@@ -22,11 +22,13 @@ export function SearchBox({ onJump }: { onJump: () => void }) {
     const matchRoute = useMatchRoute()
     const q = useSearch({ strict: false, select: (s) => searchQueryOf(s.q) })
     const [value, setValue] = useState(q ?? '')
-    // What the page's query was when the box last looked: Back or a link changing it shows the new one in the box.
+    // What the page's query was when the box last looked: Back or a link changing it shows the new one in the box. The
+    // search the box itself opened is the box's text with its spaces collapsed, so the box keeps what was typed:
+    // writing the query back would drop a space typed just before the pause.
     const [seen, setSeen] = useState(q)
     if (q !== seen) {
         setSeen(q)
-        if (q !== undefined) {
+        if (q !== undefined && q !== searchQueryOf(value)) {
             setValue(q)
         }
     }

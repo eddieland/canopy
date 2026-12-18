@@ -270,6 +270,35 @@ class Forgot(Model):
     """The URLs of its units' PRs."""
 
 
+class HideRequest(Model):
+    """A hide of a ticket from the attention list, as `canopy hide KEY --for DURATION` does, or with `undo` its end."""
+
+    minutes: Annotated[int | None, Field(ge=1, le=527040)] = None
+    """How long the hide lasts, in minutes; until the operator takes it back when None. Refused with `undo`."""
+    undo: bool = False
+    """Take the hide back, as `--undo` does: the ticket's items are listed again."""
+
+
+class HiddenTicket(Model):
+    """A ticket the operator hid from the attention list (DESIGN §14): none of its items is listed or notified."""
+
+    ticket_key: str
+    """The ticket hidden."""
+    ticket_title: str | None = None
+    """Its title, as the overseer named it; None until it does."""
+    hidden_at: datetime
+    """When the operator hid it."""
+    until: datetime | None = None
+    """When the hide lapses; None for one that holds until the operator takes it back."""
+
+
+class Hid(Model):
+    """What a hide, or taking one back, left: the tickets now hidden."""
+
+    hidden: list[HiddenTicket]
+    """Every ticket hidden now, by key."""
+
+
 class GrantRequest(Model):
     """A grant of one more run of a kind to one of a ticket's units, as `canopy grant KEY KIND --repo NAME` does."""
 

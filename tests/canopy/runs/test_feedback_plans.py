@@ -1333,7 +1333,9 @@ def test_a_blocker_that_merges_under_a_waiting_plan_marks_it_stale_and_the_next_
     scenario.polls()
     assert stale_for(scenario) == []
 
+    # The poll that sees the blocker merged, whose read the tick right after it takes.
     github_stacked(github_state, ALICE)
+    scenario.polls()
     scenario.seen(KEY, "PROJ-9")
     scenario.tick(*waits(KEY, "PROJ-9"), dry_run=True)
     assert scenario.ticket_state()["feedback_plan"]["newest"]["stale"] is True

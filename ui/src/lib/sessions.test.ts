@@ -7,10 +7,15 @@ import {
     costBoundOf,
     costBoundText,
     costBoundWords,
+    dayOf,
     directoryTail,
     indexBehind,
     moreMessages,
     sessionName,
+    startedInverted,
+    startedRangeOf,
+    startedSpan,
+    startedWords,
     unstopped,
 } from './sessions'
 
@@ -119,5 +124,59 @@ describe('costBoundWords', () => {
     it('says the bound as what a session did, the amount as every cost is shown', () => {
         expect(costBoundWords({ op: 'gte', usd: 5 })).toBe('cost at least $5.00')
         expect(costBoundWords({ op: 'lt', usd: 0.5 })).toBe('cost less than $0.50')
+    })
+})
+
+describe('dayOf', () => {
+    it.each(['2026-10-08', '2024-02-29', '2000-01-01'])('keeps %s', (day) => {
+        expect(dayOf(day)).toBe(day)
+    })
+
+    // A day the calendar does not hold, one before any session, a year half typed, a time, and what is no string.
+    it.each(['2026-02-30', '2026-13-01', '1999-12-31', '0002-10-08', '2026-10-08T00:00', '2026-10-8', '', 2026, null])(
+        'drops %s',
+        (raw) => {
+            expect(dayOf(raw)).toBeUndefined()
+        },
+    )
+})
+
+describe('startedRangeOf', () => {
+    it('is the days named, or nothing when neither is', () => {
+        expect(startedRangeOf('2026-10-01', undefined)).toEqual({ from: '2026-10-01', to: undefined })
+        expect(startedRangeOf(undefined, undefined)).toBeUndefined()
+    })
+})
+
+describe('startedInverted', () => {
+    it('is only a range whose last day is before its first', () => {
+        expect(startedInverted({ from: '2026-10-08', to: '2026-10-01' })).toBe(true)
+        expect(startedInverted({ from: '2026-10-08', to: '2026-10-08' })).toBe(false)
+        expect(startedInverted({ from: '2026-10-08' })).toBe(false)
+        expect(startedInverted({ to: '2026-10-01' })).toBe(false)
+    })
+})
+
+describe('startedSpan', () => {
+    it("runs from the first day's local midnight to the one that ends the last, so both days are within it", () => {
+        expect(startedSpan({ from: '2026-10-01', to: '2026-10-08' })).toEqual({
+            started_from: new Date(2026, 9, 1).toISOString(),
+            started_before: new Date(2026, 9, 9).toISOString(),
+        })
+        // The last day of a month ends at the next one's first midnight.
+        expect(startedSpan({ to: '2026-10-31' })).toEqual({ started_before: new Date(2026, 10, 1).toISOString() })
+        expect(startedSpan({ from: '2026-10-01' })).toEqual({ started_from: new Date(2026, 9, 1).toISOString() })
+        expect(startedSpan(undefined)).toEqual({})
+    })
+})
+
+describe('startedWords', () => {
+    it.each([
+        [{ from: '2026-10-01', to: '2026-10-08' }, 'started from Oct 1, 2026 to Oct 8, 2026'],
+        [{ from: '2026-10-08', to: '2026-10-08' }, 'started on Oct 8, 2026'],
+        [{ from: '2026-10-01' }, 'started on or after Oct 1, 2026'],
+        [{ to: '2026-10-08' }, 'started on or before Oct 8, 2026'],
+    ])('says %o as %s', (range, words) => {
+        expect(startedWords(range)).toBe(words)
     })
 })

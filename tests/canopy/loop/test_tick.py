@@ -542,6 +542,7 @@ class TimingOutAgent:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
         timeout: float | None = None,
+        idle_timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_err_line: Callable[[str], None] | None = None,
@@ -558,6 +559,7 @@ class TimingOutAgent:
             env=env,
             stdin=stdin,
             timeout=timeout,
+            idle_timeout=idle_timeout,
             on_start=on_start,
             on_line=on_line,
             on_err_line=on_err_line,
@@ -575,6 +577,13 @@ def test_overseer_timeout(canopy_env: CanopyEnv, treehouse_state: Path) -> None:
     assert main(["tick", "--dry-run"], runner=TimingOutAgent()) == 1
     tick = only_tick(canopy_env.journal(migrate=False))
     assert (tick.status, tick.summary) == ("overseer_failed", "overseer timed out after 15 minutes")
+
+
+def test_max_run_cost_usd_does_not_stop_the_overseer(scenario: Scenario) -> None:
+    """A tick's recorded decisions would stand but its duties would not; `overseer_timeout_minutes` bounds it."""
+    scenario.configures(runtime={"max_run_cost_usd": 1})
+    ticked = scenario.tick(*waits(KEY), dry_run=True, step_cost="5")
+    assert ticked.tick.status == "ok"
 
 
 def test_missing_overseer_command(scenario: Scenario) -> None:

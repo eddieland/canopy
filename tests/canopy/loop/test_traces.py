@@ -51,7 +51,10 @@ def test_a_run_is_a_trace_of_its_own_linked_to_the_tick_that_started_it(scenario
     links = run["links"]
     assert isinstance(links, list)
     [link] = links
-    assert (link["traceId"], link["spanId"]) == (tick["traceId"], traced["spawn"]["spanId"])
+    # The tick starts a run as the overseer asks for it, in the overseer's step, or in the spawn step after it.
+    started_in = {traced[step]["spanId"] for step in ("overseer", "spawn")}
+    assert link["traceId"] == tick["traceId"]
+    assert link["spanId"] in started_in
     assert int(run["attributes"].pop("canopy.journal_queries")) > 0
     assert run["attributes"].pop("canopy.journal_seconds")
     # What canopy chose for it, besides its id; it chose no model, so the runtime's default ran it.

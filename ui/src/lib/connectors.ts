@@ -115,6 +115,17 @@ export function linesText(lines: Record<string, number>): string {
 }
 
 /**
+ * A mean of seconds a read took, to a tenth under ten and whole above: `0.4s`, `51s`, or a dash when no run measured
+ * one.
+ */
+export function secondsText(seconds: number | null | undefined): string {
+    if (seconds === null || seconds === undefined) {
+        return '–'
+    }
+    return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`
+}
+
+/**
  * The by-day chart's series, a source each in the order the report gives them, the order a tick runs them, in the CI
  * page's fills by place. A series' key is its place, `source-0`, since a source's name is the operator's.
  */
