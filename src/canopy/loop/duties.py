@@ -163,11 +163,11 @@ def undone(conn: sqlite3.Connection, tick_id: int, duties: Duties) -> list[str]:
     """Each duty the overseer left undone this tick, in the procedure's order.
 
     A ticket's decision is any the overseer recorded about it: a `decide`, a dispatch or review and their refusals, or
-    an attention item; or a run it asked for that the tick has yet to start, whose decision is recorded as it starts
-    (DESIGN §40), as a run given one subject is checked before the tick starts any. Each ticket the query found, in
-    the `queried` the harness recorded, is owed one too. A ticket stopped while the overseer ran is owed nothing, as
-    one stopped before it. A ticket that came into the journal any other way while it ran, such as one the operator
-    started, is not owed one: the next tick's block carries it.
+    an attention item; or a run it asked for, whatever became of it, whose decision is recorded as the tick starts it or
+    a guard refuses it then (DESIGN §40), which may come after this check, or be on its way as it runs. Each ticket the
+    query found, in the `queried` the harness recorded, is owed one too. A ticket stopped while the overseer ran is owed
+    nothing, as one stopped before it. A ticket that came into the journal any other way while it ran, such as one the
+    operator started, is not owed one: the next tick's block carries it.
 
     Returns:
         One phrase per kind of duty left undone, empty when the overseer did every one.
@@ -184,7 +184,7 @@ def undone(conn: sqlite3.Connection, tick_id: int, duties: Duties) -> list[str]:
         if duties.queried
         else set()
     )
-    asked = recorded_runs.of_tick(conn, tick_id)
+    asked = recorded_runs.asked_in(conn, tick_id)
     decided = {d.ticket_key for d in [*recorded, *asked] if d.ticket_key is not None}
     exempt = duties.exempt | set(conversation.stopped(conn))
     tickets = sorted((duties.tickets | found) - exempt - decided)

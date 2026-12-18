@@ -105,10 +105,10 @@ def chore_run(ctx: Context, request: ChoreRun) -> Outcome[ChoreStarted]:
 
 
 def spawn_chore(ctx: Context, recorded: records.RecordedRun) -> None:
-    """Start the chore run `recorded` names, as its tick does once the overseer's run has ended (DESIGN §40).
+    """Start the chore run `recorded` names, as its tick does, as it is asked for or once the overseer's run has ended.
 
     Every guard is checked again, and the run's decision recorded as it starts, or its refusal as one at the ask would
-    be.
+    be (DESIGN §40).
     """
     request = ChoreRun.model_validate(recorded_runs.request_of(recorded))
     tick_id, name, context = recorded.tick_id, request.name, request.context
@@ -118,7 +118,6 @@ def spawn_chore(ctx: Context, recorded: records.RecordedRun) -> None:
         recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED)
         _chore_refused(ctx, tick_id, name, r)
         return
-    recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
     on_context = f"; context={context}" if context else ""
     rationale = truncate(f"chore run {started.run_id}{on_context}")
     db.record_decision(ctx.conn, tick_id, None, chore_start.DISPATCH_ACTION, rationale, chore=name)

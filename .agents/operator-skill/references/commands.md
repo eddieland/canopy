@@ -19,6 +19,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy reply chore:NAME TEXT` | A note the chore's next runs follow, such as a finding to leave out until a date. |
 | `canopy dismiss chore:NAME ID...` | Keeps findings off the attention list until the chore stops reporting them; `--undo`. |
 | `canopy dismiss review:ID N...` | Holds a review's findings back from workers and the overseer; `--undo`. |
+| `canopy hide KEY... [--for DURATION]` | Keeps a ticket's items off the attention list and out of notifications, for a while or until `--undo`; the loop works it as before. |
 | `canopy send review:ID N...` | Sends findings to a worker: a reply on the review's ticket, the operator's go-ahead. |
 | `canopy start URL --review` | Reviews another's PR once, at its head; nothing is posted. `--notes TEXT`: what to look at; `--persona NAME`: its voice, again for one review in each. |
 | `canopy stop URL` | Ends a PR's review request; a running review finishes. `canopy show URL` shows it and its reviews. |
@@ -75,7 +76,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy sessions [WORDS]` | The agent runtime's sessions outside canopy, newest first, with the command that reopens each; `--canopy` for canopy's runs'. |
 | `canopy agreement [--days N]` | How the harness's phase table agreed with the overseer's decisions, by row and pattern (M38); `--json`. |
 | `canopy cards [--days N]` | How often runs' progress cards went stale, per role; `--json`. |
-| `canopy latency [--days N]` | How long an external event (a comment, a review, a check) waited for the tick that acted on it; `--json`. |
+| `canopy latency [--days N]` | How long an external event (a comment, a review, a check) waited for the tick that acted on it, each kind of event to the run that answered it, and each kind of run from its ask and from the event to its start; `--json`. |
 | `canopy orientation [--days N]` | What runs spent before reaching their work, per role and repository; `--json`. |
 | `canopy tool-results [--days N]` | What tool calls returned into runs' context, per role and tool; `--json`. |
 | `canopy plans [--days N]` | How ticket plans were approved, by the level the planner was offered; `--json`. |

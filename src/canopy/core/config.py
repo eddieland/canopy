@@ -1070,6 +1070,10 @@ class Runtime(Section):
     review_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 20
     overseer_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 15
     worker_timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+    #: Minutes an agent run may print nothing before canopy ends it as it ends one that timed out, or 0, the default,
+    #: for no such bound (TRUST_MODEL T3). The runtime prints a tool call only once it has ended, so it must be longer
+    #: than the longest command a worker runs, and below each of the three timeouts above, or it could never fire first.
+    stall_minutes: Annotated[Count, Scope.PRIVATE] = 0
     #: How long a worker's, a planner's, or a reviewer's session that ends its turn while a question in its progress
     #: waits on the operator is held for the answer, counted from when it first asked; 0 holds none (DESIGN §41). Never
     #: past the run's timeout, and only on version 2. Private: a held run keeps its slot (TRUST_MODEL T3).
@@ -1079,6 +1083,11 @@ class Runtime(Section):
     #: minutes, reads its whole context again uncached. Empty leaves each provider's own (DESIGN §41). Version 2 only.
     #: Private: it changes what the operator's spend buys, as a longer cache costs more to write.
     cache_ttl: Annotated[dict[ProviderId, CacheTtl], Scope.PRIVATE] = {}
+    #: In US dollars: what one agent run may spend, as its runtime prices each model call, before canopy ends it as it
+    #: ends one that timed out (TRUST_MODEL T3). None, the default, sets no such bound. It covers worker, planner,
+    #: task, review, and chore runs, not the overseer's, and a run overshoots it by at most the call in flight; a run
+    #: whose events give no readable cost is never stopped by it.
+    max_run_cost_usd: Annotated[Annotated[StrictFloat, Field(gt=0)] | None, Scope.PRIVATE] = None
     # The skill workers open PRs with, instead of the GitHub MCP; empty means the MCP (DESIGN §8). Private: it
     # chooses what workers are told to do, which a shared workspace file must not (TRUST_MODEL T7).
     pr_skill: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_skill_name)] = ""
@@ -1158,6 +1167,24 @@ class Runtime(Section):
                     f"remove one, or the runs of {', '.join(self.sandbox_repos)} would be sandboxed twice",
                 )
         return self
+
+    @model_validator(mode="after")
+    def _stall_first(self) -> Runtime:
+        # A silence as long as a role's whole timeout never ends a run before the timeout does.
+        if not self.stall_minutes:
+            return self
+        for key in ("review_timeout_minutes", "overseer_timeout_minutes", "worker_timeout_minutes"):
+            if self.stall_minutes >= getattr(self, key):
+                raise ValueError(
+                    f"runtime.stall_minutes ({self.stall_minutes}) must be below runtime.{key} "
+                    f"({getattr(self, key)}), or it could never end a run before the timeout does",
+                )
+        return self
+
+    @property
+    def stall_seconds(self) -> float | None:
+        """The seconds an agent run may print nothing before it is ended: `stall_minutes`, or None for no bound."""
+        return self.stall_minutes * 60 or None
 
     def worker_template(self, template: str) -> str:
         """Return `template`, one of a worker run's commands, between `worker_cmd_prefix` and `worker_cmd_suffix`.
@@ -1955,6 +1982,9 @@ class Connect(Section):
     max_age_minutes: Annotated[Minutes, Scope.PRIVATE] = 30
     #: How often `canopy loop` polls the connectors between ticks, apart from how often it ticks (DESIGN §6).
     every_minutes: Annotated[Minutes, Scope.PRIVATE] = 2
+    #: How recently a poll must have ended for a tick to take its read instead of running the source (DESIGN §6); 0
+    #: has every tick read for itself. At most `max_age_minutes`, so what it takes is fresh.
+    reuse_poll_seconds: Annotated[Count, Scope.PRIVATE] = 60
     #: The comments canopy takes no notice of, such as a reviewer's required sign-off (DESIGN §30): regular
     #: expressions, a comment ignored when one matches its whole text, trimmed, whatever its case. Private, as the
     #: workers' marks are: a shared file must not pick whose comments go unread.
@@ -1970,6 +2000,8 @@ class Connect(Section):
             raise ValueError(TRACKER_REQUIRED)
         if self.max_age_minutes < self.every_minutes:
             raise ValueError("max_age_minutes must be at least every_minutes")
+        if self.reuse_poll_seconds > self.max_age_minutes * 60:
+            raise ValueError("reuse_poll_seconds must be at most max_age_minutes, in seconds")
         return self
 
     def ignores(self, body: str) -> bool:

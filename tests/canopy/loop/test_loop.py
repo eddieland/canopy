@@ -58,6 +58,7 @@ class RaisingRunner:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
         timeout: float | None = None,
+        idle_timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_err_line: Callable[[str], None] | None = None,
@@ -74,6 +75,7 @@ class RaisingRunner:
             env=env,
             stdin=stdin,
             timeout=timeout,
+            idle_timeout=idle_timeout,
             on_start=on_start,
             on_line=on_line,
             on_err_line=on_err_line,
@@ -1030,15 +1032,17 @@ def paced(env: CanopyEnv, minutes: int) -> None:
     env.write_user(user_toml(env.runtime) + f"\n[loop]\ninterval_minutes = {minutes}\nidle_max_minutes = {minutes}\n")
 
 
-def polled(env: CanopyEnv, *, interval: int, every: int) -> None:
+def polled(env: CanopyEnv, *, interval: int, every: int, reuse: int = 0) -> None:
     """Write the user config with ticks `interval` minutes apart and idle pacing off.
 
-    It has one `vcs` connector beside the tests' `tracker` source, polled every `every` minutes.
+    It has one `vcs` connector beside the tests' `tracker` source, polled every `every` minutes. A tick takes a poll's
+    read with `reuse` seconds, 0 by default: the loop's clock is a fake one and the journal's the wall's, so a poll
+    minutes before a tick on the first ended moments before it on the second.
     """
     env.write_user(
         user_toml(env.runtime)
         + f"\n[loop]\ninterval_minutes = {interval}\nidle_max_minutes = {interval}\n"
-        + f"\n[connect]\nevery_minutes = {every}\n"
+        + f"\n[connect]\nevery_minutes = {every}\nreuse_poll_seconds = {reuse}\n"
         + '\n[connect.sources.github]\nkind = "vcs"\ncmd = "connector github"\ntimeout_minutes = 1\n',
     )
 
@@ -1077,6 +1081,38 @@ def test_the_loop_polls_the_connectors_between_ticks_at_their_own_pace(
     assert connector_ticks(canopy_env) == [first, None, None, None, second]
     ran = [line for line in log_messages(canopy_env) if line["msg"] == "connector ran"]
     assert [line["source"] for line in ran].count("github") == 5
+
+
+@pytest.mark.usefixtures("connector_state")
+def test_a_tick_that_took_every_sources_read_from_a_poll_leaves_the_next_poll_due_from_that_one(
+    canopy_env: CanopyEnv,
+    treehouse_state: Path,
+    agent_log: Path,
+) -> None:
+    polled(canopy_env, interval=10, every=6, reuse=60)
+    with overseer_does():
+        time = FakeTime()
+        term, _ = console()
+        statuses = repeat.run(
+            context(canopy_env),
+            dry_run=True,
+            interval_minutes=None,
+            max_ticks=3,
+            console=term,
+            stop=repeat.Stop(),
+            sleep=time.sleep,
+            clock=time.clock,
+        )
+
+    assert statuses == {"ok": 3}
+    first, second, third = (
+        r["id"] for r in canopy_env.journal(migrate=False).execute("SELECT id FROM ticks ORDER BY id")
+    )
+    conn = canopy_env.journal(migrate=False)
+    runs = [(r["tick_id"], r["reused_by"]) for r in conn.execute("SELECT * FROM connector_runs WHERE kind = 'vcs'")]
+    # The first tick read for itself. The second, at ten minutes, took the poll at six and ran none, so the polls went
+    # on from that one, at twelve and eighteen, not from the tick's end; the third took the one at eighteen.
+    assert runs == [(first, None), (None, second), (None, None), (None, third)]
 
 
 @pytest.mark.usefixtures("connector_state")

@@ -808,6 +808,26 @@ def test_a_chore_that_times_out(canopy_env: CanopyEnv, chores: Path) -> None:
         assert json.loads(present(row.result_json)) == {"harness": "the chore timed out after 1 minutes"}
 
 
+def test_a_chore_past_max_run_cost_usd_ends_as_a_timeout_that_names_the_spend(
+    canopy_env: CanopyEnv,
+    chores: Path,
+    agent_log: Path,
+) -> None:
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"max_run_cost_usd": 1}})
+    conn = canopy_env.journal()
+    started = time.monotonic()
+    with in_tick(conn), chore_reports(OK, sleep=60, step_cost="5"):
+        assert not overseer_calls(chore_run("build-health"), runner=InlineRunner()).error
+        tick_starts(InlineRunner())
+        assert main(["_chore", "1"], runner=InlineRunner()) == 0
+    assert time.monotonic() - started < 30
+    row = present(chore_runs.get_chore_run(conn, 1))
+    assert row.status == "timeout"
+    note = "the chore was stopped at $5.00, past runtime.max_run_cost_usd of $1"
+    assert json.loads(present(row.result_json)) == {"harness": note}
+    assert row.cost_usd == 5
+
+
 def test_a_killed_chore_run_is_crashed_on_the_next_tick(
     canopy_env: CanopyEnv,
     chores: Path,

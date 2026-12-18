@@ -21,8 +21,9 @@ from canopy.core.vocab import (
 )
 from canopy.infra import logs
 from canopy.loop import connectors, poll
-from tests.canopy.helpers import context, reads, waits
+from tests.canopy.helpers import LABEL, context, reads, waits
 from tests.canopy.observation_helpers import artifact_change
+from tests.canopy.scenario_helpers import dispatches
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -60,10 +61,14 @@ def plays(state: Path, **sources: dict[str, Any]) -> None:
     state.write_text(json.dumps(sources))
 
 
-def asked(state: Path) -> list[dict[str, Any]]:
-    """What the fake connector was asked, each run in order, with the source's name."""
+def asked(state: Path, name: str) -> list[dict[str, Any]]:
+    """What the fake connector was asked as source `name`, each run in order, with the source's name.
+
+    A tick runs its sources side by side, so the order between two sources' runs is not kept.
+    """
     log = state.parent / "connector.jsonl"
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    ran = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return [r for r in ran if r["name"] == name]
 
 
 def runs(scenario: Scenario) -> list[records.ConnectorRun]:
@@ -119,7 +124,7 @@ def test_a_tick_asks_each_source_its_own_kind_and_records_what_it_read_whole(sce
     ticked = scenario.tick(*waits(*KEYS))
     assert ticked.tick.status == "ok"
 
-    tracker, vcs = asked(watched)
+    [tracker], [vcs] = asked(watched, "jira"), asked(watched, "github")
     assert tracker == {
         "name": "jira",
         "request": {"query": "project = PROJ", "tickets": [{"key": "PROJ-1"}, {"key": "PROJ-2"}]},
@@ -136,6 +141,12 @@ def test_a_tick_asks_each_source_its_own_kind_and_records_what_it_read_whole(sce
     assert json.loads(jira.query_result or "") == ["PROJ-2", "PROJ-1"]
     assert (github.status, json.loads(github.recorded)) == ("ok", {"branch": 1, "check": 1, "pr": 1})
     assert json.loads(github.review_query_result or "") == []
+    # Each run's row keeps how its time split and what of its read was news: on a first read, all of it.
+    assert (json.loads(jira.changed or ""), json.loads(github.changed or "")) == (
+        {"comment": 1, "ticket": 1},
+        {"branch": 1, "check": 1, "pr": 1},
+    )
+    assert None not in (jira.fetch_seconds, jira.record_seconds, github.fetch_seconds, github.record_seconds)
 
     [seen] = observed_tickets(scenario).values()
     assert (seen.key, seen.state, json.loads(seen.blockers)) == ("PROJ-1", TicketState.OPEN, ["PROJ-9"])
@@ -164,7 +175,17 @@ def test_a_tick_asks_each_source_its_own_kind_and_records_what_it_read_whole(sce
 
     # The next run asks only for comments newer than the newest the journal holds.
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[2]["request"]["tickets"][0] == {"key": "PROJ-1", "comments_since": "2026-10-18T10:00:00.000Z"}
+    assert asked(watched, "jira")[1]["request"]["tickets"][0] == {
+        "key": "PROJ-1",
+        "comments_since": "2026-10-18T10:00:00.000Z",
+    }
+    # That read found everything as the journal held it, so it recorded it again and counted none of it changed.
+    *_, jira, github = runs(scenario)
+    assert (json.loads(github.recorded), github.changed, jira.changed) == (
+        {"branch": 1, "check": 1, "pr": 1},
+        "{}",
+        "{}",
+    )
 
 
 def test_a_tracker_comment_the_operator_ignores_is_kept_out_of_the_conversation_until_no_pattern_names_it(
@@ -201,7 +222,10 @@ def test_a_tracker_comment_the_operator_ignores_is_kept_out_of_the_conversation_
     scenario.configures("private", connect={"ignore_comments": []})
     plays(watched, jira={"lines": [ticket("PROJ-1")]})
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[2]["request"]["tickets"][0] == {"key": "PROJ-1", "comments_since": "2026-10-18T10:00:00.000Z"}
+    assert asked(watched, "jira")[1]["request"]["tickets"][0] == {
+        "key": "PROJ-1",
+        "comments_since": "2026-10-18T10:00:00.000Z",
+    }
     taken = comments.all(scenario.conn)
     assert [(c.id, c.ignored) for c in taken] == [("10001", False), ("10002", False), ("10003", False)]
     assert (taken[0].number or 0) > (taken[1].number or 0)
@@ -218,12 +242,12 @@ def test_a_pr_last_seen_open_is_read_after_its_ticket_is_done_until_a_read_sees_
 
     plays(watched, github={"lines": [pr(state="merged")]})
     scenario.tick(*waits("PROJ-2"))
-    assert asked(watched)[-1]["request"]["prs"] == [PR]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
     [observed] = records.fetch_all(scenario.conn, records.ObservedPr, sql.frag("SELECT * FROM observed_prs"))
     assert observed.state is PrState.MERGED
 
     scenario.tick(*waits("PROJ-2"))
-    assert asked(watched)[-1]["request"]["prs"] == []
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
 
 
 def test_a_pr_with_an_open_review_request_is_read_so_its_review_knows_its_base(
@@ -234,11 +258,11 @@ def test_a_pr_with_an_open_review_request_is_read_so_its_review_knows_its_base(
     requested = "https://example.test/acme/repo/pull/8"
     scenario.operator("start", requested, "--review")
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"]["prs"] == [requested, PR]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [requested, PR]
 
     scenario.operator("stop", requested)
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"]["prs"] == [PR]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
 
 
 def test_each_pr_the_review_query_found_is_read(scenario: Scenario, watched: Path) -> None:
@@ -248,7 +272,7 @@ def test_each_pr_the_review_query_found_is_read(scenario: Scenario, watched: Pat
     scenario.tick(*waits(*KEYS))
     plays(watched)
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"]["prs"] == [PR, found]
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR, found]
 
 
 def test_a_line_out_of_bounds_is_refused_its_subject_kept_and_the_rest_recorded(
@@ -299,6 +323,25 @@ def test_a_cut_off_output_keeps_the_previous_observations_and_the_tick_goes_on(
     plays(watched)
     scenario.tick(*waits(*KEYS))
     assert scenario.attention() == []
+
+
+def test_the_sources_are_read_side_by_side_and_recorded_in_order(scenario: Scenario, watched: Path) -> None:
+    """Each source awaits a file the other creates as it starts: run one after the other, the first would fail."""
+    jira, github = watched.parent / "jira.started", watched.parent / "github.started"
+    plays(
+        watched,
+        jira={"touch": str(jira), "await": str(github), "lines": [ticket("PROJ-1")]},
+        github={"touch": str(github), "await": str(jira), "lines": [pr()]},
+    )
+    ticked = scenario.tick(*waits(*KEYS))
+    assert ticked.tick.status == "ok"
+    ran = runs(scenario)
+    assert [(r.source, r.status, json.loads(r.recorded)) for r in ran] == [
+        ("jira", "ok", {"ticket": 1}),
+        ("github", "ok", {"pr": 1}),
+    ]
+    assert ran[0].id < ran[1].id
+    assert set(observed_tickets(scenario)) == {"PROJ-1"}
 
 
 def test_a_source_that_does_not_start_fails_and_the_tick_goes_on(scenario: Scenario, watched: Path) -> None:
@@ -393,8 +436,8 @@ def test_an_artifacts_source_reads_its_feed_past_its_cursor_last_and_in_shadow(
     ticked = scenario.tick(*waits(*KEYS))
     assert ticked.tick.status == "ok"
 
-    assert [r["name"] for r in asked(watched)] == ["jira", "github", "louvre"]
-    assert asked(watched)[-1]["request"] == {"since": 0}
+    assert [r.source for r in runs(scenario)] == ["jira", "github", "louvre"]
+    assert asked(watched, "louvre")[-1]["request"] == {"since": 0}
     louvre = runs(scenario)[-1]
     assert (louvre.source, louvre.kind, louvre.status, louvre.tick_id) == (
         "louvre",
@@ -420,7 +463,7 @@ def test_an_artifacts_source_reads_its_feed_past_its_cursor_last_and_in_shadow(
     assert scenario.attention() == [(KEYS[0], "untrusted_artifact_comment")]
 
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"] == {"since": 2}
+    assert asked(watched, "louvre")[-1]["request"] == {"since": 2}
     out = scenario.operator("status").out
     assert "Connectors (3):" in out
     assert "  louvre  artifacts  last ran" in out
@@ -446,7 +489,7 @@ def test_an_artifacts_source_read_short_raises_connector_failed_and_reads_the_ch
 
     plays(watched, louvre={"lines": [artifact_change(2), artifact_change(3)]})
     scenario.tick(*waits(*KEYS))
-    assert asked(watched)[-1]["request"] == {"since": 1}
+    assert asked(watched, "louvre")[-1]["request"] == {"since": 1}
     assert scenario.attention() == []
 
 
@@ -472,9 +515,8 @@ def test_a_slack_source_records_a_listed_operators_reply_in_a_live_tick_and_a_po
     assert scenario.tick(*waits(*KEYS), dry_run=True).tick.status == "ok"
     assert operator_replies(scenario) == []
     ticked = scenario.tick(*waits(*KEYS))
-    assert [r["name"] for r in asked(watched)][-1] == "slack"
     # Asked for the operator's replies alone: nobody else's words reach canopy.
-    assert asked(watched)[-1]["request"] == {"repo": str(scenario.env.root), "operators": [OPERATOR]}
+    assert asked(watched, "slack")[-1]["request"] == {"repo": str(scenario.env.root), "operators": [OPERATOR]}
     slack = runs(scenario)[-1]
     assert (slack.source, slack.kind, slack.status, slack.tick_id) == (
         "slack",
@@ -502,6 +544,102 @@ def test_a_slack_source_read_short_raises_connector_failed(scenario: Scenario, w
     [failed] = connector_runs.failures(scenario.conn, ticked.tick.id)
     assert failed.detail == "slack (slack) partial: did not read the Slack threads of PROJ-2"
     assert (None, connector_runs.FAILED_REASON) in scenario.attention()
+
+
+def polls(scenario: Scenario) -> None:
+    """Run the loop's poll between ticks, which reads every source."""
+    assert poll.run(context(scenario.env), logs.for_tick(None)) is not None
+
+
+def times_asked(state: Path) -> tuple[int, int]:
+    """How many times the fake connector was asked as `jira`, and as `github`."""
+    return len(asked(state, "jira")), len(asked(state, "github"))
+
+
+def test_a_tick_right_after_a_whole_poll_runs_no_source_and_records_the_poll_it_took(
+    scenario: Scenario,
+    watched: Path,
+) -> None:
+    polls(scenario)
+    polled = runs(scenario)
+    ticked = scenario.tick(*waits(*KEYS))
+    assert ticked.tick.status == "ok"
+    # Each source ran once, for the poll: the tick took its read, and says which on the poll's own row.
+    assert times_asked(watched) == (1, 1)
+    assert [(r.id, r.tick_id, r.reused_by) for r in runs(scenario)] == [(r.id, None, ticked.tick.id) for r in polled]
+    assert connector_runs.read_whole(scenario.conn, ticked.tick.id)
+    assert connector_runs.ran_none(scenario.conn, ticked.tick.id)
+    assert connector_runs.failures(scenario.conn, ticked.tick.id) == []
+    assert f"ago, ok, read for tick {ticked.tick.id};" in scenario.operator("status").out
+
+    # A poll stands in for one tick: the next reads for itself.
+    again = scenario.tick(*waits(*KEYS))
+    assert times_asked(watched) == (2, 2)
+    assert [r.tick_id for r in runs(scenario)[len(polled) :]] == [again.tick.id, again.tick.id]
+    assert not connector_runs.ran_none(scenario.conn, again.tick.id)
+
+
+@pytest.mark.parametrize(
+    ("case", "read"),
+    [
+        pytest.param("older", (2, 2), id="its-poll-ended-longer-ago-than-the-bound"),
+        pytest.param("off", (2, 2), id="the-bound-is-0"),
+        pytest.param("short", (2, 1), id="its-poll-read-less-than-asked"),
+        pytest.param("ticket", (2, 1), id="it-asks-a-ticket-the-poll-was-not-asked"),
+        pytest.param("pr", (1, 2), id="it-asks-a-pr-the-poll-was-not-asked"),
+    ],
+)
+def test_a_tick_reads_a_source_itself_when_its_poll_cannot_stand_in(
+    scenario: Scenario,
+    watched: Path,
+    case: str,
+    read: tuple[int, int],
+) -> None:
+    other = "https://github.com/acme/api/pull/8"
+    if case == "off":
+        scenario.configures("private", connect={"reuse_poll_seconds": 0})
+    if case == "short":
+        plays(watched, jira={"end": {"tickets": ["PROJ-1"]}})
+    polls(scenario)
+    plays(watched)
+    if case == "older":
+        scenario.time_passes(minutes=1.5)
+    if case == "ticket":
+        scenario.seen("PROJ-3")
+    if case == "pr":
+        db.set_unit(scenario.conn, "PROJ-2", str(scenario.env.root), "repo", pr_url=other)
+    ticked = scenario.tick(*waits(*KEYS, *(["PROJ-3"] if case == "ticket" else [])))
+    assert ticked.tick.status == "ok"
+    assert times_asked(watched) == read
+    ran = {r.source for r in runs(scenario) if r.tick_id == ticked.tick.id}
+    taken = {r.source for r in runs(scenario) if r.reused_by == ticked.tick.id}
+    assert (ran, taken) == (
+        {n for n, times in zip(("jira", "github"), read, strict=True) if times == 2},
+        {"jira", "github"} - ran,
+    )
+    # A source read whole again raises nothing, as one taken from a whole poll does not.
+    assert connector_runs.failures(scenario.conn, ticked.tick.id) == []
+    if case == "pr":
+        assert asked(watched, "github")[-1]["request"]["prs"] == [PR, other]
+
+
+def test_a_dispatch_on_a_taken_polls_read_is_refused_once_that_read_is_stale(
+    scenario: Scenario,
+    watched: Path,
+) -> None:
+    """A tick that takes a poll's read takes its age with it: the claims check holds each dispatch to it (§35)."""
+    scenario.configures("private", connect={"max_age_minutes": 2, "every_minutes": 1, "reuse_poll_seconds": 120})
+    plays(watched, jira={"lines": [ticket("PROJ-1", labels=[{"name": LABEL, "added_at": "2026-10-18T09:00:00"}])]})
+    polls(scenario)
+    scenario.time_passes(minutes=1.5)
+    with scenario.ticking() as tick_id:
+        ran = connectors.run(context(scenario.env), tick_id, logs.for_tick(tick_id), dry_run=False)
+        assert set(ran.reused) == {"jira", "github"}
+        assert ran.read == frozenset(), "the poll checked the drafts its read covered"
+        # The overseer's run outlasts what is left of the read's age.
+        scenario.time_passes(minutes=1)
+        said = scenario.overseer(dispatches("PROJ-1"), error=True)
+    assert "PROJ-1 is stale (PROJ-1 last observed" in said.text
 
 
 def test_a_clone_url_reaches_a_connector_without_its_credentials() -> None:

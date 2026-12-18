@@ -14,6 +14,7 @@ import {
     linesText,
     previousConnectorsFigures,
     retentionText,
+    secondsText,
     shortShareText,
     shortSum,
 } from './connectors'
@@ -36,6 +37,10 @@ function runs(name: string, counts: Partial<ConnectorsSourceRuns> = {}): Connect
         limit_minutes: 2,
         recorded: {},
         refused: {},
+        fetch_seconds: null,
+        record_seconds: null,
+        measured: 0,
+        changed: {},
         ...counts,
     }
 }
@@ -110,6 +115,12 @@ describe('connectors', () => {
         expect(linesText({ comment: 195, ticket: 1164, pr: 0 })).toBe('1164 ticket, 195 comment')
         expect(linesText({ b: 2, a: 2 })).toBe('2 a, 2 b')
         expect(linesText({})).toBe('–')
+    })
+
+    it('writes a mean of seconds to a tenth under ten, whole above, and a dash when none was measured', () => {
+        expect(secondsText(0.42)).toBe('0.4s')
+        expect(secondsText(51.4)).toBe('51s')
+        expect(secondsText(null)).toBe('–')
     })
 
     it('draws a series per source in its place, and each day by source with a hint naming them', () => {

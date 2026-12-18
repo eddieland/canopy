@@ -79,6 +79,10 @@ export type Stopped = Schemas['Stopped']
 export type Replied = Schemas['Replied']
 /** What a forget cleared: the ticket's branch and its units' PRs, which are the operator's to close and delete. */
 export type Forgot = Schemas['Forgot']
+/** What a hide of a ticket from the attention list, or its end, left: the tickets now hidden. */
+export type Hid = Schemas['Hid']
+/** A ticket the operator hid from the attention list, and until when. */
+export type HiddenTicket = Schemas['HiddenTicket']
 /** The operator's desk on a ticket (DESIGN §18): the repositories one could cover, and the desk while open. */
 export type TicketDesk = Schemas['TicketDesk']
 /** A ticket's desk while open: its branch, each repository's slot, and how to open it in VS Code. */

@@ -47,6 +47,7 @@ from canopy.core import (
     conversation,
     db,
     epic_changes,
+    hides,
     kept_items,
     memory,
     overseer_runs,
@@ -485,7 +486,23 @@ def for_overseer(conn: sqlite3.Connection, *, decided: AbstractSet[str] = frozen
 
 
 def listed(ctx: Context) -> list[Item]:
-    """Return the attention list as it is shown and notified: `current`, with the chores this workspace runs.
+    """Return the attention list as it is shown and notified: every item but those of a ticket the operator hid.
+
+    A hidden ticket's items are held back while its hide holds (`core.hides`, DESIGN §14), and listed again, and
+    notified as new, once it lapses or the operator takes it back. What they are is in `_raised`.
+    """
+    held = {h.ticket_key for h in hides.hidden(ctx.conn)}
+    return [i for i in _raised(ctx) if i.ticket_key not in held]
+
+
+def withheld(ctx: Context) -> list[Item]:
+    """Return the items `listed` leaves out: those of the tickets the operator hid, in the list's order."""
+    held = {h.ticket_key for h in hides.hidden(ctx.conn)}
+    return [i for i in _raised(ctx) if i.ticket_key in held] if held else []
+
+
+def _raised(ctx: Context) -> list[Item]:
+    """Return every open item, hidden or not: `current`, with the chores this workspace runs.
 
     A chore deleted from the config, or one whose workspaces leave this one out, is not listed at all, nor is a finding
     the operator dismissed (DESIGN §19). A `drafts_waiting` item says what waits now, not at the tick that recorded
@@ -717,6 +734,8 @@ def publish(ctx: Context, log: logs.TickAdapter, *, ui: str | None = None, betwe
         for f in chore_view.open_findings(ctx.conn, ctx.config, ctx.workspace)
         if f.dismissed
     }
+    # A hidden ticket's item leaves a sink's list as a dismissed finding does: by the operator's word, its cause open.
+    dismissed |= {fingerprint(i.ticket_key, i.reason, i.repo) for i in withheld(ctx)}
     try:
         deliveries = deliver.publish(
             ctx,

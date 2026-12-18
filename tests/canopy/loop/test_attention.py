@@ -290,3 +290,54 @@ def test_notify_cmd_must_split_into_words(canopy_env: CanopyEnv) -> None:
     canopy_env.append_user('\n[notify]\ncmd = "notify-send \'canopy"\n')
     with pytest.raises(ConfigError, match=r"notify\.cmd: Value error, No closing quotation"):
         load(canopy_env.root, canopy_env.user_file)
+
+
+def test_a_hidden_tickets_items_leave_the_list_until_the_hide_lapses_or_is_taken_back(
+    scenario: Scenario,
+    canopy_env: CanopyEnv,
+    notified: Path,
+) -> None:
+    both = recorded(("PROJ-3", "needs_human"), ("PROJ-4", "needs_human"))
+    scenario.tick(*both)
+    assert len(messages(notified)) == 1
+
+    hid = scenario.operator("hide", "PROJ-3", "--for", "2h")
+    assert "PROJ-3 is hidden from the attention list until " in hid.out
+    # The file is rewritten at once, and the status names the hide and what it holds back.
+    assert "PROJ-3" not in (canopy_env.state_dir / "attention.md").read_text()
+    status = scenario.operator("status").out
+    assert "Attention (1):" in status
+    assert "hidden by you (1)" in status
+    assert "PROJ-3  1 item  until " in status
+
+    # The loop goes on recording the item, and the overseer is still shown it; a sink hears the operator took it off.
+    scenario.tick(*both)
+    assert messages(notified)[1].startswith("canopy attention: 0 new, 1 resolved\n- PROJ-3 needs_human (dismissed)\n")
+    ctx = context(canopy_env)
+    assert [i.ticket_key for i in attention.listed(ctx)] == ["PROJ-4"]
+    assert [i.ticket_key for i in attention.withheld(ctx)] == ["PROJ-3"]
+    assert {i.get("ticket") for i in attention.for_overseer(scenario.conn)} == {"PROJ-3", "PROJ-4"}
+
+    # Lapsed, the item is listed again, and new to the sink.
+    scenario.time_passes(hours=3)
+    scenario.tick(*both)
+    assert messages(notified)[2].startswith("canopy attention: 1 new, 0 resolved\n+ PROJ-3 needs_human")
+    assert "hidden by you" not in scenario.operator("status").out
+
+    # With no duration it holds until taken back.
+    assert "until `canopy hide PROJ-3 --undo`" in scenario.operator("hide", "PROJ-3").out
+    scenario.time_passes(hours=24 * 400)
+    assert [i.ticket_key for i in attention.listed(ctx)] == ["PROJ-4"]
+    assert scenario.operator("hide", "PROJ-3", "--undo").out == "PROJ-3 is listed again.\n"
+    assert scenario.operator("hide", "PROJ-3", "--undo").out == "PROJ-3 was not hidden.\n"
+    assert [i.ticket_key for i in attention.listed(ctx)] == ["PROJ-3", "PROJ-4"]
+
+
+def test_hide_refuses_what_is_no_ticket_a_bad_duration_and_an_agent(scenario: Scenario) -> None:
+    assert "hide refused (unsupported)" in scenario.operator("hide", "chore:deps", code=1).err
+    assert "hide refused (bad_duration)" in scenario.operator("hide", "PROJ-3", "--for", "soon", code=1).err
+    assert "hide refused (bad_duration)" in scenario.operator("hide", "PROJ-3", "--for", "900d", code=1).err
+    scenario.operator("hide", "PROJ-3", "--undo", "--for", "1h", code=2)
+    with mock.patch.dict(os.environ, {"CANOPY_RUN_ID": "7"}):
+        assert "hide refused (inside_run)" in scenario.operator("hide", "PROJ-3", code=1).err
+    assert scenario.conn.execute("SELECT count(*) FROM attention_hides").fetchone()[0] == 0

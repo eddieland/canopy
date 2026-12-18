@@ -119,3 +119,41 @@ test('a cost and a comparison narrow the list to the sessions within it, kept in
     await expect(page).toHaveURL(/\/workspace\/sessions$/u)
     await expect(rows).toHaveCount(5)
 })
+
+test.describe('by the day', () => {
+    // The mock's sessions all started on 2026-10-08, UTC's: the days a range names are the browser's own.
+    test.use({ timezoneId: 'UTC' })
+
+    test('two days narrow the list to the sessions that started within them, kept in the address', async ({ page }) => {
+        await page.goto('workspace/sessions')
+        const rows = page.getByTestId('sessions').getByTestId('session')
+        await expect(rows).toHaveCount(5)
+        const filter = page.getByRole('group', { name: 'Filter by when it started' })
+        const first = filter.getByLabel('Started on or after')
+        const last = filter.getByLabel('Started on or before')
+
+        // Every one of them started on the 8th, the subagent under the session it ran for.
+        await first.fill('2026-10-08')
+        await expect(page).toHaveURL(/\/workspace\/sessions\?from=2026-10-08$/u)
+        await expect(rows).toHaveCount(5)
+        await last.fill('2026-10-08')
+        await expect(page).toHaveURL(/\/workspace\/sessions\?from=2026-10-08&to=2026-10-08$/u)
+        await expect(rows).toHaveCount(5)
+        await expect(rows.nth(1)).toContainText('subagent')
+
+        // None the day before, and the range holds through the other filters.
+        await filter.getByRole('button', { name: 'Clear the first day' }).click()
+        await last.fill('2026-10-07')
+        await expect(page.getByText('no session outside canopy started on or before Oct 7, 2026')).toBeVisible()
+        await expect(page.getByRole('link', { name: 'archived' })).toHaveAttribute('href', /to=2026-10-07/u)
+
+        // A range that ends before it starts says so, and clearing it lists every session again.
+        await first.fill('2026-10-08')
+        await expect(page.getByText('the last day is before the first')).toBeVisible()
+        await expect(last).toHaveAttribute('aria-invalid', 'true')
+        await filter.getByRole('button', { name: 'Clear the first day' }).click()
+        await filter.getByRole('button', { name: 'Clear the last day' }).click()
+        await expect(page).toHaveURL(/\/workspace\/sessions$/u)
+        await expect(rows).toHaveCount(5)
+    })
+})

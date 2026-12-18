@@ -168,20 +168,24 @@ def reported(ctx: Context, done: procs.Result) -> str:
     )
 
 
-def outcome_of(done: procs.Result, output: AgentOutput, chore: Chore, *, reported: str = "") -> Outcome:
+def outcome_of(
+    done: procs.Result,
+    output: AgentOutput,
+    chore: Chore,
+    *,
+    reported: str = "",
+    stall_minutes: int = 0,
+) -> Outcome:
     """Return how a chore's agent ended: timed out, its validated result, or `unknown` without one.
 
     Its result is `reported`, what it reported with canopy's `result` tool, or else the last line of `output`, as a
-    chore that runs the operator's own command prints it (DESIGN §19).
+    chore that runs the operator's own command prints it (DESIGN §19). `stall_minutes` is `runtime.stall_minutes`, which
+    a note says of an agent killed for printing nothing.
     """
     printed = Printed(output, done.stderr, done.returncode)
     if done.timed_out:
-        return Outcome(
-            ChoreRunStatus.TIMEOUT,
-            None,
-            f"the chore timed out after {chore.timeout_minutes} minutes",
-            printed,
-        )
+        note = run_result.killed("the chore", done, minutes=chore.timeout_minutes, stall_minutes=stall_minutes)
+        return Outcome(ChoreRunStatus.TIMEOUT, None, note, printed)
     parsed = result.parse(reported or output.text)
     if parsed is None:
         note = f"the chore {run_result.MISSING}; its findings are not recorded"
@@ -229,6 +233,9 @@ def _work(ctx: Context, run: records.ChoreRun, out: TextIO, log: logs.TickAdapte
             env=env,
             stdin=command.stdin,
             timeout=chore.timeout_minutes * 60,
+            # Only canopy's chore agent: a chore that runs the operator's own command may print nothing for as long as
+            # its work takes.
+            idle_timeout=ctx.config.runtime.stall_seconds if chore.cmd is None else None,
             unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(ctx.conn, "chore_runs", run_id, pid),
             # Each line reaches the run log as the agent prints it, so a running chore's transcript is what it did so
@@ -242,10 +249,11 @@ def _work(ctx: Context, run: records.ChoreRun, out: TextIO, log: logs.TickAdapte
                 agent="chore",
                 fields={"chore_run_id": run_id},
                 version=ctx.config.runtime.version,
+                max_cost_usd=ctx.config.runtime.max_run_cost_usd,
             ),
         )
     out.write(f"\n--- chore stderr ---\n{done.stderr}\n")
-    out.write(f"--- chore exit {done.returncode}{' (timed out)' if done.timed_out else ''} ---\n")
+    out.write(run_result.exit_lines("chore", done))
     out.flush()
     output = stdout.read(done.stdout, version=ctx.config.runtime.version)
     if output.session_id is not None or output.usage is not None:
@@ -261,7 +269,8 @@ def _work(ctx: Context, run: records.ChoreRun, out: TextIO, log: logs.TickAdapte
         )
         spent = output.usage.spent() if output.usage else {}
         log.info("chore reported", extra={"chore_run_id": run_id, "session_id": output.session_id, **spent})
-    return outcome_of(done, output, chore, reported=reported(ctx, done))
+    stall_minutes = ctx.config.runtime.stall_minutes
+    return outcome_of(done, output, chore, reported=reported(ctx, done), stall_minutes=stall_minutes)
 
 
 def _record_summary(conn: sqlite3.Connection, summary: db.Event | None) -> None:

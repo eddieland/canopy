@@ -41,6 +41,7 @@ from canopy.core import (
     config,
     conversation,
     db,
+    hides,
     item_numbers,
     pools,
     records,
@@ -206,6 +207,8 @@ def at(minutes: int) -> str:
     return db.format_time(T0 + timedelta(minutes=minutes))
 
 
+#: The ticket the operator hid from the attention list.
+HIDDEN_TICKET: Final = "ABC-103"
 ATTENTION: Final[tuple[Item, ...]] = (
     Item(
         "ABC-100",
@@ -245,6 +248,8 @@ ATTENTION: Final[tuple[Item, ...]] = (
         "answer with `canopy reply ABC-102`",
         at(-4),
     ),
+    # A PR the operator knows waits on its reviewer: they hid its ticket for three days (DESIGN §14).
+    Item(HIDDEN_TICKET, "needs_reviewer", "https://github.com/acme/web/pull/91 waits on a reviewer", at(-75)),
     Item(
         None,
         "repo_missing",
@@ -457,6 +462,7 @@ def seed(directory: Path) -> Backend:  # noqa: PLR0915  (a list of the fixtures,
             connectors.seed(ctx.conn, at)
             _first_calls(ctx.conn)
             _attachments(ctx.conn)
+            _hides(ctx.conn)
             # Last but `_every_kind`, so the messages their approvals wrote take ids after every other fixture's.
             feedback_plans.seed_states(
                 ctx.conn,
@@ -604,8 +610,19 @@ def _attachments(conn: sqlite3.Connection) -> None:
         insert.run(conn)
 
 
+def _hides(conn: sqlite3.Connection) -> None:
+    """Hide `HIDDEN_TICKET` from the attention list for three days, an hour ago (DESIGN §14)."""
+    records.insert(
+        records.AttentionHide,
+        ticket_key=HIDDEN_TICKET,
+        hidden_at=at(-60),
+        hidden_until=at(-60 + 3 * 24 * 60),
+        channel="web",
+    ).run(conn)
+
+
 def _attention(ctx: Context) -> list[Item]:
-    """The fixtures' list, less a finding the operator dismissed, as `loop.attention.listed` leaves one out.
+    """The fixtures' list, less a finding the operator dismissed or a ticket they hid, as `loop.attention.listed` does.
 
     Returns:
         `ATTENTION` without the findings dismissed in the mock journal, the tasks' items, the epics' plans waiting, and
@@ -617,7 +634,9 @@ def _attention(ctx: Context) -> list[Item]:
         for f in chore_view.open_findings(ctx.conn, ctx.config, ctx.workspace, starts=ctx.finding_starts)
         if f.dismissed
     }
-    listed = [i for i in ATTENTION if (i.ticket_key, i.reason) not in dismissed] + tasks.attention(ctx.conn)
+    hidden = {h.ticket_key for h in hides.hidden(ctx.conn, T0)}
+    listed = [i for i in ATTENTION if (i.ticket_key, i.reason) not in dismissed and i.ticket_key not in hidden]
+    listed += tasks.attention(ctx.conn)
     listed += epic_runs.review_items(ctx.conn) + epics.attention(ctx.conn)
     return listed + cards.questions(ctx.conn)
 

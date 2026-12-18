@@ -389,8 +389,14 @@ def reviewed(
         `timeout`, `unknown`, or `judged`'s outcome.
     """
     if done.timed_out:
-        minutes = ctx.config.runtime.review_timeout_minutes
-        return Outcome(ReviewRunStatus.TIMEOUT, None, f"the reviewer timed out after {minutes} minutes")
+        runtime = ctx.config.runtime
+        note = run_result.killed(
+            "the reviewer",
+            done,
+            minutes=runtime.review_timeout_minutes,
+            stall_minutes=runtime.stall_minutes,
+        )
+        return Outcome(ReviewRunStatus.TIMEOUT, None, note)
     parsed = result.parse(reported(ctx, done))
     if parsed is None:
         return Outcome(ReviewRunStatus.UNKNOWN, None, f"the reviewer {run_result.MISSING}")
@@ -448,6 +454,7 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
             env=env,
             stdin=process.stdin,
             timeout=timeout_minutes * 60,
+            idle_timeout=ctx.config.runtime.stall_seconds,
             unset=agent_env.unset(os.environ),
             on_start=lambda pid: db.set_agent_pid(ctx.conn, "review_runs", run_id, pid),
             # Each line reaches the run log as the reviewer prints it, so a running review's transcript is what it did
@@ -461,10 +468,11 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
                 agent="reviewer",
                 fields={"review_run_id": run_id},
                 version=ctx.config.runtime.version,
+                max_cost_usd=ctx.config.runtime.max_run_cost_usd,
             ),
         )
     out.write(f"\n--- reviewer stderr ---\n{done.stderr}\n")
-    out.write(f"--- reviewer exit {done.returncode}{' (timed out)' if done.timed_out else ''} ---\n")
+    out.write(run_result.exit_lines("reviewer", done))
     out.flush()
     # Also after a timeout: whatever it printed before the kill names its session and what it had spent.
     output = stdout.read(done.stdout, version=ctx.config.runtime.version)

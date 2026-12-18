@@ -574,11 +574,13 @@ def dispatch_run(ctx: Context, request: Dispatch) -> Outcome[Dispatched]:
     )
 
 
-def spawn_dispatch(ctx: Context, recorded: records.RecordedRun) -> None:
-    """Start the worker `recorded` names, as its tick does once the overseer's run has ended (DESIGN §40).
+def spawn_dispatch(ctx: Context, recorded: records.RecordedRun, *, slot_later: bool = False) -> None:
+    """Start the worker `recorded` names, as its tick does, as it is asked for or once the overseer's run has ended.
 
-    Every guard is checked again, and a refusal is recorded as the overseer's dispatch's would be; the run's decision
-    is recorded as it starts, its cursors moved then, so what a refused one was meant to handle is still new next tick.
+    Every guard is checked again, and a refusal is recorded as the overseer's dispatch's would be; the run's decision is
+    recorded as it starts, its cursors moved then, so what a refused one was meant to handle is still new next tick
+    (DESIGN §40). With `slot_later`, a pool with no slot to lease leaves it recorded instead, for the tick's start after
+    the overseer.
     """
     request = Dispatch.model_validate(recorded_runs.request_of(recorded))
     tick_id = recorded.tick_id
@@ -618,10 +620,12 @@ def spawn_dispatch(ctx: Context, recorded: records.RecordedRun) -> None:
             spawning=recorded.id,
         )
     except dispatch.Refusal as r:
+        if slot_later and r.guard == recorded_runs.NO_SLOT:
+            log.info("no slot for a recorded run yet", extra={"recorded_run_id": recorded.id, "reason": r.reason})
+            return
         recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED)
         _dispatch_refused(ctx, tick_id, key, kind, r)
         return
-    recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
     # Cursors advance only now, so what a refused dispatch was meant to handle is still new next tick.
     ticket_cursors = {name: value for name, value in cursor_pairs if name in db.TICKET_CURSORS}
     db.set_ticket(ctx.conn, key, ctx.repo, cursors=ticket_cursors)
