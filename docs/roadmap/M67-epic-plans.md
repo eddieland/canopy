@@ -76,7 +76,7 @@ citing its `R`s and the contracts, the first member's PR providing a contract th
 epic plan after the first merged leaving it alone, marking the second's proposed plan stale, and telling the
 operator once.
 
-Built, before M76 took it over. Sketched 2026-11-02 from the survey in PRIOR_ART, and the open points settled by the operator
+Sketched 2026-11-02 from the survey in PRIOR_ART, and the open points settled by the operator
 the same day; designed in §43, before any code; what is built is named at the top of §43. Built 2026-11-06, when the
 epic plan changes: its approval meets each member the change reaches where it stands, in the approval's transaction
 under the dispatch lock: a plan still `proposed` is superseded, marked with the ids that reached it; an approved plan's
