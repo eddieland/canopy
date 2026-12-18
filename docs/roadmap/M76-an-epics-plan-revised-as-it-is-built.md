@@ -1,10 +1,11 @@
-# M76. An epic's plan that follows the build
+# M76. An epic's plan revised as it is built
 
 REQUIREMENTS R28, DESIGN §14, §43, TRUST_MODEL T1, D030. Asked for by the operator (2026-12-18): M67 built an epic whose
-plan is settled first and approved once, and they ran none through it. They find a design by building it, write the
-design doc by hand, and carry what one agent session found to another. Takes over M67: what M67 built stays, and its
-Accept is this one's. A sketch: each stage's design, a few sentences in §43, comes with its code, and PRIOR_ART "A plan
-revised as it is built" is what it starts from.
+plan is settled first and approved once, and they ran none through it. Sometimes they know what they want up front,
+and M67's path serves that as it is. As often they find the design by building it, write the design doc by hand, and
+carry what one agent session found to another, and nothing serves that. Takes over M67: what M67 built stays, the plan
+settled first among it, and its Accept is this one's. A sketch: each stage's design, a few sentences in §43, comes
+with its code, and PRIOR_ART "A plan revised as it is built" is what it starts from.
 
 ## Stages
 
@@ -28,7 +29,8 @@ pieces before the first was used.
 - **Stage 4, a plan written from what exists.** A submission may name a branch or merged PRs for the planner to read,
   so an epic can start from a first version the operator already built, its plan saying what is there.
 
-**Unchanged:** the plan is approved by the operator, by hash; one worker per ticket; a changed plan reaches members as
+**Unchanged:** an epic planned whole before any ticket exists, M67's path, for work the operator knows up front; the
+plan is approved by the operator, by hash; one worker per ticket; a changed plan reaches members as
 §43 says. **Rejected:** a worker editing the plan (Codex's ExecPlans, Augment's living specs: approval by hash exists to
 prevent it, and every member reads the one file); agents messaging each other (Claude Code's agent teams, Gas Town's
 mail: one agent's words would be another's instruction, T1).
