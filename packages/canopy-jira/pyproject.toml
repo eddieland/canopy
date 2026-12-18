@@ -8,10 +8,10 @@ dynamic = ["version", "dependencies"]
 description = "canopy's Jira programs: read Jira Cloud's tickets and comments into its journal, and post a comment."
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["canopy", "jira", "connector", "tracker"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
