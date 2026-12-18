@@ -207,7 +207,7 @@ function Ticket({ detail }: { detail: TicketDetail }) {
                         <CostTotalRow cost={cost} />
                     </Fields>
                     {/* The pieces its split was filed as, in order, and which are left to start (ROADMAP M74). */}
-                    <TicketPieces pieces={detail.pieces} className="border-t" />
+                    <TicketPieces ticketKey={ticket.key} pieces={detail.pieces} className="border-t" />
                     {/* Who its runs write as and what they run on, from the next: yours to choose, here or with */}
                     {/* `canopy persona` and `canopy model`, each agent's model level with its persona. */}
                     <TicketAgents

@@ -177,6 +177,10 @@ started in canopy, or worked by a run), or closed, and how when the tracker says
 with the same count and names the ones still waiting on you. Work the worker found outside the ticket is a follow-up
 too, but no piece, so it stays off the list: that one really is optional.
 
+While any piece is left, `Start the N left` under the list starts each one privately, in the order filed, as if you'd
+started it yourself, once you confirm; `canopy start KEY --pieces` does the same from the terminal. Each still waits on
+the one before it only as far as the overseer holds it there, so check the order on the board as they run.
+
 ## Diagrams
 
 A code block fenced as `mermaid` is drawn as the diagram it describes: a flowchart, a sequence diagram, a state

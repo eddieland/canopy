@@ -31,6 +31,7 @@ import type {
     MemoryRenewed,
     MemoryUnpinned,
     NoticeChanged,
+    PiecesStarted,
     PlanChanged,
     Replied,
     ReviewDismissed,
@@ -102,6 +103,14 @@ export function startedText(key: string, started: Started): string {
         ? 'private'
         : 'public, dispatched before this start, so it may write to the ticket'
     return `${head} Run ${started.running_run} (${kind}) is still working it.`
+}
+
+/** What starting a split's pieces did, as `canopy start KEY --pieces` says it: each piece started, in order. */
+export function piecesStartedText(key: string, started: PiecesStarted): string {
+    const n = started.started.length
+    const which = started.started.join(' then ')
+    const [pieces, them] = n === 1 ? ['piece', 'it'] : ['pieces', 'them']
+    return `Started ${n} ${pieces} of ${key}'s split, in the order filed: ${which}. The next tick picks ${them} up.`
 }
 
 /** What a stop did, as `canopy stop` says it: whether it was already stopped, and with `now`, whether its run ended. */

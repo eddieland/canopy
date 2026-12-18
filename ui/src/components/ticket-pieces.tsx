@@ -1,5 +1,13 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Play } from 'lucide-react'
+import { useState } from 'react'
+
+import { refreshTicket, startPieces } from '@/api/mutations'
 import type { Piece } from '@/api/types'
+import { Notice } from '@/components/notice'
 import { TicketLink } from '@/components/ticket-link'
+import { Button } from '@/components/ui/button'
+import { piecesStartedText } from '@/lib/outcomes'
 import { RUN_DOT } from '@/lib/run-state'
 import { cn } from '@/lib/utils'
 
@@ -16,17 +24,35 @@ const DOT: Record<Piece['state'] | 'done', string> = {
  * The pieces of a ticket's split (ROADMAP M74), a section of its Work panel: how many are left to start, then each
  * piece in the order its worker filed them, which is the order they are worked in, each blocked by the one before:
  * where it stands, its key, opening its page, and its repository. A ticket never split has no such section. The work
- * its workers found outside it is no piece, and is not listed.
+ * its workers found outside it is no piece, and is not listed. While any piece is left to start, `Start the N left`
+ * starts each privately, in order, as `canopy start KEY --pieces` does, once the operator confirms what that does.
  */
 export function TicketPieces({
+    ticketKey,
     pieces,
     className,
 }: {
+    /** The key of the ticket split. */
+    ticketKey: string
     /** The ticket's pieces, in the order filed. */
     pieces: readonly Piece[]
     /** Classes for the section, such as its border. */
     className?: string
 }) {
+    const client = useQueryClient()
+    const [confirming, setConfirming] = useState(false)
+    const [said, setSaid] = useState<string | null>(null)
+    const start = useMutation({
+        mutationFn: () => startPieces(ticketKey),
+        onSuccess: (started) => {
+            setSaid(piecesStartedText(ticketKey, started))
+            setConfirming(false)
+            void refreshTicket(client, ticketKey)
+            for (const key of started.started) {
+                void refreshTicket(client, key)
+            }
+        },
+    })
     if (pieces.length === 0) {
         return null
     }
@@ -51,6 +77,42 @@ export function TicketPieces({
                     </li>
                 ))}
             </ol>
+            {left > 0 && !confirming && (
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    onClick={() => setConfirming(true)}
+                    disabled={start.isPending}
+                >
+                    <Play />
+                    Start the {left} left
+                </Button>
+            )}
+            {left > 0 && confirming && (
+                <div className="flex flex-col gap-2" data-testid="ticket-pieces-confirm">
+                    <p className="text-xs text-muted-foreground">
+                        Each piece not started is started privately, in the order filed, as a ticket you start is:
+                        workers read it and write nothing to it. Keeping each behind the one before it is the
+                        overseer&apos;s call.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button size="sm" onClick={() => start.mutate()} disabled={start.isPending}>
+                            <Play />
+                            Start {left === 1 ? 'it' : `all ${left}`}
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setConfirming(false)}
+                            disabled={start.isPending}
+                        >
+                            Not now
+                        </Button>
+                    </div>
+                </div>
+            )}
+            <Notice error={start.error}>{said}</Notice>
         </section>
     )
 }

@@ -73,6 +73,8 @@ export type Refusal = Schemas['Refusal']
 export type StartRequest = Schemas['StartRequest']
 /** What a start did: whether it was already started, and a run already working it. */
 export type Started = Schemas['Started']
+/** What starting a split's pieces left did: each piece it started, in the order filed. */
+export type PiecesStarted = Schemas['PiecesStarted']
 /** What a stop did: whether it was already stopped, the run still working it, and whether `now` ended it. */
 export type Stopped = Schemas['Stopped']
 /** What a reply recorded: the message, the message it answers, and whether it was new. */

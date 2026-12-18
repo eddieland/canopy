@@ -31,6 +31,7 @@ import {
     promotedText,
     rejectedText,
     reloadedText,
+    piecesStartedText,
     pinnedText,
     renewedText,
     unpinnedText,
@@ -84,6 +85,12 @@ describe('outcomes', () => {
         )
         expect(startedText('A-1', { already: true, running_run: 4, running_private: false })).toContain(
             'Run 4 (public, dispatched before this start, so it may write to the ticket) is still working it.',
+        )
+    })
+
+    it("say which of a split's pieces a start started, in order, as canopy start --pieces does", () => {
+        expect(piecesStartedText('A-1', { started: ['A-3'] })).toBe(
+            "Started 1 piece of A-1's split, in the order filed: A-3. The next tick picks it up.",
         )
     })
 
