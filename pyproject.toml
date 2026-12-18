@@ -8,12 +8,12 @@ description = "Unattended, local agent loop driven by your issue tracker."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["agents", "automation", "ci", "code-review", "issue-tracker", "jira", "llm", "worktree"]
 # The license is the `license` expression above, so no `License ::` classifier (PEP 639). Python versions are the ones
 # CI runs on.
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Environment :: Web Environment",
     "Intended Audience :: Developers",

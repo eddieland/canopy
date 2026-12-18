@@ -7,10 +7,10 @@ dynamic = ["version"]
 description = "canopy's HTTP client for the programs it ships: one origin, no redirects, and retries only where safe."
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["canopy", "http", "client"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
