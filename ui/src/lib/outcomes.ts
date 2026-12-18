@@ -336,6 +336,15 @@ export function dismissedText(dismissed: Dismissed): string {
     return `${head} is listed again while the chore reports it.`
 }
 
+/**
+ * What hiding a ticket did, as `canopy hide` says it: `until` is when the hide lapses, as the page shows a time, or
+ * null for one that holds until it is taken back.
+ */
+export function hidText(key: string, until: string | null): string {
+    const lasts = until === null ? 'until you list it again' : `until ${until}`
+    return `${key} is hidden from the attention list ${lasts}. The loop works it as before.`
+}
+
 /** What a dismissal of a review's finding did, as `canopy dismiss review:ID N --reason REASON` says it. */
 export function reviewDismissedText(dismissed: ReviewDismissed): string {
     const head = `review:${dismissed.run} finding ${dismissed.finding}`

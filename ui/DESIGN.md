@@ -576,7 +576,10 @@ whole either side.
   search or filter with is a `SearchField`: a magnifier, the field, what it says at its end (a count), and a ghost clear
   button while it holds text, in the place of what sits there empty. A filter by an amount of money is an
   `AmountField`, at a search field's height: a `$`, the amount, and the same clear button; it keeps only digits and
-  one decimal point of what is typed or pasted, so it has no invalid state to draw. No page builds a field by hand.
+  one decimal point of what is typed or pasted, so it has no invalid state to draw. A filter by a day is a
+  `DateField`, at the same height: the browser's own date field, so a day is typed and picked as the operator's system
+  writes one, muted while empty as a placeholder is, the part being typed on the accent's tint, and the same clear
+  button. No page builds a field by hand.
 - **`MarkdownField`** (`src/components/markdown-field.tsx`): a field the operator writes to an agent in, in the Markdown
   `RichText` draws and nothing more, from a `Toolbar` under the text and ⌘B and ⌘E, the rest typed, so what is written
   reads in the thread as it did in the field. It is one box, the text then the toolbar under a hairline, so Tab reaches
@@ -1664,7 +1667,13 @@ reader, so no table repeats them.
   `at most`, `more than`, `at least`, the last on until another is picked; never their signs, since `<` and `≤` read
   alike at that size), and an `AmountField`. It filters nothing until an amount is typed; the rows are then each
   session within the bound, a subagent's in a row of its own, each cost in the foreground, since it is what the list
-  was narrowed by, and an empty list says the bound. The find field stops at a readable width rather than filling the
+  was narrowed by, and an empty list says the bound. Before it, the cost behind a hairline as a header's groups are, a
+  `StartedFilter` kept in `?from=` and `?to=` (`2026-10-08`) holds the list to the days its sessions started, and reads
+  the same way: the group word `started`, a `DateField`, `to`, and a second, both days within the range and either
+  left empty. The days are the operator's own calendar's, sent to the server as moments. Each field's calendar stops
+  at the other's day; a range typed to end before it starts draws both fields in `status-failed`, and the `Empty`
+  under them says the last day is before the first, so the reason is where the missing rows would be. A subagent's
+  row stays under its session's, whenever it started. The find field stops at a readable width rather than filling the
   row. A search
   page's panel of sessions links to it with the same words (`find in Sessions`, in the accent, before
   the count). A line under the list, in muted text, says how far the loop's read has come, and holds the one link to the

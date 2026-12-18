@@ -33,12 +33,14 @@ from tests.canopy.helpers import (
     decides,
     decisions,
     in_tick,
+    journal_counts,
     json_block,
     last_tick,
     model_list,
     operator,
     overseer_calls,
     overseer_does,
+    overseer_said,
     tracker_holds,
     untimed,
     waits,
@@ -255,6 +257,19 @@ def test_its_runs_are_made_after_the_overseer_in_rank_order(pushed: Scenario) ->
         ],
         "chores": [],
     }
+
+
+def test_an_ask_ranked_below_one_of_its_runs_waits_for_the_overseers_end_and_starts_after_it(pushed: Scenario) -> None:
+    waiting = "a recorded run waits for the overseer's end"
+    with enabled(), derived(*unit_at("PROJ-2", Phase.CONFLICTED)):
+        ticked = pushed.tick(*waits(KEY), dispatches("PROJ-3"), journal_counts(pushed.env, logged=waiting))
+    # Still recorded once the tick had read it, while the overseer ran: new work goes after a conflict (§7).
+    assert overseer_said(pushed.agent_log) == "2 0 0 1"
+    assert [(d.ticket_key, d.action, d.decider) for d in ticked.decisions if "dispatch:" in d.action] == [
+        ("PROJ-2", "dispatch:resume", Decider.HARNESS),
+        ("PROJ-3", "dispatch:implement", Decider.OVERSEER),
+    ]
+    assert [r.key for r in ticked.runs] == ["PROJ-2", "PROJ-3"]
 
 
 def test_its_runs_are_made_after_a_failed_overseer_run_too(pushed: Scenario) -> None:

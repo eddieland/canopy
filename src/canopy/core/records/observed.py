@@ -277,6 +277,15 @@ class ConnectorRun(Row):
     query_result: str | None
     #: The review query's result, the URLs in order, as a JSON list, when it read it to the end.
     review_query_result: str | None
+    #: For a poll, the tick that took its read as its own (DESIGN §6); None for a tick's run, and a poll no tick took.
+    reused_by: int | None
+    #: The seconds its connector took to print what it read, and the seconds canopy took to check and record that;
+    #: None for a run that printed nothing to record, and for one from before canopy measured it.
+    fetch_seconds: float | None
+    record_seconds: float | None
+    #: The rows of each kind it left different from what the journal held, new and removed ones among them, as a JSON
+    #: object; None where `record_seconds` is, and for a source with no subject read whole.
+    changed: str | None
 
 
 @dataclass(frozen=True)

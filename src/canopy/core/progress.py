@@ -14,6 +14,7 @@ import sqlite3
 from typing import TYPE_CHECKING, TextIO
 
 from canopy.core import cards, db, records, run_inbox, sql
+from canopy.infra import procs
 from canopy.runtime.watch import Watch
 
 if TYPE_CHECKING:
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 
     from canopy.infra import logs
     from canopy.runtime.implementation import Version
+    from canopy.runtime.report import Usage
 
 
 class Progress:
@@ -41,10 +43,12 @@ class Progress:
         agent: str,
         fields: Mapping[str, object],
         version: Version,
+        max_cost_usd: float | None = None,
     ) -> None:
         """Watch the agent of the row `row_id` in `table`; the log's lines name it `agent`, with `fields`.
 
-        Its lines are read as the runtime `version` runs prints them.
+        Its lines are read as the runtime `version` runs prints them. Once what it has spent passes `max_cost_usd`, its
+        process is ended (`check_cost`); None never ends it.
         """
         self.conn = conn
         self.table: db.ProgressTable = table
@@ -53,6 +57,7 @@ class Progress:
         self.log = log
         self.agent = agent
         self.fields = fields
+        self.max_cost_usd = max_cost_usd
         model = sql.select("model").from_("{}", sql.name(table)).where("id = ?", row_id)
         self.watch = Watch(version=version, model=records.fetch_value(conn, str, model))
 
@@ -61,6 +66,9 @@ class Progress:
 
         A review run's reviewer's and a task run's worker's tool calls are counted as each ends, and a `status` call's
         card recorded; a task's asks no question (DESIGN §41). A tick's overseer's latest tool call is recorded (§8).
+
+        Raises:
+            Stop: what the agent has spent, recorded first, passed `max_cost_usd`.
         """
         self.out.write(line)
         self.out.flush()
@@ -92,3 +100,18 @@ class Progress:
                 "agent session started",
                 extra={**self.fields, "agent": self.agent, "session_id": change.session_id},
             )
+        check_cost(change.usage, self.max_cost_usd)
+
+
+def check_cost(usage: Usage | None, max_cost_usd: float | None) -> None:
+    """End a run whose spend so far, `usage`, has passed `max_cost_usd`, `runtime.max_run_cost_usd` (TRUST_MODEL T3).
+
+    Called from the callback reading the run's output, after the spend is recorded, so the run's row keeps what it
+    spent up to the stop. A run whose events give no readable cost, `usage` None, is never ended here.
+
+    Raises:
+        Stop: the spend passed the ceiling; the runner kills the run's group as at its timeout, the note the reason.
+    """
+    if usage is None or max_cost_usd is None or usage.cost_usd <= max_cost_usd:
+        return
+    raise procs.Stop(f"stopped at ${usage.cost_usd:.2f}, past runtime.max_run_cost_usd of ${max_cost_usd:g}")

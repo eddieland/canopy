@@ -90,7 +90,7 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
 - [M51. The loop, detached](M51-the-loop-detached.md): done 2026-10-17.
 - [M52. Memory's verbs from the web UI](M52-memorys-verbs-from-the-web-ui.md): done 2026-10-20.
 - [M53. Review replies the operator sends](M53-review-replies-the-operator-sends.md): done 2026-10-29.
-- [M54. Plans before feedback runs](M54-plans-before-feedback-runs.md): in progress.
+- [M54. Plans before feedback runs](M54-plans-before-feedback-runs.md): done 2026-12-17.
 - [M55. Trivial work skips its plan](M55-trivial-work-skips-its-plan.md): done 2026-10-30.
 - [M56. Fixing CI is part of resume](M56-fixing-ci-is-part-of-resume.md): done 2026-10-29.
 - [M57. A clock for running agents](M57-a-clock-for-running-agents.md): done 2026-10-30.
@@ -105,7 +105,7 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
 - [M66. The checklist, asked before the push](M66-the-checklist.md): in progress.
 - [M67. Epic plans, shared by many tickets](M67-epic-plans.md): in progress.
 - [M68. Messages to running workers](M68-messages-to-running-workers.md): done 2026-11-11.
-- [M69. What each run changed, kept and shown](M69-what-each-run-changed.md): in progress.
+- [M69. What each run changed, kept and shown](M69-what-each-run-changed.md): done 2026-12-17.
 - [M70. A code outline for agents](M70-a-code-outline-for-agents.md): in progress.
 - [M71. Leaner tool results for every agent](M71-leaner-tool-results.md): in progress.
 - [M72. Search across every session the runtime keeps](M72-search-across-every-session.md): done 2026-12-01.
