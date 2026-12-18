@@ -474,18 +474,26 @@ describe('outcomes', () => {
     })
 
     it('says what a word on a plan did, as `canopy plan` does', () => {
-        expect(planText('PROJ-1', { action: 'approve', plan: 3, superseded: null, already: false })).toBe(
+        expect(planText('PROJ-1', { action: 'approve', plan: 3, superseded: null, already: false, split: false })).toBe(
             'Plan 3 of PROJ-1 is approved as its file stands now. The next tick can implement it.',
         )
-        expect(planText('PROJ-1', { action: 'skip', plan: null, superseded: 3, already: false })).toBe(
+        expect(planText('PROJ-1', { action: 'skip', plan: null, superseded: 3, already: false, split: false })).toBe(
             "Plan 3 of PROJ-1 is superseded; its file stays. PROJ-1's plan is skipped: its implement goes ahead " +
                 'without one.',
         )
-        expect(planText('PROJ-1', { action: 'request', plan: null, superseded: null, already: true })).toBe(
-            'PROJ-1 already waits on a plan: the next tick dispatches a planner if none is running.',
-        )
-        expect(planText('PROJ-1', { action: 'request', plan: null, superseded: null, already: false })).toContain(
-            'PROJ-1 is planned first',
+        expect(
+            planText('PROJ-1', { action: 'request', plan: null, superseded: null, already: true, split: false }),
+        ).toBe('PROJ-1 already waits on a plan: the next tick dispatches a planner if none is running.')
+        expect(
+            planText('PROJ-1', { action: 'request', plan: null, superseded: null, already: false, split: false }),
+        ).toContain('PROJ-1 is planned first')
+    })
+
+    it("says an approval of a plan's split, as `canopy plan --approve --split` does", () => {
+        expect(planText('PROJ-1', { action: 'approve', plan: 3, superseded: null, already: false, split: true })).toBe(
+            'Plan 3 of PROJ-1 is approved as its file stands now. The next tick can implement it. Its split is ' +
+                'approved: its implement does the first piece, and files the others as follow-ups, in order, each ' +
+                'waiting on you to label or start it.',
         )
     })
 

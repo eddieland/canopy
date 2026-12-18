@@ -9,7 +9,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from canopy.core import db, epic_changes, epics, personas, plan_export, plan_lengths, plan_threads, plans, records
+from canopy.core import (
+    conversation,
+    db,
+    epic_changes,
+    epics,
+    personas,
+    plan_export,
+    plan_lengths,
+    plan_metrics,
+    plan_threads,
+    plans,
+    records,
+)
 from canopy.core.vocab import PlanStatus, RunKind
 from canopy.serve.schema.persona import RunPersona
 from canopy.serve.schema.plan import (
@@ -24,7 +36,6 @@ from canopy.serve.schema.plan import (
 if TYPE_CHECKING:
     import sqlite3
 
-    from canopy.core import plan_metrics
     from canopy.core.context import Context
 
 
@@ -61,12 +72,15 @@ def plan_file(ctx: Context, plan: records.Plan) -> PlanFile:
 
     Returns:
         The plan, the persona its planner wrote in, its path, its text or why it is not a plan any more, its hash,
-        whether it was edited, and what of its ticket's text changed since its approval.
+        whether it was edited, what of its ticket's text changed since its approval, and the pieces its split lists.
     """
     path = plans.path_for(ctx.state_dir, plan.ticket_key, plan.run_id)
     reading = plans.read(path)
     title = db.ticket_titles(ctx.conn, [plan.ticket_key]).get(plan.ticket_key)
     measured = plan_lengths.read(ctx.conn, ctx.state_dir, [plan]).get(plan.id)
+    # Counted from the file as it stands, as approving its split counts them (`plans.approve`).
+    pieces = plan_metrics.split_pieces(reading.text) if reading.text is not None else 0
+    public = conversation.start_of(ctx.conn, plan.ticket_key) is None
     return PlanFile(
         plan=plan_summary(ctx.conn, plan, measured),
         persona=run_persona(ctx, plan.run_id),
@@ -79,6 +93,8 @@ def plan_file(ctx: Context, plan: records.Plan) -> PlanFile:
         changed_since_approval=plan.status is PlanStatus.APPROVED and reading.sha256 != plan.approved_sha256,
         ticket_changed=plans.ticket_changed(ctx.conn, plan),
         epic_changed=_held_by_epic(ctx.conn, plan),
+        split_pieces=pieces,
+        split_approvable=public and pieces >= plans.MIN_PIECES,
     )
 
 

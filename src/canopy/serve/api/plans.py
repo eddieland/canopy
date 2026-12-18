@@ -115,7 +115,7 @@ def change(key: TicketKey, body: PlanAction, backend: BackendDep) -> PlanChanged
                         "channel": WEB,
                     },
                 )
-                return PlanChanged(action=body.action, plan=plan.id, already=False)
+                return PlanChanged(action=body.action, plan=plan.id, already=False, split=plan.approved_split)
             verb = plans.skip if body.action == "skip" else plans.ask
             asked = verb(ctx.conn, ref.id, dispatch_lock=ctx.dispatch_lock_path)
         except conversation.Refused as r:

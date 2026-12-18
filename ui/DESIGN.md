@@ -1234,11 +1234,12 @@ reader, so no table repeats them.
   would carry no notes, the primary reads `Approve as planned` wherever it is offered, so its own words say whose
   choices it takes. The plan's actions are its panel's sticky foot (`PanelFooter`), so a long plan is approved or sent
   back
-  from where it is read: the caller's own actions (a ticket's `Approve`, the foot's one primary, then `Save`, outlined,
-  and `Skip the plan`, ghost), then a note on the whole plan and `Ask for changes`, outlined. The line under them says
-  what goes with each; with open comments or a note, the primary reads `Approve with notes`. `Skip the plan` asks first
-  in the actions' place, as a comment's Delete does. What an action did goes under that line, and stays once the plan
-  turns read only. An approval, once the journal holds it, is a moment of its own: its words in the accent on the
+  from where it is read: the caller's own actions (a ticket's `Approve`, the foot's one primary, then `Approve its
+  split`, outlined, only where canopy would take one, then `Save`, outlined, and `Skip the plan`, ghost), then a note
+  on the whole plan and `Ask for changes`, outlined. The line under them says what goes with each; with open comments
+  or a note, the primary reads `Approve with notes`. `Skip the plan` asks first in the actions' place, as a comment's
+  Delete does. What an action did goes under that line, and stays once the plan turns read only. An approval, once
+  the journal holds it, is a moment of its own: its words in the accent on the
   accent's tint, with a check, rising in, and the leaf a cleared item drops (Fun), then `Back to Attention`. A ticket's
   plan opens on its page; `/plan-editor` is kept as the editor's bench, linked from nowhere, over a sample plan on mock
   data only, so its behavior is tried without a ticket's state.
