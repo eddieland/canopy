@@ -33,7 +33,10 @@ test("the nav opens Connectors under Reports, each source now and the week's run
         '32s',
         '44s',
         '2.0m',
+        '29s',
+        '2.5s',
         '867 check, 386 pr, 97 review',
+        '289 check',
         '2 check',
     ])
 })
