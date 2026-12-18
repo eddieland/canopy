@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final, Literal
 
-from canopy.core import memory_text, workspace
+from canopy.core import memory_text, path_patterns
 from canopy.core.vocab import RunKind
 from canopy.infra import logs
 
@@ -324,7 +324,7 @@ def _item(where: str, id_: str, body: Sequence[str]) -> Item:
         if not entry.strip():
             continue
         try:
-            paths.append(workspace.impact_path(entry.strip()))
+            paths.append(path_patterns.impact_path(entry.strip()))
         except ValueError as e:
             raise ChecklistError(f"{where}: item {id_}: paths entry {entry.strip()!r} {e}") from e
     named = fields.get("severity", DEFAULT_SEVERITY)

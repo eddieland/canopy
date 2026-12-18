@@ -9,7 +9,7 @@ from three places, each answering when it has an answer:
    says a tool did. A file it says a tool wrote takes the kind canopy's own list gives it, else `generated`.
 2. canopy's own list: the common lockfiles, snapshots (`*.snap`, syrupy's `*.ambr`, and anything under a
    `__snapshots__/` directory), protobuf's output, and `*.generated.*`.
-3. The map's `generated_paths` for the repository, each compared as `high_impact_paths` are (`workspace.covers`).
+3. The map's `generated_paths` for the repository, each compared as `high_impact_paths` are (`path_patterns.covers`).
 
 Anything none names was written by hand. The attributes are the branch's text, so a worker can say its own code was
 generated: the kinds measure a run's size for the operator, and gate nothing.
@@ -20,8 +20,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Final
 
+from canopy.core.path_patterns import covers
 from canopy.core.vocab import FileKind
-from canopy.core.workspace import covers
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping

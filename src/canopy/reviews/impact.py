@@ -13,10 +13,9 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import records, sql
+from canopy.core import path_patterns, records, sql
 from canopy.core import review_result as result
 from canopy.core.vocab import ReviewRunStatus
-from canopy.core.workspace import covers
 from canopy.infra.text import printable
 
 if TYPE_CHECKING:
@@ -76,7 +75,7 @@ def paths_for(repo: Repo | None) -> tuple[str, ...]:
 def matched(entries: Iterable[str], changed: Iterable[str]) -> Match | None:
     """The first of `changed`, in order, that one of `entries` covers.
 
-    An entry covers what `workspace.covers` says it does.
+    An entry covers what `path_patterns.covers` says it does.
 
     Returns:
         The path and the entry that covers it, or None when no entry covers any of `changed`.
@@ -84,7 +83,7 @@ def matched(entries: Iterable[str], changed: Iterable[str]) -> Match | None:
     entries = tuple(entries)
     for path in sorted(changed):
         for entry in entries:
-            if covers(entry, path):
+            if path_patterns.covers(entry, path):
                 return Match(path, entry)
     return None
 
