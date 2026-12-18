@@ -1,16 +1,17 @@
 {
   "#": [
     "canopy-sandbox's template for runtime.setup_cmd, which runs the branch's code in each slot before the worker",
-    "starts (DESIGN §24). canopy sandbox setup copies it to ~/.config/canopy/sandbox/setup.json; fill in",
-    "your registries and trim the toolchains to yours there. Keys starting with # are comments; @NAME@ strings are",
-    "the paths canopy-sandbox fills in for each run."
+    "starts (DESIGN §24). canopy-sandbox reads it as canopy ships it, with your ~/.config/canopy/sandbox/overlay.json",
+    "merged over it: add your hosts and paths there. To change more, keep a whole copy there as setup.json, which no",
+    "later fix reaches. Keys starting with # are comments; @NAME@ strings are the paths canopy-sandbox fills in for",
+    "each run."
   ],
   "network": {
     "#": [
       "Everything not listed is refused. Setup reaches no model and no MCP service: add only the package registries",
       "it installs from.",
-      "deniedResolvedAddresses keeps an allowed name from resolving into a private network. Take out the range",
-      "of an internal service you list, such as an MCP host on your network."
+      "deniedResolvedAddresses keeps an allowed name from resolving into a private network. For an internal service",
+      "you list, such as an MCP host on your network, take its range out in overlay.json: \"!10.0.0.0/8\"."
     ],
     "allowedDomains": [
       "github.com",

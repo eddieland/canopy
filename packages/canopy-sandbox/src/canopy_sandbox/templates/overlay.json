@@ -1,0 +1,32 @@
+{
+  "#": [
+    "Your additions to canopy-sandbox's policy (docs/SANDBOX.md, step 3). Each run reads the template canopy ships",
+    "for its role, so a fix to it reaches you, or your own ROLE.json beside this file if you keep one whole, and",
+    "merges this file over it: network and filesystem into every role's, then roles.ROLE into that role's alone. A",
+    "list gains what it lacks; an entry that starts with ! is taken out instead. Keys starting with # are comments."
+  ],
+  "network": {
+    "#": [
+      "Your model provider's API host, if it is not api.anthropic.com, your tracker's MCP endpoint, and every internal",
+      "MCP service your agents use. For a host on your own network, take its range out of deniedResolvedAddresses,",
+      "such as \"!10.0.0.0/8\"."
+    ],
+    "allowedDomains": [],
+    "deniedResolvedAddresses": []
+  },
+  "filesystem": {
+    "#": [
+      "Toolchains a run reads under HOME that the templates leave out. Name each directory, never one that holds a",
+      "credential beside what a build reads."
+    ],
+    "allowRead": []
+  },
+  "roles": {
+    "#": [
+      "worker, setup, chore, review, or overseer. The package registries your builds and tests fetch from go under",
+      "worker and setup; what a worker's git credential helper reads, such as ~/.config/gh, under worker."
+    ],
+    "worker": {"network": {"allowedDomains": []}, "filesystem": {"allowRead": []}},
+    "setup": {"network": {"allowedDomains": []}}
+  }
+}

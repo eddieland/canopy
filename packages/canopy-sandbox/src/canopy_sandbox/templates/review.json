@@ -1,15 +1,17 @@
 {
   "#": [
     "canopy-sandbox's template for review_cmd, canopy's reviewer, which reads a PR's checkout and writes nothing",
-    "(DESIGN §24). canopy sandbox setup copies it to ~/.config/canopy/sandbox/review.json; fill in your hosts",
-    "there. Keys starting with # are comments; @NAME@ strings are the paths canopy-sandbox fills in for each run."
+    "(DESIGN §24). canopy-sandbox reads it as canopy ships it, with your ~/.config/canopy/sandbox/overlay.json merged",
+    "over it: add your hosts and paths there. To change more, keep a whole copy there as review.json, which no later",
+    "fix reaches. Keys starting with # are comments; @NAME@ strings are the paths canopy-sandbox fills in for each",
+    "run."
   ],
   "network": {
     "#": [
       "Everything not listed is refused. Add your model provider's API host and the MCP services the reviewer reads",
       "the PR and its ticket from. It pushes nothing and fetches nothing, so github.com itself is not listed.",
-      "deniedResolvedAddresses keeps an allowed name from resolving into a private network. Take out the range",
-      "of an internal service you list, such as an MCP host on your network."
+      "deniedResolvedAddresses keeps an allowed name from resolving into a private network. For an internal service",
+      "you list, such as an MCP host on your network, take its range out in overlay.json: \"!10.0.0.0/8\"."
     ],
     "allowedDomains": [
       "api.anthropic.com",

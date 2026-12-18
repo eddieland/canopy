@@ -183,7 +183,7 @@ def test_an_srt_off_the_pin_and_a_template_a_run_would_refuse_are_flagged(
     )
     machine.answers("0.0.1")
     (machine.templates / "review.json").write_text('{"network": {"allowedDomains": []}, "filesystem": {}}')
-    (machine.templates / "worker.json").unlink()
+    (machine.templates / "worker.json").write_text("{")
     runtime = canopy_sandbox.runtime_dir()
     setup = "run `canopy sandbox setup` !"
 
@@ -191,7 +191,10 @@ def test_an_srt_off_the_pin_and_a_template_a_run_would_refuse_are_flagged(
 
     assert lines[-3:] == [
         f"  srt in {runtime} answers 0.0.1 to --version, not the pinned {sandbox.pinned_version()}: {setup}",
-        f"  worker.json: no policy template at {machine.templates / 'worker.json'}; {setup}",
+        (
+            f"  worker.json: the policy file {machine.templates / 'worker.json'} could not be read: "
+            "Expecting property name enclosed in double quotes: line 1 column 2 (char 1) !"
+        ),
         "  review.json: the policy template denies no reads: give it a filesystem.denyRead !",
     ]
 
