@@ -277,6 +277,9 @@ Controls:
   it could undo the operator's pause. So does `dismiss`, which keeps a chore's finding off the attention list until it
   clears (DESIGN §19), or holds a review's finding back from workers and the overseer (§21): an agent that could
   dismiss one could hide what it was steered to hide from the operator, or spare its own change a reviewer's finding.
+  So does `hide`, which keeps a ticket's items off the attention list and out of notifications until it lapses or the
+  operator takes it back (DESIGN §14): an agent that could hide a ticket could keep from the operator what it was
+  steered to. A hide changes no dispatch, guard, or limit, and `canopy status` and the web UI name every ticket hidden.
   So does `send`, which sends a review's findings to a worker as an operator message on its ticket (§21): an agent
   that could send them could start work in the operator's name. The message names findings by number and never quotes
   them, so the reviewer's text stays data. So does the mark `canopy review show ID` makes of a review's result seen,
@@ -583,19 +586,24 @@ Controls in code, not prompts:
 - `capacity.max_workers` cap.
 - Per-run timeout; per-kind attempt limits, raised only by the operator, in config or per unit with `canopy grant`;
   cooldowns.
+- `runtime.stall_minutes`, off by default: an agent run that prints nothing for that long is ended as a timeout ends
+  it, and counts as an attempt. It only ends runs sooner; nothing an agent prints extends the run's timeout.
+- `runtime.max_run_cost_usd`, unset by default: an agent run other than the overseer's whose spend passes it is ended as
+  a timeout ends it, and counts as an attempt. The spend is the runtime's price for each finished model call, so a run
+  overshoots by at most the call in flight, and a run whose events give no readable cost runs to its timeout.
 - Resumes: one limit per unit, `policy.max_resume_attempts` (6 by default), counts every `resume`, whatever its
   reasons, and every `fix-ci` run from before a resume fixed CI, with their grants (DESIGN §8, D030). The CI cooldown
   holds a `resume` whose only reason is `ci`, so a PR that keeps going red still gets one run per cooldown window; one
   with review feedback or a reply is not held, and fixes the build along the way.
 - One running worker per ticket.
 - Runs the overseer asks for (DESIGN §40), a dispatch, review, revision, or chore's run: each is recorded at the ask
-  under every guard, and holds its ticket and its capacity in every guard's count from the ask until the tick starts
-  it, after the overseer's run, under every guard again. One its tick did not start, because the tick ended early or
-  its process died, is closed unstarted as that tick closes or by the next tick, counts toward no limit, and is never
-  started by a later tick. A dry run records none.
+  under every guard, and holds its ticket and its capacity in every guard's count from the ask until the tick starts it,
+  from its own process as it is recorded or after the overseer's run, under every guard again. One its tick did not
+  start, because the tick ended early or its process died, is closed unstarted as that tick closes or by the next tick,
+  counts toward no limit, and is never started by a later tick. A dry run records none.
 - Run once per subject (DESIGN §40), a tick makes at most one overseer run per subject, one at a time, each with
-  `runtime.overseer_timeout_minutes`; the tick starts the runs they recorded after the last. Once no worker is free, a
-  ticket of new work alone gets the harness's `wait` and no run.
+  `runtime.overseer_timeout_minutes`; the tick starts the runs they record as each is recorded, or after the last. Once
+  no worker is free, a ticket of new work alone gets the harness's `wait` and no run.
 - Workers exit when their work is pushed. They may push again for a fix found after a push (D116), but do not poll
   CI or retry a rejected push; the run timeout bounds the rest.
 - A run's progress (DESIGN §41) never extends a run past its timeout: what an agent says of where it stands changes
@@ -767,9 +775,9 @@ Controls now:
   every hidden character named. Residual: they read any commit the checkout's git directory holds, which a pool's
   slots share, so a branch another run left there unpushed too; the GitHub tools already read what is pushed. Every
   other definition denies the tools.
-- The overseer starts no run. Each one it asks for is recorded, and the tick starts it once the overseer's run has
-  ended (DESIGN §40), so no run, its setup, or the harness's git and treehouse calls is the overseer's descendant, and
-  a sandbox around `overseer_cmd` confines the overseer alone.
+- The overseer starts no run. Each one it asks for is recorded, and the tick's own process starts it, as it is recorded
+  or once the overseer's run has ended (DESIGN §40), so no run, its setup, or the harness's git and treehouse calls is
+  the overseer's descendant, and a sandbox around `overseer_cmd` confines the overseer alone.
 - Opt-in: an OS sandbox around each agent run (HOST_ISOLATION, docs/SANDBOX.md, D117, D118), the overseer's below. The
   operator prefixes `worker_cmd`, `private_worker_cmd`, `plan_cmd`, `runtime.setup_cmd`, `chore_cmd` and
   each chore's `cmd`, and `review_cmd` with `canopy-sandbox <role>`, which runs the command under `srt` with a policy
@@ -1303,7 +1311,8 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   reply to, and forget tickets, end a stopped ticket's run, grant a unit or a PR one more run as `canopy grant` does,
   note something to a chore as `canopy reply chore:NAME` does, try a chore as a recorded `canopy chore try` does,
   dismiss a chore's or a review's finding or take that
-  back as `canopy dismiss` does, send a review's findings, or feedback a ticket left with no worker, to a worker as
+  back as `canopy dismiss` does, hide a ticket from the attention list or take that back as `canopy hide` does,
+  send a review's findings, or feedback a ticket left with no worker, to a worker as
   `canopy send` does, make and end a
   review request on a PR, with its personas, as `canopy start URL --review` and `canopy stop URL` do, pause and
   resume the loop as `canopy pause` and `canopy resume` do, set and clear the notice to workers as `canopy notice`

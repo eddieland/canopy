@@ -486,6 +486,23 @@ def test_required_keys_name_both_files(canopy_env: CanopyEnv) -> None:
         ("[capacity]\nmax_workers = '2'\n", r"capacity\.max_workers: Input should be a valid integer"),
         ("[capacity]\nmax_workers = -1\n", "greater than or equal to 0"),
         ("[runtime]\nworker_timeout_minutes = 0\n", "greater than or equal to 1"),
+        ("[runtime]\nstall_minutes = -1\n", "greater than or equal to 0"),
+        ("[runtime]\nmax_run_cost_usd = 0\n", "greater than 0"),
+        ("[runtime]\nmax_run_cost_usd = -2.5\n", "greater than 0"),
+        ("[runtime]\nmax_run_cost_usd = true\n", "valid number"),
+        # A silence as long as a timeout could never end a run first: the shortest, the overseer's 15, and each other.
+        (
+            "[runtime]\nstall_minutes = 15\n",
+            r"runtime\.stall_minutes \(15\) must be below runtime\.overseer_timeout_minutes",
+        ),
+        (
+            "[runtime]\nstall_minutes = 10\nreview_timeout_minutes = 10\n",
+            r"runtime\.stall_minutes \(10\) must be below runtime\.review_timeout_minutes \(10\)",
+        ),
+        (
+            "[runtime]\nstall_minutes = 10\nworker_timeout_minutes = 9\n",
+            r"runtime\.stall_minutes \(10\) must be below runtime\.worker_timeout_minutes \(9\)",
+        ),
         ("[trust]\nauthorized_repliers = [1]\n", r"trust\.authorized_repliers\[0\]: Input should be a valid string"),
         ("[trust]\nauthorized_repliers = ['  ']\n", "must not be empty"),
         ("[trust]\ntrusted_reviewers = ['']\n", "or 'canopy:review'"),
@@ -579,6 +596,24 @@ def test_invalid_values(canopy_env: CanopyEnv, user_extra: str, message: str) ->
     text = text.replace(header, f"{header}\n{line}", 1) if header in text else f"{text}\n{header}\n{line}\n"
     canopy_env.write_user(text)
     with pytest.raises(ConfigError, match=message):
+        load(canopy_env.root, canopy_env.user_file)
+
+
+def test_stall_minutes_is_off_by_default_and_private(canopy_env: CanopyEnv) -> None:
+    assert load(canopy_env.root, canopy_env.user_file).runtime.stall_seconds is None
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"stall_minutes": 10}})
+    assert load(canopy_env.root, canopy_env.user_file).runtime.stall_seconds == 600
+    canopy_env.append_shared("\n[runtime]\nstall_minutes = 5\n")
+    with pytest.raises(ConfigError, match=r"runtime\.stall_minutes is private and cannot be set in the workspace file"):
+        load(canopy_env.root, canopy_env.user_file)
+
+
+def test_max_run_cost_usd_is_off_by_default_and_private(canopy_env: CanopyEnv) -> None:
+    assert load(canopy_env.root, canopy_env.user_file).runtime.max_run_cost_usd is None
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"max_run_cost_usd": 10}})
+    assert load(canopy_env.root, canopy_env.user_file).runtime.max_run_cost_usd == 10
+    canopy_env.append_shared("\n[runtime]\nmax_run_cost_usd = 2.5\n")
+    with pytest.raises(ConfigError, match=r"runtime\.max_run_cost_usd is private and cannot be set in the workspace"):
         load(canopy_env.root, canopy_env.user_file)
 
 

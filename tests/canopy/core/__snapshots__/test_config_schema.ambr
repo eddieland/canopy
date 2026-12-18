@@ -778,6 +778,12 @@
             'title': 'Max Age Minutes',
             'type': 'integer',
           }),
+          'reuse_poll_seconds': dict({
+            'default': 60,
+            'minimum': 0,
+            'title': 'Reuse Poll Seconds',
+            'type': 'integer',
+          }),
           'sources': dict({
             'additionalProperties': dict({
               '$ref': '#/$defs/Source',
@@ -1417,6 +1423,19 @@
             'title': 'Hide Models',
             'type': 'array',
           }),
+          'max_run_cost_usd': dict({
+            'anyOf': list([
+              dict({
+                'exclusiveMinimum': 0,
+                'type': 'number',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Max Run Cost Usd',
+          }),
           'mcp_servers': dict({
             '$ref': '#/$defs/McpServers',
           }),
@@ -1539,6 +1558,12 @@
             'description': 'Removed: delete it; workers file follow-up tickets instead of a split run',
             'not': dict({
             }),
+          }),
+          'stall_minutes': dict({
+            'default': 0,
+            'minimum': 0,
+            'title': 'Stall Minutes',
+            'type': 'integer',
           }),
           'trials': dict({
             '$ref': '#/$defs/Trials',
