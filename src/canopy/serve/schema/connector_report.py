@@ -87,6 +87,15 @@ class ConnectorsSourceRuns(Model):
     """The lines its runs recorded, by kind of line."""
     refused: dict[str, int]
     """The lines canopy refused of its runs, by kind of line."""
+    measured: int
+    """Its runs that measured their read: a `tracker` or `vcs` read that recorded what it printed."""
+    fetch_seconds: float | None = None
+    """The mean seconds its connector took to print what it read, over the runs that measured it; None for none."""
+    record_seconds: float | None = None
+    """The mean seconds canopy took to check and record what it printed, over those runs; None for none."""
+    changed: dict[str, int]
+    """The rows its runs left different from what the journal held, new and removed ones among them, by kind of
+    line; a comment is recorded once, so each one is."""
 
 
 class ConnectorsDay(Model):

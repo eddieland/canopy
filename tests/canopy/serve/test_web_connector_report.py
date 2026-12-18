@@ -36,8 +36,13 @@ def ran(
     recorded: Mapping[str, int] | None = None,
     refused: Mapping[str, int] | None = None,
     stderr: str = "",
+    seconds: tuple[float, float] | None = None,
+    changed: Mapping[str, int] | None = None,
 ) -> int:
-    """A run of `source` that started at `started` and took `minutes`, a tick's or a poll's; its id."""
+    """A run of `source` that started at `started` and took `minutes`, a tick's or a poll's; its id.
+
+    `seconds` is what it measured of its read, fetching and recording, and `changed` the rows it left different.
+    """
     run = records.insert(
         records.ConnectorRun,
         tick_id=tick_id,
@@ -51,6 +56,9 @@ def ran(
         refused=json.dumps(refused or {}),
         missed=None if status is ConnectorRunStatus.OK else f"{source} read less",
         stderr=stderr,
+        fetch_seconds=None if seconds is None else seconds[0],
+        record_seconds=None if seconds is None else seconds[1],
+        changed=None if changed is None else json.dumps(changed),
     ).run(conn)
     assert run.lastrowid is not None
     return run.lastrowid
@@ -160,6 +168,65 @@ def test_the_connectors_report_counts_each_sources_runs_ticks_and_polls_alike(ca
         "stale": True,
     }
     assert (now_["github"]["status"], now_["github"]["stale"], now_["github"]["tick_id"]) == ("ok", False, None)
+
+
+def test_the_connectors_report_splits_a_reads_time_and_counts_what_changed(canopy_env: CanopyEnv) -> None:
+    """Over the runs that measured their read: the mean seconds fetching and recording, and the rows changed by kind."""
+    ctx = context(canopy_env)
+    db.migrate(ctx.conn, resources.migrations_dir())
+    conn = ctx.conn
+    start, _ = spend.window(datetime.now(UTC), spend.DEFAULT_DAYS)
+    ok, vcs = ConnectorRunStatus.OK, SourceKind.VCS
+    prs: dict[str, list[str]] = {"prs": []}
+    # Two measured reads, one from before runs measured theirs, and one that failed and measured nothing.
+    ran(
+        conn,
+        "github",
+        start + timedelta(days=5, hours=2),
+        ok,
+        kind=vcs,
+        request=prs,
+        recorded={"pr": 70, "check": 900},
+    )
+    ran(
+        conn,
+        "github",
+        start + timedelta(days=5, hours=3),
+        ok,
+        kind=vcs,
+        request=prs,
+        recorded={"pr": 70, "check": 900},
+        seconds=(40, 10),
+        changed={"check": 3},
+    )
+    ran(
+        conn,
+        "github",
+        start + timedelta(days=6, hours=2),
+        ok,
+        kind=vcs,
+        request=prs,
+        recorded={"pr": 71, "check": 905},
+        seconds=(60, 20),
+        changed={"pr": 1, "check": 5},
+    )
+    ran(conn, "github", start + timedelta(days=6, hours=3), ConnectorRunStatus.FAILED, kind=vcs, request=prs)
+    # A tracker that never measured a read, as an older canopy's runs did not.
+    ran(conn, TRACKER_SOURCE, start + timedelta(days=6, hours=2), ok, recorded={"ticket": 3})
+    c, _ = signed_in_client(ctx)
+
+    by = {r["source"]: r for r in c.get("/api/reports/connectors").json()["runs"]}
+    github = by["github"]
+    assert (github["runs"], github["measured"]) == (4, 2)
+    assert (github["fetch_seconds"], github["record_seconds"]) == (pytest.approx(50), pytest.approx(15))
+    assert github["changed"] == {"check": 8, "pr": 1}
+    tracker = by[TRACKER_SOURCE]
+    assert (tracker["measured"], tracker["fetch_seconds"], tracker["record_seconds"], tracker["changed"]) == (
+        0,
+        None,
+        None,
+        {},
+    )
 
 
 def test_the_connectors_report_ranks_lengths_and_totals_the_window_before_alike(canopy_env: CanopyEnv) -> None:
