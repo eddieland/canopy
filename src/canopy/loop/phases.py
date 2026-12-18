@@ -670,7 +670,8 @@ class _World:
         private = conversation.is_started(conversation.start_of(self.ctx.conn, key))
         seen: records.ObservedTicket | None = None
         if private:
-            candidate, closed, blockers_open = True, False, False
+            candidate, closed = True, False
+            blockers_open = bool(self._private_blockers(key))
         else:
             stale = self._ticket_stale(key)
             if stale is not None:
@@ -698,6 +699,25 @@ class _World:
                     return Derived(key, None, stale=stale, stale_vcs=True)
                 phases.append(Phase.BLOCKED if blockers_open else Phase.READY)
         return Derived(key, None, _in_order(phases), candidate=candidate, closed=False)
+
+    def _private_blockers(self, key: str) -> list[str]:
+        """The open blockers of private ticket `key`, as the `tracker` source last read it and them.
+
+        A private ticket's row is the journal's (§22), so it waits on no read: one never read, or whose blocker never
+        was, counts no blocker. Read, it is `blocked` while a blocker is open, as a public ticket is (§10), so a split's
+        pieces started together wait on the one before (§25).
+
+        Returns:
+            The open blockers' keys, in the tracker's order.
+        """
+        seen = self.observed.get(key)
+        if seen is None:
+            return []
+        return [
+            b
+            for b in observe.blockers_of(seen)
+            if (blocker := self.observed.get(b)) is not None and blocker.state is TicketState.OPEN
+        ]
 
     def _ticket_stale(self, key: str) -> str | None:
         """Say what a public ticket's row rests on that is stale or missing: its observation, a blocker's, or comments.

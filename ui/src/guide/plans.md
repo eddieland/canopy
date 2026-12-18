@@ -178,8 +178,8 @@ with the same count and names the ones still waiting on you. Work the worker fou
 too, but no piece, so it stays off the list: that one really is optional.
 
 While any piece is left, `Start the N left` under the list starts each one privately, in the order filed, as if you'd
-started it yourself, once you confirm; `canopy start KEY --pieces` does the same from the terminal. Each still waits on
-the one before it only as far as the overseer holds it there, so check the order on the board as they run.
+started it yourself, once you confirm; `canopy start KEY --pieces` does the same from the terminal. Each waits,
+`blocked`, while the tracker last read the one before it open, just as a public ticket waits on its blockers.
 
 ## Diagrams
 
