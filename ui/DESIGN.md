@@ -747,6 +747,11 @@ reader, so no table repeats them.
 - **A total cost** (`CostTotalRow`) is the last row of a ticket's Work panel and a PR's Pull request panel: the total
   as a `readout`, then, muted, what it counted (`over 3 runs and 1 review, 1 unpriced`), since the page lists only the
   recent ones.
+- **A split's pieces** (`TicketPieces`) are a section of the parent ticket's Work panel, under its total cost: `pieces
+  of its split` and how many are left to start, then a row per piece in the order filed, the order they land in: a dot
+  in a run state's color (`blocked`'s for one left to start, which waits on the operator, `running`'s once started,
+  `done`'s for one closed done, `stopped`'s for one closed otherwise), its key, its repository, and where it stands in
+  words at the right. A ticket never split has no such section.
 - **The tickets list**: where the ticket stands (`TicketState`), the key, the phase, the `public` or `private` chip,
   the title in the free column, and the age. Where it stands is the running run or `waiting on you`, each with its
   run's dot, else `done` or `open` with the dot of a run that ended so, so every row has a dot and the column is never

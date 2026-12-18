@@ -252,6 +252,19 @@ class Fate(records.FollowUp):
     first_run_at: str | None = None
     #: When the tracker source last read it; None for one never read.
     read_at: str | None = None
+    #: When its start record was written: the operator's `canopy start`, or a first dispatch under `tracker.private`
+    #: (§22). None for one never started so.
+    started_at: str | None = None
+
+    @property
+    def started(self) -> bool:
+        """Whether it was started: labeled, started privately, or worked by a run, whatever became of it since."""
+        return self.labeled_at is not None or self.started_at is not None or self.first_run_id is not None
+
+    @property
+    def left(self) -> bool:
+        """Whether it is left to start: never started, and not seen closed."""
+        return not self.started and self.closed_at is None
 
 
 def fates(conn: sqlite3.Connection, parent: str) -> list[Fate]:
@@ -261,14 +274,27 @@ def fates(conn: sqlite3.Connection, parent: str) -> list[Fate]:
         Each follow-up, in the order filed.
     """
     query = (
-        sql.select("f.*, r.id AS first_run_id, r.started_at AS first_run_at, o.observed_at AS read_at")
+        sql.select(
+            "f.*, r.id AS first_run_id, r.started_at AS first_run_at, o.observed_at AS read_at, "
+            "s.started_at AS started_at",
+        )
         .from_("follow_ups f")
         .left_join("runs r ON r.id = (SELECT min(id) FROM runs WHERE ticket_key = f.key)")
         .left_join("observed_tickets o ON o.key = f.key")
+        .left_join("starts s ON s.subject_kind = ? AND s.subject_id = f.key", conversation.TICKET)
         .where("f.parent_key = ?", parent)
         .order_by("f.at, f.key")
     )
     return records.fetch_all(conn, Fate, query)
+
+
+def pieces(conn: sqlite3.Connection, parent: str) -> list[Fate]:
+    """Return the pieces of `parent`'s split (ROADMAP M74): the follow-ups its runs filed as parts of its own work.
+
+    Returns:
+        Each piece, with what became of it, in the order filed, which is the order they are worked in.
+    """
+    return [f for f in fates(conn, parent) if f.reason is FollowUpReason.PIECE]
 
 
 def ask(conn: sqlite3.Connection, now: datetime, *, room: int, skip: AbstractSet[str]) -> list[str]:

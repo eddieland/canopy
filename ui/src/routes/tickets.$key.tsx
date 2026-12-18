@@ -32,6 +32,7 @@ import { TicketDraftsSheet } from '@/components/ticket-drafts'
 import { MembershipField } from '@/components/ticket-epic'
 import { TicketLinks } from '@/components/ticket-links'
 import { TicketModelSpend } from '@/components/ticket-model-spend'
+import { TicketPieces } from '@/components/ticket-pieces'
 import { TrialChip } from '@/components/ticket-trial'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { useBranchUrls } from '@/hooks/use-branch-urls'
@@ -205,6 +206,8 @@ function Ticket({ detail }: { detail: TicketDetail }) {
                     <Fields className="pt-1.5">
                         <CostTotalRow cost={cost} />
                     </Fields>
+                    {/* The pieces its split was filed as, in order, and which are left to start (ROADMAP M74). */}
+                    <TicketPieces pieces={detail.pieces} className="border-t" />
                     {/* Who its runs write as and what they run on, from the next: yours to choose, here or with */}
                     {/* `canopy persona` and `canopy model`, each agent's model level with its persona. */}
                     <TicketAgents

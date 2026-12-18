@@ -69,6 +69,7 @@ function detail(messages: Message[], forgets: TicketForget[] = []): TicketDetail
         left_feedback: [],
         desk: { repos: [], open: null },
         membership: null,
+        pieces: [],
     }
 }
 

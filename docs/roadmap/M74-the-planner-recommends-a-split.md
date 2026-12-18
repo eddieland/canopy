@@ -80,8 +80,10 @@ approves a plan's split, `canopy plan KEY --approve --split` or the plan route's
 a plan whose `## Split` lists fewer than two pieces, and recorded with the approval (migration 0037), which `canopy show`
 and the plan's page say; its `implement` and `resume` are told to do the first piece alone and to file the rest as
 follow-ups in order, each blocked by the one before, within `policy.max_follow_ups`, listing in their summary any past
-it; and the plan's page offers `Approve its split` beside `Approve`, only where the route would take it. Chosen
-conservatively, for the operator to change: a private ticket's split is refused, so its plan is approved whole (Open, A
-private ticket's pieces); whether a split is approved does not change while the ticket's `implement` or `resume` runs;
-and the plan's card on the ticket's page approves whole only. Left for stage 2: the parent listing its pieces and
-which have not started, starting them in one action, and the Open points on the parent's end and pieces filed twice.
+it; the plan's page offers `Approve its split` beside `Approve`, only where the route would take it; and the parent
+lists its split's pieces in the order filed, `canopy show` naming those not started and the ticket's page each with
+where it stands, a piece started once labeled, worked by a run, or started privately, and one seen closed not left to
+start. Chosen conservatively, for the operator to change: a private ticket's split is refused, so its plan is approved
+whole (Open, A private ticket's pieces); whether a split is approved does not change while the ticket's `implement` or
+`resume` runs; and the plan's card on the ticket's page approves whole only. Left for stage 2: starting the pieces
+left in one action, and the Open points on the parent's end and pieces filed twice.
