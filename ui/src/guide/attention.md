@@ -230,6 +230,22 @@ toast at the bottom says what your reply did. Beside the list, it's already open
 list, and Enter opens it. When nothing else waits, you stay put, which is as close to inbox zero as this page gets
 without the leaves.
 
+## Hiding a ticket
+
+Sometimes you know. The PR waits on a reviewer who is on holiday, and no amount of looking at the item will bring them
+back. An item about a ticket has a **hide** button: pick **for an hour**, **for a day**, **for a week**, or **until I
+list it again**, and every item of that ticket leaves the list, its count, the nav's badge, and your notifications.
+That includes items it raises later, so hide the ticket you're done hearing from, not the one you're merely tired of.
+
+A hide changes what you're shown and nothing else. The loop works the ticket as before: it still dispatches, reviews,
+and records what needs you. When the hide lapses, whatever is still open is listed again, and your sinks hear of it as
+new, which makes a timed hide a decent snooze. A running run's question is the exception: it's asked of you now, by a
+process holding a slot, so it stays on the list.
+
+The list's header counts what you hid: **1 hidden** opens the tickets and until when, each with **list again**, so a
+quiet list is never quiet because you forgot. This is `canopy hide KEY --for 1d` and `canopy hide KEY --undo`;
+`canopy status` names the hidden tickets too.
+
 ## Chore items
 
 An item about a chore shows the chore's notes, with a box under them to add one: your next instruction

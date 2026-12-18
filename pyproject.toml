@@ -391,6 +391,10 @@ exclude = ["docs/ui-explorations", "**/__snapshots__", ".claude/skills/impeccabl
 tables = false
 code-blocks = false
 
+# The logo in the README is centred and sized, which Markdown cannot do.
+[tool.rumdl.MD033]
+allowed-elements = ["img", "p"]
+
 [tool.rumdl.per-file-ignores]
 # A worker's last line of output is one JSON object, so the prompt shows it on one line.
 ".agents/prompts/worker-*.md" = ["MD013"]

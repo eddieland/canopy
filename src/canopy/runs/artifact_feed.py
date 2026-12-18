@@ -86,7 +86,23 @@ def read(
     Returns:
         How the run ended.
     """
-    ran = observe.run(runner, source, request, log=log)
+    return recorded(conn, config, request, observe.run(runner, source, request, log=log), name=name, log=log)
+
+
+def recorded(
+    conn: sqlite3.Connection,
+    config: Config,
+    request: observe.Request,
+    ran: observe.Printed | observe.Observed,
+    *,
+    name: str,
+    log: logs.TickAdapter,
+) -> observe.Observed:
+    """Record each change source `name`'s connector printed for `request`, `ran` as `observe.run` gave it, as `read`.
+
+    Returns:
+        How the run ended: `ran` itself when it failed.
+    """
     if isinstance(ran, observe.Observed):
         return ran
     since = request.since or 0

@@ -32,6 +32,7 @@ import type {
     FeedbackPlanApproved,
     Forgot,
     Granted,
+    Hid,
     InstructionsAgent,
     Limit,
     LoopState,
@@ -500,6 +501,28 @@ export async function dismissFinding(name: string, finding: string, undo: boolea
     return unwrap(
         await api.POST('/api/chores/{name}/dismissals', { params: { path: { name } }, body: { finding, undo } }),
     )
+}
+
+/**
+ * `canopy hide KEY --for DURATION`: none of the ticket's items is listed or notified for `minutes`, or until the hide
+ * is taken back when null. With `undo`, `--undo`: its items are listed again.
+ */
+export async function hideTicket(key: string, minutes: number | null, undo: boolean): Promise<Hid> {
+    return unwrap(
+        await api.POST('/api/tickets/{key}/hide', {
+            params: { path: { key } },
+            body: undo ? { undo } : { minutes, undo },
+        }),
+    )
+}
+
+/**
+ * After a hide or its end: the hidden tickets are what the server sent back, and the attention list, which the hide
+ * changed, is read again.
+ */
+export async function refreshHidden(client: QueryClient, hid: Hid): Promise<void> {
+    client.setQueryData(keys.hiddenTickets, hid.hidden)
+    await client.invalidateQueries({ queryKey: keys.attention })
 }
 
 /**

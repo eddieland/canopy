@@ -131,6 +131,20 @@ describe('SearchBox', () => {
         expect(box().value).toBe('csv')
     })
 
+    it('keeps the spaces typed when the search it opened trims them', async () => {
+        const { router } = await renderRouted(<SearchBox onJump={vi.fn<() => void>()} />, { at: '/tickets' })
+
+        type('export ')
+        await wait(SEARCH_DEBOUNCE_MS)
+        expect(at(router)).toBe('/search?q=export')
+        expect(box().value).toBe('export ')
+
+        type('export  csv ')
+        await wait(SEARCH_DEBOUNCE_MS)
+        expect(at(router)).toBe('/search?q=export+csv')
+        expect(box().value).toBe('export  csv ')
+    })
+
     it('takes the focus on `/` from the page, not from a text field, and gives it back on Escape', async () => {
         await renderRouted(
             <>

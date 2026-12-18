@@ -163,6 +163,82 @@ export function AmountField({
     )
 }
 
+/**
+ * A field for a day: the browser's own date field, which types and picks a day as the operator's system writes one,
+ * then while it holds one a ghost clear button, named `clearLabel`, that calls `onClear`. A filter's, at a search
+ * field's height, beside one. Empty, it reads muted, as a placeholder does. `invalid` draws it in the failure color,
+ * for a day its filter cannot use; what is wrong is said where the filter's result is. The rest of its props are the
+ * input's, `min` and `max` among them.
+ */
+export function DateField({
+    value,
+    onDay,
+    onClear,
+    clearLabel,
+    invalid = false,
+    className,
+    ...props
+}: Omit<ComponentProps<'input'>, 'type' | 'value' | 'onChange' | 'className'> & {
+    /** What the field holds: a day as `2026-10-08`, or nothing. */
+    value: string
+    /** Hears the day after each edit, or the empty string while the field holds no whole day. */
+    onDay: (day: string) => void
+    /** Empties the field, from its clear button. */
+    onClear: () => void
+    /** The clear button's name, for a screen reader. */
+    clearLabel: string
+    /** Whether the field holds a day its filter cannot use. */
+    invalid?: boolean
+    /** Classes for the field's box, such as its width. */
+    className?: string
+}) {
+    return (
+        <div
+            className={cn(
+                'flex h-8 items-center gap-1 rounded-md border border-control bg-surface-raised pr-1 pl-2.5',
+                'focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50',
+                invalid && 'border-status-failed focus-within:border-status-failed focus-within:ring-status-failed/30',
+                className,
+            )}
+        >
+            <input
+                type="date"
+                value={value}
+                onChange={(event) => onDay(event.target.value)}
+                aria-invalid={invalid || undefined}
+                className={cn(
+                    'min-w-0 flex-1 bg-transparent readout text-sm outline-none',
+                    value === '' ? 'text-muted-foreground' : 'text-foreground',
+                    // The browser's calendar button, quiet until it is pointed at, as the clear button is.
+                    '[&::-webkit-calendar-picker-indicator]:cursor-pointer',
+                    '[&::-webkit-calendar-picker-indicator]:opacity-60',
+                    '[&::-webkit-calendar-picker-indicator]:hover:opacity-100',
+                    // The part of the day being typed, on the accent's tint as a chosen chip is, not the browser's.
+                    '[&::-webkit-datetime-edit-month-field:focus]:bg-accent/30',
+                    '[&::-webkit-datetime-edit-day-field:focus]:bg-accent/30',
+                    '[&::-webkit-datetime-edit-year-field:focus]:bg-accent/30',
+                    '[&::-webkit-datetime-edit-month-field:focus]:text-foreground',
+                    '[&::-webkit-datetime-edit-day-field:focus]:text-foreground',
+                    '[&::-webkit-datetime-edit-year-field:focus]:text-foreground',
+                )}
+                {...props}
+            />
+            {value !== '' && (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={clearLabel}
+                    onClick={onClear}
+                    className="hover:bg-muted"
+                >
+                    <X aria-hidden />
+                </Button>
+            )}
+        </div>
+    )
+}
+
 // The digits of `text` and the first of its decimal points: what an amount field keeps of what is typed.
 function amountText(text: string): string {
     const [whole = '', ...rest] = text.replaceAll(/[^\d.]/gu, '').split('.')

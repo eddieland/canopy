@@ -22,9 +22,12 @@ if TYPE_CHECKING:
 
     from tests.canopy.scenario_helpers import Scenario
 
-#: Both sources, the fake connector playing each under its own name.
+#: Both sources, the fake connector playing each under its own name. The loop's clock is a fake one, and the journal's
+#: the wall's, so a poll minutes before a tick on the first ended moments before it on the second: each tick reads for
+#: itself, as these stories tell what it reads.
 SOURCES: Final = {
     "every_minutes": 2,
+    "reuse_poll_seconds": 0,
     "sources": {
         "jira": {"kind": "tracker", "cmd": "connector jira", "timeout_minutes": 1},
         "github": {"kind": "vcs", "cmd": "connector github", "timeout_minutes": 1},

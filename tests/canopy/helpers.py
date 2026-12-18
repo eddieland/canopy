@@ -976,13 +976,15 @@ class InlineRunner:
     """Runs processes for real, but `spawn` starts nothing and returns this process's pid.
 
     A test then runs `canopy _run <id>` in-process with `main`, which claims the run with that same pid. `timeout_agent`
-    makes the worker's run come back timed out, having printed `timeout_stdout`.
+    makes the worker's run come back timed out, having printed `timeout_stdout`. `idle_scale` scales the idle timeout
+    a run is given, so a test's `runtime.stall_minutes` of 1 can end a silent agent in a fraction of a second.
     """
 
     spawned: list[tuple[str, ...]] = field(default_factory=list)
     spawn_error: procs.ProcError | None = None
     timeout_agent: bool = False
     timeout_stdout: str = "fake agent: starting\n"
+    idle_scale: float = 1.0
 
     def run(
         self,
@@ -992,6 +994,7 @@ class InlineRunner:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
         timeout: float | None = None,
+        idle_timeout: float | None = None,
         on_start: Callable[[int], None] | None = None,
         on_line: Callable[[str], None] | None = None,
         on_err_line: Callable[[str], None] | None = None,
@@ -1011,6 +1014,7 @@ class InlineRunner:
             env=env,
             stdin=stdin,
             timeout=timeout,
+            idle_timeout=None if idle_timeout is None else idle_timeout * self.idle_scale,
             on_start=on_start,
             on_line=on_line,
             on_err_line=on_err_line,
@@ -1533,6 +1537,47 @@ def agent_runs(agent_log: Path) -> list[dict[str, Any]]:
     if not agent_log.exists():
         return []
     return [json.loads(line) for line in agent_log.read_text().splitlines()]
+
+
+#: A fake overseer's command, run with the journal's path and a condition: once the condition holds, or 30 seconds have
+#: passed, it prints how many runs of each kind the journal holds, then how many are recorded and not yet started. The
+#: condition is `now`, `settled` (none is recorded and not yet started), or `logged:` and a text canopy's log holds.
+JOURNAL_COUNTS: Final = """
+import sqlite3, sys, time
+from pathlib import Path
+journal, condition = sys.argv[1], sys.argv[2]
+c = sqlite3.connect(journal)
+log = Path(journal).with_name("canopy.log")
+def recorded():
+    return c.execute("SELECT count(*) FROM recorded_runs WHERE status = 'recorded'").fetchone()[0]
+def holds():
+    if condition == "settled":
+        return recorded() == 0
+    if condition.startswith("logged:"):
+        return log.exists() and condition.removeprefix("logged:") in log.read_text()
+    return True
+deadline = time.monotonic() + 30
+while not holds() and time.monotonic() < deadline:
+    time.sleep(0.05)
+tables = ("runs", "review_runs", "chore_runs")
+print(*(c.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables), recorded())
+"""
+
+
+def journal_counts(env: CanopyEnv, *, settled: bool = False, logged: str | None = None) -> list[str]:
+    """The command a fake overseer runs to print `JOURNAL_COUNTS` of `env`'s journal, at once or once a condition holds.
+
+    With `settled`, once every run it asked for has started or been refused; with `logged`, once canopy's log holds
+    that text. Each waits with a deadline, never a fixed time, and prints the counts whether it held or not.
+    """
+    condition = "settled" if settled else f"logged:{logged}" if logged is not None else "now"
+    return [sys.executable, "-c", JOURNAL_COUNTS, str(env.state_dir / db.DB_FILE_NAME), condition]
+
+
+def overseer_said(agent_log: Path) -> str:
+    """What the latest fake overseer's last command printed, stripped."""
+    overseers = [run for run in agent_runs(agent_log) if run["argv"][:3] == ["run", "--agent", "canopy-overseer"]]
+    return str(overseers[-1]["commands"][-1]["stdout"]).strip()
 
 
 def ran_on(agent_log: Path, agent: str = "canopy-worker") -> str | None:

@@ -76,6 +76,16 @@ class CostBound:
 
 
 @dataclass(frozen=True)
+class Started:
+    """The span of time a list holds each session's start to: from `since` on, and before `until`, journal times."""
+
+    #: The earliest start listed; None for any.
+    since: str | None = None
+    #: The moment every start listed is before; None for any.
+    until: str | None = None
+
+
+@dataclass(frozen=True)
 class Listed:
     """A session the runtime keeps, as a list shows it."""
 
@@ -145,6 +155,7 @@ def listing(
     text: Version | None = None,
     model: str | None = None,
     costs: Collection[CostBound] = (),
+    started: Started | None = None,
 ) -> Listing:
     """List the runtime's sessions `whose` names, newest first, or find the newest whose title holds every word.
 
@@ -157,7 +168,9 @@ def listing(
     narrows the list to the sessions asked to run on that model, or served by it, named exactly, each on a line of
     its own as one found by words is: where a router among the models was used, and what it routed to. `costs`
     narrows it to the sessions whose own cost, a subagent's apart, is within every bound, each on a line of its own
-    the same way, so a subagent's that is within them is listed though the session it ran for is not.
+    the same way, so a subagent's that is within them is listed though the session it ran for is not. `started`
+    narrows it to the sessions that started within that span; a subagent's stays under the session it ran for,
+    whenever it started, as it is part of that session.
 
     Returns:
         At most `limit` sessions, within `MAX_LISTED`, and how far the read has come.
@@ -176,6 +189,7 @@ def listing(
             version=text,
             model=model,
             costs=costs,
+            started=started,
         )
     flat = bool(words) or model is not None or bool(costs)
     with db.read_snapshot(conn):
@@ -187,6 +201,7 @@ def listing(
             directory=directory,
             model=model,
             costs=costs,
+            started=started,
         )
         for word in words:
             query = query.where("title LIKE ? ESCAPE '\\'", f"%{_escaped(word)}%")
@@ -255,11 +270,11 @@ def _found(
     version: Version,
     model: str | None,
     costs: Collection[CostBound],
+    started: Started | None,
 ) -> Listing:
     ours = whose == "canopy"
     # Each a word as memory's search reads it, never the index's query syntax.
     words = memory_search.words(" ".join(words))
-    ranked = session_search.found(state_dir, words, canopy=ours)
     with db.read_snapshot(conn):
         query = _matching(
             whose,
@@ -269,11 +284,20 @@ def _found(
             directory=directory,
             model=model,
             costs=costs,
-        ).where(
-            "session_id IN (SELECT value FROM json_each(?))",
-            json.dumps([f.session_id for f in ranked]),
+            started=started,
         )
-        listed = {s.session_id: s for s in records.fetch_all(conn, _Session, query)}
+        if started is None or (started.since is None and started.until is None):
+            ranked = session_search.found(state_dir, words, canopy=ours)
+            query = query.where(
+                "session_id IN (SELECT value FROM json_each(?))",
+                json.dumps([f.session_id for f in ranked]),
+            )
+            listed = {s.session_id: s for s in records.fetch_all(conn, _Session, query)}
+        else:
+            # Held to a span, the sessions within it are read first and the index searched among them alone: the
+            # best of every session's rows would otherwise crowd out a recent one's before the span was looked at.
+            listed = {s.session_id: s for s in records.fetch_all(conn, _Session, query)}
+            ranked = session_search.found(state_dir, words, canopy=ours, among=listed)
         kept = [f for f in ranked if f.session_id in listed]
         shown = kept[:limit]
         made = _made_by(conn, [f.session_id for f in shown]) if ours else {}
@@ -306,7 +330,8 @@ class _Session(records.View):
 
 # The sessions `whose` names, never one `exclude` names, an archived one only when `archived`, given a `directory`,
 # only those that ran in it, given a `model`, only those asked to run on it, by the runtime's record or by the
-# run that made them, or served by it, and only those whose cost is within each of `costs`.
+# run that made them, or served by it, only those whose cost is within each of `costs`, and only those that started
+# within `started`.
 def _matching(
     whose: Whose,
     state_dir: Path,
@@ -316,6 +341,7 @@ def _matching(
     directory: str | None,
     model: str | None = None,
     costs: Collection[CostBound] = (),
+    started: Started | None = None,
 ) -> sql.Select:
     query = (
         sql.select(
@@ -330,6 +356,10 @@ def _matching(
         query = query.where("directory = ?", directory)
     for bound in costs:
         query = query.where(_COST[bound.op], bound.usd)
+    if started is not None and started.since is not None:
+        query = query.where("started_at >= ?", started.since)
+    if started is not None and started.until is not None:
+        query = query.where("started_at < ?", started.until)
     if model is not None:
         ran = sql.any_of(
             *(

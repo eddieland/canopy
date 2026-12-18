@@ -270,6 +270,82 @@ def test_on_err_line_with_a_timeout_keeps_what_was_printed_before_the_kill() -> 
     assert result.stderr == "partial\n"
 
 
+def test_a_child_that_prints_nothing_for_its_idle_timeout_is_killed_as_stalled() -> None:
+    """Its group goes, as at a timeout, and the line it printed before the kill still reaches `on_line`."""
+    pids: list[int] = []
+    seen: list[str] = []
+    started = time.monotonic()
+    result = SubprocessRunner().run(
+        ["sh", "-c", "echo hello; exec sleep 30"],
+        timeout=30,
+        idle_timeout=0.5,
+        on_start=pids.append,
+        on_line=seen.append,
+    )
+    assert time.monotonic() - started < 10
+    assert (result.stalled, result.timed_out, result.ok) == (True, True, False)
+    assert result.killed == " (stalled)"
+    assert seen == ["hello\n"]
+    assert not procs.alive(pids[0])
+    assert result.longest_quiet is not None
+    assert result.longest_quiet >= 0.5
+
+
+def test_a_child_that_keeps_printing_outlasts_its_idle_timeout_and_ends_at_its_timeout() -> None:
+    seen: list[str] = []
+    result = SubprocessRunner().run(
+        ["sh", "-c", "while true; do echo tick; sleep 0.05; done"],
+        timeout=1.5,
+        idle_timeout=0.5,
+        on_line=seen.append,
+    )
+    assert (result.timed_out, result.stalled) == (True, False)
+    assert result.killed == " (timed out)"
+    # Ticks went on well past the idle timeout.
+    assert len(seen) > 10
+    assert result.longest_quiet is not None
+    assert result.longest_quiet < 0.5
+
+
+def test_a_streamed_run_measures_its_longest_silence() -> None:
+    result = SubprocessRunner().run(["sh", "-c", "echo a; sleep 0.3; echo b"], timeout=10, on_line=lambda _: None)
+    assert result.ok
+    assert not result.stalled
+    assert result.longest_quiet is not None
+    assert 0.25 <= result.longest_quiet < 5
+    # A run that streamed nothing measures nothing.
+    assert SubprocessRunner().run(["true"]).longest_quiet is None
+
+
+def test_a_callback_that_raises_stop_ends_the_child_as_a_timeout_with_its_reason() -> None:
+    """The group goes, the result says why, and lines printed before the kill still reach the callback."""
+    pids: list[int] = []
+    seen: list[str] = []
+
+    def take(line: str) -> None:
+        seen.append(line)
+        if line == "two\n":
+            raise procs.Stop("enough")
+
+    started = time.monotonic()
+    result = SubprocessRunner().run(
+        ["sh", "-c", "echo one; echo two; echo three; exec sleep 30"],
+        timeout=30,
+        on_start=pids.append,
+        on_line=take,
+    )
+    assert time.monotonic() - started < 10
+    assert (result.stopped, result.timed_out, result.stalled, result.ok) == ("enough", True, False, False)
+    assert result.killed == " (stopped)"
+    assert seen[:2] == ["one\n", "two\n"]
+    assert not procs.alive(pids[0])
+
+
+def test_idle_timeout_is_only_with_a_streamed_pipe() -> None:
+    with pytest.raises(ValueError, match="idle_timeout"):
+        SubprocessRunner().run(["true"], idle_timeout=1)
+
+
 def test_a_streamed_line_that_is_not_utf8_is_passed_on_with_replacement_characters() -> None:
     """A byte the encoding cannot decode, as a remote's message may hold, neither stops the reader nor hangs the run."""
     out: list[str] = []

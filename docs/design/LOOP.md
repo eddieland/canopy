@@ -26,11 +26,13 @@ in order:
    agent killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every
    pool (§18). Memory proposals expire (§28). A live tick starts the operator's queued tasks (§36). Each source that
    reads runs its connector once, and what it read whole replaces what the journal held; a source that fails changes
-   nothing and the tick goes on (§30). Drafts are checked against what the `vcs` run read (§29). Capacity is
-   `max_workers` less the running runs, review runs, and task runs. If the pool cannot be read or a return fails, the
-   tick fails and the overseer does not run. The tick records the newest journal message it could read, which marks
-   what was acknowledged (§22) and what idle pacing compares against, and records the harness's own attention items
-   (§14).
+   nothing and the tick goes on (§30). A source whose newest run is the loop's poll that read all the tick would ask,
+   ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once, and records which;
+   the claims check still holds each dispatch to the read's age (§35). Drafts are checked against what the `vcs` run
+   read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the pool cannot be read
+   or a return fails, the tick fails and the overseer does not run. The tick records the newest journal message it
+   could read, which marks what was acknowledged (§22) and what idle pacing compares against, and records the
+   harness's own attention items (§14).
 
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can
@@ -59,9 +61,9 @@ in order:
    the tick closes `overseer_failed`. Every decision is about a ticket: with no server to read (§13), it has no outage
    to skip over.
 
-   Once its run ends, whatever it ended as, the tick starts every run it asked for, each recorded at the ask and none
-   in its process tree, with the harness's own, in §7's order, each under its guards again (§8, §40). One the tick
-   does not start is closed unstarted as it closes.
+   The tick starts every run it asks for, each recorded at the ask and none in its process tree, under its guards
+   again (§8, §40): as it is recorded, while the run goes on, or once the run ends, whatever it ended as, with the
+   harness's own, in §7's order. One the tick does not start is closed unstarted as it closes.
 
    **The overseer's duties.** A successful run is then checked for what a tick owes: a decision for every ticket in
    the block and every ticket the query returned (§7), except those stopped, recently done, or decided by the harness
@@ -117,8 +119,8 @@ A tick is the overseer's turn and costs a model run; a poll only runs the connec
 during each wait the loop runs every source every `connect.every_minutes` after the last read, a tick's or a poll's,
 whatever `loop.interval_minutes` and `loop.min_gap_minutes` are. A poll takes the tick lock, and is skipped, not waited
 for, while a tick holds it; none runs while the loop is paused. It records its runs with no tick and checks the drafts
-its `vcs` run read (§29). It raises no attention item, since the list is a tick's and the next tick runs every source
-again before recording its items.
+its `vcs` run read (§29). It raises no attention item, since the list is a tick's and the next tick reads every source
+again, or takes a whole poll's read (§6 step 3), before recording its items.
 
 A poll that read every source whole ends the wait when a tick would now record or list what the latest tick, as it
 ended, did not: a decision, or a ticket, a row on one, an item past a cursor (§7), a due chore, or a PR the review query
@@ -283,8 +285,8 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
 
 1. Check the guards, which are in code and not overridable from the prompt. A refusal is recorded as a decision naming
    the guard and why, and the call is a tool error; a dry run checks them and stops (§6, D036). The overseer's
-   dispatch is then recorded, and counts as running until the tick starts it, after the overseer's run, checking
-   these guards again before step 2 (§40). Dispatch is refused when:
+   dispatch is then recorded, and counts as running until the tick starts it, checking these guards again before
+   step 2 (§40). Dispatch is refused when:
    - a claim rests on a stale observation or one that does not bear it out (`stale`, `unauthorized`, `unobserved`),
      or a `resume` for CI alone has only failures a worker already had at that head (`handled`), checked first (§7).
    - the label is not a queue label, or a started ticket's (§22) start record does not allow the run; the worker checks

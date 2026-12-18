@@ -126,6 +126,7 @@ VERBS: Final[Mapping[str, tuple[str, ...]]] = {
         "attach",
         "detach",
         "desk",
+        "hide",
     ),
     PR: ("grant", "start", "stop", "show", "persona"),
     CHORE: ("reply", "dismiss", "show"),

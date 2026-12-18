@@ -1263,3 +1263,27 @@ test("stop now ends a task's running run after asking once more", async ({ page 
     await expect(page.getByTestId('working-now')).toHaveCount(0)
     await expect(page.getByRole('form', { name: 'Reply' })).toHaveCount(0)
 })
+
+// One story, which leaves the ticket hidden as it found it, so no other test sees its item listed for long.
+test('a hidden ticket is listed again, and hidden for a week, as canopy hide does', async ({ page }) => {
+    await page.goto('attention')
+    const list = page.getByTestId('attention-list')
+    const count = list.getByTestId('attention-hidden')
+    await expect(count).toHaveText('1 hidden')
+    const rows = list.getByRole('link').filter({ hasText: 'ABC-103' })
+    await expect(rows).toHaveCount(0)
+
+    await count.click()
+    const hidden = page.getByRole('dialog', { name: 'Hidden tickets' })
+    await expect(hidden).toContainText('ABC-103')
+    await hidden.getByRole('button', { name: 'List ABC-103 again' }).click()
+    await expect(count).toHaveCount(0)
+    await expect(rows).toHaveCount(1)
+
+    await rows.click()
+    await page.getByTestId('attention-detail').getByTestId('hide-ABC-103').click()
+    await page.getByRole('menuitem', { name: 'for a week' }).click()
+    await expect(page.getByTestId('toast')).toContainText('ABC-103 is hidden from the attention list until')
+    await expect(rows).toHaveCount(0)
+    await expect(count).toHaveText('1 hidden')
+})

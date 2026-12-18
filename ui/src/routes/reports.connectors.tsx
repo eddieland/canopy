@@ -39,6 +39,7 @@ import {
     linesText,
     previousConnectorsFigures,
     retentionText,
+    secondsText,
     shortRuns,
     shortShareText,
     shortSum,
@@ -65,6 +66,11 @@ const HELP =
 const SHORT_HINT = 'Its runs that read less than asked, partial and failed together, as a share of its runs'
 const MEDIAN_HINT = "The median run, in the warning color once it takes three quarters of the source's timeout"
 const LIMIT_HINT = "The source's timeout_minutes, as configured now"
+const FETCH_HINT = 'The mean seconds its connector took to print what it read, over the runs that measured their read'
+const RECORD_HINT = 'The mean seconds canopy took to check and record what its connector printed, over those runs'
+const CHANGED_HINT =
+    'The rows its runs left different from what the journal held, new and removed ones among them, by kind: set ' +
+    'against recorded, how much of each read was news'
 const OLDEST_HINT =
     'How old the oldest observation of what its latest run asked about is; stale past connect.max_age_minutes'
 const MISSED_HINT = "The harness's words for what the run missed, then the connector's own, from its stderr"
@@ -283,8 +289,9 @@ function MadeBy({ run, tick }: { run: number | null; tick: number | null }) {
 
 /**
  * Each source that ran in the window: its runs, a tick's and each poll's, how they ended, the share that read less
- * than asked as a bar in the failed state's color, its median and nine-in-ten lengths against its timeout, and the
- * lines it recorded and canopy refused. Under it, what a run counts and how far back the journal reaches.
+ * than asked as a bar in the failed state's color, its median and nine-in-ten lengths against its timeout, how a read
+ * split between fetching and recording, and the lines it recorded, found changed, and canopy refused. Under it, what a
+ * run counts and how far back the journal reaches.
  */
 function Runs({ found, span }: { found: ConnectorsReport; span: string }) {
     return (
@@ -316,7 +323,8 @@ function nearTimeout(s: ConnectorsSourceRuns): boolean {
 
 /**
  * The runs table's columns: the source, its runs, a tick's and each poll's, how many ended each way, the share that
- * read less than asked, its median and p90 lengths and its timeout, and the lines it recorded and canopy refused.
+ * read less than asked, its median and p90 lengths and its timeout, the mean seconds fetching and recording, and the
+ * lines it recorded, found changed, and canopy refused.
  */
 const RUN_COLUMNS: ReportColumn<ConnectorsSourceRuns>[] = [
     { key: 'source', kind: 'name', label: 'source', cell: (s) => <span className="font-mono">{s.source}</span> },
@@ -378,6 +386,15 @@ const RUN_COLUMNS: ReportColumn<ConnectorsSourceRuns>[] = [
         cell: (s) => (s.limit_minutes === null ? '–' : minutesText(s.limit_minutes)),
         muted: true,
     },
+    { key: 'fetch', kind: 'figure', label: 'fetch', hint: FETCH_HINT, cell: (s) => secondsText(s.fetch_seconds) },
+    {
+        key: 'record',
+        kind: 'figure',
+        label: 'record',
+        hint: RECORD_HINT,
+        cell: (s) => secondsText(s.record_seconds),
+        muted: true,
+    },
     {
         key: 'recorded',
         kind: 'word',
@@ -386,6 +403,7 @@ const RUN_COLUMNS: ReportColumn<ConnectorsSourceRuns>[] = [
         cell: (s) => linesText(s.recorded),
         muted: true,
     },
+    { key: 'changed', kind: 'word', label: 'changed', hint: CHANGED_HINT, cell: (s) => linesText(s.changed) },
     {
         key: 'refused',
         kind: 'word',
