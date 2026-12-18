@@ -105,6 +105,33 @@ def test_a_list_held_to_a_cost_holds_the_sessions_within_it_and_refuses_a_bound_
         assert c.get("/api/sessions", params={"cost_gte": bad}).status_code == 422
 
 
+def test_a_list_held_to_a_span_holds_the_sessions_that_started_in_it_and_refuses_a_moment_with_no_offset(
+    backend: Backend,
+) -> None:
+    c = client(None, backend)
+    # The mock's sessions started on 2026-10-08, the bisect at 00:30 UTC and the planning doc at 08:50.
+    morning = c.get("/api/sessions", params={"started_from": "2026-10-08T08:00:00Z"}).json()["sessions"]
+    # A subagent stays under the session it ran for.
+    assert titles(morning) == [
+        ("Why does the deploy script hang on staging?", ["Find where deploy.sh waits on the health check"]),
+        "Outline the Q4 planning doc",
+    ]
+    night = c.get("/api/sessions", params={"started_before": "2026-10-08T01:00:00Z"}).json()["sessions"]
+    assert titles(night) == ["Bisect the flaky checkout test"]
+    # A moment is read with its offset: 02:00 at +02:00 is midnight UTC, the day's first.
+    span = {"started_from": "2026-10-08T02:00:00+02:00", "started_before": "2026-10-08T07:30:00+02:00"}
+    assert titles(c.get("/api/sessions", params=span).json()["sessions"]) == [
+        "XYZ-12 implement: Rate-limit the export endpoint",
+        "Bisect the flaky checkout test",
+    ]
+    assert c.get("/api/sessions", params={**span, "cost_gte": 1.2}).json()["sessions"][0]["cost_usd"] == 1.37
+    # A span that ends before it starts lists none, and is no error.
+    inverted = {"started_from": "2026-10-09T00:00:00Z", "started_before": "2026-10-08T00:00:00Z"}
+    assert c.get("/api/sessions", params=inverted).json()["sessions"] == []
+    for bad in ("2026-10-08T08:00:00", "yesterday", ""):
+        assert c.get("/api/sessions", params={"started_from": bad}).status_code == 422
+
+
 def test_canopys_sessions_each_name_the_run_that_made_them_and_the_page_it_opens(backend: Backend) -> None:
     c = client(None, backend)
     found = c.get("/api/sessions", params={"whose": "canopy", "limit": session_list.MAX_LISTED}).json()

@@ -858,6 +858,21 @@ def test_a_timed_out_review_records_what_it_reported_before_the_kill(
     assert (row.session_id, row.cost_usd, row.tokens_cache_write) == ("ses_slow", 0.5, 4)
 
 
+def test_a_review_past_max_run_cost_usd_ends_as_a_timeout_that_names_the_spend(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    scenario.configures(runtime={"max_run_cost_usd": 1})
+    started = time.monotonic()
+    row = scenario.review(reviews(head(git_pool)), reviewer=reviewer_reports(CLEAN, sleep=60, step_cost="5")).row
+    assert time.monotonic() - started < 30
+    assert row.status == "timeout"
+    note = "the reviewer was stopped at $5.00, past runtime.max_run_cost_usd of $1"
+    assert json.loads(present(row.result_json)) == {"harness": note}
+    assert row.cost_usd == 5
+
+
 def test_the_default_review_cmd_asks_for_events(canopy_env: CanopyEnv) -> None:
     assert "--format json" in load(canopy_env.root, canopy_env.user_file).runtime.review_cmd
 

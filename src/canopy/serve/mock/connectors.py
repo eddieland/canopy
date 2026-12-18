@@ -28,8 +28,8 @@ JIRA: Final = "jira"
 #: canopy's own GitHub reader, the `vcs` source when none is configured.
 GITHUB: Final = "github"
 #: A run as `seed` inserts it: its tick, source, start, end, kind, status, request, recorded and refused lines, what it
-#: missed, and its stderr.
-type _Row = tuple[int | None, str, str, str, SourceKind, ConnectorRunStatus, str, str, str, str | None, str]
+#: missed, its stderr, and how many of the seconds it ran its connector took.
+type _Row = tuple[int | None, str, str, str, SourceKind, ConnectorRunStatus, str, str, str, str | None, str, float]
 
 #: How far back the polls go, in minutes before T0, and how often they ran.
 _FROM: Final = -4 * 24 * 60
@@ -82,10 +82,16 @@ _SHORT: Final[Mapping[tuple[str, int], _Short]] = {
 def seed(conn: sqlite3.Connection, at: Callable[[int], str]) -> None:
     """Insert the runs, oldest first, `at` turning minutes after T0 into a journal time."""
     # Oldest first, so a source's latest run has the highest id, as `canopy status` reads it.
-    for tick_id, source, started, ended, kind, status, request, recorded, refused, missed, stderr in sorted(
+    for tick_id, source, started, ended, kind, status, request, recorded, refused, missed, stderr, fetched in sorted(
         _runs(at),
         key=operator.itemgetter(2),
     ):
+        # A run that recorded anything split its time, and most of what it recorded was as the journal held it: of its
+        # lines, only a comment, read once, and one row in three of the rest were news.
+        measured = status is not ConnectorRunStatus.FAILED
+        took = (db.parse_time(ended) - db.parse_time(started)).total_seconds()
+        lines: dict[str, int] = json.loads(recorded)
+        changed = {k: v if k == "comment" else v // 3 for k, v in lines.items()}
         records.insert(
             records.ConnectorRun,
             tick_id=tick_id,
@@ -99,6 +105,9 @@ def seed(conn: sqlite3.Connection, at: Callable[[int], str]) -> None:
             refused=refused,
             missed=missed,
             stderr=stderr,
+            fetch_seconds=fetched if measured else None,
+            record_seconds=took - fetched if measured else None,
+            changed=json.dumps({k: v for k, v in changed.items() if v}) if measured else None,
         ).run(conn)
 
 
@@ -137,4 +146,6 @@ def _row(at: str, source: str, n: int, *, tick_id: int | None = None, short: _Sh
         json.dumps(dict(sorted((short.refused or {}).items())) if short is not None else {}),
         None if short is None else short.missed,
         "" if short is None else short.stderr,
+        # Most of a read is its connector's: canopy's check and record take the last second or two.
+        took - (1.5 if jira else 2.5),
     )

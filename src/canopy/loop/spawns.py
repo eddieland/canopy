@@ -1,28 +1,35 @@
 """The tick starts every run (DESIGN §40, ROADMAP M40): the overseer's recorded runs and the harness's, after its run.
 
 A run the overseer asks for, a dispatch, a review, a revision, or a chore's, is recorded at the ask, never spawned from
-the overseer's process tree (`core.recorded_runs`). Once the overseer's run has ended, whatever it ended as, the tick
-spawns each with the harness's own dispatches (§37), in §7's order: the runs and reviews by the rank of the row each
-answers, the harness's first within a rank, since it planned them before the overseer ran, then the chores, the
-overseer's before the harness's. Each is checked against every guard again, as the harness's are, and its decision is
-recorded as it starts, or its refusal then like any other. A dry run recorded none, and checks the harness's only.
+the overseer's process tree (`core.recorded_runs`). While the overseer runs, a thread of the tick's own process watches
+the journal for the runs the tick records and starts each as it is recorded (`as_asked`), unless a start ahead of it in
+§7's order waits for the overseer's run to end: one of the harness's own dispatches (§37), or an ask whose pool had no
+slot to lease. Once the overseer's run has ended, whatever it ended as, the tick spawns what is left with the harness's
+own dispatches, in §7's order: the runs and reviews by the rank of the row each answers, the harness's first within a
+rank, since it planned them before the overseer ran, then the chores, the overseer's before the harness's. Each is
+checked against every guard again, as the harness's are, and its decision is recorded as it starts, or its refusal then
+like any other. A dry run recorded none, starts none as asked, and checks the harness's only.
 
 So no run is the overseer's descendant: nothing it asked for dies when its run ends, or inherits a sandbox around it.
 """
 
 from __future__ import annotations
 
+import contextvars
+import dataclasses
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, assert_never
 
-from canopy.core import db, recorded_runs
+from canopy.core import context, db, recorded_runs
 from canopy.core.vocab import RecordedKind, RecordedStatus, ResumeReason, RunKind
 from canopy.loop import chore_tools, harness_dispatches, harness_reviews, review_tools, tools
 from canopy.loop.harness_dispatches import Rank
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from canopy.core import records
     from canopy.core.context import Context
@@ -32,6 +39,8 @@ if TYPE_CHECKING:
 SPAWN_FAILED: Final = "spawn_failed"
 #: Where the chores go in the order: after every run, as the harness's own always have.
 CHORES: Final = len(Rank)
+#: How often, in seconds, the tick reads the journal for the runs its overseer asked for while it runs.
+POLL_SECONDS: Final = 1.0
 
 
 def make(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
@@ -41,24 +50,9 @@ def make(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
     """
     tick = db.get_tick(ctx.conn, tick_id)
     dry_run = tick is not None and tick.dry_run
-    planned = harness_dispatches.plan(ctx, tick_id, datetime.now(UTC))
     steps = [
-        *(
-            _Step((r.rank, 0, i), lambda r=r: harness_dispatches.make_resume(ctx, tick_id, r, dry_run=dry_run, log=log))
-            for i, r in enumerate(planned.runs)
-        ),
-        *(
-            _Step(
-                (Rank.REQUESTED, 0, i),
-                lambda r=r: harness_reviews.make_review(ctx, tick_id, r, dry_run=dry_run, log=log),
-            )
-            for i, r in enumerate(harness_reviews.starts(ctx.conn, tick_id))
-        ),
+        *_harness(ctx, tick_id, log, dry_run=dry_run),
         *(_recorded(ctx, a, log) for a in recorded_runs.of_tick(ctx.conn, tick_id)),
-        *(
-            _Step((CHORES, 1, i), lambda n=n: harness_dispatches.make_chore(ctx, tick_id, n, dry_run=dry_run, log=log))
-            for i, n in enumerate(planned.chores)
-        ),
     ]
     for step in sorted(steps, key=lambda s: s.order):
         try:
@@ -67,19 +61,99 @@ def make(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
             log.exception("starting a run after the overseer raised", extra={"error": str(e)})
 
 
-def start(ctx: Context, recorded: records.RecordedRun) -> None:
-    """Start `recorded` through its kind's verb, under its guards again, which records its decision or its refusal."""
+@contextmanager
+def as_asked(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> Generator[None]:
+    """While the block runs tick `tick_id`'s overseer, start each run it records as it is recorded (DESIGN §40).
+
+    A thread of the tick's process reads the journal on a connection of its own every `POLL_SECONDS`, and starts each
+    run the tick recorded and has not tried, under every guard again, unless a start ahead of it in §7's order waits
+    for `make`: the harness's, or an ask an earlier read left recorded. One whose pool has no slot to lease is left
+    recorded too, for `make`, which records the refusal should none be free then. The block ends by stopping the thread
+    once a start it is making has ended, so `make` after it starts what is left alone. A dry run starts none.
+    """
+    if dry_run:
+        yield
+        return
+    watch = _Watch(ctx, tick_id, log)
+    # In the tick's context, so the spans of what it starts are the tick's.
+    thread = threading.Thread(
+        target=contextvars.copy_context().run,
+        args=(watch.run,),
+        name=f"tick-{tick_id}-asks",
+        daemon=True,
+    )
+    thread.start()
+    try:
+        yield
+    finally:
+        watch.stopping.set()
+        thread.join()
+
+
+def start(ctx: Context, recorded: records.RecordedRun, *, slot_later: bool = False) -> None:
+    """Start `recorded` through its kind's verb, under its guards again, which records its decision or its refusal.
+
+    With `slot_later`, a pool with no slot to lease leaves it recorded instead, for the start after the overseer.
+    """
     match recorded.kind:
         case RecordedKind.DISPATCH:
-            tools.spawn_dispatch(ctx, recorded)
+            tools.spawn_dispatch(ctx, recorded, slot_later=slot_later)
         case RecordedKind.REVIEW:
-            review_tools.spawn_review(ctx, recorded)
+            review_tools.spawn_review(ctx, recorded, slot_later=slot_later)
         case RecordedKind.REVISION:
-            review_tools.spawn_revision(ctx, recorded)
+            review_tools.spawn_revision(ctx, recorded, slot_later=slot_later)
         case RecordedKind.CHORE:
             chore_tools.spawn_chore(ctx, recorded)
         case _:
             assert_never(recorded.kind)
+
+
+class _Watch:
+    """The thread `as_asked` runs: what it has tried of the tick's recorded runs, and what tells it to stop."""
+
+    def __init__(self, ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
+        self.ctx = ctx
+        self.tick_id = tick_id
+        self.log = log
+        #: Set once the overseer's runs have ended; the thread stops after the start it is making, if any.
+        self.stopping = threading.Event()
+        #: The recorded runs it has tried or left to `make`, by id.
+        self.tried: set[int] = set()
+        #: Where in §7's order each run it left recorded for `make` goes: nothing after it starts before `make`.
+        self.left: list[tuple[int, int, int]] = []
+
+    def run(self) -> None:
+        """Start the runs the tick records as they are recorded, on a journal connection of its own, until stopped."""
+        conn = db.connect(context.db_path(self.ctx.ws))
+        try:
+            own = dataclasses.replace(self.ctx, conn=conn)
+            while not self.stopping.wait(POLL_SECONDS):
+                try:
+                    self._start_asked(own)
+                except Exception as e:
+                    self.log.exception("starting a run as it was asked for raised", extra={"error": str(e)})
+        finally:
+            conn.close()
+
+    def _start_asked(self, ctx: Context) -> None:
+        """Start each run the tick recorded that this has not tried, as asked, unless a start ahead of it waits."""
+        asked = [r for r in recorded_runs.of_tick(ctx.conn, self.tick_id) if r.id not in self.tried]
+        if not asked:
+            return
+        ahead = [s.order for s in _harness(ctx, self.tick_id, self.log, dry_run=False)]
+        for recorded in asked:
+            if self.stopping.is_set():
+                return
+            self.tried.add(recorded.id)
+            order = _order(ctx, recorded)
+            if any(o < order for o in [*ahead, *self.left]):
+                self.left.append(order)
+                self.log.info("a recorded run waits for the overseer's end", extra={"recorded_run_id": recorded.id})
+                continue
+            _recorded(ctx, recorded, self.log, slot_later=True).do()
+            still = recorded_runs.get(ctx.conn, recorded.id)
+            if still is not None and still.status is RecordedStatus.RECORDED:
+                self.left.append(order)
 
 
 @dataclass(frozen=True)
@@ -91,8 +165,42 @@ class _Step:
     do: Callable[[], None] = field(compare=False)
 
 
-def _recorded(ctx: Context, recorded: records.RecordedRun, log: logs.TickAdapter) -> _Step:
+def _harness(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> list[_Step]:
+    """The steps that make the harness's dispatches in tick `tick_id`, each in its place in §7's order (DESIGN §37).
+
+    Returns:
+        Its runs, its reviews, and its chores, as its journal stands now.
+    """
+    planned = harness_dispatches.plan(ctx, tick_id, datetime.now(UTC))
+    return [
+        *(
+            _Step((r.rank, 0, i), lambda r=r: harness_dispatches.make_resume(ctx, tick_id, r, dry_run=dry_run, log=log))
+            for i, r in enumerate(planned.runs)
+        ),
+        *(
+            _Step(
+                (Rank.REQUESTED, 0, i),
+                lambda r=r: harness_reviews.make_review(ctx, tick_id, r, dry_run=dry_run, log=log),
+            )
+            for i, r in enumerate(harness_reviews.starts(ctx.conn, tick_id))
+        ),
+        *(
+            _Step((CHORES, 1, i), lambda n=n: harness_dispatches.make_chore(ctx, tick_id, n, dry_run=dry_run, log=log))
+            for i, n in enumerate(planned.chores)
+        ),
+    ]
+
+
+def _recorded(
+    ctx: Context,
+    recorded: records.RecordedRun,
+    log: logs.TickAdapter,
+    *,
+    slot_later: bool = False,
+) -> _Step:
     """The step that spawns `recorded` by its kind's verb, recording its refusal should spawning it raise.
+
+    With `slot_later`, a pool with no slot to lease leaves it recorded, for `make`.
 
     Returns:
         The step, in its place in the order.
@@ -100,7 +208,7 @@ def _recorded(ctx: Context, recorded: records.RecordedRun, log: logs.TickAdapter
 
     def do() -> None:
         try:
-            start(ctx, recorded)
+            start(ctx, recorded, slot_later=slot_later)
         except Exception as e:
             log.exception("starting a recorded run raised", extra={"recorded_run_id": recorded.id, "error": str(e)})
             if recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED):

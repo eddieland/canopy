@@ -392,3 +392,40 @@ def test_each_item_keeps_its_journal_number_across_reads_and_a_later_one_takes_a
     run(ctx)
     again = {r.id: r.number for r in records.fetch_all(ctx.conn, records.ObservedReview, sql.frag(REVIEWS))}
     assert again == numbers
+
+
+def test_a_read_counts_the_rows_it_left_different_and_times_its_fetch_and_its_record(
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """A row read as it was is recorded and not counted changed; a new, a changed, and a removed one each are."""
+    pr = {"kind": "pr", "url": PR, "repository": "acme/api", "number": 7}
+    review = {"kind": "review", "pr": PR, "item": "review", "id": 9, "time": "2026-10-18T09:00:00Z"}
+    build = {"kind": "check", "pr": PR, "head_sha": "abc1234", "name": "build", "status": "in_progress", "run_id": 12}
+    lint = {**build, "name": "lint", "run_id": 13}
+    prints(connector_state, pr, review, build, lint, branch("agent/PROJ-1"))
+    first = run(ctx)
+    assert first.changed == {"branch": 1, "check": 2, "pr": 1, "review": 1}
+    assert first.fetch_seconds is not None
+    assert first.record_seconds is not None
+    assert first.fetch_seconds > 0 <= first.record_seconds
+    # Read again as it was: everything is recorded again, and none of it is news.
+    again = run(ctx)
+    assert again.recorded == first.recorded == {"branch": 1, "check": 2, "pr": 1, "review": 1}
+    assert again.changed == {}
+    # One check completed, the other is gone, and the branch moved.
+    built = {**build, "status": "completed", "conclusion": "success"}
+    prints(connector_state, pr, review, built, branch("agent/PROJ-1", "def5678"))
+    assert run(ctx).changed == {"branch": 1, "check": 2}
+
+
+def test_a_run_that_records_nothing_counts_and_times_nothing(ctx: Context, connector_state: Path) -> None:
+    """A connector that ends without its `end` line is `failed`: no split of its time, and no count."""
+    prints(connector_state, end=None)
+    failed = run(ctx)
+    assert (failed.status, failed.fetch_seconds, failed.record_seconds, failed.changed) == (
+        ConnectorRunStatus.FAILED,
+        None,
+        None,
+        None,
+    )

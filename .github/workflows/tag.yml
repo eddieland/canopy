@@ -1,17 +1,9 @@
 name: Tag
 
-# Run by hand, this tags the head of a branch as the next release. The next version is the highest
-# `vMAJOR.MINOR.PATCH` tag with one part raised, 0.0.0 where there is none yet, or the exact tag typed in.
-#
-# The tag is created as the eddieland-release-tagger GitHub App, not with this job's own token, for two reasons. A
-# ruleset lets only admins and that App create `v*` tags, so an agent with write access cannot cut a release. And a
-# tag the job's own token creates starts no workflow, while the App's starts the release workflow as anyone's push
-# does. The App's key is kept in the `release` environment, which waits for a required reviewer to approve each run
-# and accepts runs from `main` only. Its client ID is the variable RELEASE_APP_CLIENT_ID and its private key the
-# secret RELEASE_APP_PRIVATE_KEY.
-#
-# The same file is in every eddieland repository, apart from any check a repository runs on the tag before it is
-# created.
+# Run by hand, this tags the head of a branch as the next release, as the eddieland-release-tagger App, behind the
+# `release` environment's reviewer. The work is the reusable workflow in eddieland/.github, which every eddieland
+# repository calls: its comments say how the tag is chosen and checked, and why the App creates it. A dry run
+# chooses and checks the tag, needs no approval, and creates nothing.
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +19,10 @@ on:
         description: The branch whose head is tagged
         type: string
         default: main
+      dry-run:
+        description: Choose and check the tag, and create nothing
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -36,68 +32,13 @@ concurrency:
 
 jobs:
   tag:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: release
+    uses: eddieland/.github/.github/workflows/tag.yml@3ccd64ac8c957f41cff611abf5411ec1856dbceb # main
     permissions:
       contents: read
-    steps:
-      # Every tag, to find the highest. The tag is created through the API, so git keeps no credentials.
-      - name: Check out the branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.branch }}
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Choose the tag
-        id: choose
-        env:
-          BUMP: ${{ inputs.bump }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          if [[ -n $TAG ]]; then
-            tag=$TAG
-            if [[ ! $tag =~ ^v[0-9] ]] || ! git check-ref-format "refs/tags/$tag"; then
-              echo "::error::'$tag' is not a tag like v1.2.3"
-              exit 1
-            fi
-          else
-            latest=$(grep -E -m 1 '^v[0-9]+\.[0-9]+\.[0-9]+$' < <(git tag --list 'v*' --sort=-version:refname) || true)
-            IFS=. read -r major minor patch <<< "${latest:-v0.0.0}"
-            major=${major#v}
-            case $BUMP in
-              major) tag="v$((major + 1)).0.0" ;;
-              minor) tag="v$major.$((minor + 1)).0" ;;
-              patch) tag="v$major.$minor.$((patch + 1))" ;;
-              *) echo "::error::'$BUMP' is not major, minor or patch"; exit 1 ;;
-            esac
-            echo "The highest version tag is ${latest:-not there yet}."
-          fi
-          if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
-            echo "::error::The tag $tag already exists"
-            exit 1
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      # Made last, so nothing else in the job holds it. It can write contents in this repository only.
-      - name: Create the App's token
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
-
-      - name: Create the tag
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          TAG: ${{ steps.choose.outputs.tag }}
-          BRANCH: ${{ inputs.branch }}
-        run: |
-          sha=$(git rev-parse HEAD)
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$sha" --silent
-          {
-            echo "Tagged \`$sha\`, the head of \`$BRANCH\`, as \`$TAG\`."
-            echo "The release workflow starts on the tag: see $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions."
-          } >> "$GITHUB_STEP_SUMMARY"
+    # Our own workflow, pinned to a commit. It needs the `release` environment's key, which only inheriting passes.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
+    with:
+      bump: ${{ inputs.bump }}
+      tag: ${{ inputs.tag }}
+      branch: ${{ inputs.branch }}
+      dry-run: ${{ inputs.dry-run }}

@@ -77,6 +77,11 @@ plan_cmd     = '''env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent
 # review_temperature = 0.1
 overseer_timeout_minutes = 15
 worker_timeout_minutes = 45
+# Optional: end an agent run that has printed nothing for this many minutes, as a timeout ends it, rather than let a
+# hung session hold its slot until its timeout (TRUST_MODEL T3). 0, the default, is off. The runtime prints a tool call
+# only once it has ended, so a long shell command reads as silence: set it longer than the longest command a worker
+# runs, and below each timeout. Each run log's footer says the longest silence its run had, to choose it by.
+# stall_minutes = 10
 # How long a worker, planner, or reviewer that finishes while a question it asked you waits is held for your answer,
 # from when it first asked, never past its timeout; 0 holds none (DESIGN §41). A held run keeps its slot.
 # question_hold_minutes = 5
@@ -84,6 +89,10 @@ worker_timeout_minutes = 45
 # providers.<id>.settings.cache.ttl. A hold longer than the provider's own, often 5 minutes, otherwise sends the whole
 # context again uncached; a longer cache costs more to write. Runtime version 2 only.
 # cache_ttl = { anthropic = "1h" }
+# Optional: in US dollars, end an agent run once it has spent more than this, as a timeout ends it, so a worker stuck in
+# a loop of tool calls stops there (TRUST_MODEL T3). Unset, the default, is off. The overseer's run is not covered, and
+# a run whose runtime prints no cost is stopped only by its timeout.
+# max_run_cost_usd = 10
 # Optional: a skill of yours that workers open PRs with, and in no other way, instead of the GitHub MCP (DESIGN §8).
 # Put it where your runtime reads skills (a $HOME skill must be a single SKILL.md), and any program it runs on the PATH
 # of the shell that runs canopy. If a worker cannot find it, the run fails rather than using the MCP.

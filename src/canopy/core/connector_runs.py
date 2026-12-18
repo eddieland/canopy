@@ -80,6 +80,9 @@ def record(
             review_query_result=(
                 None if observed.review_query_result is None else json.dumps(list(observed.review_query_result))
             ),
+            fetch_seconds=observed.fetch_seconds,
+            record_seconds=observed.record_seconds,
+            changed=None if observed.changed is None else json.dumps(dict(sorted(observed.changed.items()))),
         ).run(conn)
     run_metrics.counted("canopy.connector.runs", kind=kind, status=observed.status)
     return int(cur.lastrowid or 0)
@@ -136,15 +139,27 @@ def query_result(conn: sqlite3.Connection) -> list[str]:
 def read_whole(conn: sqlite3.Connection, tick_id: int) -> bool | None:
     """Whether tick `tick_id` read every source whole: what the loop's polls after it go on from (DESIGN §39).
 
+    A poll the tick took as its read (DESIGN §6) counts as its run, and it read everything.
+
     Returns:
         True when each of its runs read everything it was asked, False when one did not, and None when it ran no
         source: none is configured, or its reconcile failed.
     """
-    query = sql.select("status").from_("connector_runs").where("tick_id = ?", tick_id)
+    query = sql.select("status").from_("connector_runs").where("tick_id = ? OR reused_by = ?", tick_id, tick_id)
     statuses = records.fetch_values(conn, ConnectorRunStatus, query)
     if not statuses:
         return None
     return all(status is ConnectorRunStatus.OK for status in statuses)
+
+
+def ran_none(conn: sqlite3.Connection, tick_id: int) -> bool:
+    """Whether tick `tick_id` took every source's read from a poll and ran none itself (DESIGN §6).
+
+    Returns:
+        True when it took at least one poll's read and made no run of its own.
+    """
+    runs = records.select(records.ConnectorRun)
+    return runs.where("reused_by = ?", tick_id).exists(conn) and not runs.where("tick_id = ?", tick_id).exists(conn)
 
 
 @dataclass(frozen=True)
