@@ -21,9 +21,9 @@ epic's plan holds its `implement`, as the dispatch guard reads it (`epic_changes
 the plan again or asks for a new one, the ticket gets a branch, or it leaves the epic (§43); `epic_drift`, while a
 member's plan whose planner said it departs from its epic's approved plan waits on the operator, until they approve it,
 approve the epic's plan again, or reply to either (`epics.drift`, §43); `check_stuck`, for a unit
-`ci_running` on one check alone, or on the checks its repository requires that have not reported, still pending
-`STUCK_AFTER` past every other check at its head finishing, which may not be CI or may be misnamed, until it completes,
-the head moves, or its repository's map gives it a role (§30); and `unobserved_pr`, for a
+`ci_running` with nothing at its head changing for `STUCK_AFTER`, no CI run there starting or ending since the head
+was first seen, as a build aborted, lost, or never started leaves it, until its checks complete, the head moves, or its
+repository's map gives a check a role (§30); and `unobserved_pr`, for a
 unit whose PR URL names no PR, which no source reads, so the harness waits on its ticket (§39), until the unit names a
 PR or the operator forgets the ticket's work.
 
@@ -96,10 +96,11 @@ REASONS: Final[frozenset[str]] = attention.FROM_CAUSES | attention.ONLY_FROM_CAU
 OBSERVED: Final[frozenset[str]] = frozenset(
     {NEEDS_REVIEWER, READY_TO_MERGE, UNTRUSTED_REVIEW, ATTEMPT_LIMIT, REVIEW_LIMIT, CHECK_STUCK},
 )
-#: How long a unit's one pending CI check stays so after the last of its other checks at the head finished before it
-#: raises `check_stuck`. A merge queue's status never completes on an open PR, nor a sign-off until a person acts, so
-#: any time names them; an hour names them within a working session, while CI that runs an hour past every other job
-#: is rare. A constant, not a key: the item only asks, and a check the operator leaves as CI holds the PR as before.
+#: How long a unit stays `ci_running` with nothing at its head changing before it raises `check_stuck`. A merge
+#: queue's status never completes on an open PR, nor a sign-off until a person acts, nor a build aborted or never
+#: started, so any time names them; an hour names them within a working session, while CI that runs an hour with no
+#: job starting or ending is rare. A constant, not a key: the item only asks, and a check the operator leaves as CI
+#: holds the PR as before.
 STUCK_AFTER: Final = timedelta(hours=1)
 #: The rows of §7 whose next run is a `resume` of their unit, each with the reason it would carry.
 RESUME_ROWS: Final[Mapping[Phase, ResumeReason]] = {
@@ -344,42 +345,50 @@ def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> tuple[st
 
 
 def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) -> str | None:
-    """Name the CI check of the PR at `url` in `repo` pending at `head` `STUCK_AFTER` past its others finishing.
+    """Name the CI checks that hold the PR at `url` in `repo` at `ci_running` at `head`, unchanged for `STUCK_AFTER`.
 
-    Every other CI check there has completed and none failed; the time runs from when a source first saw the last of
-    their runs completed, a commit status's as a check run's. Two pending, no run to time, or one failed, which a
-    worker's `resume` answers, raise nothing: none of those tells a check that never completes from a slow build (§30).
-    The checks the repository requires that have not reported at `head` are named together, as ones whose names in
-    the map may be wrong, while no check that did report is pending.
+    A build that never reports leaves that shape: aborted with stages pending, its status lost in an outage, or never
+    started (#2746). The time runs from the last CI run a source saw at `head`, started or ended, a commit status's as
+    a check run's, or, where that is earlier or there is none, from when a source first saw the PR at `head`. One check
+    pending, with no other missing or failed, may not be CI, so the item names the map's key that gives it a role; the
+    checks the repository requires that have not reported, alone, are named as ones whose names in the map may be
+    wrong; any other shape asks for the build to be run again (§30).
 
     Returns:
-        The item's detail, naming the checks and the map's keys that give them a role, or None.
+        The item's detail, naming every check pending or missing, or None.
     """
     roles = ctx.workspace.check_roles(repo)
     query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head)
-    checks = query.all(ctx.conn)
-    ci = [c for c in checks if roles.role(c.name) is CheckRole.CI]
+    ci = [c for c in query.all(ctx.conn) if roles.role(c.name) is CheckRole.CI]
     missing = sorted(roles.required - {c.name for c in ci})
-    running = [c.name for c in ci if c.status is not CheckStatus.COMPLETED]
-    finished = [c for c in ci if c.status is CheckStatus.COMPLETED]
-    pending = missing or running
-    if not pending or (missing and running) or len(running) > 1:
+    running = sorted({c.name for c in ci if c.status is not CheckStatus.COMPLETED})
+    if not (missing or running):
         return None
-    if any(c.conclusion in observe.FAILED for c in finished):
-        return None
-    last = _finished_at(ctx.conn, url, head, finished)
+    last = _changed_at(ctx.conn, url, head, {c.name for c in ci})
     if last is None or now - last < STUCK_AFTER:
         return None
-    waited = f"over {STUCK_AFTER // timedelta(minutes=1)} minutes after its other checks finished"
+    failed = sorted(
+        {c.name for c in ci if c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED},
+    )
+    waited = f"with nothing there changing for over {STUCK_AFTER // timedelta(minutes=1)} minutes"
+    if failed or (missing and running) or len(running) > 1:
+        clauses = [
+            *([f"{_names(running)} still pending"] if running else []),
+            *([f"{_names(missing)} not reported, which `[repos.{repo}.checks]` requires"] if missing else []),
+            *([f"{_names(failed)} failed"] if failed else []),
+        ]
+        return (
+            f"{url} at {head[:12]} is held at ci_running, {waited}: {'; '.join(clauses)}; if its build was aborted, or "
+            f"its status lost, run it again or push again"
+        )
     if len(missing) > 1:
-        names = ", ".join(f"`{name}`" for name in missing)
         keys = ", ".join(f"`{json.dumps(name)}`" for name in missing)
         return (
-            f"{names} have not reported on {url} at {head[:12]}, {waited}, and `[repos.{repo}.checks]` requires them, "
-            f"holding it at ci_running; where one of {keys} is not the check's name there, or it no longer runs, "
-            f"correct it or drop its `required`"
+            f"{_names(missing)} have not reported on {url} at {head[:12]}, {waited}, and `[repos.{repo}.checks]` "
+            f"requires them, holding it at ci_running; where one of {keys} is not the check's name there, or it no "
+            f"longer runs, correct it or drop its `required`"
         )
-    [name] = pending
+    [name] = missing or running
     # The name as a TOML key, quoted and escaped, so the line the item suggests is one the map accepts as written.
     key = json.dumps(name)
     if missing:
@@ -396,33 +405,48 @@ def _stuck_check(ctx: Context, repo: str, url: str, head: str, now: datetime) ->
     )
 
 
-def _finished_at(
-    conn: sqlite3.Connection,
-    url: str,
-    head: str,
-    finished: Collection[records.ObservedCheck],
-) -> datetime | None:
-    """When a source first saw the last of the PR at `url`'s `finished` checks at `head` completed.
+def _changed_at(conn: sqlite3.Connection, url: str, head: str, names: Collection[str]) -> datetime | None:
+    """When anything at `head` of the PR at `url` last changed, of the CI checks `names` or the head itself.
 
-    A check run is found by its id, and a commit status, which has none, by its latest ended run at `head`.
+    That is the latest of when a source first saw one of them at `head` in the state it has now, one of their check
+    runs there completed, or one of their status runs there started or ended, and when a source first saw the PR at
+    `head`.
 
     Returns:
-        The time, or None for no run the journal kept.
+        The time, or None for no run the journal kept and no read of the PR at `head`.
     """
-    run_ids = [c.run_id for c in finished if c.run_id is not None]
-    statuses = [c.name for c in finished if c.run_id is None]
-    runs = sql.select("MAX(observed_at)").from_("observed_check_runs").where("pr_url = ?", url)
+    runs = (
+        sql.select("MAX(observed_at)")
+        .from_("observed_check_runs")
+        .where("pr_url = ? AND head_sha = ?", url, head)
+        .where_in("name", sorted(names))
+    )
     status_runs = (
         sql.select("MAX(observed_at)")
         .from_("observed_status_runs")
-        .where("pr_url = ? AND head_sha = ? AND conclusion IS NOT NULL", url, head)
+        .where("pr_url = ? AND head_sha = ?", url, head)
+        .where_in("name", sorted(names))
     )
-    found = [
-        records.fetch_value(conn, str, runs.where_in("run_id", run_ids)),
-        records.fetch_value(conn, str, status_runs.where_in("name", statuses)),
-    ]
+    states = (
+        sql.select("MAX(state_observed_at)")
+        .from_("observed_checks")
+        .where("pr_url = ? AND head_sha = ?", url, head)
+        .where_in("name", sorted(names))
+    )
+    seen = sql.select("head_observed_at").from_("observed_prs").where("url = ? AND head_sha = ?", url, head)
+    found = [records.fetch_value(conn, str, q) for q in (runs, status_runs, states)]
+    found += records.fetch_values(conn, str, seen.where("head_observed_at IS NOT NULL"))
     times = [db.parse_time(at) for at in found if at is not None]
     return max(times, default=None)
+
+
+def _names(names: Iterable[str]) -> str:
+    """Name each of `names` as code, in a list.
+
+    Returns:
+        The names, each in backticks, joined by commas.
+    """
+    return ", ".join(f"`{name}`" for name in names)
 
 
 def _review_limit(ctx: Context, key: str, url: str, head: str | None) -> str | None:

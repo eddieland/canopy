@@ -923,7 +923,9 @@ class _World:
 
         A failure is new when its run, a check run or a commit status's, was first observed ended after the unit's `ci`
         cursor, a journal number (§35); one with no number, a status run that ended before runs were numbered, only
-        while the cursor is empty. A check the repository requires that has not reported at the head is pending.
+        while the cursor is empty. A check the repository requires that has not reported at the head is pending. Once
+        every check it requires has completed there, the build has given its verdict, so a check still pending beside
+        them, such as a stage's status an aborted build left, holds nothing (#2746).
 
         Returns:
             The rows that hold of `ci_running` and `ci_red`, and whether every check passed, as none at all do.
@@ -932,6 +934,9 @@ class _World:
         head = [c for c in self.checks.get(pr.url, []) if c.head_sha == pr.head_sha]
         ci = [c for c in head if roles.role(c.name) is CheckRole.CI]
         missing = roles.required - {c.name for c in ci}
+        required = [c for c in ci if c.name in roles.required]
+        if roles.required and not missing and all(c.status is CheckStatus.COMPLETED for c in required):
+            ci = [c for c in ci if c.status is CheckStatus.COMPLETED]
         pending = bool(missing) or any(c.status is not CheckStatus.COMPLETED for c in ci)
         # An advisory check whose map counts its failure as CI's fails as CI does, though pending it holds nothing.
         failed = [

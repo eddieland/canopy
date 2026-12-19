@@ -60,6 +60,9 @@ class ObservedPr(Row):
     review_requested_at: str | None
     merged_at: str | None
     closed_at: str | None
+    #: When a source first observed it at `head_sha`, kept while later reads find the same head; None only for a row
+    #: written by hand.
+    head_observed_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +209,9 @@ class ObservedCheck(Row):
     #: What it says of itself, a commit status's description or a check run's title, cut to one line: untrusted text,
     #: shown beside a gate's state and never read by the loop; None where it set none.
     description: str | None
+    #: When a source first observed it at `head_sha` in its state: its status, conclusion, and run, kept while later
+    #: reads find the same; None only for a row written by hand.
+    state_observed_at: str | None = None
 
 
 @dataclass(frozen=True)

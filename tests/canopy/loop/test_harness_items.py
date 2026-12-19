@@ -881,7 +881,7 @@ def test_a_check_pending_long_after_the_others_finished_names_the_key_to_set(
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "check_stuck")]
     detail = stuck(scenario)
-    assert detail.startswith(f"`merge-queue` is still pending on {PR} at abc1234, over 60 minutes after")
+    assert detail.startswith(f"`merge-queue` is still pending on {PR} at abc1234, with nothing there changing for over")
     assert detail.endswith(
         '`[repos.repo.checks]`: `"merge-queue" = "merge"` for a merge queue, `"human"` for a sign-off, `"rollup"` for '
         'a job that only waits on the others, `"advisory"` for an optional one that waits to be run, or `"ignore"`',
@@ -914,24 +914,70 @@ def test_a_stuck_check_that_completes_or_a_new_head_ends_its_item(scenario: Scen
 
 
 @pytest.mark.parametrize(
-    "beside",
+    ("beside", "held"),
     [
-        # Another check still runs, so the slow one is not the last.
-        {"name": "e2e", "status": "in_progress", "run_id": 13},
-        # Another failed: the PR is red, and a worker's resume answers that.
-        {"name": "lint", "status": "completed", "conclusion": "failure", "run_id": 13},
+        # Another check still runs, and nothing has changed at the head since: the build may never finish.
+        ({"name": "e2e", "status": "in_progress", "run_id": 13}, "`e2e`, `merge-queue` still pending"),
+        # Another failed: the PR is red, but held at `ci_running`, which comes first, so no worker is sent.
+        (
+            {"name": "lint", "status": "completed", "conclusion": "failure", "run_id": 13},
+            "`merge-queue` still pending; `lint` failed",
+        ),
     ],
     ids=["another-pending", "another-failed"],
 )
-def test_a_slow_check_beside_one_pending_or_failed_raises_nothing(
+def test_a_build_held_pending_with_nothing_changing_asks_for_it_to_run_again(
     scenario: Scenario,
     github_state: Path,
     beside: dict[str, object],
+    held: str,
 ) -> None:
+    """As a build aborted, its status lost, or never started leaves it (#2746)."""
     queued_on_a_pr(scenario, github_state, QUEUED, beside)
-    scenario.time_passes(minutes=61)
+    scenario.time_passes(minutes=59)
     scenario.tick(*waits(KEY))
     assert attention.CHECK_STUCK not in {reason for _, reason in scenario.attention()}
+    scenario.time_passes(minutes=2)
+    scenario.tick(*waits(KEY))
+    assert stuck(scenario) == (
+        f"{PR} at abc1234 is held at ci_running, with nothing there changing for over 60 minutes: {held}; if its build "
+        "was aborted, or its status lost, run it again or push again"
+    )
+
+
+def test_a_check_that_changes_state_restarts_the_wait(scenario: Scenario, github_state: Path) -> None:
+    """A slow build whose jobs still start and end is not stuck: each change times the wait afresh (#2746)."""
+    running: dict[str, object] = {"name": "e2e", "status": "queued", "run_id": 13}
+    queued_on_a_pr(scenario, github_state, QUEUED, running)
+    scenario.time_passes(minutes=50)
+    github_checks(github_state, QUEUED, {**running, "status": "in_progress"})
+    scenario.tick(*waits(KEY))
+    scenario.time_passes(minutes=50)
+    scenario.tick(*waits(KEY))
+    assert attention.CHECK_STUCK not in {reason for _, reason in scenario.attention()}
+    scenario.time_passes(minutes=11)
+    scenario.tick(*waits(KEY))
+    assert "`e2e`, `merge-queue` still pending" in stuck(scenario)
+
+
+def test_a_required_check_that_never_reports_at_a_head_with_nothing_else_is_timed_from_the_push(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """No check at the head, only a gate or none: the wait runs from when the head was first seen (#2746)."""
+    scenario.configures("workspace", repos={"repo": {"checks": {"ci/main": {"required": True}}}})
+    scenario.operator("start", KEY)
+    db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=PR)
+    scenario.conn.commit()
+    github_state.write_text(json.dumps({"prs": {PR: {"checks": []}}}))
+    scenario.tick(*waits(KEY))
+    scenario.time_passes(minutes=59)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == []
+    scenario.time_passes(minutes=2)
+    scenario.tick(*waits(KEY))
+    assert scenario.attention() == [(KEY, "check_stuck")]
+    assert stuck(scenario).startswith(f"`ci/main` has not reported on {PR} at abc1234, with nothing there changing")
 
 
 def test_a_required_check_that_never_reports_holds_the_pr_and_names_the_key_to_fix(
@@ -947,7 +993,7 @@ def test_a_required_check_that_never_reports_holds_the_pr_and_names_the_key_to_f
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "check_stuck")]
     assert stuck(scenario) == (
-        f"`ci/main` has not reported on {PR} at abc1234, over 60 minutes after its other checks finished, and "
+        f"`ci/main` has not reported on {PR} at abc1234, with nothing there changing for over 60 minutes, and "
         '`[repos.repo.checks]` requires it, holding it at ci_running; if `"ci/main"` is not the check\'s name there, '
         "or it no longer runs, correct it or drop its `required`"
     )
@@ -966,7 +1012,7 @@ def test_required_checks_that_never_report_are_named_together(scenario: Scenario
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "check_stuck")]
     assert stuck(scenario) == (
-        f"`ci/e2e`, `ci/main` have not reported on {PR} at abc1234, over 60 minutes after its other checks finished, "
+        f"`ci/e2e`, `ci/main` have not reported on {PR} at abc1234, with nothing there changing for over 60 minutes, "
         'and `[repos.repo.checks]` requires them, holding it at ci_running; where one of `"ci/e2e"`, `"ci/main"` '
         "is not the check's name there, or it no longer runs, correct it or drop its `required`"
     )
@@ -994,7 +1040,7 @@ def test_a_required_check_beside_commit_statuses_alone_is_timed_from_their_runs(
     scenario.time_passes(minutes=2)
     scenario.tick(*waits(KEY))
     assert scenario.attention() == [(KEY, "check_stuck")]
-    assert stuck(scenario).startswith(f"`ci/main` has not reported on {PR} at abc1234, over 60 minutes after")
+    assert stuck(scenario).startswith(f"`ci/main` has not reported on {PR} at abc1234, with nothing there changing")
 
 
 @pytest.mark.parametrize("reason", sorted(harness_items.REASONS))
