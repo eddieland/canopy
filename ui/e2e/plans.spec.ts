@@ -462,7 +462,7 @@ async function countTransactions(page: Page) {
 }
 
 // How many transactions the plan's editor dispatched since `countTransactions`.
-async function transactions(page: Page) {
+function transactions(page: Page): Promise<number> {
     return plan(page).evaluate((root) => (root as typeof root & { transactions?: number }).transactions ?? 0)
 }
 
