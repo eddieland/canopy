@@ -15,6 +15,8 @@ The overseer may record other reasons; the detail says what it wants.
 | `ticket_changed` | The ticket's title or description changed since you approved its plan, whose work goes ahead anyway: if the plan still fits, approve it again; else `canopy plan KEY` for a new one, or `--skip`. |
 | `epic_changed` | A change of its epic's plan holds the member's implement: if its approved plan still fits, approve it again; else `canopy plan KEY` for a new one. |
 | `epic_drift` | A member's plan departs from its epic's approved plan, at the ids the detail names: approve it as written to accept that for this ticket, or `canopy reply KEY` or `canopy reply epic:N` for a new plan of either. |
+| `epic_finding` | Members' runs of `epic:N` found its approved plan could not hold the ids the detail names: read them with `canopy show epic:N`, then `canopy reply epic:N` for a revised plan, which reads them; approving it settles them. |
+| `epic_behind` | A member of `epic:N` merged after you approved its plan, which may be behind what was built: `canopy epic revise epic:N` asks its planner to read it and propose a revision. |
 | `attempt_limit` | The ticket used up its attempts of one kind: take it over, or `canopy grant KEY KIND`. |
 | `crashed`, `unpushed`, `unknown_result`, `worker_failed` | A run went wrong: read the run log the detail names. |
 | `chore_failed` | A chore's latest run could not check (failed, timed out, crashed): read its log. |

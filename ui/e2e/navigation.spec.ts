@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { NOW, padDecisions, settled, signIn, windowWidth } from './helpers.ts'
+import { expectWhole, NOW, padDecisions, settled, signIn, windowWidth } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
     await signIn(page)
@@ -172,7 +172,7 @@ test('the header spans the window and only what is under it scrolls', async ({ p
     expect(await header.evaluate((el) => el.getBoundingClientRect().right)).toBe(page.viewportSize()?.width)
 
     await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight))
-    await expect(header).toBeInViewport({ ratio: 1 })
+    await expectWhole(header)
     // A new page starts at its top, and going back returns to where the last one was.
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workspace' }).click()
     await expect(page).toHaveURL(/\/workspace$/u)
@@ -311,6 +311,21 @@ test('a ticket the journal does not know offers to start it', async ({ page }) =
         'href',
         'https://jira.example/browse/ZZZ-9',
     )
+})
+
+test("a split ticket's page lists its pieces in the order filed, each opening its own page", async ({ page }) => {
+    await page.goto('tickets/ABC-150')
+    await settled(page)
+    const pieces = page.getByRole('region', { name: 'Pieces' })
+    await expect(pieces.getByTestId('ticket-pieces-left')).toHaveText('2 of 3 not started')
+    // ABC-154, the work its worker found outside it, is no piece.
+    await expect(pieces.getByRole('listitem')).toHaveText([
+        'ABC-151apistarted',
+        'ABC-152apinot started',
+        'ABC-153apinot started',
+    ])
+    await pieces.getByRole('link', { name: 'ABC-152', exact: true }).click()
+    await expect(page).toHaveURL(/\/tickets\/ABC-152$/u)
 })
 
 test("a ticket's page links to it in the tracker, from tracker.ticket_url, under its title", async ({ page }) => {

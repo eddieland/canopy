@@ -5,10 +5,10 @@ dynamic = ["version"]
 description = "Score any code review bot on blind PRs whose bugs you know, opened in a repository it reviews."
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["code review", "evaluation", "github", "review bot"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",

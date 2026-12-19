@@ -8,10 +8,10 @@ dynamic = ["version", "dependencies"]
 description = "canopy's GitHub programs: read PRs, branches, and issues into canopy; post what the operator approved."
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["canopy", "github", "graphql", "review"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",

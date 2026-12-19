@@ -12,7 +12,7 @@ from typing import ClassVar, LiteralString
 from canopy.core.orm import Row
 
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is read.
-from canopy.core.vocab import EpicRunKind, PlanStatus, PoolKind, RunStatus
+from canopy.core.vocab import EpicRunKind, EpicSourceKind, PlanStatus, PoolKind, RunStatus
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,21 @@ class EpicRepo(Row):
 
     epic_id: int
     repo: str
+
+
+@dataclass(frozen=True)
+class EpicSource(Row):
+    """A branch or a merged PR the operator named as what an epic was begun from, which its plan runs read (§43)."""
+
+    TABLE: ClassVar[LiteralString] = "epic_sources"
+
+    id: int
+    epic_id: int
+    kind: EpicSourceKind
+    #: The epic's repository a branch is in, by its name in the map; None for a PR, which its URL names.
+    repo: str | None
+    #: The branch's name, or the PR's URL.
+    ref: str
 
 
 @dataclass(frozen=True)
@@ -177,3 +192,24 @@ class EpicMemberEntry(Row):
     member_id: int
     #: The entry's id, `B<n>`, in the plan approved when the operator registered it.
     entry: str
+
+
+@dataclass(frozen=True)
+class EpicFinding(Row):
+    """What a member's worker found of its epic's approved plan that could not hold (DESIGN §43), from its result."""
+
+    TABLE: ClassVar[LiteralString] = "epic_findings"
+
+    id: int
+    epic_id: int
+    #: The approved plan the run worked within: the finding is open while it is the epic's latest approved one.
+    epic_plan_id: int
+    run_id: int
+    ticket_key: str
+    #: The requirement or contract, `R<n>` or `C<n>`, as that plan holds it.
+    ref: str
+    #: Why it could not hold, in the worker's words, on one line: model text, untrusted.
+    why: str
+    #: Whether that plan marked the contract provisional, which raises no attention item.
+    provisional: bool
+    at: str

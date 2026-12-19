@@ -24,6 +24,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, TextIO, assert_never, cast
@@ -52,6 +53,7 @@ from canopy.core import (
     conversation,
     db,
     definitions,
+    epic_findings,
     epic_outline,
     epics,
     git_tools,
@@ -315,6 +317,16 @@ class FeedbackPlanResult(PlanResult):
 
 
 @dataclass(frozen=True)
+class EpicFound:
+    """What a member's run found of its epic's approved plan, `plan`, kept to the ids `plan` holds (DESIGN §43)."""
+
+    plan: records.EpicPlan
+    findings: Sequence[epic_findings.Finding]
+    #: The contracts `plan` marks provisional.
+    provisional: AbstractSet[str]
+
+
+@dataclass(frozen=True)
 class Outcome:
     """How a run ended: its `runs.status` and the summary stored as `result_json`."""
 
@@ -336,6 +348,8 @@ class Outcome:
     checklist: checklist_answers.Checked | None = None
     #: What the run changed in each of its slots, read as it ended (DESIGN §45); none for a run that read no slot.
     changes: Sequence[run_changes.Change] = ()
+    #: What a member's run found of its epic's approved plan that could not hold, held to that plan (DESIGN §43).
+    epic: EpicFound | None = None
 
     def result_json(self) -> str:
         """Return the summary stored in `runs.result_json`. Never raw output (DESIGN §11).
@@ -444,6 +458,7 @@ WORKER: Final = run_result.Contract(
     Report,
     {
         follow_ups.GROUP: follow_ups.Group,
+        epic_findings.GROUP: epic_findings.Group,
         review_answers.GROUP: review_answers.Group,
         checklist_answers.GROUP: checklist_answers.Group,
         FLAKY_GROUP: FlakyGroup,
@@ -705,6 +720,16 @@ def _record_reported(ctx: Context, run: db.ShownRun, outcome: Outcome) -> None:
     drafts.record_run(ctx.conn, run_id, outcome.drafts, ticket_page=ctx.config.tracker.page_of(run.ticket_key))
     checklist_answers.record(ctx.conn, run_id, outcome.checklist)
     run_changes.record(ctx.conn, run_id, outcome.changes)
+    found = outcome.epic
+    if found is not None:
+        epic_findings.record(
+            ctx.conn,
+            found.findings,
+            plan=found.plan,
+            run_id=run_id,
+            key=run.ticket_key,
+            provisional=found.provisional,
+        )
     if outcome.status in (RunStatus.DONE, RunStatus.BLOCKED):
         review_answers.record(ctx.conn, run_id, outcome.answers)
     if outcome.follow_ups is not None and outcome.follow_ups.recorded:
@@ -1436,11 +1461,11 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
     for slot in slots:
         _run_setup(ctx, run, slot, out, log)
     # The plan the run follows, and its epic's, each as its own file where it starts (DESIGN §25, §43).
-    copies = {plans.COPY: _plan_copy(ctx, run), epics.EPIC_COPY: _work_epic_copy(ctx, run)}
+    member = epics.member_epic(ctx.conn, ctx.state_dir, run.ticket_key)
+    epic_text = _epic_copy(ctx, member) if member is not None else None
+    copies = {plans.COPY: _plan_copy(ctx, run), epics.EPIC_COPY: epic_text}
     attached = _attachment_copies(ctx, run)
     desk_files = _place_copies(run, slots, copies) | _place_attachments(run, slots, attached)
-    runtime = ctx.config.runtime
-    template = runtime.private_worker_cmd if run.private else runtime.worker_cmd
     # As the prompt names them: the run's model, and its planner's when it follows a plan (DESIGN §25).
     planner = plan_guards.planner_model(ctx, run.plan_id, run.feedback_plan_id)
     marks = commit_hooks.marks(ctx.config, key=run.ticket_key, model=run.model, planner_model=planner)
@@ -1450,11 +1475,11 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
         slots,
         out,
         log,
-        template=template,
+        template=_worker_template(ctx, run),
         desk_files=desk_files,
         marks=marks,
         follows_plan=copies[plans.COPY] is not None,
-        reports=WORKER.asked(_work_groups(ctx, run, slots)),
+        reports=WORKER.asked(_work_groups(ctx, run, slots, within_epic=epic_text is not None)),
     )
     timeout_minutes = ctx.config.runtime.worker_timeout_minutes
 
@@ -1547,6 +1572,8 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
         kicks=kicks,
         checklist=listed,
         changes=changed,
+        # Recorded whatever its status, as its follow-ups are: a run that stopped to ask found something all the same.
+        epic=_epic_found(member, epic_text, text, log, run_id=run.id) if parsed is not None else None,
     )
 
 
@@ -1564,12 +1591,58 @@ def _no_result(ctx: Context, result: procs.Result) -> str:
     return f"{note}; {run_result.runtime_reported(errors)}" if errors else note
 
 
-def _work_groups(ctx: Context, run: db.ShownRun, slots: Iterable[_Slot]) -> list[str]:
+def _worker_template(ctx: Context, run: db.ShownRun) -> str:
+    """Return the command an `implement` or a `resume` runs its worker with: the private one for a private ticket.
+
+    Returns:
+        The command template.
+    """
+    runtime = ctx.config.runtime
+    return runtime.private_worker_cmd if run.private else runtime.worker_cmd
+
+
+def _epic_found(
+    member: epics.MemberEpic | None,
+    epic_text: str | None,
+    text: str,
+    log: logs.TickAdapter,
+    *,
+    run_id: int,
+) -> EpicFound | None:
+    """Hold what a member's run found to the approved epic plan it worked within, `epic_text` (DESIGN §43).
+
+    Returns:
+        The findings to record with that plan, or None for a ticket of no epic, or a copy that no longer reads.
+    """
+    if member is None or epic_text is None:
+        return None
+    try:
+        outline = epic_outline.read(epic_text)
+    except epic_outline.OutlineError as e:
+        log.warning(
+            "epic findings not read: its plan's copy does not read",
+            extra={"run_id": run_id, "error": e.reason},
+        )
+        return None
+    found = epic_findings.check(epic_findings.parse(text), outline)
+    return EpicFound(member.plan, found, outline.provisional) if found else None
+
+
+def _work_groups(
+    ctx: Context,
+    run: db.ShownRun,
+    slots: Iterable[_Slot],
+    *,
+    within_epic: bool = False,
+) -> list[str]:
     """The groups of its result's fields an `implement` or a `resume` is asked for, as its prompt was rendered.
+
+    `within_epic` is whether it works within its epic's approved plan, whose findings it names (DESIGN §43).
 
     Returns:
         The follow-ups it may file, a resume's answers to its review and what it says of a flaky check, its answers to
-        the lists it was given, the drafts it writes under `approve`, and what memory's tiers ask of it.
+        the lists it was given, what it found of its epic's plan, the drafts it writes under `approve`, and what
+        memory's tiers ask of it.
     """
     run_id, key = run.id, run.ticket_key
     groups = [*_memory_groups(ctx, run_id, writes=True), *replies.asked_group(replies.run_replies(ctx.conn, run_id))]
@@ -1579,6 +1652,8 @@ def _work_groups(ctx: Context, run: db.ShownRun, slots: Iterable[_Slot]) -> list
         groups += [review_answers.GROUP, FLAKY_GROUP]
     if checklists.reminded(run.kind) and checklists.given(_answers(ctx, run), [s.repo for s in slots]):
         groups.append(checklist_answers.GROUP)
+    if within_epic:
+        groups.append(epic_findings.GROUP)
     return groups
 
 
@@ -1767,21 +1842,6 @@ def _plan_copy(ctx: Context, run: db.ShownRun) -> str | None:
             f"plan {approved.id}'s file {path} is no longer the text the operator approved; the worker did not start",
         )
     return text
-
-
-def _work_epic_copy(ctx: Context, run: db.ShownRun) -> str | None:
-    """Return the approved plan of the epic the run's ticket is a member of, for the worker to work within (§43).
-
-    Read as the run starts, as its planner's is: the prompt named the copy if the ticket was a member at the dispatch.
-
-    Returns:
-        The epic plan's text, or None when the ticket is a member of no epic, or its epic has no approved plan.
-
-    Raises:
-        SetupError: the copy is missing or not what the operator approved: the worker is never run without it.
-    """
-    member = epics.member_epic(ctx.conn, ctx.state_dir, run.ticket_key)
-    return _epic_copy(ctx, member) if member is not None else None
 
 
 def _feedback_plan_copy(ctx: Context, run: db.ShownRun, plan_id: int) -> str:

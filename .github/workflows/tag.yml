@@ -32,9 +32,11 @@ concurrency:
 
 jobs:
   tag:
-    uses: eddieland/.github/.github/workflows/tag.yml@e1263c50ec7b095f9bbc655ec813336a7373063e # main
+    uses: eddieland/.github/.github/workflows/tag.yml@3ccd64ac8c957f41cff611abf5411ec1856dbceb # main
     permissions:
       contents: read
+    # Our own workflow, pinned to a commit. It needs the `release` environment's key, which only inheriting passes.
+    secrets: inherit # zizmor: ignore[secrets-inherit]
     with:
       bump: ${{ inputs.bump }}
       tag: ${{ inputs.tag }}

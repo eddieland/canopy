@@ -16,7 +16,7 @@ import click
 from canopy.cli import attachments as attachments_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
-from canopy.core import conversation, epic_outline, epic_reviews, epics, outbox, plans
+from canopy.core import conversation, epic_findings, epic_merges, epic_outline, epic_reviews, epics, outbox, plans
 from canopy.core.items import age
 from canopy.core.vocab import PlanStatus, RunStatus
 from canopy.infra import logs
@@ -24,6 +24,9 @@ from canopy.infra.text import one_line, printable
 from canopy.runs import ending, epic_runs
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from collections.abc import Set as AbstractSet
+
     from canopy.core import epic_changes, records
     from canopy.core.context import Context
 
@@ -52,18 +55,45 @@ def epic_group() -> None:
     metavar="KEY",
     help="A tracker epic whose tickets are put to you as suggestions; none is a member until you add it.",
 )
+@click.option(
+    "--member",
+    "members",
+    metavar="KEY",
+    multiple=True,
+    help="A ticket already in flight that becomes a member as the epic is recorded; repeat for each.",
+)
+@click.option(
+    "--branch",
+    "branches",
+    metavar="[REPO:]BRANCH",
+    multiple=True,
+    help="A branch already pushed that its plan reads as work begun; repeat for each. REPO: may be left out when the "
+    "epic reads one repository.",
+)
+@click.option(
+    "--pr",
+    "prs",
+    metavar="URL",
+    multiple=True,
+    help="A merged PR its plan reads as work done; repeat for each.",
+)
 @click.pass_context
-def cmd_epic_submit(
+def cmd_epic_submit(  # noqa: PLR0917  (click passes each option)
     click_ctx: click.Context,
     text: str,
     repos: tuple[str, ...],
     project: str | None,
     tracker_epic: str | None,
+    members: tuple[str, ...],
+    branches: tuple[str, ...],
+    prs: tuple[str, ...],
 ) -> int:
     """Submit TEXT, the epic's goal in your own words, or read it from stdin when TEXT is `-`.
 
-    `canopy epic add epic:N KEY` makes a ticket one of its members, which authorizes no work on it: a member is
-    worked once it is labeled or started, as any ticket is. A tracker's epic or parent link never makes a ticket a
+    An epic may begin from work already under way: its tickets in flight (--member), which become its members, and the
+    branches and merged PRs its plan reads (--branch, --pr), so its plan writes down the design that is there.
+    `canopy epic add epic:N KEY` makes a ticket one of its members later. Membership authorizes no work on it: a member
+    is worked once it is labeled or started, as any ticket is. A tracker's epic or parent link never makes a ticket a
     member. `canopy show epic:N` shows it and its members.
     """
     try:
@@ -82,14 +112,38 @@ def cmd_epic_submit(
             project=project,
             tracker_epic=tracker_epic,
             channel=CLI,
+            begun_from=epics.BegunFrom(
+                members=members,
+                bound=ctx.config.policy.max_epic_tickets,
+                branches=[_branch(b) for b in branches],
+                prs=prs,
+            ),
         )
     except conversation.Refused as r:
         raise CliError(f"epic submit refused ({r.guard}): {r.reason}") from None
     names = epics.repos_of(ctx.conn, found.id)
     logs.for_tick(None).info("epic submitted", extra={"epic": found.id, "channel": CLI})
     click.echo(f"Submitted epic:{found.id}, over {', '.join(names)}.")
+    held = [m.ticket_key for m in epics.members_of(ctx.conn, found.id)]
+    if held:
+        click.echo(f"Its members: {', '.join(held)}.")
+    sources = epics.sources_of(ctx.conn, found.id)
+    if sources:
+        click.echo(
+            f"Its plan reads {len(sources)} {'branch or PR' if len(sources) == 1 else 'branches and PRs'} begun.",
+        )
     click.echo(f"`canopy epic add epic:{found.id} KEY` makes a ticket one of its members.")
     return 0
+
+
+def _branch(value: str) -> tuple[str, str]:
+    """Read `--branch`'s `REPO:BRANCH`, or a bare `BRANCH`, whose repository is then left for the epic's one.
+
+    Returns:
+        The repository, empty when left out, and the branch.
+    """
+    repo, colon, branch = value.partition(":")
+    return (repo, branch) if colon else ("", value)
 
 
 @epic_group.command("list")
@@ -189,17 +243,50 @@ def cmd_epic_remove(click_ctx: click.Context, ref: str, keys: tuple[str, ...]) -
     return 0
 
 
+@epic_group.command("revise")
+@click.argument("ref", metavar="epic:N")
+@click.pass_context
+def cmd_epic_revise(click_ctx: click.Context, ref: str) -> int:
+    """Ask epic epic:N's planner to bring its plan up to date with what merged and what was found (DESIGN §43).
+
+    Writes your message to the epic for you, naming each member's PR merged since you approved its plan and the
+    findings still open: the next tick starts its plan run, which reads the merged work and proposes a revision where
+    the plan is behind it. The revision waits on your approval, as any plan does.
+    """
+    epic_id = _epic(ref, "revise")
+    ctx = open_context(click_ctx)
+    if epics.get(ctx.conn, epic_id) is None:
+        raise CliError(f"epic revise refused (unknown_epic): canopy has no epic:{epic_id}")
+    asked = epic_merges.revision_ask(ctx.conn, epic_id)
+    if asked is None:
+        raise CliError(
+            f"epic revise refused (nothing_new): nothing merged since you approved epic:{epic_id}'s plan, and no "
+            f"finding is open; `canopy reply epic:{epic_id}` asks for any other change",
+        )
+    subject = conversation.Ref(conversation.EPIC, str(epic_id))
+    try:
+        recorded = conversation.reply(ctx.conn, subject, asked, channel=CLI)
+    except conversation.Refused as r:
+        raise CliError(f"epic revise refused ({r.guard}): {r.reason}") from None
+    logs.for_tick(None).info("epic revision asked", extra={"epic": epic_id, "message_id": recorded.message_id})
+    click.echo(f"Recorded message {recorded.message_id} on epic:{epic_id}, asking for a revision:")
+    for line in asked.splitlines():
+        click.echo(f"    {line}" if line else "")
+    replied(ctx, epic_id)
+    return 0
+
+
 @epic_group.command("review")
 @click.argument("ref", metavar="epic:N")
 @click.option("--notes", metavar="TEXT", help="What the reviewer should look at most, your words to it.")
-@click.option("--withdraw", is_flag=True, help="Withdraw the ask before a tick starts its review.")
+@click.option("--withdraw", is_flag=True, help="Withdraw the ask.")
 @click.pass_context
 def cmd_epic_review(click_ctx: click.Context, ref: str, notes: str | None, *, withdraw: bool) -> int:
     """Ask for one review of every member's merged PRs together, read with epic epic:N's plan (DESIGN §43).
 
     It looks for defects at the seams between members that no PR's own review saw. Asked only once every member's
-    PRs have merged; the next tick starts it. Its findings stay in canopy, on the epic, and nothing is posted:
-    `canopy show epic:N` shows them.
+    PRs have merged. The ask is recorded and no tick starts a review for it yet: the review run is not built (ROADMAP,
+    deferred). Its findings will stay in canopy, on the epic, and nothing is posted.
     """
     epic_id = _epic(ref, "review")
     if withdraw and notes is not None:
@@ -221,7 +308,7 @@ def cmd_epic_review(click_ctx: click.Context, ref: str, notes: str | None, *, wi
         "epic review asked",
         extra={"epic": epic_id, "request": asked.id, "channel": CLI},
     )
-    click.echo(f"Asked for a close-out review of epic:{epic_id}: the next tick starts it.")
+    click.echo(f"Asked for a close-out review of epic:{epic_id}: recorded, and no tick starts it yet (not built).")
     return 0
 
 
@@ -256,9 +343,17 @@ def show(ctx: Context, epic_id: int) -> None:
         )
     if not members:
         click.echo(f"  none yet: `canopy epic add epic:{found.id} KEY` adds one")
+    sources = epics.sources_of(ctx.conn, found.id)
+    if sources:
+        # Read by its plan runs as work begun, data (DESIGN §43).
+        click.echo("\nBegun from:")
+        for source in sources:
+            where = f"{source.repo}:" if source.repo is not None else ""
+            click.echo(f"  {source.kind} {where}{printable(source.ref)}")
     # Read by its plan runs and every run of its members (DESIGN §22, §43).
     attachments_cli.listed(ctx, conversation.Ref(conversation.EPIC, str(found.id)))
     _show_plan(ctx, found)
+    _show_findings(ctx, found.id)
     _show_close_out(ctx, found.id)
 
 
@@ -290,6 +385,18 @@ def _show_plan(ctx: Context, epic: records.Epic) -> None:
     _show_breakdown(ctx, epic_id)
 
 
+def _show_findings(ctx: Context, epic_id: int) -> None:
+    """Print what its members' runs found its approved plan could not hold, until a revision is approved (§43)."""
+    found = epic_findings.open_of(ctx.conn, epic_id)
+    if not found:
+        return
+    click.echo(f"\nFindings against the approved plan ({len(found)}), which its next plan run reads:")
+    for f in found:
+        mark = " (provisional)" if f.provisional else ""
+        click.echo(f"  {f.ref}{mark}  {f.ticket_key} run {f.run_id}  {age(f.at)} ago: {printable(f.why)}")
+    click.echo(f"  `canopy reply epic:{epic_id}` asks for a revised plan; approving one settles them.")
+
+
 def _show_close_out(ctx: Context, epic_id: int) -> None:
     """Print the operator's latest ask for the epic's close-out review, if they made one (DESIGN §43)."""
     asked = epic_reviews.requests_of(ctx.conn, epic_id)
@@ -300,7 +407,7 @@ def _show_close_out(ctx: Context, epic_id: int) -> None:
     if latest.withdrawn_at is not None:
         click.echo(f"  withdrawn {age(latest.withdrawn_at)} ago")
     elif latest.run_id is None:
-        click.echo(f"  waiting for the next tick; `canopy epic review epic:{epic_id} --withdraw` withdraws it")
+        click.echo(f"  recorded, no tick starts it yet; `canopy epic review epic:{epic_id} --withdraw` withdraws it")
     else:
         click.echo(f"  run {latest.run_id}")
     if latest.notes:
@@ -327,7 +434,11 @@ def _show_breakdown(ctx: Context, epic_id: int) -> None:
     for entry in outline.entries.values():
         members = ", ".join(fulfilling.get(entry.id, [])) or "none yet"
         trivial = "  trivial" if entry.trivial is not None else ""
-        click.echo(f"  {entry.id}. {printable(one_line(entry.title))}  {members}{trivial}")
+        sketched = "  not yet designed" if not entry.designed else ""
+        click.echo(f"  {entry.id}. {printable(one_line(entry.title))}  {members}{trivial}{sketched}")
+    if outline.provisional:
+        # A finding against one is expected news, as the work teaches it (DESIGN §43).
+        click.echo(f"  Provisional contracts: {', '.join(epic_outline.ordered(outline.provisional))}")
     # A registration names the plan approved when it was made; a later approval may have dropped its entry.
     gone = sorted(
         f"{key} ({entry})" for entry, keys in fulfilling.items() if entry not in outline.entries for key in keys
@@ -385,8 +496,11 @@ def replied(ctx: Context, epic_id: int) -> None:
         click.echo("The next tick starts its next plan run, which reads your reply.")
 
 
-def approve(ctx: Context, epic_id: int) -> None:
-    """Approve epic `epic_id`'s waiting plan as its file stands, and say what it changed (DESIGN §43).
+def approve(ctx: Context, epic_id: int, *, keep: AbstractSet[str] | None = frozenset()) -> None:
+    """Approve epic `epic_id`'s waiting plan as its file stands, and say what it changed and why (DESIGN §43).
+
+    Each id it changed is shown with the findings against it that the approval settles. `keep` names the members whose
+    approved plans it keeps as they are, None for every one the change holds.
 
     Raises:
         CliError: canopy has no such epic, or refused the approval.
@@ -394,6 +508,8 @@ def approve(ctx: Context, epic_id: int) -> None:
     if epics.get(ctx.conn, epic_id) is None:
         raise CliError(f"canopy has no epic:{epic_id}")
     repos = frozenset(epics.repos_of(ctx.conn, epic_id))
+    # Read before the approval, which settles them.
+    found = epic_findings.open_of(ctx.conn, epic_id)
     try:
         done = epics.approve(
             ctx.conn,
@@ -403,6 +519,7 @@ def approve(ctx: Context, epic_id: int) -> None:
             channel=CLI,
             dispatch_lock=ctx.dispatch_lock_path,
             event=outbox.epic_changed(ctx.config),
+            keep=keep,
         )
     except conversation.Refused as r:
         raise CliError(f"plan refused ({r.guard}): {r.reason}") from None
@@ -411,21 +528,38 @@ def approve(ctx: Context, epic_id: int) -> None:
     logs.for_tick(None).info("epic plan approved", extra={"epic": epic_id, "plan": done.plan.id})
     click.echo(f"Approved epic:{epic_id}'s plan, written by run {done.plan.run_id}.")
     if done.change is not None:
-        for word, ids in (
-            ("added", done.change.added),
-            ("removed", done.change.removed),
-            ("changed", done.change.changed),
-        ):
-            if ids:
-                click.echo(f"  {word}: {', '.join(epic_outline.ordered(ids))}")
-    _show_reached(done.reached)
+        _show_change(done.change, found)
+    if found:
+        click.echo(f"Settled {len(found)} {'finding' if len(found) == 1 else 'findings'} against the plan before.")
+    _show_reached(done.reached, kept=done.kept)
+    unmatched = sorted(k for k in keep or () if k not in done.kept)
+    if unmatched:
+        click.echo(f"Kept nothing for {', '.join(unmatched)}: the change held no approved plan of it.")
+    for key, entries in done.registered.items():
+        click.echo(f"Registered {key} against {', '.join(epic_outline.ordered(entries))}, as the plan names it.")
 
 
-def _show_reached(reached: epic_changes.Reached) -> None:
-    """Print the members a change of the epic's plan reached, each way (DESIGN §43, When its plan changes)."""
+def _show_change(change: epic_outline.Change, found: Sequence[records.EpicFinding]) -> None:
+    """Print what an approval changed by id, and for each id the findings against it, `found`, that it answers."""
+    for word, ids in (("added", change.added), ("removed", change.removed), ("changed", change.changed)):
+        if ids:
+            click.echo(f"  {word}: {', '.join(epic_outline.ordered(ids))}")
+    for ref in epic_outline.ordered(change.ids()):
+        causes = [f"{f.ticket_key} run {f.run_id}" for f in found if f.ref == ref]
+        if causes:
+            click.echo(f"  {ref} answers the findings of {', '.join(causes)}")
+
+
+def _show_reached(reached: epic_changes.Reached, *, kept: Sequence[str] = ()) -> None:
+    """Print the members a change of the epic's plan reached, each way, and those whose plans it kept (§43)."""
+    held = [k for k in reached.held if k not in kept]
     for what, keys in (
         ("Plans superseded as stale, to be planned again", reached.stale),
-        ("Implements held until you approve the plan again or ask for a new one (epic_changed)", reached.held),
+        ("Implements held until you approve the plan again or ask for a new one (epic_changed)", held),
+        (
+            "Approved plans kept, approved again as `canopy plan KEY --approve` does, their implements free",
+            kept,
+        ),
         ("Left as they are, each told at its next run", reached.told),
     ):
         if keys:

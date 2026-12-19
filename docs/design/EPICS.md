@@ -6,7 +6,7 @@ map. Previous: [The operator's checklist](CHECKLIST.md). Next: [Messages to runn
 
 ## 43. Epics
 
-Being built (REQUIREMENTS R28, ROADMAP M67).
+Being built (REQUIREMENTS R28, ROADMAP M67, M76).
 
 §25 plans one ticket. Work that spans several has no plan of its own, so each ticket's planner settles the shared
 questions again and the operator approves them again. An **epic** is that work as canopy's own subject: the
@@ -23,7 +23,9 @@ never touches the tracker, and it never reaches the overseer. The submission aut
 the operator's instruction; replies, approvals, stopping it, adding or removing a member, and its attachments (§22),
 which its plan runs and every run of its members read as data, take the same channels, each refused inside a tick or
 any run (TRUST_MODEL T1). A retried submission from a form records one epic, as a retried reply records one message
-(§22).
+(§22). Work often begins before it is known to be an epic, so a submission may name what is under way: its tickets in
+flight, which become members in the same act, and branches and merged PRs. Its plan runs read them, each member with
+its branches, PRs, and current plan, as data, and write down the design that is there.
 
 A **member** is a ticket the operator added, or one a filing run filed for it, at any time, before its plan or after.
 A ticket is a member of at most one epic, and at most `policy.max_epic_tickets` are members of one. Membership
@@ -45,17 +47,21 @@ plan run of it starts again and a reply is refused, while its plan may still be 
 
 Its outline is fixed: `Goal`; `Requirements` (`R<n>`, each tracing to the operator's words); `Contracts` between the
 tickets (`C<n>`: what it is, who provides it, who uses it); `Breakdown` (`B<n>`: the `R`s it covers, the contracts it
-provides and uses, its repositories, what it comes after); `Decisions`; `Out of scope`. It writes no ticket's steps. The
-ids and the breakdown are the one part canopy reads, from the file as approved: a plan whose ids repeat or will not
-parse is `unknown`, and an edit that breaks them or reuses a removed id cannot be approved. They are data, used only to
-compare one approval with the next and to route entries to members; the plan's text is never an instruction (T1).
+provides and uses, its repositories, what it comes after); `Decisions`; `Out of scope`. A plan found by building says
+what it does not know yet: an entry it only sketches, a later wave's, is marked not yet designed and is never trivial,
+and a contract it expects to change is marked provisional. It writes no ticket's steps. The ids and the breakdown are
+the one part canopy reads, from the file as approved: a plan whose ids repeat or will not parse is `unknown`, and an
+edit that breaks them or reuses a removed id cannot be approved. They are data, used only to compare one approval with
+the next and to route entries to members; the plan's text is never an instruction (T1).
 
 ### Members from the breakdown
 
 The operator files the tickets themselves, as they choose, and registers each against the entries it fulfils, one or
 more, or none for a ticket the breakdown did not foresee; an entry the approved plan does not hold is refused, and
-registering again replaces a member's entries. canopy never asks for a ticket per entry: the epic's status lists each
-entry with its members, so the plan shows what is left to file.
+registering again replaces a member's entries. Members already in flight need no command each: the plan names the
+members that fulfil an entry, and the operator's approval of it registers them, as their word; a plan naming a ticket
+that is not a member is not approved, so the plan registers members and never makes one. canopy never asks for a
+ticket per entry: the epic's status lists each entry with its members, so the plan shows what is left to file.
 
 Only when the operator asks, once the plan is approved, a filing run files the entries they name, as a task files
 tickets (§36): the private worker, whose create tool alone writes to the tracker, files each unlabeled in the epic's
@@ -81,6 +87,15 @@ raises `epic_drift` (§14); such a plan waits on the operator, whatever `policy.
 settles it by approving the epic plan amended to the member's choice, approving the member's plan as written, which
 accepts the departure for it alone, or asking for a new plan of either.
 
+**Findings.** Most plans change while the work is built, so a member's `implement` or `resume`, a reviewer's comment
+included, names in its result the requirements and contracts that could not hold, each with a sentence. A departure
+from a contract another entry uses stops and asks (§8) before it is built; any other is built and reported. The harness
+holds the ids to the approved plan the run worked within and records each as a finding on the epic, open until a
+revision is approved. A finding is data (T1): it changes no plan and reaches no other member. While one newer than the
+operator's last reply waits, the epic raises one `epic_finding` (§14), naming the ids, never the words; one against a
+provisional contract is recorded and raises none. The operator's reply starts the next plan run, which reads every open
+finding.
+
 ### When its plan changes
 
 A re-approval compares the ids with the plan approved before it. A member is reached when one of its entries changed or
@@ -95,6 +110,18 @@ member, of no entry. Each reached member, by where it stands:
 - a trivial member with no branch yet is approved again while the new plan still marks it trivial.
 
 The operator hears once, an `epic.changed` event (§20) naming the reached members, and decides.
+
+A revision is approved in one act: the approval shows its changes by id, each with the findings it answers, and the
+operator may keep, in the same act, the approved plans of the members it would hold, which approves each again as it
+stands. A revision never rewrites what merged: where it changes what a merged member built, it adds an entry for what
+follows, a migration or a backfill, and its planner records each revision's reasons in the plan, which canopy does not
+read.
+
+**Held to what merged.** When a member's PR merges after the plan's latest approval, the plan may be behind what was
+built. canopy reads the merge where it records every PR's end (§45), and the epic raises one `epic_behind` (§14) until
+the operator's next reply. One action answers it: a reply canopy writes for them, naming what merged and the findings
+still open, which asks the next plan run to read the merged work and propose a revision where the plan is behind it. A
+member built by hand outside canopy has no unit, so its merge is not read yet.
 
 ### Close-out
 

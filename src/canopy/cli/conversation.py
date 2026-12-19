@@ -70,7 +70,7 @@ from canopy.runs import attachments, drafts, feedback_items, feedback_plans, fol
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from canopy.core import records
     from canopy.core.context import Context
@@ -218,6 +218,11 @@ def cmd_notice(click_ctx: click.Context, text: str | None, duration: str | None,
     "Give it again for a review on each, side by side.",
 )
 @click.option("--plan", is_flag=True, help="Plan it first: its implement waits on a plan you approve.")
+@click.option(
+    "--pieces",
+    is_flag=True,
+    help="Start every piece of REF's split not yet started, in the order filed, each as a ticket is started.",
+)
 @click.pass_context
 def cmd_start(
     click_ctx: click.Context,
@@ -228,6 +233,7 @@ def cmd_start(
     chosen: tuple[str, ...],
     models: tuple[str, ...],
     plan: bool,
+    pieces: bool,
 ) -> int:
     """Work a ticket privately, or with --review have canopy review someone else's PR.
 
@@ -238,6 +244,10 @@ def cmd_start(
 
     With --plan, a planner writes down how the work will be done first, and nothing is implemented until you approve
     it with `canopy plan KEY --approve`, whatever `policy.plan` says.
+
+    With --pieces, REF is a ticket whose split was filed as follow-ups (ROADMAP M74): every piece not yet labeled,
+    started, worked, or closed is started, in the order filed, each privately as a ticket is. Work its workers found
+    outside it is never started so. It takes no other option.
 
     --persona NAME, one `canopy personas` lists, is the persona of the ticket's next worker run alone, or its planner's
     with --plan, as `canopy persona KEY NAME --next` sets it; the runs after it take the ticket's override or
@@ -260,6 +270,10 @@ def cmd_start(
         raise click.UsageError("--notes is for a PR's review, with --review")
     if models and not review:
         raise click.UsageError("--model is for a PR's review, with --review; a ticket's is `canopy model KEY MODEL`")
+    if pieces:
+        if review or plan or chosen:
+            raise click.UsageError("--pieces takes no other option: each piece is started as a ticket is")
+        return _start_pieces(click_ctx, subject)
     if review:
         if plan:
             raise click.UsageError("--plan is for a ticket; a PR's review has no plan")
@@ -306,6 +320,27 @@ def _start_ticket(click_ctx: click.Context, subject: Ref, persona: str | None, *
         click.echo(f"Run {run.id} ({run.kind}, {kind}) is still working it.")
     else:
         click.echo("The next tick picks it up. Follow it with `canopy show`; answer questions with `canopy reply`.")
+    return 0
+
+
+def _start_pieces(click_ctx: click.Context, subject: Ref) -> int:
+    ctx = open_context(click_ctx)
+    if subject.kind != conversation.TICKET:
+        raise CliError(
+            f"start refused (unsupported): --pieces is for a ticket's split, and {subject} is a {subject.kind}",
+        )
+    try:
+        started = follow_ups.start_pieces(ctx.conn, ctx.config, subject.id, repo=ctx.repo, channel=CLI)
+    except conversation.Refused as r:
+        raise CliError(f"start refused ({r.guard}): {r.reason}") from None
+    logs.for_tick(None).info("pieces started", extra={"ticket": subject.id, "pieces": started})
+    count = f"{len(started)} {'piece' if len(started) == 1 else 'pieces'}"
+    click.echo(f"Started {count} of {subject}'s split, in the order filed: {' then '.join(started)}.")
+    click.echo("Each is worked privately, as any ticket you start: workers read it and write nothing to it.")
+    click.echo(
+        "Each is blocked by the one before it in the tracker, and waits while the tracker last read that one open.",
+    )
+    click.echo("The next tick picks them up. Follow each with `canopy show`; answer questions with `canopy reply`.")
     return 0
 
 
@@ -1093,24 +1128,43 @@ def _show_follow_ups(ctx: Context, key: str) -> None:
         return
     click.echo(f"\nFollow-ups ({len(found)}): each is worked only once labeled or started")
     for f in found:
-        said = [f"filed {_FILED_AS.get(f.reason, '')}{attention.age(f.at)} ago by run:{f.run_id}"]
-        if f.labeled_at is not None:
-            said.append(f"labeled {attention.age(f.labeled_at)} ago")
-        if f.first_run_id is not None and f.first_run_at is not None:
-            said.append(f"first run run:{f.first_run_id} {attention.age(f.first_run_at)} ago")
-        if f.labeled_at is None and f.first_run_id is None:
-            said.append("not labeled or started")
-        if f.closed_at is not None:
-            how = f" as {f.closed_as}" if f.closed_as is not None else ""
-            said.append(f"closed{how} {attention.age(f.closed_at)} ago")
-        elif f.misses >= follow_ups.MAX_MISSES:
-            said.append(f"the tracker source could not read it {f.misses} times in a row, so it is no longer asked for")
-        elif f.read_at is None:
-            said.append("not read yet")
-        else:
-            said.append(f"open when read {attention.age(f.read_at)} ago")
         repo = f" ({f.repo})" if f.repo is not None else ""
-        click.echo(f"  {f.key}{repo}  {'; '.join(said)}")
+        click.echo(f"  {f.key}{repo}  {'; '.join(_fate_said(f))}")
+    pieces = [f for f in found if f.reason is FollowUpReason.PIECE]
+    if pieces:
+        click.echo(_pieces_line(pieces))
+
+
+def _fate_said(f: follow_ups.Fate) -> list[str]:
+    """What `show` says became of one follow-up: who filed it and why, how it was started, and where it stands."""
+    said = [f"filed {_FILED_AS.get(f.reason, '')}{attention.age(f.at)} ago by run:{f.run_id}"]
+    if f.labeled_at is not None:
+        said.append(f"labeled {attention.age(f.labeled_at)} ago")
+    if f.started_at is not None:
+        said.append(f"started privately {attention.age(f.started_at)} ago")
+    if f.first_run_id is not None and f.first_run_at is not None:
+        said.append(f"first run run:{f.first_run_id} {attention.age(f.first_run_at)} ago")
+    if not f.started:
+        said.append("not labeled or started")
+    if f.closed_at is not None:
+        how = f" as {f.closed_as}" if f.closed_as is not None else ""
+        said.append(f"closed{how} {attention.age(f.closed_at)} ago")
+    elif f.misses >= follow_ups.MAX_MISSES:
+        said.append(f"the tracker source could not read it {f.misses} times in a row, so it is no longer asked for")
+    elif f.read_at is None:
+        said.append("not read yet")
+    else:
+        said.append(f"open when read {attention.age(f.read_at)} ago")
+    return said
+
+
+def _pieces_line(pieces: Sequence[follow_ups.Fate]) -> str:
+    """How many pieces the ticket's split has, and those not started, in the order filed, which is theirs to work."""
+    left = [p.key for p in pieces if p.left]
+    head = f"Pieces of its split ({len(pieces)})"
+    if not left:
+        return f"{head}: every one started or closed"
+    return f"{head}: {len(left)} not started, {' then '.join(left)}"
 
 
 def _forget_line(forget: records.Forget) -> str:

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Locator } from '@playwright/test'
 
-import { settled, signIn } from './helpers.ts'
+import { expectWhole, settled, signIn } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
     await signIn(page)
@@ -128,7 +128,7 @@ test("a feedback plan waiting on you leads the PR's drafts, its Approve in the f
         const plan = page.getByTestId('feedback-plan')
         await expect(plan).toHaveAttribute('data-status', /^(?:waiting|stale)$/u)
         // The button, stale or not, whole in view before any scroll.
-        await expect(plan.getByRole('button', { name: /^Approve/u })).toBeInViewport({ ratio: 1 })
+        await expectWhole(plan.getByRole('button', { name: /^Approve/u }))
         const [ahead, drafts] = [await box(plan), await box(page.getByTestId('review-replies'))]
         expect(ahead.y + ahead.height).toBeLessThanOrEqual(drafts.y)
     }

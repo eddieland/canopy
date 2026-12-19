@@ -12,17 +12,18 @@ member's plan whose planner said it departs from the approved plan waits on the 
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, epic_changes, epic_outline, plans, records
 from canopy.core.conversation import Refused
-from canopy.core.vocab import PlannerApproval, PlanSetting, PlanStatus, RunStatus
+from canopy.core.vocab import EpicSourceKind, PlannerApproval, PlanSetting, PlanStatus, RunStatus
 from canopy.infra import lock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
     from pathlib import Path
 
@@ -41,6 +42,12 @@ MAX_KEY: Final = conversation.MAX_KEY
 APPROVED_SUFFIX: Final = ".approved.md"
 #: The copy of a member's epic's approved plan in its planner's desk, read as the operator approved it (DESIGN §43).
 EPIC_COPY: Final = ".canopy-epic-plan.md"
+#: A branch an epic was begun from, as git names one and no option or range can be: the most a name may hold.
+BRANCH_RE: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}")
+#: A merged PR an epic was begun from, by its web URL.
+PR_RE: Final = re.compile(r"https://[^\s<>\"'`]{1,490}")
+#: Where a plan run's desk holds each member's current plan, `<dir>/<KEY>.md`, read as the work already begun (§43).
+MEMBER_PLANS: Final = ".canopy-member-plans"
 #: Where an epic's plans are kept, `<state_dir>/epics/<id>/<run_id>.md`, readable only by the operator, as a
 #: ticket's plans are (DESIGN §25, §43).
 PLANS_DIR: Final = "epics"
@@ -54,6 +61,19 @@ class Added:
     already: Sequence[str]
     #: The entries each key was registered against, when the call named some; None when it left them as they were.
     entries: AbstractSet[str] | None = None
+
+
+@dataclass(frozen=True)
+class BegunFrom:
+    """The work already under way an epic is submitted from (DESIGN §43): none of it, by default."""
+
+    #: Its tickets in flight, which become its members as it is recorded.
+    members: Sequence[str] = ()
+    #: `policy.max_epic_tickets`, the most members it may then hold.
+    bound: int = 0
+    #: Its branches already pushed, each `(repository, branch)`, and its merged PRs, by URL: what its plan reads.
+    branches: Sequence[tuple[str, str]] = ()
+    prs: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
@@ -98,6 +118,11 @@ class Approved:
     change: epic_outline.Change | None
     #: The members the change reached, each way (DESIGN §43, When its plan changes); none for a first plan.
     reached: epic_changes.Reached
+    #: The entries each member the plan names was registered against by this approval, by key.
+    registered: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
+    #: The members the change held whose approved plans the operator kept settled by the same approval, which left
+    #: their `implement` free: in `reached.held` too.
+    kept: Sequence[str] = ()
 
 
 #: What builds the `epic.changed` event from the plan approved, its change, and the members it reached (DESIGN §20).
@@ -114,12 +139,15 @@ def submit(
     tracker_epic: str | None,
     channel: str,
     submission: str | None = None,
+    begun_from: BegunFrom | None = None,
 ) -> records.Epic:
     """Record the operator's epic, its goal `text`, whose plan reads repositories `repos` (DESIGN §43).
 
     `repos` may be empty only in a workspace of one repository, which it then reads. `project` names the tracker
     project its breakdown's tickets are filed in, and `tracker_epic` a tracker key whose children are put to the
-    operator as suggestions; None for either is none. `submission` is the id a channel's form drew when it was
+    operator as suggestions; None for either is none. `begun_from` is the work already under way it starts from: its
+    tickets in flight, which become its members in the same transaction, held to the bound as `add` holds them, and the
+    branches and merged PRs its plan runs read. `submission` is the id a channel's form drew when it was
     rendered, as a reply's is (DESIGN §22): the same id from the same channel again records nothing new, and returns
     the epic it recorded without checking its text, repositories, or keys again, so a retry whose first try was
     recorded files no second epic.
@@ -130,8 +158,10 @@ def submit(
     Raises:
         Refused: `inside_run` inside a tick or a run, `bad_submission` for a submission id that is not
             `conversation.SUBMISSION_RE`, `bad_body` for an empty text or one over `MAX_TEXT` characters,
-            `unknown_repo` for a repository the map does not name, or none named in a workspace of several, and
-            `bad_key` for a project or a tracker epic that is not a plain key.
+            `unknown_repo` for a repository the map does not name, or none named in a workspace of several, or a
+            branch's repository the epic does not read, `bad_key` for a project, a tracker epic, or a member that is not
+            a plain key, `bad_branch` and `bad_pr` for a branch or a PR URL canopy will not name, and `other_epic` and
+            `epic_full` for a member refused as `add` refuses one.
         DatabaseError: the row was not recorded, which nothing but a broken journal does.
     """
     conversation.check_operator()
@@ -151,6 +181,8 @@ def submit(
         for option, value in (("--project", project), ("--tracker-epic", tracker_epic)):
             if value is not None:
                 _check_key(value, option)
+        begun = begun_from or BegunFrom()
+        sources = _sources(begun, names)
         insert = records.insert(
             records.Epic,
             text=body,
@@ -163,6 +195,10 @@ def submit(
         epic_id = int(insert.run(conn).lastrowid or 0)
         rows = records.insert_rows(records.EpicRepo, ("epic_id", "repo"))
         rows.many(conn, [(epic_id, name) for name in names])
+        if sources:
+            kept = records.insert_rows(records.EpicSource, ("epic_id", "kind", "repo", "ref"))
+            kept.many(conn, [(epic_id, kind, repo, ref) for kind, repo, ref in sources])
+        _add_members(conn, epic_id, list(dict.fromkeys(begun.members)), bound=begun.bound, channel=channel)
     found = get(conn, epic_id)
     if found is None:
         raise sqlite3.DatabaseError("the epic's row was not recorded")
@@ -235,34 +271,47 @@ def add(
     with db.transaction(conn):
         # Inside the write's transaction, so an approval cannot replace the outline between the check and the write.
         named = _entries(conn, state_dir, epic_id, entries) if entries is not None else None
-        added: list[str] = []
-        already: list[str] = []
-        for key in wanted:
-            found = membership(conn, key)
-            if found is None:
-                added.append(key)
-            elif found.epic_id == epic_id:
-                already.append(key)
-            else:
-                raise Refused("other_epic", f"{key} is a member of epic:{found.epic_id}")
-        held = len(members_of(conn, epic_id))
-        # Only what it adds is held to the bound: a key already a member stays one after the bound is lowered.
-        if added and held + len(added) > bound:
-            raise Refused(
-                "epic_full",
-                f"epic:{epic_id} has {held} members, and policy.max_epic_tickets lets it hold {bound}",
-            )
-        if added:
-            now = db.now()
-            rows = records.insert_rows(
-                records.EpicMember,
-                ("epic_id", "ticket_key", "added_at", "added_channel"),
-            )
-            rows.many(conn, [(epic_id, key, now, channel) for key in added])
+        added, already = _add_members(conn, epic_id, wanted, bound=bound, channel=channel)
         if named is not None:
             for key in wanted:
                 _register(conn, present_member(conn, key), named)
     return Added(added=tuple(added), already=tuple(already), entries=named)
+
+
+def sources_of(conn: sqlite3.Connection, epic_id: int) -> list[records.EpicSource]:
+    """Return the branches and merged PRs epic `epic_id` was begun from, as the operator named them, in that order."""
+    return records.select(records.EpicSource).where("epic_id = ?", epic_id).order_by("id").all(conn)
+
+
+@dataclass(frozen=True)
+class InFlight:
+    """A member as an epic's plan run meets it (DESIGN §43): its work so far, and its current plan's text, if any."""
+
+    key: str
+    #: Its units, each with its branch and PR as canopy last recorded them.
+    units: Sequence[records.TicketUnit]
+    #: Its plan waiting on the operator or approved, read from its file; None when it has none that reads.
+    plan: str | None
+
+
+def in_flight(conn: sqlite3.Connection, state_dir: Path, epic_id: int) -> list[InFlight]:
+    """Return each member of epic `epic_id` with its work so far, as its next plan run reads it.
+
+    Returns:
+        The members, by when each was added.
+    """
+    found: list[InFlight] = []
+    for member in members_of(conn, epic_id):
+        key = member.ticket_key
+        plan = plans.current(conn, key)
+        text = plans.read(plans.path_for(state_dir, key, plan.run_id)).text if plan is not None else None
+        found.append(InFlight(key=key, units=db.units(conn, key), plan=text))
+    return found
+
+
+def member_plan_file(key: str) -> str:
+    """Return where a plan run's desk holds member `key`'s plan: under `MEMBER_PLANS`, named by the key alone."""
+    return f"{MEMBER_PLANS}/{key}.md"
 
 
 def present_member(conn: sqlite3.Connection, key: str) -> records.EpicMember:
@@ -419,6 +468,7 @@ def approve(
     dispatch_lock: Path,
     read_sha256: str | None = None,
     event: ChangedEvent | None = None,
+    keep: AbstractSet[str] | None = frozenset(),
 ) -> Approved:
     """Approve epic `epic_id`'s waiting plan, as its file stands, the operator's edits included (§43).
 
@@ -430,7 +480,12 @@ def approve(
     What it changed from the plan approved before it meets each member it reaches where it stands
     (`epic_changes.reach`), in the same transaction, under the dispatch lock, so no dispatch decides between the two;
     `event`, given what reached any member, builds the `epic.changed` event recorded with it, the operator's one word
-    of it (DESIGN §20).
+    of it (DESIGN §20). `keep` names the members whose approved plans the operator keeps as they are, None for every
+    one: each the change held (`epic_changed`) is approved again in the same act, as approving its plan again would,
+    which clears its notice, so a revision costs one approval, not one per member. Each member the breakdown names in
+    an entry's `Members` is then registered against every entry that names it, in place of its entries before, as
+    `add --entry` registers one: the operator's approval is their word for it, and a member the plan names none of
+    keeps its entries.
 
     Returns:
         The plan approved, what it changed from the plan approved before it, and the members that reached.
@@ -439,8 +494,9 @@ def approve(
         Refused: `inside_run` inside a tick or a run, `unknown_epic` for no such epic, `planning` while a
             plan run of it runs, `no_plan` when no plan waits on the operator, `unreadable_plan` when its file is not
             a plan, `stale` when it is not the file `read_sha256` names, `bad_outline` when its ids or breakdown
-            cannot be read, `approved_changed` when an earlier approved plan's copy is not what was approved, and
-            `reused_id` for an id an earlier approval dropped.
+            cannot be read, `not_member` when its breakdown names as fulfilling an entry a ticket that is not a
+            member, `approved_changed` when an earlier approved plan's copy is not what was approved, and `reused_id`
+            for an id an earlier approval dropped.
         PlanFileError: the approved copy could not be written: the epic's directory is not the operator's own.
     """
     conversation.check_operator()
@@ -465,6 +521,8 @@ def approve(
             outline = epic_outline.read(reading.text, repos=repos)
         except epic_outline.OutlineError as e:
             raise Refused("bad_outline", f"epic:{epic_id}'s plan cannot be read: {e.reason}") from None
+        named = epic_outline.registered(outline)
+        held = _named_members(conn, epic_id, named)
         earlier = _approved_outlines(conn, state_dir, epic_id)
         change = epic_outline.compare(earlier[-1], outline) if earlier else None
         if earlier:
@@ -482,12 +540,16 @@ def approve(
         )
         [approved] = update.where("id = ?", current.id).returned(conn)
         reached = epic_changes.Reached()
+        kept: list[str] = []
         if change is not None:
             reached = epic_changes.reach(conn, epic_id, change, before=earlier[-1], after=outline)
+            kept = _keep_held(conn, reached.held, keep)
             built = event(approved, change, reached) if event is not None and reached.any() else None
             if built is not None:
                 db.record_event(conn, built)
-    return Approved(plan=approved, change=change, reached=reached)
+        # After the change is met: a member is reached by the entries it was registered against when it was planned.
+        _register_named(conn, held, named)
+    return Approved(plan=approved, change=change, reached=reached, registered=named, kept=tuple(kept))
 
 
 def approved_outline(
@@ -749,6 +811,123 @@ def _entries(
     if unknown:
         raise Refused("unknown_entry", f"the approved plan of epic:{epic_id} has no {', '.join(unknown)}")
     return named
+
+
+def _named_members(
+    conn: sqlite3.Connection,
+    epic_id: int,
+    named: Mapping[str, object],
+) -> dict[str, records.EpicMember]:
+    """Return the membership of each ticket a plan of epic `epic_id` names as fulfilling an entry, by key.
+
+    Returns:
+        Every member of the epic, by key.
+
+    Raises:
+        Refused: (`not_member`) the plan names a ticket that is not a member: it registers members, never makes one.
+    """
+    held = {m.ticket_key: m for m in members_of(conn, epic_id)}
+    strangers = [k for k in named if k not in held]
+    if strangers:
+        raise Refused(
+            "not_member",
+            f"the plan names {', '.join(strangers)} as fulfilling its entries, and none is a member of "
+            f"epic:{epic_id}: add each (canopy epic add epic:{epic_id} KEY), or take it out of the plan",
+        )
+    return held
+
+
+def _keep_held(conn: sqlite3.Connection, held: Sequence[str], keep: AbstractSet[str] | None) -> list[str]:
+    """Approve again the plans of the members of `held` that `keep` names, None for every one: the operator's word.
+
+    Returns:
+        The members whose plans it kept, in `held`'s order.
+    """
+    kept = [k for k in held if keep is None or k in keep]
+    for key in kept:
+        # Their word, in this act, that its approved plan still fits the epic's plan approved now.
+        epic_changes.approved(conn, key)
+    return kept
+
+
+def _register_named(
+    conn: sqlite3.Connection,
+    held: Mapping[str, records.EpicMember],
+    named: Mapping[str, AbstractSet[str]],
+) -> None:
+    """Register each member a plan names, `named`, against its entries there; `held` is every member, by key."""
+    for key, entries in named.items():
+        _register(conn, held[key], entries)
+
+
+def _add_members(
+    conn: sqlite3.Connection,
+    epic_id: int,
+    keys: Sequence[str],
+    *,
+    bound: int,
+    channel: str,
+) -> tuple[list[str], list[str]]:
+    """Make each ticket of `keys` a member of epic `epic_id`, inside the caller's transaction, or none of them.
+
+    Returns:
+        The keys it added, and those already members of this epic, each in the order given.
+
+    Raises:
+        Refused: `bad_key` for a key that is not a ticket key, `other_epic` for a ticket already a member of another,
+            and `epic_full` when the members would then be more than `bound`.
+    """
+    added: list[str] = []
+    already: list[str] = []
+    for key in keys:
+        _check_key(key, "a ticket key")
+        found = membership(conn, key)
+        if found is None:
+            added.append(key)
+        elif found.epic_id == epic_id:
+            already.append(key)
+        else:
+            raise Refused("other_epic", f"{key} is a member of epic:{found.epic_id}")
+    held = len(members_of(conn, epic_id))
+    # Only what it adds is held to the bound: a key already a member stays one after the bound is lowered.
+    if added and held + len(added) > bound:
+        raise Refused(
+            "epic_full",
+            f"epic:{epic_id} has {held} members, and policy.max_epic_tickets lets it hold {bound}",
+        )
+    if added:
+        now = db.now()
+        rows = records.insert_rows(records.EpicMember, ("epic_id", "ticket_key", "added_at", "added_channel"))
+        rows.many(conn, [(epic_id, key, now, channel) for key in added])
+    return added, already
+
+
+def _sources(begun: BegunFrom, repos: Sequence[str]) -> list[tuple[EpicSourceKind, str | None, str]]:
+    """Check the branches and PRs an epic is begun from: each branch in one of its repositories `repos`.
+
+    A branch's repository may be left empty in an epic of one repository, which it is then in.
+
+    Returns:
+        Each as its row holds it, `(kind, repository, ref)`, each once, branches first.
+
+    Raises:
+        Refused: `unknown_repo` for a branch in a repository the epic does not read, `bad_branch` for a branch's name
+            git would read as an option or a range, and `bad_pr` for a PR that is not an https URL.
+    """
+    found: list[tuple[EpicSourceKind, str | None, str]] = []
+    for named, branch in begun.branches:
+        # A branch named without its repository is in the epic's one repository.
+        repo = repos[0] if not named and len(repos) == 1 else named
+        if repo not in repos:
+            raise Refused("unknown_repo", f"{repo!r} is not one of the epic's repositories ({', '.join(repos)})")
+        if not BRANCH_RE.fullmatch(branch) or ".." in branch or branch.endswith(("/", ".lock")):
+            raise Refused("bad_branch", f"{branch[:MAX_KEY]!r} is not a branch's name canopy will pass to git")
+        found.append((EpicSourceKind.BRANCH, repo, branch))
+    for url in begun.prs:
+        if not PR_RE.fullmatch(url):
+            raise Refused("bad_pr", f"{url[:MAX_KEY]!r} is not a PR's https URL")
+        found.append((EpicSourceKind.PR, None, url))
+    return list(dict.fromkeys(found))
 
 
 def _register(conn: sqlite3.Connection, member: records.EpicMember, entries: AbstractSet[str]) -> None:

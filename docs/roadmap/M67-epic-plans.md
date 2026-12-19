@@ -76,7 +76,7 @@ citing its `R`s and the contracts, the first member's PR providing a contract th
 epic plan after the first merged leaving it alone, marking the second's proposed plan stale, and telling the
 operator once.
 
-Status: in progress. Sketched 2026-11-02 from the survey in PRIOR_ART, and the open points settled by the operator
+Sketched 2026-11-02 from the survey in PRIOR_ART, and the open points settled by the operator
 the same day; designed in §43, before any code; what is built is named at the top of §43. Built 2026-11-06, when the
 epic plan changes: its approval meets each member the change reaches where it stands, in the approval's transaction
 under the dispatch lock: a plan still `proposed` is superseded, marked with the ids that reached it; an approved plan's
@@ -112,4 +112,13 @@ Built 2026-12-16, the close-out's ask: `canopy epic review epic:N [--notes]` rec
 inside a run, for an epic not stopped, with an approved plan, members, and every member's PRs merged as the harness
 counted them, at most one open; `--withdraw` ends it before a tick starts it. Chosen conservatively, for the operator to
 change: a member with no PR, or one closed unmerged, holds it until the operator removes the member, and a stopped epic
-refuses it. The review run itself is next.
+refuses it. The review run itself was not built.
+
+Status: superseded by M76 (2026-12-18). M76 keeps what is built here and takes over its Accept, as one epic the operator
+runs real work through; the close-out's review run is on the deferred list.
+Learned: no real epic ran in the six weeks it could have. The operator sometimes knows the design up front, and as
+often finds it by building, a schema changed by a PR far down the chain; "approved once" suits only the first. They
+went on writing a design doc by hand and carrying it between agent sessions. As likely a cause, and untested: what
+starting an epic costs, for work already under way. Filing runs, trivial members, suggestions, and the close-out's ask
+were each built before the plain loop had been used once. Accept's live check never ran; it is SCENARIOS S93.
+Next: M76 builds one piece at a time, each used on real work before the next; R28 is amended.

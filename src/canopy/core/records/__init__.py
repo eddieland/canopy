@@ -89,6 +89,7 @@ from canopy.core.records.drafts import (
 )
 from canopy.core.records.epics import (
     Epic,
+    EpicFinding,
     EpicMember,
     EpicMemberEntry,
     EpicPlan,
@@ -96,6 +97,7 @@ from canopy.core.records.epics import (
     EpicReviewRequest,
     EpicRun,
     EpicRunSlot,
+    EpicSource,
 )
 from canopy.core.records.memory import (
     Memory,
@@ -208,6 +210,7 @@ __all__ = [
     "DraftVersion",
     "EffectiveConfig",
     "Epic",
+    "EpicFinding",
     "EpicMember",
     "EpicMemberEntry",
     "EpicPlan",
@@ -215,6 +218,7 @@ __all__ = [
     "EpicReviewRequest",
     "EpicRun",
     "EpicRunSlot",
+    "EpicSource",
     "FeedbackPlan",
     "FeedbackPlanCheck",
     "FeedbackPlanItem",

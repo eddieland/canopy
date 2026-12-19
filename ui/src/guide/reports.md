@@ -415,7 +415,11 @@ without its `end` line.
 - **Runs by source**: each source's runs, split into a tick's and each poll's, how many ended `ok`, `partial`, and
   `failed`, a red bar of the share that read less, the median and nine-in-ten lengths against its `timeout_minutes`,
   and the lines it recorded and canopy refused, by kind. A median at three quarters of the timeout is in amber: one
-  slow afternoon of the tracker's away from failing every run.
+  slow afternoon of the tracker's away from failing every run. **fetch** and **record** split a read's time, as means:
+  how long the connector took to print what it read, and how long canopy took to check and record it. **changed** is
+  what of it was news: the rows each read left different from what canopy held, new and removed ones among them. Set
+  beside **recorded**, it says how much of every read is the same thing again. Only a tracker's or GitHub's read
+  measures these, and only since canopy began to, so an older run, or an artifact store's or Slack's, shows a dash.
 - **Read less than asked by day**: a bar per day, a color per source, `partial` and `failed` together, so a bad day or
   a flapping source shows. Hover a bar for that day's sources; the table folded under it holds the same numbers.
 - **Newest runs that read less than asked**: the latest twenty, each with how it ended, its source, its tick or

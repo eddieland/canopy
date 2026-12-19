@@ -18,9 +18,9 @@ and the runtime's version the history's last week used, so the spend page's week
 Each feature's fixtures are in a module of their own in this package, named for the feature, which `seed` calls: plans,
 memory, chore runs, review runs, review replies, feedback plans in each state, personas, a workers' model trial, one-off
 tasks, the worker runs' answers to the checklists, the PRs' check runs, the connectors' runs, GitHub's times on the PRs,
-the runs' transcripts, epics, the months before T0, whose landed tickets the reports page shows, the machine (a fixed
-reading), the runtime's sessions, canopy's and the operator's, as the loop last read them by their titles, and the
-skills, MCP servers, and tools each run was offered, with the skills it loaded.
+the runs' transcripts, epics, a ticket split into pieces, the months before T0, whose landed tickets the reports page
+shows, the machine (a fixed reading), the runtime's sessions, canopy's and the operator's, as the loop last read them by
+their titles, and the skills, MCP servers, and tools each run was offered, with the skills it loaded.
 Times are fixed around 2026-10-08 12:00 UTC, so a test that freezes the browser's clock gets the same page every time.
 `changes` moves the running run's cost now and then, which the event stream then shows.
 """
@@ -41,6 +41,8 @@ from canopy.core import (
     config,
     conversation,
     db,
+    epic_findings,
+    epic_merges,
     hides,
     item_numbers,
     pools,
@@ -78,6 +80,7 @@ from canopy.serve.mock import (
     sessions,
     skill_use,
     skills,
+    splits,
     tasks,
     tool_use,
     transcripts,
@@ -485,6 +488,8 @@ def seed(directory: Path) -> Backend:  # noqa: PLR0915  (a list of the fixtures,
             # After every run, which it names: it writes offers and loads alone.
             skill_use.seed(ctx.conn, at)
             tool_use.seed(ctx.conn)
+            # After every other fixture's runs, so its own take ids after theirs.
+            splits.seed(ctx.conn, root)
         reviews.drafts(ctx.conn, at)
         # After every run, whose sessions it records as the loop's read of the runtime's record would.
         sessions.seed(ctx.conn, T0, root)
@@ -634,7 +639,8 @@ def _attention(ctx: Context) -> list[Item]:
     hidden = {h.ticket_key for h in hides.hidden(ctx.conn, T0)}
     listed = [i for i in ATTENTION if (i.ticket_key, i.reason) not in dismissed and i.ticket_key not in hidden]
     listed += tasks.attention(ctx.conn)
-    listed += epic_runs.review_items(ctx.conn) + epics.attention(ctx.conn)
+    listed += epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
+    listed += epics.attention(ctx.conn)
     return listed + cards.questions(ctx.conn)
 
 

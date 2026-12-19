@@ -850,6 +850,10 @@ def _source_runs(found: connector_runs.SourceRuns) -> ConnectorsSourceRuns:
         limit_minutes=found.limit_minutes,
         recorded=dict(found.recorded),
         refused=dict(found.refused),
+        measured=found.measured,
+        fetch_seconds=found.fetch_seconds,
+        record_seconds=found.record_seconds,
+        changed=dict(found.changed),
     )
 
 

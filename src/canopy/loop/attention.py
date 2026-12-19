@@ -18,7 +18,9 @@ finding the operator dismissed (`listed`). A one-off task whose run asked a ques
 `awaiting_reply` item is read from the journal as it is listed, named `task:<id>` where a ticket key would be, and
 gone once they reply or stop it (DESIGN §36); so is `task_ticket_unrecorded`, for tickets a task's run reported that
 canopy did not record. So is an epic's plan waiting on the operator, `plan_review` named `epic:<id>`, gone once they
-approve it, reply, or stop the epic (DESIGN §43).
+approve it, reply, or stop the epic (DESIGN §43), and an epic's `epic_finding`, while what its members' runs found its
+approved plan could not hold is newer than the operator's last reply to it, and its `epic_behind`, while a member's PR
+merged after both the plan's latest approval and that reply.
 
 The web UI's list adds one more source (`shown`): a running run whose progress asks the operator a question they have
 not answered, read from the journal as it is listed, named `run:<id>` or `review:<id>` where a ticket key would be
@@ -47,6 +49,8 @@ from canopy.core import (
     conversation,
     db,
     epic_changes,
+    epic_findings,
+    epic_merges,
     hides,
     kept_items,
     memory,
@@ -182,6 +186,8 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         follow_ups.REASON,
         remaining_work.REASON,
         task_tickets.REASON,
+        epic_findings.REASON,
+        epic_merges.REASON,
         artifact_authority.REASON,
         cards.REASON,
         policy.RUNTIME_FAILING,
@@ -535,7 +541,7 @@ def _raised(ctx: Context) -> list[Item]:
     ]
     waiting = [_task_item(w) for w in tasks.awaiting(ctx.conn)]
     unrecorded = [_unrecorded_item(u) for u in task_tickets.unrecorded(ctx.conn)]
-    plans = epic_runs.review_items(ctx.conn)
+    plans = epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
     return _high_first(ctx.conn, items) + waiting + unrecorded + plans + findings
 
 

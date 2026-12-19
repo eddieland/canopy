@@ -41,6 +41,8 @@ export type TicketDetail = Schemas['TicketDetail']
 export type TicketForget = Schemas['TicketForget']
 /** The epic a ticket is a member of (DESIGN §43), and the entries of its breakdown it fulfils. */
 export type TicketMembership = Schemas['TicketMembership']
+/** A piece of a ticket's split (ROADMAP M74): a follow-up filed as part of its own work, and where it stands. */
+export type Piece = Schemas['Piece']
 /** What a ticket's or a PR's agent runs cost in all (DESIGN §13), and how many runs and reviews that counts. */
 export type CostTotal = Schemas['CostTotal']
 /** What one model cost over a ticket's runs, as their sessions say (DESIGN §13). */
@@ -71,6 +73,8 @@ export type Refusal = Schemas['Refusal']
 export type StartRequest = Schemas['StartRequest']
 /** What a start did: whether it was already started, and a run already working it. */
 export type Started = Schemas['Started']
+/** What starting a split's pieces left did: each piece it started, in the order filed. */
+export type PiecesStarted = Schemas['PiecesStarted']
 /** What a stop did: whether it was already stopped, the run still working it, and whether `now` ended it. */
 export type Stopped = Schemas['Stopped']
 /** What a reply recorded: the message, the message it answers, and whether it was new. */

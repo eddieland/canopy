@@ -46,6 +46,7 @@ import type {
     MemoryUnpinned,
     NoticeChanged,
     PauseChanged,
+    PiecesStarted,
     PlanChanged,
     PlanSaved,
     PlanThreadView,
@@ -100,6 +101,14 @@ export async function signOut(): Promise<Session> {
  */
 export async function startTicket(key: string, chosen?: StartRequest): Promise<Started> {
     return unwrap(await api.POST('/api/tickets/{key}/start', { params: { path: { key } }, body: chosen }))
+}
+
+/**
+ * `canopy start KEY --pieces`: every piece of the ticket's split that no label, run, or start has started and the
+ * tracker has not closed, started privately as `canopy start` starts one, in the order filed.
+ */
+export async function startPieces(key: string): Promise<PiecesStarted> {
+    return unwrap(await api.POST('/api/tickets/{key}/pieces/start', { params: { path: { key } } }))
 }
 
 /** `canopy stop`, or `canopy stop --now` with `now`, which also ends the run working it. */
@@ -319,13 +328,19 @@ export async function stopTask(id: number, now: boolean): Promise<TaskStopped> {
 /**
  * `canopy plan KEY --approve`, `canopy plan KEY`, or `canopy plan KEY --skip`: approve the newest plan as its file
  * stands, ask for a new one, or skip the plan (DESIGN §25). An approval's `message`, as `--message`, is written on the
- * ticket for its implement.
+ * ticket for its implement; with `split`, as `--split`, it approves the plan's split rather than the plan whole
+ * (ROADMAP M74), refused `bad_plan` for a plan whose `## Split` lists fewer than two pieces or a private ticket's.
  */
-export async function decidePlan(key: string, action: PlanChanged['action'], message?: string): Promise<PlanChanged> {
+export async function decidePlan(
+    key: string,
+    action: PlanChanged['action'],
+    message?: string,
+    split = false,
+): Promise<PlanChanged> {
     return unwrap(
         await api.POST('/api/tickets/{key}/plan', {
             params: { path: { key } },
-            body: message === undefined ? { action } : { action, message },
+            body: { action, ...(message === undefined ? {} : { message }), ...(split ? { split } : {}) },
         }),
     )
 }

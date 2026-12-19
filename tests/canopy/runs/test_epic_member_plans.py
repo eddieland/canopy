@@ -5,14 +5,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from canopy.core import epics, plans
+from canopy.core import epic_findings, epics, plans
 from canopy.core.vocab import PlannerApproval, PlanStatus, RunKind, RunStatus
 from canopy.infra import procs
-from canopy.loop import harness_items
+from canopy.loop import attention, harness_items
+from canopy.runs import epic_runs, epic_starts
 from tests.canopy.helpers import (
     BRANCH,
     EPIC_PLAN,
     KEY,
+    WORKER_DONE,
     agent_runs,
     commands_run,
     commit_and_push,
@@ -377,3 +379,101 @@ def test_a_re_approval_that_no_longer_marks_it_trivial_plans_it_and_one_that_doe
     epic_planned(scenario.env, TRIVIAL)
     scenario.operator("plan", "epic:1", "--approve")
     assert scenario.run(worker=worker_does(*commit_and_push(BRANCH))).status is RunStatus.DONE
+
+
+# What a member's worker finds (M76 stage 2)
+
+
+def finds(*found: dict[str, object]) -> str:
+    """A worker's `done` result that names `found` as its findings against its epic's plan."""
+    return json.dumps(json.loads(WORKER_DONE) | {"findings": list(found)})
+
+
+def finding_items(scenario: Scenario) -> list[attention.Item]:
+    return [i for i in attention.listed(inline_context(scenario.env)) if i.reason == epic_findings.REASON]
+
+
+def test_a_members_worker_s_findings_are_held_to_its_epic_plan_and_raise_one_item(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """What a worker found is recorded on the epic, ids the plan does not hold dropped, and raises `epic_finding`."""
+    assert git_pool.slots
+    plan_id = approved_epic(scenario, "--entry", "B1")
+    found = finds(
+        {"id": "C1", "why": "The store needs   a version column."},
+        {"id": "B1", "why": "an entry is no finding"},
+        {"id": "C9", "why": "the plan holds no C9"},
+        {"id": "R1", "why": " "},
+        {"id": "C1", "why": "named twice: the first is kept"},
+    )
+    run = scenario.run(worker=worker_does(*commit_and_push(BRANCH), result=found))
+    assert run.status is RunStatus.DONE, Path(run.row.log_path).read_text()
+    assert "This ticket fulfils `B1` of its breakdown." in run.prompt
+    assert "name each such id in your result's `findings`" in run.prompt
+    [kept] = epic_findings.open_of(scenario.conn, 1)
+    assert (kept.ref, kept.why, kept.ticket_key, kept.epic_plan_id, kept.provisional) == (
+        "C1",
+        "The store needs a version column.",
+        KEY,
+        plan_id,
+        False,
+    )
+    [item] = finding_items(scenario)
+    assert item.ticket_key == "epic:1"
+    assert "found its plan could not hold C1 (1 finding)" in item.detail
+    assert "version column" not in item.detail
+    assert operator("show", "epic:1") == 0
+    # The operator's reply clears the item; the finding stays open for the next plan run to read.
+    assert operator("reply", "epic:1", "Add the version column to C1.") == 0
+    assert finding_items(scenario) == []
+    assert (
+        epic_findings.prompt_lines(scenario.conn, 1)
+        == f"- C1, from {KEY}'s run {run.row.id}: The store needs a version column."
+    )
+
+
+def test_a_finding_against_a_provisional_contract_is_recorded_and_raises_nothing(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """A contract the plan marks provisional is expected to change: its finding is kept and raises nothing."""
+    assert git_pool.slots
+    assert operator("epic", "submit", "Move sessions to the new store.") == 0
+    epic_planned(scenario.env, EPIC_PLAN.replace("- **C1.** The store's", "- **C1.** Provisional: the store's"))
+    assert operator("plan", "epic:1", "--approve") == 0
+    assert operator("epic", "add", "epic:1", KEY, "--entry", "B1") == 0
+    scenario.run(worker=worker_does(*commit_and_push(BRANCH), result=finds({"id": "C1", "why": "It needs a key."})))
+    [kept] = epic_findings.open_of(scenario.conn, 1)
+    assert kept.provisional
+    assert finding_items(scenario) == []
+    assert "C1 (a provisional contract)" in (epic_findings.prompt_lines(scenario.conn, 1) or "")
+
+
+def test_a_worker_outside_an_epic_is_not_asked_for_findings(scenario: Scenario, git_pool: GitPool) -> None:
+    """A ticket of no epic is told nothing of findings, and its result tool takes no such field."""
+    assert git_pool.slots
+    run = scenario.run(worker=worker_does(*commit_and_push(BRANCH), result=finds({"id": "C1", "why": "x"})))
+    assert run.status is RunStatus.UNKNOWN
+    assert "`findings`" not in run.prompt
+
+
+def test_the_next_plan_run_reads_the_open_findings_and_an_approval_settles_them(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    """The reply's plan run is given the findings as data; approving its plan leaves none open."""
+    assert git_pool.slots
+    approved_epic(scenario, "--entry", "B1")
+    scenario.run(worker=worker_does(*commit_and_push(BRANCH), result=finds({"id": "R1", "why": "Restarts lose one."})))
+    assert operator("reply", "epic:1", "Revise R1 for what PROJ-1 found.") == 0
+    run_id = epic_planned(scenario.env, EPIC_PLAN.replace("of the API.", "of the API and a deploy."))
+    log = present(epic_runs.get_run(scenario.conn, run_id)).log_path
+    prompt = epic_starts.prompt_file(Path(log)).read_text()
+    assert "## What its tickets found" in prompt
+    assert f"- R1, from {KEY}'s run 1: Restarts lose one." in prompt
+    approved = scenario.operator("plan", "epic:1", "--approve")
+    assert "  changed: R1\n" in approved.out
+    assert f"  R1 answers the findings of {KEY} run 1\n" in approved.out
+    assert "Settled 1 finding against the plan before." in approved.out
+    assert epic_findings.open_of(scenario.conn, 1) == []

@@ -8,10 +8,10 @@ dynamic = ["version", "dependencies"]
 description = "canopy's local artifact store: pages workers publish and the comments on them, served over MCP on stdio."
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["artifacts", "canopy", "comments", "mcp"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",

@@ -93,6 +93,75 @@ def test_a_workspace_of_several_repositories_names_each_its_plan_reads(
     assert epics.repos_of(ws.journal(), 1) == ["web", "api"]
 
 
+@pytest.mark.usefixtures("canopy_env")
+def test_an_epic_begun_from_work_in_flight_records_its_members_and_what_its_plan_reads(
+    capsys: pytest.CaptureFixture[str],
+    conn: sqlite3.Connection,
+) -> None:
+    """Its tickets in flight become members as it is recorded; its branches and merged PRs are kept for its plan."""
+    pr = "https://github.com/acme/repo/pull/7"
+    submit(
+        TEXT,
+        "--member",
+        "PROJ-2",
+        "--member",
+        "PROJ-3",
+        "--branch",
+        "sessions",
+        "--branch",
+        "repo:wip/x",
+        "--pr",
+        pr,
+    )
+    out = capsys.readouterr().out
+    assert "Its members: PROJ-2, PROJ-3." in out
+    assert "Its plan reads 3 branches and PRs begun." in out
+    assert members(conn) == ["PROJ-2", "PROJ-3"]
+    sources = [(s.kind, s.repo, s.ref) for s in epics.sources_of(conn, 1)]
+    assert sources == [("branch", "repo", "sessions"), ("branch", "repo", "wip/x"), ("pr", None, pr)]
+    assert operator("show", "epic:1") == 0
+    shown = capsys.readouterr().out
+    assert "Members (2 of at most 8):" in shown
+    assert f"Begun from:\n  branch repo:sessions\n  branch repo:wip/x\n  pr {pr}\n" in shown
+
+
+@pytest.mark.usefixtures("canopy_env")
+@pytest.mark.parametrize(
+    ("args", "said"),
+    [
+        (("--member", "a b"), "epic submit refused (bad_key): 'a b' is not a ticket key"),
+        (("--member", "PROJ-2"), "epic submit refused (other_epic): PROJ-2 is a member of epic:1"),
+        (("--branch", "web:x"), "epic submit refused (unknown_repo): 'web' is not one of the epic's repositories"),
+        (("--branch", "-x"), "epic submit refused (bad_branch): '-x' is not a branch's name"),
+        (("--branch", "a..b"), "epic submit refused (bad_branch)"),
+        (("--pr", "http://x/pull/1"), "epic submit refused (bad_pr): 'http://x/pull/1' is not a PR's https URL"),
+    ],
+)
+def test_an_epic_begun_from_what_canopy_refuses_records_nothing(
+    capsys: pytest.CaptureFixture[str],
+    conn: sqlite3.Connection,
+    args: Iterable[str],
+    said: str,
+) -> None:
+    """A member, a branch, or a PR refused refuses the whole submission: no epic, no member, nothing kept."""
+    submit(TEXT, "--member", "PROJ-2")
+    submit(TEXT, *args, code=1)
+    assert said in capsys.readouterr().err
+    assert [e.id for e in epics.every(conn)] == [1]
+    assert members(conn, 2) == []
+
+
+def test_members_named_as_an_epic_is_begun_are_held_to_the_bound(
+    capsys: pytest.CaptureFixture[str],
+    canopy_env: CanopyEnv,
+) -> None:
+    """`policy.max_epic_tickets` bounds the members a submission names, as it bounds an addition."""
+    canopy_env.configure(canopy_env.user_file, {"policy": {"max_epic_tickets": 1}})
+    submit(TEXT, "--member", "PROJ-2", "--member", "PROJ-3", code=1)
+    assert "epic submit refused (epic_full)" in capsys.readouterr().err
+    assert epics.every(canopy_env.journal()) == []
+
+
 def test_a_submission_id_records_one_epic_for_its_channel(ctx: Context) -> None:
     """The same submission id from the same channel finds its epic; from another, or with none, it is a new one."""
 

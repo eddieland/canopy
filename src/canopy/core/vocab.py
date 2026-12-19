@@ -225,6 +225,15 @@ class EpicRunKind(StrEnum):
     REVIEW = "review"
 
 
+class EpicSourceKind(StrEnum):
+    """What an epic was begun from beside its members, `epic_sources.kind` (DESIGN §43)."""
+
+    #: A branch already pushed in one of the epic's repositories.
+    BRANCH = "branch"
+    #: A PR already merged, by its URL.
+    PR = "pr"
+
+
 class PlanEffort(StrEnum):
     """How much work a plan is for the worker that follows it, as its planner judged (DESIGN §25).
 

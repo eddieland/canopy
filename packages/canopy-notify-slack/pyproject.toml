@@ -8,10 +8,10 @@ dynamic = ["version", "dependencies"]
 description = "canopy's Slack sink, which posts what canopy sends it, and the reader of the replies in its threads."
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["canopy", "notifications", "slack", "webhook"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",

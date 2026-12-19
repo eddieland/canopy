@@ -93,8 +93,8 @@ def test_the_operator_approves_the_plan_as_its_file_stands(
 @pytest.mark.parametrize(
     ("args", "said"),
     [
-        (("--skip",), "an epic's plan takes --approve alone"),
-        (("--approve", "--message", "ok"), "an epic's plan takes --approve alone"),
+        (("--skip",), "an epic's plan takes --approve, with --keep or --keep-all"),
+        (("--approve", "--message", "ok"), "an epic's plan takes --approve, with --keep or --keep-all"),
     ],
 )
 def test_an_epic_s_plan_takes_approve_alone(
@@ -150,6 +150,59 @@ def test_a_reply_asks_for_the_next_plan_which_reads_it_and_a_change_is_named(
     assert "  changed: B2\n" in out
     ctx = inline_context(planned)
     assert [p.status for p in epics.plans_of(ctx.conn, 1)] == [PlanStatus.SUPERSEDED, PlanStatus.APPROVED]
+
+
+def test_show_marks_an_entry_not_yet_designed_and_the_provisional_contracts(
+    capsys: pytest.CaptureFixture[str],
+    canopy_env: CanopyEnv,
+    git_pool: GitPool,
+) -> None:
+    """What the approved plan has not designed yet, and the contracts it expects to change, are named (DESIGN §43)."""
+    assert git_pool.slots
+    assert operator("epic", "submit", "Move sessions to the new store.") == 0
+    sketched = PLAN.replace("- After: B1\n- Trivial: no\n", "- After: B1\n- Trivial: no\n- Designed: no\n")
+    epic_planned(canopy_env, sketched.replace("- **C1.** The store's", "- **C1.** Provisional: the store's"))
+    assert operator("plan", "epic:1", "--approve") == 0
+    capsys.readouterr()
+    assert operator("show", "epic:1") == 0
+    shown = capsys.readouterr().out
+    assert "  B1. Move the store  none yet\n" in shown
+    assert "  B2. Read from it  none yet  not yet designed\n" in shown
+    assert "  Provisional contracts: C1\n" in shown
+
+
+def test_approving_the_plan_registers_the_members_its_breakdown_names(
+    capsys: pytest.CaptureFixture[str],
+    canopy_env: CanopyEnv,
+    git_pool: GitPool,
+) -> None:
+    """Members named in `Members:` are registered by the approval, with no command each (DESIGN §43)."""
+    assert git_pool.slots
+    assert operator("epic", "submit", "Move sessions.", "--member", "PROJ-2", "--member", "PROJ-3") == 0
+    assert operator("epic", "add", "epic:1", "PROJ-4") == 0
+    named = PLAN.replace("- Trivial: no\n\n### B2", "- Trivial: no\n- Members: PROJ-2, PROJ-3\n\n### B2")
+    epic_planned(canopy_env, named.replace("- After: B1\n", "- After: B1\n- Members: PROJ-3\n"))
+    capsys.readouterr()
+    assert operator("plan", "epic:1", "--approve") == 0
+    out = capsys.readouterr().out
+    assert "Registered PROJ-2 against B1, as the plan names it." in out
+    assert "Registered PROJ-3 against B1, B2, as the plan names it." in out
+    ctx = inline_context(canopy_env)
+    entries = {m.ticket_key: epics.entries_of(ctx.conn, m.id) for m in epics.members_of(ctx.conn, 1)}
+    assert entries == {"PROJ-2": ["B1"], "PROJ-3": ["B1", "B2"], "PROJ-4": []}
+
+
+def test_a_plan_that_names_a_ticket_no_member_of_the_epic_is_not_approved(
+    capsys: pytest.CaptureFixture[str],
+    planned: CanopyEnv,
+) -> None:
+    """The plan registers members, never makes one: a key that is not a member refuses the approval whole."""
+    plan_file(planned).write_text(PLAN.replace("- After: B1\n", "- After: B1\n- Members: PROJ-9\n"))
+    assert operator("plan", "epic:1", "--approve") == 1
+    said = "plan refused (not_member): the plan names PROJ-9 as fulfilling its entries, and none is a member of epic:1"
+    assert said in capsys.readouterr().err
+    ctx = inline_context(planned)
+    assert present(epics.current_plan(ctx.conn, 1)).status is PlanStatus.PROPOSED
 
 
 def test_an_id_an_earlier_approval_dropped_is_never_approved_again(

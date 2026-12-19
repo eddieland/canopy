@@ -80,8 +80,14 @@ approves a plan's split, `canopy plan KEY --approve --split` or the plan route's
 a plan whose `## Split` lists fewer than two pieces, and recorded with the approval (migration 0037), which `canopy show`
 and the plan's page say; its `implement` and `resume` are told to do the first piece alone and to file the rest as
 follow-ups in order, each blocked by the one before, within `policy.max_follow_ups`, listing in their summary any past
-it. Chosen conservatively, for the operator to change: a private ticket's split is refused, so its plan is approved
-whole (Open, A private ticket's pieces); and whether a split is approved does not change while the ticket's
-`implement` or `resume` runs. Left for stage 2: the parent listing its pieces and which have not started, starting
-them in one action, a button on the plan's page to approve a split, and the Open points on the parent's end and pieces
-filed twice.
+it; the plan's page offers `Approve its split` beside `Approve`, only where the route would take it; and the parent
+lists its split's pieces in the order filed, `canopy show` naming those not started and the ticket's page each with
+where it stands, a piece started once labeled, worked by a run, or started privately, and one seen closed not left to
+start; and `canopy start KEY --pieces`, or `Start the N left` on the parent's page, starts each piece left privately in
+the order filed, as `canopy start` starts one, never work found outside the ticket, refused inside any run. Chosen
+conservatively, for the operator to change: a private ticket's split is refused, so its plan is approved whole (Open, A
+private ticket's pieces); whether a split is approved does not change while the ticket's `implement` or `resume` runs;
+and the plan's card on the ticket's page approves whole only. Learned: a started piece waited on the one before it
+only by the overseer's judgment, so the operator had a private ticket derive `blocked` from the tracker's last read of
+its blockers, as a public one does; one never read holds none. Stage 2 is built but for the
+Open points on the parent's end and pieces filed twice, which stay the operator's; then the live check in Accept.
