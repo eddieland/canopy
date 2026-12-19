@@ -80,6 +80,7 @@ import {
 import type { PlanThread } from '@/lib/plan-threads'
 import { isApple } from '@/lib/send-key'
 import { ariaKeys, keysLabel } from '@/lib/shortcut'
+import { probe } from '@/lib/probe'
 import { cn } from '@/lib/utils'
 
 const APPLE = isApple(navigator.userAgent)
@@ -268,6 +269,7 @@ export function PlanEditor({
     const [draft, setDraft] = useState<Draft | undefined>(undefined)
     // The note on the whole plan, which goes with Ask for changes or with Approve, whichever the operator presses.
     const [note, setNote] = useState('')
+    probe(`PE render draft=${draft?.body.length} opened=${draft?.opened} note=${note.length}`)
     // The picks other than the planner's choice are answers, which go with the note.
     const answers = decisionAnswers(decisions, picks)
     // The open decisions' panel, under the plan, and the sticky header and foot it is brought into view between.
@@ -571,7 +573,10 @@ export function PlanEditor({
             onThread(id, replyId === undefined ? editThread(threads, id, body) : editReply(threads, id, replyId, body)),
         onBack: (id) => backToPlan(highlightsKey.getState(editor.state)?.ranges.get(id)),
     }
-    const onDraftChange = (body: string) => setDraft(draft && { ...draft, body })
+    const onDraftChange = (body: string) => {
+        probe(`PE onDraftChange closure=${draft?.body.length} next=${body.length}`)
+        setDraft(draft && { ...draft, body })
+    }
     const onDraftLeave = () => backToPlan(highlightsKey.getState(editor.state)?.draft)
     // While the plan's open decisions sit under its last line, the foot says how many, and goes to them.
     const jump =

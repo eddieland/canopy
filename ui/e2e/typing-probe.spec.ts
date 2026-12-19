@@ -20,6 +20,35 @@ function probe(): void {
     const log = (message: string): void => {
         w.__log.push(`${performance.now().toFixed(1)} vt=${vt} ${message}`)
     }
+    const reactProps = (): string => {
+        const at = document.activeElement as (Element & Record<string, unknown>) | null
+        if (at === null) return 'none'
+        const key = Object.keys(at).find((name) => name.startsWith('__reactProps$'))
+        const props = key === undefined ? undefined : (at[key] as { value?: unknown })
+        return `${at.tagName} props=${typeof props?.value === 'string' ? props.value.length : String(props?.value)} dom=${(at as unknown as HTMLTextAreaElement).value?.length}`
+    }
+    ;(window as unknown as Record<string, unknown>).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+        supportsFiber: true,
+        isDisabled: false,
+        renderers: new Map(),
+        inject: () => 1,
+        checkDCE: () => {},
+        onScheduleFiberRoot: () => {},
+        onCommitFiberRoot: (_id: number, _root: unknown, priority: unknown) => log(`COMMIT p=${String(priority)} ${reactProps()}`),
+        onPostCommitFiberRoot: () => {},
+        onCommitFiberUnmount: () => {},
+    }
+    new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) log(`resource ${entry.name.replace(/https?:\/\/[^/]+\//u, '')}`)
+    }).observe({ type: 'resource' })
+    const listen = EventSource.prototype.addEventListener
+    EventSource.prototype.addEventListener = function (this: EventSource, type: string, fn: unknown, options?: unknown) {
+        const wrapped = (event: Event) => {
+            log(`SSE ${type}`)
+            ;(fn as (event: Event) => void).call(this, event)
+        }
+        return listen.call(this, type, wrapped as never, options as never)
+    } as typeof EventSource.prototype.addEventListener
     const start = document.startViewTransition?.bind(document)
     if (start) {
         document.startViewTransition = ((arg: unknown) => {
