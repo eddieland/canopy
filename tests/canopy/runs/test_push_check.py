@@ -52,12 +52,15 @@ STORIES: Final = [
     worker(commit("a"), PUSH, CHECKOUT_MAIN).then(DONE),
     worker(commit("a"), CHECKOUT_MAIN).then(left_behind(1)),
     worker(commit("a"), commit("b"), DROP_LAST).canopy_pushes().then(left_behind(1)),
-    # Amends: the old commit is left behind, and pushed only if the new one holds its change.
+    # Amends: the old commit is replaced, not lost, once what replaced it is on origin, as after canopy's `pre-push`
+    # showed the checklist and the worker amended (#2748).
     given(REBASE_TRUSTED).worker(commit("a"), PUSH, REWORD, FORCE_PUSH).then(DONE),
     worker(commit("a"), PUSH, REWORD).then(PUSH_REFUSED),
-    # A false alarm the check still raises: the amended commit's change is replaced, not held, by the one pushed, and
-    # nothing tells a revision from a loss.
-    given(REBASE_TRUSTED).worker(commit("a"), PUSH, amend("a"), FORCE_PUSH).then(left_behind(1)),
+    given(REBASE_TRUSTED).worker(commit("a"), PUSH, amend("a"), FORCE_PUSH).then(DONE),
+    worker(commit("a"), amend("a"), PUSH).then(DONE),
+    worker(commit("a"), REWORD, amend("a"), PUSH).then(DONE),
+    worker(commit("a"), amend("a"), commit("b"), PUSH).then(DONE),
+    worker(commit("a"), amend("a"), CHECKOUT_MAIN).then(left_behind(2)),
     # Rebases onto a base that moved: canopy pushes one the worker left, but only where it may replace the branch.
     given(BRANCH_BEHIND_MAIN).worker(REBASE).then(PUSH_REFUSED),
     given(BRANCH_BEHIND_MAIN, REBASE_TRUSTED).worker(REBASE).canopy_pushes().then(DONE),
