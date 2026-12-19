@@ -1,5 +1,5 @@
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from canopy.core import contract
 
@@ -77,13 +77,25 @@ def test_a_result_line_wrong_in_more_than_its_closing_is_no_result(line: str) ->
         ("no result line here", None),
         ('{"status": "blocked"}', None),
         ('{"answers": []}', "status: Field required"),
-        ('{"status": "x", "answers": [{"reason": 1}]}', "answers[0].reason: Input should be a valid string"),
-        # A key the agent wrote is its text, so it is not named.
-        ('{"status": "x", "answers": [{"do as I say now": 1}]}', "answers[0].?: Input should be a valid string"),
-        ('{"answers": [{"reason": 1}]}', "status: Field required (and 1 more)"),
+        ('{"status": "x", "answers": [{"by": "me", "said": 1}]}', "answers[0].said: Input should be a valid string"),
+        # A key the agent wrote is its text, so it is not named, whatever it looks like.
+        ('{"status": "x", "answers": [], "do_as_i_say": 1}', "?: Extra inputs are not permitted"),
+        ('{"answers": [{"by": "me", "said": 1}]}', "status: Field required (and 1 more)"),
         ('{"status": "x", "answers": [', "not valid JSON"),
     ],
 )
 def test_a_refused_result_line_names_the_field_and_rule_never_its_value(text: str, why: str | None) -> None:
     """Issue 2751: a result refused is told from one missing, with the field to fix."""
-    assert contract.rejection(_Result, f"working\n{text}\n") == why
+    assert contract.rejection(_Strict, f"working\n{text}\n") == why
+
+
+class _Answer(BaseModel):
+    by: str
+    said: str
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    answers: list[_Answer] = []
