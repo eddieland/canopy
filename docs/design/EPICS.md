@@ -117,6 +117,12 @@ stands. A revision never rewrites what merged: where it changes what a merged me
 follows, a migration or a backfill, and its planner records each revision's reasons in the plan, which canopy does not
 read.
 
+**Held to what merged.** When a member's PR merges after the plan's latest approval, the plan may be behind what was
+built. canopy reads the merge where it records every PR's end (§45), and the epic raises one `epic_behind` (§14) until
+the operator's next reply. One action answers it: a reply canopy writes for them, naming what merged and the findings
+still open, which asks the next plan run to read the merged work and propose a revision where the plan is behind it. A
+member built by hand outside canopy has no unit, so its merge is not read yet.
+
 ### Close-out
 
 Once every member's PRs have merged, the operator may ask for one review over them together, for defects at the seams:

@@ -91,4 +91,9 @@ the approval shows each changed id with the findings it answers, and `canopy pla
 --approve` does, which clears its notice of the changed ids, and names any `--keep` that matched no held member; the
 epic planner adds follow-up entries for what a revision changes of merged work, and keeps a `## Revisions` record of
 why. Chosen conservatively, for the operator to change: no member is kept unless named, a kept member's next run is not
-told the ids, as after any approval of its plan, and the web UI's approval keeps none yet.
+told the ids, as after any approval of its plan, and the web UI's approval keeps none yet. Stage 4 is built: a member's
+PR merged after the plan's latest approval, as the harness records it (`unit_changes`), raises `epic_behind` on
+`epic:N` until the operator's next reply, and `canopy epic revise epic:N` writes that reply for them, naming what merged
+and the findings still open, for the next plan run to propose a revision. Left out: a member a coworker built by hand,
+which canopy never worked, has no unit, so its merge is not read; how canopy should learn of it is still the design's
+to say.
