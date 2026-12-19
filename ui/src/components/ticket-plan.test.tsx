@@ -41,6 +41,8 @@ const NEWEST: PlanFile = {
     changed_since_approval: false,
     ticket_changed: [],
     epic_changed: [],
+    split_pieces: 0,
+    split_approvable: false,
     persona: null,
 }
 const PLANS: TicketPlans = {
@@ -92,8 +94,8 @@ const server: Middleware = {
 // What the server says to each write, as the CLI's code would.
 function answer(method: string, path: string, text: string): unknown {
     if (path.endsWith('/plan')) {
-        const { action } = JSON.parse(text) as { action: string }
-        return { action, already: false, plan: 2, superseded: null }
+        const { action, split = false } = JSON.parse(text) as { action: string; split?: boolean }
+        return { action, already: false, plan: 2, superseded: null, split }
     }
     if (path.endsWith('/file')) {
         return { sha256: 'new-hash', size: 40 }
@@ -563,6 +565,61 @@ describe('TicketPlan', () => {
             renderPlan()
             expect(screen.queryByRole('radiogroup')).toBeNull()
             expect(screen.queryByRole('button', { name: /open decision|answered/iu })).toBeNull()
+        })
+    })
+
+    describe("the plan's split", () => {
+        const SPLIT = { ...NEWEST, split_pieces: 3, split_approvable: true }
+
+        it('offers approving its split only where canopy would take it, beside Approve', () => {
+            renderPlan()
+            expect(screen.queryByRole('button', { name: 'Approve its split' })).toBeNull()
+            cleanup()
+
+            renderPlan({ newest: { ...NEWEST, split_pieces: 3 } })
+            expect(screen.queryByRole('button', { name: 'Approve its split' })).toBeNull()
+            cleanup()
+
+            renderPlan({ newest: SPLIT })
+            expect(button('Approve')).toBeDefined()
+            expect(button('Approve its split').title).toBe(
+                'Approving its split takes the plan as saved, your edits included, as Approve does, but its ' +
+                    'implement does the first of its 3 pieces alone and files the other 2 as follow-ups, in order, ' +
+                    'each waiting on you to label or start it.',
+            )
+        })
+
+        it('offers none for a plan approved and unchanged since, as it offers no Approve', () => {
+            const approved = { ...PLAN, status: 'approved' as const, approved_at: '2026-10-08T11:30:00Z' }
+            renderPlan({ newest: { ...SPLIT, plan: approved } })
+            expect(screen.queryByRole('button', { name: 'Approve its split' })).toBeNull()
+        })
+
+        it('approves its split as canopy plan --approve --split does, and says so in its words', async () => {
+            renderPlan({ newest: SPLIT })
+            fireEvent.click(button('Approve its split'))
+            expect((await screen.findByTestId('plan-approved')).textContent).toContain(
+                'Plan 2 of ABC-1 is approved as its file stands now. The next tick can implement it. Its split is ' +
+                    'approved: its implement does the first piece, and files the others as follow-ups, in order, ' +
+                    'each waiting on you to label or start it.',
+            )
+            expect(sent).toEqual([
+                { method: 'POST', path: '/api/tickets/ABC-1/plan', body: { action: 'approve', split: true } },
+            ])
+        })
+
+        it('carries the notes, as Approve does', async () => {
+            renderPlan({ newest: SPLIT })
+            fireEvent.change(screen.getByRole('textbox', { name: 'On the whole plan' }), {
+                target: { value: 'Name the timezone.' },
+            })
+            fireEvent.click(button('Approve its split'))
+            await screen.findByTestId('plan-approved')
+            expect(sent[0]?.body).toEqual({
+                action: 'approve',
+                message: 'Name the timezone.',
+                split: true,
+            })
         })
     })
 

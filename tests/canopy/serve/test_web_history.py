@@ -33,6 +33,7 @@ from canopy.serve import (
 from canopy.serve import mock as serve_mock
 from canopy.serve.backend import Backend
 from canopy.serve.mock import history as serve_history
+from canopy.serve.mock import splits as mock_splits
 from tests.conftest import Journals
 
 #: The mock's own PR, which the old history leaves alone.
@@ -101,7 +102,9 @@ def test_the_stream_reads_the_same_lists_over_a_long_history(backend: Backend) -
     [tickets] = [e for e in events if isinstance(e, live.TicketsUpdated)]
     # The mock's eight of the day, newest first, the two it landed in October, its feedback plans' seven of eight days
     # before, the rest it landed, then the history's newest.
-    landed = [t.key for t in sorted(serve_history.TICKETS, key=lambda t: t.done_at, reverse=True)]
+    # The split ticket, from May, among them by when it was last active.
+    dated = [(t.done_at, t.key) for t in serve_history.TICKETS] + [(at, k) for k, at in mock_splits.ACTIVE.items()]
+    landed = [key for _, key in sorted(dated, reverse=True)]
     newest = ["ABC-101", "ABC-104", "ABC-102", "ABC-105", "ABC-099", "ABC-103", "ABC-107", "ABC-100", *landed[:2]]
     newest += ["ABC-136", "ABC-135", "ABC-134", "ABC-133", "ABC-132", "ABC-131", "ABC-130", *landed[2:], "OLD-0"]
     assert [t.key for t in tickets.tickets[: len(newest)]] == newest

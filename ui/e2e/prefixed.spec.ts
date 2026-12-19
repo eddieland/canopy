@@ -376,6 +376,19 @@ test('starting a ticket from the list opens it, private', async ({ page }) => {
     await expect(page.locator('header').getByText('private', { exact: true })).toBeVisible()
 })
 
+test("a split ticket's page starts the pieces left, in order, once confirmed", async ({ page }) => {
+    await page.goto('tickets/ABC-150')
+    const pieces = page.getByRole('region', { name: 'Pieces' })
+    await pieces.getByRole('button', { name: 'Start the 2 left' }).click()
+    await expect(pieces.getByTestId('ticket-pieces-confirm')).toContainText('started privately, in the order filed')
+    await pieces.getByRole('button', { name: 'Start all 2' }).click()
+    await expect(pieces.getByRole('status')).toHaveText(
+        "Started 2 pieces of ABC-150's split, in the order filed: ABC-152 then ABC-153. The next tick picks them up.",
+    )
+    await expect(pieces.getByTestId('ticket-pieces-left')).toHaveText('all 3 started or closed')
+    await expect(pieces.getByRole('button', { name: /^Start the/u })).toHaveCount(0)
+})
+
 test('T opens Start a ticket from any page, which starts it and lands on its page', async ({ page }) => {
     await page.goto('workspace/runs')
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Runs')
@@ -975,7 +988,7 @@ test("a plan's comment is kept, its edit saved and approved, and then the plan s
     await form.getByRole('textbox').fill('Which timezone when the owner has none set?')
     await form.getByRole('button', { name: 'Comment' }).click()
     await expect(page.getByRole('article').filter({ hasText: 'owner has none set' })).toBeVisible()
-    await expect(actions.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    await expect(actions.getByRole('button', { name: 'Approve with notes' })).toBeEnabled()
     await page.reload()
     await expect(page.getByRole('article').filter({ hasText: 'owner has none set' })).toBeVisible()
 

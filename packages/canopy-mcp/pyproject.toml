@@ -7,10 +7,10 @@ dynamic = ["version"]
 description = "canopy's MCP server over stdio, for the servers canopy ships: the protocol, and how a tool is listed."
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "eddieland" }]
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
 keywords = ["canopy", "mcp"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",

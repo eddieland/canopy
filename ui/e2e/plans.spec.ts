@@ -74,7 +74,7 @@ test("a ticket's newest plan opens in the editor, its comments on their passages
     await expect(plan(page).getByRole('heading', { level: 3 })).toHaveText('Schedule report exports')
     await expect(page.getByRole('article')).toHaveCount(2)
     await expect(page.getByRole('button', { name: 'Show 1 resolved' })).toBeVisible()
-    await expect(page.getByTestId('plan-actions').getByRole('button', { name: 'Approve' })).toBeVisible()
+    await expect(page.getByTestId('plan-actions').getByRole('button', { name: 'Approve with notes' })).toBeVisible()
     await expect(page.getByTestId('plan-actions').getByRole('button', { name: 'Save' })).toBeDisabled()
     await expect(page.getByRole('form', { name: 'Ask for changes' })).toBeVisible()
     // It replaced plan 1, so it opens with what changed since marked, and counted: a mode of the Plan panel's header.
@@ -85,9 +85,18 @@ test("a ticket's newest plan opens in the editor, its comments on their passages
 })
 
 test("the plan's foot sits in its panel, with one primary, and at 820px takes two lines", async ({ page }) => {
+    // Measured on a plan with no split to approve, whose foot holds no button more.
+    await page.route('**/api/tickets/ABC-105/plans', async (route) => {
+        const plans = (await (await route.fetch()).json()) as { newest: { split_approvable: boolean } }
+        plans.newest.split_approvable = false
+        await route.fulfill({ json: plans })
+    })
+    await page.reload()
+    await settled(page)
+    await expect(page.getByRole('button', { name: 'Approve its split' })).toHaveCount(0)
     await page.setViewportSize({ width: 820, height: 800 })
     const bar = page.getByTestId('plan-bar')
-    const approve = bar.getByRole('button', { name: 'Approve' })
+    const approve = bar.getByRole('button', { name: 'Approve with notes' })
     const ask = bar.getByRole('button', { name: 'Ask for changes' })
     // Its actions on one line, the note on the whole plan among them, and what they do on the line under it.
     const tops = await Promise.all(
@@ -111,6 +120,22 @@ test("the plan's foot sits in its panel, with one primary, and at 820px takes tw
     const actions = await approve.boundingBox()
     expect(written?.y ?? 0).toBeGreaterThan((actions?.y ?? 0) + (actions?.height ?? 0))
     expect(written?.width ?? 0).toBeGreaterThan((await ask.boundingBox())?.width ?? Infinity)
+})
+
+test('a plan whose `## Split` lists two pieces offers its split beside Approve, outlined', async ({ page }) => {
+    // ABC-105's plan splits into two pieces, so canopy would take its split as well as the plan whole.
+    const actions = page.getByTestId('plan-actions')
+    const split = actions.getByRole('button', { name: 'Approve its split' })
+    await expect(split).toBeVisible()
+    await expect(split).toHaveAttribute(
+        'title',
+        /does the first of its 2 pieces alone and files the other as a follow-up/u,
+    )
+    await expect(split).toHaveAttribute('data-variant', 'outline')
+    // Approve stays the foot's one primary, and comes first.
+    await expect(actions.getByRole('button', { name: 'Approve with notes' })).toHaveAttribute('data-variant', 'default')
+    const names = await actions.getByRole('button').allTextContents()
+    expect(names.slice(0, 2)).toEqual(['Approve with notes', 'Approve its split'])
 })
 
 test('what Tab moves to stops above the stuck foot, never under it', async ({ page }) => {

@@ -1,6 +1,8 @@
 """Follow-up tickets (DESIGN §18, ROADMAP M46): what a worker reports filing, recorded and put to the operator."""
 
+import dataclasses
 import json
+import os
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -492,6 +494,93 @@ def test_a_follow_ups_label_time_is_the_earliest_read_and_a_reopen_clears_its_cl
     reads(ticket_line(FOLLOW_UP, "open"))
     reopened = fate_of(scenario.conn, FOLLOW_UP)
     assert (reopened.labeled_at, reopened.closed_at, reopened.closed_as) == (earlier, None, None)
+
+
+def test_the_parent_lists_its_splits_pieces_and_those_not_started_in_order(
+    scenario: Scenario,
+    git_pool: GitPool,
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """ROADMAP M74: a piece is started once labeled, worked by a run, or started privately; one closed is not left."""
+    pieces = [FOLLOW_UP, "PROJ-15", "PROJ-16", "PROJ-17"]
+    scenario.run(worker=pushes(created={**dict.fromkeys(pieces), "PROJ-18": None}, pieces=pieces))
+    assert pieces_line(scenario) == (
+        "Pieces of its split (4): 4 not started, PROJ-14 then PROJ-15 then PROJ-16 then PROJ-17"
+    )
+
+    # One closed on the tracker, one worked by a run, one the operator started privately; the found one is no piece.
+    # The tracker holds every ticket it is not told of labeled, so the others are said open with none but PROJ-15's,
+    # which a run then works.
+    unlabeled = [ticket_line(k) for k in (FOLLOW_UP, "PROJ-16", "PROJ-18")]
+    closed = ticket_line("PROJ-17", "closed", closed_as="declined")
+    tracker_says(connector_state, *unlabeled, ticket_line("PROJ-15", "open", LABEL), closed)
+    asked = observe.Request(tickets=[observe.AskedTicket("PROJ-17")])
+    observe.observe(ctx.conn, ctx.config, ctx.runner, ctx.config.connect.tracker(), asked, log=logs.for_tick(None))
+    worked = scenario.run(dispatches("PROJ-15"), worker=fails())
+    scenario.operator("start", "PROJ-16")
+    found = {f.key: f for f in follow_ups.pieces(scenario.conn, KEY)}
+    assert list(found) == pieces
+    assert [(k, f.started, f.left) for k, f in found.items()] == [
+        (FOLLOW_UP, False, True),
+        ("PROJ-15", True, False),
+        ("PROJ-16", True, False),
+        ("PROJ-17", False, False),
+    ]
+    assert found["PROJ-15"].first_run_id == worked.id
+    assert dataclasses.replace(found["PROJ-15"], labeled_at=None).started, "a run alone starts one"
+    assert pieces_line(scenario) == "Pieces of its split (4): 1 not started, PROJ-14"
+    shown = scenario.operator("show", KEY).out
+    [started] = [line for line in shown.splitlines() if line.startswith("  PROJ-16  ")]
+    assert "; started privately " in started
+    assert "not labeled or started" not in started
+
+    # Labeled, the last one left is started too.
+    tracker_says(connector_state, ticket_line(FOLLOW_UP, "open", LABEL), closed)
+    asked = observe.Request(tickets=[observe.AskedTicket(FOLLOW_UP)])
+    observe.observe(ctx.conn, ctx.config, ctx.runner, ctx.config.connect.tracker(), asked, log=logs.for_tick(None))
+    assert pieces_line(scenario) == "Pieces of its split (4): every one started or closed"
+
+
+def pieces_line(scenario: Scenario) -> str:
+    """What `canopy show` on the parent says of its split's pieces."""
+    [line] = [line for line in scenario.operator("show", KEY).out.splitlines() if line.startswith("Pieces of")]
+    return line
+
+
+def test_start_pieces_starts_the_open_unstarted_pieces_in_the_order_filed_and_never_work_found(
+    scenario: Scenario,
+    git_pool: GitPool,
+    ctx: Context,
+    connector_state: Path,
+) -> None:
+    """ROADMAP M74: `canopy start KEY --pieces` starts each piece left as `canopy start` starts one, and no other."""
+    pieces = [FOLLOW_UP, "PROJ-15", "PROJ-16", "PROJ-17"]
+    scenario.run(worker=pushes(created={**dict.fromkeys(pieces), "PROJ-18": None}, pieces=pieces))
+    # Work found outside the ticket is no piece of its split, so a parent with only that has none to start.
+    assert scenario.operator("start", FOLLOW_UP, "--pieces", code=1).err.startswith(
+        "Error: start refused (no_pieces): ",
+    )
+    unlabeled = [ticket_line(k) for k in (FOLLOW_UP, "PROJ-15", "PROJ-17", "PROJ-18")]
+    tracker_says(connector_state, *unlabeled, ticket_line("PROJ-16", "closed", closed_as="declined"))
+    asked = observe.Request(tickets=[observe.AskedTicket("PROJ-16")])
+    observe.observe(ctx.conn, ctx.config, ctx.runner, ctx.config.connect.tracker(), asked, log=logs.for_tick(None))
+    scenario.operator("start", "PROJ-15")
+    # Never from inside one of canopy's own runs, where it starts none.
+    with mock.patch.dict(os.environ, {conversation.RUN_ID_ENV: "7"}):
+        refused = scenario.operator("start", KEY, "--pieces", code=1).err
+    assert refused.startswith("Error: start refused (inside_run): ")
+    assert conversation.start_of(scenario.conn, FOLLOW_UP) is None
+
+    out = scenario.operator("start", KEY, "--pieces").out
+    assert out.splitlines()[0] == f"Started 2 pieces of {KEY}'s split, in the order filed: PROJ-14 then PROJ-17."
+    started = records.select(records.Start).order_by("rowid").all(scenario.conn)
+    assert [s.subject_id for s in started] == ["PROJ-15", FOLLOW_UP, "PROJ-17"]
+    assert conversation.start_of(scenario.conn, "PROJ-18") is None
+    assert pieces_line(scenario) == "Pieces of its split (4): every one started or closed"
+    refused = scenario.operator("start", KEY, "--pieces", code=1).err
+    assert refused.startswith(f"Error: start refused (none_left): every piece of {KEY}'s split is started or closed")
+    assert "--pieces takes no other option" in scenario.operator("start", KEY, "--pieces", "--plan", code=2).err
 
 
 def test_a_follow_up_is_asked_for_hourly_oldest_attempt_first_and_left_after_a_few_misses(

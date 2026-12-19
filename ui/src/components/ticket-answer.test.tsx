@@ -52,6 +52,7 @@ const DETAIL: TicketDetail = {
     left_feedback: [],
     desk: { repos: [], open: null },
     membership: null,
+    pieces: [],
 }
 
 // Every reply sent, each recorded as a new message answering the question.
