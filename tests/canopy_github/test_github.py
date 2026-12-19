@@ -7,6 +7,7 @@ import re
 import threading
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, ClassVar, Final, override
@@ -34,6 +35,11 @@ WENT_WRONG: Final = (
     "Something went wrong while executing your query on 2026-11-12T18:00:00Z. "
     "Please include `C0DE:1234:ABCD` when reporting this issue."
 )
+#: What GitHub's GraphQL API says of a query once the token's quota is spent, and when the quota is next whole.
+SPENT: Final = "API rate limit already exceeded for user ID 1."
+RESET: Final = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=1)
+#: What GitHub says, with a 403, of a request over a secondary rate limit.
+SECONDARY: Final = "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."
 #: Set when the stand-in may answer a `slow` operation: it holds the answer while a test is `holding` it.
 RELEASED = threading.Event()
 RELEASED.set()
@@ -141,7 +147,8 @@ class Fake:
 
     `fail` maps an operation to `refuse`, `500`, `lost` (carried out, but answered with a 502), `page` (an HTML page
     answered with a 200), `cut` (carried out, its reply cut off), `cut-500` (a 502 whose reply is cut off), `drop` (the
-    connection closed with no reply), or `slow` (answered once a test `holding` it is done).
+    connection closed with no reply), `slow` (answered once a test `holding` it is done), or `secondary` (refused with
+    the 403 of a secondary rate limit that names no wait).
     """
 
     pulls: dict[tuple[str, str, int], Pull] = field(default_factory=dict)
@@ -162,6 +169,9 @@ class Fake:
     #: How many requests next, of any operation, are answered with the error GitHub sends, with a 200, for a query it
     #: failed to run, as one past its time limit.
     went_wrong: int = 0
+    #: How many requests next, of any operation, are answered with GitHub's rate limit, with a 200, as its GraphQL API
+    #: answers a query once the token's quota is spent until `RESET`.
+    rate_limited: int = 0
     #: PRs' numbers a batch that names one, and asks for the pages a PR is read in, is answered with a 502 for, as a
     #: query too heavy to answer in time is; in smaller pages, GitHub answers it.
     heavy: set[int] = field(default_factory=set)
@@ -499,11 +509,7 @@ class _Api(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"<html><body><img alt='unicorn' src='data:image/png;base64,iVBORw0'></body></html>")
             return
-        if _Api.fake.went_wrong:
-            _Api.fake.went_wrong -= 1
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(json.dumps({"data": None, "errors": [{"message": WENT_WRONG}]}).encode())
+        if self._runs_none(op.group(1)):
             return
         failure = _Api.fake.fail.get(op.group(1))
         if failure == "drop":
@@ -548,6 +554,29 @@ class _Api(BaseHTTPRequestHandler):
     @override
     def log_message(self, format: str, *args: Any) -> None:
         del format, args
+
+    def _runs_none(self, op: str) -> bool:
+        """Answer with a rate limit, or GitHub's failure to run it, if the fake says to: whether it did."""
+        if _Api.fake.rate_limited:
+            _Api.fake.rate_limited -= 1
+            self.send_response(200)
+            self.send_header("X-RateLimit-Remaining", "0")
+            self.send_header("X-RateLimit-Reset", str(int(RESET.timestamp())))
+            self.end_headers()
+            self.wfile.write(json.dumps({"errors": [{"type": "RATE_LIMITED", "message": SPENT}]}).encode())
+            return True
+        if _Api.fake.fail.get(op) == "secondary":
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(json.dumps({"message": SECONDARY}).encode())
+            return True
+        if _Api.fake.went_wrong:
+            _Api.fake.went_wrong -= 1
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"data": None, "errors": [{"message": WENT_WRONG}]}).encode())
+            return True
+        return False
 
 
 class _Redirect(BaseHTTPRequestHandler):
@@ -1043,6 +1072,47 @@ def test_a_query_that_times_out_is_not_sent_again() -> None:
     ):
         canopy_github.Client(url, "t").query("query Viewer { viewer { login } }", {})
     assert not isinstance(failed.value, canopy_github.ServerError)
+    assert _Api.fake.ops() == ["Viewer"]
+
+
+def test_a_read_over_the_rate_limit_names_when_it_lifts_and_sends_nothing_more(github: tuple[Fake, str]) -> None:
+    """GitHub may ban a token that keeps sending while it is rate limited, so the run sends nothing more after one."""
+    fake, url = github
+    fake.pulls["acme", "api", 8] = Pull(node="PR_8")
+    fake.rate_limited = 1
+    prs = [PR, "https://github.com/acme/api/pull/8"]
+    api = {"name": "api", "url": "https://github.com/acme/api"}
+    code, lines, err = read(url, {"prs": prs, "repositories": [api], "branch_prefix": "agent/"})
+    assert (code, lines) == (1, [{"kind": "end", "prs": [], "repositories": []}])
+    assert (
+        f"GitHub's rate limit refuses this token until {RESET:%Y-%m-%d %H:%M:%S} UTC: GitHub refused it: {SPENT}" in err
+    )
+    assert "repository api: GitHub's rate limit refuses this token until" in err
+    assert "not sent, as an earlier request found the limit reached" in err
+    assert fake.ops() == ["PullRequests"]
+
+
+def test_a_rate_limit_is_not_split_into_halves_as_a_query_too_heavy_is(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.pulls["acme", "api", 8] = Pull(node="PR_8")
+    fake.rate_limited = 1
+    code, _, _ = read(url, {"prs": [PR, "https://github.com/acme/api/pull/8"]})
+    assert code == 1
+    assert fake.ops() == ["PullRequests"]
+
+
+def test_a_secondary_rate_limit_that_names_no_wait_is_kept_for_a_minute() -> None:
+    _Api.fake = Fake(fail={"Viewer": "secondary"})
+    with serving(_Api) as url:
+        client = canopy_github.Client(url, "t")
+        with pytest.raises(canopy_github.RateLimitedError, match="secondary rate limit") as limited:
+            client.query("mutation Viewer { viewer { login } }", {})
+        with pytest.raises(canopy_github.RateLimitedError, match="not sent"):
+            client.query("query Viewer { viewer { login } }", {})
+    assert limited.value.certain
+    assert limited.value.until is not None
+    left = limited.value.until - datetime.now(UTC)
+    assert timedelta(seconds=55) < left <= timedelta(seconds=60)
     assert _Api.fake.ops() == ["Viewer"]
 
 
