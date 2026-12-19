@@ -435,7 +435,7 @@ test('a comment typed on the plan keeps every key', async ({ page }) => {
     await page.keyboard.press('ControlOrMeta+Alt+m')
     const field = page.getByRole('form', { name: 'Comment' }).getByRole('textbox')
     await expect(field).toBeFocused()
-    // Typed a key at a time, as the note's test is (#2740): a key whose commit React held back would be put back.
+    // A key at a time, as the note's test types (issue 2740): a key whose commit React held back would be put back.
     const words = 'Keep the time zone handling as it is, and say which hour a schedule keeps when the clocks change.'
     await field.pressSequentially(words)
     await expect(field).toHaveValue(words)

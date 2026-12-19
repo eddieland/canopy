@@ -240,8 +240,8 @@ export function MarkdownField({
                     id={fieldId}
                     value={value}
                     hidden={!showsText}
-                    // Committed within the key's own event, as the plan's note is (#2740): a commit held back past it,
-                    // as by the outlet's view transition, has React put the old value back and the key is lost.
+                    // Committed within the key's own event, as the plan's note is (issue 2740): a commit held back
+                    // past it, as by the outlet's view transition, has React put the old value back, losing the key.
                     onChange={(event) => flushSync(() => onValueChange(event.target.value))}
                     onKeyDown={keyDown}
                     className={cn(
