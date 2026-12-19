@@ -428,7 +428,7 @@ test('writing a note on the whole plan never scrolls the page under it', async (
     const words = 'Split the export into a module of its own, and keep the time zone handling as it is in the plan.'
     await note.pressSequentially(words)
     await expect(note).toHaveValue(words)
-    expect(await transactions(page)).toBe(0)
+    expect(await transactions(page)).toStrictEqual({ transactions: 0, setOptions: 0 })
     expect(await scroller.evaluate((element) => element.scrollTop)).toBe(top)
 })
 
@@ -441,7 +441,7 @@ test('a comment typed on the plan keeps every key', async ({ page }) => {
     const words = 'Keep the time zone handling as it is, and say which hour a schedule keeps when the clocks change.'
     await field.pressSequentially(words)
     await expect(field).toHaveValue(words)
-    expect(await transactions(page)).toBe(0)
+    expect(await transactions(page)).toStrictEqual({ transactions: 0, setOptions: 0 })
 })
 
 // Counts the transactions the plan's editor dispatches from here on, for `transactions`. Typing in the note or a
@@ -451,19 +451,35 @@ test('a comment typed on the plan keeps every key', async ({ page }) => {
 async function countTransactions(page: Page) {
     await plan(page).evaluate((root) => {
         const counted = root as typeof root & {
-            editor: { on: (event: 'transaction', listener: () => void) => void }
+            editor: {
+                on: (event: 'transaction', listener: () => void) => void
+                setOptions: (...options: unknown[]) => void
+            }
             transactions?: number
+            setOptions?: number
         }
         counted.transactions = 0
+        counted.setOptions = 0
         counted.editor.on('transaction', () => {
             counted.transactions = (counted.transactions ?? 0) + 1
         })
+        // The editor's options read again, which `useEditor` does on a render that passes it new ones: a render as a
+        // key is typed passes the same, so the plan's view is not set up again for every key.
+        const { setOptions } = counted.editor
+        counted.editor.setOptions = (...options: unknown[]) => {
+            counted.setOptions = (counted.setOptions ?? 0) + 1
+            setOptions.apply(counted.editor, options)
+        }
     })
 }
 
-// How many transactions the plan's editor dispatched since `countTransactions`.
-function transactions(page: Page): Promise<number> {
-    return plan(page).evaluate((root) => (root as typeof root & { transactions?: number }).transactions ?? 0)
+// How many transactions the plan's editor dispatched, and how often it read its options again, since
+// `countTransactions`.
+function transactions(page: Page): Promise<{ transactions: number; setOptions: number }> {
+    return plan(page).evaluate((root) => {
+        const counted = root as typeof root & { transactions?: number; setOptions?: number }
+        return { transactions: counted.transactions ?? 0, setOptions: counted.setOptions ?? 0 }
+    })
 }
 
 // The stream would send the list as the journal has it, which has no review of a ticket's plan: the list here is the
