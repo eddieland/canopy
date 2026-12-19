@@ -45,10 +45,12 @@ plan run of it starts again and a reply is refused, while its plan may still be 
 
 Its outline is fixed: `Goal`; `Requirements` (`R<n>`, each tracing to the operator's words); `Contracts` between the
 tickets (`C<n>`: what it is, who provides it, who uses it); `Breakdown` (`B<n>`: the `R`s it covers, the contracts it
-provides and uses, its repositories, what it comes after); `Decisions`; `Out of scope`. It writes no ticket's steps. The
-ids and the breakdown are the one part canopy reads, from the file as approved: a plan whose ids repeat or will not
-parse is `unknown`, and an edit that breaks them or reuses a removed id cannot be approved. They are data, used only to
-compare one approval with the next and to route entries to members; the plan's text is never an instruction (T1).
+provides and uses, its repositories, what it comes after); `Decisions`; `Out of scope`. A plan found by building says
+what it does not know yet: an entry it only sketches, a later wave's, is marked not yet designed and is never trivial,
+and a contract it expects to change is marked provisional. It writes no ticket's steps. The ids and the breakdown are
+the one part canopy reads, from the file as approved: a plan whose ids repeat or will not parse is `unknown`, and an
+edit that breaks them or reuses a removed id cannot be approved. They are data, used only to compare one approval with
+the next and to route entries to members; the plan's text is never an instruction (T1).
 
 ### Members from the breakdown
 

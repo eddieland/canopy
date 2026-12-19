@@ -114,6 +114,8 @@ def test_a_plan_in_the_outline_s_shape_is_read() -> None:
             "- Trivial: yes",
             "B2 is marked trivial with no reason",
         ),
+        ("- After: B1\n", "- After: B1\n- Designed: later\n", "B2's Designed is 'later'"),
+        ("- After: B1\n", "- After: B1\n- Designed: no\n", "B2 is not yet designed, so it cannot be trivial"),
     ],
 )
 def test_a_plan_canopy_cannot_read_in_the_outline_s_shape_is_refused_whole(old: str, new: str, said: str) -> None:
@@ -141,6 +143,27 @@ def test_a_diagram_before_the_first_entry_is_no_entry_s_text() -> None:
     diagram = "```mermaid\nflowchart LR\n  B1[B1. Move the store] -->|C1| B2[B2. Read from it]\n```\n\n"
     outline = read(edited("## Breakdown\n\n", f"## Breakdown\n\n{diagram}"))
     assert outline == read()
+
+
+def test_an_entry_not_yet_designed_and_a_provisional_contract_are_read() -> None:
+    """A sketched entry, `Designed: no`, and a contract opening `Provisional:` are read as such; the rest are not."""
+    sketched = edited("- Trivial: no\n", "- Trivial: no\n- Designed: no\n")
+    outline = read(edited("- **C1.** The store's", "- **C1.** Provisional: the store's", sketched))
+    assert not outline.entries["B1"].designed
+    assert outline.entries["B2"].designed
+    assert outline.provisional == {"C1"}
+    assert read().provisional == frozenset()
+    assert read(edited("- **C1.** The store's", "- **C1.** **Provisional:** the store's")).provisional == {"C1"}
+    assert read(edited("- **C1.** The store's", "- **C1.** Provisional. The store's")).provisional == frozenset()
+    assert read(edited("- Trivial: no\n", "- Trivial: no\n- Designed: yes\n")).entries["B1"].designed
+
+
+def test_designing_a_sketched_entry_or_settling_a_contract_changes_its_id() -> None:
+    """Marking an entry designed, or a contract no longer provisional, is a change a later approval compares."""
+    before = read(edited("- **C1.** The store's", "- **C1.** Provisional: the store's"))
+    assert epic_outline.compare(before, read()) == Change(changed=frozenset({"C1"}))
+    sketched = read(edited("- Trivial: no\n", "- Trivial: no\n- Designed: no\n"))
+    assert epic_outline.compare(sketched, read()) == Change(changed=frozenset({"B1"}))
 
 
 # Comparing approvals

@@ -70,4 +70,7 @@ finding or from a reviewer's comment on a member's PR, the operator replying wit
 sessions. Stage 3: that revision approved in one act, a member not yet built planned against it, and a follow-up
 entry for a member already merged. Stage 4 is accepted on its own, on the first merge that leaves the plan behind.
 
-Status: not started.
+Status: in progress. Stage 1 is started, built on the operator's word to build M76 as a stack (2026-12-19), before
+the trial is named. Built: an entry the plan only sketches, `Designed: no`, never trivial, and a contract whose text
+opens `Provisional:`, read from the outline and named by `canopy show epic:N`; the epic planner's prompt says when to
+use each.
