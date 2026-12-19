@@ -413,7 +413,7 @@ test('a comment half written asks before the page is left, by a link or by closi
     await page.close()
 })
 
-for (const attempt of Array.from({ length: 40 }, (_, n) => n))
+for (const attempt of Array.from({ length: 200 }, (_, n) => n))
     test(`writing a note on the whole plan never scrolls the page under it ${attempt}`, async ({ page }) => {
         // Short enough that the plan runs past the window, so the foot is stuck to its bottom.
         await page.setViewportSize({ width: 1280, height: 600 })
