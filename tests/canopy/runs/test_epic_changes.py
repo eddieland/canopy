@@ -152,8 +152,12 @@ def test_a_revision_keeps_the_held_members_plans_in_the_same_act(scenario: Scena
     scenario.operator("plan", KEY, "--approve")
     scenario.operator("reply", "epic:1", "The store is written to as well.")
     epic_planned(scenario.env, C1_CHANGED)
-    approved = scenario.operator("plan", "epic:1", "--approve", "--keep", KEY)
-    assert f"Approved plans kept as they are, their implements free, each told at its next run: {KEY}" in approved.out
+    approved = scenario.operator("plan", "epic:1", "--approve", "--keep", KEY, "--keep", "PROJ-9")
+    assert (
+        f"Approved plans kept, approved again as `canopy plan KEY --approve` does, their implements free: {KEY}"
+        in approved.out
+    )
+    assert "Kept nothing for PROJ-9: the change held no approved plan of it." in approved.out
     assert "Implements held" not in approved.out
     assert epic_changes.held(scenario.conn, KEY) is None
     assert epic_changes.pending(scenario.conn, KEY) is None

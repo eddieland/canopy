@@ -499,6 +499,9 @@ def approve(ctx: Context, epic_id: int, *, keep: AbstractSet[str] | None = froze
     if found:
         click.echo(f"Settled {len(found)} {'finding' if len(found) == 1 else 'findings'} against the plan before.")
     _show_reached(done.reached, kept=done.kept)
+    unmatched = sorted(k for k in keep or () if k not in done.kept)
+    if unmatched:
+        click.echo(f"Kept nothing for {', '.join(unmatched)}: the change held no approved plan of it.")
     for key, entries in done.registered.items():
         click.echo(f"Registered {key} against {', '.join(epic_outline.ordered(entries))}, as the plan names it.")
 
@@ -520,7 +523,10 @@ def _show_reached(reached: epic_changes.Reached, *, kept: Sequence[str] = ()) ->
     for what, keys in (
         ("Plans superseded as stale, to be planned again", reached.stale),
         ("Implements held until you approve the plan again or ask for a new one (epic_changed)", held),
-        ("Approved plans kept as they are, their implements free, each told at its next run", kept),
+        (
+            "Approved plans kept, approved again as `canopy plan KEY --approve` does, their implements free",
+            kept,
+        ),
         ("Left as they are, each told at its next run", reached.told),
     ):
         if keys:

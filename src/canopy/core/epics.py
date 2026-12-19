@@ -481,10 +481,11 @@ def approve(
     (`epic_changes.reach`), in the same transaction, under the dispatch lock, so no dispatch decides between the two;
     `event`, given what reached any member, builds the `epic.changed` event recorded with it, the operator's one word
     of it (DESIGN §20). `keep` names the members whose approved plans the operator keeps as they are, None for every
-    one: each the change held (`epic_changed`) is approved again in the same act, so a revision costs one approval, not
-    one per member. Each member the breakdown names in an entry's `Members` is then registered against every entry
-    that names it, in place of its entries before, as `add --entry` registers one: the operator's approval is their
-    word for it, and a member the plan names none of keeps its entries.
+    one: each the change held (`epic_changed`) is approved again in the same act, as approving its plan again would,
+    which clears its notice, so a revision costs one approval, not one per member. Each member the breakdown names in
+    an entry's `Members` is then registered against every entry that names it, in place of its entries before, as
+    `add --entry` registers one: the operator's approval is their word for it, and a member the plan names none of
+    keeps its entries.
 
     Returns:
         The plan approved, what it changed from the plan approved before it, and the members that reached.
