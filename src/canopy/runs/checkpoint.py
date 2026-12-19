@@ -6,6 +6,7 @@ harness's flags (D107), and no step makes a local branch (D109): the pushed bran
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -24,6 +25,8 @@ _GIT_TIMEOUT_SECONDS: Final = 300
 _MAX_NAMED: Final = 5
 #: The most of origin's commits since the start that `_held` merges a commit left behind into.
 _MAX_FOLDS: Final = 20
+#: How the HEAD reflog's subject starts for a commit made by `git commit --amend`.
+_AMEND: Final = "commit (amend)"
 
 
 class SetupError(Exception):
@@ -420,9 +423,10 @@ def _left_behind(git: Git, branch: str, start: Start, remote: str) -> list[str]:
     pushed the same work another way left nothing behind; one that rebased and pushed with a lease (`trust.rebase`)
     replaced the commits origin had, which were pushed before the run; one that aborted a rebase and made it again left
     the first attempt's copies of commits the second one pushed; and one that squashed its commits left each one's
-    copy, whose change a later commit may have changed again, under the last one, whose work the squash holds. Last,
-    a commit whose work one of origin's commits since the start holds, though a later one changed it again, was pushed
-    too (`_folded`).
+    copy, whose change a later commit may have changed again, under the last one, whose work the squash holds. A
+    commit the worker amended, as it does after canopy's `pre-push` showed it the checklist (§42), was replaced, not
+    lost, once what replaced it is on origin (`_amended_onto`). Last, a commit whose work one of origin's commits since
+    the start holds, though a later one changed it again, was pushed too (`_folded`).
 
     Read from HEAD's reflog, the slot's own, so a worker that cleared it hides what it left; this catches a worker that
     checked something else out, not one that tried to hide its work.
@@ -441,6 +445,11 @@ def _left_behind(git: Git, branch: str, start: Start, remote: str) -> list[str]:
     if not (remote and git.ok("cat-file", "-e", f"{remote}^{{commit}}")):
         return git.run("rev-list", *held, "--not", *keep, "--remotes=origin").split()
     left = git.run("rev-list", *held, "--not", *keep, remote, "--remotes=origin").split()
+    if left:
+        replaced = _amended(git)
+        left = [commit for commit in left if not _amended_onto(git, commit, replaced, remote)]
+    if not left:
+        return []
     tree = git.run("rev-parse", f"{remote}^{{tree}}")
     lost = [commit for commit in left if not _on_origin(git, commit, remote, tree)]
     if not lost:
@@ -448,6 +457,39 @@ def _left_behind(git: Git, branch: str, start: Start, remote: str) -> list[str]:
     whole = [commit for commit in left if _holds_all(git, commit, remote, tree)]
     lost = [c for c in lost if not any(git.ok("merge-base", "--is-ancestor", c, later) for later in whole)]
     return _folded(git, branch, start, remote, left=left, lost=lost) if lost else []
+
+
+def _amended(git: Git) -> dict[str, str]:
+    """The commits the slot's HEAD reflog shows amended, each with the commit that replaced it.
+
+    An entry `commit (amend)` is at the new commit, and the entry under it at the one it replaced, which HEAD was at.
+
+    Returns:
+        Each replaced commit's full hash, mapped to its replacement's; none if HEAD has no reflog.
+    """
+    found = git.result("log", "--walk-reflogs", "--format=%H %gs", "HEAD")
+    if not found.ok:
+        return {}
+    entries = [line.partition(" ") for line in found.stdout.splitlines()]
+    return {
+        older[0]: newer[0]
+        for newer, older in itertools.pairwise(entries)
+        if newer[2].startswith(_AMEND) and older[0] != newer[0]
+    }
+
+
+def _amended_onto(git: Git, commit: str, replaced: Mapping[str, str], remote: str) -> bool:
+    """Whether `commit` was amended, perhaps more than once, into a commit `remote` holds, alone or under its own.
+
+    Returns:
+        True if a commit that replaced it, by the amends in `replaced`, is `remote` or one of its ancestors.
+    """
+    seen = {commit}
+    while (commit := replaced.get(commit, "")) and commit not in seen:
+        if git.ok("merge-base", "--is-ancestor", commit, remote):
+            return True
+        seen.add(commit)
+    return False
 
 
 def _holds_all(git: Git, commit: str, remote: str, tree: str) -> bool:
