@@ -37,7 +37,8 @@ from your file in exactly the shape below, and records no plan it cannot read so
 
 - `## Contracts`: each interface two tickets share, `- **C1.** <what it is>. Provided by B<n>; used by B<n>, B<n>.`,
   numbered from 1: an API, a schema, a message, a file format, a flag, given precisely enough that both sides build to
-  it. `None.` when the tickets share none.
+  it. `None.` when the tickets share none. Where the work has not yet shown what a contract must be, open its text with
+  `Provisional:` and say what is still open: a worker's finding against it is then expected news, not a departure.
 
 - `## Breakdown`: each proposed ticket a `### B1. <its title>` heading, numbered from 1, in the order they should be
   built, followed by these six lines, each once, then a paragraph on what the ticket does and what it leaves to others:
@@ -55,6 +56,10 @@ from your file in exactly the shape below, and records no plan it cannot read so
   changes, by their names in your message, `After` the entries it must follow, and `Trivial` is `no`, or `yes,` and
   why, as below. A list is ids or names separated by commas, or `none`. Every requirement is covered by some entry,
   each contract has an entry that provides it, and an entry that provides an interface comes before one that uses it.
+
+  Work that runs for weeks is planned in waves: design the entries that come first, and sketch the later ones. A
+  sketched entry adds a seventh line, `- Designed: no`, keeps every other field as far as it is known, and is never
+  trivial; a later revision designs it, dropping the line, once the work before it has taught what it needs.
 
   With three entries or more, open the section, before its first entry, with a ```` ```mermaid ```` `flowchart` of
   the order, which canopy draws for the operator: a node for each entry, its id and a few words of its title, and an
