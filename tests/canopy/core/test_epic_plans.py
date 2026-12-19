@@ -152,6 +152,25 @@ def test_a_reply_asks_for_the_next_plan_which_reads_it_and_a_change_is_named(
     assert [p.status for p in epics.plans_of(ctx.conn, 1)] == [PlanStatus.SUPERSEDED, PlanStatus.APPROVED]
 
 
+def test_show_marks_an_entry_not_yet_designed_and_the_provisional_contracts(
+    capsys: pytest.CaptureFixture[str],
+    canopy_env: CanopyEnv,
+    git_pool: GitPool,
+) -> None:
+    """What the approved plan has not designed yet, and the contracts it expects to change, are named (DESIGN §43)."""
+    assert git_pool.slots
+    assert operator("epic", "submit", "Move sessions to the new store.") == 0
+    sketched = PLAN.replace("- After: B1\n- Trivial: no\n", "- After: B1\n- Trivial: no\n- Designed: no\n")
+    epic_planned(canopy_env, sketched.replace("- **C1.** The store's", "- **C1.** Provisional: the store's"))
+    assert operator("plan", "epic:1", "--approve") == 0
+    capsys.readouterr()
+    assert operator("show", "epic:1") == 0
+    shown = capsys.readouterr().out
+    assert "  B1. Move the store  none yet\n" in shown
+    assert "  B2. Read from it  none yet  not yet designed\n" in shown
+    assert "  Provisional contracts: C1\n" in shown
+
+
 def test_an_id_an_earlier_approval_dropped_is_never_approved_again(
     capsys: pytest.CaptureFixture[str],
     planned: CanopyEnv,

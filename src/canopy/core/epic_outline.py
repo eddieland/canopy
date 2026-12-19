@@ -12,12 +12,14 @@ holds one line for each field:
     - After: B1
     - Trivial: no
 
-`Trivial` is `no`, or `yes` with its reason after a comma. A fenced code block is never read as structure, but its
-lines are part of the text of the id it sits under, so a contract sketched in one changes when the sketch does. The
-plan is model text (TRUST_MODEL T1), edited by the
-operator until approved: these are data, used only to compare one approval with the next and to route entries to
-members, never an instruction to the harness. A file canopy cannot read in this shape is refused whole, never read in
-part, so no entry is routed on a guess. Everything else in the plan, its goal, decisions, and prose, is never read here.
+`Trivial` is `no`, or `yes` with its reason after a comma. One more line may follow, `- Designed: no`, for an entry
+the plan sketches and does not design yet, as the later waves of a long piece of work; such an entry is never trivial.
+A contract whose text opens `Provisional:` is one the plan expects to change as the work teaches it. A fenced code
+block is never read as structure, but its lines are part of the text of the id it sits under, so a contract sketched in
+one changes when the sketch does. The plan is model text (TRUST_MODEL T1), edited by the operator until approved: these
+are data, used only to compare one approval with the next and to route entries to members, never an instruction to the
+harness. A file canopy cannot read in this shape is refused whole, never read in part, so no entry is routed on a
+guess. Everything else in the plan, its goal, decisions, and prose, is never read here.
 """
 
 from __future__ import annotations
@@ -43,6 +45,8 @@ CONTRACTS: Final = "contracts"
 BREAKDOWN: Final = "breakdown"
 #: The fields of a breakdown entry, each on its own line, in any order, each once.
 FIELDS: Final = ("covers", "provides", "uses", "repositories", "after", "trivial")
+#: The fields an entry may give, at most once each: `designed` is `yes` when left out.
+OPTIONAL_FIELDS: Final = ("designed",)
 
 
 class OutlineError(Exception):
@@ -73,6 +77,8 @@ class Entry:
     trivial: str | None
     #: Its whole text, whitespace collapsed: what a later approval compares.
     text: str
+    #: Whether the plan designs it: False for an entry it only sketches, `Designed: no`, as a later wave's.
+    designed: bool = True
 
     def cites(self) -> AbstractSet[str]:
         """Return the requirements and contracts it covers, provides, or uses."""
@@ -88,6 +94,8 @@ class Outline:
     contracts: Mapping[str, str]
     #: The breakdown's entries, by id, in the plan's order.
     entries: Mapping[str, Entry]
+    #: The contracts the plan marks provisional, `Provisional:`: expected to change as the work teaches it.
+    provisional: AbstractSet[str] = frozenset()
 
     def ids(self) -> AbstractSet[str]:
         """Return every id the plan holds, of every kind."""
@@ -131,7 +139,8 @@ def read(text: str, *, repos: AbstractSet[str] | None = None) -> Outline:
     contracts = _items(sections[CONTRACTS], "C")
     entries = _entries(sections[BREAKDOWN])
     _check_references(requirements, contracts, entries, repos)
-    return Outline(requirements=requirements, contracts=contracts, entries=entries)
+    provisional = frozenset(i for i, t in contracts.items() if _PROVISIONAL.match(t))
+    return Outline(requirements=requirements, contracts=contracts, entries=entries, provisional=provisional)
 
 
 def compare(before: Outline, after: Outline) -> Change:
@@ -228,6 +237,8 @@ _FIELD: Final = re.compile(r"^[-*+]\s+([A-Za-z]+)\s*:\s*(.*)$")
 _LIST_SEPARATOR: Final = re.compile(r"\s*,\s*")
 _NONE: Final = frozenset({"none", "-", "—", "n/a"})
 _REPO: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+#: How a contract's text opens when the plan marks it provisional.
+_PROVISIONAL: Final = re.compile(r"(?:\*\*|_|\*)?provisional(?:\*\*|_|\*)?\s*[:.]", re.IGNORECASE)
 
 
 def _sections(text: str) -> dict[str, list[str]]:
@@ -356,12 +367,12 @@ def _entry(id_: str, title: str, body: Sequence[str]) -> Entry:
         The entry.
 
     Raises:
-        OutlineError: a field is missing, repeated, or unreadable.
+        OutlineError: a field is missing, repeated, or unreadable, or an entry not yet designed is marked trivial.
     """
     values: dict[str, str] = {}
     for line in body:
         found = _FIELD.match(line.strip())
-        if found is None or found.group(1).lower() not in FIELDS:
+        if found is None or found.group(1).lower() not in (*FIELDS, *OPTIONAL_FIELDS):
             continue
         name = found.group(1).lower()
         if name in values:
@@ -370,6 +381,10 @@ def _entry(id_: str, title: str, body: Sequence[str]) -> Entry:
     missing = [name.capitalize() for name in FIELDS if name not in values]
     if missing:
         raise OutlineError(f"{id_} has no {', '.join(missing)}: each entry gives every field, `none` for an empty one")
+    designed = _designed(id_, values.get("designed", "yes"))
+    trivial = _trivial(id_, values["trivial"])
+    if not designed and trivial is not None:
+        raise OutlineError(f"{id_} is not yet designed, so it cannot be trivial")
     return Entry(
         id=id_,
         title=title,
@@ -378,8 +393,9 @@ def _entry(id_: str, title: str, body: Sequence[str]) -> Entry:
         uses=_ids(id_, "Uses", values["uses"], "C"),
         repos=_repos(id_, values["repositories"]),
         after=_ids(id_, "After", values["after"], "B"),
-        trivial=_trivial(id_, values["trivial"]),
+        trivial=trivial,
         text=_collapse([title, *body]),
+        designed=designed,
     )
 
 
@@ -439,6 +455,21 @@ def _trivial(id_: str, value: str) -> str | None:
     if len(reason) > MAX_REASON:
         raise OutlineError(f"{id_}'s reason for being trivial is over {MAX_REASON} characters")
     return reason
+
+
+def _designed(id_: str, value: str) -> bool:
+    """Read an entry's `Designed`: `yes`, or `no` for an entry the plan only sketches.
+
+    Returns:
+        Whether the plan designs it.
+
+    Raises:
+        OutlineError: it is neither.
+    """
+    answer = value.strip().lower()
+    if answer not in ("yes", "no"):
+        raise OutlineError(f"{id_}'s Designed is {_cut(value)!r}: it is `yes`, or `no` for an entry only sketched")
+    return answer == "yes"
 
 
 def _check_references(

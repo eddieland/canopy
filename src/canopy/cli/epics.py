@@ -327,7 +327,11 @@ def _show_breakdown(ctx: Context, epic_id: int) -> None:
     for entry in outline.entries.values():
         members = ", ".join(fulfilling.get(entry.id, [])) or "none yet"
         trivial = "  trivial" if entry.trivial is not None else ""
-        click.echo(f"  {entry.id}. {printable(one_line(entry.title))}  {members}{trivial}")
+        sketched = "  not yet designed" if not entry.designed else ""
+        click.echo(f"  {entry.id}. {printable(one_line(entry.title))}  {members}{trivial}{sketched}")
+    if outline.provisional:
+        # A finding against one is expected news, as the work teaches it (DESIGN §43).
+        click.echo(f"  Provisional contracts: {', '.join(epic_outline.ordered(outline.provisional))}")
     # A registration names the plan approved when it was made; a later approval may have dropped its entry.
     gone = sorted(
         f"{key} ({entry})" for entry, keys in fulfilling.items() if entry not in outline.entries for key in keys
