@@ -1,4 +1,4 @@
-"""`canopy _mcp`, the MCP server of canopy's tools (DESIGN §27), which the agent runtime starts for a run."""
+"""MCP over stdio (DESIGN §27): `canopy _mcp` for the runs canopy starts, `canopy mcp` for the operator's session."""
 
 from __future__ import annotations
 
@@ -82,3 +82,27 @@ def cmd_mcp(
         # runs, such as the runtime asked for its models at a dispatch's ask, inherits it (DESIGN §27).
         runner = procs.SubprocessRunner(unset={*runner.unset, *servers.VARIABLES})
     return mcp.run_stdio(runner, chore=chore, checkouts=dict(checkouts))
+
+
+@click.command("mcp")
+@click.option(
+    "--workspace",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Serve the workspace this directory is in. Default: the one the current directory is in.",
+)
+@click.pass_context
+def cmd_operator_mcp(click_ctx: click.Context, *, workspace: Path | None) -> int:
+    """Serve what runs in canopy, and its read-only reports, to your own agent session as MCP tools over stdio.
+
+    Add it to your agent harness as a local (stdio) server, such as `claude mcp add canopy -- canopy mcp --workspace
+    ~/work/acme`, so asking your agent "what is canopy running?" is one tool call. Its tools only read, each what a
+    command prints with `--json`: `status`, what runs now and ran lately; `waiting`, `health`, `spend`, `decisions`,
+    `show-run`, `show-chore`, the memory listings, `config-show`, and `agents`. It opens no socket, and serves until its
+    stdin closes. Inside one of canopy's own ticks or runs it lists no tool and refuses every call, so none of canopy's
+    agents is served it wherever it is configured.
+    """
+    runner = runner_of(click_ctx)
+    # A test's fake runner is used as it is. `agents` starts the runtime as a run would, without a server of canopy's.
+    if isinstance(runner, procs.SubprocessRunner):
+        runner = procs.SubprocessRunner(unset={*runner.unset, *servers.VARIABLES})
+    return mcp.run_stdio(runner, operator=True, workspace=workspace.resolve() if workspace else None)

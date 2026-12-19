@@ -40,7 +40,8 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 [references/commands.md](references/commands.md); `canopy <command> --help` gives its options.
 
 - **See where things stand:** `status` (start here), `show REF`, `decisions [TICK]`, `waiting`, `doctor`, `health`,
-  `spend`, `review show`.
+  `spend`, `review show`. If your session has canopy's MCP tools (`canopy mcp`), `status`, `waiting`, `health`, and
+  the other reports are those tools: call them rather than the command.
 - **Measure the loop:** `agreement`, `cards`, `latency`, `orientation`, `tool-results`, `plans`, `checklist`,
   `trial report`, `sessions`, `gc --dry-run`.
 - **Get a ticket worked and steer it:** `start`, `stop`, `reply`, `attach`, `detach`, `plan`, `forget`, `grant`,
@@ -51,7 +52,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 - **Config and agents:** `config show`, `config commands`, `instructions check`, `agents`, `personas`, `models`.
 - **The loop, run by the operator:** `tick --dry-run`, `loop`, `daemon`.
 - **Setup:** `init`, `workspace sync`, `workspace add`, `chore`, `notify`, `sandbox`, `secret`, `skill`, `completion`,
-  `archive`, `gc`.
+  `mcp`, `archive`, `gc`.
 
 ## Where things are
 

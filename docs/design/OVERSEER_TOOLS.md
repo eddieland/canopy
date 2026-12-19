@@ -26,8 +26,7 @@ call in the events the agent prints, so nothing a worker writes reaches the jour
 
 `canopy _mcp`, hidden like `_run`, speaks MCP over stdio, started by the runtime as a child of the overseer's process
 and living as long as that run. It opens no socket, so it is not a listener (TRUST_MODEL T8) and not a daemon (§3):
-nothing outside the overseer's process tree can reach it. It serves tools and nothing else. Rejected: the `mcp` SDK, a
-runtime dependency with its own async stack and HTTP transports, for the few methods canopy can speak itself.
+nothing outside the overseer's process tree can reach it. It serves tools and nothing else (D124).
 
 - Each call is one verb, one call at a time, and checks that `CANOPY_TICK_ID` names a running tick (D020). With
   `CANOPY_RUN_ID` set, the server lists no tools and refuses every call, as the operator's commands refuse inside a run
@@ -49,6 +48,11 @@ other. Neither lists anything where `CANOPY_RUN_ID` names no chore's run, or ser
 denies bash and `canopy_*`, then allows `history` by exact name; an agent of the operator's allows each report it reads
 by name after the same deny; every other definition denies both. Each run canopy starts drops the variables that
 name a server, so none passes below the run it was given to.
+
+The operator's own agent session reads canopy through `canopy mcp`, a local server the operator adds to their harness:
+`status`, what `canopy status --json` prints, beside the reports `--reports` serves. It only reads; what acts stays
+the operator's commands (§13). Where `CANOPY_TICK_ID` or `CANOPY_RUN_ID` is set it lists no tool and refuses every
+call, so none of canopy's agents is served it, wherever the operator configures it.
 
 The reviewer, which has no shell, and the planner, whose shell runs only what `runtime.allow_bash` names, never git,
 read git so too. `canopy _mcp --git NAME=PATH`, named `canopy_git` in a review's or a plan's inline config, serves
@@ -115,7 +119,6 @@ these:
 - Inline config merges after the workspace's and before only what the operator or their organization manages, and a
   merge replaces anything but a plain object, keeping keys canopy's entry leaves out.
 - A local server inherits OpenCode's whole environment, inline config included; its stderr is piped and never read.
-- A tool is `<server>_<tool>`, every character outside `[A-Za-z0-9_-]` made `_`.
 - The model reads a tool result's text alone: OpenCode 1 never reads its structured content, and OpenCode 2 hands it
   only to code mode.
 - When the run ends, OpenCode signals every descendant of each local server, whatever its session or process group.

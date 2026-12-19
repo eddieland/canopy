@@ -35,7 +35,7 @@ from canopy.core import (
 )
 from canopy.core.vocab import ChoreRunStatus, RunKind, TickStatus
 from canopy.infra import procs
-from canopy.loop import mcp, observation_tools, tools
+from canopy.loop import mcp, observation_tools, status_report, tools
 from canopy.runs import epic_run, policy, task_run, worker
 from canopy.runtime import servers
 from canopy.runtime.implementation import Version
@@ -698,10 +698,11 @@ def test_each_tools_input_is_its_schema_and_takes_no_other_field(overseen: Canop
         (mcp.TOOLS, {"review-items"}),
         (mcp.CHORE_TOOLS, {history.TOOL}),
         (mcp.REPORT_TOOLS, set(reports.TOOLS)),
+        (mcp.OPERATOR_TOOLS, {status_report.TOOL, *reports.TOOLS}),
         (mcp.STATUS_TOOLS, {run_inbox.TOOL}),
         (mcp.git_mode(procs.SubprocessRunner(), {"api": Path("/a")}).tools, set(git_tools.TOOLS)),
     ],
-    ids=["overseer", "chore", "reports", "status", "git"],
+    ids=["overseer", "chore", "reports", "operator", "status", "git"],
 )
 def test_each_tool_describes_every_field_and_says_whether_it_only_reads(
     tools_listed: Sequence[mcp.Tool],
@@ -750,12 +751,13 @@ def undescribed(schema: object, at: str = "") -> list[str]:
         mcp.OVERSEER,
         mcp.CHORE,
         mcp.REPORTS,
+        mcp.OPERATOR,
         mcp.STATUS,
         mcp.reporting(mcp.STATUS, {run_result.ENV: "worker"}),
         mcp.REVIEW_STATUS,
         mcp.git_mode(procs.SubprocessRunner(), {"api": Path("/a")}),
     ],
-    ids=["overseer", "chore", "reports", "status", "reporting", "review-status", "git"],
+    ids=["overseer", "chore", "reports", "operator", "status", "reporting", "review-status", "git"],
 )
 def test_each_mode_gives_its_instructions_at_initialize(mode: mcp.Mode) -> None:
     """Each mode says how its tools fit together, and that what they return is data, not instructions."""
@@ -1105,6 +1107,90 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
         said = served.said(n)
         assert said.error
         assert refusal in said.text, said.text
+
+
+# The operator's own agent session: `canopy mcp` serves it what runs now and canopy's reports (§27).
+
+
+@contextlib.contextmanager
+def as_the_operator() -> Iterator[None]:
+    """In the operator's own session: neither CANOPY_TICK_ID nor CANOPY_RUN_ID is set."""
+    with mock.patch.dict(os.environ):
+        for name in ("CANOPY_TICK_ID", "CANOPY_RUN_ID"):
+            os.environ.pop(name, None)
+        yield
+
+
+def test_the_operators_server_serves_what_runs_and_the_reports_to_the_operators_session_alone(
+    overseen: CanopyEnv,
+) -> None:
+    conn = overseen.journal()
+    status = tool_call(status_report.TOOL)
+    with as_the_operator():
+        served = mcp_session(LIST_TOOLS, status, operator=[])
+    assert served.listed() == [status_report.TOOL, *reports.TOOLS]
+    assert not served.said(2).error, served.said(2).text
+    # Nothing of the overseer's, nor a chore's history.
+    assert "dispatch" not in served.listed()
+    with as_the_operator(), in_tick(conn):
+        in_a_tick = mcp_session(LIST_TOOLS, status, tool_call(reports.HEALTH), operator=[])
+    with as_the_operator(), in_run(7):
+        in_a_run = mcp_session(LIST_TOOLS, status, operator=[])
+    with as_the_operator(), in_run("chore-2"):
+        in_a_chore = mcp_session(LIST_TOOLS, tool_call(reports.WAITING), operator=[])
+    refused = "canopy mcp serves the operator's own session alone, and this is one of canopy's ticks or runs"
+    for inside in (in_a_tick, in_a_run, in_a_chore):
+        assert inside.listed() == []
+        said = inside.said(2)
+        assert said.error
+        assert refused in said.text, said.text
+    assert in_a_tick.said(3).text.startswith("health refused (inside_run): ")
+
+
+def test_the_operators_status_says_what_status_json_prints(
+    overseen: CanopyEnv,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    conn = overseen.journal()
+    with in_tick(conn, ends_ok=True) as tick_id:
+        db.touch_ticket(conn, "PROJ-1", "repo")
+        db.insert_run(
+            conn,
+            tick_id=tick_id,
+            key="PROJ-1",
+            kind=RunKind.IMPLEMENT,
+            branch="agent/PROJ-1-work",
+            slots=(),
+            runs_dir=overseen.state_dir,
+        )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    # From a directory outside the workspace, as a harness may start it: `--workspace` names the workspace.
+    with as_the_operator(), contextlib.chdir(elsewhere):
+        served = mcp_session(tool_call(status_report.TOOL), operator=["--workspace", str(overseen.root)])
+        lost = mcp_session(tool_call(status_report.TOOL), operator=[])
+    with as_the_operator():
+        assert main(["status", "--json"]) == 0
+    said = served.said()
+    assert not said.error, said.text
+    assert _aged(f"{said.text}\n") == _aged(capsys.readouterr().out)
+    assert [r["ref"] for r in json.loads(said.text)["running"]] == ["run:1"]
+    assert lost.said().error
+    assert lost.said().text.startswith("canopy: no canopy-workspace.toml"), lost.said().text
+
+
+def test_canopy_mcp_serves_the_operator_as_a_command_they_see() -> None:
+    with mock.patch.object(mcp, "run_stdio", autospec=True, return_value=0) as served:
+        assert main(["mcp"]) == 0
+        assert main(["mcp", "--workspace", "."]) == 0
+    [(default,), asked], [_, given] = served.call_args_list
+    assert isinstance(default, procs.SubprocessRunner)
+    # Nothing it runs, such as the runtime `agents` asks, inherits a server of canopy's.
+    assert default.unset == servers.VARIABLES
+    assert asked == {"operator": True, "workspace": None}
+    assert given == {"operator": True, "workspace": Path.cwd()}
+    assert not mcp_cli.cmd_operator_mcp.hidden
 
 
 # A review's or a plan's run: `canopy _mcp --git NAME=PATH` serves it read-only git in those checkouts alone (§27).

@@ -34,7 +34,7 @@ from canopy.core import (
 from canopy.core.vocab import ReplyMode, TickStatus
 from canopy.infra import exports, hangup, keys, lock, metrics, tracing
 from canopy.infra.text import one_line, printable
-from canopy.loop import attention, readback, repeat, reread, tick
+from canopy.loop import attention, readback, repeat, reread, status_report, tick
 from canopy.loop.render import (
     chore_line,
     model_of,
@@ -54,8 +54,8 @@ from canopy.runtime.implementation import deprecation
 if TYPE_CHECKING:
     from canopy.core.context import Context
 
-#: `canopy status` lists this many runs that ended.
-RECENT_RUNS: Final = 10
+#: `canopy status` lists this many runs that ended, as many as its `--json` does.
+RECENT_RUNS: Final = status_report.RECENT_RUNS
 
 
 @click.command("loop")
@@ -157,12 +157,21 @@ def cmd_tick(click_ctx: click.Context, *, dry_run: bool, model: str | None) -> i
 
 @click.command("status")
 @click.option("--all", "every", is_flag=True, help="List every started ticket, the done ones too.")
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="Print the loop's state, its last tick, what runs now, and the runs that ended last, as one JSON object.",
+)
 @click.pass_context
-def cmd_status(click_ctx: click.Context, *, every: bool) -> int:
+def cmd_status(click_ctx: click.Context, *, every: bool, as_json: bool) -> int:
     """Print the attention list, started tickets, running workers, and recent runs.
 
-    A started ticket that is done is counted, not listed, unless --all.
+    A started ticket that is done is counted, not listed, unless --all. With --json, print what runs now and what ran
+    lately, as the operator's agent reads it through `canopy mcp`; `canopy waiting` is what waits on you.
     """
+    if as_json:
+        return _print_status_json(click_ctx, every=every)
     ctx = open_context(click_ctx)
     last = db.last_tick(ctx.conn)
     if last is None:
@@ -205,6 +214,21 @@ def cmd_status(click_ctx: click.Context, *, every: bool) -> int:
     _print_connectors(ctx)
     _print_sinks(ctx)
     _print_telemetry(ctx)
+    return 0
+
+
+def _print_status_json(click_ctx: click.Context, *, every: bool) -> int:
+    """Print what runs now and what ran lately, as one JSON object: `canopy mcp`'s `status` (DESIGN §27).
+
+    Returns:
+        0.
+
+    Raises:
+        click.UsageError: With --all, which lists started tickets, which the JSON leaves out.
+    """
+    if every:
+        raise click.UsageError("--all lists started tickets, which --json leaves out")
+    click.echo(status_report.read_status(open_context(click_ctx), status_report.Status()))
     return 0
 
 
