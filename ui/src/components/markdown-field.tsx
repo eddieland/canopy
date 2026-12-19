@@ -1,6 +1,7 @@
 import { Bold, Code, Heading2, List, ListOrdered, LoaderCircle, Mic, Square, SquareCode } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 
 import { Notice } from '@/components/notice'
 import { RichText } from '@/components/rich-text'
@@ -239,7 +240,9 @@ export function MarkdownField({
                     id={fieldId}
                     value={value}
                     hidden={!showsText}
-                    onChange={(event) => onValueChange(event.target.value)}
+                    // Committed within the key's own event, as the plan's note is (#2740): a commit held back past it,
+                    // as by the outlet's view transition, has React put the old value back and the key is lost.
+                    onChange={(event) => flushSync(() => onValueChange(event.target.value))}
                     onKeyDown={keyDown}
                     className={cn(
                         'block field-sizing-content w-full resize-none bg-transparent px-2.5 outline-none',
