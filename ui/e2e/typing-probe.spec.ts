@@ -174,6 +174,17 @@ async function typed(page: Page, field: Locator, words: string): Promise<void> {
     })
     await field.pressSequentially(words)
     const got = await field.inputValue()
+    {
+        const lines = await page.evaluate(() => (window as unknown as { __log: string[] }).__log)
+        const after = lines.filter((line) => line.includes('AFTER') || line.includes('PM transaction'))
+        const kinds = new Map<string, number>()
+        for (const line of after) {
+            const key = line.replace(/^[0-9.]+ (vt=\d+ )?/u, '').replace(/pending=\d+/u, 'pending=N')
+            kinds.set(key, (kinds.get(key) ?? 0) + 1)
+        }
+        const commits = lines.filter((line) => line.includes('COMMIT')).length
+        console.log(`PROBE SUMMARY commits=${commits} keys=${words.length}\n${[...kinds].map(([key, count]) => `${count}x ${key}`).join('\n')}`)
+    }
     if (got !== words) {
         const lines = await page.evaluate(() => (window as unknown as { __log: string[] }).__log)
         console.log(`PROBE LOST ${JSON.stringify(got)}\n${lines.join('\n')}`)
