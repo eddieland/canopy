@@ -33,6 +33,7 @@ After every tick, `publish` rewrites `<state_dir>/attention.md` and hands the li
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
@@ -59,7 +60,7 @@ from canopy.core import (
     sql,
 )
 from canopy.core.items import ACTION_PREFIX, Item, age, fingerprint, one_line, subject
-from canopy.core.vocab import Decider, RunKind, RunStatus, TickStatus
+from canopy.core.vocab import Decider, Phase, RunKind, RunStatus, TickStatus
 from canopy.infra import logs
 from canopy.infra.text import printable
 from canopy.loop import archive, relabel
@@ -194,6 +195,20 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
 )
 #: What the harness records itself, so the overseer does not, and the state block does not list to it.
 HARNESS_REASONS: Final[frozenset[str]] = ALWAYS_HARNESS | FROM_CAUSES
+#: The harness's reasons, beside every one the overseer records, that ask about a ticket's next step in the queue, so
+#: they are retired while it is out of it (`_dequeued`, DESIGN §14): how its latest run ended, work that run said
+#: remains, a review's finding held for the operator to send a worker on, and a run's question. Every other stays: an
+#: unsent draft or review, a follow-up or comment canopy did not take, or memory asks something of its own, and the
+#: harness's causes go by themselves once the ticket is no candidate (`loop.harness_items`).
+QUEUED_ONLY: Final[frozenset[str]] = frozenset(
+    {
+        *filter(None, map(run_reason, RunStatus)),
+        remaining_work.REASON,
+        review_waiting.REBUTTAL_REASON,
+        review_waiting.LATE_REASON,
+        AWAITING_REPLY,
+    },
+)
 #: The window the list reads: how far back to look when working out how long an item has been open. Garbage
 #: collection keeps every row of a tick inside it (DESIGN §26).
 HISTORY_TICKS: Final = 1000
@@ -514,18 +529,24 @@ def _raised(ctx: Context) -> list[Item]:
     the operator dismissed (DESIGN §19). A `drafts_waiting` item says what waits now, not at the tick that recorded
     it, so one a run's drafts raise is listed once the run ends, and one the operator sent or dropped every draft of
     is gone at once (DESIGN §29), and so do a review's
-    `review_waiting` and `review_unsettled`, gone once the operator publishes or a read settles it (§34). So do a
+    `review_waiting` and `review_unsettled`, gone once the operator publishes or a read settles it (§34). An item
+    about a ticket's next step in the queue is left out while the ticket is out of it (`_dequeued`), and listed again
+    should it come back while its cause holds. So do a
     task's `awaiting_reply` and `task_ticket_unrecorded`, which no tick records (DESIGN §36), and an epic's
     `plan_review` (§43). An item about a PR whose latest review is `high` impact, or about its ticket, comes before the
     rest (§21), so a notification lists it first.
     """
     configured = set(chore_view.configured(ctx.config, ctx.workspace))
+    dequeued = _dequeued(ctx.conn)
     items = [
         i
         for i in _reviews_now(ctx.conn, _drafts_now(ctx.conn, current(ctx.conn)))
-        if i.ticket_key is None
-        or not i.ticket_key.startswith(CHORE_PREFIX)
-        or i.ticket_key.removeprefix(CHORE_PREFIX) in configured
+        if (
+            i.ticket_key is None
+            or not i.ticket_key.startswith(CHORE_PREFIX)
+            or i.ticket_key.removeprefix(CHORE_PREFIX) in configured
+        )
+        and not (i.ticket_key in dequeued and (i.reason in QUEUED_ONLY or i.reason not in HARNESS_REASONS))
     ]
     findings = [
         Item(
@@ -542,6 +563,31 @@ def _raised(ctx: Context) -> list[Item]:
     unrecorded = [_unrecorded_item(u) for u in task_tickets.unrecorded(ctx.conn)]
     plans = epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
     return _high_first(ctx.conn, items) + waiting + unrecorded + plans + findings
+
+
+def _dequeued(conn: sqlite3.Connection) -> frozenset[str]:
+    """The tickets the latest `ok` tick found taken out of the queue: read fresh as open and no candidate (§17).
+
+    Its own derived row says so: not stale, so the tracker read it whole, no candidate, not closed, and no worker of it
+    running; and the operator has not started it since. A ticket labeled again is a candidate at the next tick, so its
+    items still raised are listed again (#2752).
+
+    Returns:
+        Their keys; none before any `ok` tick.
+    """
+    latest = sql.select("MAX(id)").from_("ticks").where("status = 'ok'")
+    rows = (
+        records.select(records.Derivation)
+        .where("tick_id = ({})", latest)
+        .where("repo IS NULL AND stale IS NULL AND candidate = 0 AND closed = 0")
+        .all(conn)
+    )
+    return frozenset(
+        r.ticket_key
+        for r in rows
+        if Phase.RUNNING not in json.loads(r.phases)
+        and not conversation.is_started(conversation.start_of(conn, r.ticket_key))
+    )
 
 
 def shown(ctx: Context) -> list[Item]:

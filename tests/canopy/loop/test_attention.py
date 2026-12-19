@@ -11,11 +11,12 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import cards, db, overseer_runs, review_runs
+from canopy.core import cards, db, overseer_runs, records, review_runs
 from canopy.core.config import ConfigError, load
 from canopy.core.vocab import Decider, ReviewRunStatus
 from canopy.infra import logs
 from canopy.loop import attention
+from canopy.runs import follow_ups
 from tests.canopy.helpers import KEY, Called, context, in_tick, messages, operator, plan_run, raises, seen, waits
 from tests.canopy.scenario_helpers import Scenario
 from tests.conftest import CanopyEnv
@@ -278,6 +279,60 @@ def test_a_pr_item_is_held_through_a_tick_whose_runs_were_given_other_subjects(c
     with in_tick(conn, ends_ok=True) as tick_id:
         overseer_runs.end(conn, overseer_runs.start(conn, tick_id, subject=f"pr:{pr}"), None)
     assert open_items(conn) == []
+
+
+def raised_again(conn: sqlite3.Connection) -> int:
+    """An `ok` tick in which the harness raises KEY's `worker_failed` and `follow_up_unrecorded` again.
+
+    Returns:
+        Its id.
+    """
+    return ok_tick(conn, (KEY, "attention:worker_failed"), (KEY, f"attention:{follow_ups.REASON}"), by=Decider.HARNESS)
+
+
+def derived_own(conn: sqlite3.Connection, tick_id: int, *, candidate: bool | None, phases: str = "[]") -> None:
+    """Record KEY's own row as tick `tick_id` derived it: read fresh and open, a candidate or not, or stale (None)."""
+    stale = "tracker read failed" if candidate is None else None
+    closed = None if candidate is None else False
+    row = {"ticket_key": KEY, "repo": None, "candidate": candidate, "closed": closed, "phases": phases, "stale": stale}
+    records.insert(records.Derivation, tick_id=tick_id, **row).run(conn)
+    conn.commit()
+
+
+def test_a_ticket_taken_out_of_the_queue_lists_only_what_asks_something_of_its_own(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    """Its next step's items are left out, and listed again once it is back while they hold (#2752)."""
+    seen(conn, canopy_env, KEY)
+    ok_tick(conn, (KEY, "attention:needs_author"))
+    queued = raised_again(conn)
+    derived_own(conn, queued, candidate=True)
+    every = [(KEY, follow_ups.REASON), (KEY, "needs_author"), (KEY, "worker_failed")]
+    ctx = context(canopy_env)
+    assert sorted((i.ticket_key, i.reason) for i in attention.listed(ctx)) == every
+
+    # Its label removed: the run's ending and the overseer's item go; a follow-up canopy did not file stays.
+    out = raised_again(conn)
+    derived_own(conn, out, candidate=False)
+    assert [(i.ticket_key, i.reason) for i in attention.listed(ctx)] == [(KEY, follow_ups.REASON)]
+    # Kept in the journal: the overseer's item still stands there, so its next run is shown it.
+    assert (KEY, "needs_author") in open_items(conn)
+
+    # A tracker read that failed tells nothing: every item is listed.
+    unread = raised_again(conn)
+    derived_own(conn, unread, candidate=None)
+    assert sorted((i.ticket_key, i.reason) for i in attention.listed(ctx)) == every
+
+    # Nor while a worker of it still runs.
+    running = raised_again(conn)
+    derived_own(conn, running, candidate=False, phases='["running"]')
+    assert sorted((i.ticket_key, i.reason) for i in attention.listed(ctx)) == every
+
+    # Labeled again, it is back, and so are its items that still hold.
+    back = raised_again(conn)
+    derived_own(conn, back, candidate=True)
+    assert sorted((i.ticket_key, i.reason) for i in attention.listed(ctx)) == every
 
 
 def test_notify_cmd_takes_no_prompt_placeholder(canopy_env: CanopyEnv) -> None:
