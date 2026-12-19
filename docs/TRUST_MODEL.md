@@ -249,6 +249,16 @@ Controls:
   reply edited after canopy read it keeps the words first read. Sinks that take `replies` hear what came of an
   operator's reply: a mention recorded, its words cut to a summary, and any reply refused, with canopy's own reason,
   once each; that sends the operator's words back to the channel they were written in (T6).
+- `canopy mcp`'s `act` tool (DESIGN §27) does the operator's `pause`, `resume`, `start`, `stop`, and `reply` for an
+  agent in the operator's own session, through the functions and guards those commands use, recorded on the channel
+  `cli` as their shell's commands are. Only a process running as the operator reaches it, having started the server
+  over stdio, and it refuses as `inside_run` in canopy's ticks and runs, so no agent canopy starts can call it wherever
+  it is configured. That agent is not canopy's, and it reads the journal through the same server, ticket and review
+  text included: steered by that text, it could put words on a ticket as the operator's, which workers follow. What
+  holds it is the operator's harness asking them before each call, with the arguments shown, which the tool's
+  description and `canopy mcp --help` say to keep; canopy cannot check that it does. Residual: an operator who lets
+  `act` run unasked lets their agent's judgment stand for their own word, as an agent with their shell and canopy's
+  skill already could.
 - A private ticket (DESIGN §22, M18) is authorized by its start record, and its replies by operator messages, both
   written only through `core/conversation.py` by a channel that authenticated the operator: `canopy start` and
   `canopy reply` in the operator's shell, later the web UI behind the listener secret (T8), and for a reply, a listed

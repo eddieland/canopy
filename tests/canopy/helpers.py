@@ -1795,6 +1795,15 @@ def mcp_session(
     return Served({a["id"]: a for a in answers}, result.stderr, result.returncode)
 
 
+@contextmanager
+def as_the_operator() -> Iterator[None]:
+    """In the operator's own session, where `canopy mcp` serves: neither CANOPY_TICK_ID nor CANOPY_RUN_ID is set."""
+    with mock.patch.dict(os.environ):
+        for name in ("CANOPY_TICK_ID", "CANOPY_RUN_ID"):
+            os.environ.pop(name, None)
+        yield
+
+
 def mcp_lines(*moves: Called) -> list[str]:
     """What a client sends `canopy _mcp` to make each of the overseer's `moves`: the opening, then each call from id 1.
 

@@ -151,7 +151,8 @@ and how to act on it.
 | Pause and resume the loop | `canopy pause`, `canopy resume` |
 
 The rest is in `canopy --help`. `canopy skill --install` teaches your own agent session all of it, and `canopy mcp`
-serves it what runs now and canopy's other reports as read-only MCP tools: `claude mcp add canopy -- canopy mcp`.
+serves it what runs now, canopy's other reports, and `act` (pause, resume, start, stop, reply) as MCP tools:
+`claude mcp add canopy -- canopy mcp`.
 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) goes on from one repository to several, sandboxed workers, and
 troubleshooting.
 

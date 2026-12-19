@@ -26,6 +26,7 @@ from canopy.core import (
     chore_runs,
     db,
     git_tools,
+    pause,
     recorded_runs,
     reports,
     review_answers,
@@ -35,7 +36,7 @@ from canopy.core import (
 )
 from canopy.core.vocab import ChoreRunStatus, RunKind, TickStatus
 from canopy.infra import procs
-from canopy.loop import mcp, observation_tools, status_report, tools
+from canopy.loop import acts, mcp, observation_tools, status_report, tools
 from canopy.runs import epic_run, policy, task_run, worker
 from canopy.runtime import servers
 from canopy.runtime.implementation import Version
@@ -44,6 +45,7 @@ from tests.canopy.helpers import (
     LIST_TOOLS,
     InlineRunner,
     agent_runs,
+    as_the_operator,
     chore_toml,
     in_run,
     in_tick,
@@ -718,7 +720,12 @@ def test_each_tool_describes_every_field_and_says_whether_it_only_reads(
         assert (hints["readOnlyHint"], hints["openWorldHint"]) == (read_only, False), found.name
         if not read_only:
             # (destructive, idempotent): only these overwrite or end what is recorded, and only these may be repeated.
-            expected = {"ticket-set": (True, True), "review-end": (True, False), "status": (False, True)}
+            expected = {
+                "ticket-set": (True, True),
+                "review-end": (True, False),
+                "status": (False, True),
+                acts.TOOL: (True, False),
+            }
             wrote = (hints["destructiveHint"], hints["idempotentHint"])
             assert wrote == expected.get(found.name, (False, False)), found.name
 
@@ -1112,15 +1119,6 @@ def test_the_reports_refuse_what_their_commands_refuse(overseen: CanopyEnv) -> N
 # The operator's own agent session: `canopy mcp` serves it what runs now and canopy's reports (§27).
 
 
-@contextlib.contextmanager
-def as_the_operator() -> Iterator[None]:
-    """In the operator's own session: neither CANOPY_TICK_ID nor CANOPY_RUN_ID is set."""
-    with mock.patch.dict(os.environ):
-        for name in ("CANOPY_TICK_ID", "CANOPY_RUN_ID"):
-            os.environ.pop(name, None)
-        yield
-
-
 def test_the_operators_server_serves_what_runs_and_the_reports_to_the_operators_session_alone(
     overseen: CanopyEnv,
 ) -> None:
@@ -1128,14 +1126,14 @@ def test_the_operators_server_serves_what_runs_and_the_reports_to_the_operators_
     status = tool_call(status_report.TOOL)
     with as_the_operator():
         served = mcp_session(LIST_TOOLS, status, operator=[])
-    assert served.listed() == [status_report.TOOL, *reports.TOOLS]
+    assert served.listed() == [status_report.TOOL, *reports.TOOLS, acts.TOOL]
     assert not served.said(2).error, served.said(2).text
     # Nothing of the overseer's, nor a chore's history.
     assert "dispatch" not in served.listed()
     with as_the_operator(), in_tick(conn):
         in_a_tick = mcp_session(LIST_TOOLS, status, tool_call(reports.HEALTH), operator=[])
     with as_the_operator(), in_run(7):
-        in_a_run = mcp_session(LIST_TOOLS, status, operator=[])
+        in_a_run = mcp_session(LIST_TOOLS, status, tool_call(acts.TOOL, verb="pause"), operator=[])
     with as_the_operator(), in_run("chore-2"):
         in_a_chore = mcp_session(LIST_TOOLS, tool_call(reports.WAITING), operator=[])
     refused = "canopy mcp serves the operator's own session alone, and this is one of canopy's ticks or runs"
@@ -1145,6 +1143,9 @@ def test_the_operators_server_serves_what_runs_and_the_reports_to_the_operators_
         assert said.error
         assert refused in said.text, said.text
     assert in_a_tick.said(3).text.startswith("health refused (inside_run): ")
+    # The operator's verbs above all: an agent of canopy's pauses nothing through them.
+    assert in_a_run.said(3).text.startswith("act refused (inside_run): ")
+    assert pause.paused(conn) is None
 
 
 def test_the_operators_status_says_what_status_json_prints(
