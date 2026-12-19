@@ -192,3 +192,24 @@ class EpicMemberEntry(Row):
     member_id: int
     #: The entry's id, `B<n>`, in the plan approved when the operator registered it.
     entry: str
+
+
+@dataclass(frozen=True)
+class EpicFinding(Row):
+    """What a member's worker found of its epic's approved plan that could not hold (DESIGN §43), from its result."""
+
+    TABLE: ClassVar[LiteralString] = "epic_findings"
+
+    id: int
+    epic_id: int
+    #: The approved plan the run worked within: the finding is open while it is the epic's latest approved one.
+    epic_plan_id: int
+    run_id: int
+    ticket_key: str
+    #: The requirement or contract, `R<n>` or `C<n>`, as that plan holds it.
+    ref: str
+    #: Why it could not hold, in the worker's words, on one line: model text, untrusted.
+    why: str
+    #: Whether that plan marked the contract provisional, which raises no attention item.
+    provisional: bool
+    at: str

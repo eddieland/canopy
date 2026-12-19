@@ -16,7 +16,7 @@ import click
 from canopy.cli import attachments as attachments_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
-from canopy.core import conversation, epic_outline, epic_reviews, epics, outbox, plans
+from canopy.core import conversation, epic_findings, epic_outline, epic_reviews, epics, outbox, plans
 from canopy.core.items import age
 from canopy.core.vocab import PlanStatus, RunStatus
 from canopy.infra import logs
@@ -317,6 +317,7 @@ def show(ctx: Context, epic_id: int) -> None:
     # Read by its plan runs and every run of its members (DESIGN §22, §43).
     attachments_cli.listed(ctx, conversation.Ref(conversation.EPIC, str(found.id)))
     _show_plan(ctx, found)
+    _show_findings(ctx, found.id)
     _show_close_out(ctx, found.id)
 
 
@@ -346,6 +347,18 @@ def _show_plan(ctx: Context, epic: records.Epic) -> None:
         )
         click.echo("  for changes.")
     _show_breakdown(ctx, epic_id)
+
+
+def _show_findings(ctx: Context, epic_id: int) -> None:
+    """Print what its members' runs found its approved plan could not hold, until a revision is approved (§43)."""
+    found = epic_findings.open_of(ctx.conn, epic_id)
+    if not found:
+        return
+    click.echo(f"\nFindings against the approved plan ({len(found)}), which its next plan run reads:")
+    for f in found:
+        mark = " (provisional)" if f.provisional else ""
+        click.echo(f"  {f.ref}{mark}  {f.ticket_key} run {f.run_id}  {age(f.at)} ago: {printable(f.why)}")
+    click.echo(f"  `canopy reply epic:{epic_id}` asks for a revised plan; approving one settles them.")
 
 
 def _show_close_out(ctx: Context, epic_id: int) -> None:

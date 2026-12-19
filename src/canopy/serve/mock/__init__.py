@@ -41,6 +41,7 @@ from canopy.core import (
     config,
     conversation,
     db,
+    epic_findings,
     hides,
     item_numbers,
     pools,
@@ -637,7 +638,7 @@ def _attention(ctx: Context) -> list[Item]:
     hidden = {h.ticket_key for h in hides.hidden(ctx.conn, T0)}
     listed = [i for i in ATTENTION if (i.ticket_key, i.reason) not in dismissed and i.ticket_key not in hidden]
     listed += tasks.attention(ctx.conn)
-    listed += epic_runs.review_items(ctx.conn) + epics.attention(ctx.conn)
+    listed += epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epics.attention(ctx.conn)
     return listed + cards.questions(ctx.conn)
 
 

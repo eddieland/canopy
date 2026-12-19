@@ -89,6 +89,7 @@ from canopy.core.records.drafts import (
 )
 from canopy.core.records.epics import (
     Epic,
+    EpicFinding,
     EpicMember,
     EpicMemberEntry,
     EpicPlan,
@@ -209,6 +210,7 @@ __all__ = [
     "DraftVersion",
     "EffectiveConfig",
     "Epic",
+    "EpicFinding",
     "EpicMember",
     "EpicMemberEntry",
     "EpicPlan",
