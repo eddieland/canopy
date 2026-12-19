@@ -6,6 +6,7 @@ A PR's threads on its diff, and the operator's verbs on its drafts, which are `c
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -267,7 +268,10 @@ def test_the_unsent_drafts_are_listed_by_their_pr_until_they_are_sent(scenario: 
         (run_id, 1, "thread", "waiting"),
         (run_id, 2, "pr", "waiting"),
     ]
-    assert group["since"] == min(d["created_at"] for d in group["drafts"])
+    # As times, not text: a time on a whole second is sent without its fraction, which sorts it after its own second.
+    assert datetime.fromisoformat(group["since"]) == min(
+        datetime.fromisoformat(d["created_at"]) for d in group["drafts"]
+    )
     wanted = [{"run": d["run"], "number": d["number"], "hash": d["hash"]} for d in group["drafts"]]
     assert c.post("/api/drafts/send", json={"drafts": wanted}, headers=write).status_code == 200
     assert c.get("/api/drafts").json() == []

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { FULL_RAIL, settled, signIn, storeTheme, windowWidth } from './helpers.ts'
+import { expectWhole, FULL_RAIL, settled, signIn, storeTheme, windowWidth } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
     await signIn(page)
@@ -65,7 +65,7 @@ test("the guide's side columns stay in the window as the page scrolls, the secti
     await page.goto('guide/glossary')
     const pages = page.getByRole('navigation', { name: 'Guide' })
     // The page shown is the list's last, past the window's foot: the list opens scrolled to it.
-    await expect(pages.getByRole('link', { name: 'Glossary' })).toBeInViewport({ ratio: 1 })
+    await expectWhole(pages.getByRole('link', { name: 'Glossary' }))
 
     // The list scrolls on its own, so its first page is in reach from the middle of a long one.
     await pages.getByRole('link', { name: 'Tickets', exact: true }).click()
@@ -74,7 +74,7 @@ test("the guide's side columns stay in the window as the page scrolls, the secti
     await expect(marked).toHaveText('The list')
     await page.getByRole('heading', { level: 2, name: 'Acting on a ticket' }).scrollIntoViewIfNeeded()
     await pages.getByRole('link', { name: 'The web UI' }).scrollIntoViewIfNeeded()
-    await expect(pages.getByRole('link', { name: 'The web UI' })).toBeInViewport({ ratio: 1 })
+    await expectWhole(pages.getByRole('link', { name: 'The web UI' }))
     await expect(page.getByRole('heading', { level: 2, name: 'Acting on a ticket' })).toBeInViewport()
 
     // On this page marks the section the page has scrolled to, and the last one at the page's end.
@@ -82,7 +82,7 @@ test("the guide's side columns stay in the window as the page scrolls, the secti
     await expect(marked).toHaveText('Acting on a ticket')
     await page.getByRole('navigation', { name: 'Previous and next' }).scrollIntoViewIfNeeded()
     await expect(marked).toHaveText('Attaching files')
-    await expect(headings).toBeInViewport({ ratio: 1 })
+    await expectWhole(headings)
 })
 
 test("the guide's columns come in by the pane's width, and never take the article's measure", async ({ page }) => {

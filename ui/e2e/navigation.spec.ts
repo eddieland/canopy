@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { NOW, padDecisions, settled, signIn, windowWidth } from './helpers.ts'
+import { expectWhole, NOW, padDecisions, settled, signIn, windowWidth } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
     await signIn(page)
@@ -172,7 +172,7 @@ test('the header spans the window and only what is under it scrolls', async ({ p
     expect(await header.evaluate((el) => el.getBoundingClientRect().right)).toBe(page.viewportSize()?.width)
 
     await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight))
-    await expect(header).toBeInViewport({ ratio: 1 })
+    await expectWhole(header)
     // A new page starts at its top, and going back returns to where the last one was.
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Workspace' }).click()
     await expect(page).toHaveURL(/\/workspace$/u)

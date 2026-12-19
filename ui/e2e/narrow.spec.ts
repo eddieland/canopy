@@ -1,7 +1,17 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
-import { expectSpendAxisWhole, FULL_RAIL, hoverTime, NOW, ROUTES, settled, signIn, windowWidth } from './helpers.ts'
+import {
+    expectSpendAxisWhole,
+    expectWhole,
+    FULL_RAIL,
+    hoverTime,
+    NOW,
+    ROUTES,
+    settled,
+    signIn,
+    windowWidth,
+} from './helpers.ts'
 
 // About the narrowest window the UI holds up in (DESIGN.md): the rail a strip of icons.
 const HALF = { width: 820, height: 900 }
@@ -31,8 +41,8 @@ test.describe('in a narrow window', () => {
         const title = await row.getByText('Export reports as CSV').boundingBox()
         // The free column's floor: 8rem.
         expect(title?.width ?? 0).toBeGreaterThanOrEqual(128)
-        await expect(row.getByText('waiting on you')).toBeInViewport({ ratio: 1 })
-        await expect(row.getByText(/ ago$/u)).toBeInViewport({ ratio: 1 })
+        await expectWhole(row.getByText('waiting on you'))
+        await expectWhole(row.getByText(/ ago$/u))
         await expect(row.getByText('needs human')).toBeHidden()
     })
 
@@ -54,8 +64,8 @@ test.describe('in a narrow window', () => {
             return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size
         })
         expect(lines).toBe(1)
-        await expect(row.getByRole('link', { name: 'run:41' })).toBeInViewport({ ratio: 1 })
-        await expect(row.getByText('$0.42')).toBeInViewport({ ratio: 1 })
+        await expectWhole(row.getByRole('link', { name: 'run:41' }))
+        await expectWhole(row.getByText('$0.42'))
         expect(await row.getByText(/^uv run pytest/u).evaluate((span) => span.scrollWidth > span.clientWidth)).toBe(
             true,
         )
@@ -65,7 +75,7 @@ test.describe('in a narrow window', () => {
         await page.goto('workspace/runs')
         await settled(page)
         const row = page.getByTestId('run-41').first()
-        await expect(row.getByText('for 30m')).toBeInViewport({ ratio: 1 })
+        await expectWhole(row.getByText('for 30m'))
         await expect(row.getByTestId('run-cost')).toBeHidden()
     })
 
@@ -93,10 +103,10 @@ test.describe('in a narrow window', () => {
         await settled(page)
         const row = page.getByTestId('worktree-1').first()
         const branch = row.getByText('agent/ABC-104-retry-queue', { exact: true })
-        await expect(branch).toBeInViewport({ ratio: 1 })
+        await expectWhole(branch)
         expect(await cut(branch)).toBe(false)
         await expect(row.getByRole('link', { name: 'run:43' })).toBeHidden()
-        await expect(row.getByText('for 25m')).toBeInViewport({ ratio: 1 })
+        await expectWhole(row.getByText('for 25m'))
     })
 
     test('a cut title is a stop for the keyboard, whose focus opens it whole', async ({ page }) => {
@@ -264,7 +274,7 @@ test("a slot's ticket, run, and long run kind stay whole, its column fitted to t
     await settled(page)
     const row = page.getByTestId('pool-web').getByTestId('worktree-2')
     const ticket = row.getByRole('link', { name: 'ABC-104', exact: true })
-    await expect(ticket).toBeInViewport({ ratio: 1 })
+    await expectWhole(ticket)
     expect(await cut(ticket)).toBe(false)
     expect(await cut(row.getByRole('link', { name: 'run:43' }))).toBe(false)
     expect(await cut(row.getByText('resume (ci, review)'))).toBe(false)

@@ -1,7 +1,15 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
-import { clearAttentionList, holdAttentionList, padMessages, sendAttentionList, settled, signIn } from './helpers.ts'
+import {
+    clearAttentionList,
+    expectWhole,
+    holdAttentionList,
+    padMessages,
+    sendAttentionList,
+    settled,
+    signIn,
+} from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
     await signIn(page)
@@ -457,7 +465,7 @@ test.describe('on a wide window', () => {
         const last = list.getByRole('link').last()
         // The list fits the window and scrolls in itself, so the page has nothing of its own to scroll.
         await last.scrollIntoViewIfNeeded()
-        await expect(last).toBeInViewport({ ratio: 1 })
+        await expectWhole(last)
         const scrolled = await list
             .getByRole('region', { name: 'Attention items' })
             .evaluate((region) => region.scrollTop)
@@ -467,10 +475,10 @@ test.describe('on a wide window', () => {
         await expect(last).toHaveAttribute('aria-current', 'page')
         const detail = page.getByTestId('attention-detail')
         await expect(detail).toContainText('lodash-advisory')
-        await expect(last).toBeInViewport({ ratio: 1 })
+        await expectWhole(last)
         await expect(detail).toBeInViewport()
         await expect.poll(() => scrollTop(page)).toBe(0)
-        await expect(last).toBeInViewport({ ratio: 1 })
+        await expectWhole(last)
     })
 
     test("a link to a low item opens with its row in the list's view, and the page at its top", async ({ page }) => {
@@ -525,7 +533,7 @@ test.describe('on a wide window', () => {
         await page.getByRole('heading', { level: 1 }).hover()
         await expect(async () => {
             await page.mouse.wheel(0, 2000)
-            await expect(actions).toBeInViewport({ ratio: 1 })
+            await expectWhole(actions)
         }).toPass()
         await expect(row).toBeInViewport()
         // A refetch of the ticket can still be in the padding route when the page closes (padMessages).

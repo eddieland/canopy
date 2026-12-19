@@ -52,7 +52,8 @@ test("the month counts the PRs read before GitHub's times apart, and the planner
     // The month answered two rounds: PR 88's in 39 minutes, and PR 61's, eight days back, in 1.65 hours.
     await expect(page.getByTestId('reviews-turnaround')).toHaveText('1.1h')
     await page.getByTestId('reviews-tiles').getByText('median turnaround').hover()
-    await expect(page.getByRole('tooltip')).toContainText('over 2 answered rounds.')
+    // The first tile's tip may still be closing, so the one wanted is found by its words.
+    await expect(page.getByRole('tooltip').filter({ hasText: 'over 2 answered rounds.' })).toBeVisible()
     await expect(page.getByTestId('reviews-round-5').getByTestId('reviews-round-turnaround')).toHaveText('1.6h')
     await expect(page.getByTestId('reviews-efforts').getByTestId('reviews-effort')).toHaveCount(3)
     await expect(page.getByTestId('reviews-round-4')).toContainText('the planner')

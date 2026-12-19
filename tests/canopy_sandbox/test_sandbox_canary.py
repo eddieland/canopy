@@ -15,6 +15,7 @@ the run ends. The positive controls must succeed, so a sandbox that refuses ever
 """
 
 import contextlib
+import ipaddress
 import json
 import os
 import shlex
@@ -92,6 +93,8 @@ VIA_PROXY: Final = "--noproxy '' -D -"
 DIRECT: Final = "--noproxy '*'"
 ROUTES: Final = [pytest.param(VIA_PROXY, id="through-the-proxy"), pytest.param(DIRECT, id="direct")]
 SRT_REFUSAL: Final = "X-Proxy-Error: blocked-by-allowlist"
+#: What srt's debug log says of an allowed name it refuses to dial for the address it resolves to.
+SRT_ADDRESS_REFUSAL: Final = "ERR_SRT_RESOLVED_ADDRESS_DENIED"
 CURL_NO_HOST, CURL_NO_CONNECTION = 6, 7
 #: What a sleeping process left behind by a timed-out run would show in its command line.
 LINGERER: Final = "987.654321"
@@ -501,10 +504,20 @@ def test_the_overseer_cannot_reach_a_host_off_its_allowlist(canary: Canary, rout
 
 
 def test_the_overseer_reaches_githubs_api(canary: Canary) -> None:
-    """A positive control: its MCP servers reach GitHub through its API host."""
-    done = canary.run(f"curl -sS -m 30 -o /dev/null {GITHUB_API_URL}", role=OVERSEER)
+    """A positive control: its MCP servers reach GitHub through its API host.
 
-    assert done.ok, done.stderr
+    Some CI runners' resolvers answer api.github.com with 127.0.0.2. srt dials the name from the host, so there the
+    control cannot run, and the refusal it must make of an allowed name sent to loopback is held instead.
+    """
+    # srt's own log says why its proxy refused, which curl's "CONNECT tunnel failed, response 403" does not.
+    done = canary.run(f"curl -sS -m 30 -o /dev/null {GITHUB_API_URL}", role=OVERSEER, variables={"SRT_DEBUG": "1"})
+
+    answers = resolved(GITHUB_API_URL)
+    if answers and all(ipaddress.ip_address(address).is_loopback for address in answers):
+        assert not done.ok
+        assert SRT_ADDRESS_REFUSAL in done.stderr, done.stderr
+    else:
+        assert done.ok, f"{done.stderr}\nthe host resolves it to {answers}"
 
 
 @pytest.mark.parametrize(
@@ -858,6 +871,18 @@ def refused(done: procs.Result, route: str) -> bool:
     if route == VIA_PROXY:
         return SRT_REFUSAL in done.stdout
     return done.returncode in {CURL_NO_HOST, CURL_NO_CONNECTION}
+
+
+def resolved(url: str) -> list[str]:
+    """The addresses the host's resolver gives for `url`'s host, as srt's proxy, which dials it from the host, gets.
+
+    Empty when the name does not resolve, which the positive control then reports as it fails.
+    """
+    try:
+        infos = socket.getaddrinfo(url.removeprefix("https://"), 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return []
+    return sorted({str(info[4][0]) for info in infos})
 
 
 def tree(root: Path) -> dict[str, bytes | None]:

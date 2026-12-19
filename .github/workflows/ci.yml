@@ -284,8 +284,13 @@ jobs:
         with:
           node-version: "22"
 
+      # The runner image lists Microsoft's package archive, which nothing here installs from, and which has answered
+      # apt's update with 403 Forbidden for minutes at a time: apt-get update then fails the job. So its source goes
+      # first, here and wherever a job updates apt's lists.
       - name: Install bubblewrap, socat, and ripgrep
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep
+        run: |
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm --
+          sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep
 
       # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor, which leaves bubblewrap without the
       # capabilities it needs. Ubuntu 26.04 also loads the bwrap-userns-restrict profile, which lets bubblewrap make

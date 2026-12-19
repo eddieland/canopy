@@ -188,6 +188,17 @@ export async function settled(page: Page): Promise<void> {
 }
 
 /**
+ * That `target` shows whole: inside the window, and inside every scroller that clips it, within a pixel. Playwright's
+ * `toBeInViewport({ ratio: 1 })` fails a row a fraction of a pixel short, as a list scrolled to a fractional offset
+ * leaves its last one, and a position is compared within a pixel, never to a fraction of one (AGENTS.md, Testing).
+ */
+export async function expectWhole(target: Locator): Promise<void> {
+    await expect
+        .poll(() => hiddenPixels(target), { message: `${target.toString()} shows whole, within a pixel` })
+        .toBeLessThanOrEqual(1)
+}
+
+/**
  * Keeps the attention list as the page read it, whatever the stream says of it: the first listener on the stream stops
  * each list before the page hears it, and the rest of the stream keeps the page live. Call it before opening the page.
  * `clearAttentionList` then says the list is empty, and `sendAttentionList` that it holds what it is given, as the
@@ -846,4 +857,25 @@ function grown(value: unknown, key = ''): unknown {
         return value === 0 ? 0 : value * 12 + 3
     }
     return value > 1 ? value * 37.3 : value
+}
+
+/** How many pixels of `target`'s box, across or down, the window or a scroller around it cuts off. */
+function hiddenPixels(target: Locator): Promise<number> {
+    return target.evaluate(
+        (element) =>
+            new Promise<number>((resolve) => {
+                // The first report is the box as it is now, measured as Playwright's own check measures it.
+                const observer = new IntersectionObserver(([entry]) => {
+                    observer.disconnect()
+                    // One not shown at all, or not laid out, is wholly cut off, whatever its size.
+                    if (entry?.isIntersecting !== true) {
+                        resolve(Number.POSITIVE_INFINITY)
+                        return
+                    }
+                    const { boundingClientRect: box, intersectionRect: shown } = entry
+                    resolve(Math.max(box.width - shown.width, box.height - shown.height))
+                })
+                observer.observe(element)
+            }),
+    )
 }
