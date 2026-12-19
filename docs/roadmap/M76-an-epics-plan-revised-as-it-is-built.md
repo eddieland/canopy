@@ -73,4 +73,8 @@ entry for a member already merged. Stage 4 is accepted on its own, on the first 
 Status: in progress. Stage 1 is started, built on the operator's word to build M76 as a stack (2026-12-19), before
 the trial is named. Built: an entry the plan only sketches, `Designed: no`, never trivial, and a contract whose text
 opens `Provisional:`, read from the outline and named by `canopy show epic:N`; the epic planner's prompt says when to
-use each.
+use each. An epic submitted from what exists, `canopy epic submit --member KEY --branch [REPO:]BRANCH --pr URL`: its
+tickets in flight become members in the same act, within `policy.max_epic_tickets`, and the branches and merged PRs
+are kept (migration 0053); its plan runs read each member's branches, PRs, and current plan, copied into the desk, and
+the branches and PRs it was begun from. Chosen conservatively, for the operator to change: the web form names none of
+them yet.

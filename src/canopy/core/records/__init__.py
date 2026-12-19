@@ -96,6 +96,7 @@ from canopy.core.records.epics import (
     EpicReviewRequest,
     EpicRun,
     EpicRunSlot,
+    EpicSource,
 )
 from canopy.core.records.memory import (
     Memory,
@@ -215,6 +216,7 @@ __all__ = [
     "EpicReviewRequest",
     "EpicRun",
     "EpicRunSlot",
+    "EpicSource",
     "FeedbackPlan",
     "FeedbackPlanCheck",
     "FeedbackPlanItem",

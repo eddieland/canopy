@@ -35,6 +35,7 @@ from tests.canopy.helpers import (
     running_run,
     saw,
 )
+from tests.canopy.helpers import proposed as ticket_proposed
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import CanopyEnv, GitPool
 
@@ -203,6 +204,38 @@ def test_a_revision_starts_as_the_plan_it_replaces_and_is_refused_left_so(inline
     assert plan.run_id == edited.run_id
     path = epics.plan_path(inline.state_dir, 1, edited.run_id)
     assert path.read_text() == PLAN.replace("The store moves.", "The store moves to Redis.")
+
+
+def test_a_plan_run_reads_the_work_its_epic_was_begun_from(inline: Context, agent_log: Path) -> None:
+    """Its members' branches, PRs, and plans, and the branches and merged PRs it was begun from, as data (§43)."""
+    pr = "https://github.com/acme/repo/pull/7"
+    ticket_proposed(inline.conn, inline.state_dir, "# Plan: PROJ-2\n", key="PROJ-2")
+    db.set_unit(inline.conn, "PROJ-2", "/ws", "repo", phase="merged", pr_url=f"{pr}0")
+    records.update(records.TicketUnit).set(branch="proj-2").where("ticket_key = ?", "PROJ-2").run(inline.conn)
+    begun = ("--member", "PROJ-2", "--member", "PROJ-3", "--branch", "sessions", "--pr", pr)
+    assert operator("epic", "submit", GOAL, *begun) == 0
+    [started] = start(inline)
+    prompt = epic_starts.prompt_file(Path(present(epic_runs.get_run(inline.conn, started.run_id)).log_path)).read_text()
+    member = (
+        f"- PROJ-2; branch `origin/proj-2` in `repo`; PR {pr}0, merged; its plan in `.canopy-member-plans/PROJ-2.md`"
+    )
+    assert member in prompt
+    assert "- PROJ-3: no branch, PR, or plan yet" in prompt
+    assert "## Work already begun" in prompt
+    assert f"- branch `origin/sessions` in `repo`\n- merged PR {pr}\n" in prompt
+    with planner_does(["cat", epics.member_plan_file("PROJ-2")], plan=PLAN):
+        run_plan(started.run_id)
+    [*_, [_, cat]] = commands_run(agent_log)
+    assert cat["stdout"] == "# Plan: PROJ-2\n"
+
+
+def test_a_plan_run_of_an_epic_begun_from_nothing_has_no_such_section(inline: Context) -> None:
+    """An epic submitted from its goal alone leaves both sections out of its planner's prompt."""
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    prompt = epic_starts.prompt_file(Path(present(epic_runs.get_run(inline.conn, started.run_id)).log_path)).read_text()
+    assert "## Its tickets" not in prompt
+    assert "## Work already begun" not in prompt
 
 
 def test_a_blocked_planner_records_its_question_and_no_plan(inline: Context) -> None:
@@ -454,7 +487,8 @@ def test_the_epic_planner_prompt(canopy_env: CanopyEnv, markdown_snapshot: Snaps
         "GOAL": GOAL,
         "DESK": "/ws/desks/epic:1",
         "REPOSITORIES": "- `api`: `/ws/desks/epic:1/api`\n- `web`: `/ws/desks/epic:1/web`",
-        "MEMBERS": "- PROJ-2",
+        "MEMBERS": "- PROJ-2; branch `origin/proj-2` in `api`; its plan in `.canopy-member-plans/PROJ-2.md`",
+        "BEGUN": "- merged PR https://github.com/acme/api/pull/7",
         "MAP": None,
         "OPERATOR_MESSAGES": None,
         "PLAN_OUT": plans.WRITTEN,

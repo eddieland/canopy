@@ -15,10 +15,10 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 from canopy.core import agent_models, conversation, db, epics, plans, pools, prompts
-from canopy.core.vocab import RunStatus
+from canopy.core.vocab import EpicSourceKind, Phase, RunStatus
 from canopy.infra import lock, logs, procs
 from canopy.runs import attachments, dispatch, epic_runs
 
@@ -152,14 +152,16 @@ def _spawn(ctx: Context, epic: records.Epic, run_id: int, names: Sequence[str]) 
     run = epic_runs.get_run(ctx.conn, run_id)
     if run is None:
         raise RuntimeError(f"epic plan run {run_id} vanished")
-    members = [m.ticket_key for m in epics.members_of(ctx.conn, epic.id)]
+    members = epics.in_flight(ctx.conn, ctx.state_dir, epic.id)
     values = {
         "EPIC_ID": str(epic.id),
         "GOAL": epic.text,
         "DESK": run.desk_path,
         "REPOSITORIES": "\n".join(f"- `{name}`: `{Path(run.desk_path) / name}`" for name in names),
         # None leaves the section out: an epic may be planned before any ticket of it exists.
-        "MEMBERS": "\n".join(f"- {key}" for key in members) or None,
+        "MEMBERS": "\n".join(_member_line(m) for m in members) or None,
+        # What the operator named as begun, beside its members (DESIGN §43); None leaves the section out.
+        "BEGUN": "\n".join(_source_line(s) for s in epics.sources_of(ctx.conn, epic.id)) or None,
         "MAP": dispatch.map_note(ctx),
         # The operator's replies, each an instruction, the oldest first: what the next plan changes (DESIGN §43).
         "OPERATOR_MESSAGES": "\n\n".join(
@@ -189,6 +191,40 @@ def _spawn(ctx: Context, epic: records.Epic, run_id: int, names: Sequence[str]) 
         raise _NotStarted(str(e)) from e
     db.claim_run(ctx.conn, "epic_runs", run_id, pid)
     return pid
+
+
+def _member_line(member: epics.InFlight) -> str:
+    """A member as its epic's planner reads it: its key, each unit's branch and PR, and where its plan is.
+
+    Returns:
+        The member's line.
+    """
+    parts = [f"- {member.key}"]
+    for unit in member.units:
+        where = f"`{unit.repo}`" if unit.repo is not None else "its repository"
+        if unit.branch is not None:
+            parts.append(f"branch `origin/{unit.branch}` in {where}")
+        if unit.pr_url is not None:
+            merged = ", merged" if unit.phase is Phase.MERGED else ""
+            parts.append(f"PR {unit.pr_url}{merged}")
+    if member.plan is not None:
+        parts.append(f"its plan in `{epics.member_plan_file(member.key)}`")
+    return "; ".join(parts) if len(parts) > 1 else f"{parts[0]}: no branch, PR, or plan yet"
+
+
+def _source_line(source: records.EpicSource) -> str:
+    """A branch or merged PR the epic was begun from, as its planner reads it.
+
+    Returns:
+        The source's line.
+    """
+    match source.kind:
+        case EpicSourceKind.BRANCH:
+            return f"- branch `origin/{source.ref}` in `{source.repo}`"
+        case EpicSourceKind.PR:
+            return f"- merged PR {source.ref}"
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def _ref(epic: records.Epic) -> conversation.Ref:

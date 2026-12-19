@@ -52,18 +52,45 @@ def epic_group() -> None:
     metavar="KEY",
     help="A tracker epic whose tickets are put to you as suggestions; none is a member until you add it.",
 )
+@click.option(
+    "--member",
+    "members",
+    metavar="KEY",
+    multiple=True,
+    help="A ticket already in flight that becomes a member as the epic is recorded; repeat for each.",
+)
+@click.option(
+    "--branch",
+    "branches",
+    metavar="[REPO:]BRANCH",
+    multiple=True,
+    help="A branch already pushed that its plan reads as work begun; repeat for each. REPO: may be left out when the "
+    "epic reads one repository.",
+)
+@click.option(
+    "--pr",
+    "prs",
+    metavar="URL",
+    multiple=True,
+    help="A merged PR its plan reads as work done; repeat for each.",
+)
 @click.pass_context
-def cmd_epic_submit(
+def cmd_epic_submit(  # noqa: PLR0917  (click passes each option)
     click_ctx: click.Context,
     text: str,
     repos: tuple[str, ...],
     project: str | None,
     tracker_epic: str | None,
+    members: tuple[str, ...],
+    branches: tuple[str, ...],
+    prs: tuple[str, ...],
 ) -> int:
     """Submit TEXT, the epic's goal in your own words, or read it from stdin when TEXT is `-`.
 
-    `canopy epic add epic:N KEY` makes a ticket one of its members, which authorizes no work on it: a member is
-    worked once it is labeled or started, as any ticket is. A tracker's epic or parent link never makes a ticket a
+    An epic may begin from work already under way: its tickets in flight (--member), which become its members, and the
+    branches and merged PRs its plan reads (--branch, --pr), so its plan writes down the design that is there.
+    `canopy epic add epic:N KEY` makes a ticket one of its members later. Membership authorizes no work on it: a member
+    is worked once it is labeled or started, as any ticket is. A tracker's epic or parent link never makes a ticket a
     member. `canopy show epic:N` shows it and its members.
     """
     try:
@@ -82,14 +109,38 @@ def cmd_epic_submit(
             project=project,
             tracker_epic=tracker_epic,
             channel=CLI,
+            begun_from=epics.BegunFrom(
+                members=members,
+                bound=ctx.config.policy.max_epic_tickets,
+                branches=[_branch(b) for b in branches],
+                prs=prs,
+            ),
         )
     except conversation.Refused as r:
         raise CliError(f"epic submit refused ({r.guard}): {r.reason}") from None
     names = epics.repos_of(ctx.conn, found.id)
     logs.for_tick(None).info("epic submitted", extra={"epic": found.id, "channel": CLI})
     click.echo(f"Submitted epic:{found.id}, over {', '.join(names)}.")
+    held = [m.ticket_key for m in epics.members_of(ctx.conn, found.id)]
+    if held:
+        click.echo(f"Its members: {', '.join(held)}.")
+    sources = epics.sources_of(ctx.conn, found.id)
+    if sources:
+        click.echo(
+            f"Its plan reads {len(sources)} {'branch or PR' if len(sources) == 1 else 'branches and PRs'} begun.",
+        )
     click.echo(f"`canopy epic add epic:{found.id} KEY` makes a ticket one of its members.")
     return 0
+
+
+def _branch(value: str) -> tuple[str, str]:
+    """Read `--branch`'s `REPO:BRANCH`, or a bare `BRANCH`, whose repository is then left for the epic's one.
+
+    Returns:
+        The repository, empty when left out, and the branch.
+    """
+    repo, colon, branch = value.partition(":")
+    return (repo, branch) if colon else ("", value)
 
 
 @epic_group.command("list")
@@ -256,6 +307,13 @@ def show(ctx: Context, epic_id: int) -> None:
         )
     if not members:
         click.echo(f"  none yet: `canopy epic add epic:{found.id} KEY` adds one")
+    sources = epics.sources_of(ctx.conn, found.id)
+    if sources:
+        # Read by its plan runs as work begun, data (DESIGN §43).
+        click.echo("\nBegun from:")
+        for source in sources:
+            where = f"{source.repo}:" if source.repo is not None else ""
+            click.echo(f"  {source.kind} {where}{printable(source.ref)}")
     # Read by its plan runs and every run of its members (DESIGN §22, §43).
     attachments_cli.listed(ctx, conversation.Ref(conversation.EPIC, str(found.id)))
     _show_plan(ctx, found)

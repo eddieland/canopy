@@ -625,7 +625,7 @@ def render_epic_plan(config: Config, values: Mapping[str, str | None]) -> str:
     trivial = epic_trivial(config.policy.planner_may_approve)
     attached = REQUIRED_ATTACHMENTS if values.get("ATTACHMENTS") is not None else ()
     # An epic with none leaves the section out.
-    values = {"ATTACHMENTS": None, **values, "TRIVIAL": trivial}
+    values = {"ATTACHMENTS": None, "BEGUN": None, **values, "TRIVIAL": trivial}
     return render(config, EPIC_PLAN, values, required=(*REQUIRED_EPIC_PLAN, *attached))
 
 

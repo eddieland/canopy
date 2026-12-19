@@ -12,7 +12,7 @@ from typing import ClassVar, LiteralString
 from canopy.core.orm import Row
 
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is read.
-from canopy.core.vocab import EpicRunKind, PlanStatus, PoolKind, RunStatus
+from canopy.core.vocab import EpicRunKind, EpicSourceKind, PlanStatus, PoolKind, RunStatus
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,21 @@ class EpicRepo(Row):
 
     epic_id: int
     repo: str
+
+
+@dataclass(frozen=True)
+class EpicSource(Row):
+    """A branch or a merged PR the operator named as what an epic was begun from, which its plan runs read (§43)."""
+
+    TABLE: ClassVar[LiteralString] = "epic_sources"
+
+    id: int
+    epic_id: int
+    kind: EpicSourceKind
+    #: The epic's repository a branch is in, by its name in the map; None for a PR, which its URL names.
+    repo: str | None
+    #: The branch's name, or the PR's URL.
+    ref: str
 
 
 @dataclass(frozen=True)
