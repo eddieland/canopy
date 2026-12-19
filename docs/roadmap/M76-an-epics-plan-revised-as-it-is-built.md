@@ -79,4 +79,10 @@ are kept (migration 0053); its plan runs read each member's branches, PRs, and c
 the branches and PRs it was begun from. Members registered by the plan as it is approved: an entry's `Members:` line
 names the members that fulfil it, and the approval registers each against every entry naming it. Chosen
 conservatively, for the operator to change: the web form names none of what an epic is begun from yet, and a plan
-naming a ticket that is not a member is refused (`not_member`) rather than making it one.
+naming a ticket that is not a member is refused (`not_member`) rather than making it one. Stage 2 is built: a member's
+`implement` or `resume` with an approved epic plan is asked for `findings`, the requirements and contracts that could
+not hold, and told to stop and ask before changing a contract another entry uses; the harness holds the ids to the plan
+it worked within and records them (migration 0054); `epic_finding` on `epic:N` while one against what the plan does not
+mark provisional is newer than the operator's last reply; `canopy show epic:N` lists the open ones, and the next plan
+run reads them. Chosen conservatively, for the operator to change: an approval of a revision settles every open
+finding, and the web UI gives `epic_finding` no meaning line and the mock journal no finding yet.

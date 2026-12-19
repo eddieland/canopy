@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, assert_never
 
-from canopy.core import agent_models, conversation, db, epics, plans, pools, prompts
+from canopy.core import agent_models, conversation, db, epic_findings, epics, plans, pools, prompts
 from canopy.core.vocab import EpicSourceKind, Phase, RunStatus
 from canopy.infra import lock, logs, procs
 from canopy.runs import attachments, dispatch, epic_runs
@@ -162,6 +162,8 @@ def _spawn(ctx: Context, epic: records.Epic, run_id: int, names: Sequence[str]) 
         "MEMBERS": "\n".join(_member_line(m) for m in members) or None,
         # What the operator named as begun, beside its members (DESIGN §43); None leaves the section out.
         "BEGUN": "\n".join(_source_line(s) for s in epics.sources_of(ctx.conn, epic.id)) or None,
+        # What its members' runs found its approved plan could not hold, as data (DESIGN §43); None leaves it out.
+        "FINDINGS": epic_findings.prompt_lines(ctx.conn, epic.id),
         "MAP": dispatch.map_note(ctx),
         # The operator's replies, each an instruction, the oldest first: what the next plan changes (DESIGN §43).
         "OPERATOR_MESSAGES": "\n\n".join(

@@ -87,6 +87,15 @@ raises `epic_drift` (§14); such a plan waits on the operator, whatever `policy.
 settles it by approving the epic plan amended to the member's choice, approving the member's plan as written, which
 accepts the departure for it alone, or asking for a new plan of either.
 
+**Findings.** Most plans change while the work is built, so a member's `implement` or `resume`, a reviewer's comment
+included, names in its result the requirements and contracts that could not hold, each with a sentence. A departure
+from a contract another entry uses stops and asks (§8) before it is built; any other is built and reported. The harness
+holds the ids to the approved plan the run worked within and records each as a finding on the epic, open until a
+revision is approved. A finding is data (T1): it changes no plan and reaches no other member. While one newer than the
+operator's last reply waits, the epic raises one `epic_finding` (§14), naming the ids, never the words; one against a
+provisional contract is recorded and raises none. The operator's reply starts the next plan run, which reads every open
+finding.
+
 ### When its plan changes
 
 A re-approval compares the ids with the plan approved before it. A member is reached when one of its entries changed or
