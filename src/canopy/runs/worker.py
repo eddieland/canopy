@@ -1505,7 +1505,7 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
             ),
         )
     elif parsed is None:
-        status, note = RunStatus.UNKNOWN, f"the worker {run_result.MISSING}"
+        status, note = RunStatus.UNKNOWN, _no_result(ctx, result)
     else:
         status, note = RunStatus(parsed.status), ""
 
@@ -1575,6 +1575,20 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
         # Recorded whatever its status, as its follow-ups are: a run that stopped to ask found something all the same.
         epic=_epic_found(member, epic_text, text, log, run_id=run.id) if parsed is not None else None,
     )
+
+
+def _no_result(ctx: Context, result: procs.Result) -> str:
+    """What the note of a worker that reported no result says: that, and what the runtime reported, if anything.
+
+    The runtime's errors, such as a rate limit or its provider down, are often why, and let `canopy health` group such
+    runs by their cause (DESIGN §15).
+
+    Returns:
+        The note.
+    """
+    errors = stdout.read(result.stdout, version=ctx.config.runtime.version).errors
+    note = f"the worker {run_result.MISSING}"
+    return f"{note}; {run_result.runtime_reported(errors)}" if errors else note
 
 
 def _worker_template(ctx: Context, run: db.ShownRun) -> str:

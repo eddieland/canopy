@@ -22,11 +22,12 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from canopy.infra import text
 from canopy.runtime import servers
 from canopy.runtime.watch import Watch
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Mapping, Sequence
 
     from canopy.infra import procs
     from canopy.runtime.implementation import Version
@@ -39,6 +40,10 @@ TOOL: Final = "result"
 ENV: Final = "CANOPY_RESULT"
 #: What a note says of a run that ended without one.
 MISSING: Final = "reported no result"
+#: How many of the runtime's errors a note names; past it, the first and last, the rest counted.
+MAX_ERRORS_NAMED: Final = 3
+#: What a note says before the runtime's errors (`runtime_reported`), and how `runtime_failed` finds them.
+RUNTIME_REPORTED: Final = "the runtime reported "
 #: What the tool says of itself to every agent that reports with it, after what its result is.
 REPORTING: Final = (
     "Call it once, as the last thing you do: it is how your run reports, and nothing you print is read as a result. "
@@ -74,6 +79,28 @@ def killed(who: str, done: procs.Result, *, minutes: int, stall_minutes: int) ->
     if done.stalled:
         return f"{who} printed nothing for {stall_minutes} minute{'' if stall_minutes == 1 else 's'}"
     return f"{who} timed out after {minutes} minutes"
+
+
+def runtime_reported(errors: Sequence[str]) -> str:
+    """What a note adds of the errors the runtime reported, `errors`, which may say why a run ended (DESIGN §15).
+
+    Returns:
+        `the runtime reported` and the errors in order, the first, which may be the cause, and the last, which ended
+        the run, always; joined by `; then `, the middle ones counted instead past `MAX_ERRORS_NAMED`, each on one line
+        of printable characters.
+    """
+    if len(errors) > MAX_ERRORS_NAMED:
+        errors = [errors[0], f"{len(errors) - 2} more", errors[-1]]
+    return RUNTIME_REPORTED + "; then ".join(text.one_line(e) for e in errors)
+
+
+def runtime_failed(note: str) -> bool:
+    """Whether `note`, a run's harness note, names errors the runtime reported (`runtime_reported`).
+
+    Returns:
+        True when the note carries them after what canopy said first.
+    """
+    return f"; {RUNTIME_REPORTED}" in note
 
 
 def exit_lines(who: str, done: procs.Result) -> str:

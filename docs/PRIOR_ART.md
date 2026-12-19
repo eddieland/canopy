@@ -587,7 +587,7 @@ improves what is built.
 - **An outage spends every ticket's attempts.** Crashes during a provider or treehouse outage count toward D030 limits,
   one ticket at a time. Hermes logged 3,452 rate-limited runs in a week
   ([#127495](https://github.com/NousResearch/hermes-agent/issues/127495)); agent-orchestrator treats many sessions
-  dying at once as one outage (#3491 above).
+  dying at once as one outage (#3491 above). Answered by `policy.outage_runs` (§15), off by default.
 - **Returning a slot discards uncommitted work unrecorded.** `return --force` is deliberate (D002, D005), but nothing
   records what was thrown away. An open Hermes issue asks for reclaim to notice uncommitted work
   ([#101788](https://github.com/NousResearch/hermes-agent/issues/101788)); recording paths, never contents, is enough.
