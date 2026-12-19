@@ -378,6 +378,7 @@ export function PlanEditor({
 
     // The threads go to the highlights whenever they change; the plugin keeps the ranges it has and looks for the rest.
     useEffect(() => {
+        probe(`PE effect sync threads n=${threads.length}`)
         const placed = threads.map(({ id, anchor, resolved }) => ({ id, anchor, resolved }))
         const tr = withHighlight(editor.state.tr, { kind: 'sync', threads: placed }).setMeta('addToHistory', false)
         editor.view.dispatch(tr)
@@ -396,6 +397,7 @@ export function PlanEditor({
     // The plan this one replaces, read as the editor reads a plan, while its changes are shown; none while not.
     const base = showChanges && previous !== undefined ? previous.markdown : undefined
     useEffect(() => {
+        probe(`PE effect base ${base === undefined ? 'none' : base.length}`)
         const outline = base === undefined ? undefined : outlineOf(editor, base)
         editor.view.dispatch(editor.state.tr.setMeta(changesKey, { base: outline }).setMeta('addToHistory', false))
     }, [editor, base])
