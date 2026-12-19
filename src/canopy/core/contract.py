@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from typing import Final, cast
+from collections.abc import Set as AbstractSet
+from typing import Final, cast, get_args
 
 from pydantic import AfterValidator, BaseModel, ValidationError
 
@@ -22,8 +23,6 @@ MAX_REPAIRS: Final = 3
 MAX_REJECTION: Final = 200
 
 _CLOSERS: Final = {"{": "}", "[": "]"}
-#: A part of a field's path `rejection` names: a model's field name, never text from the result itself.
-_FIELD: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 #: A JSON string, captured so that splitting a line on it keeps it.
 _STRING: Final = re.compile(r'("(?:[^"\\]|\\.)*")')
 
@@ -104,7 +103,7 @@ def rejection[M: BaseModel](model: type[M], text: str) -> str | None:
     try:
         model.model_validate_json(read)
     except ValidationError as e:
-        return _why(e)
+        return _why(e, _field_names(model))
     return None
 
 
@@ -159,8 +158,11 @@ def stored_prs(result: Mapping[str, object]) -> list[str]:
     return [u for u in urls if isinstance(u, str) and u.startswith("https://") and u.isprintable() and " " not in u]
 
 
-def _why(error: ValidationError) -> str:
+def _why(error: ValidationError, names: AbstractSet[str]) -> str:
     """The first of `error`'s faults as `rejection` says it, with how many more there are.
+
+    A part of its path that is none of the model's field names, `names`, is a key the result chose, such as one a model
+    that forbids extra keys refuses, so it is named `?`.
 
     Returns:
         The field's path and the rule, cut to `MAX_REJECTION` characters.
@@ -168,13 +170,44 @@ def _why(error: ValidationError) -> str:
     faults = error.errors(include_url=False, include_context=False, include_input=False)
     first = faults[0]
     path = "".join(
-        f"[{part}]" if isinstance(part, int) else f".{part if _FIELD.fullmatch(part) else '?'}" for part in first["loc"]
+        f"[{part}]" if isinstance(part, int) else f".{part if part in names else '?'}" for part in first["loc"]
     )
     rule = first["msg"].removeprefix("Value error, ")
     said = f"{path.removeprefix('.')}: {rule}" if path else rule
     more = f" (and {len(faults) - 1} more)" if len(faults) > 1 else ""
     whole = said + more
     return whole if len(whole) <= MAX_REJECTION else whole[: MAX_REJECTION - 3] + "..."
+
+
+def _field_names(model: type[BaseModel]) -> frozenset[str]:
+    """Every field name of `model` and of the models its fields hold, in a list, a union, or as they are.
+
+    Returns:
+        The names, as a fault's path spells them.
+    """
+    names: set[str] = set()
+    seen: set[type[BaseModel]] = set()
+    todo: list[type[BaseModel]] = [model]
+    while todo:
+        found = todo.pop()
+        if found in seen:
+            continue
+        seen.add(found)
+        for name, field in found.model_fields.items():
+            names.add(field.alias or name)
+            todo.extend(_models_in(field.annotation))
+    return frozenset(names)
+
+
+def _models_in(annotation: object) -> list[type[BaseModel]]:
+    """The models an annotation names, itself or inside it, as `list[Finding]` names `Finding`.
+
+    Returns:
+        Each model, in the order the annotation names them.
+    """
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [m for arg in get_args(annotation) for m in _models_in(arg)]
 
 
 def _result_line(text: str) -> str | None:
