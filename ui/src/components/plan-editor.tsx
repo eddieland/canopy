@@ -389,9 +389,17 @@ export function PlanEditor({
         }
     }, [editor])
 
-    // The threads go to the highlights whenever they change; the plugin keeps the ranges it has and looks for the rest.
+    // The threads go to the highlights whenever where one sits or whether it is resolved changes; the plugin keeps the
+    // ranges it has and looks for the rest. Only when what they hold changes, not the array: a caller that builds it
+    // again on its render, as `threads={[]}` on a plan read only does, would send the editor a transaction each time.
+    const synced = useRef<{ editor: Editor; placed: string } | undefined>(undefined)
     useEffect(() => {
         const placed = threads.map(({ id, anchor, resolved }) => ({ id, anchor, resolved }))
+        const key = JSON.stringify(placed)
+        if (synced.current?.editor === editor && synced.current.placed === key) {
+            return
+        }
+        synced.current = { editor, placed: key }
         const tr = withHighlight(editor.state.tr, { kind: 'sync', threads: placed }).setMeta('addToHistory', false)
         editor.view.dispatch(tr)
     }, [editor, threads])
