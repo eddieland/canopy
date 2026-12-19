@@ -83,5 +83,7 @@ export default defineConfig({
         // Fonts stay files, never inlined data: URLs, so they cache and preload. Only a `url()` that asks with
         // `?inline` is written into the stylesheet, as Komorebi's and Koi Pond's masks are (src/styles/tokens.css).
         assetsInlineLimit: 0,
+        // Probe for issue 2740, not to be merged: readable stacks.
+        minify: false,
     },
 })

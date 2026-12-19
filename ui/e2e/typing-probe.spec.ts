@@ -1,0 +1,112 @@
+import { expect, test } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+
+import { select, settled, signIn } from './helpers.ts'
+
+// A probe for issue 2740, not to be merged: logs who sets a textarea's value, every view transition, and each key's
+// input and keyup, and prints the log when a key goes missing.
+
+/* oxlint-disable */
+function probe(): void {
+    const w = window as unknown as { __log: string[] }
+    w.__log = []
+    let vt = 0
+    const stack = (): string =>
+        (new Error().stack ?? '')
+            .split('\n')
+            .slice(3, 12)
+            .map((line) => line.trim().replace(/^at /u, '').replace(/https?:\/\/[^/]+\//gu, ''))
+            .join(' < ')
+    const log = (message: string): void => {
+        w.__log.push(`${performance.now().toFixed(1)} vt=${vt} ${message}`)
+    }
+    const start = document.startViewTransition?.bind(document)
+    if (start) {
+        document.startViewTransition = ((arg: unknown) => {
+            const transition = start(arg as never)
+            vt += 1
+            log(`VT start ${stack()}`)
+            transition.updateCallbackDone.finally(() => log('VT update done'))
+            transition.finished.finally(() => {
+                vt -= 1
+                log('VT finished')
+            })
+            return transition
+        }) as typeof document.startViewTransition
+    }
+    const value = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'value', {
+        configurable: true,
+        get(this: HTMLTextAreaElement) {
+            return value.get!.call(this)
+        },
+        set(this: HTMLTextAreaElement, next: string) {
+            const was = value.get!.call(this) as string
+            if (was !== String(next)) {
+                log(`SET ${was.length}->${String(next).length} ${JSON.stringify(String(next).slice(-6))} ${stack()}`)
+            }
+            value.set!.call(this, next)
+        },
+    })
+    const area = (event: Event): HTMLTextAreaElement | undefined =>
+        event.target instanceof HTMLTextAreaElement ? event.target : undefined
+    document.addEventListener(
+        'input',
+        (event) => {
+            const at = area(event)
+            if (at) log(`input ${(event as InputEvent).inputType} len=${at.value.length} h=${at.offsetHeight}`)
+        },
+        true,
+    )
+    for (const type of ['keydown', 'keyup']) {
+        document.addEventListener(
+            type,
+            (event) => {
+                const at = area(event)
+                if (at) log(`${type} ${JSON.stringify((event as KeyboardEvent).key)} len=${at.value.length}`)
+            },
+            true,
+        )
+    }
+    for (const type of ['focusin', 'focusout']) {
+        document.addEventListener(type, (event) => log(`${type} ${(event.target as Element)?.tagName}`), true)
+    }
+    new ResizeObserver(() => log('body resized')).observe(document.body)
+}
+
+async function typed(page: Page, field: Locator, words: string): Promise<void> {
+    await page.evaluate(() => {
+        ;(window as unknown as { __log: string[] }).__log.length = 0
+    })
+    await field.pressSequentially(words)
+    const got = await field.inputValue()
+    if (got !== words) {
+        const lines = await page.evaluate(() => (window as unknown as { __log: string[] }).__log)
+        console.log(`PROBE LOST ${JSON.stringify(got)}\n${lines.join('\n')}`)
+    }
+    expect(got).toBe(words)
+}
+
+test.beforeEach(async ({ page }) => {
+    await page.addInitScript(probe)
+    await signIn(page)
+    await page.goto('tickets/ABC-105/plan')
+    await settled(page)
+})
+
+test('probe: the note on the whole plan', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 })
+    const note = page.getByTestId('plan-bar').getByRole('textbox', { name: 'On the whole plan' })
+    const box = await note.boundingBox()
+    await page.mouse.click((box?.x ?? 0) + 8, (box?.y ?? 0) + 8)
+    await expect(note).toBeFocused()
+    await typed(page, note, 'Split the export into a module of its own, and keep the time zone handling as it is in the plan.')
+})
+
+test('probe: a comment on the plan', async ({ page }) => {
+    await select(page, 'owner_timezone()')
+    await page.keyboard.press('ControlOrMeta+Alt+m')
+    const field = page.getByRole('form', { name: 'Comment' }).getByRole('textbox')
+    await expect(field).toBeFocused()
+    await typed(page, field, 'Keep the time zone handling as it is, and say which hour a schedule keeps when the clocks change.')
+})

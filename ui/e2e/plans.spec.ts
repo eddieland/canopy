@@ -430,17 +430,6 @@ test('writing a note on the whole plan never scrolls the page under it', async (
     expect(await scroller.evaluate((element) => element.scrollTop)).toBe(top)
 })
 
-test('a comment typed on the plan keeps every key', async ({ page }) => {
-    await select(page, 'owner_timezone()')
-    await page.keyboard.press('ControlOrMeta+Alt+m')
-    const field = page.getByRole('form', { name: 'Comment' }).getByRole('textbox')
-    await expect(field).toBeFocused()
-    // A key at a time, as the note's test types (issue 2740): a key whose commit React held back would be put back.
-    const words = 'Keep the time zone handling as it is, and say which hour a schedule keeps when the clocks change.'
-    await field.pressSequentially(words)
-    await expect(field).toHaveValue(words)
-})
-
 // The stream would send the list as the journal has it, which has no review of a ticket's plan: the list here is the
 // test's, ABC-105's.
 async function listPlanReview(page: Page) {
