@@ -1678,3 +1678,26 @@ The 13 disagreements listed fall into two patterns:
   allows a `plan` dispatch, as `ready` does.
 - The phase alone: harmless. A disagreement on the phase alone does not count against the row.
 - With both, the row clears the bar: 14 situations, and no disagreement left that is the derivation's.
+
+## 2026-12-19: M38, the blocked row with several open blockers
+
+What the overseer recorded for a ticket only `blocked` held, with two open blockers that both had PRs, which the
+harness left to it. Cited by M38 (#2749).
+
+### Setup
+
+- The journal's `decisions` for the ticket by `decider`, and `health`'s failures, read with `sqlite3 -readonly` on the
+  operator's workspace, canopy 0.17.1.dev3+9b8b346a, from 2026-12-16 18:44 to 2026-12-19 21:26. The numbers are as
+  the operator reported them on #2749.
+
+### What it recorded
+
+- 288 `wait`s from the overseer, one on every tick that ran it, each rationale along the lines of "blocked_by: A, B
+  (two open blockers, cannot stack)": the only move §10's rule leaves, "stack only when exactly one is unresolved".
+- Twice, on 2026-12-17, it left the ticket out, and the tick ended `overseer_failed` with no decision for it.
+- The harness had recorded `wait` for it 6 times, until the first blocker opened a PR.
+
+### Reading
+
+- No disagreement with the rule: every decision the overseer recorded was the `wait` it prescribes. The harness takes
+  the case, and `policy.stacking` `never`, which rules out stacking whatever the blocker's PR, by the same rule.

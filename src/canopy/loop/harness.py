@@ -14,7 +14,8 @@ open on a ticket the harness takes stands while the overseer is not given the ti
 
 The rows it decides are `ROWS`: those it reads from its own journal alone, which need no measurement (§37, The
 evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; `UNLABELED`, an open ticket with
-no queue label the query returned, which it skips; and `BLOCKED`, a ticket with no blocker to stack on, which waits.
+no queue label the query returned, which it skips; and `BLOCKED`, `SEVERAL_BLOCKERS`, and `NOT_STACKING`, a ticket
+with no blocker to stack on, which waits.
 A row that rests on what a connector observed joins them only by a PR citing the measurement that shows the derivation
 right on it; no switch in config turns one on.
 
@@ -32,7 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, TypedDict
 
 from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, records
-from canopy.core.vocab import Decider, Phase, TicketState
+from canopy.core.vocab import Decider, Phase, PrState, TicketState
 from canopy.loop import attention
 
 if TYPE_CHECKING:
@@ -83,6 +84,14 @@ UNLABELED: Final = Row("skip", "open, with no queue label")
 #: disagreement ruled. One with an open blocker's PR, open or closed, stays the overseer's: whether to plan or stack on
 #: it is judgment, and one closed unmerged wants its `needs_author`.
 BLOCKED: Final = Row("wait", "none of its open blockers has a PR to stack on")
+#: The row `blocked` of a ticket with more than one open blocker, whatever their PRs: the overseer stacks only on
+#: exactly one unresolved blocker (§10), so it could only `wait`. On MEASUREMENTS "2026-12-19: M38, the blocked row
+#: with several open blockers", it recorded only that `wait`, and twice failed the tick by leaving it out. One with a
+#: blocker's PR closed unmerged stays the overseer's, for its `needs_author`.
+SEVERAL_BLOCKERS: Final = Row("wait", "more than one open blocker, so none to stack on")
+#: The row `blocked` under `policy.stacking` `never`, which rules out stacking however the blocker's PR looks (§10):
+#: `wait` until it lands. One with a blocker's PR closed unmerged stays the overseer's, as above.
+NOT_STACKING: Final = Row("wait", "policy.stacking is never, so it waits for its blocker to land")
 
 
 @dataclass(frozen=True)
@@ -266,13 +275,14 @@ def _unlabeled(key: str, subjects: Sequence[Derived], queried: AbstractSet[str])
 
 
 def _blocked(ctx: Context, key: str) -> Decision | None:
-    """The harness's `wait` for ticket `key`, which only `blocked` holds for, as `BLOCKED` takes it.
+    """The harness's `wait` for ticket `key`, which only `blocked` holds for, with no blocker it could stack on.
 
-    The derivation found each blocker observed fresh, so each is read here as it was then.
+    That is `BLOCKED`, no open blocker with a PR; `SEVERAL_BLOCKERS`, more than one open blocker; or `NOT_STACKING`,
+    `policy.stacking` `never`. The derivation found each blocker observed fresh, so each is read here as it was then.
 
     Returns:
-        The decision, or None when it is left to the overseer: an open blocker has a PR, which it may plan and stack on
-        or must answer for (§10, §25).
+        The decision, or None when it is left to the overseer: exactly one open blocker has a PR, which it may plan and
+        stack on, or a blocker's PR closed unmerged, which wants its `needs_author` (§10, §25).
     """
     conn = ctx.conn
     seen = records.select(records.ObservedTicket).where("key = ?", key).one(conn)
@@ -284,12 +294,37 @@ def _blocked(ctx: Context, key: str) -> Decision | None:
         if (blocker := records.select(records.ObservedTicket).where("key = ?", b).one(conn)) is not None
         and blocker.state is TicketState.OPEN
     ]
+    if not open_blockers:
+        return None
     # A URL that names no PR is never observed, so nothing could be stacked on it, as the derivation reads it (§30).
-    prs = (u.pr_url for b in open_blockers for u in db.units(conn, b))
-    if not open_blockers or any(url is not None and observe.is_pr_url(url) for url in prs):
+    prs = [
+        u.pr_url
+        for b in open_blockers
+        for u in db.units(conn, b)
+        if u.pr_url is not None and observe.is_pr_url(u.pr_url)
+    ]
+    if not prs:
+        row = BLOCKED
+    elif any(_closed_unmerged(conn, url) for url in prs):
+        return None
+    elif len(open_blockers) > 1:
+        row = SEVERAL_BLOCKERS
+    elif ctx.config.policy.stacking == "never":
+        row = NOT_STACKING
+    else:
         return None
     blockers = ", ".join(open_blockers)
-    return Decision(key, Phase.BLOCKED, BLOCKED.action, f"blocked_by: {blockers}; {BLOCKED.why}")
+    return Decision(key, Phase.BLOCKED, row.action, f"blocked_by: {blockers}; {row.why}")
+
+
+def _closed_unmerged(conn: sqlite3.Connection, url: str) -> bool:
+    """Whether the PR at `url` was last read closed without merging, so its ticket never lands (§10).
+
+    Returns:
+        True for a PR observed `closed`; False for one open, merged, or not observed.
+    """
+    pr = records.select(records.ObservedPr).where("url = ?", url).one(conn)
+    return pr is not None and pr.state is PrState.CLOSED
 
 
 def _stale(subjects: Sequence[Derived]) -> tuple[str, str | None] | None:

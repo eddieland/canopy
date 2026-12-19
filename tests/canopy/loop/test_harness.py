@@ -68,6 +68,10 @@ CLOSED: Final = harness.Decision(KEY, None, "done", "closed: the tracker says it
 UNLABELED: Final = harness.Decision(KEY, None, "skip", "not_labeled: open, with no queue label")
 #: The ticket that blocks KEY in the `blocked` cases.
 BLOCKER: Final = "PROJ-9"
+#: The second ticket that blocks KEY, where it has more than one open blocker.
+OTHER_BLOCKER: Final = "PROJ-8"
+#: OTHER_BLOCKER's PR.
+OTHER_PR: Final = "https://github.com/acme/repo/pull/8"
 #: What the harness records for a ticket blocked by BLOCKER, which has no PR to stack on.
 BLOCKED: Final = harness.Decision(
     KEY,
@@ -376,6 +380,61 @@ def test_a_blocked_ticket_whose_blocker_has_a_pr_is_left_to_the_overseer(
     assert decided(canopy_env) == []
 
 
+@pytest.mark.parametrize("prs", [0, 1, 2])
+def test_a_ticket_with_several_open_blockers_is_the_harnesss_wait_whatever_their_prs(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+    prs: int,
+) -> None:
+    """The overseer stacks only on exactly one unresolved blocker, so it could only wait (DESIGN §10, #2749)."""
+    several_blockers(blocked)
+    for blocker, url in [(BLOCKER, PR), (OTHER_BLOCKER, OTHER_PR)][:prs]:
+        db.set_unit(blocked, blocker, str(canopy_env.root), "repo", pr_url=url)
+        observe_pr(blocked, url=url)
+        check(blocked, "build", "completed", "success")
+    blocked.commit()
+    assert held_rows(canopy_env)[KEY, None] == (Phase.BLOCKED,)
+    why = (
+        "none of its open blockers has a PR to stack on"
+        if prs == 0
+        else "more than one open blocker, so none to stack on"
+    )
+    assert decided(canopy_env) == [
+        harness.Decision(KEY, Phase.BLOCKED, "wait", f"blocked_by: {BLOCKER}, {OTHER_BLOCKER}; {why}"),
+    ]
+
+
+def test_a_ticket_with_several_open_blockers_one_whose_pr_closed_unmerged_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+) -> None:
+    """That blocker never lands, which wants the overseer's `needs_author` (DESIGN §10)."""
+    several_blockers(blocked)
+    db.set_unit(blocked, OTHER_BLOCKER, str(canopy_env.root), "repo", pr_url=OTHER_PR)
+    observe_pr(blocked, url=OTHER_PR)
+    blocked.execute("UPDATE observed_prs SET state = 'closed'")
+    blocked.commit()
+    assert decided(canopy_env) == []
+
+
+def test_a_blocked_ticket_is_the_harnesss_wait_whatever_its_blockers_pr_when_stacking_is_never(
+    canopy_env: CanopyEnv,
+    blocked: sqlite3.Connection,
+) -> None:
+    """`policy.stacking` `never` rules out stacking however the blocker's PR looks (DESIGN §10, #2749)."""
+    canopy_env.configure(canopy_env.shared_file, {"policy": {"stacking": "never"}})
+    db.set_unit(blocked, BLOCKER, str(canopy_env.root), "repo", pr_url=PR)
+    observe_pr(blocked)
+    check(blocked, "build", "completed", "success")
+    blocked.commit()
+    why = "policy.stacking is never, so it waits for its blocker to land"
+    assert decided(canopy_env) == [harness.Decision(KEY, Phase.BLOCKED, "wait", f"blocked_by: {BLOCKER}; {why}")]
+
+    blocked.execute("UPDATE observed_prs SET state = 'closed'")
+    blocked.commit()
+    assert decided(canopy_env) == []
+
+
 def test_a_blocked_ticket_whose_blockers_unit_names_no_pr_is_the_harnesss_wait(
     canopy_env: CanopyEnv,
     blocked: sqlite3.Connection,
@@ -664,6 +723,15 @@ def test_a_ticket_the_harness_decided_is_not_compared_with_the_overseer(
         )
         harness.record(conn, tick_id, str(canopy_env.root), [RUNNING])
     assert phases.compare(conn, tick_id) == []
+
+
+def several_blockers(conn: sqlite3.Connection) -> None:
+    """Make KEY blocked by OTHER_BLOCKER too, observed open, beside BLOCKER."""
+    conn.execute(
+        "UPDATE observed_tickets SET blockers = ? WHERE key = ?",
+        (f'["{BLOCKER}", "{OTHER_BLOCKER}"]', KEY),
+    )
+    observe_ticket(conn, OTHER_BLOCKER, labels={})
 
 
 def decided(env: CanopyEnv) -> list[harness.Decision]:
