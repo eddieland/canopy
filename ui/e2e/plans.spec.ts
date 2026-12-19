@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-import { plan, select, settled, signIn } from './helpers.ts'
+import { expectWhole, plan, select, settled, signIn } from './helpers.ts'
 
 // A ticket's plan on its own page (docs/design/PLANNING.md §25), over the mock journal's ABC-105: its newest plan
 // waits on the operator, with three comments on it, one resolved, and an earlier plan it superseded. The root server's
@@ -45,12 +45,12 @@ test('the foot says open decisions wait under the plan, and goes to them clear o
     const jump = bar.getByRole('button', { name: '1 open decision' })
     const decisions = page.getByRole('region', { name: 'Open decisions' })
     // Said from the top of the page, before any scrolling, while the panel itself is out of sight.
-    await expect(jump).toBeInViewport({ ratio: 1 })
+    await expectWhole(jump)
     await expect(decisions).not.toBeInViewport()
     const header = page.getByRole('heading', { level: 2, name: 'Plan', exact: true }).locator('..')
     // Not under the sticky header, whatever its modes wrap to, nor under the foot, which keeps its height for the line.
     async function inTheClear() {
-        await expect(decisions).toBeInViewport({ ratio: 1 })
+        await expectWhole(decisions)
         await expect(async () => {
             const [head, box, foot] = await Promise.all([header, decisions, bar].map((at) => at.boundingBox()))
             expect(box?.y ?? 0).toBeGreaterThanOrEqual((head?.y ?? 0) + (head?.height ?? 0) - 1)

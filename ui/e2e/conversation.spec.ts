@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { padMessages, settled, signIn } from './helpers.ts'
+import { expectWhole, padMessages, settled, signIn } from './helpers.ts'
 
 test.beforeEach(async ({ page }) => {
     await signIn(page)
@@ -81,8 +81,8 @@ test('wide, a long conversation stays put beside the lists, in the window whole,
     const scroller = page.locator('.page-scroll')
     await scroller.evaluate((el) => el.scrollTo(0, 300))
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(300)
-    await expect(reply).toBeInViewport({ ratio: 1 })
-    await expect(panel.getByRole('heading', { name: 'Conversation' })).toBeInViewport({ ratio: 1 })
+    await expectWhole(reply)
+    await expectWhole(panel.getByRole('heading', { name: 'Conversation' }))
     // The plan's card, which trails this page, is the left column's last panel, so the conversation is beside it too.
     const card = await page.getByTestId('plan-card').boundingBox()
     const beside = await panel.boundingBox()

@@ -502,9 +502,10 @@ def test_the_overseer_cannot_reach_a_host_off_its_allowlist(canary: Canary, rout
 
 def test_the_overseer_reaches_githubs_api(canary: Canary) -> None:
     """A positive control: its MCP servers reach GitHub through its API host."""
-    done = canary.run(f"curl -sS -m 30 -o /dev/null {GITHUB_API_URL}", role=OVERSEER)
+    # srt's own log says why its proxy refused, which curl's "CONNECT tunnel failed, response 403" does not.
+    done = canary.run(f"curl -sS -m 30 -o /dev/null {GITHUB_API_URL}", role=OVERSEER, variables={"SRT_DEBUG": "1"})
 
-    assert done.ok, done.stderr
+    assert done.ok, f"{done.stderr}\nthe host resolves it to {resolved(GITHUB_API_URL)}"
 
 
 @pytest.mark.parametrize(
@@ -858,6 +859,15 @@ def refused(done: procs.Result, route: str) -> bool:
     if route == VIA_PROXY:
         return SRT_REFUSAL in done.stdout
     return done.returncode in {CURL_NO_HOST, CURL_NO_CONNECTION}
+
+
+def resolved(url: str) -> list[str]:
+    """The addresses the host's resolver gives for `url`'s host, as srt's proxy, which dials it from the host, gets."""
+    host = url.removeprefix("https://")
+    try:
+        return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+    except OSError as error:
+        return [str(error)]
 
 
 def tree(root: Path) -> dict[str, bytes | None]:
