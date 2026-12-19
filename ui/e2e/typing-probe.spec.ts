@@ -56,6 +56,29 @@ function probe(): void {
                 }
                 walk((root.current as Fiber).child, 0)
             }
+            queueMicrotask(() => {
+                const after = Number(root.pendingLanes)
+                if ((after & 42) === 0) return
+                const found: string[] = []
+                type Fiber = { lanes: number; childLanes: number; child: Fiber | null; sibling: Fiber | null; tag: number; type: unknown; elementType: unknown; return: Fiber | null }
+                const label = (fiber: Fiber): string => {
+                    const type = (fiber.type ?? fiber.elementType) as { displayName?: string; name?: string; render?: { name?: string } } | string | null
+                    if (typeof type === 'string') return type
+                    return type?.displayName ?? type?.name ?? type?.render?.name ?? `tag${fiber.tag}`
+                }
+                const visit = (fiber: Fiber | null, depth: number): void => {
+                    for (let at = fiber; at !== null && found.length < 12; at = at.sibling) {
+                        if ((at.lanes & 42) !== 0) {
+                            const path: string[] = []
+                            for (let up: Fiber | null = at.return; up !== null && path.length < 6; up = up.return) path.push(label(up))
+                            found.push(`${label(at)}[${at.lanes}] < ${path.join(' < ')}`)
+                        }
+                        if ((at.childLanes & 42) !== 0 && depth < 400) visit(at.child, depth + 1)
+                    }
+                }
+                visit((root.current as Fiber).child, 0)
+                log(`AFTER pending=${after} ${found.join(' || ')}`)
+            })
             log(
                 `COMMIT pending=${pending} suspended=${String(root.suspendedLanes)} pinged=${String(root.pingedLanes)} ${reactProps()}` +
                     (fibers.length > 0 ? ` FIBERS ${fibers.join(' || ')}` : ''),
@@ -137,6 +160,15 @@ function probe(): void {
 }
 
 async function typed(page: Page, field: Locator, words: string): Promise<void> {
+    await page.getByRole('textbox', { name: 'Plan', exact: true }).evaluate((root) => {
+        const w = window as unknown as { __log: string[]; __hooked?: boolean }
+        if (w.__hooked) return
+        w.__hooked = true
+        const editor = (root as unknown as { editor: { on: (name: string, fn: (event: { transaction: { docChanged: boolean; steps: unknown[]; getMeta: (key: string) => unknown } }) => void) => void } }).editor
+        editor.on('transaction', ({ transaction }) =>
+            w.__log.push(`${performance.now().toFixed(1)} PM transaction docChanged=${transaction.docChanged} steps=${transaction.steps.length} ${new Error().stack?.split('\n').slice(2, 9).map((line) => line.trim().replace(/https?:\/\/[^/]+\//gu, '')).join(' < ')}`),
+        )
+    })
     await page.evaluate(() => {
         ;(window as unknown as { __log: string[] }).__log.length = 0
     })
