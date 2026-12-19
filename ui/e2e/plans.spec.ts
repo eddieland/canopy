@@ -423,12 +423,48 @@ test('writing a note on the whole plan never scrolls the page under it', async (
     const box = await note.boundingBox()
     await page.mouse.click((box?.x ?? 0) + 8, (box?.y ?? 0) + 8)
     await expect(note).toBeFocused()
+    await countTransactions(page)
     // Long enough to wrap: the field grows a line as the caret moves to the next.
     const words = 'Split the export into a module of its own, and keep the time zone handling as it is in the plan.'
     await note.pressSequentially(words)
     await expect(note).toHaveValue(words)
+    expect(await transactions(page)).toBe(0)
     expect(await scroller.evaluate((element) => element.scrollTop)).toBe(top)
 })
+
+test('a comment typed on the plan keeps every key', async ({ page }) => {
+    await select(page, 'owner_timezone()')
+    await page.keyboard.press('ControlOrMeta+Alt+m')
+    const field = page.getByRole('form', { name: 'Comment' }).getByRole('textbox')
+    await expect(field).toBeFocused()
+    await countTransactions(page)
+    const words = 'Keep the time zone handling as it is, and say which hour a schedule keeps when the clocks change.'
+    await field.pressSequentially(words)
+    await expect(field).toHaveValue(words)
+    expect(await transactions(page)).toBe(0)
+})
+
+// Counts the transactions the plan's editor dispatches from here on, for `transactions`. Typing in the note or a
+// comment changes nothing in the plan, so it dispatches none: one for each key, from the selection's bubble, queued a
+// render behind every key until React took the run for a loop and dropped a key (issue 2740), now and then, so a
+// test that only reads the field back catches it rarely. This catches it every time.
+async function countTransactions(page: Page) {
+    await plan(page).evaluate((root) => {
+        const counted = root as typeof root & {
+            editor: { on: (event: 'transaction', listener: () => void) => void }
+            transactions?: number
+        }
+        counted.transactions = 0
+        counted.editor.on('transaction', () => {
+            counted.transactions = (counted.transactions ?? 0) + 1
+        })
+    })
+}
+
+// How many transactions the plan's editor dispatched since `countTransactions`.
+function transactions(page: Page): Promise<number> {
+    return plan(page).evaluate((root) => (root as typeof root & { transactions?: number }).transactions ?? 0)
+}
 
 // The stream would send the list as the journal has it, which has no review of a ticket's plan: the list here is the
 // test's, ABC-105's.
