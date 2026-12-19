@@ -16,7 +16,7 @@ import click
 from canopy.cli import attachments as attachments_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
-from canopy.core import conversation, epic_findings, epic_outline, epic_reviews, epics, outbox, plans
+from canopy.core import conversation, epic_findings, epic_merges, epic_outline, epic_reviews, epics, outbox, plans
 from canopy.core.items import age
 from canopy.core.vocab import PlanStatus, RunStatus
 from canopy.infra import logs
@@ -240,6 +240,39 @@ def cmd_epic_remove(click_ctx: click.Context, ref: str, keys: tuple[str, ...]) -
         extra={"epic": epic_id, "keys": removed, "channel": CLI},
     )
     click.echo(f"Removed {', '.join(removed)} from epic:{epic_id}.")
+    return 0
+
+
+@epic_group.command("revise")
+@click.argument("ref", metavar="epic:N")
+@click.pass_context
+def cmd_epic_revise(click_ctx: click.Context, ref: str) -> int:
+    """Ask epic epic:N's planner to bring its plan up to date with what merged and what was found (DESIGN §43).
+
+    Writes your message to the epic for you, naming each member's PR merged since you approved its plan and the
+    findings still open: the next tick starts its plan run, which reads the merged work and proposes a revision where
+    the plan is behind it. The revision waits on your approval, as any plan does.
+    """
+    epic_id = _epic(ref, "revise")
+    ctx = open_context(click_ctx)
+    if epics.get(ctx.conn, epic_id) is None:
+        raise CliError(f"epic revise refused (unknown_epic): canopy has no epic:{epic_id}")
+    asked = epic_merges.revision_ask(ctx.conn, epic_id)
+    if asked is None:
+        raise CliError(
+            f"epic revise refused (nothing_new): nothing merged since you approved epic:{epic_id}'s plan, and no "
+            f"finding is open; `canopy reply epic:{epic_id}` asks for any other change",
+        )
+    subject = conversation.Ref(conversation.EPIC, str(epic_id))
+    try:
+        recorded = conversation.reply(ctx.conn, subject, asked, channel=CLI)
+    except conversation.Refused as r:
+        raise CliError(f"epic revise refused ({r.guard}): {r.reason}") from None
+    logs.for_tick(None).info("epic revision asked", extra={"epic": epic_id, "message_id": recorded.message_id})
+    click.echo(f"Recorded message {recorded.message_id} on epic:{epic_id}, asking for a revision:")
+    for line in asked.splitlines():
+        click.echo(f"    {line}" if line else "")
+    replied(ctx, epic_id)
     return 0
 
 
