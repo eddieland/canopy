@@ -154,6 +154,7 @@ def test_an_entry_not_yet_designed_and_a_provisional_contract_are_read() -> None
     assert outline.provisional == {"C1"}
     assert read().provisional == frozenset()
     assert read(edited("- **C1.** The store's", "- **C1.** **Provisional:** the store's")).provisional == {"C1"}
+    assert read(edited("- **C1.** The store's", "- **C1.** Provisional. The store's")).provisional == frozenset()
     assert read(edited("- Trivial: no\n", "- Trivial: no\n- Designed: yes\n")).entries["B1"].designed
 
 

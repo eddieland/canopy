@@ -238,7 +238,7 @@ _LIST_SEPARATOR: Final = re.compile(r"\s*,\s*")
 _NONE: Final = frozenset({"none", "-", "—", "n/a"})
 _REPO: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 #: How a contract's text opens when the plan marks it provisional.
-_PROVISIONAL: Final = re.compile(r"(?:\*\*|_|\*)?provisional(?:\*\*|_|\*)?\s*[:.]", re.IGNORECASE)
+_PROVISIONAL: Final = re.compile(r"(?:\*\*|_|\*)?provisional(?:\*\*|_|\*)?\s*:", re.IGNORECASE)
 
 
 def _sections(text: str) -> dict[str, list[str]]:
