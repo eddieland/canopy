@@ -18,7 +18,6 @@ import { applyEdit, continueList, toggleCodeBlock, toggleLinePrefix, toggleMark 
 import type { Edit, Selection } from '@/lib/markdown-edit'
 import { isApple } from '@/lib/send-key'
 import { ariaKeys, isPressed, keysLabel } from '@/lib/shortcut'
-import { probe } from '@/lib/probe'
 import { cn } from '@/lib/utils'
 
 const APPLE = isApple(navigator.userAgent)
@@ -123,7 +122,6 @@ export function MarkdownField({
     const showsText = preview !== 'tab' || !previewing
     const showsPreview = preview === 'live' || (preview === 'tab' && previewing)
     const dictation = useDictation(insertHeard)
-    probe(`MF render len=${value.length}`)
 
     useLayoutEffect(() => {
         const selection = pending.current
@@ -244,12 +242,7 @@ export function MarkdownField({
                     hidden={!showsText}
                     // Committed within the key's own event, as the plan's note is (issue 2740): a commit held back
                     // past it, as by the outlet's view transition, has React put the old value back, losing the key.
-                    onChange={(event) => {
-                        const next = event.target.value
-                        probe(`MF onChange len=${next.length} prop=${value.length}`)
-                        flushSync(() => onValueChange(next))
-                        probe(`MF flushed dom=${event.target.value.length}`)
-                    }}
+                    onChange={(event) => flushSync(() => onValueChange(event.target.value))}
                     onKeyDown={keyDown}
                     className={cn(
                         'block field-sizing-content w-full resize-none bg-transparent px-2.5 outline-none',

@@ -19,7 +19,6 @@ import { COMMENT_LABELS, withLabel } from '@/lib/plan-comment-labels'
 import { changeRequest, MAX_COMMENT, MAX_REQUEST } from '@/lib/plan-threads'
 import type { PlanThread } from '@/lib/plan-threads'
 import { useSendKeys } from '@/lib/send-key'
-import { probe } from '@/lib/probe'
 import { cn } from '@/lib/utils'
 
 // What the `planner read` chip means, in its tip.
@@ -259,14 +258,7 @@ export function AskForChanges({
                 rows={1}
                 value={note}
                 maxLength={MAX_REQUEST}
-                onChange={(event) => {
-                    probe(`AFC onChange len=${event.target.value.length} prop=${note.length}`)
-                    flushSync(() => {
-                        probe('AFC in flushSync')
-                        setNote(event.target.value)
-                    })
-                    probe(`AFC flushed dom=${event.target.value.length}`)
-                }}
+                onChange={(event) => flushSync(() => setNote(event.target.value))}
                 placeholder="A note on the whole plan"
                 className={cn(
                     'field-sizing-content max-h-32 min-h-8 min-w-32 flex-1 resize-none py-1',
