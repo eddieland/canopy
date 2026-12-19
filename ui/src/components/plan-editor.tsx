@@ -89,6 +89,21 @@ const NO_DECISIONS: readonly PlanDecision[] = []
 const NO_PICKS: ReadonlyMap<number, string> = new Map()
 // The selection's bubble, by its key, so opening a comment can hide it.
 const BUBBLE = new PluginKey('planBubble')
+// Where the selection's bubble sits, made once for the page's life, as `bubbleParent` is. `BubbleMenu` sends the
+// editor a transaction each time either is a new value, and inline in the JSX each render made a new one: every key
+// typed in the note or a comment then queued another render behind it, and after 50 in a row React took them for a
+// loop and threw on the next key's update, which lost that key (issue 2740).
+// Fixed, so a bubble over a passage below the window never makes the window scroll: the window would scroll back as the
+// bubble hides, under a click on the toolbar's Comment.
+const BUBBLE_OPTIONS = { placement: 'top', strategy: 'fixed' } as const
+
+// The bubble goes on the body, since a fixed element is placed from its nearest container, not the window, and the
+// frame is one (`@container`): under it, the bubble landed off by the frame's place on the page, over the rail. Over
+// the sticky header and foot, as a float is.
+function bubbleParent(): HTMLElement {
+    return document.body
+}
+
 // How far below the top of the page the editor keeps what it scrolls into view, in pixels: the sticky header's height,
 // its label's line and the toolbar's under it, and a little air. A passage's highlight keeps the same as its scroll
 // margin (`.plan-comment`).
@@ -674,13 +689,8 @@ export function PlanEditor({
                         <BubbleMenu
                             editor={editor}
                             pluginKey={BUBBLE}
-                            // Fixed, so a bubble over a passage below the window never makes the window scroll: the
-                            // window would scroll back as the bubble hides, under a click on the toolbar's Comment.
-                            // On the body, since a fixed element is placed from its nearest container, not the
-                            // window, and the frame is one (`@container`): under it, the bubble landed off by the
-                            // frame's place on the page, over the rail. Over the sticky header and foot, as a float is.
-                            options={{ placement: 'top', strategy: 'fixed' }}
-                            appendTo={() => document.body}
+                            options={BUBBLE_OPTIONS}
+                            appendTo={bubbleParent}
                             className="z-20 rounded-md border border-edge bg-surface p-0.5 shadow-float"
                             data-testid="plan-bubble"
                         >
