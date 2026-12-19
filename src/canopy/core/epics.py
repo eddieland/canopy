@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, epic_changes, epic_outline, plans, records
@@ -23,7 +23,7 @@ from canopy.core.vocab import EpicSourceKind, PlannerApproval, PlanSetting, Plan
 from canopy.infra import lock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
     from pathlib import Path
 
@@ -118,6 +118,8 @@ class Approved:
     change: epic_outline.Change | None
     #: The members the change reached, each way (DESIGN §43, When its plan changes); none for a first plan.
     reached: epic_changes.Reached
+    #: The entries each member the plan names was registered against by this approval, by key.
+    registered: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
 
 
 #: What builds the `epic.changed` event from the plan approved, its change, and the members it reached (DESIGN §20).
@@ -474,7 +476,9 @@ def approve(
     What it changed from the plan approved before it meets each member it reaches where it stands
     (`epic_changes.reach`), in the same transaction, under the dispatch lock, so no dispatch decides between the two;
     `event`, given what reached any member, builds the `epic.changed` event recorded with it, the operator's one word
-    of it (DESIGN §20).
+    of it (DESIGN §20). Each member the breakdown names in an entry's `Members` is then registered against every entry
+    that names it, in place of its entries before, as `add --entry` registers one: the operator's approval is their
+    word for it, and a member the plan names none of keeps its entries.
 
     Returns:
         The plan approved, what it changed from the plan approved before it, and the members that reached.
@@ -483,8 +487,9 @@ def approve(
         Refused: `inside_run` inside a tick or a run, `unknown_epic` for no such epic, `planning` while a
             plan run of it runs, `no_plan` when no plan waits on the operator, `unreadable_plan` when its file is not
             a plan, `stale` when it is not the file `read_sha256` names, `bad_outline` when its ids or breakdown
-            cannot be read, `approved_changed` when an earlier approved plan's copy is not what was approved, and
-            `reused_id` for an id an earlier approval dropped.
+            cannot be read, `not_member` when its breakdown names as fulfilling an entry a ticket that is not a
+            member, `approved_changed` when an earlier approved plan's copy is not what was approved, and `reused_id`
+            for an id an earlier approval dropped.
         PlanFileError: the approved copy could not be written: the epic's directory is not the operator's own.
     """
     conversation.check_operator()
@@ -509,6 +514,8 @@ def approve(
             outline = epic_outline.read(reading.text, repos=repos)
         except epic_outline.OutlineError as e:
             raise Refused("bad_outline", f"epic:{epic_id}'s plan cannot be read: {e.reason}") from None
+        named = epic_outline.registered(outline)
+        held = _named_members(conn, epic_id, named)
         earlier = _approved_outlines(conn, state_dir, epic_id)
         change = epic_outline.compare(earlier[-1], outline) if earlier else None
         if earlier:
@@ -531,7 +538,9 @@ def approve(
             built = event(approved, change, reached) if event is not None and reached.any() else None
             if built is not None:
                 db.record_event(conn, built)
-    return Approved(plan=approved, change=change, reached=reached)
+        # After the change is met: a member is reached by the entries it was registered against when it was planned.
+        _register_named(conn, held, named)
+    return Approved(plan=approved, change=change, reached=reached, registered=named)
 
 
 def approved_outline(
@@ -793,6 +802,40 @@ def _entries(
     if unknown:
         raise Refused("unknown_entry", f"the approved plan of epic:{epic_id} has no {', '.join(unknown)}")
     return named
+
+
+def _named_members(
+    conn: sqlite3.Connection,
+    epic_id: int,
+    named: Mapping[str, object],
+) -> dict[str, records.EpicMember]:
+    """Return the membership of each ticket a plan of epic `epic_id` names as fulfilling an entry, by key.
+
+    Returns:
+        Every member of the epic, by key.
+
+    Raises:
+        Refused: (`not_member`) the plan names a ticket that is not a member: it registers members, never makes one.
+    """
+    held = {m.ticket_key: m for m in members_of(conn, epic_id)}
+    strangers = [k for k in named if k not in held]
+    if strangers:
+        raise Refused(
+            "not_member",
+            f"the plan names {', '.join(strangers)} as fulfilling its entries, and none is a member of "
+            f"epic:{epic_id}: add each (canopy epic add epic:{epic_id} KEY), or take it out of the plan",
+        )
+    return held
+
+
+def _register_named(
+    conn: sqlite3.Connection,
+    held: Mapping[str, records.EpicMember],
+    named: Mapping[str, AbstractSet[str]],
+) -> None:
+    """Register each member a plan names, `named`, against its entries there; `held` is every member, by key."""
+    for key, entries in named.items():
+        _register(conn, held[key], entries)
 
 
 def _add_members(

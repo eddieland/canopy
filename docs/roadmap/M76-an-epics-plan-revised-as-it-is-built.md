@@ -76,5 +76,7 @@ opens `Provisional:`, read from the outline and named by `canopy show epic:N`; t
 use each. An epic submitted from what exists, `canopy epic submit --member KEY --branch [REPO:]BRANCH --pr URL`: its
 tickets in flight become members in the same act, within `policy.max_epic_tickets`, and the branches and merged PRs
 are kept (migration 0053); its plan runs read each member's branches, PRs, and current plan, copied into the desk, and
-the branches and PRs it was begun from. Chosen conservatively, for the operator to change: the web form names none of
-them yet.
+the branches and PRs it was begun from. Members registered by the plan as it is approved: an entry's `Members:` line
+names the members that fulfil it, and the approval registers each against every entry naming it. Chosen
+conservatively, for the operator to change: the web form names none of what an epic is begun from yet, and a plan
+naming a ticket that is not a member is refused (`not_member`) rather than making it one.
