@@ -472,5 +472,8 @@ def test_the_next_plan_run_reads_the_open_findings_and_an_approval_settles_them(
     prompt = epic_starts.prompt_file(Path(log)).read_text()
     assert "## What its tickets found" in prompt
     assert f"- R1, from {KEY}'s run 1: Restarts lose one." in prompt
-    assert operator("plan", "epic:1", "--approve") == 0
+    approved = scenario.operator("plan", "epic:1", "--approve")
+    assert "  changed: R1\n" in approved.out
+    assert f"  R1 answers the findings of {KEY} run 1\n" in approved.out
+    assert "Settled 1 finding against the plan before." in approved.out
     assert epic_findings.open_of(scenario.conn, 1) == []

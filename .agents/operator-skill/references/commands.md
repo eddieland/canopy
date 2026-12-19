@@ -68,7 +68,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy skill [NAME] [--install [DIR]]` | Prints this skill's SKILL.md, or with NAME one reference (`canopy skill attention`); `--install` saves the whole skill in `DIR/canopy/`, `~/.agents/skills` by default. |
 | `canopy attach REF FILE [--name NAME]` | Gives a ticket's, `task:N`'s, or `epic:N`'s runs a UTF-8 text file (stdin with `-`), read as data. A ticket no tick has seen takes one too, for its first run. |
 | `canopy detach REF NAME` | Removes an attachment: later runs lose it, a running one keeps its copy. |
-| `canopy epic submit TEXT` | Hands canopy work that spans several tickets; `epic add epic:N KEY...` and `remove` set its members, `epic list` lists them. |
+| `canopy epic submit TEXT` | Hands canopy work that spans several tickets, `--member KEY`, `--branch`, `--pr` for work already under way; `epic add epic:N KEY...` and `remove` set its members, `epic list` lists them. `canopy plan epic:N --approve` approves its plan, `--keep KEY` or `--keep-all` keeping members' approved plans the change would hold. |
 | `canopy archive DIR [--conversations]` | Exports every plan, with its prompt, approval, and your comments, into DIR, for a private repository of plans. |
 | `canopy doctor` | Checks what a first tick needs (config, git, treehouse, the runtime, clones, sinks, sandbox), with a fix for each; `--json`. |
 | `canopy health [--days N]` | How ticks and runs ended, the newest failures, what the guards refused, and run times against timeouts; `--json`. |

@@ -144,6 +144,36 @@ def test_an_approved_plans_implement_waits_until_the_operator_approves_it_again(
     assert scenario.run(IMPLEMENT, worker=pushes()).status is RunStatus.DONE
 
 
+def test_a_revision_keeps_the_held_members_plans_in_the_same_act(scenario: Scenario, git_pool: GitPool) -> None:
+    """`--keep KEY` approves the epic's plan and keeps that member's approved plan, its implement free (M76 stage 3)."""
+    assert git_pool.slots
+    approved_epic(scenario, (KEY, "B2"))
+    assert scenario.run(PLAN, worker=planner_does(plan=TEXT)).status is RunStatus.DONE
+    scenario.operator("plan", KEY, "--approve")
+    scenario.operator("reply", "epic:1", "The store is written to as well.")
+    epic_planned(scenario.env, C1_CHANGED)
+    approved = scenario.operator("plan", "epic:1", "--approve", "--keep", KEY)
+    assert f"Approved plans kept as they are, their implements free, each told at its next run: {KEY}" in approved.out
+    assert "Implements held" not in approved.out
+    assert epic_changes.held(scenario.conn, KEY) is None
+    assert epic_changes.pending(scenario.conn, KEY) is None
+    assert scenario.run(IMPLEMENT, worker=pushes()).status is RunStatus.DONE
+
+
+def test_keep_all_keeps_every_held_member_and_a_ticket_takes_no_keep(scenario: Scenario, git_pool: GitPool) -> None:
+    """`--keep-all` keeps each member the change would hold; `--keep` on a ticket's plan is refused."""
+    assert git_pool.slots
+    approved_epic(scenario, (KEY, "B2"))
+    assert scenario.run(PLAN, worker=planner_does(plan=TEXT)).status is RunStatus.DONE
+    scenario.operator("plan", KEY, "--approve")
+    refused = scenario.operator("plan", KEY, "--approve", "--keep", KEY, code=2)
+    assert "--keep and --keep-all are for an epic's plan" in refused.err
+    scenario.operator("reply", "epic:1", "The store is written to as well.")
+    epic_planned(scenario.env, C1_CHANGED)
+    scenario.operator("plan", "epic:1", "--approve", "--keep-all")
+    assert epic_changes.held(scenario.conn, KEY) is None
+
+
 def test_asking_for_a_new_plan_lifts_the_hold_and_the_planner_is_told(scenario: Scenario, git_pool: GitPool) -> None:
     """The held plan is superseded by the operator's ask; the plan run it starts hears the ids, and plans anew."""
     assert git_pool.slots

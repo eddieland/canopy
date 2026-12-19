@@ -93,8 +93,8 @@ def test_the_operator_approves_the_plan_as_its_file_stands(
 @pytest.mark.parametrize(
     ("args", "said"),
     [
-        (("--skip",), "an epic's plan takes --approve alone"),
-        (("--approve", "--message", "ok"), "an epic's plan takes --approve alone"),
+        (("--skip",), "an epic's plan takes --approve, with --keep or --keep-all"),
+        (("--approve", "--message", "ok"), "an epic's plan takes --approve, with --keep or --keep-all"),
     ],
 )
 def test_an_epic_s_plan_takes_approve_alone(

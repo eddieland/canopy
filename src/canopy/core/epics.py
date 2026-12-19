@@ -120,6 +120,9 @@ class Approved:
     reached: epic_changes.Reached
     #: The entries each member the plan names was registered against by this approval, by key.
     registered: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
+    #: The members the change held whose approved plans the operator kept settled by the same approval, which left
+    #: their `implement` free: in `reached.held` too.
+    kept: Sequence[str] = ()
 
 
 #: What builds the `epic.changed` event from the plan approved, its change, and the members it reached (DESIGN §20).
@@ -465,6 +468,7 @@ def approve(
     dispatch_lock: Path,
     read_sha256: str | None = None,
     event: ChangedEvent | None = None,
+    keep: AbstractSet[str] | None = frozenset(),
 ) -> Approved:
     """Approve epic `epic_id`'s waiting plan, as its file stands, the operator's edits included (§43).
 
@@ -476,7 +480,9 @@ def approve(
     What it changed from the plan approved before it meets each member it reaches where it stands
     (`epic_changes.reach`), in the same transaction, under the dispatch lock, so no dispatch decides between the two;
     `event`, given what reached any member, builds the `epic.changed` event recorded with it, the operator's one word
-    of it (DESIGN §20). Each member the breakdown names in an entry's `Members` is then registered against every entry
+    of it (DESIGN §20). `keep` names the members whose approved plans the operator keeps as they are, None for every
+    one: each the change held (`epic_changed`) is approved again in the same act, so a revision costs one approval, not
+    one per member. Each member the breakdown names in an entry's `Members` is then registered against every entry
     that names it, in place of its entries before, as `add --entry` registers one: the operator's approval is their
     word for it, and a member the plan names none of keeps its entries.
 
@@ -533,14 +539,16 @@ def approve(
         )
         [approved] = update.where("id = ?", current.id).returned(conn)
         reached = epic_changes.Reached()
+        kept: list[str] = []
         if change is not None:
             reached = epic_changes.reach(conn, epic_id, change, before=earlier[-1], after=outline)
+            kept = _keep_held(conn, reached.held, keep)
             built = event(approved, change, reached) if event is not None and reached.any() else None
             if built is not None:
                 db.record_event(conn, built)
         # After the change is met: a member is reached by the entries it was registered against when it was planned.
         _register_named(conn, held, named)
-    return Approved(plan=approved, change=change, reached=reached, registered=named)
+    return Approved(plan=approved, change=change, reached=reached, registered=named, kept=tuple(kept))
 
 
 def approved_outline(
@@ -826,6 +834,19 @@ def _named_members(
             f"epic:{epic_id}: add each (canopy epic add epic:{epic_id} KEY), or take it out of the plan",
         )
     return held
+
+
+def _keep_held(conn: sqlite3.Connection, held: Sequence[str], keep: AbstractSet[str] | None) -> list[str]:
+    """Approve again the plans of the members of `held` that `keep` names, None for every one: the operator's word.
+
+    Returns:
+        The members whose plans it kept, in `held`'s order.
+    """
+    kept = [k for k in held if keep is None or k in keep]
+    for key in kept:
+        # Their word, in this act, that its approved plan still fits the epic's plan approved now.
+        epic_changes.approved(conn, key)
+    return kept
 
 
 def _register_named(
