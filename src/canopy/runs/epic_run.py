@@ -251,7 +251,8 @@ def _desk_files(ctx: Context, run: records.EpicRun, current: records.EpicPlan | 
     """Return the files the desk starts with: the epic's current plan, as the plan this run replaces and as its file.
 
     Read bounded and never through a link, as any plan is (DESIGN §25); one that is no longer a plan is left out. The
-    plan's file starts as that plan, which the planner edits; a first plan's starts with none. Beside them, the copies
+    plan's file starts as that plan, which the planner edits; a first plan's starts with none. Beside them, each
+    member's current plan, as its prompt names it, and the copies
     of the epic's attachments its prompt names that it still holds, read again against their hashes (§22).
 
     Returns:
@@ -265,6 +266,10 @@ def _desk_files(ctx: Context, run: records.EpicRun, current: records.EpicPlan | 
         reading = plans.read(epics.plan_path(ctx.state_dir, run.epic_id, current.run_id))
         if reading.text is not None:
             found = {plans.REPLACED: reading.text, plans.WRITTEN: reading.text}
+    # Each member's plan, as the work already begun its prompt names (DESIGN §43).
+    for member in epics.in_flight(ctx.conn, ctx.state_dir, run.epic_id):
+        if member.plan is not None:
+            found[epics.member_plan_file(member.key)] = member.plan
     subject = conversation.Ref(conversation.EPIC, str(run.epic_id))
     try:
         attached = attachments.copies(ctx.conn, ctx.state_dir, subject, run.started_at)
