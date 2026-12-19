@@ -1,7 +1,7 @@
 import { MessageSquarePlus, Send, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import type { KeyboardEvent, ReactNode, Ref, SubmitEvent } from 'react'
+import { flushSync } from 'react-dom'
 
 import { Age } from '@/components/age'
 import { Disclosure } from '@/components/disclosure'
