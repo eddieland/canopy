@@ -52,7 +52,10 @@ def test_a_review_is_asked_shown_and_withdrawn(
     ticket(conn, "PROJ-1", pr=1, ended=PrState.MERGED)
     ticket(conn, "PROJ-2", pr=2, ended=PrState.MERGED)
     review("--notes", "  the session contract  ")
-    assert "Asked for a close-out review of epic:1: the next tick starts it." in capsys.readouterr().out
+    assert (
+        "Asked for a close-out review of epic:1: recorded, and no tick starts it yet (not built)."
+        in capsys.readouterr().out
+    )
     asked = epic_reviews.open_request(conn, 1)
     assert asked is not None
     assert (asked.notes, asked.asked_channel, asked.run_id) == ("the session contract", "cli", None)

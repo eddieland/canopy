@@ -118,6 +118,7 @@ Status: superseded by M76 (2026-12-18). M76 keeps what is built here and takes o
 runs real work through; the close-out's review run is on the deferred list.
 Learned: no real epic ran in the six weeks it could have. The operator sometimes knows the design up front, and as
 often finds it by building, a schema changed by a PR far down the chain; "approved once" suits only the first. They
-went on writing a design doc by hand and carrying it between agent sessions. Filing runs, trivial members,
-suggestions, and the close-out's ask were each built before the plain loop had been used once.
+went on writing a design doc by hand and carrying it between agent sessions. As likely a cause, and untested: what
+starting an epic costs, for work already under way. Filing runs, trivial members, suggestions, and the close-out's ask
+were each built before the plain loop had been used once. Accept's live check never ran; it is SCENARIOS S93.
 Next: M76 builds one piece at a time, each used on real work before the next; R28 is amended.

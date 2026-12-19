@@ -192,14 +192,14 @@ def cmd_epic_remove(click_ctx: click.Context, ref: str, keys: tuple[str, ...]) -
 @epic_group.command("review")
 @click.argument("ref", metavar="epic:N")
 @click.option("--notes", metavar="TEXT", help="What the reviewer should look at most, your words to it.")
-@click.option("--withdraw", is_flag=True, help="Withdraw the ask before a tick starts its review.")
+@click.option("--withdraw", is_flag=True, help="Withdraw the ask.")
 @click.pass_context
 def cmd_epic_review(click_ctx: click.Context, ref: str, notes: str | None, *, withdraw: bool) -> int:
     """Ask for one review of every member's merged PRs together, read with epic epic:N's plan (DESIGN §43).
 
     It looks for defects at the seams between members that no PR's own review saw. Asked only once every member's
-    PRs have merged; the next tick starts it. Its findings stay in canopy, on the epic, and nothing is posted:
-    `canopy show epic:N` shows them.
+    PRs have merged. The ask is recorded and no tick starts a review for it yet: the review run is not built (ROADMAP,
+    deferred). Its findings will stay in canopy, on the epic, and nothing is posted.
     """
     epic_id = _epic(ref, "review")
     if withdraw and notes is not None:
@@ -221,7 +221,7 @@ def cmd_epic_review(click_ctx: click.Context, ref: str, notes: str | None, *, wi
         "epic review asked",
         extra={"epic": epic_id, "request": asked.id, "channel": CLI},
     )
-    click.echo(f"Asked for a close-out review of epic:{epic_id}: the next tick starts it.")
+    click.echo(f"Asked for a close-out review of epic:{epic_id}: recorded, and no tick starts it yet (not built).")
     return 0
 
 
@@ -300,7 +300,7 @@ def _show_close_out(ctx: Context, epic_id: int) -> None:
     if latest.withdrawn_at is not None:
         click.echo(f"  withdrawn {age(latest.withdrawn_at)} ago")
     elif latest.run_id is None:
-        click.echo(f"  waiting for the next tick; `canopy epic review epic:{epic_id} --withdraw` withdraws it")
+        click.echo(f"  recorded, no tick starts it yet; `canopy epic review epic:{epic_id} --withdraw` withdraws it")
     else:
         click.echo(f"  run {latest.run_id}")
     if latest.notes:

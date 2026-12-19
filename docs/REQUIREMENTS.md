@@ -367,7 +367,8 @@ tracker epic.
 2026-12-18: M67 built most of this and the operator ran no epic through it. "Approved once" fits only some of their
 work. Sometimes they know what they want up front, and the plan settled first is right. As often the design is found by
 building: a PR far down the chain forces a change to it, a schema say, or they know what they want only once a first
-version exists. An epic must serve both. They still write a design doc by hand, or tickets specific enough
+version exists. An epic must serve both, and one must be cheap to begin from work already under way: that cost is as
+likely why none ran. They still write a design doc by hand, or tickets specific enough
 to stand in for one, and carry what one agent session found to another. The operator wants an agent to own the shared
 plan and revise it as the work teaches, with what a ticket's worker found reaching that agent without the operator
 carrying it, and the plan kept true to what was built without their having to remember to (M76). Approval stays theirs.

@@ -152,6 +152,14 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   drafts, and the notes recorded. Note a call the tool refused and what the agent did next, an agent that printed a
   result instead, and one that went on working after its call was taken.
 
+### Epics
+
+- **S93. An epic planned first** (M67, never run). One epic of three tickets, planned before any of them exists, at
+  least one filed by the operator and registered after its plan is approved. Expect its plan approved once, each
+  member's plan citing its `R`s and the contracts, and the first member's PR providing a contract the second's uses.
+  Change the epic's plan after the first merges: expect the merged member left alone, the second's proposed plan
+  marked stale, and `epic.changed` heard once.
+
 ### Several repositories
 
 - **S14. A joint run** (M7). A ticket that touches two repositories. Expect one run to open two PRs that link each
