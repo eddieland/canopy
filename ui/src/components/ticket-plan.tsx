@@ -40,6 +40,7 @@ import { printLine } from '@/lib/plan-print'
 import { approvedChanged, approveLabel, epicHeld, epicHeldNote, planNeededWhy, planWaits } from '@/lib/plan-state'
 import { fromServer, MAX_NOTES, movedAnchors, threadChanges, unread } from '@/lib/plan-threads'
 import type { PlanThread, ThreadChange } from '@/lib/plan-threads'
+import { probe } from '@/lib/probe'
 import { isApple } from '@/lib/send-key'
 import { ariaKeys, isPressed, keysLabel } from '@/lib/shortcut'
 
@@ -271,6 +272,7 @@ function NewestPlan({
         const moved = new Map(movedAnchors(fromServer(seen), held).map((thread) => [thread.id, thread.anchor]))
         setHeld(saved.map((thread) => Object.assign(thread, { anchor: moved.get(thread.id) ?? thread.anchor })))
     }
+    probe(`NP render held=${held.length} seenSame=${seen === plans.threads} busy=${busy}`)
     const status = newest.plan.status
     const editable = plans.planning === null && (status === 'proposed' || status === 'approved')
     const dirty = markdown !== text
