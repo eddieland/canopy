@@ -506,6 +506,26 @@ def test_a_required_check_not_reported_at_the_head_holds_the_pr_at_ci_running(
     assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING,)
 
 
+@pytest.mark.parametrize(("conclusion", "ended"), [("success", "green_unreviewed"), ("failure", "ci_red")])
+def test_once_the_checks_it_requires_ended_a_stage_left_pending_holds_nothing(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    conclusion: str,
+    ended: str,
+) -> None:
+    """A build aborted leaves its stages' statuses pending; the check it requires gave its verdict (#2746)."""
+    unit(canopy_env, observed)
+    observe_pr(observed)
+    check(observed, conclusion=conclusion)
+    check(observed, "stage/test", "in_progress", None)
+    observed.commit()
+    red = (phases.Phase.CI_RED,) if conclusion == "failure" else ()
+    assert derived(canopy_env)[1].phases == (phases.Phase.CI_RUNNING, *red)
+    # With no check required, a stage still pending holds it as before; required, the build's own check ends it.
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"build": {"required": True}}}}})
+    assert derived(canopy_env)[1].phases == (phases.Phase(ended),)
+
+
 def test_a_failure_the_ci_cursor_has_passed_is_not_ci_red(canopy_env: CanopyEnv, observed: sqlite3.Connection) -> None:
     observe_pr(observed)
     unit(canopy_env, observed, ci=str(check(observed, conclusion="failure")))

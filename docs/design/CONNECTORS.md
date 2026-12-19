@@ -119,9 +119,11 @@ gate says of itself, its writer's text, is shown to the operator alone and read 
 shown apart from CI too, pending, passed, or failed; pending it asks nothing, and failed it is named as a gate's
 failure is, unless the map counts its failure as CI's: then it fails as CI does, though pending it still holds
 nothing. A failure is the operator's by default, as a recommended test may fail for reasons no code fix answers. A CI
-check the map requires holds a unit at `ci_running` until it reports at the head, so CI not yet started is not green.
-One unnamed that stalls a PR long after the rest finished, or one required that never reports, raises `check_stuck`
-(§14): it only asks, and the role stays the operator's. The map names the exceptions, not the CI: a job left off a list
-of CI would hide a red build, while a check left off this one holds a PR where the operator sees it waiting. Rejected:
-branch protection's required checks (reading them needs admin, and one can be the human check); a time past which a
-pending check counts as human (a slow build crosses any threshold).
+check the map requires holds a unit at `ci_running` until it reports at the head, so CI not yet started is not green;
+once every check it requires has completed there, the build has given its verdict, and a check pending beside them,
+as an aborted build leaves its stages, holds nothing. A unit held at `ci_running` with nothing at its head changing
+for an hour, by a check that is not CI, a required one misnamed, or a build aborted, lost, or never started, raises
+`check_stuck` (§14): it only asks, and the role stays the operator's. The map names the exceptions, not the CI: a
+job left off a list of CI would hide a red build, while a check left off this one holds a PR where the operator sees
+it waiting. Rejected: branch protection's required checks (reading them needs admin, and one can be the human check);
+a time past which a pending check counts as human (a slow build crosses any threshold).

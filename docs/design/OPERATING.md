@@ -657,13 +657,13 @@ run failed, and `plan_review` and `plan_changed` while a plan waits on the opera
 approved; and five the overseer never recorded: `ticket_changed`, while a ticket's text is not what it was when its
 plan was approved (§25), `epic_changed`, while a change of its epic's plan holds a member's `implement` (§43),
 `epic_drift`, while a member's plan that departs from its epic's waits on the operator (§43),
-`check_stuck`, for a unit one check holds at `ci_running` long after
-the rest finished (§30), and `unobserved_pr`, for a unit whose PR URL names no PR, which no source reads, so its ticket
-waits (§37) until the unit names a PR or the operator forgets the ticket's work. Each is open while its cause holds in
-the journal and the observations (§30). One resting on an observation is kept while that observation is stale, and
-goes only when a fresh one shows its cause gone, or its ticket is done, stopped, or seen closed or unlabeled: a tick
-that could not read a cause drops nothing. A guard that refuses the overseer a dispatch or a review past its limit
-records `attempt_limit` or `review_limit` too.
+`check_stuck`, for a unit held at `ci_running` with nothing at its
+head changing for an hour (§30), and `unobserved_pr`, for a unit whose PR URL names no PR, which no source reads, so
+its ticket waits (§37) until the unit names a PR or the operator forgets the ticket's work. Each is open while its
+cause holds in the journal and the observations (§30). One resting on an observation is kept while that observation
+is stale, and goes only when a fresh one shows its cause gone, or its ticket is done, stopped, or seen closed or
+unlabeled: a tick that could not read a cause drops nothing. A guard that refuses the overseer a dispatch or a review
+past its limit records `attempt_limit` or `review_limit` too.
 
 **Recorded by the overseer.** The overseer records the items that are judgment with its `attention` tool (§27), with a
 reason and a detail; the tool refuses it a reason the harness raises. Items are stored as decisions, not a table of

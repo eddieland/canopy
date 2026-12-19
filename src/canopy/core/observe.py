@@ -742,12 +742,19 @@ def _record(
     now = db.now()
     with db.transaction(conn):
         before = _held(conn, whole)
+        heads: dict[str, records.ObservedPr] = {}
+        states: dict[tuple[str, str], records.ObservedCheck] = {}
         if kind is SourceKind.TRACKER:
             for key in sorted(whole.tickets):
                 records.delete(records.ObservedTicket).where("key = ?", key).run(conn)
             known = set(records.fetch_values(conn, str, sql.select("key").from_("tickets")))
         else:
             known = set[str]()
+            # Each PR and check as it was, so a head or a check's state read again keeps when it was first seen
+            # (`check_stuck`, §14).
+            heads = {p.url: p for p in records.select(records.ObservedPr).where_in("url", sorted(whole.prs)).all(conn)}
+            checks = records.select(records.ObservedCheck).where_in("pr_url", sorted(whole.prs)).all(conn)
+            states = {(c.pr_url, c.name): c for c in checks}
             for url in sorted(whole.prs):
                 records.delete(records.ObservedReview).where("pr_url = ?", url).run(conn)
                 records.delete(records.ObservedCheck).where("pr_url = ?", url).run(conn)
@@ -757,7 +764,7 @@ def _record(
         for line in read.lines:
             if line.of not in (whole.tickets | whole.prs | whole.repositories):
                 continue
-            if _insert(conn, config, line, now, known, operators=operators):
+            if _insert(conn, config, line, now, known, was=_Was(heads, states), operators=operators):
                 recorded[line.kind] += 1
                 ignored += isinstance(line, _Comment | _Review) and _ignores(config, line)
         if kind is SourceKind.TRACKER:
@@ -826,6 +833,16 @@ def heeded(rows: Iterable[records.ObservedReview]) -> list[records.ObservedRevie
     ]
 
 
+@dataclass(frozen=True)
+class _Was:
+    """What the journal held of the PRs a read replaces: a head or a check's state read again keeps its first time."""
+
+    #: Each PR, by URL.
+    heads: Mapping[str, records.ObservedPr]
+    #: Each check, by its PR's URL and its name.
+    states: Mapping[tuple[str, str], records.ObservedCheck]
+
+
 def _insert(
     conn: sqlite3.Connection,
     config: Config,
@@ -833,9 +850,10 @@ def _insert(
     now: str,
     known: Collection[str],
     *,
+    was: _Was,
     operators: AbstractSet[str],
 ) -> bool:
-    """Record one line of a subject read whole.
+    """Record one line of a subject read whole: a PR's or check's with when it was first seen as it is, from `was`.
 
     Returns:
         Whether it was recorded: a comment already in the journal, or on a ticket the journal does not hold, is not.
@@ -860,6 +878,8 @@ def _insert(
                 return False
             return _record_comment(conn, config, line, now, operators=operators)
         case _Pr():
+            pr = was.heads.get(line.url)
+            since = pr.head_observed_at if pr is not None and pr.head_sha == line.head_sha else None
             records.insert(
                 records.ObservedPr,
                 url=line.url,
@@ -880,11 +900,17 @@ def _insert(
                 review_requested_at=line.review_requested_at,
                 merged_at=line.merged_at,
                 closed_at=line.closed_at,
+                head_observed_at=since or now,
             ).or_replace().run(conn)
         case _Review():
             _insert_review(conn, line, now, ignored=_ignores(config, line))
         case _Check():
             number = _keep_check_run(conn, line, now) if line.run_id is not None else _keep_status_run(conn, line, now)
+            seen = was.states.get((line.pr, line.name))
+            state = (line.head_sha, line.status, line.conclusion, line.run_id)
+            since = None
+            if seen is not None and (seen.head_sha, seen.status, seen.conclusion, seen.run_id) == state:
+                since = seen.state_observed_at
             records.insert(
                 records.ObservedCheck,
                 pr_url=line.pr,
@@ -897,6 +923,7 @@ def _insert(
                 observed_at=now,
                 number=number,
                 description=line.description or None,
+                state_observed_at=since or now,
             ).or_replace().run(conn)
         case _Branch():
             records.insert(
