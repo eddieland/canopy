@@ -7,7 +7,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 
 | Command | What it does |
 |---|---|
-| `canopy status` | The last tick, attention list, started tickets still in progress (`--all` lists the done ones too), running workers, chores, and sinks. Start here. |
+| `canopy status` | The last tick, attention list, started tickets still in progress (`--all` lists the done ones too), running workers, chores, and sinks. Start here. `--json` prints the loop's state, what runs now with each run's progress, and the runs that ended last. |
 | `canopy show REF` | A ticket's phase, PRs, runs, conversation, and comments; or `run:ID`, `chore:NAME`, or `task:N`. |
 | `canopy task submit TEXT` | Hands canopy one-off work in your words, about no ticket (`-` reads stdin; `--repo`, `--project`). The next tick starts it on `<branch_prefix>task/N`; `canopy task list` lists them. |
 | `canopy reply task:N [TEXT]` | Answers a task (TEXT, or stdin without it or with `-`): the next tick starts its next run, on its branch, with the conversation so far. A waiting loop wakes. |
@@ -86,4 +86,5 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy sandbox setup`, `check` | Installs what sandboxed runs need, and checks the sandbox holds on this machine (docs/SANDBOX.md). |
 | `canopy secret [--rotate]` | Prints the web UI's sign-in secret, making one first; `--rotate` signs every browser out. |
 | `canopy completion SHELL` | Prints the shell completion script for bash, zsh, or fish. |
+| `canopy mcp [--workspace DIR]` | Serves `status --json` and the read-only reports (`waiting`, `health`, `spend`, `decisions`, `show` of a run or chore, the memory listings, `config show`, `agents`) as MCP tools over stdio, for the operator's own agent harness: `claude mcp add canopy -- canopy mcp --workspace DIR`. Read-only; it serves nothing inside canopy's own ticks and runs. |
 | `canopy --version`, `canopy --help` | As usual; `canopy <command> --help` for options. |

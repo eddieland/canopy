@@ -1708,6 +1708,8 @@ def json_block(text: str) -> dict[str, Any]:
 
 #: How a test starts `canopy _mcp`, as the runtime starts it for the overseer: this interpreter's canopy, here.
 MCP_SERVER: Final = (sys.executable, "-m", "canopy", "_mcp")
+#: How a test starts `canopy mcp`, as the operator's own agent harness starts it.
+OPERATOR_MCP_SERVER: Final = (sys.executable, "-m", "canopy", "mcp")
 #: What a client says first, and the notification it sends once the server has answered.
 MCP_OPENING: Final[tuple[Mapping[str, object], ...]] = (
     {
@@ -1770,13 +1772,15 @@ def mcp_session(
     reports: bool = False,
     status: bool = False,
     git: Sequence[str] = (),
+    operator: Sequence[str] | None = None,
 ) -> Served:
     """Talk to `canopy _mcp` as the runtime does, here, in this environment.
 
     It talks as the runtime does for the overseer, with `chore` for a chore's run, `reports` for the server of canopy's
     reports, `status` for a worker's, planner's, or reviewer's card, or with `git`, each `NAME=PATH`, for a review's or
     a plan's: open the session, send each of `requests` numbered from 1, then each line of `raw` as it is, and close
-    the server's stdin.
+    the server's stdin. With `operator`, it talks to `canopy mcp` instead, given those arguments, as the operator's own
+    agent harness does.
 
     The server answers one message at a time, and the session waits for it to exit, which it must on its own.
     """
@@ -1784,7 +1788,7 @@ def mcp_session(
     lines = [*(json.dumps(m) for m in (*MCP_OPENING, *numbered)), *raw]
     checkouts = [arg for checkout in git for arg in ("--git", checkout)]
     flags = [*(["--chore"] if chore else []), *(["--reports"] if reports else []), *(["--status"] if status else [])]
-    server = (*MCP_SERVER, *flags, *checkouts)
+    server = (*OPERATOR_MCP_SERVER, *operator) if operator is not None else (*MCP_SERVER, *flags, *checkouts)
     result = procs.SubprocessRunner().run(server, stdin="".join(f"{line}\n" for line in lines), timeout=60)
     assert not result.timed_out, f"canopy _mcp did not exit when its stdin closed: {result.stderr}"
     answers = [json.loads(line) for line in result.stdout.splitlines()]

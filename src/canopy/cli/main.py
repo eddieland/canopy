@@ -82,6 +82,7 @@ COMMANDS: Final[dict[str, tuple[str, str]]] = {
     "notify": ("notify", "notify_group"),
     "review": ("reviews", "review_group"),
     "_review": ("reviews", "cmd_review_process"),
+    "mcp": ("mcp", "cmd_operator_mcp"),
     "_mcp": ("mcp", "cmd_mcp"),
 }
 

@@ -99,6 +99,8 @@ Four, each in its own PRs, in order. The milestone is done when the box answers,
     (D124); lists nothing inside a tick or a run; and writes nothing. It cannot tell the operator's ask from another
     process running as the operator, whether a terminal or the web's server started it: it serves what `canopy show`
     and `canopy status` already print to any such process, and nothing more.
+  - `canopy mcp` (2026-12-19) already serves the operator's own session `status` and those reports, under these
+    bounds; the ask's server can be its tools with `show` added, rather than a second set.
   - A tool is offered by exact name, and anything else a model calls is answered as an error. Two more bounds: the
     rounds of tool calls a question may take, and the size of a tool's result as the model is given it.
 
