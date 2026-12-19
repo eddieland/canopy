@@ -1,6 +1,9 @@
+import fcntl
+import os
 import sys
 from pathlib import Path
 from typing import Final
+from unittest import mock
 
 import pytest
 
@@ -43,3 +46,29 @@ def test_other_process_is_refused_while_held(tmp_path: Path) -> None:
     with lock.hold(path):
         assert try_from_other_process(tmp_path, path) == "busy"
     assert try_from_other_process(tmp_path, path) == "acquired"
+
+
+@pytest.mark.parametrize("taker", ["hold", "take"])
+def test_a_lock_another_process_tests_in_that_instant_is_still_taken(tmp_path: Path, taker: str) -> None:
+    """`held` takes the lock for an instant to test it, so a process that tries it then is not told it is held.
+
+    As the loop that `canopy daemon start` started takes its lock while the start tests it (`daemon._await_lock`).
+    """
+    path = tmp_path / "lock"
+    real = fcntl.flock
+    tries: list[int] = []
+
+    def tested_at_first(fd: int, operation: int) -> None:
+        tries.append(operation)
+        if len(tries) == 1:
+            raise BlockingIOError  # the other process's test holds it, and lets it go at once
+        real(fd, operation)
+
+    with mock.patch.object(fcntl, "flock", autospec=True, side_effect=tested_at_first):
+        if taker == "hold":
+            with lock.hold(path):
+                pass
+        else:
+            os.close(lock.take(path))
+
+    assert tries[:2] == [fcntl.LOCK_EX | fcntl.LOCK_NB] * 2
