@@ -34,7 +34,33 @@ function probe(): void {
         inject: () => 1,
         checkDCE: () => {},
         onScheduleFiberRoot: () => {},
-        onCommitFiberRoot: (_id: number, _root: unknown, priority: unknown) => log(`COMMIT p=${String(priority)} ${reactProps()}`),
+        onCommitFiberRoot: (_id: number, root: Record<string, unknown>, priority: unknown) => {
+            const pending = Number(root.pendingLanes)
+            const fibers: string[] = []
+            if ((pending & 42) !== 0) {
+                type Fiber = { lanes: number; childLanes: number; child: Fiber | null; sibling: Fiber | null; tag: number; type: unknown; elementType: unknown; return: Fiber | null }
+                const name = (fiber: Fiber): string => {
+                    const type = (fiber.type ?? fiber.elementType) as { displayName?: string; name?: string; render?: { name?: string } } | string | null
+                    if (typeof type === 'string') return type
+                    return type?.displayName ?? type?.name ?? type?.render?.name ?? `tag${fiber.tag}`
+                }
+                const walk = (fiber: Fiber | null, depth: number): void => {
+                    for (let at = fiber; at !== null && fibers.length < 12; at = at.sibling) {
+                        if ((at.lanes & 42) !== 0) {
+                            const path: string[] = []
+                            for (let up: Fiber | null = at; up !== null && path.length < 8; up = up.return) path.push(name(up))
+                            fibers.push(`${name(at)}[${at.lanes}] < ${path.slice(1).join(' < ')}`)
+                        }
+                        if ((at.childLanes & 42) !== 0 && depth < 400) walk(at.child, depth + 1)
+                    }
+                }
+                walk((root.current as Fiber).child, 0)
+            }
+            log(
+                `COMMIT pending=${pending} suspended=${String(root.suspendedLanes)} pinged=${String(root.pingedLanes)} ${reactProps()}` +
+                    (fibers.length > 0 ? ` FIBERS ${fibers.join(' || ')}` : ''),
+            )
+        },
         onPostCommitFiberRoot: () => {},
         onCommitFiberUnmount: () => {},
     }
