@@ -92,14 +92,15 @@ def cmd_mcp(
 )
 @click.pass_context
 def cmd_operator_mcp(click_ctx: click.Context, *, workspace: Path | None) -> int:
-    """Serve what runs in canopy, and its read-only reports, to your own agent session as MCP tools over stdio.
+    """Serve what runs in canopy, its read-only reports, and your verbs to your own agent session, as MCP tools.
 
     Add it to your agent harness as a local (stdio) server, such as `claude mcp add canopy -- canopy mcp --workspace
-    ~/work/acme`, so asking your agent "what is canopy running?" is one tool call. Its tools only read, each what a
-    command prints with `--json`: `status`, what runs now and ran lately; `waiting`, `health`, `spend`, `decisions`,
-    `show-run`, `show-chore`, the memory listings, `config-show`, and `agents`. It opens no socket, and serves until its
-    stdin closes. Inside one of canopy's own ticks or runs it lists no tool and refuses every call, so none of canopy's
-    agents is served it wherever it is configured.
+    ~/work/acme`, so asking your agent "what is canopy running?" is one tool call. Its reads are what a command prints
+    with `--json`: `status`, what runs now and ran lately; `waiting`, `health`, `spend`, `decisions`, `show-run`,
+    `show-chore`, the memory listings, `config-show`, and `agents`. One tool acts, `act`: `pause`, `resume`, `start`,
+    `stop`, and `reply`, as those commands do; have your harness ask you before each call of it. It opens no socket,
+    and serves until its stdin closes. Inside one of canopy's own ticks or runs it lists no tool and refuses every
+    call, so none of canopy's agents is served it wherever it is configured.
     """
     runner = runner_of(click_ctx)
     # A test's fake runner is used as it is. `agents` starts the runtime as a run would, without a server of canopy's.

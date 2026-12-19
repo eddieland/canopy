@@ -522,9 +522,9 @@ such as a shipped migration, may still cite one, and git history has its text.
 - With `--chore` it serves a chore's run one tool, its own chore's history, and nothing of the overseer's (DESIGN §27).
 - With `--reports` it serves a chore's run canopy's read-only reports, and nothing of the overseer's (DESIGN §27).
 - With `--git NAME=PATH` it serves a review's or a plan's run read-only git in the checkouts the harness names, alone.
-- `canopy mcp` serves the operator's own agent session what runs now and the read-only reports, and nothing that
-  acts. It lists no tool and refuses every call under `CANOPY_TICK_ID` or `CANOPY_RUN_ID`, so wherever the operator
-  configures it, none of canopy's agents is served it (DESIGN §27).
+- `canopy mcp` serves the operator's own agent session what runs now, the read-only reports, and one tool of the
+  operator's verbs, `act`. It lists no tool and refuses every call under `CANOPY_TICK_ID` or `CANOPY_RUN_ID`, so
+  wherever the operator configures it, none of canopy's agents is served it (DESIGN §27, TRUST_MODEL T1).
 - It and the local artifact store speak the protocol through one workspace member, `canopy-mcp`, never a copy each.
 - Rejected: the `mcp` SDK (a runtime dependency with its own async stack and HTTP transports, for five methods); any
   transport but stdio; tools for workers, whose results are read after they exit (DESIGN §27).
