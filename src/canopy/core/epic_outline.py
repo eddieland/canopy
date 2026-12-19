@@ -14,6 +14,8 @@ holds one line for each field:
 
 `Trivial` is `no`, or `yes` with its reason after a comma. One more line may follow, `- Designed: no`, for an entry
 the plan sketches and does not design yet, as the later waves of a long piece of work; such an entry is never trivial.
+Another, `- Members: PROJ-2, PROJ-3`, names the epic's members that fulfil it: the operator's approval of the plan
+registers them, and it is no part of the text an approval compares, so naming them changes no design.
 A contract whose text opens `Provisional:` is one the plan expects to change as the work teaches it. A fenced code
 block is never read as structure, but its lines are part of the text of the id it sits under, so a contract sketched in
 one changes when the sketch does. The plan is model text (TRUST_MODEL T1), edited by the operator until approved: these
@@ -46,7 +48,9 @@ BREAKDOWN: Final = "breakdown"
 #: The fields of a breakdown entry, each on its own line, in any order, each once.
 FIELDS: Final = ("covers", "provides", "uses", "repositories", "after", "trivial")
 #: The fields an entry may give, at most once each: `designed` is `yes` when left out.
-OPTIONAL_FIELDS: Final = ("designed",)
+OPTIONAL_FIELDS: Final = ("designed", "members")
+#: The most members one entry may name.
+MAX_MEMBERS: Final = 50
 
 
 class OutlineError(Exception):
@@ -79,6 +83,8 @@ class Entry:
     text: str
     #: Whether the plan designs it: False for an entry it only sketches, `Designed: no`, as a later wave's.
     designed: bool = True
+    #: The tickets it names as fulfilling it, `Members:`, by key: registered against it once the plan is approved.
+    members: AbstractSet[str] = frozenset()
 
     def cites(self) -> AbstractSet[str]:
         """Return the requirements and contracts it covers, provides, or uses."""
@@ -198,6 +204,19 @@ def reaching(change: Change, entries: AbstractSet[str], *, before: Outline, afte
     return frozenset(found)
 
 
+def registered(outline: Outline) -> dict[str, frozenset[str]]:
+    """Return the entries each ticket the plan names as a member fulfils, by key (DESIGN §43).
+
+    Returns:
+        Each key the breakdown's `Members` fields name, with every entry that names it.
+    """
+    found: dict[str, set[str]] = {}
+    for entry in outline.entries.values():
+        for key in entry.members:
+            found.setdefault(key, set()).add(entry.id)
+    return {key: frozenset(entries) for key, entries in sorted(found.items())}
+
+
 def ordered(ids: Iterable[str]) -> list[str]:
     """Return `ids` sorted by kind, then number, so `R2` comes before `R10`, as the plan's prose names them."""
     return sorted(ids, key=_order)
@@ -237,6 +256,9 @@ _FIELD: Final = re.compile(r"^[-*+]\s+([A-Za-z]+)\s*:\s*(.*)$")
 _LIST_SEPARATOR: Final = re.compile(r"\s*,\s*")
 _NONE: Final = frozenset({"none", "-", "—", "n/a"})
 _REPO: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+#: A ticket's key, as the config spells one (`config.KEY_RE`), and the longest one may be.
+_KEY: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_MAX_KEY: Final = 100
 #: How a contract's text opens when the plan marks it provisional.
 _PROVISIONAL: Final = re.compile(r"(?:\*\*|_|\*)?provisional(?:\*\*|_|\*)?\s*:", re.IGNORECASE)
 
@@ -394,8 +416,10 @@ def _entry(id_: str, title: str, body: Sequence[str]) -> Entry:
         repos=_repos(id_, values["repositories"]),
         after=_ids(id_, "After", values["after"], "B"),
         trivial=trivial,
-        text=_collapse([title, *body]),
+        # Which tickets fulfil it is registration, not design: naming them changes nothing a member was planned against.
+        text=_collapse([title, *(line for line in body if not _is_field(line, "members"))]),
         designed=designed,
+        members=_keys(id_, values.get("members", "none")),
     )
 
 
@@ -455,6 +479,34 @@ def _trivial(id_: str, value: str) -> str | None:
     if len(reason) > MAX_REASON:
         raise OutlineError(f"{id_}'s reason for being trivial is over {MAX_REASON} characters")
     return reason
+
+
+def _is_field(line: str, name: str) -> bool:
+    """Whether `line` is an entry's field `name`.
+
+    Returns:
+        True when it is.
+    """
+    found = _FIELD.match(line.strip())
+    return found is not None and found.group(1).lower() == name
+
+
+def _keys(id_: str, value: str) -> frozenset[str]:
+    """Read an entry's `Members`: ticket keys, or none.
+
+    Returns:
+        The keys.
+
+    Raises:
+        OutlineError: a value is not a ticket key, or there are more than `MAX_MEMBERS`.
+    """
+    keys = _parts(value)
+    for key in keys:
+        if len(key) > _MAX_KEY or not _KEY.fullmatch(key):
+            raise OutlineError(f"{id_}'s Members names {_cut(key)!r}, which is no ticket's key")
+    if len(keys) > MAX_MEMBERS:
+        raise OutlineError(f"{id_} names more than {MAX_MEMBERS} members")
+    return frozenset(keys)
 
 
 def _designed(id_: str, value: str) -> bool:

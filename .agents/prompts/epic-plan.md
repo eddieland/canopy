@@ -63,6 +63,10 @@ from your file in exactly the shape below, and records no plan it cannot read so
   sketched entry adds a seventh line, `- Designed: no`, keeps every other field as far as it is known, and is never
   trivial; a later revision designs it, dropping the line, once the work before it has taught what it needs.
 
+  Where a ticket your message lists under `Its tickets` fulfils an entry, add one more line, `- Members: PROJ-2`,
+  naming each such ticket by its key: the operator's approval of the plan registers it against the entry. Name only
+  those tickets.
+
   With three entries or more, open the section, before its first entry, with a ```` ```mermaid ```` `flowchart` of
   the order, which canopy draws for the operator: a node for each entry, its id and a few words of its title, and an
   arrow to it from each entry its `After` names, labeled with any contract it uses from that one. It draws what the

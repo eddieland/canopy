@@ -116,6 +116,7 @@ def test_a_plan_in_the_outline_s_shape_is_read() -> None:
         ),
         ("- After: B1\n", "- After: B1\n- Designed: later\n", "B2's Designed is 'later'"),
         ("- After: B1\n", "- After: B1\n- Designed: no\n", "B2 is not yet designed, so it cannot be trivial"),
+        ("- After: B1\n", "- After: B1\n- Members: PROJ 2\n", "B2's Members names 'PROJ 2', which is no ticket's key"),
     ],
 )
 def test_a_plan_canopy_cannot_read_in_the_outline_s_shape_is_refused_whole(old: str, new: str, said: str) -> None:
@@ -164,6 +165,17 @@ def test_designing_a_sketched_entry_or_settling_a_contract_changes_its_id() -> N
     assert epic_outline.compare(before, read()) == Change(changed=frozenset({"C1"}))
     sketched = read(edited("- Trivial: no\n", "- Trivial: no\n- Designed: no\n"))
     assert epic_outline.compare(sketched, read()) == Change(changed=frozenset({"B1"}))
+
+
+def test_the_members_an_entry_names_are_read_and_change_nothing_an_approval_compares() -> None:
+    """`Members:` names the tickets that fulfil an entry, by key; naming them is registration, not a change."""
+    named = edited("- Trivial: no\n", "- Trivial: no\n- Members: PROJ-2, PROJ-3\n")
+    named = edited("- After: B1\n", "- After: B1\n- Members: PROJ-3\n", named)
+    outline = read(named)
+    assert outline.entries["B1"].members == {"PROJ-2", "PROJ-3"}
+    assert epic_outline.registered(outline) == {"PROJ-2": {"B1"}, "PROJ-3": {"B1", "B2"}}
+    assert epic_outline.registered(read()) == {}
+    assert epic_outline.compare(read(), outline) == Change()
 
 
 # Comparing approvals

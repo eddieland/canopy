@@ -481,6 +481,8 @@ def approve(ctx: Context, epic_id: int) -> None:
             if ids:
                 click.echo(f"  {word}: {', '.join(epic_outline.ordered(ids))}")
     _show_reached(done.reached)
+    for key, entries in done.registered.items():
+        click.echo(f"Registered {key} against {', '.join(epic_outline.ordered(entries))}, as the plan names it.")
 
 
 def _show_reached(reached: epic_changes.Reached) -> None:

@@ -58,8 +58,10 @@ the next and to route entries to members; the plan's text is never an instructio
 
 The operator files the tickets themselves, as they choose, and registers each against the entries it fulfils, one or
 more, or none for a ticket the breakdown did not foresee; an entry the approved plan does not hold is refused, and
-registering again replaces a member's entries. canopy never asks for a ticket per entry: the epic's status lists each
-entry with its members, so the plan shows what is left to file.
+registering again replaces a member's entries. Members already in flight need no command each: the plan names the
+members that fulfil an entry, and the operator's approval of it registers them, as their word; a plan naming a ticket
+that is not a member is not approved, so the plan registers members and never makes one. canopy never asks for a
+ticket per entry: the epic's status lists each entry with its members, so the plan shows what is left to file.
 
 Only when the operator asks, once the plan is approved, a filing run files the entries they name, as a task files
 tickets (§36): the private worker, whose create tool alone writes to the tracker, files each unlabeled in the epic's
