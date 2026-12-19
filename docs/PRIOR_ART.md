@@ -5,7 +5,8 @@ way. Surveyed 2026-09-29, aide 2026-10-18, shared plans across tickets 2026-11-0
 tickets](#shared-plans-across-tickets)), tools for token efficiency 2026-11-08 ([Tools for token
 efficiency](#tools-for-token-efficiency)), a session plugin's hooks 2026-11-10 ([Hooks inside a
 session](#hooks-inside-a-session)), planners of multi-ticket work 2026-11-11 ([Planning an
-epic](#planning-an-epic)), and Paseo 2026-12-17, which the operator is weighing a switch to ([Paseo](#paseo)). Why
+epic](#planning-an-epic)), Paseo 2026-12-17, which the operator is weighing a switch to ([Paseo](#paseo)), and plans
+revised while the work is built 2026-12-18 ([A plan revised as it is built](#a-plan-revised-as-it-is-built)). Why
 canopy is built anyway is D050.
 
 The canopy statuses below are as of those dates and are not kept current. Check the code before acting on one.
@@ -460,6 +461,35 @@ canopy comparisons are as of that date, and nothing here was checked live.
   ([#75](https://github.com/github/spec-kit/issues/75)), Anthropic's planner leaves implementation detail out because
   an error in it cascades, and Cursor removed its judge and integrator roles as costing more than they caught
   (secondary). The epic plan stays shallow.
+
+## A plan revised as it is built
+
+Surveyed 2026-12-18 for REQUIREMENTS R28 and ROADMAP M76, asked by the operator, who writes a design doc by hand and
+carries it between agent sessions: who owns a shared plan once building starts, and how what a builder finds gets back
+to it. Codex's template and Gas Town's escalation design were read whole; the rest is from search excerpts of the
+projects' own pages, secondary, each to be read whole before anything is built on it. None measures whether the loop
+improves what is built.
+
+- **The owner revises from what workers hand back.** Workers never write the plan. Longshot's worker ends with a
+  hand-off carrying `concerns` and `suggestions`, and its root planner plans again once three have arrived since its
+  last plan, so it takes them in batches ([docs](https://www.mintlify.com/andrewcai8/longshot/concepts/agents)).
+  Factory's workers record discovered issues, its orchestrator turns the actionable ones into fix work, and the
+  validation contract is read-only while a mission runs
+  ([post](https://factory.ai/news/missions-architecture)). This is what the operator does by hand, and what
+  "A worker's departures, said by the worker" above proposed; M76's first stage builds it.
+- **The builder edits the plan.** Codex's ExecPlan is a "living document" whose builder must keep `Progress`,
+  `Surprises & Discoveries`, and a `Decision Log` current
+  ([PLANS.md](https://github.com/openai/openai-cookbook/blob/main/articles/codex_exec_plans.md)). It suits one agent
+  and one plan. With several tickets reading one file, any worker could change what the others build from, which
+  approval by hash exists to prevent.
+- **A read-only plan with notes beside it.** A port of oh-my-opencode's orchestrator keeps the plan read-only, has
+  workers append what they learned to a notepad, and hands the notepad to each later worker; the project's current
+  docs do not confirm it. The findings M76 records on an epic are that notepad, read by the planner.
+- **Messages between live sessions.** Claude Code's agent teams have a lead that approves each teammate's plan and
+  teammates that message each other ([docs](https://code.claude.com/docs/en/agent-teams)); Gas Town's agents escalate
+  up a chain to the person, each escalation tracked and raised again when it goes stale
+  ([escalation](https://github.com/gastownhall/gastown/blob/main/docs/design/escalation.md)). One agent's words
+  become another's instruction, which T1 rules out; the staleness rule is what canopy's attention items already do.
 
 ## Lessons canopy's design already answers
 

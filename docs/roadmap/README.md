@@ -103,7 +103,7 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
 - [M64. Slack replies](M64-slack-replies.md): deferred 2026-11-01.
 - [M65. Running agents say where they stand](M65-running-agents-say-where-they-stand.md): done 2026-11-11.
 - [M66. The checklist, asked before the push](M66-the-checklist.md): in progress.
-- [M67. Epic plans, shared by many tickets](M67-epic-plans.md): in progress.
+- [M67. Epic plans, shared by many tickets](M67-epic-plans.md): superseded by M76 (2026-12-18).
 - [M68. Messages to running workers](M68-messages-to-running-workers.md): done 2026-11-11.
 - [M69. What each run changed, kept and shown](M69-what-each-run-changed.md): done 2026-12-17.
 - [M70. A code outline for agents](M70-a-code-outline-for-agents.md): in progress.
@@ -113,6 +113,7 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
   not started.
 - [M74. The planner recommends a split](M74-the-planner-recommends-a-split.md): in progress.
 - [M75. Chores in steps](M75-chores-in-steps.md): not started.
+- [M76. An epic's plan revised as it is built](M76-an-epics-plan-revised-as-it-is-built.md): not started.
 
 ## Deferred, with the trigger that would unblock each
 
@@ -139,3 +140,5 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
 - canopy's sessions out of the runtime's own list (left out of M72): when, with M72's Sessions page in use, the
   operator still cannot find their own sessions in the runtime's list for canopy's. It changes what canopy does with
   the runtime's data and logins (DESIGN §26, TRUST_MODEL T2 and T4), so it is a milestone of its own.
+- An epic's close-out review run (left out of M67): when a real epic's members have all merged and the operator wants
+  their seams read together. The ask is built, `canopy epic review`, and no tick starts a review for it yet.
