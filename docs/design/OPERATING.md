@@ -613,6 +613,12 @@ When it ends, the items still open are listed again and notified as new. `canopy
 tickets hidden, so a hidden ticket is not mistaken for a quiet one. No agent canopy runs can hide one (TRUST_MODEL
 T1).
 
+Taking a ticket out of the queue, by its label, does the same for the items about its next step: while the latest
+`ok` tick read it whole as open and no candidate (§17), with no worker of it running, the overseer's items, its run's
+ending, `work_remains`, a held review finding, and a run's question are not listed. An item that asks something of
+its own, such as an unsent draft or a follow-up canopy did not file, still is; the journal keeps them all, and a
+ticket labeled again has those that still hold listed again.
+
 Reasons are the phase table's attention rows (§7), the run reasons below, `attempt_limit`, and those the sections that
 raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`, `notice_rerun`, and `work_remains`
 (§8), `repo_missing`,
