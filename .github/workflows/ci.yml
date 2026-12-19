@@ -310,6 +310,17 @@ jobs:
       - name: Set up the sandbox
         run: uv run canopy sandbox setup
 
+      - name: TEMPORARY where api.github.com resolves
+        run: |
+          getent ahosts api.github.com || true
+          grep -n github /etc/hosts || echo "no github line in /etc/hosts"
+          cat /etc/hosts
+          ls -la /etc/resolv.conf; cat /etc/resolv.conf
+          resolvectl query api.github.com || true
+          cat /etc/nsswitch.conf | grep hosts
+          sudo ss -ltnp | grep -E '127\.0\.0\.2|:443|:53 ' || true
+          ip -4 addr show lo
+
       # One case runs under the temp directory canopy itself would have.
       - name: Canary
         run: |
