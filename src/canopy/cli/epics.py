@@ -24,6 +24,9 @@ from canopy.infra.text import one_line, printable
 from canopy.runs import ending, epic_runs
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from collections.abc import Set as AbstractSet
+
     from canopy.core import epic_changes, records
     from canopy.core.context import Context
 
@@ -460,8 +463,11 @@ def replied(ctx: Context, epic_id: int) -> None:
         click.echo("The next tick starts its next plan run, which reads your reply.")
 
 
-def approve(ctx: Context, epic_id: int) -> None:
-    """Approve epic `epic_id`'s waiting plan as its file stands, and say what it changed (DESIGN §43).
+def approve(ctx: Context, epic_id: int, *, keep: AbstractSet[str] | None = frozenset()) -> None:
+    """Approve epic `epic_id`'s waiting plan as its file stands, and say what it changed and why (DESIGN §43).
+
+    Each id it changed is shown with the findings against it that the approval settles. `keep` names the members whose
+    approved plans it keeps as they are, None for every one the change holds.
 
     Raises:
         CliError: canopy has no such epic, or refused the approval.
@@ -469,6 +475,8 @@ def approve(ctx: Context, epic_id: int) -> None:
     if epics.get(ctx.conn, epic_id) is None:
         raise CliError(f"canopy has no epic:{epic_id}")
     repos = frozenset(epics.repos_of(ctx.conn, epic_id))
+    # Read before the approval, which settles them.
+    found = epic_findings.open_of(ctx.conn, epic_id)
     try:
         done = epics.approve(
             ctx.conn,
@@ -478,6 +486,7 @@ def approve(ctx: Context, epic_id: int) -> None:
             channel=CLI,
             dispatch_lock=ctx.dispatch_lock_path,
             event=outbox.epic_changed(ctx.config),
+            keep=keep,
         )
     except conversation.Refused as r:
         raise CliError(f"plan refused ({r.guard}): {r.reason}") from None
@@ -486,23 +495,38 @@ def approve(ctx: Context, epic_id: int) -> None:
     logs.for_tick(None).info("epic plan approved", extra={"epic": epic_id, "plan": done.plan.id})
     click.echo(f"Approved epic:{epic_id}'s plan, written by run {done.plan.run_id}.")
     if done.change is not None:
-        for word, ids in (
-            ("added", done.change.added),
-            ("removed", done.change.removed),
-            ("changed", done.change.changed),
-        ):
-            if ids:
-                click.echo(f"  {word}: {', '.join(epic_outline.ordered(ids))}")
-    _show_reached(done.reached)
+        _show_change(done.change, found)
+    if found:
+        click.echo(f"Settled {len(found)} {'finding' if len(found) == 1 else 'findings'} against the plan before.")
+    _show_reached(done.reached, kept=done.kept)
+    unmatched = sorted(k for k in keep or () if k not in done.kept)
+    if unmatched:
+        click.echo(f"Kept nothing for {', '.join(unmatched)}: the change held no approved plan of it.")
     for key, entries in done.registered.items():
         click.echo(f"Registered {key} against {', '.join(epic_outline.ordered(entries))}, as the plan names it.")
 
 
-def _show_reached(reached: epic_changes.Reached) -> None:
-    """Print the members a change of the epic's plan reached, each way (DESIGN §43, When its plan changes)."""
+def _show_change(change: epic_outline.Change, found: Sequence[records.EpicFinding]) -> None:
+    """Print what an approval changed by id, and for each id the findings against it, `found`, that it answers."""
+    for word, ids in (("added", change.added), ("removed", change.removed), ("changed", change.changed)):
+        if ids:
+            click.echo(f"  {word}: {', '.join(epic_outline.ordered(ids))}")
+    for ref in epic_outline.ordered(change.ids()):
+        causes = [f"{f.ticket_key} run {f.run_id}" for f in found if f.ref == ref]
+        if causes:
+            click.echo(f"  {ref} answers the findings of {', '.join(causes)}")
+
+
+def _show_reached(reached: epic_changes.Reached, *, kept: Sequence[str] = ()) -> None:
+    """Print the members a change of the epic's plan reached, each way, and those whose plans it kept (§43)."""
+    held = [k for k in reached.held if k not in kept]
     for what, keys in (
         ("Plans superseded as stale, to be planned again", reached.stale),
-        ("Implements held until you approve the plan again or ask for a new one (epic_changed)", reached.held),
+        ("Implements held until you approve the plan again or ask for a new one (epic_changed)", held),
+        (
+            "Approved plans kept, approved again as `canopy plan KEY --approve` does, their implements free",
+            kept,
+        ),
         ("Left as they are, each told at its next run", reached.told),
     ):
         if keys:

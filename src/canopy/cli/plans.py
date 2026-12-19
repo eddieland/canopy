@@ -19,6 +19,7 @@ from canopy.runs import feedback_plans
 
 if TYPE_CHECKING:
     from collections.abc import Collection
+    from collections.abc import Set as AbstractSet
 
     from canopy.core.context import Context
 
@@ -66,6 +67,19 @@ CLI: Final = "cli"
     "`## Split` lists and files the rest as follow-ups, in order, each blocked by the one before; none is worked until "
     "you label or start it.",
 )
+@click.option(
+    "--keep",
+    "kept",
+    metavar="KEY",
+    multiple=True,
+    help="With --approve, on an epic's plan: keep member KEY's approved plan as it is, so the change holds no "
+    "implement of it; repeat for each.",
+)
+@click.option(
+    "--keep-all",
+    is_flag=True,
+    help="With --approve, on an epic's plan: keep every member's approved plan the change would hold.",
+)
 @click.option("--skip", is_flag=True, help="Waive its plan: its implement goes ahead without one.")
 @click.option("--persona", metavar="NAME", help="The persona of the planner this asks for, that run alone.")
 @click.pass_context
@@ -78,6 +92,8 @@ def cmd_plan(
     leave: tuple[int, ...],
     words: str | None,
     split: bool,
+    kept: tuple[str, ...],
+    keep_all: bool,
     skip: bool,
     persona: str | None,
 ) -> int:
@@ -97,6 +113,9 @@ def cmd_plan(
 
     --persona NAME, one `canopy personas` lists, is the persona of the planner this asks for alone, as
     `canopy persona KEY NAME --agent planner --next` sets it.
+
+    On an epic, `--approve` approves its plan, and `--keep KEY` or `--keep-all` keeps the approved plans of the members
+    its change would hold, so a revision is approved in one act.
     """
     if approve and skip:
         raise click.UsageError("--approve and --skip are each a decision of their own; pass one")
@@ -112,9 +131,10 @@ def cmd_plan(
         conversation.check_verb(subject, "plan")
     except conversation.Refused as r:
         raise CliError(f"plan refused ({r.guard}): {r.reason}") from None
+    keep = _keep(subject, kept, keep_all=keep_all)
     if subject.kind == conversation.EPIC:
         others = (chosen, leave, words, persona, split)
-        return _plan_epic(click_ctx, int(subject.id), alone=approve and not skip and not any(others))
+        return _plan_epic(click_ctx, int(subject.id), alone=approve and not skip and not any(others), keep=keep)
     ctx = open_context(click_ctx)
     try:
         if approve:
@@ -132,7 +152,21 @@ def cmd_plan(
     return 0
 
 
-def _plan_epic(click_ctx: click.Context, epic_id: int, *, alone: bool) -> int:
+def _keep(subject: conversation.Ref, kept: Collection[str], *, keep_all: bool) -> AbstractSet[str] | None:
+    """Read `--keep` and `--keep-all`, which only an epic's plan takes.
+
+    Returns:
+        The members named, or None for every one.
+
+    Raises:
+        UsageError: either was passed for a ticket.
+    """
+    if (kept or keep_all) and subject.kind != conversation.EPIC:
+        raise click.UsageError("--keep and --keep-all are for an epic's plan, epic:N")
+    return None if keep_all else frozenset(kept)
+
+
+def _plan_epic(click_ctx: click.Context, epic_id: int, *, alone: bool, keep: AbstractSet[str] | None) -> int:
     """Approve an epic's plan, which is asked for by its submission and replies, and approved whole (§43).
 
     Returns:
@@ -142,8 +176,10 @@ def _plan_epic(click_ctx: click.Context, epic_id: int, *, alone: bool) -> int:
         UsageError: anything but `--approve` alone was passed (`alone` is False).
     """
     if not alone:
-        raise click.UsageError("an epic's plan takes --approve alone; `canopy reply epic:N` asks for changes")
-    epics_cli.approve(open_context(click_ctx), epic_id)
+        raise click.UsageError(
+            "an epic's plan takes --approve, with --keep or --keep-all; `canopy reply epic:N` asks for changes",
+        )
+    epics_cli.approve(open_context(click_ctx), epic_id, keep=keep)
     return 0
 
 

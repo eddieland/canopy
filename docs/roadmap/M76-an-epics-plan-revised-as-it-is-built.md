@@ -85,4 +85,10 @@ not hold, and told to stop and ask before changing a contract another entry uses
 it worked within and records them (migration 0054); `epic_finding` on `epic:N` while one against what the plan does not
 mark provisional is newer than the operator's last reply; `canopy show epic:N` lists the open ones, and the next plan
 run reads them. Chosen conservatively, for the operator to change: an approval of a revision settles every open
-finding, and the web UI gives `epic_finding` no meaning line and the mock journal no finding yet.
+finding, and the web UI gives `epic_finding` no meaning line and the mock journal no finding yet. Stage 3 is built:
+the approval shows each changed id with the findings it answers, and `canopy plan epic:N --approve --keep KEY` (or
+`--keep-all`) keeps the held members' approved plans in the same act, approving each again as `canopy plan KEY
+--approve` does, which clears its notice of the changed ids, and names any `--keep` that matched no held member; the
+epic planner adds follow-up entries for what a revision changes of merged work, and keeps a `## Revisions` record of
+why. Chosen conservatively, for the operator to change: no member is kept unless named, a kept member's next run is not
+told the ids, as after any approval of its plan, and the web UI's approval keeps none yet.

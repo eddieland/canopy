@@ -111,6 +111,12 @@ member, of no entry. Each reached member, by where it stands:
 
 The operator hears once, an `epic.changed` event (§20) naming the reached members, and decides.
 
+A revision is approved in one act: the approval shows its changes by id, each with the findings it answers, and the
+operator may keep, in the same act, the approved plans of the members it would hold, which approves each again as it
+stands. A revision never rewrites what merged: where it changes what a merged member built, it adds an entry for what
+follows, a migration or a backfill, and its planner records each revision's reasons in the plan, which canopy does not
+read.
+
 ### Close-out
 
 Once every member's PRs have merged, the operator may ask for one review over them together, for defects at the seams:
