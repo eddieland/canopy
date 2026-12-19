@@ -413,22 +413,56 @@ test('a comment half written asks before the page is left, by a link or by closi
     await page.close()
 })
 
-test('writing a note on the whole plan never scrolls the page under it', async ({ page }) => {
-    // Short enough that the plan runs past the window, so the foot is stuck to its bottom.
-    await page.setViewportSize({ width: 1280, height: 600 })
-    const scroller = page.locator('.page-scroll')
-    const note = page.getByTestId('plan-bar').getByRole('textbox', { name: 'On the whole plan' })
-    const top = await scroller.evaluate((element) => element.scrollTop)
-    // By the pointer, where the field is: a locator's click scrolls it into view first, which a person's never does.
-    const box = await note.boundingBox()
-    await page.mouse.click((box?.x ?? 0) + 8, (box?.y ?? 0) + 8)
-    await expect(note).toBeFocused()
-    // Long enough to wrap: the field grows a line as the caret moves to the next.
-    const words = 'Split the export into a module of its own, and keep the time zone handling as it is in the plan.'
-    await note.pressSequentially(words)
-    await expect(note).toHaveValue(words)
-    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(top)
-})
+for (const attempt of Array.from({ length: 40 }, (_, n) => n))
+    test(`writing a note on the whole plan never scrolls the page under it ${attempt}`, async ({ page }) => {
+        // Short enough that the plan runs past the window, so the foot is stuck to its bottom.
+        await page.setViewportSize({ width: 1280, height: 600 })
+        const scroller = page.locator('.page-scroll')
+        const note = page.getByTestId('plan-bar').getByRole('textbox', { name: 'On the whole plan' })
+        const top = await scroller.evaluate((element) => element.scrollTop)
+        // By the pointer, where the field is: a locator's click scrolls it into view first, which a person's never does.
+        const box = await note.boundingBox()
+        await page.mouse.click((box?.x ?? 0) + 8, (box?.y ?? 0) + 8)
+        await expect(note).toBeFocused()
+        // Long enough to wrap: the field grows a line as the caret moves to the next.
+        const words = 'Split the export into a module of its own, and keep the time zone handling as it is in the plan.'
+        await page.evaluate(() => {
+            const seen: string[] = []
+            ;(globalThis as unknown as { seen: string[] }).seen = seen
+            const field = () => document.querySelector('textarea[name=note]') as HTMLTextAreaElement | null
+            for (const type of ['keydown', 'beforeinput', 'input', 'keyup', 'focusin', 'focusout', 'blur']) {
+                globalThis.addEventListener(
+                    type,
+                    (event) => {
+                        const key = (event as KeyboardEvent).key ?? (event as InputEvent).data ?? ''
+                        const target = event.target as Element | null
+                        seen.push(
+                            `${performance.now().toFixed(1)} ${type} ${key} ${target?.tagName ?? '?'} prevented=${event.defaultPrevented} len=${field()?.value.length} active=${document.activeElement?.tagName}`,
+                        )
+                    },
+                    true,
+                )
+            }
+            globalThis.addEventListener('keydown', (event) =>
+                seen.push(
+                    `${performance.now().toFixed(1)} keydown-after ${event.key} prevented=${event.defaultPrevented}`,
+                ),
+            )
+            new MutationObserver(() => seen.push(`${performance.now().toFixed(1)} mutation`)).observe(document.body, {
+                subtree: true,
+                childList: true,
+                attributes: true,
+                attributeFilter: ['class'],
+            })
+        })
+        await note.pressSequentially(words)
+        const seen = await page.evaluate(() => (globalThis as unknown as { seen: string[] }).seen.join('\n'))
+        if ((await note.inputValue()) !== words) {
+            console.log(`DROPPED KEY LOG\n${seen}`)
+        }
+        await expect(note).toHaveValue(words)
+        expect(await scroller.evaluate((element) => element.scrollTop)).toBe(top)
+    })
 
 // The stream would send the list as the journal has it, which has no review of a ticket's plan: the list here is the
 // test's, ABC-105's.

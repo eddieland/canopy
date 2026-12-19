@@ -500,7 +500,8 @@ def test_the_overseer_cannot_reach_a_host_off_its_allowlist(canary: Canary, rout
     assert refused(done, route), done.stderr
 
 
-def test_the_overseer_reaches_githubs_api(canary: Canary) -> None:
+@pytest.mark.parametrize("attempt", range(40))
+def test_the_overseer_reaches_githubs_api(canary: Canary, attempt: int) -> None:
     """A positive control: its MCP servers reach GitHub through its API host."""
     # srt's own log says why its proxy refused, which curl's "CONNECT tunnel failed, response 403" does not.
     done = canary.run(f"curl -sS -m 30 -o /dev/null {GITHUB_API_URL}", role=OVERSEER, variables={"SRT_DEBUG": "1"})
