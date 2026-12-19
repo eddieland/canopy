@@ -5,6 +5,11 @@ T2, D003). Each reads the token `gh` holds for the host its PR's URL or reposito
 and talks to that host's GraphQL API, so GitHub Enterprise works as github.com does. This module holds what both
 share: reading a PR's or an issue's URL and a clone URL, the token, the GraphQL client, and the JSON lines they print.
 
+The client keeps to GitHub's rate limits, as GitHub asks of a client (docs.github.com, "Rate limits for the GraphQL
+API"): a short wait GitHub names is waited out; one longer, or GitHub's quota spent, fails the request as rate limited,
+naming when the limit lifts; and nothing more is sent to GitHub in that run until then, as GitHub may ban a token that
+keeps sending. A limit that names no wait, as a secondary limit may not, is kept for `RATE_LIMIT_WAIT`.
+
 click for the command lines (D025), canopy-http for every request (D130), and nothing from canopy.
 """
 
@@ -31,6 +36,13 @@ MAX_BODY: Final = 8000
 #: pause. A mutation is sent again only when it never left or GitHub refused it for its rate limit, as one GitHub failed
 #: to answer may have been carried out (canopy-http).
 RETRY_PAUSES: Final[Sequence[float]] = (1.0, 3.0)
+#: How long a rate limit that names no wait is kept: GitHub asks for at least a minute.
+RATE_LIMIT_WAIT: Final = 60.0
+#: The type GitHub's GraphQL API gives the error it answers a query over a rate limit with, though with a 200.
+_RATE_LIMITED: Final = "RATE_LIMITED"
+#: What GitHub says, lower-cased, in the 403 it refuses a request with for a rate limit, its secondary ones among them.
+_RATE_LIMIT: Final = "rate limit"
+_FORBIDDEN: Final = 403
 #: How much of GitHub's reply an error quotes.
 _MAX_REPLY: Final = 500
 #: How GitHub's GraphQL API starts the error it answers a query it failed to run with, most often one that ran past
@@ -81,6 +93,23 @@ class ServerError(GitHubError):
     as a 502 or as the error GitHub's GraphQL API answers a query it failed to run with, and so does one whose
     connection was reset, closed, or cut off before its reply came whole.
     """
+
+
+class RateLimitedError(GitHubError):
+    """GitHub refused it for its rate limit, or it was held back unsent while one holds. It is `certain`.
+
+    `until` is when the limit lifts, in UTC, when known. The client's later requests are held back until then.
+    """
+
+    def __init__(self, message: str, *, until: datetime | None) -> None:
+        """Make the error, naming `until` in its message."""
+        lifts = f"until {until:%Y-%m-%d %H:%M:%S} UTC" if until is not None else "for now"
+        super().__init__(
+            f"GitHub's rate limit refuses this token {lifts}: {message}",
+            certain=True,
+            types=(_RATE_LIMITED,),
+        )
+        self.until = until
 
 
 @dataclass(frozen=True)
@@ -208,7 +237,7 @@ class Client:
             "Accept": f"{MERGE_INFO_PREVIEW}, application/json",
             "User-Agent": "canopy-github",
         }
-        retry = canopy_http.Retry(pauses=RETRY_PAUSES)
+        retry = canopy_http.Retry(pauses=RETRY_PAUSES, least_wait=RATE_LIMIT_WAIT)
         self._http = canopy_http.Client(url, name="GitHub", headers=headers, retry=retry)
 
     def query(self, document: str, variables: Mapping[str, object]) -> Mapping[str, object]:
@@ -237,6 +266,7 @@ class Client:
         Raises:
             ServerError: GitHub answered with a server error, or its reply broke off or is not JSON, or it failed to run
                 the query, each time it was sent.
+            RateLimitedError: GitHub's rate limit refused it, or holds, so it was not sent.
             GitHubError: GitHub refused it whole, or could not be reached.
         """
         again = retry and _QUERY.match(document) is not None
@@ -245,10 +275,24 @@ class Client:
             parsed = self._http.json("POST", self._url, body=request, again=again, failed=_failed_to_run)
         except canopy_http.FailedError as e:
             raise ServerError(f"{e} (tried {e.tries} times)" if e.tries > 1 else str(e), certain=False) from e
+        except canopy_http.RateLimitedError as e:
+            # One with no status was held back, the limit found by a request before it.
+            said = str(e) if e.status is not None else "not sent, as an earlier request found the limit reached"
+            raise RateLimitedError(said, until=self._http.limited_until) from e
+        except canopy_http.RefusedError as e:
+            if e.status == _FORBIDDEN and _RATE_LIMIT in str(e).lower():
+                # A secondary rate limit that named no wait: kept for a minute, as GitHub asks.
+                self._http.hold(RATE_LIMIT_WAIT)
+                raise RateLimitedError(str(e), until=self._http.limited_until) from e
+            raise GitHubError(str(e), certain=e.certain) from e
         except canopy_http.HttpError as e:
             raise GitHubError(str(e), certain=e.certain) from e
         body = obj(parsed, "reply")
         errors = items(body.get("errors"))
+        if _RATE_LIMITED in error_types(errors):
+            # GitHub answered it with a 200, so canopy-http kept to the limit only if the reply said the quota is spent.
+            self._http.hold(RATE_LIMIT_WAIT)
+            raise RateLimitedError(refusal(errors), until=self._http.limited_until)
         data = body.get("data")
         if errors and not isinstance(data, dict):
             raise GitHubError(refusal(errors), certain=True, types=error_types(errors))

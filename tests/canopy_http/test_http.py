@@ -300,6 +300,72 @@ def test_a_rate_limit_that_asks_too_long_a_wait_is_the_refusal_it_is() -> None:
     assert tries() == 1
 
 
+def spent(seconds: float, status: int = 403) -> Answer:
+    """A reply saying the quota is spent until `seconds` from now, as GitHub's are: a refusal, or a success."""
+    reset = str(int(datetime.now(UTC).timestamp() + seconds))
+    return Answer(status=status, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset})
+
+
+def test_a_refusal_saying_the_quota_is_spent_for_a_moment_is_waited_out() -> None:
+    with (
+        serving(spent(5), Answer()) as origin,
+        mock.patch.object(canopy_http.time, "sleep", autospec=True) as slept,
+    ):
+        Client(origin, name="Svc", retry=Retry(jitter=0.0)).send("POST", "/", body={"text": "hi"})
+    assert 3.0 < slept.call_args.args[0] <= 5.0
+    assert tries() == 2
+
+
+def test_a_quota_spent_for_long_is_kept_to_and_nothing_more_is_sent_until_it_lifts() -> None:
+    with serving(spent(3600), Answer()) as origin:
+        client = Client(origin, name="Svc", retry=QUICK)
+        with pytest.raises(RateLimitedError, match="HTTP 403") as limited:
+            client.send("GET", "/", again=True)
+        with pytest.raises(RateLimitedError, match=r"Svc.s rate limit holds until .* UTC, so it was not sent") as held:
+            client.send("GET", "/", again=True)
+    assert limited.value.wait is not None
+    assert 3590.0 < limited.value.wait <= 3600.0
+    assert (held.value.certain, held.value.status) == (True, None)
+    assert client.limited_until is not None
+    assert tries() == 1
+
+
+def test_a_success_with_the_last_of_the_quota_holds_the_next_request() -> None:
+    with serving(spent(3600, status=200), Answer()) as origin:
+        client = Client(origin, name="Svc", retry=QUICK)
+        assert client.send("GET", "/").status == 200
+        with pytest.raises(RateLimitedError, match="so it was not sent"):
+            client.send("GET", "/")
+    assert tries() == 1
+
+
+def test_a_quota_whose_reset_has_passed_holds_nothing() -> None:
+    with serving(spent(-10, status=200), Answer()) as origin:
+        client = Client(origin, name="Svc", retry=QUICK)
+        client.send("GET", "/")
+        client.send("GET", "/")
+    assert client.limited_until is None
+    assert tries() == 2
+
+
+def test_a_rate_limit_naming_no_wait_is_taken_to_ask_for_the_least_wait_and_kept() -> None:
+    with serving(Answer(status=429)) as origin:
+        client = Client(origin, name="Svc", retry=Retry(pauses=(0.0, 0.0), least_wait=60.0))
+        with pytest.raises(RateLimitedError, match="HTTP 429"):
+            client.send("GET", "/", again=True)
+    assert tries() == 1
+    assert client.limited_until is not None
+    assert timedelta(seconds=55) < client.limited_until - datetime.now(UTC) <= timedelta(seconds=60)
+
+
+def test_a_403_with_quota_left_is_the_refusal_it_is() -> None:
+    reset = str(int(datetime.now(UTC).timestamp() + 60))
+    answer = Answer(status=403, body=b"no", headers={"X-RateLimit-Remaining": "4", "X-RateLimit-Reset": reset})
+    with serving(answer) as origin, pytest.raises(RefusedError) as refused:
+        Client(origin, name="Svc", retry=QUICK).send("GET", "/", again=True)
+    assert not isinstance(refused.value, RateLimitedError)
+
+
 def test_a_refusal_is_not_sent_again() -> None:
     with (
         serving(Answer(status=403, body=b"no")) as origin,

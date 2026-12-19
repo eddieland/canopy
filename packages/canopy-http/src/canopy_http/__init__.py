@@ -6,12 +6,18 @@ certificates, so an Enterprise host's own CA works; and one account of what went
 may have been carried out, so a caller knows whether sending it again could do it twice.
 
 A request is sent again, after each of `Retry.pauses`, when that cannot do it twice: when it never left, or when the
-service refused it and said how long to wait (a 429, or a refusal naming `Retry-After`) for no longer than
-`Retry.longest_wait`. A request its caller marks `again`, as a read is, is also sent again when it may have been
-carried out: a server error, or a reply that broke off or is not JSON when JSON was asked for, or that reports a failure
-of the service's own though its status is a success. A request that timed out is never sent again: it has spent its
-timeout once already, which a connector's run cannot spend many times over. Each pause is moved at random by up to
-`Retry.jitter` of it, so that programs that failed together do not all try again at once.
+service refused it for its rate limit and the wait it asked for is no longer than `Retry.longest_wait`. A rate limit is
+a 429, or a 403 naming a wait, as GitHub's are: in `Retry-After`, or by saying the quota is spent until a time
+(`X-RateLimit-Remaining: 0`, and the reset in `X-RateLimit-Reset`, in seconds since the epoch). One that names no wait
+is taken to ask for `Retry.least_wait`. A request its caller marks `again`, as a read is, is also sent again when it
+may have been carried out: a server error, or a reply that broke off or is not JSON when JSON was asked for, or that
+reports a failure of the service's own though its status is a success. A request that timed out is never sent again:
+it has spent its timeout once already, which a connector's run cannot spend many times over. Each pause is moved at
+random by up to `Retry.jitter` of it, so that programs that failed together do not all try again at once.
+
+A client keeps to a rate limit for as long as it holds: once a reply says the quota is spent, or a rate limit refused a
+request for longer than was waited out, each later request is refused as rate limited before it is sent, until the
+limit lifts. A service that is sent more while it refuses may ban the credential, as GitHub warns it does.
 
 It honors the environment's proxy (`HTTPS_PROXY`) and certificates (`SSL_CERT_FILE`), as urllib did: an operator
 behind a proxy reaches the service through it, which sees the request as it would any other of theirs.
@@ -47,9 +53,12 @@ TIMEOUT_SECONDS: Final = 30.0
 CONNECT_SECONDS: Final = 10.0
 #: How much of a reply an error quotes.
 MAX_QUOTE: Final = 500
-#: The refusals that ask for a wait, when they name one: a rate limit, and GitHub's secondary rate limit, a 403.
+#: The refusals that ask for a wait, when they name one: a rate limit, and GitHub's rate limits, a 403.
 _WAIT_STATUSES: Final = frozenset({403, 429})
 _TOO_MANY: Final = 429
+#: The headers that say how much of a quota is left, and when it is next whole, in seconds since the epoch.
+_REMAINING: Final = "X-RateLimit-Remaining"
+_RESET: Final = "X-RateLimit-Reset"
 #: How far down the errors one was raised from `_untrusted` looks: httpx2's wraps its transport's, which wraps TLS's.
 _MAX_CHAIN: Final = 10
 #: The variable naming the file each try is recorded in, set by canopy only while it traces; the file is canopy's to
@@ -89,7 +98,10 @@ class RefusedError(HttpError):
 
 
 class RateLimitedError(RefusedError):
-    """The service refused it for now: a 429, or a 403 naming `Retry-After`, as GitHub's secondary rate limit is."""
+    """The service refused it for now: a 429, or a 403 naming a wait, as GitHub's rate limits are.
+
+    So is a request the client held back unsent, while a rate limit it was told of holds; it has no `status`.
+    """
 
 
 class NotSentError(HttpError):
@@ -126,6 +138,8 @@ class Retry:
     #: 1 second is one of 0.5 to 1.5. Programs that failed together, as at an outage, then do not all try again at once.
     #: A `Retry-After` is only ever moved later, never cut short.
     jitter: float = 0.5
+    #: The wait a rate limit is taken to ask for when it names none: GitHub asks for at least a minute.
+    least_wait: float = 0.0
 
     def __post_init__(self) -> None:
         """Refuse a jitter outside 0 to 1, which could draw a pause below none.
@@ -177,6 +191,19 @@ class Client:
         self._headers = dict(headers or {})
         self._retry = retry or Retry()
         self._ssl: ssl.SSLContext = httpx2.create_ssl_context()
+        #: When the rate limit the client was last told of lifts, in seconds since the epoch; 0 for none.
+        self._held_until = 0.0
+
+    @property
+    def limited_until(self) -> datetime | None:
+        """When the rate limit the client keeps to lifts, in UTC; None when none holds."""
+        if self._held_until <= time.time():
+            return None
+        return datetime.fromtimestamp(self._held_until, UTC)
+
+    def hold(self, seconds: float) -> None:
+        """Send nothing for `seconds` from now, as a rate limit asks: a hold already longer is kept."""
+        self._held_until = max(self._held_until, time.time() + seconds)
 
     def send(
         self,
@@ -250,6 +277,7 @@ class Client:
             tries += 1
             started = time.time_ns()
             try:
+                self._held()
                 reply = self._once(request)
                 result = read(reply)
             except HttpError as e:
@@ -257,6 +285,8 @@ class Client:
                 wait = self._wait(e, pauses, again=again)
                 if wait is None:
                     e.tries = tries
+                    if isinstance(e, RateLimitedError):
+                        self.hold(self._asked(e))
                     raise
                 time.sleep(wait)
             else:
@@ -293,6 +323,17 @@ class Client:
             merged.setdefault("Content-Type", "application/json")
         return httpx2.Request(method, target, params=dict(params or {}), headers=merged, content=content)
 
+    def _held(self) -> None:
+        """Refuse to send while a rate limit the client was told of holds.
+
+        Raises:
+            RateLimitedError: One holds, for as long as its `wait` says.
+        """
+        until = self.limited_until
+        if until is not None:
+            message = f"{self.name}'s rate limit holds until {until:%H:%M:%S} UTC, so it was not sent"
+            raise RateLimitedError(message, certain=True, wait=(until - datetime.now(UTC)).total_seconds())
+
     def _once(self, request: httpx2.Request) -> Reply:
         """Send `request` once, on a connection of its own.
 
@@ -322,7 +363,11 @@ class Client:
             raise FailedError(f"the connection to {self.origin} broke: {e!r}", certain=False) from e
         page = "html" in response.headers.get("Content-Type", "")
         text = response.content.decode(errors="replace")
+        spent = _spent_for(response)
         if response.is_success:
+            if spent is not None:
+                # It answered this one with the last of the quota: the next would be refused.
+                self.hold(spent)
             return Reply(response.status_code, text, page)
         quote = f"{self.name}'s error page" if page else text[:MAX_QUOTE]
         message = f"HTTP {response.status_code}: {quote}"
@@ -330,8 +375,8 @@ class Client:
         if status >= 500:  # noqa: PLR2004
             # A server error may come after the request was carried out; a refusal comes before.
             raise FailedError(message, certain=False, status=status, wait=wait)
-        if status == _TOO_MANY or (status in _WAIT_STATUSES and wait is not None):
-            raise RateLimitedError(message, certain=True, status=status, wait=wait)
+        if status in _WAIT_STATUSES and (status == _TOO_MANY or wait is not None or spent is not None):
+            raise RateLimitedError(message, certain=True, status=status, wait=spent if wait is None else wait)
         raise RefusedError(message, certain=True, status=status)
 
     def _parse(self, reply: Reply, failed: Callable[[object], str | None] | None) -> object:
@@ -359,7 +404,8 @@ class Client:
         Returns:
             The seconds to wait, or None.
         """
-        if not pauses or (error.wait is not None and error.wait > self._retry.longest_wait):
+        asked = self._asked(error)
+        if not pauses or asked > self._retry.longest_wait:
             return None
         # Sent again whatever it asks: it cannot have been carried out. A timeout is never sent again.
         harmless = isinstance(error, NotSentError | RateLimitedError)
@@ -370,7 +416,17 @@ class Client:
         drawn = random.uniform(1.0 - spread, 1.0 + spread)  # noqa: S311
         # The wait a refusal asked for is moved too, so clients it refused together do not all try again at once, but
         # only later: never shorter than it asked.
-        return max(pauses.pop(0) * drawn, (error.wait or 0.0) * max(drawn, 1.0))
+        return max(pauses.pop(0) * drawn, asked * max(drawn, 1.0))
+
+    def _asked(self, error: HttpError) -> float:
+        """The wait `error` asked for: the one it named, or `Retry.least_wait` for a rate limit that named none.
+
+        Returns:
+            The seconds; 0 for none.
+        """
+        if error.wait is not None:
+            return error.wait
+        return self._retry.least_wait if isinstance(error, RateLimitedError) else 0.0
 
 
 def _record(request: httpx2.Request, started: int, tries: int, status: int | None, error: str | None) -> None:
@@ -417,6 +473,18 @@ def _untrusted(error: BaseException) -> bool:
             return True
         seen = seen.__cause__ or seen.__context__
     return False
+
+
+def _spent_for(response: httpx2.Response) -> float | None:
+    """How long until the quota a reply says is spent is whole again; None when it says none is, or not until when.
+
+    Returns:
+        The seconds, never below zero, or None.
+    """
+    reset = response.headers.get(_RESET, "").strip()
+    if response.headers.get(_REMAINING, "").strip() != "0" or not (reset.isascii() and reset.isdigit()):
+        return None
+    return max(float(reset) - time.time(), 0.0)
 
 
 def _retry_after(response: httpx2.Response) -> float | None:
