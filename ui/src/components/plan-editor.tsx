@@ -720,7 +720,11 @@ export function PlanEditor({
                                             line={actionsNote}
                                             lead={jump}
                                             note={note}
-                                            onNoteChange={setNote}
+                                            onNoteChange={(next) => {
+                                                probe(`PE setNote ${next.length}`)
+                                                setNote(next)
+                                                probe(`PE setNote returned`)
+                                            }}
                                         />
                                     )}
                                     {onAskForChanges === undefined &&

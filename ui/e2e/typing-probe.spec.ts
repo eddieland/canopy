@@ -49,6 +49,13 @@ function probe(): void {
         }
         return listen.call(this, type, wrapped as never, options as never)
     } as typeof EventSource.prototype.addEventListener
+    window.addEventListener('error', (event) => log(`ERROR ${event.message}`))
+    window.addEventListener('unhandledrejection', (event) => log(`REJECTION ${String(event.reason)}`))
+    const error = console.error.bind(console)
+    console.error = (...args: unknown[]) => {
+        log(`console.error ${args.map(String).join(' ').slice(0, 300)}`)
+        error(...args)
+    }
     const start = document.startViewTransition?.bind(document)
     if (start) {
         document.startViewTransition = ((arg: unknown) => {
