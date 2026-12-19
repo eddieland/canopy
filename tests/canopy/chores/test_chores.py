@@ -27,6 +27,7 @@ from canopy.core.vocab import ChoreRunStatus, TickStatus
 from canopy.infra import lock, procs
 from canopy.loop import attention
 from canopy.runtime import servers
+from canopy.runtime.report import AgentOutput
 from tests.canopy.helpers import (
     AS_AN_AGENT,
     EDITORS_TERMINAL,
@@ -992,6 +993,56 @@ def test_try_works_with_chores_off_and_reports_a_bad_result(
         assert "chore try build-health: unknown (" in capsys.readouterr().out
         row = present(chore_runs.get_chore_run(conn, 1))
         assert row.status == "unknown"
+
+
+#: A result whose second finding's id, made from a process's label, has spaces in it (#2751).
+SPACED_ID: Final = json.dumps(
+    {"status": "ok", "findings": [{"id": "proc/ok", "title": "fine"}, {"id": "proc high cpu", "title": "busy"}]},
+)
+
+
+@pytest.mark.parametrize(
+    ("printed", "said"),
+    [
+        ("all done, and no JSON", "the chore reported no result"),
+        ('{"status": "ok", "findings": [', "the chore reported a result canopy refused (not valid JSON)"),
+    ],
+    ids=["missing", "malformed"],
+)
+def test_a_result_refused_is_told_from_none(
+    canopy_env: CanopyEnv,
+    chores: Path,
+    agent_log: Path,
+    capsys: pytest.CaptureFixture[str],
+    printed: str,
+    said: str,
+) -> None:
+    """A run that printed no result is not one whose result canopy could not read (#2751)."""
+    with chore_reports(printed):
+        assert main(["chore", "try", "build-health", "--no-record"]) == 1
+    [line] = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("chore try build-health: ")]
+    assert line.startswith(f"chore try build-health: unknown ({said}; its findings are not recorded)")
+
+
+def test_a_result_with_an_invalid_finding_names_the_field_and_rule_never_its_text(
+    canopy_env: CanopyEnv,
+    chores: Path,
+) -> None:
+    """As a chore that runs the operator's own command prints it, its last line, with no result tool (#2751)."""
+    chore = load(canopy_env.root, canopy_env.user_file).chores["build-health"]
+    done = procs.Result(("chore",), 0, SPACED_ID, "")
+    ended = execute.outcome_of(done, AgentOutput(SPACED_ID, SPACED_ID), chore)
+    assert ended.status is ChoreRunStatus.UNKNOWN
+    assert ended.note == (
+        "the chore reported a result canopy refused (findings[1].id: contains characters not allowed in finding ids: "
+        "letters, digits, and `_.:/-`, starting with a letter or digit); its findings are not recorded"
+    )
+
+
+def test_the_result_tool_refuses_a_finding_id_canopy_would_refuse() -> None:
+    """So the agent fixes it while it can, as a worker does its result (#2245, #2751)."""
+    with pytest.raises(ValidationError, match="contains characters not allowed in finding ids"):
+        result.Report.model_validate(json.loads(SPACED_ID))
 
 
 def test_try_refuses_while_the_chore_runs_unless_it_records_nothing(

@@ -18,8 +18,12 @@ MAX_PR_TITLE: Final = 256
 #: How many closing brackets `last_line` adds to or drops from a result line that is not JSON: a slip's worth, so a
 #: line wrong in more than its closing is still no result.
 MAX_REPAIRS: Final = 3
+#: The most characters `rejection` says of why a result line was refused: a line of a note, not the result.
+MAX_REJECTION: Final = 200
 
 _CLOSERS: Final = {"{": "}", "[": "]"}
+#: A part of a field's path `rejection` names: a model's field name, never text from the result itself.
+_FIELD: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
 #: A JSON string, captured so that splitting a line on it keeps it.
 _STRING: Final = re.compile(r'("(?:[^"\\]|\\.)*")')
 
@@ -82,6 +86,28 @@ def last_line[M: BaseModel](model: type[M], text: str) -> M | None:
     return stored(model, line if _is_json(line) else _rebalanced(line))
 
 
+def rejection[M: BaseModel](model: type[M], text: str) -> str | None:
+    """Why the result line `last_line` reads of `text` is no `model`: the first field it fails, and the rule.
+
+    It names the field's path and the rule, as `findings[1].id: contains characters not allowed in finding ids`, never
+    the value, the agent's untrusted text, and is cut to `MAX_REJECTION` characters, so a note can say it.
+
+    Returns:
+        Why, or None when `text` has no result line, or its line validates.
+    """
+    line = _result_line(text)
+    if line is None:
+        return None
+    read = line if _is_json(line) else _rebalanced(line)
+    if read is None:
+        return "not valid JSON"
+    try:
+        model.model_validate_json(read)
+    except ValidationError as e:
+        return _why(e)
+    return None
+
+
 def stored[M: BaseModel](model: type[M], result_json: object) -> M | None:
     """Read a result the journal stored as `model`. None if there is none: the run ended without a valid result.
 
@@ -131,6 +157,24 @@ def stored_prs(result: Mapping[str, object]) -> list[str]:
     prs = result.get("prs")
     urls = list(cast("dict[str, object]", prs).values()) if isinstance(prs, dict) else [result.get("pr")]
     return [u for u in urls if isinstance(u, str) and u.startswith("https://") and u.isprintable() and " " not in u]
+
+
+def _why(error: ValidationError) -> str:
+    """The first of `error`'s faults as `rejection` says it, with how many more there are.
+
+    Returns:
+        The field's path and the rule, cut to `MAX_REJECTION` characters.
+    """
+    faults = error.errors(include_url=False, include_context=False, include_input=False)
+    first = faults[0]
+    path = "".join(
+        f"[{part}]" if isinstance(part, int) else f".{part if _FIELD.fullmatch(part) else '?'}" for part in first["loc"]
+    )
+    rule = first["msg"].removeprefix("Value error, ")
+    said = f"{path.removeprefix('.')}: {rule}" if path else rule
+    more = f" (and {len(faults) - 1} more)" if len(faults) > 1 else ""
+    whole = said + more
+    return whole if len(whole) <= MAX_REJECTION else whole[: MAX_REJECTION - 3] + "..."
 
 
 def _result_line(text: str) -> str | None:

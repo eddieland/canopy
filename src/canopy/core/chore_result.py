@@ -47,8 +47,13 @@ class _Reported(BaseModel):
 
 
 def _finding_id(value: str) -> str:
-    if len(value) > MAX_ID or not FINDING_ID_RE.fullmatch(value):
-        raise ValueError(f"must match {FINDING_ID_RE.pattern} and be at most {MAX_ID} characters")
+    if len(value) > MAX_ID:
+        raise ValueError(f"is longer than {MAX_ID} characters, the most a finding id may be")
+    if not FINDING_ID_RE.fullmatch(value):
+        raise ValueError(
+            "contains characters not allowed in finding ids: letters, digits, and `_.:/-`, starting with a letter or "
+            "digit",
+        )
     return value
 
 
@@ -115,6 +120,15 @@ def parse(stdout: str) -> ChoreResult | None:
     return contract.last_line(ChoreResult, stdout)
 
 
+def rejected(stdout: str) -> str | None:
+    """Why `stdout`'s result line is no chore's result, naming the field and the rule, as `parse` refused it.
+
+    Returns:
+        Why, bounded and with no value of the result's; None when there is no result line, or it validates.
+    """
+    return contract.rejection(ChoreResult, stdout)
+
+
 def stored(result_json: object) -> ChoreResult | None:
     """Read a result the journal stored, or None if there is none (a run that ended without a valid result).
 
@@ -135,7 +149,7 @@ class FindingReport(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
 
-    id: StrictStr = Field(
+    id: Annotated[StrictStr, AfterValidator(_finding_id)] = Field(
         description="A stable id for the problem, the same in every run that finds it, such as `ci/main-red`: letters, "
         f"digits, and `_.:/-`, at most {MAX_ID} characters. Report the `id` your run block lists under "
         "`open_findings` for a problem that is still there, and leave out one that is gone.",
