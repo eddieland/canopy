@@ -12,7 +12,7 @@ the tickets left (§6); the state block's `harness`, naming each ticket taken; a
 in §7. The rows enabled are those read from the journal alone: `wait` for `running`, and for a private ticket's
 `needs_human`; and `chore run` for a due chore with no `when` (§19); and, on their measurement, `done` for a closed
 ticket and `skip` for an open one with no queue label that the query returned, each with no worker running and no unit
-holding a row, `wait` for `blocked` where no open blocker has a PR, and the
+holding a row, `wait` for `blocked` with no blocker to stack on, and the
 operator's review request on a PR that is no ticket's: its review at an unreviewed head, with no context, its wait,
 and its end. No ticket's dispatch is enabled: each rests on an observation. Of the attention
 list held in code, built:
@@ -39,7 +39,8 @@ dispatches carry fixed contexts, never model-written text, and pass §8's guards
 - `done` for a closed ticket, and for `merged` unless a `multi_repo` item is open on it (below); `skip` for a ticket the
   query returned that is not a candidate (§17).
 - `wait` for `running`, `ci_running`, `needs_human`, a `resume` for CI alone in its cooldown (§8), a failed latest run
-  no human has answered since (§14), and `blocked` with no blocker to stack on (§10) and none whose PR closed unmerged.
+  no human has answered since (§14), and `blocked` with no blocker to stack on (§10): none with a PR, more than one
+  open, or `policy.stacking` `never`, and none whose PR closed unmerged.
 - `resume` for `pushed_no_pr` and for `conflicted`, each with its fixed context.
 - `resume` for `ci` on `ci_red`, naming the failed checks, only for a check whose run started while no notice was in
   force; `wait` while the unit is stacked on a blocker whose own PR is red. A check that ran during a notice stays the
