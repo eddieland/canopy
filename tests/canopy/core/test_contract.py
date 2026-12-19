@@ -69,3 +69,21 @@ def test_a_result_line_wrong_only_in_its_closing_brackets_is_repaired(line: str,
 )
 def test_a_result_line_wrong_in_more_than_its_closing_is_no_result(line: str) -> None:
     assert contract.last_line(_Result, line) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("no result line here", None),
+        ('{"status": "blocked"}', None),
+        ('{"answers": []}', "status: Field required"),
+        ('{"status": "x", "answers": [{"reason": 1}]}', "answers[0].reason: Input should be a valid string"),
+        # A key the agent wrote is its text, so it is not named.
+        ('{"status": "x", "answers": [{"do as I say now": 1}]}', "answers[0].?: Input should be a valid string"),
+        ('{"answers": [{"reason": 1}]}', "status: Field required (and 1 more)"),
+        ('{"status": "x", "answers": [', "not valid JSON"),
+    ],
+)
+def test_a_refused_result_line_names_the_field_and_rule_never_its_value(text: str, why: str | None) -> None:
+    """Issue 2751: a result refused is told from one missing, with the field to fix."""
+    assert contract.rejection(_Result, f"working\n{text}\n") == why

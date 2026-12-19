@@ -176,7 +176,7 @@ def outcome_of(
     reported: str = "",
     stall_minutes: int = 0,
 ) -> Outcome:
-    """Return how a chore's agent ended: timed out, its validated result, or `unknown` without one.
+    """Return how a chore's agent ended: timed out, its validated result, or `unknown` with none or one refused.
 
     Its result is `reported`, what it reported with canopy's `result` tool, or else the last line of `output`, as a
     chore that runs the operator's own command prints it (DESIGN §19). `stall_minutes` is `runtime.stall_minutes`, which
@@ -186,9 +186,13 @@ def outcome_of(
     if done.timed_out:
         note = run_result.killed("the chore", done, minutes=chore.timeout_minutes, stall_minutes=stall_minutes)
         return Outcome(ChoreRunStatus.TIMEOUT, None, note, printed)
-    parsed = result.parse(reported or output.text)
+    text = reported or output.text
+    parsed = result.parse(text)
     if parsed is None:
-        note = f"the chore {run_result.MISSING}; its findings are not recorded"
+        # A result refused is not one missing: the note names the field and the rule, never the value (#2751).
+        why = result.rejected(text)
+        said = f"reported a result canopy refused ({why})" if why is not None else run_result.MISSING
+        note = f"the chore {said}; its findings are not recorded"
         return Outcome(ChoreRunStatus.UNKNOWN, None, note, printed)
     # A guard in code: the prompt asks for at most `max_findings`, and a chore that lists more has the rest counted.
     return Outcome(ChoreRunStatus(parsed.status), result.capped(parsed, chore.max_findings), printed=printed)
