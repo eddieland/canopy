@@ -220,9 +220,9 @@ const SAVED_POLL_MS = 50;
 const SKILL_DIRS = [".claude/skills", ".agents/skills", ".config/opencode/skills", ".config/opencode/skill"];
 /** Why the reach refused a call a directory it lets the read tool into: what it lets in there, and no more. */
 const READ_ONLY_THERE =
-    `${MARK} Only the read tool reads here, by an absolute path, and only the whole output of your own calls, by the` +
-    " exact path their result named, or a file of a skill you were offered. Anything else here is refused on purpose:" +
-    " do not try it another way.";
+    `${MARK} Only the read tool reads here, and only the whole output of your own calls, by the exact path their` +
+    " result named, or a file of a skill you were offered. Anything else here is refused on purpose: do not try it" +
+    " another way.";
 
 /**
  * Each job the plugin does, in the order its hooks run: a function that returns its hooks.
@@ -1184,9 +1184,9 @@ async function untilListed(ctx, providerID, id) {
  * references and scripts beside its `SKILL.md`. Each is outside the agent's directory. canopy's definitions mark those
  * directories `ask` among their `external_directory` rules, which the runtime refuses when nobody is there to answer,
  * as in every run of canopy's, unless a hook decides first; a directory the rules deny never reaches the hook. So the
- * job decides each such ask (`readable`): it allows one made by a call of the read tool in the same session whose path
- * is absolute and plain, whose directory is the one asked for, and that is either a file the runtime said it saved for
- * that session or one in a skill directory of the operator's home; and denies every other, an edit or a shell
+ * job decides each such ask (`readable`): it allows one made by a call of the read tool in the same session whose path,
+ * resolved as the runtime resolves it, is in the directory asked for, and is either a file the runtime said it saved
+ * for that session or one in a skill directory of the operator's home; and denies every other, an edit or a shell
  * command there among them, so no agent writes a skill that steers later runs, and none runs a skill's script.
  *
  * It learns what the runtime saved from the runtime's own events, never from a result's text, which a file or a page
@@ -1285,9 +1285,11 @@ function shellSaved(ids, path) {
 }
 
 /**
- * Whether the reach allows `call` the directory `resources` asks for: a call of the read tool of a plain absolute path,
- * whose directory is the one asked for, that is saved output `isSaved` holds or a file in one of the operator's skill
- * directories. A read of saved output the runtime has not yet named waits up to `SAVED_WAIT_MS` for its event.
+ * Whether the reach allows `call` the directory `resources` asks for: a call of the read tool whose path, resolved as
+ * the runtime resolves it (`resolved`), is in the directory asked for, and is saved output `isSaved` holds or a file in
+ * one of the operator's skill directories. A path the job resolves otherwise than the runtime did names another
+ * directory than the one asked for, and is refused. A read of saved output the runtime has not yet named waits up to
+ * `SAVED_WAIT_MS` for its event.
  *
  * @param {{ tool: string, path: unknown } | undefined} call
  * @param {ReadonlyArray<string>} resources
@@ -1295,10 +1297,10 @@ function shellSaved(ids, path) {
  * @returns {Promise<boolean>}
  */
 async function readable(call, resources, isSaved) {
-    if (call?.tool !== READ_TOOL || typeof call.path !== "string" || !plainAbsolute(call.path)) {
+    const path = call?.tool === READ_TOOL && typeof call.path === "string" ? resolved(call.path) : null;
+    if (path === null) {
         return false;
     }
-    const path = call.path;
     const dir = `${path.slice(0, path.lastIndexOf("/"))}/*`;
     if (resources.length !== 1 || resources[0] !== dir) {
         return false;
@@ -1320,34 +1322,73 @@ async function readable(call, resources, isSaved) {
 }
 
 /**
- * Whether `path` is absolute and plain: no empty, `.`, or `..` part, and no control character.
+ * `path` as the read tool resolves it: absolute, from the operator's home for one that opens with `~/`, and from where
+ * the agent runs for a relative one, each `.` and empty part dropped and each `..` taking the part before it away; or
+ * null for an empty path, one with a control character, one whose `..` would climb past the root, and the root.
  *
  * @param {string} path
- * @returns {boolean}
+ * @returns {string | null}
  */
-function plainAbsolute(path) {
-    return (
-        path.startsWith("/") &&
-        !/[\x00-\x1f\x7f]/.test(path) &&
-        path
-            .slice(1)
-            .split("/")
-            .every((part) => part !== "" && part !== "." && part !== "..")
-    );
+function resolved(path) {
+    if (path === "" || /[\x00-\x1f\x7f]/.test(path)) {
+        return null;
+    }
+    let base = process.cwd();
+    let rest = path;
+    if (path.startsWith("/")) {
+        base = "/";
+    } else if (path.startsWith("~/")) {
+        const home = homeDir();
+        if (home === null) {
+            return null;
+        }
+        base = home;
+        rest = path.slice(2);
+    }
+    /** @type {string[]} */
+    const parts = [];
+    for (const part of [...base.split("/"), ...rest.split("/")]) {
+        if (part === "" || part === ".") {
+            continue;
+        }
+        if (part === "..") {
+            if (parts.pop() === undefined) {
+                return null;
+            }
+            continue;
+        }
+        parts.push(part);
+    }
+    return parts.length === 0 ? null : `/${parts.join("/")}`;
 }
 
 /**
- * Whether `path` is in one of the skill directories of the operator's home, `SKILL_DIRS`, as `HOME` names it.
+ * Whether `path`, absolute and resolved, is in one of the skill directories of the operator's home, `SKILL_DIRS`.
  *
  * @param {string} path
  * @returns {boolean}
  */
 function inSkills(path) {
+    const home = homeDir();
+    return home !== null && SKILL_DIRS.some((dir) => path.startsWith(`${home}/${dir}/`));
+}
+
+/**
+ * The operator's home, as `HOME` names it and the runtime expands `~/` to: absolute, with no `.` or `..` part and no
+ * trailing `/`; or null when it is unset or not so.
+ *
+ * @returns {string | null}
+ */
+function homeDir() {
     const home = process.env["HOME"]?.replace(/\/+$/, "") ?? "";
-    if (home === "" || !plainAbsolute(home)) {
-        return false;
-    }
-    return SKILL_DIRS.some((dir) => path.startsWith(`${home}/${dir}/`));
+    const plain =
+        home.startsWith("/") &&
+        !/[\x00-\x1f\x7f]/.test(home) &&
+        home
+            .slice(1)
+            .split("/")
+            .every((part) => part !== "" && part !== "." && part !== "..");
+    return plain ? home : null;
 }
 
 /**

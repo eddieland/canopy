@@ -728,10 +728,12 @@ Controls now:
   It allows or refuses a call only where a definition's `external_directory` rules mark a directory `ask`, which a run
   refuses when the plugin does not decide, since nobody answers it: the whole output the runtime saved of a cut result,
   beside every other session's, and, for a worker, the operator's skill directories. There it allows a call of the
-  read tool, of a plain absolute path, that is output the runtime's events say it saved for that session, never what
-  a result's text names, or a file of a skill, and refuses every other call, an edit or a shell command among them; a
-  directory a rule denies never reaches it. So a worker reads a skill's references and scripts and changes none, and
-  no run reads another session's output. The one call it changes is a shell call, in two ways. One whose command opens with
+  read tool, of a path in the directory asked for, that is output the runtime's events say it saved for that session,
+  never what a result's text names, or a file of a skill, and refuses every other call, an edit or a shell command
+  among them; a directory a rule denies never reaches it. So a worker reads a skill's references and scripts and
+  changes none, and no run reads another session's output. A read follows a link in a skill directory, as the
+  reviewer's rule does: only something that can write there could plant one, and a worker's shell, which could, already
+  reaches what such a link would. The one call it changes is a shell call, in two ways. One whose command opens with
   `cd <dir> &&` has that directory made the call's working directory, which the runtime's `external_directory` rule then
   checks, with the rest of the command from it, as it checks any call's: so the plugin reaches nothing the `cd` could
   not. A `mkdir -p <dir> &&` before that `cd` is dropped only when the directory is already there, so the command does

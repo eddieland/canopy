@@ -15,9 +15,9 @@ const SAVED = `${HOME}/.local/share/opencode/tool-output/tool_2925`;
 const SHELL = `${HOME}/.local/share/opencode/shell/df10/sh_2925.out`;
 const SKILL = `${HOME}/.claude/skills/deploy/references/steps.md`;
 const REFUSED =
-    "[canopy] Only the read tool reads here, by an absolute path, and only the whole output of your own calls, by the" +
-    " exact path their result named, or a file of a skill you were offered. Anything else here is refused on purpose:" +
-    " do not try it another way.";
+    "[canopy] Only the read tool reads here, and only the whole output of your own calls, by the exact path their" +
+    " result named, or a file of a skill you were offered. Anything else here is refused on purpose: do not try it" +
+    " another way.";
 
 let home;
 
@@ -132,25 +132,39 @@ test("only the read tool reaches there: an edit, a write, a shell command, or a 
     assert.equal((await weigh("write", { path: SAVED }, { events: [savedTo(SAVED)] })).effect, "deny");
 });
 
-test("a read is refused a path not plain and absolute, or a directory other than its path's", async () => {
+test("a read's path is resolved as the runtime resolves it: from home, or from where the agent runs", async () => {
+    const up = "../".repeat(process.cwd().split("/").filter(Boolean).length);
     for (const path of [
-        "../../home/op/.claude/skills/deploy/SKILL.md",
-        `${HOME}/.claude/skills/../../.ssh/id_ed25519`,
-        `${HOME}/.claude/skills/./deploy/SKILL.md`,
-        `${HOME}/.claude/skills//deploy/SKILL.md`,
-        `${HOME}/.claude/skills-old/deploy/SKILL.md`,
-        `${HOME}/.claude/SKILL.md`,
-        `${HOME}/.claude/skills/deploy/a\nb`,
+        "~/.claude/skills/deploy/references/steps.md",
+        `${up}${SKILL.slice(1)}`,
+        `${HOME}/.claude/skills/./deploy//references/steps.md`,
+        `${HOME}/.claude/skills/other/../deploy/references/steps.md`,
     ]) {
-        assert.equal((await weigh("read", { path })).effect, "deny", path);
+        assert.equal((await weigh("read", { path }, { dir: dirOf(SKILL) })).effect, "allow", path);
     }
-    assert.equal((await weigh("read", { path: SKILL }, { dir: `${HOME}/.ssh/*` })).effect, "deny");
+});
+
+test("a read is refused a path that resolves outside, or to another directory than the one asked for", async () => {
+    for (const [path, dir] of [
+        [`${HOME}/.claude/skills/../../.ssh/id_ed25519`, `${HOME}/.ssh/*`],
+        [`${HOME}/.claude/skills-old/deploy/SKILL.md`, `${HOME}/.claude/skills-old/deploy/*`],
+        [`${HOME}/.claude/SKILL.md`, `${HOME}/.claude/*`],
+        [`${HOME}/.claude/skills/deploy/a\nb`, `${HOME}/.claude/skills/deploy/*`],
+        ["/../etc/passwd", "/etc/*"],
+        // Resolved from another directory than the runtime's, it names another than the one asked for.
+        [`../${SKILL.slice(1)}`, dirOf(SKILL)],
+        [SKILL, `${HOME}/.ssh/*`],
+    ]) {
+        assert.equal((await weigh("read", { path }, { dir })).effect, "deny", path);
+    }
     assert.equal((await weigh("read", { path: 7 }, { dir: dirOf(SKILL) })).effect, "deny");
 });
 
 test("without a home, no skill's file is reached", async () => {
     delete process.env.HOME;
     assert.equal((await weigh("read", { path: SKILL })).effect, "deny");
+    const fromHome = await weigh("read", { path: "~/.claude/skills/deploy/SKILL.md" }, { dir: dirOf(SKILL) });
+    assert.equal(fromHome.effect, "deny");
 });
 
 test("a call it did not see start, or one that has ended, is refused", async () => {

@@ -1702,17 +1702,17 @@ harness left to it. Cited by M38 (#2749).
 - No disagreement with the rule: every decision the overseer recorded was the `wait` it prescribes. The harness takes
   the case, and `policy.stacking` `never`, which rules out stacking whatever the blocker's PR, by the same rule.
 
-## 2026-12-20: what OpenCode 2.6.1 tells a plugin of saved output and of reads outside
+## 2026-12-20: what OpenCode 2 tells a plugin of saved output and of reads outside
 
 Whether canopy's plugin can let a run read the output the runtime saved for its own calls, and a skill's files, and
 nothing else there. Cited by DESIGN §33 (#2750).
 
 ### Setup
 
-- OpenCode 2.6.1 from npm (`@opencode/cli`), with a home of its own, run as canopy runs it
-  (`opencode run --standalone --agent ... --format json`). A stand-in for an OpenAI-compatible provider on loopback,
-  named in a models file (`OPENCODE_MODELS_PATH`), answering each request with the next tool call of a script. An MCP
-  server of one tool that returns 60,000 lines.
+- OpenCode 2.6.1 from npm (`@opencode/cli`), and 2.1.4, 2.3.0, and 2.6.5 for the plugin's runs, with a home of its
+  own, run as canopy runs it (`opencode run --standalone --agent ... --format json`). A stand-in for an
+  OpenAI-compatible provider on loopback, named in a models file (`OPENCODE_MODELS_PATH`), answering each request with
+  the next tool calls of a script. An MCP server of one tool that returns 60,000 lines.
 - An agent whose `external_directory` rules deny `*` and mark `*/opencode/tool-output/*`, `*/opencode/shell/*`, and
   `~/.claude/skills/*` `ask`; a plugin that logged the `evaluate` hook, the hooks before and after each call, and the
   runtime's events; then canopy's own plugin in its place.
@@ -1735,3 +1735,13 @@ nothing else there. Cited by DESIGN §33 (#2750).
 - With canopy's plugin: the reads of the session's own cut output, MCP and shell, went through; a read of another file
   in `tool-output/`, and a write to the skill's file, were refused with its line, the file unchanged; the skill's file
   read; `~/.ssh` was refused by the rule.
+- The same on 2.1.4, 2.3.0, and 2.6.5; before 2.6, a shell command's output was saved under `shell/global/`.
+- canopy's own worker and reviewer definitions, rendered with the stand-in's model, did the same, and so did a worker
+  whose `XDG_DATA_HOME` was another directory, as the sandbox makes it.
+- A read and a write of the skill's file in one step, and a read and an edit of the saved output, each had the read go
+  through and the other refused.
+- The read tool resolved `~/` from `HOME`, and a relative path from where the agent ran, and asked for the directory so
+  resolved; the plugin, resolving them the same way, let both through, and `skills/x/../<skill>/` too.
+- A read through a link in a skill's directory to `~/.ssh` went through: the directory asked for is the link's.
+- On 2.6.1 and 2.6.5, a call a rule refused failed with the runtime's words alone, with canopy's plugin from `main` as
+  with this one: its refusal job no longer adds its line there.

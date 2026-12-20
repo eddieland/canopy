@@ -112,7 +112,8 @@ A cut result's whole output is saved under the runtime's data directory, beside 
 own and private tickets' included; and a skill in the operator's home may keep references and scripts beside its
 `SKILL.md`. Both are outside the agent's directory. The definitions mark them `ask` in `external_directory`, for the
 plugin's `evaluate` hook to decide, and an `ask` it leaves is refused, since a run has nobody to answer it. It allows
-a call of the read tool, in the same session, of a plain absolute path in the directory asked for, that is output the
+a call of the read tool, in the same session, of a path in the directory asked for, resolved as the runtime does, that
+is output the
 runtime's events say it saved for that session (a cut result's `outputPath`, a shell command's by its shell's id), or a
 file of the operator's skills; it refuses every other call there, saying what reaches it. A result's text naming a
 file is never trusted, since a file the agent read could name another session's. So a worker reads a skill's files
