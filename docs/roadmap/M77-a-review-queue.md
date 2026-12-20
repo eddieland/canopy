@@ -49,7 +49,9 @@ Each in its own PRs, in order, and each used before the next is built.
   operator reviewed, and how long each waited for it; and, for each signal above, whether it would have put the
   reviewed ones above the rest. It says which signals rank and which are noise, where the bar sits, and what a day
   of prepared reviews would cost at the reviewer's measured price. A signal that does not tell the reviewed PRs from
-  the rest is cut before stage 1.
+  the rest is cut before stage 1. It also settles whether a model must sort the PRs (Open): the same four weeks
+  sorted by a cheap model that reads each diff, beside the sort from facts, each compared with what the operator
+  did, and the count of PRs a day against what reviewing every one would cost.
 
 - **Stage 1, observed and ranked, in shadow.** Nothing is reviewed that is not reviewed today.
   - `review.watch`, private (§12): a search, as `review.query` is, with the accounts and teams that are the
@@ -105,13 +107,19 @@ they could not already do: human review stays the gate (§3), and the queue only
 The harness learns of the PRs only from observations (D003, T2). No agent's run can add a watch or ask for a review
 (§21).
 
-**Rejected:** a model ranking the PRs, by reading each diff or its description: a run per PR per head before any
-review, and the PR's own text arguing for its place (T1). The reviewer's `impact` is that judgment, made once, by the
-run that reads the diff anyway. A webhook for new PRs (the deferred list): the source's poll is enough until tick
+**Rejected:** a webhook for new PRs (the deferred list): the source's poll is enough until tick
 latency is measured as a cost. Watching repositories outside the workspace: a review needs a checkout.
 
 **Open, the operator's to settle:**
 
+- Whether a model sorts the PRs before any is reviewed. The operator doubts facts are enough (2026-12-20), and for
+  value and for low risk they are likely not: five lines in an authorization check and five hundred of a rename
+  look the wrong way round by size and path. Three shapes, stage 0's to choose among. Review every watched PR, where
+  the day's count fits the budget: the review is the model's read, and no sort is needed. Or facts choose what is
+  reviewed, as the stages are written. Or a cheap run per PR per head reads the diff, never the description, and
+  answers in a closed vocabulary with a line of why; facts may raise its risk and never lower it, as with a
+  review's `impact`, and a PR is ready to approve only on a clean review whatever the sort said, so a PR's text
+  arguing for its place (T1) costs at most a review inside the budget.
 - What value means to them. The list above is a guess from one line; stage 0 tests it, and the operator may mean
   something else, such as the PR unblocking their own work, or its author's time zone ending.
 - Whether ownership is GitHub's review requests alone, or also paths the operator lists. The first needs no config
@@ -142,6 +150,6 @@ canopy, and of each low-risk one whether it was. Stage 3 is accepted on
 its own, if it is built.
 
 Status: not started. Drafted 2026-12-20 at the operator's ask, a line long, from the design as it stood; nothing was
-measured, so which signals tell a PR worth reviewing from the rest is stage 0's to find. Chosen conservatively, for
-the operator to change: the rank in code and never a model's; a watch that reviews nothing until stage 2; a budget
-below everything the operator asked for by hand; and no review again at a new head until stage 3.
+measured, so which signals tell a PR worth reviewing from the rest is stage 0's to find. Chosen conservatively, for the
+operator to change: the rank in code, until stage 0 says a model must sort; a watch that reviews nothing until stage 2;
+a budget below everything the operator asked for by hand; and no review again at a new head until stage 3.
