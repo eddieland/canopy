@@ -61,7 +61,8 @@ Each in its own PRs, in order, and each used before the next is built.
     nothing new. The mock journal holds a queue.
   - The operator uses it for two weeks in place of GitHub's list, and says where its order was wrong.
 
-- **Stage 2, prepared.** A PR whose rank passes `review.watch`'s bar is reviewed without being asked: the harness
+- **Stage 2, prepared.** The watch gains a bar, set from stage 1's use (Open), and a PR whose rank passes it is
+  reviewed without being asked: the harness
   decides it in code (§37), as it does a `review.query` match, under every guard of a review (§21), and the review
   makes its draft (§34).
   - A budget of its own, reviews a day, inside the daily limit: the loop's own PRs, `review.query`'s, and the
@@ -105,12 +106,13 @@ latency is measured as a cost. Watching repositories outside the workspace: a re
   the bar stated in those terms ("requested of me, or touches a risky path"), so a PR's place can be explained in a
   sentence.
 - Whether a prepared review should start before checks pass, for a PR requested of the operator.
-- **Tests with the fakes**, stage 1: a watch observed into the journal, its PRs ranked by each signal alone and
-  together, each with its reasons; a PR's title and description changing nothing of its rank; a PR past the path
-  bound; a PR the operator reviewed leaving the queue and returning at a new head; a watch in the workspace's shared
-  file refused. Stage 2: a PR past the bar reviewed and drafted without a request, under every guard; the budget
-  reached, the rest listed as waiting; a request and a `review.query` match starting before the queue's; a head
-  still settling; a dry run starting nothing.
+
+**Tests with the fakes**, stage 1: a watch observed into the journal, its PRs ranked by each signal alone and together,
+each with its reasons; a PR's title and description changing nothing of its rank; a PR past the path bound; a PR the
+operator reviewed leaving the queue and returning at a new head; a watch in the workspace's shared file refused. Stage
+2: a PR past the bar reviewed and drafted without a request, under every guard; the budget reached, the rest listed as
+waiting; a request and a `review.query` match starting before the queue's; a head still settling; a dry run starting
+nothing.
 
 Accept: stage 0's figures in `MEASUREMENTS.md` before stage 1 starts. Live, stage 1: for two weeks the operator
 picks what to review from the queue, and the PRs they reviewed were in its top half, or the signals are changed
