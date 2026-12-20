@@ -97,6 +97,7 @@ from canopy.runs import (
     plan_guards,
     policy,
     remaining_work,
+    skill_copies,
     tidy,
 )
 from canopy.runs.checkpoint import SetupError
@@ -110,6 +111,7 @@ if TYPE_CHECKING:
     from canopy.core.memory import Fields as MemoryFields
     from canopy.runs.drafts import Fields as DraftFields
     from canopy.runs.follow_ups import Checked as CheckedFollowUps
+    from canopy.runtime.offerings import Probe
 
 MAX_TEXT: Final = 2000
 #: A planner's reason for saying its plan needs no review: a sentence, as a sink's line carries it.
@@ -923,17 +925,8 @@ def _run_agent(
     title = session_title(ctx.conn, run.ticket_key, run.kind)
     rendered = render_command(command, message, snapshot, title)
     argv = sandboxing.wrap(ctx.config.runtime, [s.repo for s in slots], "worker", rendered.argv, snapshot)
-    if desked:
-        cwd = desks.make(ctx.workspace.root, run.ticket_key, trees)
-        for name, text in (desk_files or {}).items():
-            try:
-                # The attachments' copies are in a directory of their own, an epic's inside it (`_place_attachments`).
-                attachments.make_parents(cwd, name)
-                logs.write_private(cwd / name, text)
-            except OSError as e:
-                raise SetupError(f"could not write {name} in the desk {cwd}: {e}") from e
-    else:
-        cwd = slots[0].path
+    cwd = _start_dir(ctx, run, slots, (desk_files or {}) if desked else None)
+    copies = cwd / skill_copies.RUN_DIR
     timeout_minutes = ctx.config.runtime.worker_timeout_minutes
     log.info(
         "running worker",
@@ -956,6 +949,8 @@ def _run_agent(
         **cards.hold_env(ctx.config.runtime.question_hold_minutes),
         # Its copy of the plan, which the plugin names when it asks for an update, with the steps last reported.
         **({cards.PLAN_ENV: str((cwd / plans.COPY).absolute())} if follows_plan else {}),
+        # Its copies of the skills it is offered from outside where it starts, which the plugin points the runtime at.
+        skill_copies.ENV: str(copies.absolute()),
     }
     # A public worker that may publish names its ticket to the store through canopy, not its own word (DESIGN §38).
     publishing = ctx.config.artifacts.publishing()
@@ -1007,7 +1002,9 @@ def _run_agent(
         cwd=cwd,
         env=env,
         log=log,
-    ):
+    ) as probe:
+        # Its copies are of what the runtime says its agent is offered, so they are made before the agent starts.
+        _copy_skills(copies, probe, [cwd, *(s.path for s in slots)], run_id, log)
         # A run that ends with no result is asked once more for it, in its session (DESIGN §13).
         result, reported = ask_again.run(
             start,
@@ -1899,6 +1896,51 @@ def _committed_copy(slot: _Slot, branch: str, name: str) -> str:
         return ""
     what = "the epic plan's copy" if name == epics.EPIC_COPY else "the plan's copy"
     return f"{slot.git.where}the pushed {branch} holds {name}, {what}, committed by the worker"
+
+
+def _start_dir(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], desk_files: Mapping[str, str] | None) -> Path:
+    """Make the directory the run's agent starts in, and clear the copies of its skills an earlier run left there.
+
+    That is its desk, made with `desk_files` written into it, for a run given them, or its one worktree, where git
+    ignores the copies (DESIGN §13).
+
+    Returns:
+        The directory.
+
+    Raises:
+        SetupError: a desk file could not be written, an earlier run's copies could not be removed, or git could not
+            be told to ignore them.
+    """
+    if desk_files is not None:
+        cwd = desks.make(ctx.workspace.root, run.ticket_key, [(s.repo, s.path) for s in slots])
+        for name, text in desk_files.items():
+            try:
+                # The attachments' copies are in a directory of their own, an epic's inside it (`_place_attachments`).
+                attachments.make_parents(cwd, name)
+                logs.write_private(cwd / name, text)
+            except OSError as e:
+                raise SetupError(f"could not write {name} in the desk {cwd}: {e}") from e
+    else:
+        cwd = slots[0].path
+        checkpoint.ignore(slots[0].git, skill_copies.RUN_DIR)
+    try:
+        skill_copies.clear(cwd / skill_copies.RUN_DIR)
+    except OSError as e:
+        raise SetupError(f"could not remove an earlier run's copies of its skills in {cwd}: {e}") from e
+    return cwd
+
+
+def _copy_skills(
+    copies: Path,
+    probe: Probe,
+    within: Sequence[Path],
+    run_id: int,
+    log: logs.TickAdapter,
+) -> None:
+    """Copy into `copies` each skill the probe says the run is offered from outside `within`, waiting for it a while."""
+    copied = skill_copies.place(copies, probe.result(timeout=skill_copies.WAIT_SECONDS), within=within, log=log)
+    if copied:
+        log.info("copied skills for the run", extra={"run_id": run_id, "skills": copied})
 
 
 def _attachment_copies(ctx: Context, run: db.ShownRun) -> list[attachments.Copy]:

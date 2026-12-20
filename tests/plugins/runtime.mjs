@@ -25,8 +25,9 @@ export const canopy = module.default;
  * @returns the hook before a session's `prompt` goes on, the one `before` a tool call, the one `after` it, the one as a
  *     session goes `idle`, the one that weighs a permission, `evaluate`, the names of every hook `registered`, sorted,
  *     each message the plugin had the runtime add to a session, `synthetic`, in order, the types of events each
- *     subscription asked for, `subscribed`, and `emit`, which sends an event to every subscription and waits until
- *     each has taken it.
+ *     subscription asked for, `subscribed`, `emit`, which sends an event to every subscription and waits until each
+ *     has taken it, and `skills`, which lists the skills given it as the runtime does, through every transform the
+ *     plugin registered of them, and returns them as they leave.
  */
 export async function plugin({
     servers = async () => ({ data: [] }),
@@ -40,6 +41,8 @@ export async function plugin({
     const synthetic = [];
     /** @type {Array<{ types: string[] | undefined, take: (event: object) => Promise<void> }>} */
     const subscriptions = [];
+    /** @type {Array<(editor: object) => void>} */
+    const transforms = [];
     const hook = (domain) => async (name, callback) => {
         hooks[`${domain}.${name}`] = callback;
         return { dispose: async () => {} };
@@ -58,9 +61,35 @@ export async function plugin({
         mcp: { list: servers },
         permission: { hook: hook("permission") },
         event: { subscribe: (options) => subscription(subscriptions, options?.types) },
+        skill: {
+            transform: async (callback) => {
+                transforms.push(callback);
+                return { dispose: async () => {} };
+            },
+        },
     });
     // Each subscription's loop runs to its first wait before the plugin is handed back, as the runtime's would.
     await new Promise((resolve) => setImmediate(resolve));
+    const skills = (found) => {
+        const entries = new Map(found.map((skill) => [skill.id, structuredClone(skill)]));
+        const editor = {
+            list: () => [...entries.values()],
+            get: (id) => entries.get(id),
+            add: (skill) => entries.set(skill.id, skill),
+            update: (id, update) => {
+                const skill = entries.get(id);
+                if (skill !== undefined) {
+                    update(skill);
+                    skill.id = id;
+                }
+            },
+            remove: (id) => entries.delete(id),
+        };
+        for (const transform of transforms) {
+            transform(editor);
+        }
+        return [...entries.values()];
+    };
     return {
         prompt: hooks["session.prompt"],
         before: hooks["tool.execute.before"],
@@ -69,6 +98,7 @@ export async function plugin({
         evaluate: hooks["permission.evaluate"],
         registered: Object.keys(hooks).sort(),
         synthetic,
+        skills,
         subscribed: subscriptions.map((each) => each.types),
         emit: async (event) => {
             for (const each of subscriptions) {

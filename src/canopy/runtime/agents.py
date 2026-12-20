@@ -153,6 +153,9 @@ class AgentOffer:
     #: by the skill's name: its name and description and whatever else the runtime lists it with, in the list's own
     #: markup. The rest of a skill's front matter is not sent, so not counted. A skill the list leaves out counts 0.
     listing_chars: Mapping[str, int] = field(default_factory=dict)
+    #: The directory each offered skill's `SKILL.md` is in, as the runtime read it, by the skill's name: none for a
+    #: skill read from any other file, or from nowhere on disk.
+    skill_dirs: Mapping[str, str] = field(default_factory=dict)
     #: The runtime's own tools it is offered, by name: its MCP servers' are in `servers`.
     tools: Sequence[str] = ()
     #: Why the runtime could not say what the agent is offered, or None when it said.

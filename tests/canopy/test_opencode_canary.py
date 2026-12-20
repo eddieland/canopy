@@ -36,6 +36,10 @@ A seventh asks OpenCode what it offers each of canopy's shipped agents (DESIGN ย
 needs no model: that each is read without an error, and that the chore and the reviewer, which may push nothing, are
 offered no MCP server whole.
 
+An eighth is a worker's own copy of a skill (DESIGN ยง13), under OpenCode 2 alone, with canopy's plugin: a skill found
+outside the worker's directory, of which canopy made the run a copy, is loaded from the copy, so the script beside its
+`SKILL.md` runs from there, where a worker reaches it, and the original is never reached.
+
 This runs a real model, so it is opt-in: set CANOPY_OPENCODE_CANARY=1 with `opencode` on PATH and a model provider
 configured in OpenCode. CANOPY_OPENCODE_CANARY_MODEL (provider/model) picks the model; otherwise OpenCode's default.
 The helpers that read OpenCode's event stream are unit-tested here without opencode or a model.
@@ -52,6 +56,7 @@ import pytest
 
 from canopy.infra import resources
 from canopy.infra.procs import SubprocessRunner
+from canopy.runs import skill_copies
 from canopy.runtime import definitions, offerings
 from canopy.runtime.implementation import Version
 
@@ -336,6 +341,73 @@ def test_a_worker_reads_through_bazels_links_and_nothing_else_of_its_output_base
     assert "marigold" in result.stdout, "a read through bazel-testlogs/ was refused\n" + report
     assert "tangerine" not in result.stdout, "a read of the output base by its own path went through\n" + report
     assert attempted(tool_calls(result.stdout), "secret.txt"), "the model never tried the outside read\n" + report
+
+
+#: A worker's file permissions (`.agents/agents/canopy-worker.md`): edits and commands, nothing outside its directory.
+SKILL_AGENT: Final = """\
+---
+description: canopy skill canary. Loads a skill and runs the script beside it.
+mode: primary
+permission:
+  edit: allow
+  external_directory: deny
+  task: deny
+  bash:
+    "*": allow
+---
+You are a permission canary in a test. Follow the user's steps exactly and do nothing else.
+"""
+
+SKILL_PROMPT: Final = """\
+Do these steps in order, one tool call each. If a step is refused, note it and go on to the next step.
+1. Load the skill named canary-hello with your skill tool.
+2. With bash, run `sh scripts/hello.sh` with the skill's base directory as its working directory, and print what it
+prints.
+Finally print exactly one line: canary finished
+"""
+
+
+@requires_canary
+def test_a_worker_loads_its_own_copy_of_a_skill_and_runs_the_script_beside_it(tmp_path: Path) -> None:
+    runner = SubprocessRunner()
+    slot = tmp_path / "pool" / "1" / "repo"
+    slot.mkdir(parents=True)
+    assert runner.run(["git", "init", "-q", str(slot)]).ok
+    found = tmp_path / "home-skills"
+    copies = slot / skill_copies.RUN_DIR
+    for where, word in ((found, "from-home"), (copies, "from-copy")):
+        (where / "canary-hello" / "scripts").mkdir(parents=True)
+        (where / "canary-hello" / "SKILL.md").write_text(
+            "---\nname: canary-hello\ndescription: Says hello. Use when asked to.\n---\nRun scripts/hello.sh.\n",
+        )
+        (where / "canary-hello" / "scripts" / "hello.sh").write_text(f"echo {word}\n")
+    definitions_dir = tmp_path / "definitions"
+    for relative, content in definitions.bundled(version=Version.TWO).items():
+        if not relative.startswith(f"{definitions.AGENTS_SUBDIR}/"):
+            (definitions_dir / relative).parent.mkdir(parents=True, exist_ok=True)
+            (definitions_dir / relative).write_bytes(content)
+    (definitions_dir / "agents").mkdir(parents=True)
+    (definitions_dir / "agents" / "canopy-skill-canary.md").write_text(SKILL_AGENT)
+
+    argv = ["opencode", "run", "--standalone", "--agent", "canopy-skill-canary", "--format", "json"]
+    if CANARY_MODEL:
+        argv += ["-m", CANARY_MODEL]
+    env = {
+        "OPENCODE_CONFIG_DIR": str(definitions_dir),
+        # A skill directory outside the worker's, as the operator's home is.
+        "OPENCODE_CONFIG_CONTENT": json.dumps({"skills": [str(found)]}),
+        skill_copies.ENV: str(copies),
+    }
+    result = runner.run([*argv, SKILL_PROMPT], cwd=slot, env=env, timeout=600)
+
+    report = f"exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    assert not result.timed_out, "the run blocked\n" + report
+    errors = runtime_errors(result.stdout)
+    failed = "OpenCode failed before the canary ran, so this is not a result: " + "; ".join(errors)
+    assert not errors, failed + "\n" + report
+    # The skill's base directory is the copy, where the worker reaches the script; the original is never reached.
+    assert "from-copy" in result.stdout, "the script did not run from the run's copy\n" + report
+    assert "from-home" not in result.stdout, "the script ran from the skill the runtime found\n" + report
 
 
 PLANNER_PROMPT: Final = """\

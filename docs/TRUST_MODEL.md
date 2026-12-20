@@ -713,11 +713,12 @@ Controls now:
   clock, the nudge for a stale update and the answer to its question (DESIGN §41), asking a run the operator stopped to
   wrap up (§22), telling a run that a message from the operator waits (§44), moving a shell command's leading `cd` into
   its working directory, holding a session's first prompt until its MCP tools are registered, explaining a call its
-  permission rules refuse, and deciding the directories they leave to it (DESIGN §33), from the snapshot. canopy takes
-  the snapshot's write permission away once it is written, the operator's included, so no run changes it through its
-  permissions or its sandbox, and the runtime
-  installs nothing into it. The plugin reads four variables, `CANOPY_DEADLINE`, `CANOPY_RUN_ID`, `CANOPY_ANSWERS`, and
-  `CANOPY_PLAN`, the clock, a shell call's timeout, each tool call's tool and session, which the nudge counts in its
+  permission rules refuse, deciding the directories they leave to it (DESIGN §33), and pointing each skill canopy
+  copied for a run at its copy (§13), from the snapshot. canopy takes the snapshot's write permission away once it is
+  written, the operator's included, so no run changes it through its permissions or its sandbox, and the runtime
+  installs nothing into it. The plugin reads five variables, `CANOPY_DEADLINE`, `CANOPY_RUN_ID`, `CANOPY_ANSWERS`,
+  `CANOPY_PLAN`, and `CANOPY_SKILL_COPIES`, whether canopy's copy of each skill is there, whose path it makes the
+  copy's, the clock, a shell call's timeout, each tool call's tool and session, which the nudge counts in its
   session, the step titles of a `status` call in a run that follows a plan, which the nudge restates with the plan's
   path, so its line carries only canopy's words and the worker's own, three files, the answer, the ask to wrap up, and
   the mark of the newest message, an id and nothing of its text, canopy writes in the run's answers directory, through
@@ -1035,7 +1036,9 @@ Controls:
   Outside its directory it reads only the skill directories in the operator's home (`~/.claude/skills`,
   `~/.agents/skills`, OpenCode's own), so a skill's references and scripts load with it; it changes nothing there, and
   what it reads can reach its result as the skills' own text does. A worker reads their files with the read tool
-  alone, by the plugin, and the planner and overseer are denied them. Each reads the output the runtime saved of its
+  alone, by the plugin, and the planner and overseer are denied them. A worker or the planner is also given its own copy
+  of each skill it is offered from outside where it starts, made afresh there for each run, which it loads and may run,
+  so what it changes or runs is the copy, never the operator's skill. Each reads the output the runtime saved of its
   own cut results, and no other session's, by the plugin (above).
 - A chore's only output is its result. The shipped `canopy-chore` definition has no edit, subagent, or shell tools,
   two tools of canopy's, `canopy_chore_history`, which reads its own chore's earlier runs, and `canopy_chore_result`,

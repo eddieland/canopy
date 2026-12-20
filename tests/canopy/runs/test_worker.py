@@ -21,7 +21,7 @@ from canopy.cli.main import main
 from canopy.core import ask_again, cards, config, db, definitions, prompts, records, run_models, workspace
 from canopy.core.vocab import FlakyCause, RunStatus
 from canopy.loop import attention
-from canopy.runs import worker
+from canopy.runs import skill_copies, worker
 from canopy.runtime import servers
 from tests.canopy.helpers import (
     QUESTION,
@@ -114,6 +114,8 @@ def test_worker_that_pushes_is_done(scenario: Scenario, git_pool: GitPool, treeh
         # The trailers canopy's git hooks add to its commits (TRUST_MODEL T5), in its slot alone.
         "CANOPY_COMMIT_TRAILERS": "Co-authored-by: canopy worker <noreply@canopy.invalid>",
         "CANOPY_SLOTS": str(Path(slot_of(scenario.conn, run.id).slot_path).resolve()),
+        # Where its copies of the skills it is offered from outside its slot are, for the plugin (DESIGN §13).
+        "CANOPY_SKILL_COPIES": str(Path(slot_of(scenario.conn, run.id).slot_path) / skill_copies.RUN_DIR),
     }
     assert not objects.exists()  # removed once the run was over
     argv = w["argv"]

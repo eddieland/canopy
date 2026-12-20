@@ -300,6 +300,19 @@ def test_an_offer_counts_each_offered_skill_s_entry_in_the_list_of_skills() -> N
     assert worker.listing_chars == {"audit": listed("audit", "Check the books."), "terse": listed("terse", "")}
 
 
+def test_an_offer_names_the_directory_of_each_offered_skill_read_from_its_own_skill_md() -> None:
+    """A run is given its own copy of those (DESIGN §13): a denied skill, or one read from no `SKILL.md`, has none."""
+    files = [
+        {"id": "open-pr", "name": "open-pr", "path": "/home/op/.agents/skills/open-pr/SKILL.md"},
+        {"id": "loose", "name": "loose", "path": "/home/op/.claude/skills/loose.md"},
+        {"id": "remote", "name": "remote", "path": "skill://remote"},
+        {"id": "report", "name": "report", "path": "/home/op/.agents/skills/report/SKILL.md"},
+    ]
+    serve = Serve({"canopy-worker": [rule("skill", resource="report")]}, skills=files)
+    [worker] = offered(serve, "canopy-worker").agents
+    assert worker.skill_dirs == {"open-pr": "/home/op/.agents/skills/open-pr"}
+
+
 def test_a_tool_is_kept_from_an_agent_only_by_a_deny_of_every_resource() -> None:
     rules = [rule("shell"), rule("shell", "allow", "git status"), rule("edit"), rule("webfetch", resource="https://*")]
     [worker] = offered(Serve({"canopy-worker": rules}), "canopy-worker").agents
