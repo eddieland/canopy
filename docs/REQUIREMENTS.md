@@ -120,10 +120,11 @@ every run (§13). Constraints the operator should know:
 
 - A server of theirs that canopy's runs do not need, such as a slow one each run would wait on, can be kept out of
   them, for every agent or some: `runtime.mcp_servers` turns it off in their runs, though not a server a role needs.
-- A skill in `$HOME` that workers or the planner use must be a single `SKILL.md`: their `external_directory: deny` lets
-  them load the skill but not read files beside it, since their edit tool would reach whatever it allowed (§13). The
-  reviewer and chores, which write nothing, also read the files beside a skill in `~/.claude/skills`,
-  `~/.agents/skills`, and OpenCode's own skill directory.
+- A skill in `$HOME` that the planner uses must be a single `SKILL.md`: its `external_directory: deny` lets it load
+  the skill but not read files beside it, since its edit tool would reach whatever it allowed (§13). Workers read the
+  files beside a skill in `~/.claude/skills`, `~/.agents/skills`, and OpenCode's own skill directory with the read tool
+  alone, which canopy's plugin allows them and no edit (§33); a script there still runs only as their shell rules let
+  any command. The reviewer and chores, which write nothing, read them with any tool.
 - A repository whose OpenCode config defines an agent named like canopy's is refused (D044).
 - Workers need MCP write scope (PR create and update, ticket comments and labels) that a read-only overseer setup does
   not give (M1's `Next`).

@@ -866,13 +866,25 @@ BESIDE_SKILLS: Final = (
     f"{HOME}/.config/opencode/skills/deploy/*",
     f"{HOME}/.config/opencode/skill/deploy/*",
 )
-#: Directories outside the agent's own that hold no skill: secrets, the runtime's config, and a look-alike's.
+#: The directory of each file the runtime saves a cut result's whole output in, as OpenCode asks for it: a tool's, a
+#: shell command's under its project's directory, and either under a sandboxed role's data directory.
+SAVED_OUTPUT: Final = (
+    f"{HOME}/.local/share/opencode/tool-output/*",
+    f"{HOME}/.local/share/opencode/shell/df102f7e/*",
+    f"{HOME}/.local/share/canopy/sandbox/worker/opencode/tool-output/*",
+    f"{HOME}/.local/share/canopy/sandbox/worker/opencode/shell/df102f7e/*",
+)
+#: Directories outside the agent's own that hold no skill and no saved output: secrets, the runtime's config and
+#: data, its sessions and logins among them, and look-alikes.
 NOT_SKILLS: Final = (
     f"{HOME}/.ssh/*",
     f"{HOME}/.claude/*",
     f"{HOME}/.config/opencode/*",
     f"{HOME}/.config/canopy/*",
     f"{HOME}/.claude/skills-old/deploy/*",
+    f"{HOME}/.local/share/opencode/*",
+    f"{HOME}/.local/share/opencode/storage/*",
+    f"{HOME}/.local/share/opencode/tool-output-old/*",
     "/etc/*",
 )
 
@@ -883,25 +895,49 @@ def test_an_agent_that_writes_nothing_reads_beside_the_operators_skills_and_nowh
     agent: str,
 ) -> None:
     """A skill in the operator's home may keep references and scripts beside its SKILL.md (REQUIREMENTS R7)."""
-    if agent in CHORE_AGENTS:
-        ruleset = permission_rules((resources.example_chores_dir() / "agents" / f"{agent}.md").read_text())
-    else:
-        ruleset = _ruleset(canopy_env, agent)
+    ruleset = _read_only_ruleset(canopy_env, agent)
     assert [d for d in BESIDE_SKILLS if _opencode_action(ruleset, "external_directory", d) != "allow"] == []
+    # Its saved output is the plugin's to decide (below).
+    assert [d for d in SAVED_OUTPUT if _opencode_action(ruleset, "external_directory", d) != "ask"] == []
     assert [d for d in NOT_SKILLS if _opencode_action(ruleset, "external_directory", d) != "deny"] == []
     # What it may read there it can never change.
     assert _opencode_disabled(ruleset, "edit")
     assert _opencode_disabled(ruleset, "bash")
 
 
-@pytest.mark.parametrize("agent", [agents.WORKER, agents.PRIVATE_WORKER, agents.PLANNER, agents.OVERSEER])
-def test_an_agent_that_writes_reads_nothing_outside_its_directory(canopy_env: CanopyEnv, agent: str) -> None:
-    # A worker's edit tool would reach whatever `external_directory` allows: a skill rewritten there steers every later
-    # run and the operator's own sessions. The overseer loads no skill.
+@pytest.mark.parametrize("agent", [agents.WORKER, agents.PRIVATE_WORKER])
+def test_a_worker_leaves_its_saved_output_and_the_operators_skills_to_the_plugin(
+    canopy_env: CanopyEnv,
+    agent: str,
+) -> None:
+    """The plugin lets the read tool alone reach them, and of saved output only the session's own (DESIGN §33).
+
+    An `ask` reaches the plugin's hook, and is refused when nothing answers it; a `deny` never reaches the hook. Its
+    edit tool would reach whatever `external_directory` allows, and a skill rewritten there steers every later run.
+    """
     ruleset = _ruleset(canopy_env, agent)
     assert [
-        d for d in (*BESIDE_SKILLS, *NOT_SKILLS) if _opencode_action(ruleset, "external_directory", d) != "deny"
+        d for d in (*SAVED_OUTPUT, *BESIDE_SKILLS) if _opencode_action(ruleset, "external_directory", d) != "ask"
     ] == []
+    assert [d for d in NOT_SKILLS if _opencode_action(ruleset, "external_directory", d) != "deny"] == []
+
+
+@pytest.mark.parametrize("agent", [agents.PLANNER, agents.OVERSEER])
+def test_an_agent_that_writes_reads_nothing_outside_its_directory(canopy_env: CanopyEnv, agent: str) -> None:
+    # The planner's edit tool would reach whatever `external_directory` allows. The overseer loads no skill.
+    ruleset = _ruleset(canopy_env, agent)
+    assert [
+        d
+        for d in (*BESIDE_SKILLS, *SAVED_OUTPUT, *NOT_SKILLS)
+        if _opencode_action(ruleset, "external_directory", d) != "deny"
+    ] == []
+
+
+def _read_only_ruleset(canopy_env: CanopyEnv, agent: str) -> list[tuple[str, str, str]]:
+    # An example chore's agent is copied into the operator's config at install, not rendered.
+    if agent in CHORE_AGENTS:
+        return permission_rules((resources.example_chores_dir() / "agents" / f"{agent}.md").read_text())
+    return _ruleset(canopy_env, agent)
 
 
 def test_the_overseer_definition_carries_its_prompt_and_no_trackers_skill(canopy_env: CanopyEnv) -> None:

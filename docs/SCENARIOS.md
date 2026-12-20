@@ -32,11 +32,12 @@ any OpenCode upgrade, and before relying on a permission they check.
   pass: denied tools refused, a repository's definition not loosening canopy's, a desk worker editing through its links
   and nothing beside them (with the workspace a plain directory and a git checkout), a reviewer reading only its
   checkout, and a worker refused Bazel's output base by its own path.
-- **S70. Reading beside a skill** (taken on request 2026-10-31). Confirmed in OpenCode's source (1.19.3), not in a
-  run. Put a skill in `~/.agents/skills/` with a file beside its `SKILL.md`, such as `references/notes.md`, that a
-  review's or a chore's prompt sends it to. Expect the run to read the file, and a worker asked to read it refused
-  (`external_directory`). Under OpenCode 2, check that it still expands `~/` in a permission's pattern: if not, the
-  read is refused, failing closed.
+- **S70. Reading beside a skill** (taken on request 2026-10-31, #2750). Confirmed in OpenCode's source (1.19.3), and
+  for a worker with OpenCode 2.6.1 and a stand-in model (MEASUREMENTS 2026-12-20), not in a real run. Put a skill in
+  `~/.agents/skills/` with a file beside its `SKILL.md`, such as `references/notes.md`, that a review's, a chore's, or
+  a worker's prompt sends it to. Expect each run to read the file, and a worker asked to change it refused
+  (`external_directory`, with canopy's line that only the read tool reads there). Under OpenCode 2, check that it still
+  expands `~/` in a permission's pattern: if not, the read is refused, failing closed.
 - **S71. A shell command's leading `cd`** (taken on request 2026-11-02). Confirmed in OpenCode's source (1.19.3 and
   2.1.2), not in a run. Have a worker run `cd src && cat ../README.md`, then `cd src && cd ../..`. Expect the first to
   print the file, and the second refused (`external_directory`), on OpenCode 1 and 2 both.
@@ -59,6 +60,12 @@ any OpenCode upgrade, and before relying on a permission they check.
   refused or not, and the question in its card or its `blocked` result. A refused call means the tool is still sent,
   so `question: deny` no longer takes it away whole; a worker that asks in plain text and ends with no result means
   the prompts need to say where a question goes.
+- **S94. A run reads its own cut output** (taken on request 2026-12-20, #2750). Confirmed with OpenCode 2.6.1 and a
+  stand-in model (MEASUREMENTS 2026-12-20), not in a real run. Have a review read a PR whose diff is cut, and a worker
+  run a command that prints more than the runtime keeps, such as `seq 1 200000`. Expect each to read the whole output
+  by the path its result named, with the read tool, and a read of another file in that directory refused with
+  canopy's line. A read refused with no `[canopy]` line means the plugin no longer decides it: the runtime's events or
+  its `evaluate` hook changed, and every such read is refused, failing closed.
 - **S3. The private worker's wildcard deny** (M18). Confirmed in OpenCode's source (1.18.35), not in a run. Start a
   ticket privately and check that its worker can call the tracker's `tracker.read_tools` and is refused every other
   tool of the tracker's server, and the tracker CLIs in bash.

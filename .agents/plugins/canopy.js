@@ -13,10 +13,12 @@
 // CANOPY_QUESTION_HOLD, and CANOPY_DEADLINE; the directory, a shell call's command and working directory, and
 // whether a directory its leading `mkdir -p` names is there; the wait, the MCP servers' names and states and the tools'
 // names; the model, the session's agent, its model, and the models the runtime lists; the refusal, a refused call's
-// permission and resources, and a refused shell call's command), changes only what its hook is handed, but for the
-// answer, which may wake a session that waits on it with the answer's line, writes no file, refuses no call, and grants
-// no tool. Each job's hooks run in its own try, in the order of `JOBS`, so a job that throws neither fails a call that
-// has already run nor keeps the jobs after it from theirs.
+// permission and resources, and a refused shell call's command; the reach, each call's tool, session, and path, the
+// runtime's events that name what it saved, HOME, and each directory the run's rules leave to it), changes only what
+// its hook is handed, but for the answer, which may wake a session that waits on it with the answer's line, writes no
+// file, and grants no tool; it allows or refuses no call but those the run's rules leave to the reach. Each job's hooks
+// run in its own try, in the order of `JOBS`, so a job that throws neither fails a call that has already run nor keeps
+// the jobs after it from theirs.
 //
 // Its second is the nudge (DESIGN §41): in a worker's, planner's, reviewer's, or one-off task's run, after a number of
 // tool calls with no call of canopy's `status` tool, one line on the next tool call's result asks the agent to post an
@@ -53,6 +55,11 @@
 // on purpose, not to be tried another way (`explain`); it reads the refusal's permission and resources, and a refused
 // shell call's command, and changes only the reason the agent is told.
 //
+// Its tenth is the reach (DESIGN §33): where canopy's definitions leave a directory outside the agent's to the plugin,
+// marking it `ask`, the job lets a call of the read tool reach the whole output the runtime saved for that session's
+// own cut results, and the files of the operator's skills, and refuses every other call there (`reach`). A rule that
+// denies never reaches it, and an `ask` it leaves is refused, since a run has nobody to answer one.
+//
 // OpenCode loads it by its one export, the default: its id, and `setup`, which registers the jobs' hooks. It calls no
 // other export, so the file has none.
 //
@@ -71,16 +78,19 @@
 /** @typedef {Parameters<Parameters<Context["session"]["hook"]>[1]>[0]} SessionEvent */
 /** @typedef {Extract<SessionEvent, { delivery: unknown }>} PromptEvent */
 /** @typedef {Extract<SessionEvent, { background: unknown }>} IdleEvent */
+/** @typedef {Parameters<Parameters<Context["permission"]["hook"]>[1]>[0]} EvaluateEvent */
 /**
  * A job's hooks, each called as the runtime calls its own: `prompt` before a session's prompt goes on, `before` each
  * tool call, whose input it may change in place, `after` each, with the content of the call's result, to put a line
- * first in, or null for a call that failed, which has none, and `idle` as a session ends its turn, before it goes idle.
+ * first in, or null for a call that failed, which has none, `idle` as a session ends its turn, before it goes idle, and
+ * `evaluate` as the runtime weighs a permission the run's rules do not deny, whose effect it may change in place.
  *
  * @typedef {object} Job
  * @property {(event: PromptEvent) => Promise<void>} [prompt]
  * @property {(event: BeforeEvent) => Promise<void>} [before]
  * @property {(event: AfterEvent, content: Content[] | null) => Promise<void>} [after]
  * @property {(event: IdleEvent) => Promise<void>} [idle]
+ * @property {(event: EvaluateEvent) => Promise<void>} [evaluate]
  */
 
 /** The share of the time the run had when the clock loaded that it warns in: its last fifth. */
@@ -193,12 +203,33 @@ const CD_REFUSED =
     " make a directory the command creates first, in a call of its own. A path outside the directories this run may" +
     " reach is refused on purpose: do not try it another way.";
 
+/** The tool that reads one file, by the name the runtime takes a call of it under. */
+const READ_TOOL = "read";
+/**
+ * A directory the runtime saves a tool call's whole output in, as a permission's resource names it: a cut result's
+ * under `opencode/tool-output/`, and a shell command's under `opencode/shell/<project>/`.
+ */
+const SAVED_DIR = /\/opencode\/(?:tool-output|shell\/[^/]+)\/\*$/;
+/** A shell command's saved output, by the id of the shell that ran it. */
+const SHELL_OUTPUT = /\/opencode\/shell\/[^/]+\/([^/]+)\.out$/;
+/** The longest a read of saved output waits for the runtime's event that names the file, in milliseconds. */
+const SAVED_WAIT_MS = 2_000;
+/** How often it looks again while it waits. */
+const SAVED_POLL_MS = 50;
+/** The directories of the operator's home where OpenCode finds their skills, relative to it. */
+const SKILL_DIRS = [".claude/skills", ".agents/skills", ".config/opencode/skills", ".config/opencode/skill"];
+/** Why the reach refused a call a directory it lets the read tool into: what it lets in there, and no more. */
+const READ_ONLY_THERE =
+    `${MARK} Only the read tool reads here, by an absolute path, and only the whole output of your own calls, by the` +
+    " exact path their result named, or a file of a skill you were offered. Anything else here is refused on purpose:" +
+    " do not try it another way.";
+
 /**
  * Each job the plugin does, in the order its hooks run: a function that returns its hooks.
  *
  * @type {Array<(ctx: Context) => Job>}
  */
-const JOBS = [clock, nudge, answer, workdir, wrapUp, message, mcpTools, listedModel, explain];
+const JOBS = [clock, nudge, answer, workdir, wrapUp, message, mcpTools, listedModel, reach, explain];
 
 /**
  * The plugin, as OpenCode reads it: its id, and the entry point that registers its hooks.
@@ -233,6 +264,14 @@ async function setup(ctx) {
     // The runtime calls it as every session ends a turn, so it is registered only for a job that holds one.
     if (jobs.some((job) => job.idle !== undefined)) {
         await ctx.session.hook("experimental.idle", (event) => inTurn(jobs, (job) => job.idle?.(event)));
+    }
+    // The runtime weighs every permission a call asks for with it, so it too is registered only for a job with one.
+    if (jobs.some((job) => job.evaluate !== undefined)) {
+        try {
+            await ctx.permission.hook("evaluate", (event) => inTurn(jobs, (job) => job.evaluate?.(event)));
+        } catch {
+            // A runtime without the hook leaves every `ask` to nobody, which refuses it; the hooks after it still load.
+        }
     }
     await ctx.tool.hook("execute.before", (event) => inTurn(jobs, (job) => job.before?.(event)));
     await ctx.tool.hook("execute.after", async (event) => {
@@ -1133,6 +1172,182 @@ async function untilListed(ctx, providerID, id) {
         }
         await new Promise((resolve) => setTimeout(resolve, MCP_POLL_MS));
     }
+}
+
+/**
+ * The reach's hooks: the ones that let a call of the read tool reach exactly the output the runtime saved for the
+ * agent's own session, and the files of the operator's skills, where the run's rules ask; and that refuse every other
+ * call they ask for.
+ *
+ * The runtime cuts a long result and names the file it saved the whole output in, under its data directory, beside
+ * every other session's, the operator's own and other runs' included; and a skill in the operator's home may keep
+ * references and scripts beside its `SKILL.md`. Each is outside the agent's directory. canopy's definitions mark those
+ * directories `ask` among their `external_directory` rules, which the runtime refuses when nobody is there to answer,
+ * as in every run of canopy's, unless a hook decides first; a directory the rules deny never reaches the hook. So the
+ * job decides each such ask (`readable`): it allows one made by a call of the read tool in the same session whose path
+ * is absolute and plain, whose directory is the one asked for, and that is either a file the runtime said it saved for
+ * that session or one in a skill directory of the operator's home; and denies every other, an edit or a shell
+ * command there among them, so no agent writes a skill that steers later runs, and none runs a skill's script.
+ *
+ * It learns what the runtime saved from the runtime's own events, never from a result's text, which a file or a page
+ * the agent read could shape: a cut result's `outputPath`, and the shell each shell command ran in, whose output is
+ * saved by the shell's id (`follow`). It reads each call's tool, session, and path before it runs, and forgets the call
+ * once it ran.
+ *
+ * @param {Context} ctx
+ * @returns {Job} The reach's hooks.
+ */
+function reach(ctx) {
+    /** @type {Map<string, { tool: string, path: unknown }>} */
+    const calls = new Map();
+    /** @type {Map<string, Set<string>>} */
+    const saved = new Map();
+    /** @type {Map<string, Set<string>>} */
+    const shells = new Map();
+    void follow(ctx, saved, shells);
+    return {
+        before: async (event) => {
+            const input = /** @type {{ path?: unknown } | null} */ (event.input);
+            calls.set(callKey(event.sessionID, event.id), { tool: event.tool, path: input?.path });
+        },
+        after: async (event) => {
+            calls.delete(callKey(event.sessionID, event.id));
+        },
+        evaluate: async (event) => {
+            if (event.action !== "external_directory" || event.effect !== "ask") {
+                return;
+            }
+            const source = event.source;
+            const call = source?.type === "tool" ? calls.get(callKey(event.sessionID, source.id)) : undefined;
+            const session = event.sessionID;
+            const isSaved = (/** @type {string} */ path) =>
+                saved.get(session)?.has(path) === true || shellSaved(shells.get(session), path);
+            if (await readable(call, event.resources, isSaved)) {
+                event.effect = "allow";
+                return;
+            }
+            // As the runtime's own refusal opens, so canopy counts it as one (DESIGN §33), then why.
+            event.effect = "deny";
+            event.message = `Permission denied: external_directory${askedFor(event.resources)}\n${READ_ONLY_THERE}`;
+        },
+    };
+}
+
+/**
+ * A call's key among those running: its session's id and its own, as one string.
+ *
+ * @param {string} session
+ * @param {string} id
+ * @returns {string}
+ */
+function callKey(session, id) {
+    return `${session}\u0000${id}`;
+}
+
+/**
+ * Follow the runtime's events for what it saved: each cut result's file, by its session, into `saved`, and each shell
+ * a shell command ran in, by its session, into `shells`. It returns when the runtime ends the stream, and on an error.
+ *
+ * @param {Context} ctx
+ * @param {Map<string, Set<string>>} saved
+ * @param {Map<string, Set<string>>} shells
+ * @returns {Promise<void>}
+ */
+async function follow(ctx, saved, shells) {
+    try {
+        const events = ctx.event.subscribe({ types: ["session.tool.success", "session.tool.progress"] });
+        for await (const event of events) {
+            if (event.type !== "session.tool.success" && event.type !== "session.tool.progress") {
+                continue;
+            }
+            const { sessionID, metadata } = event.data;
+            const named = event.type === "session.tool.success" ? metadata?.outputPath : metadata?.shellID;
+            if (typeof named === "string" && named !== "") {
+                const into = event.type === "session.tool.success" ? saved : shells;
+                into.set(sessionID, (into.get(sessionID) ?? new Set()).add(named));
+            }
+        }
+    } catch {
+        // With no events, nothing saved is known, and every read of it stays refused.
+    }
+}
+
+/**
+ * Whether `path` is the saved output of a shell command of one of the shells `ids` names.
+ *
+ * @param {Set<string> | undefined} ids
+ * @param {string} path
+ * @returns {boolean}
+ */
+function shellSaved(ids, path) {
+    const id = SHELL_OUTPUT.exec(path)?.[1];
+    return id !== undefined && ids?.has(id) === true;
+}
+
+/**
+ * Whether the reach allows `call` the directory `resources` asks for: a call of the read tool of a plain absolute path,
+ * whose directory is the one asked for, that is saved output `isSaved` holds or a file in one of the operator's skill
+ * directories. A read of saved output the runtime has not yet named waits up to `SAVED_WAIT_MS` for its event.
+ *
+ * @param {{ tool: string, path: unknown } | undefined} call
+ * @param {ReadonlyArray<string>} resources
+ * @param {(path: string) => boolean} isSaved
+ * @returns {Promise<boolean>}
+ */
+async function readable(call, resources, isSaved) {
+    if (call?.tool !== READ_TOOL || typeof call.path !== "string" || !plainAbsolute(call.path)) {
+        return false;
+    }
+    const path = call.path;
+    const dir = `${path.slice(0, path.lastIndexOf("/"))}/*`;
+    if (resources.length !== 1 || resources[0] !== dir) {
+        return false;
+    }
+    if (inSkills(path)) {
+        return true;
+    }
+    if (!SAVED_DIR.test(dir)) {
+        return false;
+    }
+    const until = Date.now() + SAVED_WAIT_MS;
+    while (!isSaved(path)) {
+        if (Date.now() >= until) {
+            return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, SAVED_POLL_MS));
+    }
+    return true;
+}
+
+/**
+ * Whether `path` is absolute and plain: no empty, `.`, or `..` part, and no control character.
+ *
+ * @param {string} path
+ * @returns {boolean}
+ */
+function plainAbsolute(path) {
+    return (
+        path.startsWith("/") &&
+        !/[\x00-\x1f\x7f]/.test(path) &&
+        path
+            .slice(1)
+            .split("/")
+            .every((part) => part !== "" && part !== "." && part !== "..")
+    );
+}
+
+/**
+ * Whether `path` is in one of the skill directories of the operator's home, `SKILL_DIRS`, as `HOME` names it.
+ *
+ * @param {string} path
+ * @returns {boolean}
+ */
+function inSkills(path) {
+    const home = process.env["HOME"]?.replace(/\/+$/, "") ?? "";
+    if (home === "" || !plainAbsolute(home)) {
+        return false;
+    }
+    return SKILL_DIRS.some((dir) => path.startsWith(`${home}/${dir}/`));
 }
 
 /**

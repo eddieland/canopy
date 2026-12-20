@@ -1701,3 +1701,37 @@ harness left to it. Cited by M38 (#2749).
 
 - No disagreement with the rule: every decision the overseer recorded was the `wait` it prescribes. The harness takes
   the case, and `policy.stacking` `never`, which rules out stacking whatever the blocker's PR, by the same rule.
+
+## 2026-12-20: what OpenCode 2.6.1 tells a plugin of saved output and of reads outside
+
+Whether canopy's plugin can let a run read the output the runtime saved for its own calls, and a skill's files, and
+nothing else there. Cited by DESIGN §33 (#2750).
+
+### Setup
+
+- OpenCode 2.6.1 from npm (`@opencode/cli`), with a home of its own, run as canopy runs it
+  (`opencode run --standalone --agent ... --format json`). A stand-in for an OpenAI-compatible provider on loopback,
+  named in a models file (`OPENCODE_MODELS_PATH`), answering each request with the next tool call of a script. An MCP
+  server of one tool that returns 60,000 lines.
+- An agent whose `external_directory` rules deny `*` and mark `*/opencode/tool-output/*`, `*/opencode/shell/*`, and
+  `~/.claude/skills/*` `ask`; a plugin that logged the `evaluate` hook, the hooks before and after each call, and the
+  runtime's events; then canopy's own plugin in its place.
+
+### Findings
+
+- The MCP tool's result was cut at 2,000 lines, its text ending with the path, under
+  `~/.local/share/opencode/tool-output/tool_<id>`. The hook after the call saw it uncut: the runtime cuts it after. The
+  `session.tool.success` event carried the path, as `metadata.outputPath`.
+- A shell command's output (`seq 1 200000`) was cut in its middle, naming
+  `~/.local/share/opencode/shell/<project>/sh_<id>.out`. No event carried the path; `session.tool.progress` carried
+  the shell's id, `sh_<id>`, the file's name.
+- A read of either asked `external_directory` for its directory (`<dir>/*`) alone, with no metadata, but with the call's
+  id (`source.id`), as did a write and an edit of a skill's file. A read of the skill's file asked it too, and then
+  `read` for the file.
+- With `ask` and the hook leaving it, the call failed: "This non-interactive run cannot ask the user for permission".
+  A directory the rules denied never reached the hook. A hook that set `allow` had the read go through; one that set
+  `deny` with a message failed the call with that message alone, as `permission.rejected`.
+- `cat` of a skill's file in a shell command asked no `external_directory` at all.
+- With canopy's plugin: the reads of the session's own cut output, MCP and shell, went through; a read of another file
+  in `tool-output/`, and a write to the skill's file, were refused with its line, the file unchanged; the skill's file
+  read; `~/.ssh` was refused by the rule.
