@@ -18,6 +18,10 @@ facts and the operator's config, by three signals. It **prepares** a review, wit
 rank above a bar, inside a budget of their own, and shows the rest ranked, each with one action to ask for a review.
 Nothing is posted that the operator has not approved word for word (D114), and nothing is approved.
 
+What the operator wants from it (2026-12-20) is a list of PRs **ready to approve**: ones canopy has read and found
+nothing in, each there because it is low risk, so a glance is enough, or high value, so it is worth their time first.
+The approval stays theirs, given on GitHub.
+
 ## The three signals
 
 Each is a set of facts, shown to the operator beside the PR as the reasons for its place: "requested of you; touches
@@ -72,6 +76,17 @@ Each in its own PRs, in order, and each used before the next is built.
     `policy.max_reviews_per_pr`. Whether a prepared PR is reviewed again when its head moves is stage 3.
   - The queue shows a prepared review with its verdict and `impact`, and ranks a `high` one first. A sink hears
     once that a review is ready (§20), batched as other events are; findings stay off the attention list, as today.
+  - **Ready to approve** is the queue's first group: a PR whose prepared review is `clean` at its head, with checks
+    passing, not a draft, and no reviewer's request for changes open. Each says which it is. Low risk: the review's
+    `impact` is `low` and no fact says otherwise, since a PR's text can talk the reviewer's `impact` down (T1) and
+    the harness never lowers it: a PR that touches a risky path or passes a size the operator sets is never low
+    risk, whatever the reviewer said. High value: it ranks there by the signals. The rest are in two groups after
+    it: reviewed with findings or `high`, to read with the draft, and not reviewed.
+  - So the bar admits both ends, a PR small and plain enough to clear and one that matters, and the budget is
+    divided between them as the operator sets, since a low-risk PR is the cheapest review and the likeliest to end
+    in the first group.
+  - A PR leaves the first group when its head moves, a check fails, or someone asks for changes. The link goes to
+    the PR, where the operator approves; canopy approves nothing (D114).
   - The reviewer's prompt and definition are unchanged: it is told nothing of the rank or the signals.
 
 - **Stage 3, followed to the merge.** On its trigger, the deferred list's "Watching a PR": a prepared PR whose head
@@ -106,6 +121,9 @@ latency is measured as a cost. Watching repositories outside the workspace: a re
   the bar stated in those terms ("requested of me, or touches a risky path"), so a PR's place can be explained in a
   sentence.
 - Whether a prepared review should start before checks pass, for a PR requested of the operator.
+- Whether the page may approve for the operator, one click on a PR in the first group. Left out: canopy approves
+  nothing today (D114, AGENTS.md "Do not build"), and a clean review by an adversarial reader that is wrong often
+  enough is the reason. It would change TRUST_MODEL, and is the operator's to ask for once the list has earned it.
 
 **Tests with the fakes**, stage 1: a watch observed into the journal, its PRs ranked by each signal alone and together,
 each with its reasons; a PR's title and description changing nothing of its rank; a PR past the path bound; a PR the
@@ -118,7 +136,9 @@ Accept: stage 0's figures in `MEASUREMENTS.md` before stage 1 starts. Live, stag
 picks what to review from the queue, and the PRs they reviewed were in its top half, or the signals are changed
 until they are. Live, stage 2: on a working day the operator finds a review prepared for a PR requested of them
 before they opened it, edits and publishes its draft; a PR below the bar is listed and not reviewed; the day's
-prepared reviews stay inside the budget; and a title written to raise a PR's rank does not. Stage 3 is accepted on
+prepared reviews stay inside the budget; a title written to raise a PR's rank does not; and for a week the operator
+approves from the ready-to-approve list, and says of each PR on it whether they would have approved it unread by
+canopy, and of each low-risk one whether it was. Stage 3 is accepted on
 its own, if it is built.
 
 Status: not started. Drafted 2026-12-20 at the operator's ask, a line long, from the design as it stood; nothing was

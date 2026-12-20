@@ -387,9 +387,10 @@ from the rest before a branch exists.
 
 Planned (M77). Written down 2026-12-20. canopy reviews someone else's PR only when a standing search matches it, every
 match alike, or when the operator asks for that PR by hand (R17). The operator wants canopy to watch PRs without being
-asked and prepare code reviews for them, chosen by risk, value, and ownership: what a miss would cost, what a review
-now would buy, and whether the review is theirs to give. A prepared review is what any canopy review is: the
-operator's to read, edit, and publish, posted nowhere before that (D114). What value means is not yet settled (M77,
+asked and prepare code reviews for them, chosen by risk, value, and ownership: what a miss would cost, what a review now
+would buy, and whether the review is theirs to give. A prepared review is what any canopy review is: the operator's to
+read, edit, and publish, posted nowhere before that (D114). Where it should end: a list of PRs ready for the operator to
+approve, because each is low risk or high value, the approval still theirs. What value means is not yet settled (M77,
 Open).
 
 ## Nice to have
