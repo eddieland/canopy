@@ -712,18 +712,28 @@ Controls now:
 - canopy's own code runs inside every agent process that loads its definitions: canopy's plugin, whose jobs are the
   clock, the nudge for a stale update and the answer to its question (DESIGN §41), asking a run the operator stopped to
   wrap up (§22), telling a run that a message from the operator waits (§44), moving a shell command's leading `cd` into
-  its working directory, holding a session's first prompt until its MCP tools are registered, and explaining a call its
-  permission rules refuse (DESIGN §33), from the snapshot. canopy takes the snapshot's write permission away once it is
-  written, the operator's included, so no run changes it through its permissions or its sandbox, and the runtime
+  its working directory, holding a session's first prompt until its MCP tools are registered, explaining a call its
+  permission rules refuse, and deciding the directories they leave to it (DESIGN §33), from the snapshot. canopy takes
+  the snapshot's write permission away once it is written, the operator's included, so no run changes it through its
+  permissions or its sandbox, and the runtime
   installs nothing into it. The plugin reads four variables, `CANOPY_DEADLINE`, `CANOPY_RUN_ID`, `CANOPY_ANSWERS`, and
   `CANOPY_PLAN`, the clock, a shell call's timeout, each tool call's tool and session, which the nudge counts in its
   session, the step titles of a `status` call in a run that follows a plan, which the nudge restates with the plan's
   path, so its line carries only canopy's words and the worker's own, three files, the answer, the ask to wrap up, and
   the mark of the newest message, an id and nothing of its text, canopy writes in the run's answers directory, through
   the runtime's own `node:fs`, whether a directory a shell command's leading `mkdir -p` names, inside the agent's
-  directory, is there, the runtime's MCP servers' states and its tools' names, and a refused call's permission and
-  resources, whose reason, what the agent is told of the refusal, it sets; it writes no file, refuses no call, grants no
-  tool, and catches its own errors. The one call it changes is a shell call, in two ways. One whose command opens with
+  directory, is there, the runtime's MCP servers' states and its tools' names, a refused call's permission and
+  resources, whose reason, what the agent is told of the refusal, it sets, each call's path, `HOME`, and the runtime's
+  events that name the output it saved for a session; it writes no file, grants no tool, and catches its own errors.
+  It allows or refuses a call only where a definition's `external_directory` rules mark a directory `ask`, which a run
+  refuses when the plugin does not decide, since nobody answers it: the whole output the runtime saved of a cut result,
+  beside every other session's, and, for a worker, the operator's skill directories. There it allows a call of the
+  read tool, of a path in the directory asked for, that is output the runtime's events say it saved for that session,
+  never what a result's text names, or a file of a skill, and refuses every other call, an edit or a shell command
+  among them; a directory a rule denies never reaches it. So a worker reads a skill's references and scripts and
+  changes none, and no run reads another session's output. A read follows a link in a skill directory, as the
+  reviewer's rule does: only something that can write there could plant one, and a worker's shell, which could, already
+  reaches what such a link would. The one call it changes is a shell call, in two ways. One whose command opens with
   `cd <dir> &&` has that directory made the call's working directory, which the runtime's `external_directory` rule then
   checks, with the rest of the command from it, as it checks any call's: so the plugin reaches nothing the `cd` could
   not. A `mkdir -p <dir> &&` before that `cd` is dropped only when the directory is already there, so the command does
@@ -1024,7 +1034,9 @@ Controls:
   whole but its read tools, allowed by name, as for the planner, so a write there no pattern names fails closed.
   Outside its directory it reads only the skill directories in the operator's home (`~/.claude/skills`,
   `~/.agents/skills`, OpenCode's own), so a skill's references and scripts load with it; it changes nothing there, and
-  what it reads can reach its result as the skills' own text does. Every agent that writes is denied them.
+  what it reads can reach its result as the skills' own text does. A worker reads their files with the read tool
+  alone, by the plugin, and the planner and overseer are denied them. Each reads the output the runtime saved of its
+  own cut results, and no other session's, by the plugin (above).
 - A chore's only output is its result. The shipped `canopy-chore` definition has no edit, subagent, or shell tools,
   two tools of canopy's, `canopy_chore_history`, which reads its own chore's earlier runs, and `canopy_chore_result`,
   which validates its result (D133), neither of which writes anything, and denies
@@ -1207,11 +1219,12 @@ same exposure as the build scripts a worker runs, T4), agents under other names,
 canopy's definitions leave unset. The shadowing check matches file names and text: an `opencode.json` that builds an
 agent's name, or the `canopy` server's, out of JSON escapes or `{file:...}` substitution gets past it, and could then
 add bash rules to canopy's agents, or set the environment of the overseer's server. A scalar rule canopy sets (the
-worker's `edit`, `external_directory`, and `task`) replaces whatever such an
+worker's `edit` and `task`) replaces whatever such an
 agent sets for it, but OpenCode matches each permission key as a wildcard on the permission's name: an agent that sets
 the same permission and then a key such as `external_*` keeps that key after canopy's rule, and loosens it. A table,
-such as the reviewer's and chores' `external_directory`, is merged with such an agent's key by key (D044), so it could
-add a directory they read; they write nothing. These
+such as every `external_directory` but the planner's and overseer's, is merged with such an agent's key by key (D044),
+so it could add a directory they reach: the reviewer and chores write nothing, and a worker's edit tool could write
+there, as the `external_*` key above already could. These
 rules are defense in depth (T4), as the bash rules are, with branch protection (§7) the boundary for what a worker can
 push.
 

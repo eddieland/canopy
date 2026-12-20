@@ -33,6 +33,11 @@ permission:
     "~/.agents/skills/*": allow
     "~/.config/opencode/skills/*": allow
     "~/.config/opencode/skill/*": allow
+    # The whole output of a call the runtime cut, saved beside every other session's: left to canopy's plugin, which
+    # lets the read tool reach only what this session's own calls saved (DESIGN §33). Nobody answers an `ask` in a run,
+    # so without the plugin it is refused.
+    "*/opencode/tool-output/*": ask
+    "*/opencode/shell/*": ask
   # Subagents run with their own, wider permissions; a chore must not reach them.
   task: deny
   # Nor OpenCode's own question tool, which waits on a person at the session: a run has none, so the call never

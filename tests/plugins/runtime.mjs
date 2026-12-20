@@ -23,8 +23,10 @@ export const canopy = module.default;
  * @param {{ providerID: string, id: string }} [answers.model] the model the session's agent names; none by default.
  * @param {() => Promise<{ data: object[] }>} [answers.models] the models it lists, each with its provider and id.
  * @returns the hook before a session's `prompt` goes on, the one `before` a tool call, the one `after` it, the one as a
- *     session goes `idle`, the names of every hook `registered`, sorted, and each message the plugin had the runtime
- *     add to a session, `synthetic`, in order.
+ *     session goes `idle`, the one that weighs a permission, `evaluate`, the names of every hook `registered`, sorted,
+ *     each message the plugin had the runtime add to a session, `synthetic`, in order, the types of events each
+ *     subscription asked for, `subscribed`, and `emit`, which sends an event to every subscription and waits until
+ *     each has taken it.
  */
 export async function plugin({
     servers = async () => ({ data: [] }),
@@ -36,6 +38,8 @@ export async function plugin({
     const hooks = {};
     /** @type {object[]} */
     const synthetic = [];
+    /** @type {Array<{ types: string[] | undefined, take: (event: object) => Promise<void> }>} */
+    const subscriptions = [];
     const hook = (domain) => async (name, callback) => {
         hooks[`${domain}.${name}`] = callback;
         return { dispose: async () => {} };
@@ -52,14 +56,61 @@ export async function plugin({
         model: { list: models },
         tool: { hook: hook("tool"), list: tools },
         mcp: { list: servers },
+        permission: { hook: hook("permission") },
+        event: { subscribe: (options) => subscription(subscriptions, options?.types) },
     });
+    // Each subscription's loop runs to its first wait before the plugin is handed back, as the runtime's would.
+    await new Promise((resolve) => setImmediate(resolve));
     return {
         prompt: hooks["session.prompt"],
         before: hooks["tool.execute.before"],
         after: hooks["tool.execute.after"],
         idle: hooks["session.experimental.idle"],
+        evaluate: hooks["permission.evaluate"],
         registered: Object.keys(hooks).sort(),
         synthetic,
+        subscribed: subscriptions.map((each) => each.types),
+        emit: async (event) => {
+            for (const each of subscriptions) {
+                if (each.types === undefined || each.types.includes(event.type)) {
+                    await each.take(event);
+                }
+            }
+        },
+    };
+}
+
+/**
+ * A stream of the runtime's events, as a subscription the plugin asked for hands them: each event `emit` sends it, of
+ * the `types` it asked for, in turn, and none after.
+ */
+function subscription(subscriptions, types) {
+    /** @type {Array<{ event: object, taken: () => void }>} */
+    const waiting = [];
+    /** @type {(() => void) | null} */
+    let wake = null;
+    subscriptions.push({
+        types,
+        take: (event) =>
+            new Promise((taken) => {
+                waiting.push({ event, taken });
+                wake?.();
+            }),
+    });
+    return {
+        async *[Symbol.asyncIterator]() {
+            for (;;) {
+                while (waiting.length > 0) {
+                    const { event, taken } = waiting.shift();
+                    yield event;
+                    taken();
+                }
+                await new Promise((resolve) => {
+                    wake = resolve;
+                });
+                wake = null;
+            }
+        },
     };
 }
 

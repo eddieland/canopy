@@ -12,7 +12,20 @@ permission:
   # are refused. A joint run's working directory is its desk, whose links lead to the worktrees it leased (DESIGN
   # §18); the desk canary in tests/canopy/test_opencode_canary.py checks edits follow them and go nowhere else.
   edit: allow
-  external_directory: deny
+  # Two kinds of file outside are left to canopy's plugin, which decides each `ask` (DESIGN §33): the whole output of a
+  # call the runtime cut, saved beside every other session's, and the files beside a skill in the operator's home, its
+  # references and scripts. It lets the read tool alone reach them, and of saved output only this session's own, so no
+  # edit reaches a skill that steers later runs. Nobody answers an `ask` in a run, so without the plugin they are
+  # refused. OpenCode expands `~/`, and `*` crosses `/`. A table, unlike a scalar, is one a repository's config past the
+  # check D044 makes could add a rule to (TRUST_MODEL T7).
+  external_directory:
+    "*": deny
+    "*/opencode/tool-output/*": ask
+    "*/opencode/shell/*": ask
+    "~/.claude/skills/*": ask
+    "~/.agents/skills/*": ask
+    "~/.config/opencode/skills/*": ask
+    "~/.config/opencode/skill/*": ask
   # Subagents run with their own, wider permissions; the worker must not reach them.
   task: deny
   # Nor OpenCode's own question tool, which waits on a person at the session: a run has none, so the call never

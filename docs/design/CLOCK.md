@@ -106,6 +106,20 @@ command. A rule the repository or the operator set is explained as canopy's are 
 permission hook cannot do it: a refusal by the rules returns before the hook (2.1.2, read 2026-11-03; 2.2.5's build,
 2026-11-11).
 
+### The reach
+
+A cut result's whole output is saved under the runtime's data directory, beside every other session's, the operator's
+own and private tickets' included; and a skill in the operator's home may keep references and scripts beside its
+`SKILL.md`. Both are outside the agent's directory. The definitions mark them `ask` in `external_directory`, for the
+plugin's `evaluate` hook to decide, and an `ask` it leaves is refused, since a run has nobody to answer it. It allows
+a call of the read tool, in the same session, of a path in the directory asked for, resolved as the runtime does, that
+is output the
+runtime's events say it saved for that session (a cut result's `outputPath`, a shell command's by its shell's id), or a
+file of the operator's skills; it refuses every other call there, saying what reaches it. A result's text naming a
+file is never trusted, since a file the agent read could name another session's. So a worker reads a skill's files
+and edits none, and the reviewer, a chore, or a worker reads its own cut output and no one else's (2.6.1,
+MEASUREMENTS 2026-12-20).
+
 ### The snapshot, unwritable
 
 With any plugin configured, OpenCode waits, before the session, on an npm install of its plugin package into each

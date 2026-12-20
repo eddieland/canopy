@@ -30,8 +30,13 @@ test("its one export is the default, an id and the entry point the runtime calls
     assert.equal(typeof canopy.setup, "function");
 });
 
-test("every run gets a hook on a session's prompt, and one before and one after each tool call", async () => {
-    assert.deepEqual((await plugin()).registered, ["session.prompt", "tool.execute.after", "tool.execute.before"]);
+test("every run gets a hook on a session's prompt, before and after each tool call, and on a permission", async () => {
+    assert.deepEqual((await plugin()).registered, [
+        "permission.evaluate",
+        "session.prompt",
+        "tool.execute.after",
+        "tool.execute.before",
+    ]);
 });
 
 test("a job whose hook throws fails no call, and keeps no other job from its line", async () => {
