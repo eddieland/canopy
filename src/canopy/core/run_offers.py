@@ -57,18 +57,21 @@ def probing(
     cwd: Path,
     env: Mapping[str, str],
     log: logs.TickAdapter,
-) -> Iterator[None]:
+) -> Iterator[offerings.Probe]:
     """Ask the runtime what the agent `argv` starts is offered while the block runs it, and record the answer after.
 
     The runtime `version` runs is asked on a thread of its own, started as `argv` starts it, in `cwd` with `env`, so
-    the agent does not wait on it. Leaving the block, also by raising, waits for the answer at most `WAIT_SECONDS` and
-    records it on the run. The record is the run's least concern: a journal write that fails is logged, never raised
-    over the run's own outcome. Every process the question starts goes without what an agent goes without
-    (`agent_env.unset`), as the agent itself does.
+    the agent does not wait on it, unless the block waits for the answer from the probe it is given. Leaving the block,
+    also by raising, waits for the answer at most `WAIT_SECONDS` and records it on the run. The record is the run's
+    least concern: a journal write that fails is logged, never raised over the run's own outcome. Every process the
+    question starts goes without what an agent goes without (`agent_env.unset`), as the agent itself does.
+
+    Yields:
+        The probe, whose answer the block may wait for, as a run that copies the skills it is offered does.
     """
     probe = offerings.Probe(_Unsetting(runner, agent_env.unset(os.environ)), argv, version=version, cwd=cwd, env=env)
     try:
-        yield
+        yield probe
     finally:
         try:
             record(conn, table, run_id, probe.result(timeout=WAIT_SECONDS))

@@ -14,7 +14,8 @@
 // whether a directory its leading `mkdir -p` names is there; the wait, the MCP servers' names and states and the tools'
 // names; the model, the session's agent, its model, and the models the runtime lists; the refusal, a refused call's
 // permission and resources, and a refused shell call's command; the reach, each call's tool, session, and path, the
-// runtime's events that name what it saved, HOME, and each directory the run's rules leave to it), changes only what
+// runtime's events that name what it saved, HOME, and each directory the run's rules leave to it; the copies,
+// CANOPY_SKILL_COPIES, the skills the runtime lists, and whether canopy's copy of each is there), changes only what
 // its hook is handed, but for the answer, which may wake a session that waits on it with the answer's line, writes no
 // file, and grants no tool; it allows or refuses no call but those the run's rules leave to the reach. Each job's hooks
 // run in its own try, in the order of `JOBS`, so a job that throws neither fails a call that has already run nor keeps
@@ -59,6 +60,11 @@
 // marking it `ask`, the job lets a call of the read tool reach the whole output the runtime saved for that session's
 // own cut results, and the files of the operator's skills, and refuses every other call there (`reach`). A rule that
 // denies never reaches it, and an `ask` it leaves is refused, since a run has nobody to answer one.
+//
+// Its eleventh is the copies (DESIGN §13): in a worker's or planner's run, which reaches no directory outside where it
+// starts, each skill canopy copied for the run, into the directory CANOPY_SKILL_COPIES names, is read from its copy in
+// place of where the runtime found it, so the directory the agent is told the skill's files are in is one it reaches.
+// It looks only whether a copy is there, and changes only each copied skill's path.
 //
 // OpenCode loads it by its one export, the default: its id, and `setup`, which registers the jobs' hooks. It calls no
 // other export, so the file has none.
@@ -118,6 +124,14 @@ const PLAN_PATH = /^\/[^\x00-\x1f\x7f]{0,4095}$/;
 /** The most steps a `status` call may carry, and the longest title one may have, as canopy's server holds them. */
 const MOST_STEPS = 40;
 const MOST_TITLE = 200;
+/** The directory of a run's copies of its skills, as CANOPY_SKILL_COPIES names it: absolute, on one line. */
+const COPIES_PATH = /^\/[^\x00-\x1f\x7f]{0,4095}$/;
+/** A skill canopy copies, by its name: OpenCode 1's rule, which canopy keeps to for the names of skills. */
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The longest such name. */
+const MOST_SKILL_NAME = 64;
+/** The file a skill's directory holds it in. */
+const SKILL_FILE = "SKILL.md";
 /** The file in a run's answers directory that holds the operator's latest answer. */
 const ANSWER_FILE = "answer.json";
 /** The seconds a session that asks a question may be held for its answer, from when it first asked, as
@@ -273,6 +287,11 @@ async function setup(ctx) {
             // A runtime without the hook leaves every `ask` to nobody, which refuses it; the hooks after it still load.
         }
     }
+    try {
+        await skillCopies(ctx);
+    } catch {
+        // Without its copies, each skill is read where the runtime found it.
+    }
     await ctx.tool.hook("execute.before", (event) => inTurn(jobs, (job) => job.before?.(event)));
     await ctx.tool.hook("execute.after", async (event) => {
         try {
@@ -332,6 +351,38 @@ function contentOf(result) {
         text = String(output);
     }
     return [{ type: "text", text }];
+}
+
+/**
+ * The copies: in a run whose copies of its skills are in the directory CANOPY_SKILL_COPIES names, have the runtime read
+ * each skill canopy copied there from its copy, `<directory>/<skill>/SKILL.md`, which also makes the copy the directory
+ * the agent is told the skill's files are in. The runtime applies a transform after the skills it found, each time it
+ * lists them again, so a skill found again where it was is pointed at its copy again. A skill with no copy is left as
+ * the runtime found it.
+ *
+ * @param {Context} ctx
+ * @returns {Promise<void>}
+ */
+async function skillCopies(ctx) {
+    const dir = process.env.CANOPY_SKILL_COPIES;
+    if (typeof dir !== "string" || !COPIES_PATH.test(dir)) {
+        return;
+    }
+    const { existsSync } = await import("node:fs");
+    await ctx.skill.transform((editor) => {
+        for (const skill of editor.list()) {
+            const name = skill.id;
+            if (name.length > MOST_SKILL_NAME || !SKILL_NAME.test(name)) {
+                continue;
+            }
+            const copy = `${dir.replace(/\/+$/, "")}/${name}/${SKILL_FILE}`;
+            if (skill.path !== copy && existsSync(copy)) {
+                editor.update(name, (found) => {
+                    found.path = /** @type {typeof found.path} */ (copy);
+                });
+            }
+        }
+    });
 }
 
 /**

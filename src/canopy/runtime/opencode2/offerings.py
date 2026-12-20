@@ -50,6 +50,8 @@ POLL_SECONDS: Final = 0.25
 #: OpenCode's tool that loads a skill, the permission its rules name, and the tool that runs code calling other tools.
 SKILL: Final = "skill"
 EXECUTE: Final = "execute"
+#: The file a skill of its own directory is read from.
+SKILL_FILE: Final = "SKILL.md"
 #: Each built-in tool OpenCode 2.1.2 sends a primary agent, and the permission it asks under: the file tools that
 #: write share `edit`. `patch` stands in for `edit` on some models only, and `todowrite` is an experiment off by
 #: default.
@@ -352,6 +354,7 @@ def _offer(loaded: _Loaded, agent: str) -> AgentOffer:
         skills=offered,
         denied_skills=tuple(s for s in loaded.skills if s not in offered),
         listing_chars={f.name: _listed(f) for f in loaded.skill_files if f.name in offered},
+        skill_dirs={f.name: str(Path(f.path).parent) for f in loaded.skill_files if f.name in offered and _on_disk(f)},
         tools=tuple(sorted(tool for tool, permission in _BUILTIN.items() if not _hidden(permission, rules))),
     )
 
@@ -395,6 +398,13 @@ def _server(name: str, server: _McpServer, rules: Sequence[_Rule], *, executes: 
 def _may_match(prefix: str, pattern: str) -> bool:
     literal = re.split(r"[*?]", pattern, maxsplit=1)[0]
     return literal.startswith(prefix) or prefix.startswith(literal)
+
+
+# Whether a skill was read from a `SKILL.md` on disk: OpenCode 2 names a skill an MCP server or a plugin adds by a
+# `skill://` address, and reads a `.md` file of another name beside the skills it holds, as a skill of its own.
+def _on_disk(file: SkillFile) -> bool:
+    path = Path(file.path)
+    return path.is_absolute() and path.name == SKILL_FILE
 
 
 # The characters of a skill's entry in the list OpenCode 2 writes into the system prompt of every model call: its id,

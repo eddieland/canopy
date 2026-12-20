@@ -31,13 +31,20 @@ any OpenCode upgrade, and before relying on a permission they check.
   tests/canopy/test_opencode_canary.py`, with `CANOPY_OPENCODE_CANARY_MODEL` to pick a model. Expect every test to
   pass: denied tools refused, a repository's definition not loosening canopy's, a desk worker editing through its links
   and nothing beside them (with the workspace a plain directory and a git checkout), a reviewer reading only its
-  checkout, and a worker refused Bazel's output base by its own path.
+  checkout, a worker refused Bazel's output base by its own path, and, under OpenCode 2, a worker running a skill's
+  script from its own copy (S95).
 - **S70. Reading beside a skill** (taken on request 2026-10-31, #2750). Confirmed in OpenCode's source (1.19.3), and
   for a worker with OpenCode 2.6.1 and a stand-in model (MEASUREMENTS 2026-12-20), not in a real run. Put a skill in
   `~/.agents/skills/` with a file beside its `SKILL.md`, such as `references/notes.md`, that a review's, a chore's, or
   a worker's prompt sends it to. Expect each run to read the file, and a worker asked to change it refused
   (`external_directory`, with canopy's line that only the read tool reads there). Under OpenCode 2, check that it still
   expands `~/` in a permission's pattern: if not, the read is refused, failing closed.
+- **S95. A worker's own copy of a skill** (taken on request 2026-12-20, #2750). Read from OpenCode's binary (2.6.1),
+  not in a run. Put a skill in `~/.agents/skills/` whose `SKILL.md` tells the agent to run `scripts/hello.sh` beside it,
+  and give a worker a toy ticket that loads it. Expect the skill tool's result to name the run's `.canopy-skills/`
+  directory as the skill's base directory, the script to run from there, and nothing changed in `~/.agents/skills/`.
+  The base directory still in the operator's home means canopy's plugin no longer re-points the runtime's skills, or
+  the runtime now applies its own after the plugin's: the script is refused (`external_directory`), as before #2750.
 - **S71. A shell command's leading `cd`** (taken on request 2026-11-02). Confirmed in OpenCode's source (1.19.3 and
   2.1.2), not in a run. Have a worker run `cd src && cat ../README.md`, then `cd src && cd ../..`. Expect the first to
   print the file, and the second refused (`external_directory`), on OpenCode 1 and 2 both.

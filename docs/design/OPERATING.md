@@ -454,9 +454,11 @@ after canopy's could reopen a write tool.
 
 Customizing canopy is adding skills where the runtime already looks, in the repository or the operator's home; canopy
 turns none off, but for the overseer, which reads no tracker and so loads no skill, and the operator's skill below. A
-repository can also define its own agents under other names, MCP servers, and permissions (TRUST_MODEL T7). An agent
-that writes, a worker or the planner, loads a skill in the operator's home as its `SKILL.md` alone; the reviewer and
-chores, which write nothing, may also read the files beside it.
+repository can also define its own agents under other names, MCP servers, and permissions (TRUST_MODEL T7). A worker
+or the planner, which reaches nothing outside where it starts, gets its own copy there of each skill it is offered from
+elsewhere, made afresh for each run, and loads, reads, and runs that copy, so a run never changes the operator's skill;
+the reviewer and chores, which write nothing, read the skill's own files beside its `SKILL.md`, as a worker's read tool
+does (§33).
 `runtime.pr_skill` names a skill workers open PRs with (§8); prefer that to a prompt override.
 
 canopy ships one plugin, `canopy.js`, whose jobs include a clock that tells a running agent the minutes left, holding
