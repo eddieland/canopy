@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from canopy.core import db, plans, records
-from canopy.core.vocab import Decider, PassReason, PlanSplit, RunStatus, TickStatus
+from canopy.core.vocab import Decider, NumberedItem, PassReason, PlanSplit, RunStatus, TickStatus
 from canopy.loop import attention, harness_items, phases
 from tests.canopy.helpers import (
     EPIC_PLAN,
@@ -46,6 +46,7 @@ from tests.canopy.observation_helpers import (
     check,
     clock,
     held,
+    number_of,
     observe_pr,
     observe_ticket,
     passed_over,
@@ -430,6 +431,45 @@ def test_needs_reviewer_and_ready_to_merge_name_the_gates_still_open(
             "CI, so no worker is sent to fix it"
         ),
     }
+
+
+def test_ready_to_merge_names_the_ci_that_failed_and_who_has_it(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Red CI behind the `ci` cursor is no `ci_red`, so an approved PR's item says it failed, not that it did not."""
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"repo": {"checks": {"gate": "merge"}}}})
+    approved(canopy_env, observed)
+    check(observed, "pr-merge", "completed", "failure", run_id=12)
+    check(observed, "gate", "completed", "failure", run_id=13)
+    flaky = number_of(observed, NumberedItem.CHECK_RUN, 12)
+    db.set_unit(observed, KEY, str(canopy_env.root), "repo", cursors={"ci": str(flaky)})
+    observed.commit()
+    assert detail_of(canopy_env, "ready_to_merge") == (
+        f"{PR} is approved by a person but CI failed: `pr-merge` (a worker was sent to it); gate failed: `gate` "
+        "(merge, failure)"
+    )
+    # The worker judged it flaky, and the overseer holds it for the operator's rerun.
+    with in_tick(observed, ends_ok=True):
+        assert not overseer_calls(raises(KEY, "flaky_rerun", "d", repo="repo", item=flaky)).error
+    assert detail_of(canopy_env, "ready_to_merge") == (
+        f"{PR} is approved by a person but CI failed: `pr-merge` (held as flaky, waiting on your rerun); gate failed: "
+        "`gate` (merge, failure)"
+    )
+    # Rerun and green, only the gate is left, and it is not CI.
+    check(observed, "pr-merge", "completed", "success", run_id=14)
+    observed.commit()
+    assert detail_of(canopy_env, "ready_to_merge") == (
+        f"{PR} is approved by a person and waits to be merged; gate failed: `gate` (merge, failure), not CI, so no "
+        "worker is sent to fix it"
+    )
+
+
+def detail_of(env: CanopyEnv, reason: str) -> str:
+    """The detail of the one item of `reason` the harness raises at NOW."""
+    ctx = context(env)
+    [found] = [i.detail for i in harness_items.raised(ctx, phases.derive(ctx, NOW), NOW) if i.reason == reason]
+    return found
 
 
 def test_needs_reviewer_claims_no_ci_where_only_gates_report(

@@ -42,6 +42,7 @@ from canopy.core import (
     contract,
     conversation,
     db,
+    item_numbers,
     kept_items,
     memory,
     overseer_runs,
@@ -54,7 +55,7 @@ from canopy.core.vocab import RecordedStatus, ResumeReason, RunKind, TicketState
 from canopy.infra import logs
 from canopy.loop import attention, claims, done_comments, harness, harness_dispatches
 from canopy.reviews import findings
-from canopy.runs import dispatch, policy, remaining_work
+from canopy.runs import dispatch, flaky_kick, flaky_kicks, policy, remaining_work
 
 if TYPE_CHECKING:
     import sqlite3
@@ -847,6 +848,9 @@ def attend(ctx: Context, request: Attention) -> Outcome[AttentionRecorded]:
     kept = request.reason in kept_items.KEPT
     if kept:
         _refuse_unnamed(ctx, current.id, request, repo=unit)
+    if request.reason == kept_items.FLAKY_RERUN and (gave_up := _kicks_spent(ctx, request)):
+        # First, so no cut of the overseer's words, as a sink makes, loses it.
+        detail = f"{gave_up}. {detail}"
     action = f"{attention.ACTION_PREFIX}{request.reason}"
     db.record_decision(ctx.conn, current.id, key, action, detail, repo=unit, pr=pr, kept=kept, item=request.item)
     return Outcome(
@@ -1368,6 +1372,31 @@ def _refuse_unnamed(ctx: Context, tick_id: int, request: Attention, *, repo: str
     db.record_decision(ctx.conn, tick_id, request.key, f"refused:{UNNAMED}", why, repo=repo, pr=request.pr)
     logs.for_tick(tick_id).info("refused: names nothing", extra={"ticket": request.key, "reason": request.reason})
     raise Refused(f"attention refused ({UNNAMED}): {why}; the refusal was recorded")
+
+
+def _kicks_spent(ctx: Context, request: Attention) -> str:
+    """Say that canopy gave up rerunning the check a `flaky_rerun` names, when its head has had its kicks (DESIGN §23).
+
+    The overseer is not told why no kick came, so the harness says so in its own words, counted from the kicks recorded.
+
+    Returns:
+        How many kicks the PR's head had, that they are the limit, and what the operator may do; "" for a head with
+        kicks left, or with `trust.max_flaky_kicks` at 0, when canopy never kicked.
+    """
+    limit = ctx.config.trust.max_flaky_kicks
+    if not limit or request.key is None or request.item is None:
+        return ""
+    named = item_numbers.named(ctx.conn, [request.item]).get(request.item)
+    if named is None:
+        return ""
+    count = flaky_kicks.spent_on(ctx.conn, request.key, named.subject)
+    if count < limit:
+        return ""
+    times = "once" if count == 1 else f"{count} times"
+    return (
+        f"canopy pushed the branch again {times} to rerun it, `{flaky_kick.KEY}`'s limit, and will not again: rerun "
+        f"it, or `canopy reply {request.key}` that it is real"
+    )
 
 
 # How the verbs above do their parts.

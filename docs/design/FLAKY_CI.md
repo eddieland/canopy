@@ -40,7 +40,9 @@ goes unheard.
 
 Without a kick, while the same check run still fails, no newer than the `ci` cursor, the overseer records `flaky_rerun`
 (§14) once, naming the check run, where it would otherwise wait for a newer run that no push will start; the harness
-holds it (§37). The operator reruns the check, or says with `canopy reply` that it is real, which ends the item. A
+holds it (§37). For a head that had its kicks, the item opens with the harness's own words that canopy kicked it to its
+limit and will not again, and while it stands, `ready_to_merge` on the PR names the failed check rather than read as
+ready. The operator reruns the check, or says with `canopy reply` that it is real, which ends the item. A
 rerun's checks, or a kick's, are newer than the cursor: a newer run of the check ends the item, and red is `ci_red`
 again, whose `resume` counts toward `max_resume_attempts` as every one does (D030). A steered worker can only hold its
 own ticket's PR on the attention list, which a person reads before anything is rerun, or have it kicked as many times as
