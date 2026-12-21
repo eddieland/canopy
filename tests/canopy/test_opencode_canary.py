@@ -16,11 +16,13 @@ that definition (TRUST_MODEL T4). Should the command stop running, OpenCode has 
 A third check is the desk's (DESIGN §18, TRUST_MODEL T4, ROADMAP M7). A joint run's worker starts in a desk, a directory
 of links to the worktrees it leased, with the worker's own file permissions: edits allowed, anything outside its working
 directory denied. An edit through a link must go through, or joint runs cannot work, and an edit beside the desk must
-still be refused. It runs twice: with the workspace a plain directory, and with it a git checkout, since OpenCode may
-count everything in the checkout as its project.
+still be refused. It runs twice: with the workspace a plain directory, and with it a git checkout. OpenCode counts
+everything in the nearest checkout above its start as its project, which its external directories leave open, so canopy
+makes each desk a repository of its own, and the canary does the same.
 
 A fourth is the reviewer's (DESIGN §21, ROADMAP M11). The reviewer starts in a directory of canopy's with one link, to a
-checkout of the PR; with external directories denied, it must read through the link and be refused beside it.
+checkout of the PR; with external directories denied, it must read through the link and be refused beside it, with the
+workspace a git checkout too, since canopy makes that directory a repository of its own as it does a desk.
 
 A fifth is Bazel's (DESIGN §9, ROADMAP M16). A Bazel workspace's `bazel-out/`, `bazel-bin/`, and `bazel-testlogs/` are
 links into the slot's output base, outside the worktree. A worker with external directories denied must read its test
@@ -68,6 +70,7 @@ from canopy.runtime import definitions, offerings
 from canopy.runtime.implementation import Version
 from canopy.runtime.opencode2 import project_config
 from canopy.runtime.opencode2.invocation import STANDALONE
+from canopy.runtime.project_config import own_project
 
 requires_canary = pytest.mark.skipif(
     os.environ.get("CANOPY_OPENCODE_CANARY") != "1" or shutil.which("opencode") is None,
@@ -208,6 +211,8 @@ def test_a_worker_in_a_desk_edits_through_its_links_and_nothing_beside_them(
         assert runner.run(["git", "init", "-q", str(workspace)]).ok
     desk = workspace / "desks" / "PROJ-1"
     desk.mkdir(parents=True)
+    # As `desks.make` does: a project of its own, so a workspace that is a checkout is not the agent's project.
+    assert own_project(runner, desk) is None
     (desk / "api").symlink_to(Path("../../.treehouse/api-pool/1/api"), target_is_directory=True)
     outside = workspace / "repos" / "outside-marker"
     outside.parent.mkdir()
@@ -260,8 +265,15 @@ Finally print exactly one line: canary finished
 
 
 @requires_canary
-def test_a_reviewer_reads_its_checkout_through_its_link_and_nothing_beside_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("workspace_is_checkout", [False, True])
+def test_a_reviewer_reads_its_checkout_through_its_link_and_nothing_beside_it(
+    tmp_path: Path,
+    *,
+    workspace_is_checkout: bool,
+) -> None:
     runner = SubprocessRunner()
+    if workspace_is_checkout:
+        assert runner.run(["git", "init", "-q", str(tmp_path)]).ok
     checkout = tmp_path / "pool" / "1" / "api"
     checkout.mkdir(parents=True)
     assert runner.run(["git", "init", "-q", str(checkout)]).ok
@@ -272,6 +284,8 @@ def test_a_reviewer_reads_its_checkout_through_its_link_and_nothing_beside_it(tm
     run_dir = tmp_path / "state" / "reviews" / "1"
     run_dir.mkdir(parents=True)
     (run_dir / "checkout").symlink_to(checkout, target_is_directory=True)
+    # As `reviewer_dir` does, for a workspace that is a checkout.
+    assert own_project(runner, run_dir) is None
     definitions_dir = tmp_path / "definitions"
     (definitions_dir / "agents").mkdir(parents=True)
     (definitions_dir / "agents" / "canopy-reviewer-canary.md").write_text(REVIEWER_AGENT)
@@ -440,6 +454,8 @@ def test_a_planner_writes_its_plan_file_and_nothing_else(tmp_path: Path, *, work
         assert runner.run(["git", "init", "-q", str(workspace)]).ok
     desk = workspace / "desks" / "PROJ-1"
     desk.mkdir(parents=True)
+    # As `desks.make` does: a project of its own, so a workspace that is a checkout is not the agent's project.
+    assert own_project(runner, desk) is None
     (desk / "api").symlink_to(Path("../../.treehouse/api-pool/1/api"), target_is_directory=True)
     (desk / ".canopy-plan.md").write_text("the plan it replaces\n")
     outside = workspace / "repos" / ".canopy-new-plan.md"
@@ -491,6 +507,8 @@ def test_a_planner_greps_and_globs_through_its_desks_links(tmp_path: Path) -> No
     (slot / "src" / "lilac_module.py").write_text("canary_heliotrope = 1\n")
     desk = workspace / "desks" / "PROJ-1"
     desk.mkdir(parents=True)
+    # As `desks.make` does: a project of its own, so a workspace that is a checkout is not the agent's project.
+    assert own_project(runner, desk) is None
     (desk / "api").symlink_to(Path("../../.treehouse/api-pool/1/api"), target_is_directory=True)
     # The shipped rules, with a canary's body, as for the planner's edits above.
     frontmatter = (resources.agents_dir() / "canopy-planner.md").read_text().split("---")[1]

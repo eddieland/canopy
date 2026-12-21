@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Final
 
 from canopy.core.workspace import DESKS_DIR
-from canopy.infra import trees
+from canopy.infra import procs, trees
+from canopy.runtime import project_config
 
 MARKER: Final = ".canopy-desk"
 
@@ -35,15 +36,18 @@ def is_desk(desk: Path) -> bool:
     return desk.is_dir() and not desk.is_symlink() and (desk / MARKER).is_file()
 
 
-def make(root: Path, key: str, links: Iterable[tuple[str, Path]]) -> Path:
+def make(root: Path, key: str, links: Iterable[tuple[str, Path]], runner: procs.Runner) -> Path:
     """Make `key`'s desk with a link named for each repository to its worktree, replacing one left by a dead run.
+
+    The desk is a project of its own (`project_config.own_project`), so a workspace that is a checkout is not the
+    agent's project.
 
     Returns:
         The desk's path.
 
     Raises:
         DeskError: `desks/` is a symlink, so the desk would land wherever it points; something canopy did not make is
-            where the desk goes; or the desk cannot be written.
+            where the desk goes; or the desk cannot be written, or made a project of its own.
     """
     parent = root / DESKS_DIR
     # The workspace root may be a checkout: a committed `desks` link must not decide where canopy writes.
@@ -61,6 +65,9 @@ def make(root: Path, key: str, links: Iterable[tuple[str, Path]]) -> Path:
             (desk / name).symlink_to(os.path.relpath(target, desk), target_is_directory=True)
     except OSError as e:
         raise DeskError(f"could not make the desk {desk}: {e}") from e
+    refused = project_config.own_project(runner, desk)
+    if refused is not None:
+        raise DeskError(refused)
     return desk
 
 

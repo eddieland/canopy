@@ -327,7 +327,7 @@ def _run_agent(
     command = render_command(template, message, snapshot, title)
     argv = sandboxing.wrap(runtime, list(trees), "worker", command.argv, snapshot)
     try:
-        desk = desks.make(ctx.workspace.root, epic_runs.desk_key(run.epic_id), trees.items())
+        desk = desks.make(ctx.workspace.root, epic_runs.desk_key(run.epic_id), trees.items(), ctx.runner)
         for name, text in desk_files.items():
             # The attachments' copies are in a directory of their own.
             attachments.make_parents(desk, name)

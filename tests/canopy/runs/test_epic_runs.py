@@ -26,7 +26,7 @@ def plan_run(ctx: Context, *, pid: int, cost: float | None = None) -> records.Ep
     )
     lease = ctx.pool("repo").lease(f"{epic_runs.HOLDER_KEY}{epic.id}")
     key = epic_runs.desk_key(epic.id)
-    desk = desks.make(ctx.workspace.root, key, [("repo", lease.path)])
+    desk = desks.make(ctx.workspace.root, key, [("repo", lease.path)], ctx.runner)
     with in_tick(ctx.conn) as tick_id:
         run_id = present(
             epic_runs.insert_run(

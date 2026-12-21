@@ -297,11 +297,18 @@ def check_out(runner: procs.Runner, slot: Path, sha: str) -> list[str]:
 def reviewer_dir(ctx: Context, cwd: Path, slot: Path) -> None:
     """Make `cwd`, the reviewer's own directory outside the checkout, private, with a link to the checkout in `slot`.
 
+    It is a project of its own (`project_config.own_project`), so a workspace that is a checkout is not the
+    reviewer's project.
+
     Raises:
-        SetupError: the runtime would read config of its own from `cwd` or above it, in the workspace.
+        SetupError: the runtime would read config of its own from `cwd` or above it, in the workspace, or `cwd` could
+            not be made a project of its own.
     """
     cwd.mkdir(mode=0o700)
     (cwd / start.CHECKOUT_LINK).symlink_to(slot, target_is_directory=True)
+    unfenced = project_config.own_project(ctx.runner, cwd)
+    if unfenced is not None:
+        raise SetupError(unfenced)
     # The reviewer's own directory is canopy's, but the runtime may read config above it, as in a workspace's checkout.
     refused = project_config.refusal((cwd, ctx.workspace.root), version=ctx.config.runtime.version)
     if refused is not None:

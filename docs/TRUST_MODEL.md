@@ -706,7 +706,10 @@ Controls now:
   permission covers the worktrees linked from its desk and nothing beside it. A canary like M1's
   (`tests/canopy/test_opencode_canary.py`) checks that OpenCode lets edits through the links and still refuses paths
   outside the desk, with the workspace a plain directory and a git checkout. canopy makes a desk only in a `desks/`
-  that is not a symlink, and removing one never follows its links.
+  that is not a symlink, and removing one never follows its links. OpenCode takes the nearest git checkout above where
+  an agent starts as its project, and refuses nothing inside it as outside, so canopy makes each desk, and each
+  reviewer's directory, an empty repository of its own; in a workspace that is a checkout, the workspace would
+  otherwise be the project.
 - Config-level permissions are defense in depth, not the boundary. M1 verifies
   with a canary agent that denies actually hold under `opencode run`. The canary
   loads its definition the way canopy loads its own (DESIGN §13), and checks that

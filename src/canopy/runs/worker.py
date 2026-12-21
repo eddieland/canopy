@@ -1920,7 +1920,7 @@ def _start_dir(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], desk_file
             be told to ignore them.
     """
     if desk_files is not None:
-        cwd = desks.make(ctx.workspace.root, run.ticket_key, [(s.repo, s.path) for s in slots])
+        cwd = desks.make(ctx.workspace.root, run.ticket_key, [(s.repo, s.path) for s in slots], ctx.runner)
         for name, text in desk_files.items():
             try:
                 # The attachments' copies are in a directory of their own, an epic's inside it (`_place_attachments`).

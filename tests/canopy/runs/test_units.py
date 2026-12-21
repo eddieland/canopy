@@ -396,9 +396,9 @@ def test_a_killed_joint_run_is_detected_and_all_its_slots_returned(
     working = ws_scenario.starts(dispatches(repo=("api", "web")))
     worker_pid = present(working.row.worker_pid)
     desk = ws.root / "desks" / "PROJ-1"
-    assert sorted(p.name for p in desk.iterdir()) == [desks.MARKER, "api", "web"]
+    assert sorted(p.name for p in desk.iterdir()) == [desks.MARKER, ".git", "api", "web"]
     # A desk some earlier run left behind, with no run of its ticket running.
-    stale = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))])
+    stale = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))], procs.SubprocessRunner())
     working.dies()
     assert pool_statuses(treehouse_state) == ["leased", "leased"]
 
@@ -421,7 +421,7 @@ def test_desks_are_made_only_in_a_directory_canopy_owns(ws: Ws, tmp_path: Path) 
     elsewhere.mkdir()
     (ws.root / "desks").symlink_to(elsewhere)
     with pytest.raises(desks.DeskError, match="is a symlink"):
-        desks.make(ws.root, "PROJ-1", [("api", ws.clone("api"))])
+        desks.make(ws.root, "PROJ-1", [("api", ws.clone("api"))], procs.SubprocessRunner())
     assert list(elsewhere.iterdir()) == []
     assert desks.prune(ws.root, []) == []
 
@@ -435,21 +435,31 @@ def test_canopy_removes_only_the_desks_it_made(ws: Ws) -> None:
     (parent / "PROJ-2").mkdir()
     (parent / "PROJ-2" / "plan.md").write_text("mine\n")
     (parent / "PROJ-3").symlink_to(ws.clone("web"), target_is_directory=True)
-    stale = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))])
+    stale = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))], procs.SubprocessRunner())
 
     assert desks.prune(ws.root, []) == [stale]
     assert sorted(p.name for p in parent.iterdir()) == ["PROJ-2", "PROJ-3", "README", "notes"]
     for key in ("PROJ-2", "PROJ-3"):
         with pytest.raises(desks.DeskError, match="canopy did not make it"):
-            desks.make(ws.root, key, [("api", ws.clone("api"))])
+            desks.make(ws.root, key, [("api", ws.clone("api"))], procs.SubprocessRunner())
         assert not desks.remove(desks.path(ws.root, key))
     assert (parent / "PROJ-2" / "plan.md").read_text() == "mine\n"
     assert (parent / "PROJ-3").resolve() == ws.clone("web").resolve()
 
 
+def test_a_desk_in_a_workspace_that_is_a_checkout_is_a_project_of_its_own(ws: Ws) -> None:
+    """The runtime takes the nearest checkout above where it starts as its project: the desk's, not the workspace's."""
+    git("init", "-q", cwd=ws.root)
+    desk = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))], procs.SubprocessRunner())
+    assert Path(git("rev-parse", "--show-toplevel", cwd=desk)).resolve() == desk.resolve()
+    assert not list((desk / ".git").glob("hooks/*"))  # no template, so none of the operator's hooks
+    assert desks.remove(desk)
+    assert not desk.exists()
+
+
 def test_a_desk_holding_a_read_only_skill_copy_is_still_removed(ws: Ws) -> None:
     """A copy an earlier build made read-only, as of canopy's own skills, keeps no desk from going (#2770)."""
-    desk = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))])
+    desk = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))], procs.SubprocessRunner())
     stuck = desk / ".canopy-skills" / "tracker-jira"
     stuck.mkdir(parents=True)
     (stuck / "SKILL.md").write_text("x")
@@ -465,7 +475,7 @@ def test_a_joint_run_refuses_a_workspace_that_defines_canopys_agents(
     ws: Ws,
     treehouse_state: Path,
 ) -> None:
-    # The desk is not a repository, so OpenCode may read config above it: the workspace root is checked (D044).
+    # OpenCode reads config above the desk, its own repository though it is: the workspace root is checked (D044).
     (ws.root / ".opencode" / "agent").mkdir(parents=True)
     (ws.root / ".opencode" / "agent" / "canopy-worker.md").write_text("---\npermission:\n  bash: allow\n---\n")
     run = ws_scenario.run(dispatches(repo=("api", "web")))

@@ -634,6 +634,8 @@ def test_a_killed_review_is_crashed_on_the_next_tick(
     agent_pid = present(held.row.agent_pid)
     run_dir = reviewing.state_dir / "reviews" / str(held.id)
     assert (run_dir / "checkout").is_symlink()
+    # A project of its own, so the runtime takes no checkout above it, a workspace's, as the reviewer's project.
+    assert Path(git("rev-parse", "--show-toplevel", cwd=run_dir)).resolve() == run_dir.resolve()
     held.dies()
     assert pool_statuses(treehouse_state) == ["leased", "available"]
 

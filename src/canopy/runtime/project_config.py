@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
+    from canopy.infra import procs
     from canopy.runtime.implementation import Version
 
 
@@ -40,6 +41,22 @@ def refusal(places: Iterable[Path], *, version: Version, tracker_server: str | N
         dict.fromkeys(found for place in places for found in project_config.naming_tools(place, tracker_server)),
     )
     return project_config.naming_tools_message(tracker_server, naming) if naming else None
+
+
+def own_project(runner: procs.Runner, directory: Path) -> str | None:
+    """Make `directory`, one canopy made for an agent to start in outside a worktree, a project of its own.
+
+    The runtime takes the nearest git checkout at or above where an agent starts as the agent's project, and its rules
+    on directories outside the project leave all of the project open. A desk or a reviewer's directory in a workspace
+    that is itself a checkout would make the whole workspace that project, other runs' worktrees and canopy's state
+    among it. An empty repository in the directory keeps the project to the directory and its links (TRUST_MODEL T4).
+    No template is copied in, so the repository holds no hook of the operator's.
+
+    Returns:
+        Why the directory could not be made one, or None when it was.
+    """
+    done = runner.run(["git", "init", "--quiet", "--template=", str(directory)])
+    return None if done.ok else f"could not make {directory} a project of its own: {done.stderr.strip()}"
 
 
 def shadowing(root: Path, *, version: Version) -> list[Path]:
