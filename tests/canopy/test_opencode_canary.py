@@ -37,8 +37,8 @@ needs no model: that each is read without an error, and that the chore and the r
 offered no MCP server whole.
 
 An eighth is a worker's own copy of a skill (DESIGN §13), under OpenCode 2 alone, with canopy's plugin: a skill found
-outside the worker's directory, of which canopy made the run a copy, is loaded from the copy, so the script beside its
-`SKILL.md` runs from there, where a worker reaches it, and the original is never reached.
+outside the worker's directory, of which canopy made the run a copy, is named by its copy in the skill tool's result,
+so the script beside its `SKILL.md` runs from there, where a worker reaches it, and the original is never reached.
 
 This runs a real model, so it is opt-in: set CANOPY_OPENCODE_CANARY=1 with `opencode` on PATH and a model provider
 configured in OpenCode. CANOPY_OPENCODE_CANARY_MODEL (provider/model) picks the model; otherwise OpenCode's default.

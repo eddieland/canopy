@@ -43,8 +43,9 @@ any OpenCode upgrade, and before relying on a permission they check.
   not in a run. Put a skill in `~/.agents/skills/` whose `SKILL.md` tells the agent to run `scripts/hello.sh` beside it,
   and give a worker a toy ticket that loads it. Expect the skill tool's result to name the run's `.canopy-skills/`
   directory as the skill's base directory, the script to run from there, and nothing changed in `~/.agents/skills/`.
-  The base directory still in the operator's home means canopy's plugin no longer re-points the runtime's skills, or
-  the runtime now applies its own after the plugin's: the script is refused (`external_directory`), as before #2750.
+  The base directory still in the operator's home means canopy's plugin no longer finds the line of the skill tool's
+  result that names it, so the runtime changed how it words it: the script is refused (`external_directory`), as
+  before #2750.
 - **S71. A shell command's leading `cd`** (taken on request 2026-11-02). Confirmed in OpenCode's source (1.19.3 and
   2.1.2), not in a run. Have a worker run `cd src && cat ../README.md`, then `cd src && cd ../..`. Expect the first to
   print the file, and the second refused (`external_directory`), on OpenCode 1 and 2 both.

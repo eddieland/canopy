@@ -949,7 +949,7 @@ def _run_agent(
         **cards.hold_env(ctx.config.runtime.question_hold_minutes),
         # Its copy of the plan, which the plugin names when it asks for an update, with the steps last reported.
         **({cards.PLAN_ENV: str((cwd / plans.COPY).absolute())} if follows_plan else {}),
-        # Its copies of the skills it is offered from outside where it starts, which the plugin points the runtime at.
+        # Its copies of the skills it is offered from outside where it starts, which the plugin names to it.
         skill_copies.ENV: str(copies.absolute()),
     }
     # A public worker that may publish names its ticket to the store through canopy, not its own word (DESIGN §38).

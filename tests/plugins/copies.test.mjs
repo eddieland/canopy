@@ -1,7 +1,8 @@
-// The copies, the plugin's job that has the runtime read each skill canopy copied for a worker's or planner's run from
-// its copy (DESIGN §13), under Node's own test runner: `make test-plugin`.
-// It is driven as the agent runtime drives it: loaded with the run's environment, then the skills the runtime found
-// listed through the transform it registered. canopy writes the copies, which the test writes as canopy would.
+// The copies, the plugin's job that has a call of the skill tool name canopy's copy of the skill as its directory in a
+// worker's or planner's run (DESIGN §13), under Node's own test runner: `make test-plugin`.
+// It is driven as the agent runtime drives it: loaded with the run's environment, then its hook called after each tool
+// call with the call's event, whose result the hook replaces when a job changes its content. canopy writes the copies,
+// which the test writes as canopy would.
 
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -9,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
-import { plugin } from "./runtime.mjs";
+import { plugin, sent } from "./runtime.mjs";
 
 let copies;
 
@@ -23,9 +24,23 @@ afterEach(async () => {
     await rm(copies, { recursive: true, force: true });
 });
 
-/** A skill as the runtime found it, in the operator's home. */
-function found(id, file = `/home/op/.agents/skills/${id}/SKILL.md`) {
-    return { id, name: id, description: `the ${id} skill`, path: file, content: "Run scripts/go.sh." };
+/** The skill tool's result for a skill found in `dir`, as OpenCode 2.6.1 writes it. */
+function loaded(dir, name = path.basename(dir)) {
+    return [
+        `<skill_content name="${name}">`,
+        `# Skill: ${name}`,
+        "",
+        "Run scripts/go.sh.",
+        "",
+        `Base directory for this skill: ${dir}`,
+        "Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.",
+        "Note: file list is sampled.",
+        "",
+        "<skill_files>",
+        `<file>${dir}/scripts/go.sh</file>`,
+        "</skill_files>",
+        "</skill_content>",
+    ].join("\n");
 }
 
 /** Write canopy's copy of skill `id`. */
@@ -34,39 +49,42 @@ async function copied(id) {
     await writeFile(path.join(copies, id, "SKILL.md"), "---\nname: x\n---\nRun scripts/go.sh.\n");
 }
 
-test("a skill canopy copied is read from its copy, and one it did not is left where the runtime found it", async () => {
+test("a skill canopy copied is named by its copy, its directory and each file the result lists", async () => {
     await copied("open-pr");
-    const { skills } = await plugin();
-    const listed = skills([found("open-pr"), found("lint")]);
-    assert.deepEqual(
-        listed.map((skill) => [skill.id, skill.path]),
-        [
-            ["open-pr", path.join(copies, "open-pr", "SKILL.md")],
-            ["lint", "/home/op/.agents/skills/lint/SKILL.md"],
-        ],
-    );
-    // Nothing else of it changes.
-    assert.equal(listed[0].content, "Run scripts/go.sh.");
-    assert.equal(listed[0].description, "the open-pr skill");
+    const { after } = await plugin();
+    const [text] = await sent(after, { tool: "skill", result: { output: loaded("/home/op/.agents/skills/open-pr") } });
+    assert.equal(text, loaded(path.join(copies, "open-pr"), "open-pr"));
 });
 
-test("each time the runtime lists them again, a copied skill is pointed at its copy again", async () => {
-    await copied("open-pr");
-    const { skills } = await plugin();
-    skills([found("open-pr")]);
-    assert.equal(skills([found("open-pr")])[0].path, path.join(copies, "open-pr", "SKILL.md"));
+test("canopy's own skill, from its read-only snapshot, is named by its copy too", async () => {
+    await copied("tracker-jira");
+    const { after } = await plugin();
+    const found = "/state/runtime/abc123/skills/tracker-jira";
+    const [text] = await sent(after, { tool: "skill", result: { output: loaded(found) } });
+    assert.equal(text, loaded(path.join(copies, "tracker-jira")));
 });
 
-test("a skill whose name is no path component canopy writes is left as it is", async () => {
+test("a skill with no copy, or a result of another tool, is left as the runtime wrote it", async () => {
+    await copied("open-pr");
+    const { after } = await plugin();
+    const lint = loaded("/home/op/.agents/skills/lint");
+    assert.deepEqual(await sent(after, { tool: "skill", result: { output: lint } }), [lint]);
+    const other = loaded("/home/op/.agents/skills/open-pr");
+    assert.deepEqual(await sent(after, { tool: "read", result: { output: other } }), [other]);
+});
+
+test("a directory whose name is no path component canopy writes is left as it is", async () => {
     await copied("Open-PR");
-    const { skills } = await plugin();
-    assert.equal(skills([found("Open-PR")])[0].path, "/home/op/.agents/skills/Open-PR/SKILL.md");
+    const { after } = await plugin();
+    const found = loaded("/home/op/.agents/skills/Open-PR");
+    assert.deepEqual(await sent(after, { tool: "skill", result: { output: found } }), [found]);
 });
 
-test("without the variable, or with one that names no absolute path, no skill is moved", async () => {
+test("without the variable, or with one that names no absolute path, no result changes", async () => {
     await copied("open-pr");
+    const found = loaded("/home/op/.agents/skills/open-pr");
     delete process.env.CANOPY_SKILL_COPIES;
-    assert.equal((await plugin()).skills([found("open-pr")])[0].path, "/home/op/.agents/skills/open-pr/SKILL.md");
+    assert.deepEqual(await sent((await plugin()).after, { tool: "skill", result: { output: found } }), [found]);
     process.env.CANOPY_SKILL_COPIES = "relative/copies";
-    assert.equal((await plugin()).skills([found("open-pr")])[0].path, "/home/op/.agents/skills/open-pr/SKILL.md");
+    assert.deepEqual(await sent((await plugin()).after, { tool: "skill", result: { output: found } }), [found]);
 });
