@@ -361,7 +361,7 @@ def _show_plan(ctx: Context, epic: records.Epic) -> None:
     """Print the epic's plan runs, each with how it ended, and its current plan's status and file (DESIGN §43)."""
     epic_id = epic.id
     runs = epic_runs.runs_of(ctx.conn, epic_id)
-    click.echo(f"\nPlan runs ({len(runs)} of at most {ctx.config.policy.max_plan_attempts}):")
+    click.echo(f"\nPlan runs ({len(runs)} of at most {epic_runs.limit(ctx.conn, ctx.config, epic_id)}):")
     for run in runs:
         said = ""
         if run.result_json:
@@ -487,13 +487,35 @@ def stop(ctx: Context, epic_id: int, *, now: bool) -> int:
 def replied(ctx: Context, epic_id: int) -> None:
     """Say what a reply to epic `epic_id` starts: its next plan run, at the next tick or after its run."""
     runs = epic_runs.runs_of(ctx.conn, epic_id)
-    limit = ctx.config.policy.max_plan_attempts
-    if len(runs) >= limit:
-        click.echo(f"It has had {len(runs)} plan runs, policy.max_plan_attempts; none starts again for this reply.")
+    if len(runs) >= epic_runs.limit(ctx.conn, ctx.config, epic_id):
+        click.echo(
+            f"It has had {len(runs)} plan runs, its limit; none starts for this reply until you allow another with "
+            f"{epic_runs.grant_hint(epic_id)}.",
+        )
     elif any(r.status is RunStatus.RUNNING for r in runs):
         click.echo("Its plan run is still working; the first tick after it ends starts the next, with your reply.")
     else:
         click.echo("The next tick starts its next plan run, which reads your reply.")
+
+
+def grant(ctx: Context, epic_id: int, *, runs: int) -> None:
+    """Allow epic `epic_id` `runs` more plan runs, and say its limit now and what starts the next (DESIGN §22, §43).
+
+    Raises:
+        CliError: the grant was refused.
+    """
+    try:
+        granted = epic_runs.grant(ctx.conn, ctx.config, epic_id, runs=runs)
+    except conversation.Refused as r:
+        raise CliError(f"grant refused ({r.guard}): {r.reason}") from None
+    logs.for_tick(None).info("epic plan runs granted", extra={"epic": epic_id, "runs": runs, "channel": CLI})
+    click.echo(f"epic:{epic_id} has had {granted.runs} plan runs, and may now have {granted.limit}.")
+    if any(e.id == epic_id for e in epic_runs.due(ctx.conn, ctx.config.policy.max_plan_attempts)):
+        click.echo("The next tick starts its next plan run.")
+    elif any(r.status is RunStatus.RUNNING for r in epic_runs.runs_of(ctx.conn, epic_id)):
+        click.echo("Its plan run is still working; a reply newer than it starts the next once it ends.")
+    else:
+        click.echo(f"`canopy reply epic:{epic_id}` asks for its next plan run; a grant alone starts none.")
 
 
 def approve(ctx: Context, epic_id: int, *, keep: AbstractSet[str] | None = frozenset()) -> None:

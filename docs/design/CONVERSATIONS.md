@@ -80,9 +80,10 @@ decisions, a key the overseer named from nowhere, is removed whole instead, its 
 
 ### Granting attempts
 
-`canopy grant` lets the loop keep working one unit at its `implement` or `resume` attempt limit (§8), or one PR at its
-review limit (§21), without raising the limit for every ticket. Grants are only ever added to the policy's limit, so
-lowering the policy lowers it too. A grant resets no count (D030) and dispatches nothing; the overseer still decides.
+`canopy grant` lets the loop keep working one unit at its `implement` or `resume` attempt limit (§8), one PR at its
+review limit (§21), or one epic at its plan limit (§43), without raising the limit for every one. Grants are only ever
+added to the policy's limit, so lowering the policy lowers it too. A grant resets no count (D030) and dispatches
+nothing; the overseer still decides.
 
 ### What the operator has seen
 

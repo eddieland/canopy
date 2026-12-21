@@ -5,11 +5,11 @@ take a reference whose shape names its kind: a ticket key, `REPO#N` or a PR's UR
 `review:ID`, or `task:N`. A kind refuses a verb it does not take. `start`, `stop`, `reply`, `forget`, `dismiss`, and
 `send` write through `canopy.core.conversation`, which every channel shares, or for a PR's review request (`start URL
 --review`, `stop URL`) through `canopy.reviews.review_requests`, for a task (`stop task:N`) through `canopy.runs.tasks`
-(`cli/tasks.py`), `grant` through `canopy.runs.policy`, or `canopy.reviews.grants`
-for a PR's reviews, `pause` and `resume` through `canopy.core.pause`, and `notice` through `canopy.core.notice`; all
-ten refuse inside canopy's own ticks and runs, `notice` only when it sets or clears one. On `review:ID`, `reply` notes
-what a revision of the review's draft should change, and `grant` allows its draft more revisions, both through
-`canopy.core.review_drafts_manage` (DESIGN §34), which refuses inside runs too.
+(`cli/tasks.py`), `grant` through `canopy.runs.policy`, `canopy.reviews.grants` for a PR's reviews, or
+`canopy.runs.epic_runs` for an epic's plan runs (`cli/epics.py`), `pause` and `resume` through `canopy.core.pause`, and
+`notice` through `canopy.core.notice`; all ten refuse inside canopy's own ticks and runs, `notice` only when it sets or
+clears one. On `review:ID`, `reply` notes what a revision of the review's draft should change, and `grant` allows its
+draft more revisions, both through `canopy.core.review_drafts_manage` (DESIGN §34), which refuses inside runs too.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ from canopy.infra.text import one_line
 from canopy.loop import attention, readback
 from canopy.loop.render import phase_of
 from canopy.reviews import grants, review_requests
-from canopy.runs import attachments, drafts, feedback_items, feedback_plans, follow_ups, halt, policy
+from canopy.runs import attachments, drafts, epic_runs, feedback_items, feedback_plans, follow_ups, halt, policy
 from canopy.runtime import models as runtime_models
 
 if TYPE_CHECKING:
@@ -695,11 +695,20 @@ def cmd_grant(click_ctx: click.Context, ref: str, kind: str, repo: str | None, r
 
     For a ticket at its attempt limit that you want the loop to keep working, or, with REF a PR's URL and KIND
     `review`, a PR past `policy.max_reviews_per_pr` that you want reviewed again, or with REF `review:ID` and KIND
-    `revision`, a review's draft past `policy.max_revisions_per_draft` that you want revised again. A `plan` is the
-    ticket's, in no one repository, so it takes no --repo. Every run still counts toward the limit; this raises that
-    unit's, ticket's, PR's, or draft's limit, and only from your shell. The next tick decides whether to use it.
+    `revision`, a review's draft past `policy.max_revisions_per_draft` that you want revised again, or with REF
+    `epic:N` and KIND `plan`, an epic past `policy.max_plan_attempts` that you want planned again. A `plan` is the
+    ticket's or the epic's, in no one repository, so it takes no --repo. Every run still counts toward the limit; this
+    raises that unit's, ticket's, PR's, draft's, or epic's limit, and only from your shell. The next tick decides
+    whether to use it, but an epic's plan run starts only for a reply no run has read, or its submission.
     """
     subject = _ref(ref, "grant")
+    if subject.kind == conversation.EPIC:
+        if kind != epic_runs.GRANT_KIND:
+            raise CliError(f"grant refused (bad_kind): {subject} is an epic, which takes only `{epic_runs.GRANT_KIND}`")
+        if repo is not None:
+            raise CliError("grant refused (bad_repo): an epic's plan limit is its own; leave out --repo")
+        epics_cli.grant(open_context(click_ctx), int(subject.id), runs=runs)
+        return 0
     if (subject.kind == conversation.REVIEW) != (kind == review_revisions.KIND):
         raise CliError(f"grant refused (bad_kind): {_revision_mismatch(subject, kind)}")
     if subject.kind != conversation.REVIEW and (subject.kind == conversation.PR) != (kind == grants.KIND):

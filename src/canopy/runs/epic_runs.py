@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, pools, records, sql
 from canopy.core.items import Item
-from canopy.core.vocab import PlanStatus, RunStatus
+from canopy.core.vocab import PlanStatus, RunKind, RunStatus
 from canopy.infra import procs
 from canopy.runs import desks, ending, tidy
 
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from collections.abc import Set as AbstractSet
 
+    from canopy.core.config import Config
     from canopy.core.context import Context
     from canopy.core.vocab import PoolKind
     from canopy.infra import logs
@@ -40,6 +41,8 @@ EPIC_PREFIX: Final = "epic:"
 REASON: Final = "plan_review"
 #: The note a plan run ended by the operator's stop is closed with.
 STOP_NOTE: Final = "the operator stopped the epic with `canopy stop --now`"
+#: The KIND `canopy grant epic:N` takes: more plan runs of the epic.
+GRANT_KIND: Final = RunKind.PLAN
 
 
 def desk_key(epic_id: int) -> str:
@@ -124,7 +127,8 @@ def due(conn: sqlite3.Connection, max_attempts: int) -> list[records.Epic]:
 
     One is due once after its submission, and once after each reply of the operator's newer than its latest run: each
     run follows an operator's word, so one that failed waits for the next. None is due while a run of it runs, once
-    it has had `max_attempts` runs, a bound never reset (D030), or once the operator stopped it.
+    it has had `max_attempts` runs and those the operator granted it, a count never reset (D030), or once the operator
+    stopped it.
 
     Returns:
         The epics, by when they were submitted.
@@ -144,11 +148,59 @@ def due(conn: sqlite3.Connection, max_attempts: int) -> list[records.Epic]:
             "NOT EXISTS (SELECT 1 FROM epic_runs r WHERE r.epic_id = epics.id AND r.status = ?)",
             RunStatus.RUNNING,
         )
-        .where("(SELECT count(*) FROM epic_runs r WHERE r.epic_id = epics.id) < ?", max_attempts)
+        .where(
+            "(SELECT count(*) FROM epic_runs r WHERE r.epic_id = epics.id)"
+            " < ? + (SELECT coalesce(sum(g.runs), 0) FROM epic_grants g WHERE g.epic_id = epics.id)",
+            max_attempts,
+        )
         .where("{} OR {}", never_run, replied)
         .order_by("id")
     )
     return query.all(conn)
+
+
+def limit(conn: sqlite3.Connection, config: Config, epic_id: int) -> int:
+    """Return the most plan runs epic `epic_id` may have: the policy's limit plus the runs the operator granted it."""
+    granted = sql.select("sum(runs)").from_("epic_grants").where("epic_id = ?", epic_id)
+    return config.policy.max_plan_attempts + (records.fetch_value(conn, int, granted) or 0)
+
+
+def grant_hint(epic_id: int) -> str:
+    """Return the command that allows epic `epic_id` another plan run."""
+    return f"`canopy grant {EPIC_PREFIX}{epic_id} {GRANT_KIND}`"
+
+
+@dataclass(frozen=True)
+class Granted:
+    """What `grant` recorded: the epic's plan runs, and its limit with the grant counted."""
+
+    runs: int
+    limit: int
+
+
+def grant(conn: sqlite3.Connection, config: Config, epic_id: int, *, runs: int) -> Granted:
+    """Grant epic `epic_id` `runs` more plan runs than `policy.max_plan_attempts` allows (DESIGN §22, §43).
+
+    Operator only. Every run still counts (D030), and a grant asks for no run: one starts only for a submission or a
+    reply no run has taken (`due`).
+
+    Returns:
+        The epic's plan runs, and its limit for them with the grant counted.
+
+    Raises:
+        Refused: `inside_run` inside one of canopy's own ticks or runs, `unknown_epic` for no such epic, and `stopped`
+            for one the operator stopped, which nothing plans again.
+    """
+    conversation.check_operator()
+    # The limit is read in the grant's own write transaction, so it counts this grant and none committed after it.
+    with db.transaction(conn):
+        epic = records.select(records.Epic).where("id = ?", epic_id).one(conn)
+        if epic is None:
+            raise conversation.Refused("unknown_epic", f"canopy has no epic:{epic_id}")
+        if epic.stopped_at is not None:
+            raise conversation.Refused("stopped", f"epic:{epic_id} is stopped, and nothing plans it again")
+        records.insert(records.EpicGrant, epic_id=epic_id, runs=runs, granted_at=db.now()).run(conn)
+        return Granted(runs=len(runs_of(conn, epic_id)), limit=limit(conn, config, epic_id))
 
 
 @dataclass(frozen=True)

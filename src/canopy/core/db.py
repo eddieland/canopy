@@ -475,12 +475,18 @@ def starts_moved_after(conn: sqlite3.Connection, since: str) -> bool:
 
 
 def granted_after(conn: sqlite3.Connection, since: str) -> bool:
-    """Whether the operator granted a ticket's attempts or a PR's reviews after `since`, a time the journal wrote (§6).
+    """Whether the operator granted a ticket's attempts, a PR's reviews, or an epic's plan runs after `since` (§6).
+
+    `since` is a time the journal wrote.
 
     Returns:
         True if at least one grant is newer.
     """
-    tables: tuple[Literal["attempt_grants", "review_grants"], ...] = ("attempt_grants", "review_grants")
+    tables: tuple[Literal["attempt_grants", "review_grants", "epic_grants"], ...] = (
+        "attempt_grants",
+        "review_grants",
+        "epic_grants",
+    )
     return any(records.exists(conn, sql.select("1").from_(table).where("granted_at > ?", since)) for table in tables)
 
 

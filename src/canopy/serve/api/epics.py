@@ -167,7 +167,7 @@ def reply(epic_id: EpicId, body: ReplyRequest, backend: BackendDep) -> EpicRepli
     """`canopy reply epic:N`: ask for changes to its plan, read by its next plan run. Idempotent on the submission id.
 
     The next tick starts that run, or the first after the run at work ends, unless the epic has had
-    `policy.max_plan_attempts` plan runs, when none starts again.
+    `policy.max_plan_attempts` plan runs and those granted it, when none starts until `canopy grant epic:N plan`.
     """
     ref = conversation.Ref(conversation.EPIC, str(epic_id))
     with backend.open() as ctx:
@@ -176,7 +176,7 @@ def reply(epic_id: EpicId, body: ReplyRequest, backend: BackendDep) -> EpicRepli
         except conversation.Refused as r:
             raise RefusedError(r) from None
         runs = epic_runs.runs_of(ctx.conn, epic_id)
-        limit = ctx.config.policy.max_plan_attempts
+        limit = epic_runs.limit(ctx.conn, ctx.config, epic_id)
     _log.info("operator replied", extra={"subject": str(ref), "message_id": replied.message_id, "channel": WEB})
     return EpicReplied(
         message_id=replied.message_id,

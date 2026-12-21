@@ -198,7 +198,8 @@ export function NoPlan({ detail }: { detail: EpicDetail }) {
     if (runs.length >= limit) {
         return (
             <Empty>
-                no plan: its {runs.length} plan runs, <Code>policy.max_plan_attempts</Code>, ended without one
+                no plan: its {runs.length} plan runs, its limit, ended without one;{' '}
+                <Code>{`canopy grant epic:${epic.id} plan`}</Code> allows another, which a reply asks for
             </Empty>
         )
     }

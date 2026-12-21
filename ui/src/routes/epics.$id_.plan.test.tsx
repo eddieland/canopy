@@ -262,8 +262,8 @@ describe("an epic's plan page", () => {
         ],
         [
             { plan_runs: 3 },
-            'Recorded message 21 on epic:2. It has had 3 plan runs, policy.max_plan_attempts; none starts again for ' +
-                'this reply.',
+            'Recorded message 21 on epic:2. It has had 3 plan runs, its limit; none starts for this reply ' +
+                'until you allow another with `canopy grant epic:2 plan`.',
         ],
     ])('asks for changes as a reply, and says what it starts', async (fields, said) => {
         answers['POST /api/epics/2/replies'] = () =>

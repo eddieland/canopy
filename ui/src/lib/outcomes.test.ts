@@ -446,8 +446,8 @@ describe('outcomes', () => {
                 'tick after it ends starts the next, with your reply.',
         )
         expect(epicRepliedText(2, { ...replied, plan_runs: 3 })).toBe(
-            'Recorded message 21 on epic:2. It has had 3 plan runs, policy.max_plan_attempts; none starts again for ' +
-                'this reply.',
+            'Recorded message 21 on epic:2. It has had 3 plan runs, its limit; none starts for this reply ' +
+                'until you allow another with `canopy grant epic:2 plan`.',
         )
     })
 

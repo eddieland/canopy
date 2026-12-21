@@ -280,10 +280,10 @@ Controls:
   the worker's prompt itself. `canopy forget` is the operator's too: it clears what the journal knows of a ticket's
   branch and PRs and deletes no run, so it lifts no attempt limit or cooldown (D030, D086).
   `canopy grant` is the operator's alone as well, from the shell or the web UI behind the listener secret (T8): it
-  raises one unit's attempt limit for one kind, or one PR's review limit, and resets no count (DESIGN §22). `start`,
-  `stop`, `reply`, `forget`, and `grant` refuse when `CANOPY_TICK_ID` or `CANOPY_RUN_ID` is set, which every agent
-  canopy runs has, so no agent can lift a limit that bounds it. So do `pause` and `resume`, the loop's pause
-  (DESIGN §6): an agent that paused the loop could hold off every tick after its own, and one that resumed
+  raises one unit's attempt limit for one kind, one PR's review limit, or one epic's plan limit, and resets no count
+  (DESIGN §22). `start`, `stop`, `reply`, `forget`, and `grant` refuse when `CANOPY_TICK_ID` or `CANOPY_RUN_ID` is set,
+  which every agent canopy runs has, so no agent can lift a limit that bounds it. So do `pause` and `resume`, the loop's
+  pause (DESIGN §6): an agent that paused the loop could hold off every tick after its own, and one that resumed
   it could undo the operator's pause. So does `dismiss`, which keeps a chore's finding off the attention list until it
   clears (DESIGN §19), or holds a review's finding back from workers and the overseer (§21): an agent that could
   dismiss one could hide what it was steered to hide from the operator, or spare its own change a reviewer's finding.
@@ -656,10 +656,10 @@ Controls in code, not prompts:
   may only lower it); an addition past it is refused whole. One plan run per epic at a time, started only by a
   live tick, in code, and only after the submission or an operator's reply newer than its latest run, and never once
   the operator stopped the epic, so a run that fails is never retried on its own; at most `policy.max_plan_attempts`
-  of them, never reset; within `capacity.max_workers`, which counts plan runs with every other run holding a slot;
-  each with the worker's timeout. A member's `implement` on a ticket with no branch, whose approved plan a change of
-  its epic's plan reached, is refused (`epic_changed`), whatever the overseer asks for, until the operator approves
-  the plan again or asks for a new one.
+  of them, never reset, raised only by the operator, in config or per epic with `canopy grant epic:N plan`; within
+  `capacity.max_workers`, which counts plan runs with every other run holding a slot; each with the worker's timeout. A
+  member's `implement` on a ticket with no branch, whose approved plan a change of its epic's plan reached, is refused
+  (`epic_changed`), whatever the overseer asks for, until the operator approves the plan again or asks for a new one.
 - Attachments (DESIGN §22): only UTF-8 text with no NUL, at most `policy.max_attachments` files on one ticket, task,
   or epic (5 by default), each at most `policy.max_attachment_kib` (512) and all together at most
   `policy.max_attachments_total_kib` (1024), each under a ceiling in code (20 files, 1024 and 4096 KiB), and the

@@ -34,7 +34,7 @@ export const EPIC_LOOK: Record<EpicStanding, EpicLook> = {
     unplanned: {
         state: 'failed',
         word: 'unplanned',
-        meaning: 'Its plan runs ended without a plan: a reply starts another, until policy.max_plan_attempts is used.',
+        meaning: 'Its plan runs ended without a plan: a reply starts another, while its limit of them allows one.',
     },
     stopped: { state: 'stopped', word: 'stopped', meaning: 'You stopped it: no plan run of it starts again.' },
 }

@@ -29,7 +29,7 @@ What it records, and why:
   each slot it leased. Capacity, crash detection, attempt counts, and the CI cooldown are derived from runs, never
   stored (D030); a unit's limit adds the operator's grants.
 - **Cost**: what the runtime reported for each tick's overseer and each run (§13), nothing when it reported nothing.
-- **Grants** of attempts, plan runs, and review runs (§21, §22, §25), only ever added to; and the follow-ups a run
+- **Grants** of attempts, plan runs, and review runs (§21, §22, §25, §43), only ever added to; and the follow-ups a run
   filed, written only from its validated result (§18).
 - **Decisions**: each overseer decision and its rationale. The audit log, the attention list's source (§14), and the
   prompt-evaluation corpus.
