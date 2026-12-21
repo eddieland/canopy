@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 
 import { expectWhole, NOW, padDecisions, settled, signIn, windowWidth } from './helpers.ts'
 
@@ -681,23 +682,37 @@ test("a reference shows its page at a glance on hover: a run's state, ticket, an
 test("a reference's card never takes a click: a link it covers still opens its page", async ({ page }) => {
     await page.goto('workspace/runs')
     await settled(page)
-    const main = page.getByRole('main')
-    await main.getByRole('link', { name: 'run:41', exact: true }).first().hover()
+    await page.getByRole('main').getByRole('link', { name: 'run:41', exact: true }).first().hover()
     const card = page.getByTestId('run-card')
     await expect(card).toContainText('Sign in with SSO')
-    // A link of the page the card lies over: its box is inside the card's.
-    const covered = await card.evaluate((over) => {
-        const box = over.getBoundingClientRect()
-        const inside = (link: Element) => {
-            const at = link.getBoundingClientRect()
-            return at.left >= box.left && at.right <= box.right && at.top >= box.top && at.bottom <= box.bottom
-        }
-        const link = [...document.querySelectorAll('main a[href]')].find((candidate) => inside(candidate))
-        return link?.getAttribute('href') ?? null
-    })
-    expect(covered).not.toBeNull()
-    await main.locator(`a[href="${covered}"]`).first().click()
-    await expect(page).toHaveURL(new RegExp(`${covered}$`, 'u'))
+    const link = await coveredBy(card, 'main a[href^="/tickets/"]')
+    // One click where the link is, not the locator's: that scrolls the page while something is in its way, which closes
+    // the card, so it could pass with the card taking the click.
+    await page.mouse.move(link.x, link.y)
+    await expect(card).toBeVisible()
+    await page.mouse.click(link.x, link.y)
+    await expect(page).toHaveURL(new RegExp(`${link.href}$`, 'u'))
+})
+
+test("what a reference's card covers opens no card and no tip over it", async ({ page }) => {
+    await page.goto('workspace/runs')
+    await settled(page)
+    const main = page.getByRole('main')
+    const card = page.getByTestId('run-card')
+    for (const under of ['main a[href^="/tickets/"]', 'main [data-slot=tooltip-trigger][tabindex="0"]']) {
+        await page.mouse.move(8, 8)
+        await expect(card).toBeHidden()
+        await main.getByRole('link', { name: 'run:41', exact: true }).first().hover()
+        await expect(card).toContainText('Sign in with SSO')
+        const covered = await coveredBy(card, under)
+        await page.mouse.move(covered.x, covered.y, { steps: 4 })
+        // Past the moment a card or a tip opens on what the pointer rests on, the card is alone.
+        const rested = await page.evaluate(() => performance.now())
+        await page.waitForFunction((since) => performance.now() - since > 800, rested)
+        await expect(card).toBeVisible()
+        await expect(page.getByTestId('ticket-card')).toHaveCount(0)
+        await expect(page.getByRole('tooltip')).toHaveCount(0)
+    }
 })
 
 test("a reference's card stays open while the pointer is on it, and closes once it leaves", async ({ page }) => {
@@ -871,3 +886,25 @@ test('the worktrees page counts every pool, and each pool shows its slots at a g
     await expect(strip.nth(4)).toHaveAttribute('data-state', 'dirty')
     await expect(strip.nth(5)).toHaveAttribute('data-state', 'held')
 })
+
+/** The first element `selector` matches whose box is inside `card`'s: its middle, and where it links to, if it does. */
+async function coveredBy(card: Locator, selector: string): Promise<{ x: number; y: number; href: string | null }> {
+    const covered = await card.evaluate((over, matching) => {
+        const box = over.getBoundingClientRect()
+        for (const element of document.querySelectorAll(matching)) {
+            const at = element.getBoundingClientRect()
+            if (at.left >= box.left && at.right <= box.right && at.top >= box.top && at.bottom <= box.bottom) {
+                return {
+                    x: at.left + at.width / 2,
+                    y: at.top + at.height / 2,
+                    href: element.getAttribute('href'),
+                }
+            }
+        }
+        return null
+    }, selector)
+    if (covered === null) {
+        throw new Error(`the card covers no ${selector}`)
+    }
+    return covered
+}
