@@ -23,7 +23,8 @@ Write it as you would a reply, with the same toolbar, and the same microphone wh
 - **The repositories its plan reads**, picked from the workspace's. With several, name each one the work touches; the
   form won't send until you do, since a planner guessing which repositories matter is how a plan misses one. A
   workspace of one needs no choice.
-- **Tracker project**, optional: where its tickets are filed. With none, the epic files no tickets.
+- **Tracker project**, optional: where its tickets are filed. Leave it out and name a tracker epic, and it's the tracker
+  epic's project. With neither, the epic files no tickets.
 - **Tracker epic**, optional: a [tracker epic](glossary#tracker-epic) whose tickets are put to you as suggestions.
   They're only that: none becomes a member until you add it.
 - **Attach a file**, optional: text files for the epic, such as the spec the goal is about, listed under the goal with

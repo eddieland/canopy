@@ -52,6 +52,28 @@ def test_an_epic_is_submitted_listed_and_shown(
 
 
 @pytest.mark.usefixtures("canopy_env")
+@pytest.mark.parametrize(
+    ("args", "project"),
+    [
+        (("--tracker-epic", "PROJ-90"), "PROJ"),
+        (("--tracker-epic", "PROJ-90", "--project", "OTHER"), "OTHER"),
+        (("--tracker-epic", "initiative"), None),
+        ((), None),
+    ],
+    ids=["the tracker epic's", "the one named", "a key that names none", "no tracker epic"],
+)
+def test_an_epic_files_in_its_tracker_epics_project_unless_told_another(
+    conn: sqlite3.Connection,
+    args: Iterable[str],
+    project: str | None,
+) -> None:
+    """The project is not asked for again when the tracker epic's key says it (#2771)."""
+    submit(TEXT, *args)
+    [found] = epics.every(conn)
+    assert found.project == project
+
+
+@pytest.mark.usefixtures("canopy_env")
 def test_a_dash_reads_the_text_from_stdin(conn: sqlite3.Connection) -> None:
     """TEXT `-` reads the goal from stdin."""
     with mock.patch.object(sys, "stdin", io.StringIO(f"{TEXT}\n")):

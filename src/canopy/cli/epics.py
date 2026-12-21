@@ -49,7 +49,11 @@ def epic_group() -> None:
     multiple=True,
     help="A repository its plan reads; repeat for each. Required when the workspace has several.",
 )
-@click.option("--project", metavar="KEY", help="The tracker project its tickets are filed in. None by default.")
+@click.option(
+    "--project",
+    metavar="KEY",
+    help="The tracker project its tickets are filed in. By default the tracker epic's, or none without one.",
+)
 @click.option(
     "--tracker-epic",
     metavar="KEY",

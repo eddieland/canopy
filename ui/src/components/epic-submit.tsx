@@ -92,6 +92,8 @@ export function EpicSubmitForm() {
         },
     })
     const unnamed = several && named.length === 0
+    // What the server files its tickets in when no project is named: the one the tracker epic's key names.
+    const derived = project.trim() === '' ? projectOf(trackerEpic.trim()) : null
     // Until the workspace's repositories are read, a workspace of several would be refused for naming none.
     const ready = meta !== undefined && text.trim() !== '' && !unnamed && !mutation.isPending && !reading
 
@@ -230,8 +232,10 @@ export function EpicSubmitForm() {
             </div>
             <Notice error={fileError ?? mutation.error}>
                 {several && 'Its plan reads only the repositories you name. '}
-                With no project it files no tickets. A tracker epic&apos;s tickets are only suggestions: none is a
-                member until you add it.
+                {derived === null
+                    ? 'With no project it files no tickets.'
+                    : `Its tickets are filed in ${derived}, the tracker epic's project, unless you name another.`}{' '}
+                A tracker epic&apos;s tickets are only suggestions: none is a member until you add it.
             </Notice>
         </form>
     )
@@ -239,6 +243,11 @@ export function EpicSubmitForm() {
 
 // Never read: the button that chooses files shows only once the meta, and its limits, are read.
 const NO_LIMITS = { max_files: 0, max_file_bytes: 0, max_total_bytes: 0 }
+
+// The tracker project a ticket's key names, as `core/epics.py` reads it: `PROJ-12` is in `PROJ`.
+function projectOf(key: string): string | null {
+    return /^(?<project>[A-Za-z][A-Za-z0-9_]*)-[0-9]+$/u.exec(key)?.groups?.project ?? null
+}
 
 // What an optional key's field sends: the key as typed, trimmed, or null for none.
 function optional(value: string): string | null {

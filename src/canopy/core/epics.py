@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 MAX_TEXT: Final = conversation.MAX_OPERATOR
 #: A tracker project's key, or a tracker epic's, as a ticket key spells it (DESIGN §18).
 KEY_RE: Final = conversation.KEY_RE
+#: A tracker ticket's key that starts with its project's, as Jira's do: `PROJ-12` is in `PROJ`.
+_IN_PROJECT: Final = re.compile(r"(?P<project>[A-Za-z][A-Za-z0-9_]*)-[0-9]+")
 MAX_KEY: Final = conversation.MAX_KEY
 #: The copy of an approved plan's text, kept beside its file when the operator approves it: what the next approval is
 #: compared with, whatever later becomes of the file. Named for the run and the text's hash,
@@ -143,14 +145,15 @@ def submit(
 ) -> records.Epic:
     """Record the operator's epic, its goal `text`, whose plan reads repositories `repos` (DESIGN §43).
 
-    `repos` may be empty only in a workspace of one repository, which it then reads. `project` names the tracker
-    project its breakdown's tickets are filed in, and `tracker_epic` a tracker key whose children are put to the
-    operator as suggestions; None for either is none. `begun_from` is the work already under way it starts from: its
-    tickets in flight, which become its members in the same transaction, held to the bound as `add` holds them, and the
-    branches and merged PRs its plan runs read. `submission` is the id a channel's form drew when it was
-    rendered, as a reply's is (DESIGN §22): the same id from the same channel again records nothing new, and returns
-    the epic it recorded without checking its text, repositories, or keys again, so a retry whose first try was
-    recorded files no second epic.
+    `repos` may be empty only in a workspace of one repository, which it then reads. `project` names the tracker project
+    its breakdown's tickets are filed in, and `tracker_epic` a tracker key whose children are put to the operator as
+    suggestions; None for either is none, but with a tracker epic and no project, its tickets are filed in the project
+    the tracker epic's key names (`project_of`). `begun_from` is the work already under way it starts from: its tickets
+    in flight, which become its members in the same transaction, held to the bound as `add` holds them, and the branches
+    and merged PRs its plan runs read. `submission` is the id a channel's form drew when it was rendered, as a reply's
+    is (DESIGN §22): the same id from the same channel again records nothing new, and returns the epic it recorded
+    without checking its text, repositories, or keys again, so a retry whose first try was recorded files no second
+    epic.
 
     Returns:
         The epic, as recorded, now or by the earlier submission with the same id.
@@ -186,7 +189,7 @@ def submit(
         insert = records.insert(
             records.Epic,
             text=body,
-            project=project,
+            project=project if project is not None or tracker_epic is None else project_of(tracker_epic),
             tracker_epic=tracker_epic,
             channel=channel,
             submitted_at=db.now(),
@@ -203,6 +206,16 @@ def submit(
     if found is None:
         raise sqlite3.DatabaseError("the epic's row was not recorded")
     return found
+
+
+def project_of(key: str) -> str | None:
+    """The tracker project a ticket's `key` names, as `PROJ-12` names `PROJ`.
+
+    Returns:
+        The project's key, or None for a key that names none.
+    """
+    found = _IN_PROJECT.fullmatch(key)
+    return None if found is None else found["project"]
 
 
 def get(conn: sqlite3.Connection, epic_id: int) -> records.Epic | None:

@@ -373,7 +373,8 @@ class EpicSubmitRequest(Model):
     repos: Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=200)]
     """The repositories its plan reads, as each `--repo` names one. None only in a workspace of one repository."""
     project: Annotated[str, Field(max_length=200)] | None = None
-    """The tracker project its tickets are filed in, as `--project` names it. None: it files no tickets."""
+    """The tracker project its tickets are filed in, as `--project` names it. None: the tracker epic's, or with no
+    tracker epic, none, and it files no tickets."""
     tracker_epic: Annotated[str, Field(max_length=200)] | None = None
     """A tracker epic whose tickets are put to the operator as suggestions, as `--tracker-epic` names it; none is a
     member until the operator adds it."""
