@@ -4,7 +4,7 @@ import type { ReactElement, ReactNode } from 'react'
 import type { RunState } from '@/api/types'
 import { RunDot } from '@/components/status'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
-import { isOver, pointerAt } from '@/lib/pointer'
+import { isHoveredThroughCard, isOver, pointerAt } from '@/lib/pointer'
 import { cn } from '@/lib/utils'
 
 // Whether what renders is inside an open card already: a link there opens no card of its own, so one card never
@@ -71,6 +71,10 @@ export function Glance({
         <HoverCard
             open={open}
             onOpenChange={(next) => {
+                // Under another link's card, it takes a click and opens nothing over the card being read.
+                if (next && isHoveredThroughCard(link.current)) {
+                    return
+                }
                 // The pointer left the link for the card: the card stays, to be read, until the pointer leaves it too.
                 if (!next && isOver(content.current, pointerAt(), REACH_PX)) {
                     held.current = true
@@ -84,7 +88,8 @@ export function Glance({
                 {children}
             </HoverCardTrigger>
             {/* It holds nothing to point at, so the pointer passes through it: a link it covers still takes its
-                click. It is held open by where the pointer is, not by the pointer's events on it. */}
+                click. Radix's box around it does too (index.css). It is held open by where the pointer is, not by the
+                pointer's events on it. */}
             <HoverCardContent
                 ref={content}
                 data-testid={testId}

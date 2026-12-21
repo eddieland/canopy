@@ -184,6 +184,15 @@
         outline: 2px solid var(--ring);
         outline-offset: 2px;
     }
+
+    /*
+     * Radix lays a floating element (a hover card, a tip) in a box of its own, which takes no class and has the
+     * element's size, so content the pointer passes through (`Glance`'s card) needs its box to let the pointer
+     * through too: else the box takes every click meant for what is under it.
+     */
+    [data-radix-popper-content-wrapper]:has(> .pointer-events-none) {
+        pointer-events: none;
+    }
 }
 
 /*

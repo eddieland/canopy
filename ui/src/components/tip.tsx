@@ -3,6 +3,7 @@ import type { ComponentProps, PointerEvent, ReactElement, ReactNode } from 'reac
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useCut } from '@/hooks/use-cut'
+import { isHoveredThroughCard } from '@/lib/pointer'
 import { cn } from '@/lib/utils'
 
 // What a tip's trigger cannot be its own stop inside. Inside a control the keyboard already stops on the control,
@@ -54,6 +55,10 @@ export function Tip({
     }
     const own = shown !== null && !nested
     const change = (next: boolean) => {
+        // Under a link's card, it opens nothing over the card being read.
+        if (next && isHoveredThroughCard(trigger.current)) {
+            return
+        }
         if (!next && settling.current && trigger.current !== null && document.activeElement === trigger.current) {
             return
         }

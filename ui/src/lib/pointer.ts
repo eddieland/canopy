@@ -43,3 +43,16 @@ export function isOver(element: Element | null, point: Point | null, reach = 0):
         point.y <= box.bottom + reach
     )
 }
+
+/**
+ * Whether `element` is hovered through an open card that the pointer passes through (`Glance`): it takes a click, but
+ * shows nothing of its own, no card and no tip, over the card being read. Never for one the keyboard's focus is on
+ * while the pointer is elsewhere.
+ */
+export function isHoveredThroughCard(element: Element | null): boolean {
+    if (element?.matches(':hover') !== true) {
+        return false
+    }
+    const cards = document.querySelectorAll('[data-slot=hover-card-content].pointer-events-none')
+    return [...cards].some((card) => isOver(card, pointerAt()))
+}
