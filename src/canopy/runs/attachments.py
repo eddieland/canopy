@@ -19,7 +19,6 @@ import contextlib
 import hashlib
 import os
 import re
-import shutil
 import sqlite3
 import stat
 from dataclasses import dataclass
@@ -28,7 +27,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, epics, plans, records
 from canopy.core.conversation import KEY_RE, MAX_KEY, Refused
-from canopy.infra import logs
+from canopy.infra import logs, trees
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -373,8 +372,8 @@ def clear(directory: Path) -> None:
         OSError: something at `directory` could not be removed.
     """
     if directory.is_dir() and not directory.is_symlink():
-        # rmtree removes a link inside the directory, never what it names.
-        shutil.rmtree(directory)
+        # It removes a link inside the directory, never what it names, and a directory a copy made read-only (#2770).
+        trees.remove(directory)
     elif directory.is_symlink() or directory.exists():
         directory.unlink()
 

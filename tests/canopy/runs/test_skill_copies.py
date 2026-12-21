@@ -63,6 +63,43 @@ def test_a_skill_from_outside_is_copied_whole_and_one_inside_is_left(tmp_path: P
     assert "Run scripts/go.sh." in (pr / "SKILL.md").read_text()
 
 
+def test_a_copy_of_a_read_only_skill_is_the_run_s_to_write_and_the_next_run_s_to_remove(tmp_path: Path) -> None:
+    """A copy of canopy's own skills, from its read-only snapshot, kept its mode, and the next run crashed (#2770)."""
+    snapshot, slot = tmp_path / "snapshot" / "skills", tmp_path / "slot"
+    slot.mkdir()
+    jira = skill(snapshot, "tracker-jira", "scripts/go.sh")
+    (jira / "scripts" / "go.sh").chmod(0o555)
+    for read_only in [jira / "SKILL.md", jira / "scripts", jira]:
+        read_only.chmod(0o444 if read_only.is_file() else 0o555)
+    copies = slot / skill_copies.RUN_DIR
+
+    try:
+        assert place(copies, slot, **{"tracker-jira": jira}) == ["tracker-jira"]
+        copy = copies / "tracker-jira"
+        assert (copy / "SKILL.md").stat().st_mode & 0o200
+        assert (copy / "scripts").stat().st_mode & 0o700 == 0o700
+        # A script stays runnable, and the run may change its copy.
+        assert (copy / "scripts" / "go.sh").stat().st_mode & 0o100
+        (copy / "SKILL.md").write_text("changed")
+        skill_copies.clear(copies)
+        assert not copies.exists()
+    finally:
+        for made in [jira, jira / "scripts"]:
+            made.chmod(0o755)
+
+
+def test_clearing_recovers_a_slot_a_read_only_copy_left_stuck(tmp_path: Path) -> None:
+    """A slot an earlier build left with a read-only copy is cleared by the next run, not crashed on (#2770)."""
+    stuck = tmp_path / "slot" / skill_copies.RUN_DIR / "tracker-jira"
+    (stuck / "scripts").mkdir(parents=True)
+    (stuck / "SKILL.md").write_text("x")
+    (stuck / "SKILL.md").chmod(0o444)
+    (stuck / "scripts").chmod(0o555)
+    stuck.chmod(0o555)
+    skill_copies.clear(stuck.parent)
+    assert not stuck.parent.exists()
+
+
 def test_a_link_inside_a_skill_stays_a_link_and_a_linked_skill_is_copied(tmp_path: Path) -> None:
     home, slot = tmp_path / "home", tmp_path / "slot"
     slot.mkdir()

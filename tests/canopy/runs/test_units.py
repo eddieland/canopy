@@ -447,6 +447,19 @@ def test_canopy_removes_only_the_desks_it_made(ws: Ws) -> None:
     assert (parent / "PROJ-3").resolve() == ws.clone("web").resolve()
 
 
+def test_a_desk_holding_a_read_only_skill_copy_is_still_removed(ws: Ws) -> None:
+    """A copy an earlier build made read-only, as of canopy's own skills, keeps no desk from going (#2770)."""
+    desk = desks.make(ws.root, "PROJ-9", [("api", ws.clone("api"))])
+    stuck = desk / ".canopy-skills" / "tracker-jira"
+    stuck.mkdir(parents=True)
+    (stuck / "SKILL.md").write_text("x")
+    (stuck / "SKILL.md").chmod(0o444)
+    stuck.chmod(0o555)
+    assert desks.remove(desk)
+    assert not desk.exists()
+    assert ws.clone("api").is_dir()
+
+
 def test_a_joint_run_refuses_a_workspace_that_defines_canopys_agents(
     ws_scenario: Scenario,
     ws: Ws,
