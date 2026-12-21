@@ -127,6 +127,7 @@ from canopy.core.records.observed import (
     ObservedTicket,
     PassedReview,
     PrTitle,
+    WatchedPr,
 )
 from canopy.core.records.plans import (
     FeedbackPlan,
@@ -324,6 +325,7 @@ __all__ = [
     "Update",
     "UpkeepRun",
     "View",
+    "WatchedPr",
     "WebWrite",
     "columns",
     "count",

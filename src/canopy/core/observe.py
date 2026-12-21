@@ -42,6 +42,7 @@ from canopy.core.vocab import (
     MergeState,
     NumberedItem,
     PrState,
+    ReviewDecision,
     ReviewItem,
     ReviewState,
     SourceKind,
@@ -67,13 +68,16 @@ MAX_LIST: Final = 100
 #: The longest name, path, or URL a line may carry; a longer one refuses the line, since a cut would change it.
 MAX_NAME: Final = 200
 MAX_PATH: Final = 1000
+#: The most paths a watched PR's line names: canopy's GitHub reader names its first 100 and marks the line when it
+#: changes more.
+MAX_WATCHED_PATHS: Final = 100
 MAX_URL: Final = 2000
 #: The kinds each kind of source owns: a line of another kind is skipped, so one source never writes another's facts.
 #: An `artifacts` source owns none of these: its feed is read past a cursor, in `artifact_feed`, never whole. Nor
 #: does a `slack` source: what it reads is the operator's messages, recorded in `slack_replies`.
 OWNS: Final[Mapping[SourceKind, frozenset[str]]] = {
     SourceKind.TRACKER: frozenset({"ticket", "comment"}),
-    SourceKind.VCS: frozenset({"pr", "review", "check", "branch"}),
+    SourceKind.VCS: frozenset({"pr", "review", "check", "branch", "watched"}),
     SourceKind.ARTIFACTS: frozenset(),
     SourceKind.SLACK: frozenset(),
 }
@@ -121,6 +125,8 @@ class Request:
     repositories: Sequence[Repository] | None = None
     branch_prefix: str | None = None
     review_query: str | None = None
+    #: For a `vcs` source, `review.watch`'s search (DESIGN §21): its PRs are read as facts alone, `watched` lines.
+    watch: str | None = None
     #: For an `artifacts` source, the feed's cursor: the `through` its last run's `end` line named, 0 at first.
     since: int | None = None
     #: For a `slack` source, the workspace as canopy's messages to the sink name it, which files the sink's threads.
@@ -149,14 +155,14 @@ class Request:
             found["prs"] = list(self.prs)
         if self.repositories is not None:
             found["repositories"] = [{"name": r.name, **({"url": r.url} if r.url else {})} for r in self.repositories]
-        if self.branch_prefix is not None:
-            found["branch_prefix"] = self.branch_prefix
-        if self.review_query is not None:
-            found["review_query"] = self.review_query
-        if self.since is not None:
-            found["since"] = self.since
-        if self.repo is not None:
-            found["repo"] = self.repo
+        plain = {
+            "branch_prefix": self.branch_prefix,
+            "review_query": self.review_query,
+            "watch": self.watch,
+            "since": self.since,
+            "repo": self.repo,
+        }
+        found |= {key: value for key, value in plain.items() if value is not None}
         if self.operators is not None:
             found["operators"] = list(self.operators)
         return found
@@ -169,6 +175,8 @@ class Whole:
     tickets: frozenset[str] = frozenset()
     prs: frozenset[str] = frozenset()
     repositories: frozenset[str] = frozenset()
+    #: The watch's PRs whose `watched` line was read: apart from `prs`, which are read whole, every item of them.
+    watched: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -260,19 +268,28 @@ def recorded(
         case SourceKind.TRACKER:
             whole = Whole(tickets=named.tickets)
         case SourceKind.VCS:
-            whole = Whole(prs=named.prs, repositories=named.repositories)
+            whole = Whole(prs=named.prs, repositories=named.repositories, watched=named.watched)
         case SourceKind.ARTIFACTS | SourceKind.SLACK:
             # A feed is read past a cursor (`artifact_feed`), and replies are messages (`slack_replies`): neither has a
             # subject read whole.
             whole = Whole()
         case _:
             assert_never(kind)
-    recorded, ignored, changed = _record(conn, config, kind, read, whole, operators=frozenset(source.operators))
+    watch = list(read.end.watch) if request.watch is not None and read.end.watch is not None else None
+    recorded, ignored, changed = _record(
+        conn,
+        config,
+        kind,
+        read,
+        whole,
+        operators=frozenset(source.operators),
+        watch=None if watch is None else frozenset(watch),
+    )
     query = list(read.end.query) if request.query is not None and read.end.query is not None else None
     review = (
         list(read.end.review_query) if request.review_query is not None and read.end.review_query is not None else None
     )
-    missed = _missed(request, whole, query_read=query is not None, review_read=review is not None)
+    missed = _missed(request, whole, query_read=query is not None, review_read=review is not None, watch=watch)
     status = ConnectorRunStatus.OK if missed is None else ConnectorRunStatus.PARTIAL
     if missed is not None:
         log.warning("connector read less than it was asked", extra={"missed": missed, "refused": read.refused})
@@ -484,6 +501,8 @@ def _pr_url(value: str) -> str:
 _LOGIN_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*")
 _SHA_RE: Final = re.compile(r"[0-9a-f]{7,64}")
 _HOST_REPO_RE: Final = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+#: Who a review is asked of: a login, or a team as `ORG/SLUG`.
+_REQUESTED_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*(?:/[A-Za-z0-9_.-]+)?")
 _REF_RE: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 _NODE_RE: Final = re.compile(r"[A-Za-z0-9_=-]+")
 #: Plain ref components, as the branch prefix is: nothing git reads specially.
@@ -633,6 +652,46 @@ class _Branch(_Line):
         return self.repository
 
 
+class _LatestReview(_Line):
+    author: _Login | None = None
+    state: ReviewState | None = None
+    commit: _Sha | None = None
+
+
+class _Checks(_Line):
+    passed: Annotated[int, Field(ge=0)] = 0
+    failed: Annotated[int, Field(ge=0)] = 0
+    pending: Annotated[int, Field(ge=0)] = 0
+
+
+class _Watched(_Line):
+    """A PR a review watch returned, as facts alone (DESIGN §21): no title, description, text, or diff is read."""
+
+    kind: Literal["watched"]
+    url: _PrUrl
+    repository: Annotated[str, text_of(MAX_NAME, _HOST_REPO_RE)]
+    number: Annotated[int, Field(ge=1)]
+    author: _Login | None = None
+    head_sha: _Sha | None = None
+    state: PrState | None = None
+    draft: bool = False
+    created_at: Time | None = None
+    ready_at: Time | None = None
+    review_decision: ReviewDecision | None = None
+    requested: Annotated[list[Annotated[str, text_of(MAX_NAME, _REQUESTED_RE)]], Field(max_length=MAX_LIST)] = []
+    reviews: Annotated[list[_LatestReview], Field(max_length=MAX_LIST)] = []
+    additions: Annotated[int, Field(ge=0)] = 0
+    deletions: Annotated[int, Field(ge=0)] = 0
+    files: Annotated[int, Field(ge=0)] = 0
+    paths: Annotated[list[Annotated[str, text_of(MAX_PATH)]], Field(max_length=MAX_WATCHED_PATHS)] = []
+    paths_complete: bool = True
+    checks: _Checks = _Checks()
+
+    @property
+    def of(self) -> str:
+        return self.url
+
+
 class _End(_Line):
     kind: Literal["end"]
     tickets: list[str] = []
@@ -640,9 +699,11 @@ class _End(_Line):
     repositories: list[str] = []
     query: list[_Key] | None = None
     review_query: list[_PrUrl] | None = None
+    watch: list[_PrUrl] | None = None
+    watched: list[str] = []
 
 
-type _Observation = _Ticket | _Comment | _Pr | _Review | _Check | _Branch
+type _Observation = _Ticket | _Comment | _Pr | _Review | _Check | _Branch | _Watched
 _KINDS: Final[Mapping[str, type[_Observation]]] = {
     "ticket": _Ticket,
     "comment": _Comment,
@@ -650,15 +711,18 @@ _KINDS: Final[Mapping[str, type[_Observation]]] = {
     "review": _Review,
     "check": _Check,
     "branch": _Branch,
+    "watched": _Watched,
 }
+type _Subject = Literal["tickets", "prs", "repositories", "watched"]
 #: What each kind is about, and the field that names it: a refused line's subject is not whole this run.
-_SUBJECTS: Final[Mapping[str, tuple[Literal["tickets", "prs", "repositories"], str]]] = {
+_SUBJECTS: Final[Mapping[str, tuple[_Subject, str]]] = {
     "ticket": ("tickets", "key"),
     "comment": ("tickets", "ticket"),
     "pr": ("prs", "url"),
     "review": ("prs", "pr"),
     "check": ("prs", "pr"),
     "branch": ("repositories", "repository"),
+    "watched": ("watched", "url"),
 }
 
 
@@ -680,12 +744,17 @@ class _Output:
             The subjects read whole.
         """
 
-        def of(what: Literal["tickets", "prs", "repositories"], named: Iterable[str]) -> frozenset[str]:
+        def of(what: _Subject, named: Iterable[str]) -> frozenset[str]:
             if what in self.unread:
                 return frozenset()
             return frozenset(named) - self.tainted.get(what, set())
 
-        return Whole(of("tickets", end.tickets), of("prs", end.prs), of("repositories", end.repositories))
+        return Whole(
+            of("tickets", end.tickets),
+            of("prs", end.prs),
+            of("repositories", end.repositories),
+            of("watched", end.watched),
+        )
 
 
 def _read(stdout: str, kind: SourceKind, prefix: str) -> _Output:
@@ -698,7 +767,7 @@ def _read(stdout: str, kind: SourceKind, prefix: str) -> _Output:
     for text in stdout.splitlines():
         if len(text) > MAX_LINE:
             found.refused["unread"] += 1
-            found.unread.update(("tickets", "prs", "repositories"))
+            found.unread.update(("tickets", "prs", "repositories", "watched"))
             continue
         try:
             raw: object = json.loads(text)
@@ -745,10 +814,13 @@ def _record(
     whole: Whole,
     *,
     operators: AbstractSet[str],
+    watch: AbstractSet[str] | None = None,
 ) -> tuple[dict[str, int], int, dict[str, int]]:
     """Replace what the journal holds of each subject read whole with what the run read of it, in one transaction.
 
     `operators` are the source's: the tracker accounts whose comments on a private ticket are the operator's messages.
+    `watch` is what the review watch returned, when the run read it to its end: a watched PR it no longer returns
+    leaves the journal, so none stays open unread.
     A comment or review whose text `connect.ignore_comments` names is recorded marked ignored (`heeded`), and a
     tracker comment recorded ignored that it no longer names is taken up (`_release`).
 
@@ -774,14 +846,9 @@ def _record(
             heads = {p.url: p for p in records.select(records.ObservedPr).where_in("url", sorted(whole.prs)).all(conn)}
             checks = records.select(records.ObservedCheck).where_in("pr_url", sorted(whole.prs)).all(conn)
             states = {(c.pr_url, c.name): c for c in checks}
-            for url in sorted(whole.prs):
-                records.delete(records.ObservedReview).where("pr_url = ?", url).run(conn)
-                records.delete(records.ObservedCheck).where("pr_url = ?", url).run(conn)
-                records.delete(records.ObservedPr).where("url = ?", url).run(conn)
-            for repo in sorted(whole.repositories):
-                records.delete(records.ObservedBranch).where("repository = ?", repo).run(conn)
+            _clear_vcs(conn, whole, watch)
         for line in read.lines:
-            if line.of not in (whole.tickets | whole.prs | whole.repositories):
+            if not _read_whole(line, whole):
                 continue
             if _insert(conn, config, line, now, known, was=_Was(heads, states), operators=operators):
                 recorded[line.kind] += 1
@@ -793,6 +860,34 @@ def _record(
     if recorded["comment"]:
         changed["comment"] = recorded["comment"]
     return dict(recorded), ignored, changed
+
+
+def _clear_vcs(conn: sqlite3.Connection, whole: Whole, watch: AbstractSet[str] | None) -> None:
+    """Delete what the journal holds of each PR, repository, and watched PR a `vcs` run read whole.
+
+    A watched PR the watch no longer returns, when `watch` holds what it returned, is deleted too.
+    """
+    for url in sorted(whole.prs):
+        records.delete(records.ObservedReview).where("pr_url = ?", url).run(conn)
+        records.delete(records.ObservedCheck).where("pr_url = ?", url).run(conn)
+        records.delete(records.ObservedPr).where("url = ?", url).run(conn)
+    for repo in sorted(whole.repositories):
+        records.delete(records.ObservedBranch).where("repository = ?", repo).run(conn)
+    for url in sorted(whole.watched):
+        records.delete(records.WatchedPr).where("url = ?", url).run(conn)
+    if watch is not None:
+        records.delete(records.WatchedPr).where("NOT {}", sql.in_("url", sorted(watch))).run(conn)
+
+
+def _read_whole(line: _Observation, whole: Whole) -> bool:
+    """Whether `line`'s subject was read whole: a watched PR's apart, as its line is all that is read of it.
+
+    Returns:
+        True when it was.
+    """
+    if isinstance(line, _Watched):
+        return line.of in whole.watched
+    return line.of in whole.tickets | whole.prs | whole.repositories
 
 
 #: A row of a subject read whole, by its line's kind and its table's key.
@@ -821,6 +916,8 @@ def _held(conn: sqlite3.Connection, whole: Whole) -> _Held:
     if repositories:
         for b in records.select(records.ObservedBranch).where_in("repository", repositories).all(conn):
             found["branch", b.repository, b.name] = replace(b, observed_at="")
+    for w in records.select(records.WatchedPr).all(conn):
+        found["watched", w.url] = replace(w, observed_at="")
     return found
 
 
@@ -950,6 +1047,31 @@ def _insert(
                 repository=line.repository,
                 name=line.name,
                 head_sha=line.head_sha,
+                observed_at=now,
+            ).or_replace().run(conn)
+        case _Watched():
+            records.insert(
+                records.WatchedPr,
+                url=line.url,
+                repository=line.repository,
+                number=line.number,
+                author=line.author,
+                head_sha=line.head_sha,
+                state=line.state,
+                draft=line.draft,
+                created_at=line.created_at,
+                ready_at=line.ready_at,
+                review_decision=line.review_decision,
+                requested=json.dumps(line.requested),
+                reviews=json.dumps([r.model_dump(mode="json") for r in line.reviews]),
+                additions=line.additions,
+                deletions=line.deletions,
+                files=line.files,
+                paths=json.dumps(line.paths),
+                paths_complete=line.paths_complete,
+                checks_passed=line.checks.passed,
+                checks_failed=line.checks.failed,
+                checks_pending=line.checks.pending,
                 observed_at=now,
             ).or_replace().run(conn)
     return True
@@ -1218,8 +1340,17 @@ def _keep_status_run(conn: sqlite3.Connection, line: _Check, now: str) -> int | 
 _NAMED: Final = 5
 
 
-def _missed(request: Request, whole: Whole, *, query_read: bool, review_read: bool) -> str | None:
+def _missed(
+    request: Request,
+    whole: Whole,
+    *,
+    query_read: bool,
+    review_read: bool,
+    watch: Sequence[str] | None = None,
+) -> str | None:
     """Say what the run was asked and did not read whole, or None when it read everything.
+
+    `watch` is what the review watch returned, when it was read to its end: each of its PRs is asked for.
 
     Returns:
         The subjects not read, a few by name and the rest counted, or None.
@@ -1229,6 +1360,7 @@ def _missed(request: Request, whole: Whole, *, query_read: bool, review_read: bo
         ("ticket", [t.key for t in request.tickets or ()], whole.tickets),
         ("PR", list(request.prs or ()), whole.prs),
         ("repository", [r.name for r in request.repositories or ()], whole.repositories),
+        ("watched PR", list(watch or ()), whole.watched),
     ):
         missing = [subject for subject in asked if subject not in read_whole]
         if missing:
@@ -1239,4 +1371,6 @@ def _missed(request: Request, whole: Whole, *, query_read: bool, review_read: bo
         gaps.append("the query")
     if request.review_query is not None and not review_read:
         gaps.append("the review query")
+    if request.watch is not None and watch is None:
+        gaps.append("the watch")
     return f"did not read {'; '.join(gaps)} whole" if gaps else None

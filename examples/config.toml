@@ -385,6 +385,19 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # base = "<its merge base with main>"
 # kind = "bug"
 # lines = ["src/retry.py:42"]
+#
+# A review queue (M77): the PRs a search returns, observed as facts and ranked for you, by whose review it is, what a
+# miss would cost, and what a review now would buy. It reviews nothing unasked: `canopy review queue` lists the queue,
+# and `canopy start URL --review` asks for a review of one. A review by one of accounts at a PR's head takes it out of
+# the queue until its head moves.
+# [review.watch]
+# query = "is:pr is:open review-requested:@me"
+# accounts = ["replace-with-your-github-login"]
+# teams = ["acme/maps"]                     # requests of these teams are yours too
+# authors = ["new-teammate"]                # their PRs are worth your review first
+# paths = ["services/tiles/"]               # yours to review whoever was asked
+# risky_paths = ["billing/"]                # risky to you, beside high_impact_paths and CI's workflows
+# large_lines = 400                         # lines changed at which a PR counts as large
 
 # Optional: an artifact store workers publish pages to for people to comment on (DESIGN §38), Louvre or canopy's local
 # one, `canopy-artifacts serve`, each an MCP server your runtime config names. Every agent's definition denies the

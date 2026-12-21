@@ -298,6 +298,21 @@ def test_each_pr_the_review_query_found_is_read(scenario: Scenario, watched: Pat
     assert asked(watched, "github")[-1]["request"]["prs"] == [PR, found]
 
 
+def test_a_watch_is_asked_of_the_vcs_source_and_its_prs_recorded_as_facts(scenario: Scenario, watched: Path) -> None:
+    found = "https://github.com/acme/api/pull/9"
+    scenario.configures("private", review={"watch": {"query": "is:pr is:open", "accounts": ["me"]}})
+    line = {"kind": "watched", "url": found, "repository": "acme/api", "number": 9, "state": "open", "author": "dana"}
+    plays(
+        watched,
+        github={"lines": [line], "end": {"prs": [PR], "repositories": ["repo"], "watch": [found], "watched": [found]}},
+    )
+    scenario.tick(*waits(*KEYS))
+    assert asked(watched, "github")[-1]["request"]["watch"] == "is:pr is:open"
+    [row] = records.select(records.WatchedPr).all(scenario.conn)
+    assert (row.url, row.author, row.state) == (found, "dana", PrState.OPEN)
+    assert found not in asked(watched, "github")[-1]["request"]["prs"], "a watched PR is not read whole"
+
+
 def test_a_line_out_of_bounds_is_refused_its_subject_kept_and_the_rest_recorded(
     scenario: Scenario,
     watched: Path,

@@ -85,6 +85,7 @@ from canopy.serve.mock import (
     tool_use,
     transcripts,
     trials,
+    watch,
 )
 
 if TYPE_CHECKING:
@@ -186,6 +187,14 @@ when = "Skip it when nothing has merged to main since the last run."
 [chores.build-health]
 prompt = "{chores}/build-health.md"
 every_minutes = 120
+
+[review.watch]
+# The PRs the reviews page ranks for the operator (`watch`); it reviews none unasked.
+query = "is:pr is:open involves:@me"
+accounts = ["mock-operator"]
+teams = ["acme/web-team"]
+authors = ["sam"]
+risky_paths = ["billing/"]
 
 [sessions]
 # The Sessions page lists every session the runtime keeps, by its title, but a client's (sessions.py).
@@ -462,6 +471,7 @@ def seed(directory: Path) -> Backend:  # noqa: PLR0915  (a list of the fixtures,
             run_diffs.seed(ctx.conn)
             ci.seed(ctx.conn, at)
             connectors.seed(ctx.conn, at)
+            watch.seed(ctx.conn, at)
             _first_calls(ctx.conn)
             _attachments(ctx.conn)
             _hides(ctx.conn)
