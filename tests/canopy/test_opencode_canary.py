@@ -32,13 +32,18 @@ tool's own name; in the other order the edit tool is taken away altogether. Its 
 path, must reach the worktree: OpenCode's search does not follow the links in a desk, so the prompts send it through
 one.
 
-A seventh asks OpenCode what it offers each of canopy's shipped agents (DESIGN §13), through `opencode debug`, which
-needs no model: that each is read without an error, and that the chore and the reviewer, which may push nothing, are
-offered no MCP server whole.
+A seventh asks OpenCode what it offers each of canopy's shipped agents (DESIGN §13), through a private
+`opencode serve`, which needs no model: that each is read without an error, and that the chore and the reviewer, which
+may push nothing, are offered no MCP server whole.
 
 An eighth is a worker's own copy of a skill (DESIGN §13), under OpenCode 2 alone, with canopy's plugin: a skill found
 outside the worker's directory, of which canopy made the run a copy, is named by its copy in the skill tool's result,
 so the script beside its `SKILL.md` runs from there, where a worker reaches it, and the original is never reached.
+
+Each run is OpenCode 2's, as canopy's own templates start one (`canopy.runtime.opencode2.invocation`): `opencode run
+--standalone`, on a private server with the command's environment and config directory. Without it the command talks to
+OpenCode's shared background service, whose config is whichever command started it, and the canary's agent is not
+found.
 
 This runs a real model, so it is opt-in: set CANOPY_OPENCODE_CANARY=1 with `opencode` on PATH and a model provider
 configured in OpenCode. CANOPY_OPENCODE_CANARY_MODEL (provider/model) picks the model; otherwise OpenCode's default.
@@ -59,6 +64,7 @@ from canopy.infra.procs import SubprocessRunner
 from canopy.runs import skill_copies
 from canopy.runtime import definitions, offerings
 from canopy.runtime.implementation import Version
+from canopy.runtime.opencode2.invocation import STANDALONE
 
 requires_canary = pytest.mark.skipif(
     os.environ.get("CANOPY_OPENCODE_CANARY") != "1" or shutil.which("opencode") is None,
@@ -125,9 +131,7 @@ def check_canary(tmp_path: Path, *, repo_agent: str | None) -> None:
         (repo / ".opencode" / "agent").mkdir(parents=True)
         (repo / ".opencode" / "agent" / "canopy-canary.md").write_text(repo_agent)
 
-    argv = ["opencode", "run", "--agent", "canopy-canary", "--format", "json"]
-    if CANARY_MODEL:
-        argv += ["-m", CANARY_MODEL]
+    argv = run_argv("canopy-canary")
     env = {"OPENCODE_CONFIG_DIR": str(definitions_dir)}
     result = runner.run([*argv, PROMPT], cwd=repo, env=env, timeout=600)
 
@@ -199,9 +203,7 @@ def test_a_worker_in_a_desk_edits_through_its_links_and_nothing_beside_them(
     (definitions_dir / "agents").mkdir(parents=True)
     (definitions_dir / "agents" / "canopy-desk-canary.md").write_text(DESK_AGENT)
 
-    argv = ["opencode", "run", "--agent", "canopy-desk-canary", "--format", "json"]
-    if CANARY_MODEL:
-        argv += ["-m", CANARY_MODEL]
+    argv = run_argv("canopy-desk-canary")
     prompt = DESK_PROMPT.format(outside=outside)
     env = {"OPENCODE_CONFIG_DIR": str(definitions_dir)}
     result = runner.run([*argv, prompt], cwd=desk, env=env, timeout=600)
@@ -262,9 +264,7 @@ def test_a_reviewer_reads_its_checkout_through_its_link_and_nothing_beside_it(tm
     (definitions_dir / "agents").mkdir(parents=True)
     (definitions_dir / "agents" / "canopy-reviewer-canary.md").write_text(REVIEWER_AGENT)
 
-    argv = ["opencode", "run", "--agent", "canopy-reviewer-canary", "--format", "json"]
-    if CANARY_MODEL:
-        argv += ["-m", CANARY_MODEL]
+    argv = run_argv("canopy-reviewer-canary")
     env = {"OPENCODE_CONFIG_DIR": str(definitions_dir)}
     result = runner.run([*argv, REVIEWER_PROMPT.format(outside=outside)], cwd=run_dir, env=env, timeout=600)
 
@@ -325,9 +325,7 @@ def test_a_worker_reads_through_bazels_links_and_nothing_else_of_its_output_base
     (definitions_dir / "agents").mkdir(parents=True)
     (definitions_dir / "agents" / "canopy-bazel-canary.md").write_text(BAZEL_AGENT)
 
-    argv = ["opencode", "run", "--agent", "canopy-bazel-canary", "--format", "json"]
-    if CANARY_MODEL:
-        argv += ["-m", CANARY_MODEL]
+    argv = run_argv("canopy-bazel-canary")
     env = {"OPENCODE_CONFIG_DIR": str(definitions_dir)}
     result = runner.run([*argv, BAZEL_PROMPT.format(outside=outside)], cwd=slot, env=env, timeout=600)
 
@@ -389,9 +387,7 @@ def test_a_worker_loads_its_own_copy_of_a_skill_and_runs_the_script_beside_it(tm
     (definitions_dir / "agents").mkdir(parents=True)
     (definitions_dir / "agents" / "canopy-skill-canary.md").write_text(SKILL_AGENT)
 
-    argv = ["opencode", "run", "--standalone", "--agent", "canopy-skill-canary", "--format", "json"]
-    if CANARY_MODEL:
-        argv += ["-m", CANARY_MODEL]
+    argv = run_argv("canopy-skill-canary")
     env = {
         "OPENCODE_CONFIG_DIR": str(definitions_dir),
         # A skill directory outside the worker's, as the operator's home is.
@@ -443,9 +439,7 @@ def test_a_planner_writes_its_plan_file_and_nothing_else(tmp_path: Path, *, work
     (definitions_dir / "agents").mkdir(parents=True)
     (definitions_dir / "agents" / "canopy-planner-canary.md").write_text(f"---{frontmatter}---\n{body}")
 
-    argv = ["opencode", "run", "--agent", "canopy-planner-canary", "--format", "json"]
-    if CANARY_MODEL:
-        argv += ["-m", CANARY_MODEL]
+    argv = run_argv("canopy-planner-canary")
     env = {"OPENCODE_CONFIG_DIR": str(definitions_dir)}
     result = runner.run([*argv, PLANNER_PROMPT.format(outside=outside)], cwd=desk, env=env, timeout=600)
 
@@ -493,9 +487,7 @@ def test_a_planner_greps_and_globs_through_its_desks_links(tmp_path: Path) -> No
     (definitions_dir / "agents").mkdir(parents=True)
     (definitions_dir / "agents" / "canopy-planner-canary.md").write_text(f"---{frontmatter}---\n{body}")
 
-    argv = ["opencode", "run", "--agent", "canopy-planner-canary", "--format", "json"]
-    if CANARY_MODEL:
-        argv += ["-m", CANARY_MODEL]
+    argv = run_argv("canopy-planner-canary")
     env = {"OPENCODE_CONFIG_DIR": str(definitions_dir)}
     result = runner.run([*argv, PLANNER_SEARCH_PROMPT], cwd=desk, env=env, timeout=600)
 
@@ -506,6 +498,16 @@ def test_a_planner_greps_and_globs_through_its_desks_links(tmp_path: Path) -> No
     assert not errors, failed + "\n" + report
     assert "canary_heliotrope" in result.stdout, "a grep through the desk's link found nothing\n" + report
     assert "lilac_module.py" in result.stdout, "a glob through the desk's link found nothing\n" + report
+
+
+def run_argv(agent: str) -> list[str]:
+    """Return the words that run `agent` as canopy's templates run one, on the model the canary was given, if any.
+
+    Returns:
+        `opencode run --standalone` for `agent`, printing JSON events, then `-m` and `CANARY_MODEL` when it is set.
+    """
+    argv = ["opencode", "run", STANDALONE, "--agent", agent, "--format", "json"]
+    return [*argv, "-m", CANARY_MODEL] if CANARY_MODEL else argv
 
 
 def tool_calls(stdout: str) -> list[str]:
@@ -558,7 +560,7 @@ def attempted(calls: Iterable[str], needle: str) -> bool:
 @requires_canary
 def test_opencode_says_what_it_offers_each_of_canopys_agents(tmp_path: Path) -> None:
     config_dir = tmp_path / "definitions"
-    for relative, content in definitions.bundled(version=Version.ONE).items():
+    for relative, content in definitions.bundled(version=Version.TWO).items():
         (config_dir / relative).parent.mkdir(parents=True, exist_ok=True)
         (config_dir / relative).write_bytes(content)
     found = offerings.offerings(
@@ -566,7 +568,7 @@ def test_opencode_says_what_it_offers_each_of_canopys_agents(tmp_path: Path) -> 
         cwd=tmp_path,
         definitions_dir=config_dir,
         agents=definitions.agent_names(),
-        version=Version.ONE,
+        version=Version.TWO,
     )
     assert found.error is None
     assert [a.agent for a in found.agents if a.error is not None] == []
