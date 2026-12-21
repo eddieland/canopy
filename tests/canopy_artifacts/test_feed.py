@@ -11,8 +11,8 @@ from unittest import mock
 
 import pytest
 from canopy_artifacts import cli
+from canopy_artifacts.contract.text import Anchor
 from canopy_artifacts.store import Scope, Store, agent, open_store
-from canopy_artifacts.text import Anchor
 
 from canopy.core import config, observe, records, sql
 from canopy.core.config import Source

@@ -53,7 +53,8 @@ artifact updated  <---------------------- a worker revises it
 ### What canopy needs of a store
 
 The contract in full, field by field and tool by tool, is the local store's README
-([packages/canopy-artifacts](../../packages/canopy-artifacts/README.md)). What canopy relies on:
+([packages/canopy-artifacts](../../packages/canopy-artifacts/README.md)), and as code `canopy_artifacts.contract`, which
+Louvre imports from the released package, so neither store keeps a copy. What canopy relies on:
 
 - **Versions and origin.** A revision is a new version of the same artifact, so its threads carry over. Each artifact
   carries origin keys canopy sets (workspace, ticket, run), opaque to the store, which a reader filters on. canopy

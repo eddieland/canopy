@@ -27,7 +27,8 @@ from typing import Final, cast
 import click
 
 from canopy_artifacts import server
-from canopy_artifacts.store import MAX_FEED, Scope, Store, StoreError, agent, open_store
+from canopy_artifacts.contract.limits import MAX_FEED
+from canopy_artifacts.store import Scope, Store, StoreError, agent, open_store
 
 #: A namespace, such as `canopy/operator`, of at most 128 characters.
 _NAMESPACE: Final = re.compile(r"(?=.{1,128}\Z)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
