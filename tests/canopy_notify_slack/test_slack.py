@@ -461,24 +461,25 @@ def test_slack_blocks_for_a_flaky_check_kicked_or_left_to_the_operator() -> None
     ]
     assert _texts(slack.blocks({"repo": "/r/api", "events": events}))[1:] == [
         (
-            ":repeat: *P-1* Fix the build · run 2 left a failed check as flaky; canopy pushed `api` again to rerun it\n"
-            f"<{pr}|acme/api#7>\n> *Why:* The runner was lost &lt;before&gt; any test ran."
-        ),
-        (
-            ":grey_question: *P-1* Fix the build · run 3 left a failed check as flaky\n"
+            ":raising_hand: *P-1* Fix the build · run 3 left a failed check as flaky\n"
             f"<{pr}|acme/api#7>\n> *Why:* Same again."
         ),
         "rerun it, or `canopy reply` that it is real · api: not kicked: out of kicks",
         (
-            ":grey_question: *P-1* Fix the build · run 4 left a failed check as flaky, likely the CI runner\n"
+            ":raising_hand: *P-1* Fix the build · run 4 left a failed check as flaky, likely the CI runner\n"
             f"<{pr}|acme/api#7>\n> *Why:* Lost."
         ),
         "rerun it, or `canopy reply` that it is real",
         (
-            ":grey_question: *P-1* Fix the build · run 5 left a failed check as flaky, cause given as '&lt;net&gt;', "
+            ":raising_hand: *P-1* Fix the build · run 5 left a failed check as flaky, cause given as '&lt;net&gt;', "
             f"not one canopy knows\n<{pr}|acme/api#7>\n> *Why:* Hm."
         ),
         "rerun it, or `canopy reply` that it is real",
+        # The one canopy pushed again waits on no one, so it comes after those that wait on the operator.
+        (
+            ":repeat: *P-1* Fix the build · run 2 left a failed check as flaky; canopy pushed `api` again to rerun it\n"
+            f"<{pr}|acme/api#7>\n> *Why:* The runner was lost &lt;before&gt; any test ran."
+        ),
     ]
 
 

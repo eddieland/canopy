@@ -28,9 +28,9 @@ commit again, and pushes it with a lease on that head, the one forced push the k
 head's checks run, and `last_run`'s `kicked` names the repository, so the overseer waits for them. Each head a worker
 or a person pushed gets that many kicks, counted in code: the chain of kicks back from origin's head, each recorded
 before its push. A rebase that would drop what the branch holds, such as a merge commit's own changes, is no kick. A
-branch out of kicks, or one that does not rebase cleanly, is left as it was, named in the run's note, and handled as
-below. The harness kicks, never a worker: the worker's definition gains no force, and its judgment only starts a
-`resume` the attempt limit counts.
+branch out of kicks, or one that does not rebase cleanly, is left as it was, named in the run's note and in one of
+canopy's on the ticket, after the worker's report, and handled as below. The harness kicks, never a worker: the worker's
+definition gains no force, and its judgment only starts a `resume` the attempt limit counts.
 
 Kicked or not, the run's close tells the sinks (`ci.flaky`, §20): the PR, what was kicked or why not, and the worker's
 estimate of why the check is flaky, its line on why or else its summary, cut to one line, with its cause, as

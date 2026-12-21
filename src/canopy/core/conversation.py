@@ -1538,13 +1538,32 @@ def _prompt_message(m: records.Message, *, authority: bool = False) -> str:
 # A tick's note
 
 
-def note(conn: sqlite3.Connection, key: str, body: str, *, answers: int) -> int:
+def note(
+    conn: sqlite3.Connection,
+    key: str,
+    body: str,
+    *,
+    answers: int | None = None,
+    run_id: int | None = None,
+) -> int:
     """Record canopy's note on ticket `key`: what a tick did about the operator's messages, the newest `answers`.
+
+    Or, with `run_id`, what canopy did or left undone as that run closed, which the run's own report does not say.
 
     Returns:
         The note's id.
     """
-    return db.insert_message(conn, TICKET, key, source=CANOPY, kind=NOTE, channel="tick", body=body, answers=answers)
+    return db.insert_message(
+        conn,
+        TICKET,
+        key,
+        source=CANOPY,
+        kind=NOTE,
+        channel="tick" if run_id is None else "run",
+        body=body,
+        run_id=run_id,
+        answers=answers,
+    )
 
 
 # A run's messages
