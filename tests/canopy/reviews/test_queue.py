@@ -132,7 +132,7 @@ def test_a_draft_and_failing_checks_buy_less_and_say_so(ranked: Context) -> None
     assert [e.number for e in found.entries] == [4, 2, 3, 1]
     reasons = {e.number: e.reasons for e in found.entries}
     assert "a draft" in reasons[1]
-    assert found.entries[1].waiting_since is None, "a draft is not waiting on a review"
+    assert found.entries[3].waiting_since is None, "a draft is not waiting on a review"
     assert "checks failing" in reasons[2]
     assert "checks running" in reasons[3]
 
