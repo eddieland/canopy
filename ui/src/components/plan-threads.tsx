@@ -1,5 +1,6 @@
 import { MessageSquarePlus, Send, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { KeyboardEvent, ReactNode, Ref, SubmitEvent } from 'react'
 
 import { Age } from '@/components/age'
@@ -257,7 +258,7 @@ export function AskForChanges({
                 rows={1}
                 value={note}
                 maxLength={MAX_REQUEST}
-                onChange={(event) => setNote(event.target.value)}
+                onChange={(event) => flushSync(() => setNote(event.target.value))}
                 placeholder="A note on the whole plan"
                 className={cn(
                     'field-sizing-content max-h-32 min-h-8 min-w-32 flex-1 resize-none py-1',
