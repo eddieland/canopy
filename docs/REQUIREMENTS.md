@@ -2,9 +2,9 @@
 
 The primary operator's requirements, written down 2026-10-06 (R11 to R13 on 2026-10-08, R14 on 2026-10-09, R15 to R17 on
 2026-10-14, R18 on 2026-10-15, R19 on 2026-10-16, R20 to R22 and R26 on 2026-10-17, R23 and R24 on 2026-10-19, R25 on
-2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01), and where canopy stands on each. The design (`design/`) is how
-canopy meets them; this file is what it must meet. Where the two disagree, the conflict is listed under
-[Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the design doc stays normative until then
+2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01, R30 on 2026-12-20), and where canopy stands on each. The design
+(`design/`) is how canopy meets them; this file is what it must meet. Where the two disagree, the conflict is listed
+under [Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the design doc stays normative until then
 (AGENTS.md).
 
 A bare § is a section of the design (`design/`). Status words:
@@ -382,6 +382,16 @@ approved without one), when the work is already done as one piece. The operator 
 any code: the planner says when the work should be several tickets and how it would divide, and the operator decides.
 MEASUREMENTS 2026-12-01 is why it can: a plan's size, its steps, and its planner's effort each tell the large tickets
 from the rest before a branch exists.
+
+### R30. Watch the PRs around the operator, and have a review ready for the ones worth reading
+
+Planned (M77). Written down 2026-12-20. canopy reviews someone else's PR only when a standing search matches it, every
+match alike, or when the operator asks for that PR by hand (R17). The operator wants canopy to watch PRs without being
+asked and prepare code reviews for them, chosen by risk, value, and ownership: what a miss would cost, what a review now
+would buy, and whether the review is theirs to give. A prepared review is what any canopy review is: the operator's to
+read, edit, and publish, posted nowhere before that (D114). Where it should end: a list of PRs ready for the operator to
+approve, because each is low risk or high value, the approval still theirs. What value means is not yet settled (M77,
+Open).
 
 ## Nice to have
 
