@@ -57,7 +57,8 @@ def epic_group() -> None:
 @click.option(
     "--tracker-epic",
     metavar="KEY",
-    help="A tracker epic whose tickets are put to you as suggestions; none is a member until you add it.",
+    help="The epic in your tracker this one is for: its plan reads its title and description, and its tickets are put "
+    "to you as suggestions, none a member until you add it.",
 )
 @click.option(
     "--member",
@@ -332,6 +333,8 @@ def show(ctx: Context, epic_id: int) -> None:
     click.echo(f"  project {found.project}" if found.project else "  no project: it files no tickets")
     if found.tracker_epic:
         click.echo(f"  tracker epic {found.tracker_epic}: its tickets are suggestions, none a member until you add it")
+        read = epics.tracker_epic_text(ctx.state_dir, found.id) is not None
+        click.echo(f"    {'its plan runs read its text' if read else 'its text not read yet: the next plan run asks'}")
     click.echo("\nText:")
     for line in printable(found.text).splitlines():
         click.echo(f"    {line}")

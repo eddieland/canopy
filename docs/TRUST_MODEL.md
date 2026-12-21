@@ -334,21 +334,24 @@ Controls:
   worked only once a label or a start says so, as any ticket is, and a tracker's epic or parent link never makes a
   ticket a member. The overseer never reads an epic: the submission, or the operator's reply, authorizes its
   plan runs, which a tick starts in code before the overseer runs. Its planner is `canopy-planner`, which reads and
-  writes only its plan, in a desk of the epic's repositories at their bases. canopy reads the plan's ids and
-  breakdown as data (`core/epic_outline.py`), keeps a plan only when they read in the outline's shape, and records
-  it `proposed`: no agent approves an epic's plan. Only the operator approves one, by `canopy plan epic:N
-  --approve`, replies to ask for the next, registers members against its entries, and stops the epic, by `canopy stop
-  epic:N`, so no tick plans it again, each refused as `inside_run`. Stopping one leaves its members as they are.
-  A member's planner, and its `implement` and `resume` after it, read its epic's approved plan from a copy checked
-  against the hash the operator approved, ignored by git where the run starts and removed before its slot goes back,
-  and none is run when it no longer matches; the epic's plan describes the work, as the ticket does, and widens nothing
-  a planner or a worker may do. An entry's `trivial` mark is its planner's word, which counts only in a plan the
-  operator approved and while `policy.planner_may_approve` is on: a member whose every entry it marks skips a plan of
-  its own, the operator's approval of the epic's plan standing for it, never one the operator asked to plan. Where a
-  member's plan departs from the epic's, the ids its result names are its word, data: canopy keeps only those the epic
-  plan holds and raises `epic_drift` naming them, and such a plan is never approved on its planner's word. A
-  re-approval's ids are compared, as data, with the plan approved before it; a member the change reaches is told the
-  changed ids as data, never an instruction, and no run in flight is paused.
+  writes only its plan, in a desk of the epic's repositories at their bases. A tracker epic the operator names on it is
+  read by the `tracker` source, and its title and description, which anyone who can edit it in the tracker shapes, reach
+  that planner alone, as a file its prompt names as data: they can shape a plan the operator reads and approves, as a
+  ticket's text shapes its own, and authorize nothing. canopy reads the plan's ids and breakdown as data
+  (`core/epic_outline.py`), keeps a plan only when they read in the outline's shape, and records it `proposed`: no agent
+  approves an epic's plan. Only the operator approves one, by `canopy plan epic:N --approve`, replies to ask for the
+  next, registers members against its entries, and stops the epic, by `canopy stop epic:N`, so no tick plans it again,
+  each refused as `inside_run`. Stopping one leaves its members as they are. A member's planner, and its `implement` and
+  `resume` after it, read its epic's approved plan from a copy checked against the hash the operator approved, ignored
+  by git where the run starts and removed before its slot goes back, and none is run when it no longer matches; the
+  epic's plan describes the work, as the ticket does, and widens nothing a planner or a worker may do. An entry's
+  `trivial` mark is its planner's word, which counts only in a plan the operator approved and while
+  `policy.planner_may_approve` is on: a member whose every entry it marks skips a plan of its own, the operator's
+  approval of the epic's plan standing for it, never one the operator asked to plan. Where a member's plan departs from
+  the epic's, the ids its result names are its word, data: canopy keeps only those the epic plan holds and raises
+  `epic_drift` naming them, and such a plan is never approved on its planner's word. A re-approval's ids are compared,
+  as data, with the plan approved before it; a member the change reaches is told the changed ids as data, never an
+  instruction, and no run in flight is paused.
 - Attachments (DESIGN §22, ROADMAP M63) are written and removed only through `runs/attachments.py` by a channel that
   authenticated the operator: `canopy attach` and `canopy detach` in the operator's shell, or the web UI behind the
   listener secret (T8), each refused as `inside_run`, on a ticket canopy knows or a task or an epic not stopped. An

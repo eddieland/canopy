@@ -9,7 +9,8 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import connector_runs, db, observe, records, sql
+from canopy.cli.main import main
+from canopy.core import connector_runs, db, epics, observe, records, sql
 from canopy.core.vocab import (
     CheckConclusion,
     CheckStatus,
@@ -21,7 +22,8 @@ from canopy.core.vocab import (
 )
 from canopy.infra import logs
 from canopy.loop import connectors, poll
-from tests.canopy.helpers import LABEL, context, reads, waits
+from canopy.runs import epic_runs
+from tests.canopy.helpers import LABEL, InlineRunner, context, operator, overseer_does, present, reads, waits
 from tests.canopy.observation_helpers import artifact_change
 from tests.canopy.scenario_helpers import dispatches
 
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.canopy.scenario_helpers import Scenario
+    from tests.conftest import GitPool
 
 PR: Final = "https://github.com/acme/api/pull/7"
 KEYS: Final = ("PROJ-1", "PROJ-2")
@@ -230,6 +233,26 @@ def test_a_tracker_comment_the_operator_ignores_is_kept_out_of_the_conversation_
     assert [(c.id, c.ignored) for c in taken] == [("10001", False), ("10002", False), ("10003", False)]
     assert (taken[0].number or 0) > (taken[1].number or 0)
     assert [r[0] for r in scenario.conn.execute(in_conversation)] == ["10002", "10003", "10001"]
+
+
+def test_a_due_epics_tracker_epic_is_read_before_its_plan_run_starts(
+    scenario: Scenario,
+    watched: Path,
+    git_pool: GitPool,
+) -> None:
+    """#2771: the plan run the same tick starts has the description whole, where the journal's copy is cut (§43)."""
+    assert git_pool.slots
+    body = "Move sessions. " * 300
+    plays(watched, jira={"lines": [ticket("PROJ-9", "Sessions", body=body)]})
+    assert operator("epic", "submit", "As the tracker epic says.", "--tracker-epic", "PROJ-9") == 0
+    with overseer_does(*waits(*KEYS)):
+        assert main(["tick"], runner=InlineRunner()) == 0
+    [asks] = asked(watched, "jira")
+    assert [t["key"] for t in asks["request"]["tickets"]] == [*KEYS, "PROJ-9"]
+    assert len(epic_runs.runs_of(scenario.conn, 1)) == 1
+    kept = present(epics.tracker_epic_text(context(scenario.env).state_dir, 1))
+    assert kept == f"# PROJ-9: Sessions\n\n{body.strip()}\n"
+    assert len(present(observed_tickets(scenario)["PROJ-9"].body)) < len(body)
 
 
 def test_a_pr_last_seen_open_is_read_after_its_ticket_is_done_until_a_read_sees_it_merged(

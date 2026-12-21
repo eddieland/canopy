@@ -33,7 +33,16 @@ def bounded(limit: int) -> AfterValidator:
     Returns:
         A validator that keeps a string within `limit` unchanged and ends a longer one in "...".
     """
-    return AfterValidator(lambda v: v if len(v) <= limit else v[: limit - 3] + "...")
+    return AfterValidator(lambda v: cut(v, limit))
+
+
+def cut(value: str, limit: int) -> str:
+    """Cut `value` to at most `limit` characters, marking the cut with "..." as `bounded` does.
+
+    Returns:
+        `value`, unchanged within `limit`.
+    """
+    return value if len(value) <= limit else value[: limit - 3] + "..."
 
 
 def _one_line(value: str) -> str:

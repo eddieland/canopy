@@ -38,6 +38,7 @@ code is not read. A connector of the operator's own speaks this contract and not
 of any of them.
 
 - Ids, states, times, and bounded text; never logs, diffs, PR descriptions, or a credential.
+- A tracker source is asked for the tracker epic of each epic due a plan run too, whose text that run reads (§43).
 - CI is observed by named context, never the combined status, which read green PRs as pending (MEASUREMENTS 2026-10-15).
 - A kind the source does not own is skipped, so one source's program never writes another's facts. Unknown kinds and
   fields are ignored, so a newer connector works with an older canopy.
