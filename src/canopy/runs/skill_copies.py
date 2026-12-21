@@ -5,9 +5,9 @@ the agent to read or run a file beside its `SKILL.md` gave it that `SKILL.md` al
 Allowing the run the skill's directory would let a worker, which writes and runs commands, change the operator's skill
 for every later run, theirs included. So each run gets its own copy instead, made afresh where it starts before its
 agent does: of every skill the runtime offers its agent from a directory outside it, as the runtime's own answer
-names them (`canopy.core.run_offers`). canopy's plugin, told where the copies are (`ENV`), points the runtime at each
-in place of the skill it copied, so what the agent loads, reads, and runs is the copy, and what it changes there is
-removed with the next run's copies.
+names them (`canopy.core.run_offers`). canopy's plugin, told where the copies are (`ENV`), has the result of each
+call that loads a copied skill name the copy as the skill's directory, and its files there, so what the agent reads
+and runs is the copy, and what it changes there is removed with the next run's copies.
 
 A copy is the run's to change and the next run's to remove, so it is its owner's to write whatever the skill's mode,
 which canopy's own skills, in its read-only snapshot, would otherwise give it (#2770). A copy is of the skill's

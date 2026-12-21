@@ -15,7 +15,7 @@
 // names; the model, the session's agent, its model, and the models the runtime lists; the refusal, a refused call's
 // permission and resources, and a refused shell call's command; the reach, each call's tool, session, and path, the
 // runtime's events that name what it saved, HOME, and each directory the run's rules leave to it; the copies,
-// CANOPY_SKILL_COPIES, the skills the runtime lists, and whether canopy's copy of each is there), changes only what
+// CANOPY_SKILL_COPIES, the skill tool's results, and whether canopy's copy of a skill is there), changes only what
 // its hook is handed, but for the answer, which may wake a session that waits on it with the answer's line, writes no
 // file, and grants no tool; it allows or refuses no call but those the run's rules leave to the reach. Each job's hooks
 // run in its own try, in the order of `JOBS`, so a job that throws neither fails a call that has already run nor keeps
@@ -62,9 +62,10 @@
 // denies never reaches it, and an `ask` it leaves is refused, since a run has nobody to answer one.
 //
 // Its eleventh is the copies (DESIGN §13): in a worker's or planner's run, which reaches no directory outside where it
-// starts, each skill canopy copied for the run, into the directory CANOPY_SKILL_COPIES names, is read from its copy in
-// place of where the runtime found it, so the directory the agent is told the skill's files are in is one it reaches.
-// It looks only whether a copy is there, and changes only each copied skill's path.
+// starts, the result of a call of the skill tool that loads a skill canopy copied for the run, into the directory
+// CANOPY_SKILL_COPIES names, names the copy as the skill's directory, and its files there, in place of where the
+// runtime found it, so the agent reads and runs the copy, which it reaches (`copies`). It looks only whether a copy is
+// there, and changes only that result's paths.
 //
 // OpenCode loads it by its one export, the default: its id, and `setup`, which registers the jobs' hooks. It calls no
 // other export, so the file has none.
@@ -132,6 +133,10 @@ const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MOST_SKILL_NAME = 64;
 /** The file a skill's directory holds it in. */
 const SKILL_FILE = "SKILL.md";
+/** The runtime's tool that loads a skill. */
+const SKILL_TOOL = "skill";
+/** The line of the skill tool's result that names the skill's directory, and the directory, in OpenCode 2.6.1. */
+const SKILL_BASE = /^Base directory for this skill: (\/[^\n]*)$/m;
 /** The file in a run's answers directory that holds the operator's latest answer. */
 const ANSWER_FILE = "answer.json";
 /** The seconds a session that asks a question may be held for its answer, from when it first asked, as
@@ -243,7 +248,7 @@ const READ_ONLY_THERE =
  *
  * @type {Array<(ctx: Context) => Job>}
  */
-const JOBS = [clock, nudge, answer, workdir, wrapUp, message, mcpTools, listedModel, reach, explain];
+const JOBS = [clock, nudge, answer, workdir, wrapUp, message, mcpTools, listedModel, reach, explain, copies];
 
 /**
  * The plugin, as OpenCode reads it: its id, and the entry point that registers its hooks.
@@ -287,11 +292,6 @@ async function setup(ctx) {
             // A runtime without the hook leaves every `ask` to nobody, which refuses it; the hooks after it still load.
         }
     }
-    try {
-        await skillCopies(ctx);
-    } catch {
-        // Without its copies, each skill is read where the runtime found it.
-    }
     await ctx.tool.hook("execute.before", (event) => inTurn(jobs, (job) => job.before?.(event)));
     await ctx.tool.hook("execute.after", async (event) => {
         try {
@@ -300,9 +300,9 @@ async function setup(ctx) {
                 return;
             }
             const content = contentOf(event.result);
-            const had = content.length;
+            const had = [...content];
             await inTurn(jobs, (job) => job.after?.(event, content));
-            if (content.length !== had) {
+            if (content.length !== had.length || content.some((part, i) => part !== had[i])) {
                 event.result = { ...event.result, content };
             }
         } catch {
@@ -354,35 +354,60 @@ function contentOf(result) {
 }
 
 /**
- * The copies: in a run whose copies of its skills are in the directory CANOPY_SKILL_COPIES names, have the runtime read
- * each skill canopy copied there from its copy, `<directory>/<skill>/SKILL.md`, which also makes the copy the directory
- * the agent is told the skill's files are in. The runtime applies a transform after the skills it found, each time it
- * lists them again, so a skill found again where it was is pointed at its copy again. A skill with no copy is left as
- * the runtime found it.
+ * The copies' hook: in a run whose copies of its skills are in the directory CANOPY_SKILL_COPIES names, the one that
+ * makes a call of the skill tool name the skill's copy, `<directory>/<skill>`, wherever its result names the directory
+ * the runtime found the skill in: the line that says the skill's base directory, and each file of it the result lists.
+ * The runtime decides the directory from where it found the skill, which a plugin cannot change, since OpenCode 2 adds
+ * the skills it finds after every plugin's own changes to them. A skill with no copy, or one whose directory is not
+ * named for it, is left as the runtime found it.
  *
- * @param {Context} ctx
- * @returns {Promise<void>}
+ * @returns {Job}
  */
-async function skillCopies(ctx) {
+function copies() {
     const dir = process.env.CANOPY_SKILL_COPIES;
     if (typeof dir !== "string" || !COPIES_PATH.test(dir)) {
-        return;
+        return {};
     }
-    const { existsSync } = await import("node:fs");
-    await ctx.skill.transform((editor) => {
-        for (const skill of editor.list()) {
-            const name = skill.id;
-            if (name.length > MOST_SKILL_NAME || !SKILL_NAME.test(name)) {
-                continue;
+    const root = dir.replace(/\/+$/, "");
+    return {
+        async after(event, content) {
+            if (content === null || event.tool !== SKILL_TOOL) {
+                return;
             }
-            const copy = `${dir.replace(/\/+$/, "")}/${name}/${SKILL_FILE}`;
-            if (skill.path !== copy && existsSync(copy)) {
-                editor.update(name, (found) => {
-                    found.path = /** @type {typeof found.path} */ (copy);
-                });
+            for (const [i, part] of content.entries()) {
+                const found = part.type === "text" ? SKILL_BASE.exec(part.text) : null;
+                if (found === null || part.type !== "text") {
+                    continue;
+                }
+                const base = found[1].replace(/\/+$/, "");
+                const name = base.slice(base.lastIndexOf("/") + 1);
+                const copy = `${root}/${name}`;
+                if (name.length > MOST_SKILL_NAME || !SKILL_NAME.test(name) || base === copy) {
+                    continue;
+                }
+                if (!(await isFile(`${copy}/${SKILL_FILE}`))) {
+                    continue;
+                }
+                const text = part.text.replace(found[0], `Base directory for this skill: ${copy}`);
+                content[i] = { ...part, text: text.split(`${base}/`).join(`${copy}/`) };
             }
-        }
-    });
+        },
+    };
+}
+
+/**
+ * Whether `path` is a file, following a link: false for anything else, or nothing there.
+ *
+ * @param {string} path
+ * @returns {Promise<boolean>}
+ */
+async function isFile(path) {
+    try {
+        const { stat } = await import("node:fs/promises");
+        return (await stat(path)).isFile();
+    } catch {
+        return false;
+    }
 }
 
 /**

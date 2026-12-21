@@ -713,12 +713,13 @@ Controls now:
   clock, the nudge for a stale update and the answer to its question (DESIGN §41), asking a run the operator stopped to
   wrap up (§22), telling a run that a message from the operator waits (§44), moving a shell command's leading `cd` into
   its working directory, holding a session's first prompt until its MCP tools are registered, explaining a call its
-  permission rules refuse, deciding the directories they leave to it (DESIGN §33), and pointing each skill canopy
-  copied for a run at its copy (§13), from the snapshot. canopy takes the snapshot's write permission away once it is
-  written, the operator's included, so no run changes it through its permissions or its sandbox, and the runtime
-  installs nothing into it. The plugin reads five variables, `CANOPY_DEADLINE`, `CANOPY_RUN_ID`, `CANOPY_ANSWERS`,
-  `CANOPY_PLAN`, and `CANOPY_SKILL_COPIES`, whether canopy's copy of each skill is there, whose path it makes the
-  copy's, the clock, a shell call's timeout, each tool call's tool and session, which the nudge counts in its
+  permission rules refuse, deciding the directories they leave to it (DESIGN §33), and naming canopy's copy of a skill
+  where the skill tool's result names the skill's own directory (§13), from the snapshot. canopy takes the snapshot's
+  write permission away once it is written, the operator's included, so no run changes it through its permissions or
+  its sandbox, and the runtime installs nothing into it. The plugin reads five variables, `CANOPY_DEADLINE`,
+  `CANOPY_RUN_ID`, `CANOPY_ANSWERS`, `CANOPY_PLAN`, and `CANOPY_SKILL_COPIES`, the skill tool's results and whether
+  canopy's copy of the skill each loads is there, the clock, a shell call's timeout, each tool call's tool and session,
+  which the nudge counts in its
   session, the step titles of a `status` call in a run that follows a plan, which the nudge restates with the plan's
   path, so its line carries only canopy's words and the worker's own, three files, the answer, the ask to wrap up, and
   the mark of the newest message, an id and nothing of its text, canopy writes in the run's answers directory, through
