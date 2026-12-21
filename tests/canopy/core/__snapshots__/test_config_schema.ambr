@@ -1528,6 +1528,11 @@
             'title': 'Routers',
             'type': 'array',
           }),
+          'sandbox': dict({
+            'default': False,
+            'title': 'Sandbox',
+            'type': 'boolean',
+          }),
           'sandbox_repos': dict({
             'default': list([
             ]),

@@ -1,4 +1,4 @@
-"""Which runs canopy starts in the sandbox wrapper itself: those in `runtime.sandbox_repos` (DESIGN §24)."""
+"""Which runs canopy starts in the sandbox wrapper itself: every run, or those in `runtime.sandbox_repos` (§24)."""
 
 from pathlib import Path
 from typing import Final
@@ -48,3 +48,27 @@ def test_only_repositories_that_disagree_are_mixed() -> None:
     )
     assert (reason := sandboxing.mixed(RUNTIME, ["api", "docs", "web", "ios"])) is not None
     assert reason.startswith("api, docs run sandboxed and web, ios do not ")
+
+
+def test_runtime_sandbox_wraps_every_run_with_no_repository_needed() -> None:
+    every = config.Runtime(sandbox=True)
+    wrapper = str(sandboxing.WRAPPER)
+
+    assert sandboxing.wrap(every, (), "overseer", ["agent"], DEFINITIONS)[:2] == [wrapper, "overseer"]
+    assert sandboxing.wrap(every, (), "chore", ["agent"], DEFINITIONS)[:2] == [wrapper, "chore"]
+    assert sandboxing.wrap(every, ["web"], "worker", ["agent"], DEFINITIONS)[:2] == [wrapper, "worker"]
+    assert sandboxing.mixed(every, ["api", "web"]) is None
+    # `sandbox_repos` reaches only the runs in a repository it names.
+    assert sandboxing.wrap(RUNTIME, (), "overseer", ["agent"], DEFINITIONS) == ["agent"]
+
+
+def test_the_role_of_each_command_follows_the_switch_that_wraps_it() -> None:
+    every = config.Runtime(sandbox=True)
+    commands = ("overseer", "planner", "chore", "chore deps", "setup")
+    assert [sandboxing.role_of(every, what) for what in commands] == ["overseer", "worker", "chore", "chore", "setup"]
+    assert [sandboxing.role_of(RUNTIME, what) for what in ("overseer", "planner", "chore deps")] == [
+        None,
+        "worker",
+        None,
+    ]
+    assert sandboxing.role_of(config.Runtime(), "worker") is None

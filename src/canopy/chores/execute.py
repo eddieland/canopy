@@ -26,10 +26,11 @@ from canopy.core import (
     run_models,
     run_offers,
     run_result,
+    sandboxing,
 )
 from canopy.core import chore_result as result
 from canopy.core import chore_view as view
-from canopy.core.config import render_command
+from canopy.core.config import Rendered, render_command
 from canopy.core.vocab import ChoreRunStatus
 from canopy.infra import logs, procs, stopping
 from canopy.runtime import project_config, stdout
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     import sqlite3
 
     from canopy.core import records
-    from canopy.core.config import Chore, Rendered
+    from canopy.core.config import Chore
     from canopy.core.context import Context
     from canopy.runtime.report import AgentOutput
 
@@ -150,7 +151,10 @@ def prepare(ctx: Context, name: str, chore: Chore, prompt: str) -> tuple[Path, R
         except install.InstallError as e:
             raise SetupError(f"{e}. `canopy chore install {name}` copies the agent afresh") from e
     snapshot = definitions.ensure(ctx.state_dir, ctx.config)
-    return cwd, render_command(template, prompt, snapshot, f"chore:{name}"), snapshot.name
+    rendered = render_command(template, prompt, snapshot, f"chore:{name}")
+    # In the wrapper, by `runtime.sandbox`, its own command too; a chore has no repository for `sandbox_repos` to name.
+    argv = sandboxing.wrap(ctx.config.runtime, (), "chore", rendered.argv, snapshot)
+    return cwd, Rendered(argv, rendered.stdin), snapshot.name
 
 
 def reported(ctx: Context, done: procs.Result) -> str:

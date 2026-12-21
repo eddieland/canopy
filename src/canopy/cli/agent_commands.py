@@ -58,8 +58,9 @@ def commands(cfg: Config, layer_of: Mapping[str, Layer], definitions_dir: Path) 
     `layer_of` names the file that set each key some file sets, by `section.key`, as `config.origins` finds them.
 
     Returns:
-        The overseer's, each worker run's, the reviewer's, and the chores' commands, then `runtime.setup_cmd` when set,
-        then, when `runtime.sandbox_repos` names any, each command a run in those repositories starts in the sandbox.
+        The overseer's, each worker run's, the reviewer's, and the chores' commands, then `runtime.setup_cmd` when set:
+        each in the sandbox, as canopy starts it, under `runtime.sandbox`, or else, when `runtime.sandbox_repos` names
+        any, followed by each command a run in those repositories starts in the sandbox.
     """
     runtime = cfg.runtime
 
@@ -102,6 +103,9 @@ def commands(cfg: Config, layer_of: Mapping[str, Layer], definitions_dir: Path) 
     )
     if runtime.setup_cmd:
         found.append(Command("setup", keys("runtime.setup_cmd"), config.setup_words(runtime.setup_cmd)))
+    if runtime.sandbox:
+        every_run = Key("runtime.sandbox", layer_of.get("runtime.sandbox"))
+        return [_in_sandbox(command, runtime, every_run, definitions_dir) for command in found]
     if runtime.sandbox_repos:
         sandbox_key = Key("runtime.sandbox_repos", layer_of.get("runtime.sandbox_repos"))
         found.extend(_sandboxed(found, runtime, sandbox_key, definitions_dir))
@@ -110,6 +114,19 @@ def commands(cfg: Config, layer_of: Mapping[str, Layer], definitions_dir: Path) 
 
 def _title(kind: RunKind) -> str:
     return f"{EXAMPLE_KEY} {kind}: Example ticket"
+
+
+def _in_sandbox(command: Command, runtime: config.Runtime, key: Key, definitions_dir: Path) -> Command:
+    """Return `command` as `runtime.sandbox` starts it: behind the wrapper, in its role, `key` first among its keys.
+
+    Returns:
+        The wrapped command, named as before.
+    """
+    role = sandboxing.role_of(runtime, command.role)
+    if role is None:
+        return command
+    argv = sandboxing.wrap(runtime, (), role, command.argv, None if role == "setup" else definitions_dir)
+    return Command(command.role, [key, *command.keys], argv, command.stdin)
 
 
 def _sandboxed(found: Sequence[Command], runtime: config.Runtime, key: Key, definitions_dir: Path) -> list[Command]:

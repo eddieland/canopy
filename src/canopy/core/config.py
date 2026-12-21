@@ -282,6 +282,12 @@ def command_words(template: str) -> list[str]:
     return words
 
 
+def starts_sandboxed(template: str) -> bool:
+    """Return whether `template`, a command template, starts with the sandbox wrapper, by its prefix of its own."""
+    words = shlex.split(template)
+    return bool(words) and Path(words[0]).name == SANDBOX_WRAPPER
+
+
 def _command_template(value: str) -> str:
     command_words(value)
     return value
@@ -1127,6 +1133,11 @@ class Runtime(Section):
     #: `setup_cmd`, and a review's, with the role each takes (DESIGN §24). Names need not be in this workspace's map,
     #: as the user file serves every workspace. Private: it decides what a run may reach (TRUST_MODEL T4, T7).
     sandbox_repos: Annotated[tuple[RepoName, ...], Scope.PRIVATE] = ()
+    #: Whether canopy starts every run in the sandbox wrapper itself, each with its role: the overseer, each worker
+    #: run's commands, `setup_cmd` and `pools.idle_cmd`, a review, and every chore, one with a `cmd` of its own too
+    #: (DESIGN §24). It takes the place of `sandbox_repos`, and of a prefix on any template. Private: it decides what a
+    #: run may reach (TRUST_MODEL T4, T7).
+    sandbox: Annotated[StrictBool, Scope.PRIVATE] = False
     #: MCP servers of the operator's own runtime config that canopy's runs never start, for every role or each its own
     #: (DESIGN §13). Private: the servers are the operator's, as their runtime config is.
     # A factory, so importing config builds no model (`tests/canopy/test_models.py`).
@@ -1156,17 +1167,35 @@ class Runtime(Section):
     @model_validator(mode="after")
     def _sandboxed_once(self) -> Runtime:
         # A command already wrapped would be wrapped again, a sandbox inside a sandbox, which the wrapper cannot run.
-        if not self.sandbox_repos:
+        if self.sandbox and self.sandbox_repos:
+            raise ValueError(
+                "runtime.sandbox starts every run in the sandbox, so runtime.sandbox_repos chooses none: remove "
+                "runtime.sandbox_repos",
+            )
+        if not self.sandbox and not self.sandbox_repos:
             return self
-        keys = ("worker_cmd_prefix", "worker_cmd", "private_worker_cmd", "plan_cmd", "setup_cmd", "review_cmd")
+        keys = ["worker_cmd_prefix", "worker_cmd", "private_worker_cmd", "plan_cmd", "setup_cmd", "review_cmd"]
+        if self.sandbox:
+            keys += ["overseer_cmd", "chore_cmd"]
         for key in keys:
-            words = shlex.split(getattr(self, key))
-            if words and Path(words[0]).name == SANDBOX_WRAPPER:
-                raise ValueError(
-                    f"runtime.{key} starts with {SANDBOX_WRAPPER}, and runtime.sandbox_repos has canopy add it: "
-                    f"remove one, or the runs of {', '.join(self.sandbox_repos)} would be sandboxed twice",
-                )
+            if starts_sandboxed(getattr(self, key)):
+                raise ValueError(f"runtime.{key} starts with {SANDBOX_WRAPPER}, {self.adds_the_wrapper()}")
         return self
+
+    def adds_the_wrapper(self) -> str:
+        """Say which key has canopy add the wrapper, for a refusal of a template that starts with it already.
+
+        Returns:
+            The end of the refusal's sentence.
+        """
+        if self.sandbox:
+            return (
+                "and runtime.sandbox has canopy add it to every run: remove one, or every run would be sandboxed twice"
+            )
+        return (
+            "and runtime.sandbox_repos has canopy add it: remove one, or the runs of "
+            f"{', '.join(self.sandbox_repos)} would be sandboxed twice"
+        )
 
     @model_validator(mode="after")
     def _stall_first(self) -> Runtime:
@@ -2250,6 +2279,16 @@ class Config(Section):
                     f"chores.{name}.model needs runtime.chore_cmd to run canopy's chore agent, {agents.CHORE}, which "
                     "canopy copies for the chore with its model, or a cmd of the chore's own that does",
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _chores_sandboxed_once(self) -> Config:
+        # `runtime.sandbox` wraps a chore's own command as it does the runtime's templates (`Runtime._sandboxed_once`).
+        if not self.runtime.sandbox:
+            return self
+        for name, chore in self.chores.items():
+            if chore.cmd is not None and starts_sandboxed(chore.cmd):
+                raise ValueError(f"chores.{name}.cmd starts with {SANDBOX_WRAPPER}, {self.runtime.adds_the_wrapper()}")
         return self
 
     @model_validator(mode="after")

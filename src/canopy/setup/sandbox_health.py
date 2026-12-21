@@ -1,10 +1,10 @@
 """Where the sandbox stands, for `canopy health`: each command's by the config in force, srt, and the templates.
 
-Each command canopy starts an agent or setup with either starts in `canopy-sandbox`, by its own prefix or
-`runtime.sandbox_repos` (DESIGN §24), or outside it. When any does, it says whether the srt the wrapper would run is the
-one `canopy sandbox setup` installs, and whether the template of each role in use loads as a run would read it. It
-reuses what setup checks, and installs, writes, and starts no sandbox: the sandbox is opt-in, so a config that wraps
-nothing is no fault.
+Each command canopy starts an agent or setup with either starts in `canopy-sandbox`, by its own prefix,
+`runtime.sandbox`, or `runtime.sandbox_repos` (DESIGN §24), or outside it. When any does, it says whether the srt the
+wrapper would run is the one `canopy sandbox setup` installs, and whether the template of each role in use loads as a
+run would read it. It reuses what setup checks, and installs, writes, and starts no sandbox: the sandbox is opt-in, so
+a config that wraps nothing is no fault.
 """
 
 from __future__ import annotations
@@ -104,15 +104,16 @@ def commands(cfg: Config) -> list[tuple[str, str, list[str]]]:
 
 
 def _command(runtime: config.Runtime, what: str, key: str, words: Sequence[str]) -> Command:
-    """Return the command `what`, made from `key` as `words`: in the role its prefix names, or `sandbox_repos` gives.
+    """Return the command `what`, made from `key` as `words`: in the role its prefix names, or canopy's switches give.
 
     Returns:
-        The command, its role None when neither puts it in the sandbox.
+        The command, its role None when nothing puts it in the sandbox.
     """
     if words and Path(words[0]).name == config.SANDBOX_WRAPPER:
         # The wrapper refuses a role it does not know, so the word is kept as it is, to say so.
         return Command(what, key, words[1] if len(words) > 1 else "")
-    if runtime.sandbox_repos and (role := sandboxing.COMMAND_ROLES.get(what)) is not None:
+    # `sandbox_repos` is empty under `runtime.sandbox`, which config refuses beside it: every run is in the sandbox.
+    if (role := sandboxing.role_of(runtime, what)) is not None:
         return Command(what, key, role, runtime.sandbox_repos)
     return Command(what, key, None)
 
