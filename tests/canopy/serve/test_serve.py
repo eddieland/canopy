@@ -1262,6 +1262,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/events",
         "/api/loop",
         "/api/reviews",
+        "/api/review-queue",
         "/api/review-requests",
         "/api/reviews/{run_id}",
         "/api/reviews/{run_id}/transcript",
