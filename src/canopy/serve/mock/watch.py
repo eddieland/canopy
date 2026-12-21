@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
 #: The operator's account on the host, as `[review.watch]`'s `accounts` names it.
 ACCOUNT: Final = "mock-operator"
+#: Carol's PR, which canopy reviewed at its head.
+CAROL: Final = 14
 _PASSING: Final = {"checks_passed": 4}
 
 

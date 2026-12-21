@@ -400,6 +400,22 @@ agree: `canopy review show` ends a new review's line with `new`, and `canopy rev
 does. Only you can mark one: an agent that reads a review in full leaves it new, which is the point of a list of things
 you haven't read.
 
+### The review queue
+
+With `[review.watch]` in your private config, the reviews page opens on the **Review queue**: the PRs a search of
+yours returns, most deserving first, which is the question GitHub's own list leaves you to answer every morning. canopy
+ranks them in code from facts it read, never from a word the PR's author wrote: first whose review it is (asked of you
+or a team of yours, or touching a path you own), then what a miss would cost (a risky or high-impact path, a migration
+beside code, a big diff), then what a review now would buy (an author you named, nobody's review at its head, checks
+passing). Each row says those facts in so many words, `requested of you; touches billing/; no review at its head`, so
+when the order looks wrong you can see which fact put it there, and argue with the config rather than a model.
+
+The queue reviews nothing on its own. A PR canopy has reviewed at its head links to that review; one with a request
+waiting says `review asked`; any other has **Review**, which asks for one exactly as **Review a PR** does, in your
+preferred personas. A PR you reviewed at its head on GitHub, or by publishing canopy's draft, drops out until it is
+pushed to again, and so do PRs merged, closed, approved, or the loop's own; the line under the list counts them.
+`canopy review queue` prints the same list in the terminal.
+
 ## A review's page
 
 **on GitHub**, under the title, opens the PR itself in a new tab, for when the findings send you off to read the

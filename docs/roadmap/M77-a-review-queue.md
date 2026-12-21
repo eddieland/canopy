@@ -149,7 +149,16 @@ approves from the ready-to-approve list, and says of each PR on it whether they 
 canopy, and of each low-risk one whether it was. Stage 3 is accepted on
 its own, if it is built.
 
-Status: not started. Drafted 2026-12-20 at the operator's ask, a line long, from the design as it stood; nothing was
-measured, so which signals tell a PR worth reviewing from the rest is stage 0's to find. Chosen conservatively, for the
-operator to change: the rank in code, until stage 0 says a model must sort; a watch that reviews nothing until stage 2;
-a budget below everything the operator asked for by hand; and no review again at a new head until stage 3.
+Status: in progress. Stage 1 is built, on the operator's word to build M77 (2026-12-21), before stage 0's figures:
+they need the operator's last four weeks of PRs, so stage 0 stays theirs, and its findings may change the signals.
+Built: `[review.watch]` (private: a search, the operator's accounts, and teams, authors, owned and risky paths, the
+line count that is large, and migration paths); the GitHub reader prints each PR the search returns as a `watched` line
+of facts, never its title, text, or diff, with its first 100 paths; the journal keeps them in `watched_prs` (migration
+0056), dropping one the search no longer returns; the harness ranks them in code, ownership, then risk, then value,
+then the longest wait, each PR with its reasons; and `canopy review queue` and the reviews page list the queue, each
+PR with canopy's review of its head or **Review**, M42's request. Chosen conservatively, for the operator to change:
+ownership is a request of one of `accounts` or `teams` (2) or an owned path (1); risk adds a high-impact or risky path
+(2), a migration beside other code (1), and `large_lines` or more, or past the path bound (1); value adds a named
+author, no one's review at the head, and passing checks off a draft (1 each); and a PR is left out once one of
+`accounts` reviewed its head, or the operator published canopy's draft of it. Left for the operator: stage 0's
+measurement, and two weeks of picking from the queue, saying where its order was wrong. Stages 2 and 3 wait on that.

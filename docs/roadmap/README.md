@@ -115,7 +115,7 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
 - [M75. Chores in steps](M75-chores-in-steps.md): not started.
 - [M76. An epic's plan revised as it is built](M76-an-epics-plan-revised-as-it-is-built.md): in progress.
 - [M77. A review queue: watched PRs, ranked, with a review prepared for the ones worth it](M77-a-review-queue.md):
-  not started.
+  in progress.
 
 ## Deferred, with the trigger that would unblock each
 

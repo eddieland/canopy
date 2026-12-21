@@ -136,6 +136,8 @@ export const keys = {
     // marks them all stale.
     reviews: ['reviews'] as const,
     reviewRequests: ['reviews', 'requested'] as const,
+    // The review queue: under `reviews`, so every tick, which reads the watch again, marks it stale.
+    reviewQueue: ['reviews', 'queue'] as const,
     review: (id: number) => ['reviews', id] as const,
     // A review's transcript, and its log's end under it: read again only when the stream says its row moved.
     reviewTranscript: (id: number) => ['transcript', 'review', id] as const,
@@ -896,6 +898,15 @@ export const reviewsQuery = queryOptions({
 export const reviewRequestsQuery = queryOptions({
     queryKey: keys.reviewRequests,
     queryFn: async ({ signal }) => unwrap(await api.GET('/api/review-requests', { signal })),
+})
+
+/**
+ * The review queue (DESIGN §21): the PRs `[review.watch]` returned, ranked from facts. Not on the stream: each tick
+ * reads the watch again, and marks it stale with the reviews.
+ */
+export const reviewQueueQuery = queryOptions({
+    queryKey: keys.reviewQueue,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/review-queue', { signal })),
 })
 
 /**
