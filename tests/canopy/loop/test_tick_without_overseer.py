@@ -66,7 +66,7 @@ def test_a_tick_with_nothing_left_runs_no_overseer_makes_the_harnesss_dispatches
     ]
     # The overseer's item stands, and the list is published as it stands.
     assert quiet.attention() == [(KEY, "needs_author")]
-    assert f"- {KEY}, " in (quiet.env.state_dir / "attention.md").read_text()
+    assert f"## {KEY}\n\n- needs_author, " in (quiet.env.state_dir / "attention.md").read_text()
     chores_ended(quiet.conn)
     working.finishes()
 
