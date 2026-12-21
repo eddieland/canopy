@@ -6,7 +6,7 @@ import { personasQuery, reviewQueueQuery } from '@/api/queries'
 import type { QueuedPr, ReviewQueue } from '@/api/types'
 import { Age } from '@/components/age'
 import { Notice } from '@/components/notice'
-import { Empty, Panel, PanelHeader, PanelSkeleton } from '@/components/panel'
+import { Empty, Panel, PanelHeader, PanelLoading } from '@/components/panel'
 import { PullRequestLink } from '@/components/pull-request-link'
 import { ReviewLink } from '@/components/review-link'
 import { Chip } from '@/components/status'
@@ -24,7 +24,8 @@ import { usablePersonas, useReviewPersonas } from '@/lib/review-personas'
  * is not shown at all, so the page reads as it did.
  */
 export function ReviewQueuePanel() {
-    const { data } = useQuery(reviewQueueQuery)
+    const read = useQuery(reviewQueueQuery)
+    const { data } = read
     if (data?.watching === false) {
         return null
     }
@@ -37,7 +38,7 @@ export function ReviewQueuePanel() {
                     </span>
                 )}
             </PanelHeader>
-            {data === undefined ? <PanelSkeleton className="min-h-24" /> : <QueueRows queue={data} />}
+            {data === undefined ? <PanelLoading query={read} className="min-h-24" /> : <QueueRows queue={data} />}
         </Panel>
     )
 }
@@ -92,13 +93,18 @@ function QueueRow({ entry, rank }: { entry: QueuedPr; rank: number }) {
     )
 }
 
-/** canopy's review of the PR's head, the request waiting on a tick, or **Review**, which asks for one. */
+/**
+ * canopy's review of the PR's head, the request waiting on a tick, or **Review**, which asks for one. A review that
+ * ended without a result keeps its link beside **Review**, so the queue can ask again.
+ */
 function Reviewed({ entry }: { entry: QueuedPr }) {
     if (entry.review_id !== null) {
+        const ended = entry.review_status !== 'running' && entry.review_status !== 'done'
         return (
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <ReviewLink id={entry.review_id} />
                 {reviewSaid(entry)}
+                {ended && !entry.requested && <AskReview url={entry.url} />}
             </span>
         )
     }

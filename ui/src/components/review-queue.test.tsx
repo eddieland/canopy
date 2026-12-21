@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Middleware } from 'openapi-fetch'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -52,12 +53,14 @@ const QUEUE: ReviewQueue = {
 // The queue the server stand-in answers with, and the PRs a review was asked for.
 let answer: ReviewQueue = QUEUE
 let asked: string[] = []
+// Whether the server stand-in fails the queue's read.
+let failing = false
 
 const server: Middleware = {
     onRequest({ request }) {
         const url = new URL(request.url)
         if (url.pathname === '/api/review-queue') {
-            return Response.json(answer)
+            return failing ? Response.json({ detail: 'the journal is locked' }, { status: 500 }) : Response.json(answer)
         }
         if (url.pathname === '/api/personas') {
             return Response.json({ reviewer: 'canopy', personas: [] })
@@ -73,6 +76,7 @@ const server: Middleware = {
 beforeEach(() => {
     answer = QUEUE
     asked = []
+    failing = false
     setReviewPersonas([])
     api.use(server)
 })
@@ -115,6 +119,24 @@ describe('ReviewQueuePanel', () => {
         await waitFor(() => {
             expect(asked).toEqual([DANA])
         })
+    })
+
+    it('offers Review again beside a review that ended without a result', async () => {
+        answer = { ...QUEUE, entries: [queued(DANA, { review_id: 7, review_status: 'failed' })] }
+        await renderRouted(<ReviewQueuePanel />)
+        const dana = await screen.findByTestId(`queued-${DANA}`)
+        expect(within(dana).getByRole('link', { name: 'review:7' })).toBeTruthy()
+        expect(within(dana).getByText('failed')).toBeTruthy()
+        expect(within(dana).getByRole('button', { name: /Review/u })).toBeTruthy()
+    })
+
+    it('says why a failed read failed, and reads again', async () => {
+        failing = true
+        await renderRouted(<ReviewQueuePanel />, {
+            client: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+        })
+        expect(await screen.findByTestId('panel-failed')).toBeTruthy()
+        expect(screen.getByRole('button', { name: 'Read again' })).toBeTruthy()
     })
 
     it('is not shown without a watch', async () => {
