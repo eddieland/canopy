@@ -82,8 +82,8 @@ def ranked(canopy_env: CanopyEnv, ctx: Context) -> Context:
 
 
 def ranks(ctx: Context) -> queue.Queue:
-    """The queue as it stands at NOW."""
-    found = queue.queue(ctx.conn, ctx.config, ctx.workspace, NOW)
+    """The queue as it stands."""
+    found = queue.queue(ctx.conn, ctx.config, ctx.workspace)
     assert found is not None
     return found
 
@@ -112,8 +112,8 @@ def test_the_queue_ranks_by_ownership_then_risk_then_value_each_with_its_reasons
         "requested of acme/maps",
         "touches billing/",
         "no review at its head",
-        "waiting 1 day",
     ]
+    assert found.entries[0].waiting_since == db.format_time(NOW - timedelta(days=1))
     assert reasons[2][0] == "requested of you"
     assert reasons[4][:2] == ["touches tiles/, yours", "600 lines in 1 files"]
     assert reasons[5][0] == "touches .github/workflows/", "CI's workflows are risky in every repository"
@@ -132,7 +132,7 @@ def test_a_draft_and_failing_checks_buy_less_and_say_so(ranked: Context) -> None
     assert [e.number for e in found.entries] == [4, 1, 2, 3]
     reasons = {e.number: e.reasons for e in found.entries}
     assert "a draft" in reasons[1]
-    assert not any(r.startswith("waiting") for r in reasons[1]), "a draft is not waiting on a review"
+    assert found.entries[1].waiting_since is None, "a draft is not waiting on a review"
     assert "checks failing" in reasons[2]
     assert "checks running" in reasons[3]
 

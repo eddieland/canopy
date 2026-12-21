@@ -69,13 +69,15 @@ class Entry:
     author: str | None
     head_sha: str | None
     draft: bool
-    #: When it last became ready for review, or was opened: how long it has waited.
+    #: When it last became ready for review, or was opened: how long it has waited. None for a draft, which waits on
+    #: no review.
     waiting_since: str | None
     #: Each signal's level, higher first: what the queue is sorted by, ownership, then risk, then value.
     ownership: int
     risk: int
     value: int
-    #: The facts behind its place, in the order of the signals: "requested of you", "touches billing/", ...
+    #: The facts behind its place, in the order of the signals: "requested of you", "touches billing/", ... Its wait is
+    #: `waiting_since`, which a reader shows as it reads it.
     reasons: Sequence[str]
     canopy: Canopy
     #: When the reader last read it.
@@ -125,7 +127,7 @@ class Queue:
         }
 
 
-def queue(conn: sqlite3.Connection, config: Config, ws: Workspace, now: datetime | None = None) -> Queue | None:
+def queue(conn: sqlite3.Connection, config: Config, ws: Workspace) -> Queue | None:
     """The watch's PRs, ranked, as the reader last read them.
 
     Returns:
@@ -134,7 +136,6 @@ def queue(conn: sqlite3.Connection, config: Config, ws: Workspace, now: datetime
     watch = config.review.watch
     if watch is None:
         return None
-    now = now or datetime.now(UTC)
     own = _loop_prs(conn)
     rows = records.select(records.WatchedPr).order_by("url").all(conn)
     published = _published(conn, [r.url for r in rows])
@@ -149,7 +150,7 @@ def queue(conn: sqlite3.Connection, config: Config, ws: Workspace, now: datetime
         if why is not None or repo is None:
             left_out[why or ELSEWHERE] = left_out.get(why or ELSEWHERE, 0) + 1
             continue
-        entries.append(_entry(row, watch, repo, found.get(row.url, Canopy()), now=now))
+        entries.append(_entry(row, watch, repo, found.get(row.url, Canopy())))
     entries.sort(key=lambda e: (-e.ownership, -e.risk, -e.value, e.waiting_since or "", e.url))
     return Queue(
         entries=entries,
@@ -168,7 +169,9 @@ def lines(found: Queue, now: datetime | None = None) -> list[str]:
     shown: list[str] = []
     for n, e in enumerate(found.entries, 1):
         by = f" by {e.author}" if e.author else ""
-        shown += [f"{n}. {e.repo}#{e.number}{by}: {'; '.join(e.reasons)}{_review_note(e.canopy)}", f"   {e.url}"]
+        waited = [] if e.waiting_since is None else [f"waiting {_ago(e.waiting_since, now, suffix=False)}"]
+        reasons = "; ".join([*e.reasons, *waited])
+        shown += [f"{n}. {e.repo}#{e.number}{by}: {reasons}{_review_note(e.canopy)}", f"   {e.url}"]
     if not found.entries:
         shown.append("the queue is empty")
     if found.left_out:
@@ -259,8 +262,6 @@ def _entry(
     watch: Watch,
     repo: Repo,
     canopy: Canopy,
-    *,
-    now: datetime,
 ) -> Entry:
     """Rank one watched PR by the three signals, each with its reasons.
 
@@ -271,8 +272,6 @@ def _entry(
     ownership, owned = _ownership(row, watch, paths)
     risk, risky = _risk(row, watch, impact.paths_for(repo), paths)
     value, valued = _value(row, watch)
-    waiting = row.ready_at or row.created_at
-    timed = [f"waiting {_ago(waiting, now, suffix=False)}"] if waiting is not None and not row.draft else []
     return Entry(
         url=row.url,
         repo=repo.name,
@@ -280,11 +279,11 @@ def _entry(
         author=row.author,
         head_sha=row.head_sha,
         draft=row.draft,
-        waiting_since=waiting,
+        waiting_since=None if row.draft else row.ready_at or row.created_at,
         ownership=ownership,
         risk=risk,
         value=value,
-        reasons=[*owned, *risky, *valued, *timed],
+        reasons=[*owned, *risky, *valued],
         canopy=canopy,
         observed_at=row.observed_at,
     )
