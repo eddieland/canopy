@@ -2,14 +2,14 @@
 
 A version's text is what a reader sees of it, each run of whitespace one space and its ends trimmed, so a passage
 reflowed is still found. For HTML it is the text the page shows, read from its markup with the stdlib's parser, never
-the markup: a tag is no text, and the contents of `script`, `style`, `template`, and `title` are not shown. For
-Markdown it is the source, until the store renders Markdown.
+the markup: a tag is no text, and the contents of `script`, `style`, `template`, `title`, and `noscript` (a store shows
+a page with its scripts running) are not shown. For Markdown it is the source, until the local store renders Markdown.
 
 An anchor is a W3C Web Annotation `TextQuoteSelector` over that text: `exact`, the passage's words, and up to
-`CONTEXT` characters of `prefix` and `suffix` either side, which tell two copies of it apart. It is found again by its
-words: when they are there more than once, the copy whose sides match best wins, and the first of those that tie, as a
-plan's comments are (the web UI's `plan-anchors.ts`). Words found nowhere are a passage gone, and never move to other
-words.
+`limits.CONTEXT` characters of `prefix` and `suffix` either side, which tell two copies of it apart. It is found again
+by its words: when they are there more than once, the copy whose sides match best wins, and the first of those that
+tie, as a plan's comments are (the web UI's `plan-anchors.ts`). Words found nowhere are a passage gone, and never move
+to other words.
 """
 
 from __future__ import annotations
@@ -18,12 +18,10 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Final, Literal, override
 
-#: The most of the text either side of a passage an anchor keeps.
-CONTEXT: Final = 32
 #: The content types a version may have.
 type ContentType = Literal["text/html", "text/markdown"]
 #: Elements whose contents a page does not show.
-_HIDDEN: Final = frozenset({"script", "style", "template", "title"})
+_HIDDEN: Final = frozenset({"noscript", "script", "style", "template", "title"})
 #: Elements that sit inside a line of text, so their tags part no words. Any other tag starts or ends a block, or is
 #: an element such as `br` or `img` that stands between words, so it parts the words either side.
 _INLINE: Final = frozenset(
@@ -65,9 +63,9 @@ class Anchor:
 
     #: The passage's own words. Never empty.
     exact: str
-    #: Up to `CONTEXT` characters before it, the nearest last.
+    #: Up to `limits.CONTEXT` characters before it, the nearest last.
     prefix: str = ""
-    #: Up to `CONTEXT` characters after it, the nearest first.
+    #: Up to `limits.CONTEXT` characters after it, the nearest first.
     suffix: str = ""
 
     @classmethod

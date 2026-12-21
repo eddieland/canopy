@@ -2,7 +2,9 @@
 
 canopy's local artifact store (DESIGN §38): pages workers publish for people to read, and the comments people leave on
 them, served as MCP tools over stdio. Louvre, the hosted store, serves the same tools over MCP's streamable HTTP behind
-its token, so a skill written for one works against the other. This file is the contract both serve.
+its token, so a skill written for one works against the other. This file is the contract both serve, and
+[`canopy_artifacts.contract`](src/canopy_artifacts/contract/__init__.py) is the same as code, which each imports: the
+tools as they are listed, what they return, their bounds and refusals, and the text anchors are found in.
 
 ```sh
 canopy-artifacts serve --store DIR [--namespace NS] [--agent NAME] [--origin KEY=VALUE ...] [--read-only]
@@ -57,8 +59,8 @@ most 32 characters, each with its whitespace collapsed, as a plan's comments are
 sandboxed frame and checked against `text`, never markup.
 
 - A version's `text` is what a reader sees, each run of whitespace one space. For HTML it is read from the markup: tags
-  are no text, a block's tags part words, and `script`, `style`, `template`, and `title` show nothing. The local store
-  takes Markdown's `text` as its source until it renders Markdown.
+  are no text, a block's tags part words, and `script`, `style`, `template`, `title`, and `noscript` show nothing. The
+  local store takes Markdown's `text` as its source until it renders Markdown.
 - An anchor is found by its words. Where they are more than once, the copy whose `prefix` and `suffix` match best
   wins, and the first of those that tie. Words found nowhere are `passage_gone`, and never move to other words.
 - `comment_create` anchors on the latest version, and refuses words not in it with `anchor_not_found`.

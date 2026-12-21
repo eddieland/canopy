@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import html
-from typing import Final
+import json
+from collections.abc import Mapping, Sequence
+from importlib import resources
+from typing import Final, cast
 
 import pytest
-from canopy_artifacts.text import CONTEXT, Anchor, collapse, locate, visible_text
+from canopy_artifacts import contract
+from canopy_artifacts.contract.limits import CONTEXT
+from canopy_artifacts.contract.text import Anchor, collapse, locate, visible_text
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
@@ -14,6 +19,21 @@ from hypothesis import strategies as st
 WORDS: Final = st.text(st.characters(categories=["L", "N", "P", "S"]), min_size=1, max_size=12)
 #: Text whose whitespace is collapsed, as a version's is.
 TEXTS: Final = st.lists(WORDS, min_size=1, max_size=40).map(" ".join)
+
+#: The cases every reader of a page's text answers alike, as the package ships them: Louvre's tests read them too.
+CASES: Final = cast(
+    "Sequence[Mapping[str, object]]",
+    json.loads((resources.files(contract) / "anchors.json").read_text(encoding="utf-8"))["cases"],
+)
+
+
+@pytest.mark.parametrize("case", CASES, ids=[str(c["name"]) for c in CASES])
+def test_the_contracts_cases(case: Mapping[str, object]) -> None:
+    text = visible_text("text/html", "".join(cast("Sequence[str]", case["html"])))
+    assert text == case["text"]
+    for found in cast("Sequence[Mapping[str, str]]", case["anchors"]):
+        anchor = Anchor.of(found["exact"], found.get("prefix", ""), found.get("suffix", ""))
+        assert locate(text, anchor) == found["at"], found
 
 
 @pytest.mark.parametrize(

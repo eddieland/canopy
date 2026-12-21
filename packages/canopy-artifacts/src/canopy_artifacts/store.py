@@ -25,11 +25,23 @@ from collections.abc import Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from pathlib import Path
 from typing import Final, Literal
 
-from canopy_artifacts.text import CONTEXT, Anchor, ContentType, locate, visible_text
+from canopy_artifacts.contract.limits import (
+    CONTEXT,
+    LIST_PAGE,
+    MAX_BODY,
+    MAX_CONTENT,
+    MAX_EXACT,
+    MAX_FEED,
+    MAX_ORIGIN,
+    MAX_ORIGIN_KEY,
+    MAX_ORIGIN_VALUE,
+    MAX_TITLE,
+)
+from canopy_artifacts.contract.refusals import Code, Refused
+from canopy_artifacts.contract.text import Anchor, ContentType, locate, visible_text
 
 #: The database's file, in the store's directory.
 DATABASE: Final = "artifacts.db"
@@ -37,19 +49,6 @@ DATABASE: Final = "artifacts.db"
 OPERATOR: Final = "operator"
 #: How every comment and change written here arrived. The web UI's will be `web`.
 VIA: Final = "mcp"
-#: The most characters of an artifact's title, a version's content, and a comment's body.
-MAX_TITLE: Final = 200
-MAX_CONTENT: Final = 2_000_000
-MAX_BODY: Final = 4000
-#: The most characters of an anchor's passage: a whole section of a page, as a plan's may be.
-MAX_EXACT: Final = 4000
-#: The most origin pairs an artifact carries, and the most characters of a pair's key and value.
-MAX_ORIGIN: Final = 16
-MAX_ORIGIN_KEY: Final = 64
-MAX_ORIGIN_VALUE: Final = 256
-#: How many artifacts a page of `artifacts` holds, and the most changes one of the feed's may.
-LIST_PAGE: Final = 50
-MAX_FEED: Final = 200
 #: The most digits of a cursor `artifacts` gives: a row's number, which SQLite holds in 64 bits.
 _CURSOR_DIGITS: Final = 18
 #: How long a write waits for another process's to commit before it fails.
@@ -120,32 +119,6 @@ _SCHEMA: Final[Sequence[Sequence[str]]] = (
         "CREATE INDEX comments_by_thread ON comments (thread_id)",
     ),
 )
-
-
-class Code(StrEnum):
-    """Why a call is refused, the code its tool error carries."""
-
-    #: No artifact, version, or thread has that id.
-    NOT_FOUND = "not_found"
-    #: It is in another namespace than the scope's.
-    OUT_OF_SCOPE = "out_of_scope"
-    #: A title, content, body, anchor, or origin is over its bound.
-    TOO_LONG = "too_long"
-    #: The anchor's words are not in the artifact's latest version.
-    ANCHOR_NOT_FOUND = "anchor_not_found"
-    #: The scope may not write.
-    READ_ONLY = "read_only"
-    #: An argument the tool's schema takes, but the store cannot use: a blank body, an unreadable cursor.
-    INVALID = "invalid"
-
-
-class Refused(Exception):  # noqa: N818  (a tool error, not a failure)
-    """A call the store refuses, with the code that says why."""
-
-    def __init__(self, code: Code, message: str) -> None:
-        """Refuse with `code`, saying why in `message`."""
-        super().__init__(message)
-        self.code = code
 
 
 class StoreError(Exception):

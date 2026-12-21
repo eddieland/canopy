@@ -1,8 +1,9 @@
-"""What each of the store's tools returns, as a model: its schema is the tool's output schema (README, Records).
+"""What each of the contract's tools returns, as a model: its schema is the tool's output schema (README, Records).
 
-The store builds each result as JSON-ready values (`store`), and its tool's text is their JSON, as it always was. The
-same values, validated into these models, are the tool's structured content, so the two never say different things,
-and a result that strays from its schema fails its call instead of reaching a client that checks it.
+A store builds each result as JSON-ready values, and its tool's text is their JSON. The local store validates the same
+values into these models for the tool's structured content, so the two never say different things, and a result that
+strays from its schema fails its call instead of reaching a client that checks it. A store may give a result fields of
+its own beside these, as Louvre gives a thread its `place` on a map; such a store lists no output schema, or its own.
 """
 
 from __future__ import annotations

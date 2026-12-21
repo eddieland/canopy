@@ -12,13 +12,17 @@ import json
 import sys
 import traceback
 from collections.abc import Callable, Iterable, Mapping
-from typing import Final
+from enum import StrEnum
+from typing import TYPE_CHECKING, Final
 
 import canopy_mcp
 from pydantic import ValidationError
 
-from canopy_artifacts.store import Code, Refused, Store
+from canopy_artifacts.contract.refusals import Code, Refused
 from canopy_artifacts.tools import TOOLS, Answer, Tool
+
+if TYPE_CHECKING:
+    from canopy_artifacts.store import Store
 
 #: The server's name, as `initialize` gives it.
 NAME: Final = "canopy-artifacts"
@@ -92,7 +96,7 @@ def _call(found: Tool, arguments: Mapping[str, object], store: Store) -> dict[st
     return canopy_mcp.said(answered.text, structured=answered.result)
 
 
-def _refused(code: Code, message: str) -> dict[str, object]:
+def _refused(code: StrEnum, message: str) -> dict[str, object]:
     return canopy_mcp.said(json.dumps({"code": code.value, "message": message}, ensure_ascii=False), error=True)
 
 

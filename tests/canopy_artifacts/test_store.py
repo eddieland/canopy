@@ -16,17 +16,8 @@ import canopy_mcp
 import jsonschema
 import pytest
 from canopy_artifacts import cli, server, tools
-from canopy_artifacts.store import (
-    LIST_PAGE,
-    MAX_BODY,
-    MAX_FEED,
-    MAX_ORIGIN,
-    OPERATOR,
-    Scope,
-    Store,
-    agent,
-    open_store,
-)
+from canopy_artifacts.contract.limits import LIST_PAGE, MAX_BODY, MAX_FEED, MAX_ORIGIN
+from canopy_artifacts.store import OPERATOR, Scope, Store, agent, open_store
 
 from tests.conftest import invoke
 
