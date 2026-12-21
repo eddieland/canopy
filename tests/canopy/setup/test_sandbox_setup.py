@@ -117,10 +117,10 @@ def test_setup_installs_what_it_can_and_keeps_it_on_the_next_run(machine: Machin
 
     assert report.todo == []
     templates = canopy_env.home / ".config" / "canopy" / "sandbox"
-    assert report.written == [templates / f"{role}.json" for role in canopy_sandbox.ROLES]
+    # The overlay alone: each run reads the template canopy ships for its role, so a fix to one reaches it.
+    assert report.written == [templates / canopy_sandbox.OVERLAY]
     assert templates.stat().st_mode & 0o777 == 0o700
-    for path in report.written:
-        assert path.read_text() == (canopy_sandbox.TEMPLATES / path.name).read_text()
+    assert report.written[0].read_text() == (canopy_sandbox.TEMPLATES / canopy_sandbox.OVERLAY).read_text()
     version = sandbox.pinned_version()
     assert report.runtime == f"installed srt {version} in {runtime(canopy_env)}"
     [npm] = machine.calls("npm")[-1:]
@@ -236,15 +236,21 @@ def test_a_template_kept_that_lets_a_run_read_a_directory_with_a_credential_is_t
 
 
 def test_the_shipped_templates_name_no_directory_with_a_credential(machine: Machine, canopy_env: CanopyEnv) -> None:
+    """Kept whole, as setup copied them before the overlay: each is said to miss canopy's fixes, none to change."""
     machine.install(*LINUX_COMMANDS)
-    assert sandbox.run_setup(SubprocessRunner(), "linux").todo == []
+    templates = canopy_env.home / ".config" / "canopy" / "sandbox"
+    templates.mkdir(parents=True)
+    for role in canopy_sandbox.ROLES:
+        shutil.copy(canopy_sandbox.TEMPLATES / f"{role}.json", templates)
 
-    again = sandbox.run_setup(SubprocessRunner(), "linux")
+    report = sandbox.run_setup(SubprocessRunner(), "linux")
 
-    assert again.kept == [
-        canopy_env.home / ".config" / "canopy" / "sandbox" / f"{r}.json" for r in canopy_sandbox.ROLES
+    overlay = templates / canopy_sandbox.OVERLAY
+    whole = [templates / f"{r}.json" for r in canopy_sandbox.ROLES]
+    assert (report.written, report.kept, report.todo) == ([overlay], whole, [])
+    assert [n for n in report.notes if "whole template" in n] == [
+        sandbox.WHOLE_TEMPLATE.format(template=path, overlay=overlay) for path in whole
     ]
-    assert again.todo == []
 
 
 @pytest.mark.parametrize("key", ["allowRead", "allowWrite"])

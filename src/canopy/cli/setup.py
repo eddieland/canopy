@@ -202,11 +202,11 @@ def sandbox_group() -> None:
 def cmd_sandbox_setup(click_ctx: click.Context) -> int:
     """Install what sandboxed runs need, and say what is left to do.
 
-    Copies canopy-sandbox's policy templates to ~/.config/canopy/sandbox/, keeping any already there. Installs the srt
-    canopy pins, with npm, in ~/.local/share/canopy/sandbox-runtime/. Checks what needs root, and prints how to do it:
-    bubblewrap, socat, and ripgrep on Linux, ripgrep on macOS, and user namespaces. Changes no config: prefix your
-    command templates with canopy-sandbox to use the sandbox. Run it again after upgrading canopy. Exits 1 while
-    something is left to do.
+    Writes ~/.config/canopy/sandbox/overlay.json, your additions to the policy canopy ships for each role, keeping
+    one already there. Installs the srt canopy pins, with npm, in ~/.local/share/canopy/sandbox-runtime/. Checks what
+    needs root, and prints how to do it: bubblewrap, socat, and ripgrep on Linux, ripgrep on macOS, and user
+    namespaces. Changes no config: set runtime.sandbox to use the sandbox. Run it again after upgrading canopy. Exits 1
+    while something is left to do.
     """
     report = setup_sandbox.run_setup(runner_of(click_ctx))
     for path in report.written:
@@ -221,7 +221,7 @@ def cmd_sandbox_setup(click_ctx: click.Context) -> int:
         click.echo(f"\nTo do: {item}")
     user_file = config.user_config_path()
     click.echo(
-        "\nFill in your hosts in each template: your model provider, your tracker's and other MCP services,\n"
+        "\nAdd your hosts to overlay.json: your model provider, your tracker's and other MCP services,\n"
         "and the registries your builds fetch from (docs/SANDBOX.md, step 3).",
     )
     runtime = _runtime(runner_of(click_ctx), user_file)

@@ -44,12 +44,13 @@ canopy sandbox setup
 ```
 
 It installs what it can without root, prints what is left as `To do:` lines, and exits 1 until nothing is. Run it
-again after each upgrade of canopy: it keeps your templates and installs a new `srt` when canopy pins one. It:
+again after each upgrade of canopy: it keeps your overlay and installs a new `srt` when canopy pins one. It:
 
-- copies the policy templates to `~/.config/canopy/sandbox/`, never over one that is there, and says when one that is
-  there lets a run write in your own cache directory, as templates copied before `@CACHE@` let it write
+- writes your overlay, `~/.config/canopy/sandbox/overlay.json`, never over one that is there (section 3);
+- says of each whole template you keep there, as setup copied them before the overlay, that canopy's fixes miss it,
+  and when one lets a run write in your own cache directory, as templates copied before `@CACHE@` let it write
   `~/.cache/opencode`, or names your own OpenCode data, `~/.local/share/opencode`, as templates copied before `@DATA@`
-  did (section 3);
+  did;
 - installs `srt`, pinned by a lockfile canopy ships, with `npm ci`, into `~/.local/share/canopy/sandbox-runtime/`. That
   needs Node 22.12 or later and npm on `PATH`. A worker cannot write there, and the wrapper prefers that `srt` to any
   other on `PATH`;
@@ -95,7 +96,9 @@ Run canopy as yourself, not as root.
 ## 2. What setup installed
 
 `canopy-sandbox` comes with canopy: `uv tool install` puts it on `PATH` beside `canopy`. The wrapper reads the
-template for its role from `$XDG_CONFIG_HOME/canopy/sandbox/` (`~/.config/canopy/sandbox/` when that is unset):
+template canopy ships for its role, so a fix to it reaches your next run, and merges your overlay over it, both from
+`$XDG_CONFIG_HOME/canopy/sandbox/` (`~/.config/canopy/sandbox/` when that is unset). A whole template of yours there,
+named for its role, is read in place of canopy's:
 
 | Template | Used for |
 | --- | --- |
@@ -145,11 +148,28 @@ unless you have.
 `srt` is a beta. canopy pins the version DESIGN §24 was checked against; to try another, install it on `PATH`
 and remove canopy's, and re-read DESIGN §24's claims first.
 
-## 3. Fill in the templates
+## 3. Fill in your overlay
 
 Each template is `srt`'s settings file with comments (keys that start with `#`) and placeholders (`@CWD@`,
-`@WORKTREES@`, and so on) that the wrapper fills in for each run. Leave the placeholders as they are; the wrapper
-refuses a template with an unknown one, with no `denyRead`, or with no `allowedDomains`.
+`@WORKTREES@`, and so on) that the wrapper fills in for each run. You add to them in `overlay.json`, in the same
+shape: its `network` and `filesystem` go into every role's template, and `roles.<role>` into that role's alone.
+
+```json
+{
+  "network": {"allowedDomains": ["mcp.example.com"], "deniedResolvedAddresses": ["!10.0.0.0/8"]},
+  "roles": {
+    "worker": {"network": {"allowedDomains": ["registry.npmjs.org"]}, "filesystem": {"allowRead": ["~/.config/gh"]}},
+    "setup": {"network": {"allowedDomains": ["registry.npmjs.org"]}}
+  }
+}
+```
+
+A list gains each entry it lacks, and loses each one you name with a `!` before it (a `!` entry the template's list does
+not hold changes nothing); any other value replaces the template's. To change a role's template past that, copy it from
+canopy's `templates/` to `<role>.json` beside the overlay: the wrapper reads yours in its place, with the overlay still
+over it, and no fix canopy makes to its own reaches yours. The wrapper refuses an overlay it cannot merge, and checks
+what it makes as any template: one with an unknown placeholder, with no `denyRead`, or with no `allowedDomains` runs
+nothing.
 
 `network.allowedDomains` is the allowlist; everything not on it is refused. Add:
 
@@ -157,25 +177,25 @@ refuses a template with an unknown one, with no `denyRead`, or with no `allowedD
 - GitHub: `github.com`, `api.github.com`, and `*.githubusercontent.com` are there, and `api.githubcopilot.com` for
   GitHub's remote MCP server;
 - your tracker's MCP endpoint, and every internal MCP service your agents use: an internal host needs its own entry;
-- the package registries your builds and tests fetch from, in `worker.json` and `setup.json` alike.
+- the package registries your builds and tests fetch from, under `roles.worker` and `roles.setup` alike.
 
 The templates list the private address ranges in `network.deniedResolvedAddresses`, so that an allowed name cannot
-resolve to your private network. Take out the range an internal service you list lives in, such as an MCP host or a
-package registry on your network. Behind a corporate proxy, which `srt` forwards through when
+resolve to your private network. Take out, with a `!`, the range an internal service you list lives in, such as an
+MCP host or a package registry on your network. Behind a corporate proxy, which `srt` forwards through when
 `HTTPS_PROXY` is set, `srt` makes none of its address checks, loopback and metadata addresses included: the proxy's
 own rules are the only ones.
 
-`filesystem.allowRead` re-allows what a run must read under `$HOME`, which `denyRead` hides. Trim the toolchains to
-the ones you build with, and add any that are missing: `~/.local/bin`, `~/.nvm`, `~/.cargo/bin`, `~/.rustup`, `~/go`,
-and `~/.local/share/uv` are there. A toolchain is readable, not writable. `allowRead` outranks `denyRead`, so a
-directory you add is readable whole: where one holds a credential beside what a build reads, name the parts. The
-templates name `~/.cargo/bin`, `env`, `registry`, and `git`, not `~/.cargo`, whose `credentials.toml` is your
+`filesystem.allowRead` re-allows what a run must read under `$HOME`, which `denyRead` hides. Trim the toolchains to the
+ones you build with, each with a `!`, and add any that are missing: `~/.local/bin`, `~/.nvm`, `~/.cargo/bin`,
+`~/.rustup`, `~/go`, and `~/.local/share/uv` are there. A toolchain is readable, not writable. `allowRead` outranks
+`denyRead`, so a directory you add is readable whole: where one holds a credential beside what a build reads, name the
+parts. The templates name `~/.cargo/bin`, `env`, `registry`, and `git`, not `~/.cargo`, whose `credentials.toml` is your
 crates.io token, and git's `config`, `ignore`, and `attributes` under `~/.config/git`, not the directory, where the
 store helper keeps `credentials`. `canopy sandbox setup` says when a template you kept names either whole. A file a
 template names is readable as it is: if your `~/.gitconfig` or `~/.config/git/config` holds a token, in a URL or an
-`http.extraHeader`, move it to a credential helper, or take the file out of `allowRead`. Name each directory, never
-one that holds the role caches or the run directories, such as `~` or `/tmp`: `srt` would bind it back over them, so
-the wrapper refuses it.
+`http.extraHeader`, move it to a credential helper, or take the file out of `allowRead`. Name each directory, never one
+that holds the role caches or the run directories, such as `~` or `/tmp`: `srt` would bind it back over them, so the
+wrapper refuses it.
 
 Caches go in `@CACHE@`, the role's cache directory, which the templates allow reading and writing. Never put one of
 your own caches in `allowWrite`: your own tools run what is in them, outside the sandbox, so a run that can write one
@@ -190,7 +210,8 @@ split into words, and no shell expands `$HOME` in it. Two more you are likely to
 - **Push credentials.** A worker pushes from inside the sandbox, so its git credential helper does too. Add what the
   helper reads: `~/.config/gh` for `gh auth setup-git`, `~/.git-credentials` or `~/.config/git/credentials` for the
   store helper. That token is in the worker's reach, as it is without a sandbox.
-- **A workspace outside `$HOME`.** Add the workspace to `denyRead` in each template, so its `.canopy/` stays hidden.
+- **A workspace outside `$HOME`.** Add the workspace to the overlay's `filesystem.denyRead`, so its `.canopy/` stays
+  hidden.
   The wrapper denies `.canopy/` itself when the run's directories name it, but a chore with a `cwd` of its own names
   none.
 
@@ -378,7 +399,7 @@ github.com.
 
 ## Troubleshooting
 
-- **`canopy-sandbox: no policy template at ...`** or **`srt is not installed`:** run `canopy sandbox setup`.
+- **`srt is not installed`:** run `canopy sandbox setup`.
 - **`... filesystem.allowRead names ..., which holds ...`** (or `allowWrite`): the template, or a chore's `cwd`, names
   a directory that holds the role caches, the run directories, or `.canopy/`, which would let one run read another's.
   Name the directories the command needs instead, and give a chore a `cwd` of its own, not `$HOME` or a directory

@@ -1,7 +1,9 @@
 """`canopy sandbox setup`: what running agents in a sandbox needs on this machine (DESIGN §24, docs/SANDBOX.md).
 
-It copies `canopy-sandbox`'s policy templates to where the wrapper reads them, never over one already there, and says
-when one already there lets a run write the operator's own caches, as templates from before `@CACHE@` did, or read
+It writes the operator's overlay, `overlay.json`, where the wrapper reads it, never over one already there: the
+wrapper merges it over the policy template canopy ships for each role, so a fix to one reaches every run. Of a whole
+template the operator keeps there, which the wrapper reads in place of the shipped one, it says so, and says
+when one lets a run write the operator's own caches, as templates from before `@CACHE@` did, or read
 the operator's OpenCode data, or leaves out the run's own, as templates from before `@DATA@` did, or lets a run read
 a directory that holds a credential, as templates that named `~/.cargo` and `~/.config/git` whole did; installs
 the `srt` that the wrapper's lockfile pins, with `npm ci`, into a directory of canopy's own, which no sandbox can
@@ -9,8 +11,7 @@ write; and checks what it cannot install, because that needs root: bubblewrap, s
 on macOS, and unprivileged user namespaces. It also checks what srt itself only warns about, in a debug log nobody
 reads: a bubblewrap older than srt fully supports, and a machine srt has no seccomp filter for. It notes a kernel with
 no IPv6, which the wrapper handles itself. It changes no config:
-the sandbox is opt-in until the operator prefixes the command templates, and `canopy init` prints the line for
-`worker_cmd_prefix`.
+the sandbox is opt-in until the operator sets `runtime.sandbox`, and `canopy init` prints the line.
 """
 
 from __future__ import annotations
@@ -97,6 +98,9 @@ NPM_CI: Final = ("npm", "ci", "--ignore-scripts", "--engine-strict", "--no-audit
 #: lockfile itself in place before it runs, so that copy says nothing about whether the install behind it succeeded.
 INSTALLED_LOCK: Final = "canopy-installed.lock"
 NPM_TIMEOUT: Final = 600
+WHOLE_TEMPLATE: Final = """\
+{template} is a whole template of yours, read in place of the one canopy ships, so no fix canopy makes to that one \
+reaches it. To take them, move what you changed to {overlay} and remove {template} (docs/SANDBOX.md, step 3)."""
 SHARED_CACHE: Final = """\
 {template} lets a sandboxed run write {paths}: your own caches, whose packages and programs your tools run outside
 the sandbox, the agent runtime's for the overseer included. Remove them from its allowWrite and allowRead, and
@@ -135,13 +139,13 @@ class Report:
 
 
 def run_setup(runner: procs.Runner, platform: str = sys.platform) -> Report:
-    """Copy the policy templates, install the pinned srt, and check what needs root, on a `platform` machine.
+    """Write the overlay, install the pinned srt, and check what needs root, on a `platform` machine.
 
     Returns:
         What was done, and what is left to do.
     """
     report = Report()
-    _copy_templates(report)
+    _write_overlay(report)
     _install_runtime(runner, report)
     _check_platform(runner, platform, report)
     if os.geteuid() == 0:
@@ -188,26 +192,31 @@ def runtime_problem(runner: procs.Runner) -> str | None:
     return f"the wrapper runs {srt}, from PATH, not the srt {version} canopy pins"
 
 
-def _copy_templates(report: Report) -> None:
+def _write_overlay(report: Report) -> None:
     target = config.user_config_dir() / "sandbox"
+    overlay = target / canopy_sandbox.OVERLAY
     try:
         # Like the user config beside it, only the operator writes here; the templates deny every sandbox reading it.
         target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if overlay.exists():
+            report.kept.append(overlay)
+        else:
+            shipped = canopy_sandbox.TEMPLATES / canopy_sandbox.OVERLAY
+            overlay.write_text(shipped.read_text(encoding="utf-8"), encoding="utf-8")
+            report.written.append(overlay)
         for role in canopy_sandbox.ROLES:
             path = target / f"{role}.json"
             if path.exists():
                 report.kept.append(path)
+                report.notes.append(WHOLE_TEMPLATE.format(template=path, overlay=overlay))
                 if shared := _shared_caches(path):
                     report.todo.append(SHARED_CACHE.format(template=path, paths=", ".join(shared)))
                 if (data := _data_todo(path, role)) is not None:
                     report.todo.append(data)
                 if (secret := _secret_todo(path)) is not None:
                     report.todo.append(secret)
-                continue
-            path.write_text((canopy_sandbox.TEMPLATES / path.name).read_text(encoding="utf-8"), encoding="utf-8")
-            report.written.append(path)
     except OSError as e:
-        report.todo.append(f"the policy templates could not be copied: {e}")
+        report.todo.append(f"the overlay could not be written: {e}")
 
 
 def _shared_caches(template: Path) -> list[str]:
