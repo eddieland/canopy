@@ -52,6 +52,7 @@ from canopy.core import (
     db,
     epic_changes,
     epics,
+    kept_items,
     observe,
     passed_reviews,
     plan_lengths,
@@ -268,7 +269,8 @@ def _of_unit(
 
     `needs_reviewer` and `ready_to_merge` count the feedback on it `passed` with no worker that is still left, so the
     operator looks before a merge, and name the PR's gates still open, so a sign-off pending or a merge queue's status
-    failed is not read as CI.
+    failed is not read as CI. An approved PR whose CI failed, a failure already handed to a worker, is no `ci_red`, so
+    `ready_to_merge` names the failure rather than leave the PR to read as ready (#2769).
 
     Yields:
         Each.
@@ -292,23 +294,49 @@ def _of_unit(
     if phase is not Phase.GREEN_UNREVIEWED and phase is not Phase.APPROVED:
         return
     left = f"; {passed_reviews.summary(passed)}: canopy show {key}" if passed else ""
-    gates, ci = _open_gates(ctx, repo, url, head) if head is not None else ("", False)
+    red = _failed_ci(ctx, key, repo, url, head) if head is not None else []
+    gates, ci = _open_gates(ctx, repo, url, head, red=bool(red)) if head is not None else ("", False)
     if phase is Phase.GREEN_UNREVIEWED:
         # Green with no CI check at its head, as a PR with only gates is, it passed no CI to claim.
         passes = f"{'passes CI' if ci else 'has no CI checks'}; {gates};" if gates else "passes its checks and"
         yield Raised(key, NEEDS_REVIEWER, f"{url} {passes} no person has approved it{left}", repo)
     else:
         gated = f"; {gates}" if gates else ""
-        yield Raised(key, READY_TO_MERGE, f"{url} is approved by a person and waits to be merged{gated}{left}", repo)
+        waits = f"but CI failed: {', '.join(red)}" if red else "and waits to be merged"
+        yield Raised(key, READY_TO_MERGE, f"{url} is approved by a person {waits}{gated}{left}", repo)
 
 
-def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> tuple[str, bool]:
+def _failed_ci(ctx: Context, key: str, repo: str | None, url: str, head: str) -> list[str]:
+    """Name each check whose failure at `head` of the PR at `url`, ticket `key`'s in `repo`, is CI's, and who has it.
+
+    A unit past the `ci_red` row has each such failure behind its `ci` cursor (§7): a `flaky_rerun` the overseer keeps
+    holds it for the operator's rerun (§23), or a worker was already sent to it.
+
+    Returns:
+        A phrase for each, by the check's name.
+    """
+    roles = ctx.workspace.check_roles(repo)
+    query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head).order_by("name")
+    failed = [
+        c
+        for c in query.all(ctx.conn)
+        if roles.fails_ci(c.name) and c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED
+    ]
+    if not failed:
+        return []
+    flaky = kept_items.checks_held(ctx.conn, key, kept_items.FLAKY_RERUN)
+    held, sent = "held as flaky, waiting on your rerun", "a worker was sent to it"
+    return [f"`{c.name}` ({held if (url, c.name) in flaky else sent})" for c in failed]
+
+
+def _open_gates(ctx: Context, repo: str | None, url: str, head: str, *, red: bool) -> tuple[str, bool]:
     """Say which of the gates of the PR at `url`, the checks at `head` `repo` calls `human` or `merge`, are open.
 
     A gate is not CI (§30): pending, it holds no unit at `ci_running`; failed, it makes none `ci_red`, and no worker is
     sent to fix it, so the operator is the one told. One passed, or ended neither way, is left out. So is an `advisory`
     check pending, a recommendation that asks nothing yet; one failed is named as a gate's failure is, unless its
-    repository counts it as CI's.
+    repository counts it as CI's. With `red`, CI failed at `head` too, which a merge gate may only be repeating, so a
+    gate's failure is not said to be apart from CI.
 
     Returns:
         A clause each for the sign-offs pending, the merge gates pending, the gates failed, and the advisory checks
@@ -335,10 +363,11 @@ def _open_gates(ctx: Context, repo: str | None, url: str, head: str) -> tuple[st
             (human if role is CheckRole.HUMAN else merge).append(f"`{c.name}`")
         elif ended_red:
             failed.append(f"`{c.name}` ({role}, {c.conclusion})")
+    apart = "" if red else ", not CI, so no worker is sent to fix it"
     clauses = [
         *([f"human sign-off pending: {', '.join(human)}"] if human else []),
         *([f"merge gate pending: {', '.join(merge)}"] if merge else []),
-        *([f"gate failed: {', '.join(failed)}, not CI, so no worker is sent to fix it"] if failed else []),
+        *([f"gate failed: {', '.join(failed)}{apart}"] if failed else []),
         *([f"advisory check failed: {', '.join(advised)}, not CI, so no worker is sent to fix it"] if advised else []),
     ]
     return "; ".join(clauses), ci

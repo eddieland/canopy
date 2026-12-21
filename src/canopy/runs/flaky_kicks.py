@@ -31,6 +31,21 @@ def spent(conn: sqlite3.Connection, repo: str, branch: str, head: str) -> int:
     return count
 
 
+def spent_on(conn: sqlite3.Connection, key: str, url: str) -> int:
+    """Return how many kicks the PR at `url`, one of ticket `key`'s units', has had at the head last observed there.
+
+    Returns:
+        As `spent` counts them; 0 for a PR no source has read, or of no unit with a branch.
+    """
+    pr = records.select(records.ObservedPr).where("url = ?", url).one(conn)
+    unit = next((u for u in db.units(conn, key) if u.pr_url == url), None)
+    if pr is None or pr.head_sha is None or unit is None or unit.repo is None:
+        return 0
+    ticket = db.get_ticket(conn, key)
+    branch = unit.branch or (ticket.branch if ticket is not None else None)
+    return 0 if branch is None else spent(conn, unit.repo, branch, pr.head_sha)
+
+
 def record(conn: sqlite3.Connection, run_id: int, *, repo: str, branch: str, from_head: str, to_head: str) -> None:
     """Record that run `run_id` kicks `branch` in `repo` from `from_head` to `to_head`, before it pushes (`forget`)."""
     row = records.insert(

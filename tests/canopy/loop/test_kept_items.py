@@ -6,6 +6,7 @@ written by hand: the overseer's record made through its tool, the ticks around i
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import TYPE_CHECKING, Final
 from unittest import mock
 
@@ -14,8 +15,20 @@ import pytest
 from canopy.core import conversation, db, kept_items
 from canopy.core.vocab import Phase, TickStatus
 from canopy.loop import attention, harness, phases
-from tests.canopy.helpers import KEY, calls, decisions, in_tick, operator, overseer_calls, raises, waits
-from tests.canopy.observation_helpers import PR, check, comment, held, review, status_run
+from canopy.runs import flaky_kicks
+from tests.canopy.helpers import (
+    KEY,
+    calls,
+    context,
+    decisions,
+    in_tick,
+    operator,
+    overseer_calls,
+    raises,
+    running_run,
+    waits,
+)
+from tests.canopy.observation_helpers import HEAD, PR, check, comment, held, observe_pr, review, status_run
 
 if TYPE_CHECKING:
     import sqlite3
@@ -193,6 +206,43 @@ def test_a_flaky_rerun_ends_when_the_operator_answers_after_it(conn: sqlite3.Con
     assert open_items(conn) == [(KEY, "flaky_rerun", REPO)]
     answers(conn)
     assert open_items(conn) == []
+
+
+@pytest.mark.parametrize(
+    ("kicks", "limit", "said"),
+    [
+        (
+            2,
+            2,
+            "canopy pushed the branch again 2 times to rerun it, `trust.max_flaky_kicks`'s limit, and will not again",
+        ),
+        (1, 1, "canopy pushed the branch again once to rerun it, `trust.max_flaky_kicks`'s limit, and will not again"),
+        (1, 2, None),  # a kick left: something else held it back, such as a rebase that stopped
+        (0, 0, None),  # canopy kicks nothing
+    ],
+)
+@pytest.mark.usefixtures("unit")
+def test_a_flaky_rerun_says_when_canopy_has_spent_its_kicks(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    kicks: int,
+    limit: int,
+    said: str | None,
+) -> None:
+    """The overseer is told of no kick refused, so the harness puts it first in the item's detail (#2769)."""
+    canopy_env.configure(canopy_env.user_file, {"trust": {"max_flaky_kicks": limit}})
+    observe_pr(conn)
+    heads = [*(f"kicked{n}" for n in range(kicks)), HEAD]
+    for before, after in pairwise(heads):
+        run = running_run(context(canopy_env), KEY)
+        flaky_kicks.record(conn, run, repo=REPO, branch="agent/PROJ-1-work", from_head=before, to_head=after)
+    check(conn, "build", "completed", "failure", run_id=11)
+    [held_run] = conn.execute("SELECT number FROM observed_check_runs").fetchone()
+    records_item(conn, "flaky_rerun", repo=REPO, item=held_run)
+    [item] = attention.current(conn)
+    assert item.detail == (
+        f"{KEY} detail" if said is None else f"{said}: rerun it, or `canopy reply {KEY}` that it is real. {KEY} detail"
+    )
 
 
 @pytest.mark.usefixtures("unit")

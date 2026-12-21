@@ -162,6 +162,19 @@ def held(conn: sqlite3.Connection) -> list[Held]:
     ]
 
 
+def checks_held(conn: sqlite3.Connection, key: str, reason: str) -> set[tuple[str, str]]:
+    """The checks ticket `key`'s records of `reason`, a rerun item, still hold: whose reruns wait on the operator.
+
+    Returns:
+        Each by its PR's URL and its name; none for a run the journal holds no longer.
+    """
+    items = {h.item for h in held(conn) if h.ticket_key == key and h.reason == reason and h.item is not None}
+    found: set[tuple[str, str]] = set()
+    for item in item_numbers.named(conn, items).values():
+        found.update((item.subject, name) for name in _check_names(item, _check_runs(conn, item.subject)))
+    return found
+
+
 def ended_tickets(conn: sqlite3.Connection, keys: Collection[str]) -> set[str]:
     """Which of tickets `keys` no item the overseer recorded is about any longer: done, or stopped by the operator.
 
@@ -260,24 +273,41 @@ def _rerun(conn: sqlite3.Connection, item: records.ItemNumber) -> bool:
     """
     if item.kind not in _RUN_ITEMS:
         return False
-    runs = [
+    runs = _check_runs(conn, item.subject)
+    names = _check_names(item, runs)
+    return any(run.name in names and run.number is not None and run.number > item.number for run in runs)
+
+
+def _check_runs(conn: sqlite3.Connection, url: str) -> list[_CheckRun]:
+    """Every run of a check the journal holds of the PR at `url`.
+
+    Returns:
+        The runs, a check run read whole and kept both counted.
+    """
+    return [
         run
         for table in (
-            records.view(_CheckRun).from_("observed_check_runs").where("pr_url = ?", item.subject),
-            records.view(_CheckRun).from_("observed_checks").where("pr_url = ?", item.subject),
+            records.view(_CheckRun).from_("observed_check_runs").where("pr_url = ?", url),
+            records.view(_CheckRun).from_("observed_checks").where("pr_url = ?", url),
             # A status has no run id; its runs are kept apart, each by its row.
             records.view(_CheckRun, "name, NULL AS run_id, number")
             .from_("observed_status_runs")
-            .where("pr_url = ? AND number IS NOT NULL", item.subject),
+            .where("pr_url = ? AND number IS NOT NULL", url),
         )
         for run in table.all(conn)
     ]
+
+
+def _check_names(item: records.ItemNumber, runs: Iterable[_CheckRun]) -> set[str]:
+    """The name of the check whose run `item` names, among `runs`, its PR's.
+
+    Returns:
+        The name, or none for a run not among them.
+    """
     if item.kind is NumberedItem.STATUS_RUN:
         # A status's run is named by its row, which has no run id: its number tells it.
-        names = {run.name for run in runs if run.run_id is None and run.number == item.number}
-    else:
-        names = {run.name for run in runs if str(run.run_id) == item.id}
-    return any(run.name in names and run.number is not None and run.number > item.number for run in runs)
+        return {run.name for run in runs if run.run_id is None and run.number == item.number}
+    return {run.name for run in runs if str(run.run_id) == item.id}
 
 
 @dataclass(frozen=True)
