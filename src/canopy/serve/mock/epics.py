@@ -8,7 +8,8 @@ foresee, is a member of no entry. ABC-103 was planned first: its planner read th
 approved, follows it. ABC-107, B2's mobile half, was planned and approved too, before its first implement. Then the
 operator replied, asking that a refund take an idempotency key: a second plan run changed C1, and they approved it.
 The change reached every member: ABC-107, approved with no branch yet, has its implement held (`epic_changed`) until
-they approve its plan again or ask for a new one, and the rest, at work or with a branch, are only told. Epic 2, over
+they approve its plan again or ask for a new one, and the rest, at work or with a branch, are only told. They granted it
+one more plan run than the policy allows, for the next change. Epic 2, over
 mobile and web, had a plan the operator replied to, asking for changes; its second plan run wrote the plan that now
 waits on them, with an open decision for its page to offer. Epic 3, over api and web, was just submitted, and its
 first plan run works. Epic 4, over web, the operator stopped as soon as they submitted it, before a tick started its
@@ -363,6 +364,7 @@ def seed(conn: sqlite3.Connection, state_dir: Path, root: Path, at: Callable[[in
         body=_BILLING_REPLY,
     )
     billing_id = int(billing.run(conn).lastrowid or 0)
+    records.insert(records.EpicGrant, epic_id=APPROVED, runs=1, granted_at=at(_BILLING_REPLIED)).run(conn)
     written_by: dict[int, plans.Written] = {}
     for run_id, epic_id, started, ended, status, summary, plan in _RUNS:
         records.insert(

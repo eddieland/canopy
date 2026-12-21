@@ -22,7 +22,7 @@ type EpicStanding = Annotated[
         "plan's status, `proposed` while it waits on the operator, `approved` once they approved it; with neither, "
         "`queued` when the next tick starts a plan run, after its submission or a reply, and `unplanned` when its "
         "runs ended without a plan canopy kept and none starts until the operator replies, or ever, once it has had "
-        "`policy.max_plan_attempts`.",
+        "`policy.max_plan_attempts` and those the operator granted it.",
     ),
 ]
 type OutlineSource = Annotated[
@@ -214,7 +214,8 @@ class EpicDetail(Model):
     bound: int
     """`policy.max_epic_tickets`: the most members it may hold."""
     max_plan_attempts: int
-    """`policy.max_plan_attempts`: the most plan runs it may have, a bound never reset."""
+    """The most plan runs it may have: `policy.max_plan_attempts` plus those `canopy grant epic:N plan` gave it, a bound
+    never reset."""
     runs: list[EpicPlanRun]
     """Every plan run of it, the oldest first."""
     messages: list[Message]
@@ -258,7 +259,7 @@ class EpicPlans(Model):
     """Every plan it has had, the oldest first."""
     changes_asked: datetime | None = None
     """When the operator last replied, asking for changes, while the next tick starts a plan run that reads it; None
-    while no run is due for a reply: none was sent, a run took it, or the epic has had `policy.max_plan_attempts`."""
+    while no run is due for a reply: none was sent, a run took it, or the epic has had every plan run it may have."""
 
 
 class EpicPlanApproval(Model):
@@ -319,7 +320,8 @@ class EpicReplied(Model):
     plan_runs: int
     """How many plan runs the epic has had."""
     max_plan_attempts: int
-    """`policy.max_plan_attempts`: once it has had that many, no plan run starts again, for this reply or any."""
+    """The most plan runs it may have, `policy.max_plan_attempts` plus those granted it: once it has had that many, none
+    starts for this reply until `canopy grant epic:N plan` allows another."""
 
 
 class EpicStopped(Model):

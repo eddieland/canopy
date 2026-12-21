@@ -40,7 +40,8 @@ A plan run as §25's: the planner, in a desk at the epic's repositories' bases (
 `proposed`; the operator approves it by hash, as its file stands, or replies to ask for changes, and a new plan
 supersedes the old. The tick starts it in code, before the overseer, as it starts a task: once after the submission,
 and once after each reply newer than its newest plan. One plan run per epic at a time, within `capacity.max_workers`,
-its attempts counted against `policy.max_plan_attempts` and never reset (D030). No agent approves an epic's plan:
+its attempts counted against `policy.max_plan_attempts`, never reset (D030), and raised for one epic only by the
+operator's grant (§22), which starts no run by itself. No agent approves an epic's plan:
 `policy.planner_may_approve` does not reach it. A plan waiting on the operator is `plan_review` on `epic:N` (§25),
 naming the epic and never its text, until its approval, a reply, or a stop. A stop ends only an epic's planning: no
 plan run of it starts again and a reply is refused, while its plan may still be approved and its members changed.

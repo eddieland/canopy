@@ -195,6 +195,18 @@ class EpicMemberEntry(Row):
 
 
 @dataclass(frozen=True)
+class EpicGrant(Row):
+    """Plan runs the operator granted an epic past `policy.max_plan_attempts` (DESIGN §22, §43)."""
+
+    TABLE: ClassVar[LiteralString] = "epic_grants"
+
+    id: int
+    epic_id: int
+    runs: int
+    granted_at: str
+
+
+@dataclass(frozen=True)
 class EpicFinding(Row):
     """What a member's worker found of its epic's approved plan that could not hold (DESIGN §43), from its result."""
 

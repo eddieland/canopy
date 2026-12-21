@@ -71,7 +71,7 @@ def epic_detail(ctx: Context, epic_id: int) -> EpicDetail | None:
         epic=_summary(ctx, epic, outlined, due=_due(ctx)),
         members=[_member(ctx.conn, m, registered[m.id], held, latest.get(m.ticket_key)) for m in members],
         bound=ctx.config.policy.max_epic_tickets,
-        max_plan_attempts=ctx.config.policy.max_plan_attempts,
+        max_plan_attempts=epic_runs.limit(ctx.conn, ctx.config, epic_id),
         runs=[_plan_run(r, recorded.get(r.id)) for r in epic_runs.runs_of(ctx.conn, epic_id)],
         messages=[message(m) for m in epics.messages_of(ctx.conn, epic_id)],
         attachments=attachments_of(ctx, conversation.Ref(conversation.EPIC, str(epic_id))),

@@ -25,6 +25,8 @@ from tests.canopy.helpers import (
     commands_run,
     edits_plan,
     epic_planning,
+    granted_meanwhile,
+    in_run,
     in_tick,
     inline_context,
     messages,
@@ -275,6 +277,82 @@ def test_plan_runs_stop_at_max_plan_attempts(canopy_env: CanopyEnv, git_pool: Gi
     with planner_does(plan=None, result={"status": "failed", "summary": "no"}):
         run_plan(started.run_id)
     assert epic_runs.due(ctx.conn, 1) == []
+
+
+def test_a_grant_lets_an_epic_at_its_limit_be_planned_again_and_every_run_still_counts(
+    capsys: pytest.CaptureFixture[str],
+    canopy_env: CanopyEnv,
+    git_pool: GitPool,
+) -> None:
+    """`canopy grant epic:N plan` raises one epic's limit; the run it allows starts for a reply none has read (§43)."""
+    assert git_pool.slots
+    canopy_env.configure(canopy_env.user_file, {"policy": {"max_plan_attempts": 1}})
+    ctx = inline_context(canopy_env)
+    assert operator("epic", "submit", GOAL) == 0
+    [first] = start(ctx)
+    assert operator("grant", "epic:1", "plan") == 0
+    assert "a reply newer than it starts the next once it ends" in capsys.readouterr().out
+    fails = {"status": "failed", "summary": "no"}
+    with planner_does(plan=None, result=fails):
+        run_plan(first.run_id)
+    # A failed run is retried by no grant alone: it follows the operator's word.
+    assert start(ctx) == []
+    assert operator("reply", "epic:1", "Try again.") == 0
+    assert "The next tick starts its next plan run, which reads your reply." in capsys.readouterr().out
+    [second] = start(ctx)
+    with planner_does(plan=None, result=fails):
+        run_plan(second.run_id)
+
+    # The granted run counted like any other: the epic is at its raised limit, and a reply waits for the next grant.
+    assert operator("reply", "epic:1", "And again.") == 0
+    out = capsys.readouterr().out
+    assert "It has had 2 plan runs, its limit; none starts for this reply until you allow another with" in out
+    assert "`canopy grant epic:1 plan`" in out
+    assert start(ctx) == []
+    since = "2000-01-01T00:00:00Z"
+    ctx.conn.execute("UPDATE epic_grants SET granted_at = '1999-01-01T00:00:00Z'")
+    assert not db.granted_after(ctx.conn, since)
+    assert operator("grant", "epic:1", "plan", "--runs", "2") == 0
+    out = capsys.readouterr().out
+    assert "epic:1 has had 2 plan runs, and may now have 4.\nThe next tick starts its next plan run." in out
+    # It ends the loop's wait, as a ticket's does (DESIGN §22).
+    assert db.granted_after(ctx.conn, since)
+    assert operator("show", "epic:1") == 0
+    assert "Plan runs (2 of at most 4):" in capsys.readouterr().out
+    assert len(start(ctx)) == 1
+    # Another epic keeps the policy's limit.
+    assert operator("epic", "submit", "Another goal.") == 0
+    assert epic_runs.limit(ctx.conn, ctx.config, 2) == 1
+
+
+def test_an_epics_grant_reports_the_limit_of_its_own_transaction(inline: Context) -> None:
+    """No other grant commits between this one and the read of its limit, so two never report the same (#341)."""
+    assert operator("epic", "submit", GOAL) == 0
+    other = "INSERT INTO epic_grants (epic_id, runs, granted_at) VALUES (1, 1, ?)"
+    with granted_meanwhile(inline.conn, epic_runs, "limit", other, db.now()) as tried:
+        granted = epic_runs.grant(inline.conn, inline.config, 1, runs=1)
+    assert tried == ["locked"]
+    assert (granted.runs, granted.limit) == (0, 4)
+
+
+def test_epic_grant_refusals(capsys: pytest.CaptureFixture[str], inline: Context) -> None:
+    """Only the operator grants, only plan runs, in no repository, and only an epic that may be planned again."""
+    assert operator("epic", "submit", GOAL) == 0
+    for args, refusal in (
+        (("epic:1", "implement"), "(bad_kind): epic:1 is an epic, which takes only `plan`"),
+        (("epic:1", "plan", "--repo", "repo"), "(bad_repo): an epic's plan limit is its own; leave out --repo"),
+        (("epic:9", "plan"), "(unknown_epic): canopy has no epic:9"),
+    ):
+        assert operator("grant", *args) == 1
+        assert f"grant refused {refusal}" in capsys.readouterr().err
+    for inside in (in_tick(inline.conn, ends_ok=True), in_run(1)):
+        with inside:
+            assert main(["grant", "epic:1", "plan"]) == 1
+        assert "grant refused (inside_run)" in capsys.readouterr().err
+    assert operator("stop", "epic:1") == 0
+    assert operator("grant", "epic:1", "plan") == 1
+    assert "grant refused (stopped): epic:1 is stopped, and nothing plans it again" in capsys.readouterr().err
+    assert records.select(records.EpicGrant).count(inline.conn) == 0
 
 
 def test_a_running_plan_run_takes_worker_capacity(scenario: Scenario, git_pool: GitPool) -> None:

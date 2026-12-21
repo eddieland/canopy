@@ -1,11 +1,11 @@
 """The tick starts epics' plan runs (DESIGN §43): in code, after reconcile and before the overseer.
 
 The overseer never sees one. The operator's submission, or their reply, authorized each run. Guards in code hold them,
-whatever any agent asks: one plan run per epic, at most `policy.max_plan_attempts` of them, never reset (D030),
-and every run that holds a slot within `capacity.max_workers`. An epic the guards hold waits for a later tick
-rather than being refused, and a dry tick starts none (D036). Each start leases a slot in the pool of every repository
-the epic names, as `canopy:epic:<id>`, all or none, records the run, renders its prompt, and spawns the detached
-`canopy _epic` (`epic_run.py`).
+whatever any agent asks: one plan run per epic, at most `policy.max_plan_attempts` of them and those the operator
+granted it, never reset (D030), and every run that holds a slot within `capacity.max_workers`. An epic the guards hold
+waits for a later tick rather than being refused, and a dry tick starts none (D036). Each start leases a slot in the
+pool of every repository the epic names, as `canopy:epic:<id>`, all or none, records the run, renders its prompt, and
+spawns the detached `canopy _epic` (`epic_run.py`).
 """
 
 from __future__ import annotations

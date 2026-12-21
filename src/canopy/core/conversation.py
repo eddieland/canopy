@@ -141,9 +141,9 @@ VERBS: Final[Mapping[str, tuple[str, ...]]] = {
     # `runs/attachments.py`).
     TASK: ("stop", "reply", "show", "attach", "detach"),
     # Submitted with `canopy epic submit`, its members added and removed there; a reply asks for its next plan,
-    # `plan --approve` approves its plan, and stopping it ends its planning (DESIGN §43). Its attachments are text its
-    # plan runs and every run of its members read (§22).
-    EPIC: ("stop", "show", "reply", "plan", "attach", "detach"),
+    # `plan --approve` approves its plan, `grant` allows it more plan runs, and stopping it ends its planning (DESIGN
+    # §43). Its attachments are text its plan runs and every run of its members read (§22).
+    EPIC: ("stop", "show", "reply", "grant", "plan", "attach", "detach"),
 }
 #: What a PR refuses beyond reviews: canopy works only tickets until PR-scoped work exists.
 _PR_WORK: Final = (

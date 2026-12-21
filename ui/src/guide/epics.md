@@ -59,7 +59,8 @@ changed by id. A plan waiting on you is on [Attention](attention), as `plan revi
 from its page, or ask for changes there (`canopy plan epic:N --approve` and `canopy reply epic:N "TEXT"` in a
 terminal), and the next tick plans again with your reply. Its plan runs count against
 `policy.max_plan_attempts` and are never reset, so a planner that can't land one stops rather than burning the budget
-on its fortieth try.
+on its fortieth try. `canopy grant epic:N plan` in a terminal allows that epic one more. A grant starts nothing by
+itself: the run it allows starts for a reply no run has read yet, so if you haven't sent one, reply too.
 
 ## Its members
 
@@ -113,7 +114,7 @@ color a run in that state wears:
 - `waiting on you`: its plan is proposed. Approve it, or reply with what to change.
 - `approved`: you approved its plan, and its breakdown is what's left to file.
 - `unplanned`, in the failure color: its plan runs ended without a plan, and none starts again until you reply. Once
-  `policy.max_plan_attempts` is used up, a reply starts none either.
+  `policy.max_plan_attempts` is used up, a reply starts none either, until `canopy grant epic:N plan` allows another.
 - `stopped`, muted as `queued` is: you stopped it, from [its page](#stopping-one) or with `canopy stop epic:N`. No plan
   run of it starts again, a reply to it is refused, and its members are left as they are. A plan run working when you
   stopped it finishes, unless you end it now, and until then the epic still reads `planning`.
@@ -226,10 +227,11 @@ While the plan waits on you, its foot, stuck to the bottom of the window as you 
   member names none, and the list lives only in that moment, so read it before you leave. Then the epic's board leads
   with the approved breakdown.
 - **Ask for changes** sends the note you write beside it as a reply, which the next plan run reads. It says what that
-  starts: the next tick's plan run, the next one after the run at work, or none at all once the epic has had
-  `policy.max_plan_attempts`. Until a run picks it up, a band under the title says you asked. Approving in the
-  meantime still works, and is your later word. Approve stays off while a note is written, since an approval carries
-  none, and a note you meant to send shouldn't vanish into a plan you approved instead.
+  starts: the next tick's plan run, the next one after the run at work, or none once the epic has had
+  `policy.max_plan_attempts`, until `canopy grant epic:N plan` allows another. Until a run picks it up, a band under the
+  title says you asked. Approving in the meantime still works, and is your later word. Approve stays off while a note is
+  written, since an approval carries none, and a note you meant to send shouldn't vanish into a plan you approved
+  instead.
 
 An epic's planner writes the choices your goal left open the way a ticket's does, under Decisions, and the page asks
 them the same way: **Open decisions**, under the plan, each with the planner's choice picked, and `↓ 2 open decisions`

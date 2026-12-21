@@ -174,7 +174,8 @@ describe('EpicBoard', () => {
         const used = [failed, { ...failed, id: 5 }, { ...failed, id: 6 }]
         await board(detail(3, { epic, runs: used }))
         expect(screen.getByText(/^no plan: its 3 plan runs,/u).textContent).toBe(
-            'no plan: its 3 plan runs, policy.max_plan_attempts, ended without one',
+            'no plan: its 3 plan runs, its limit, ended without one; canopy grant epic:3 plan allows another, ' +
+                'which a reply asks for',
         )
         cleanup()
         await board(detail(3, { epic: { ...epic, standing: 'queued' }, runs: [] }))

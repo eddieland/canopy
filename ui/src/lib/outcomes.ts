@@ -848,7 +848,7 @@ function filesText(names: readonly string[]): string {
 /**
  * What a reply to an epic did, as `canopy reply epic:N` says it (canopy/cli/epics.py): the message it recorded, or the
  * one that already said it, then what starts the next plan run, which reads it: the next tick, the first tick after the
- * run at work ends, or none once the epic has had `policy.max_plan_attempts` plan runs.
+ * run at work ends, or none once the epic has had every plan run it may have, until a grant allows another.
  */
 export function epicRepliedText(id: number, replied: EpicReplied): string {
     const ref = epicRef(id)
@@ -858,8 +858,8 @@ export function epicRepliedText(id: number, replied: EpicReplied): string {
     let next = 'The next tick starts its next plan run, which reads your reply.'
     if (replied.plan_runs >= replied.max_plan_attempts) {
         next =
-            `It has had ${replied.plan_runs} plan runs, policy.max_plan_attempts; none starts again for this ` +
-            'reply.'
+            `It has had ${replied.plan_runs} plan runs, its limit; none starts for this reply until you allow ` +
+            `another with \`canopy grant ${ref} plan\`.`
     } else if (replied.running_run !== null) {
         next = 'Its plan run is still working; the first tick after it ends starts the next, with your reply.'
     }
