@@ -906,7 +906,7 @@ def _run_agent(
 
     Raises:
         SetupError: a place the agent reads config from shadows canopy's definitions, or, for a private run or a
-            plan, names one of the tracker server's tools.
+            plan, names one of the tracker server's tools; or a git checkout encloses a joint run's desk.
     """
     prompt = dispatch.prompt_file(ctx, run.id).read_text(encoding="utf-8")
     desked = dispatch.in_desk(run.kind, slots)
@@ -924,6 +924,11 @@ def _run_agent(
     )
     if refused is not None:
         raise SetupError(refused)
+    if desked:
+        desk = desks.path(ctx.workspace.root, run.ticket_key)
+        checkout = project_config.enclosing_checkout(desk)
+        if checkout is not None:
+            raise SetupError(project_config.enclosed_message(desk, checkout, "a joint run"))
     # The model the run recorded, which its ticket's override may have chosen in place of config's (DESIGN §13).
     models = agent_models.of_run(ctx.config, template, run.model)
     # The prompt's fixed instructions are its agent's body, in a snapshot every run of its kind shares (DESIGN §13).

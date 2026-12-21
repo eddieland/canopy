@@ -4,10 +4,15 @@ The runtime merges a repository's config with canopy's definitions, and a defini
 could loosen its rules. So a run refuses to start where that config defines one of canopy's agents (`shadowing`), and a
 private run also where it names a tool of the tracker's MCP server, since a rule there could reopen a write tool
 (DESIGN §22). Which files the runtime reads, and how they name an agent or a tool, is the implementation's.
+
+The runtime also takes the git checkout enclosing where an agent starts as the agent's project, and leaves all of it
+open: so a run whose agent starts in a directory canopy made, outside any worktree, refuses to start where a checkout
+encloses that directory (`enclosing_checkout`).
 """
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 from canopy.runtime.implementation import one, pick, two
@@ -40,6 +45,38 @@ def refusal(places: Iterable[Path], *, version: Version, tracker_server: str | N
         dict.fromkeys(found for place in places for found in project_config.naming_tools(place, tracker_server)),
     )
     return project_config.naming_tools_message(tracker_server, naming) if naming else None
+
+
+def enclosing_checkout(start: Path) -> Path | None:
+    """Return the git checkout the runtime would take as the project of an agent started in `start`, or None.
+
+    The runtime takes the nearest directory at or above where an agent starts that holds a `.git`, file or directory,
+    as the agent's project, and its rules on directories outside the project refuse nothing inside it. An agent that
+    starts in its own worktree finds the worktree's `.git` first. One that starts in a directory canopy made, a desk or
+    a reviewer's, finds whatever checkout encloses it: in a workspace that is itself a checkout, the whole workspace,
+    other runs' worktrees and canopy's state among it (TRUST_MODEL T4). `start` and each directory above it are looked
+    in as given and with their links resolved, as the runtime may walk either; `start` need not exist yet.
+    """
+    absolute, resolved = start.absolute(), start.resolve()
+    for directory in dict.fromkeys([absolute, *absolute.parents, resolved, *resolved.parents]):
+        if os.path.lexists(directory / ".git"):
+            return directory
+    return None
+
+
+def enclosed_message(start: Path, checkout: Path, what: str) -> str:
+    """Explain why `what`, whose agent would start in `start`, does not start inside the git checkout `checkout`.
+
+    Returns:
+        A message for the operator naming the checkout and what to do about it.
+    """
+    return (
+        f"canopy does not start {what} here: {checkout} is a git checkout enclosing {start}, where its agent would "
+        "start. The runtime would take that checkout as the agent's project, and its rules refuse nothing inside the "
+        "project, so the agent could reach all of it, other runs' worktrees and canopy's state among them (TRUST_MODEL "
+        "T4). Joint runs, epic plans and reviews need a workspace that no git checkout encloses: move the workspace "
+        f"out of {checkout}."
+    )
 
 
 def shadowing(root: Path, *, version: Version) -> list[Path]:

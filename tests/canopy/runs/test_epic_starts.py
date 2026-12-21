@@ -39,7 +39,7 @@ from tests.canopy.helpers import (
 )
 from tests.canopy.helpers import proposed as ticket_proposed
 from tests.canopy.scenario_helpers import Scenario, dispatches
-from tests.conftest import CanopyEnv, GitPool
+from tests.conftest import CanopyEnv, GitPool, git
 
 GOAL: Final = "Move sessions to the new store."
 PLAN: Final = """\
@@ -140,6 +140,19 @@ def test_a_planner_runs_with_no_prompt_and_none_of_the_operators_editor_or_termi
     [planner] = agent_runs(agent_log)
     *_, printed = planner["commands"]
     assert saw(printed["stdout"]) == AS_AN_AGENT
+
+
+def test_an_epic_plan_refuses_a_workspace_that_a_git_checkout_encloses(inline: Context, agent_log: Path) -> None:
+    """The runtime would take the workspace's checkout as the planner's project, all of it open (#2792)."""
+    git("init", "-q", cwd=inline.workspace.root)
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    with planner_does(plan=PLAN):
+        run_plan(started.run_id)
+    run = present(epic_runs.get_run(inline.conn, started.run_id))
+    assert f"{inline.workspace.root} is a git checkout enclosing" in json.loads(present(run.result_json))["harness"]
+    assert not agent_log.exists()  # the planner never started
+    assert epics.plans_of(inline.conn, 1) == []
 
 
 @pytest.mark.parametrize(
