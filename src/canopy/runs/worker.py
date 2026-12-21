@@ -711,7 +711,8 @@ def _record_reported(ctx: Context, run: db.ShownRun, outcome: Outcome) -> None:
     """Write what the run reported beside its result, in the transaction that closes it.
 
     That is its memory (§28), drafts (§29), and the follow-ups it filed (§18), with the event that tells the sinks of
-    them, and the event that tells them it left a check flaky (§23), so a run reconcile closed first writes none. So
+    them, the event that tells them it left a check flaky, and the note on the ticket that canopy did not rerun it
+    (§23), so a run reconcile closed first writes none. So
     are its answers to review findings (§21), but only from a run that ended `done` or `blocked`: one that did not
     finish its work cannot say what it fixed. Its answers to its checklists are recorded however it ended (§42): an item
     it was given and did not answer is counted unanswered. So is what it changed in each slot, as the harness read it
@@ -757,6 +758,13 @@ def _record_reported(ctx: Context, run: db.ShownRun, outcome: Outcome) -> None:
         )
         if flaky is not None:
             db.record_event(ctx.conn, flaky)
+    if outcome.kicks.notes:
+        # The worker's report says it left the check for a rerun, so the conversation says that none is coming (#2769).
+        body = (
+            f"A failed check was left as flaky, and canopy did not rerun it: {'; '.join(outcome.kicks.notes)}. Rerun "
+            "it, or reply that the failure is real."
+        )
+        conversation.note(ctx.conn, run.ticket_key, body, run_id=run_id)
 
 
 type _Doer = Callable[[Context, db.ShownRun, Sequence[_Slot], TextIO, logs.TickAdapter], Outcome]

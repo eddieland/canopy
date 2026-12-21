@@ -607,7 +607,7 @@ def _ci_flaky(e: Mapping[str, object]) -> _Shown:
         first = f":repeat: {what}; canopy pushed {', '.join(f'`{escape(r)}`' for r in kicked)} again to rerun it"
         aside = [_linked(e.get("note")) if e.get("note") else ""]
     else:
-        first = f":grey_question: {what}"
+        first = f":raising_hand: {what}"
         aside = ["rerun it, or `canopy reply` that it is real", _linked(e.get("note")) if e.get("note") else ""]
     return _Shown(
         [first, " · ".join(_pr(pr) for pr in _lines(e.get("prs"))), _quote("Why", e.get("estimate"))],
@@ -802,10 +802,15 @@ def _shown_blocks(shown: _Shown, page: object, *, fold: bool) -> list[Block]:
 def _needs_you(e: Mapping[str, object]) -> bool:
     """Whether an event needs the operator: the loop or a sink failing, a plan to approve, or a run's question.
 
+    So does a check left as flaky that canopy did not push again, which no one but them reruns. Unlike the others, a
+    batching sink holds it: the `flaky_rerun` item of the next tick goes at once.
+
     Returns:
         True when it does.
     """
     kind = e.get("kind")
+    if kind == "ci.flaky":
+        return not _lines(e.get("kicked"))
     return kind in _NEEDS_YOU or (kind in _ASKING and e.get("status") == "blocked")
 
 

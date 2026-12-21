@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Final
 from unittest import mock
 
-from canopy.core import contract
+from canopy.core import contract, records
 from canopy.core.vocab import ResumeReason, RunKind
 from canopy.infra.procs import SubprocessRunner
 from canopy.notify import message
@@ -67,6 +67,12 @@ def told(scenario: Scenario, kind: str = "ci.flaky") -> list[dict[str, object]]:
     return [json.loads(str(r["fields"])) for r in rows]
 
 
+def notes(scenario: Scenario) -> list[tuple[int | None, str]]:
+    """The notes canopy left on PROJ-1 as a run of it closed, each with its run."""
+    found = records.select(records.Message).where("subject_id = ? AND source = 'canopy' AND channel = 'run'", KEY)
+    return [(m.run_id, m.body) for m in found.order_by("id").all(scenario.conn)]
+
+
 def test_without_kicks_a_flaky_check_is_left_to_the_operator(scenario: Scenario, git_pool: GitPool) -> None:
     scenario.run(worker=pushes())
     before = git_pool.remote_head(BRANCH)
@@ -76,6 +82,7 @@ def test_without_kicks_a_flaky_check_is_left_to_the_operator(scenario: Scenario,
     assert left.status == "done"
     assert git_pool.remote_head(BRANCH) == before
     assert "kicked" not in contract.stored_object(left.row.result_json)
+    assert notes(scenario) == []
 
 
 def test_a_flaky_check_is_kicked_onto_the_base_until_the_head_has_had_its_kicks(
@@ -102,6 +109,7 @@ def test_a_flaky_check_is_kicked_onto_the_base_until_the_head_has_had_its_kicks(
         return scenario.run(resumes(ResumeReason.CI), worker=worker_does(result=json.dumps(leaves)))
 
     heads = [git_pool.remote_head(BRANCH)]
+    assert notes(scenario) == []
     for name in ("m1", "m2"):
         main_moves(git_pool, name)
         kicked = red_again()
@@ -122,6 +130,13 @@ def test_a_flaky_check_is_kicked_onto_the_base_until_the_head_has_had_its_kicks(
     assert spent.status == "done"
     assert git_pool.remote_head(BRANCH) == heads[-1]
     assert f"repo: not kicked: {BRANCH} has had 2 kick(s) since its work was pushed" in harness_note(spent)
+    # The worker's report reads as handled, so canopy's note after it says that no rerun is coming.
+    [(run_id, note)] = notes(scenario)
+    assert run_id == spent.id
+    assert note == (
+        f"A failed check was left as flaky, and canopy did not rerun it: {harness_note(spent)}. Rerun it, or reply "
+        "that the failure is real."
+    )
     scenario.tick(*waits(KEY, rationale="the operator reruns it"))
     last = scenario.ticket_state()["last_run"]
     assert last["flaky"] is True
