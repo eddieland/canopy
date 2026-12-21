@@ -151,7 +151,10 @@ def queue(conn: sqlite3.Connection, config: Config, ws: Workspace) -> Queue | No
             left_out[why or ELSEWHERE] = left_out.get(why or ELSEWHERE, 0) + 1
             continue
         entries.append(_entry(row, watch, repo, found.get(row.url, Canopy())))
-    entries.sort(key=lambda e: (-e.ownership, -e.risk, -e.value, e.waiting_since or "", e.url))
+    # Among equals the longest wait first, and a draft, which waits on no review, after every PR that waits.
+    entries.sort(
+        key=lambda e: (-e.ownership, -e.risk, -e.value, e.waiting_since is None, e.waiting_since or "", e.url),
+    )
     return Queue(
         entries=entries,
         left_out={why: left_out[why] for why in LEFT_OUT if why in left_out},

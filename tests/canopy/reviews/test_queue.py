@@ -129,12 +129,20 @@ def test_a_draft_and_failing_checks_buy_less_and_say_so(ranked: Context) -> None
     watched(conn, 3, checks_pending=2)
     watched(conn, 4)
     found = ranks(ranked)
-    assert [e.number for e in found.entries] == [4, 1, 2, 3]
+    assert [e.number for e in found.entries] == [4, 2, 3, 1]
     reasons = {e.number: e.reasons for e in found.entries}
     assert "a draft" in reasons[1]
     assert found.entries[1].waiting_since is None, "a draft is not waiting on a review"
     assert "checks failing" in reasons[2]
     assert "checks running" in reasons[3]
+
+
+def test_a_draft_ranks_after_a_pr_that_waits_among_equal_signals(ranked: Context) -> None:
+    conn = ranked.conn
+    # A named author's draft and a ready PR with passing checks: both value 2.
+    watched(conn, 1, draft=True, ready_at=None, author="sam")
+    watched(conn, 2)
+    assert [(e.number, e.value) for e in ranks(ranked).entries] == [(2, 2), (1, 2)]
 
 
 def test_a_pr_past_the_path_bound_is_large_whatever_its_lines(ranked: Context) -> None:
