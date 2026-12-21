@@ -34,7 +34,7 @@ from canopy.core import (
     ticket_models,
 )
 from canopy.core import spend as spending
-from canopy.core.items import fingerprint
+from canopy.core.items import fingerprint, grouped
 from canopy.core.vocab import ModelsRead, ReviewRunStatus, RunKind, RunStatus
 from canopy.runs import attachments, drafts, follow_ups, worker
 from canopy.runs import changes as changes_kept
@@ -95,11 +95,12 @@ from canopy.serve.transcript_views import raw_output, removed_after, session_tra
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from datetime import datetime
 
     from canopy.core.config import Policy
     from canopy.core.context import Context
+    from canopy.core.items import Item
     from canopy.serve import backend as served
     from canopy.serve.backend import Backend
     from canopy.serve.schema.transcript import RawOutput, Transcript
@@ -144,16 +145,18 @@ _KINDS: Final[dict[str, MessageKind]] = {
 
 
 def attention(backend: Backend, ctx: Context) -> list[AttentionItem]:
-    """The attention list, as `canopy status` shows it.
+    """The attention list, in the order `canopy status` shows it: by ticket (`items.grouped`, DESIGN §14).
 
-    A running run's question names the run (DESIGN §41): its ticket is the run's, or the review's when it has one.
+    A running run's question names the run (DESIGN §41): its ticket is the run's, or the review's when it has one, and
+    it is listed with that ticket's items.
 
     Returns:
         One item per entry, its subject split into a ticket key, a chore name, a PR, a task's or an epic's id, or a
         run's or a review's id, with the ticket's title, and its detail without control characters.
     """
+    items = backend.attention(ctx)
     found: list[AttentionItem] = []
-    for item in backend.attention(ctx):
+    for item in (i for group in grouped(items, _asking(ctx.conn, items)) for i in group.items):
         key = item.ticket_key
         chore = key.removeprefix(_CHORE) if key is not None and key.startswith(_CHORE) else None
         pr = key.removeprefix(_PR) if key is not None and key.startswith(_PR) else None
@@ -217,6 +220,23 @@ def _numbered(key: str | None, prefix: str) -> int | None:
     if key is None or not key.startswith(prefix) or not key.removeprefix(prefix).isdigit():
         return None
     return int(key.removeprefix(prefix))
+
+
+def _asking(conn: sqlite3.Connection, items: Iterable[Item]) -> dict[str, str]:
+    """The ticket each running run's question among `items` is about, by the run or review the item names.
+
+    Returns:
+        By `run:41` or `review:5`, its ticket's key; a review of a PR no ticket owns has none.
+    """
+    found: dict[str, str] = {}
+    for item in items:
+        run, review = _numbered(item.ticket_key, cards.RUN_PREFIX), _numbered(item.ticket_key, cards.REVIEW_PREFIX)
+        if item.ticket_key is None or (run is None and review is None):
+            continue
+        ticket = _asked_about(conn, run, review)
+        if ticket is not None:
+            found[item.ticket_key] = ticket
+    return found
 
 
 def _asked_about(conn: sqlite3.Connection, run: int | None, review: int | None) -> str | None:

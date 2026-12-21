@@ -1,8 +1,9 @@
 # The attention list
 
-`canopy status` or `attention.md`. Each item is a ticket and a reason, sometimes with the repository of the PR it is
-about, as `KEY (repo)`. An item disappears the first tick its cause is gone; only a chore's finding can be dismissed.
-The overseer may record other reasons; the detail says what it wants.
+`canopy status` or `attention.md`, grouped by ticket, most severe first. Each item is a reason, sometimes with the
+repository of the PR it is about, as `ready_to_merge (repo)`; a ticket's first item is the one that holds the others up.
+An item disappears the first tick its cause is gone; only a chore's finding can be dismissed. The overseer may record
+other reasons; the detail says what it wants.
 
 | Reason | What the human does |
 |---|---|

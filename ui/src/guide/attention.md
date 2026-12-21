@@ -1,7 +1,7 @@
 # Attention
 
-What needs you, worst first, as `canopy status` lists it. It's the home page, and on a good day it's empty: "Nothing
-needs you", and a little canopy swaying in a breeze.
+What needs you, by ticket, worst first, as `canopy status` lists it. It's the home page, and on a good day it's empty:
+"Nothing needs you", and a little canopy swaying in a breeze.
 
 Under the canopy, a short digest for the tab you leave open all day: `Today: 2 PRs opened · 5 runs ended`, then
 `Working now: 5`, the same number as the rail, with a link to [Workspace](/workspace), and when the last tick ran,
@@ -37,7 +37,10 @@ Pulp, it goes off in a starburst instead; see [Settings](settings#theme)), and
 if it was the one you had open, the row that took its place opens, so dismissing your way down a list of findings
 doesn't send you back to the top each time.
 
-The items come in four groups, in this order, and within a group the one open longest comes first:
+A ticket's items sit together, the later ones set in under the first, which is the one to act on: it's what the others
+wait behind. An approved PR with a flaky check lists `flaky rerun`, then `ready to merge`, because rerunning the check
+is what makes the second one true. The ticket with the worst item leads the list, and between two as bad, the one that
+has been that bad longest. How bad an item is comes in four kinds, in this order:
 
 1. **Broken**, in red: a run that `crashed`, ended `unpushed`, or left an `unknown result`; a `worker failed`; a
    ticket or PR at its `attempt limit` or `review limit`; a chore or review that failed; a run refused because the
@@ -52,7 +55,8 @@ The items come in four groups, in this order, and within a group the one open lo
    or a feedback plan to approve (`plan review`), replies a run drafted for you to send (`drafts waiting`), a review
    you asked for that's done with its draft unpublished (`review waiting`), a review you staged on GitHub, or whose
    post never said how it went (`review unsettled`), and a running worker, planner, or reviewer asking you something
-   it works around meanwhile (`run question`).
+   it works around meanwhile (`run question`). A failed check a worker judged flaky is here too (`flaky rerun`), once
+   canopy won't rerun it for you: rerun it, or reply that it's real.
 3. **Other**: things worth knowing that aren't on fire, such as a PR that `needs reviewer` or is `ready to merge`, a
    lesson a worker proposed for [memory](memory), or a worker's report of follow-up tickets canopy couldn't record
    (`follow up unrecorded`), until its ticket is done or forgotten. The follow-ups it did record never land here:

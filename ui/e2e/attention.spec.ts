@@ -15,24 +15,25 @@ test.beforeEach(async ({ page }) => {
     await signIn(page)
 })
 
-test('the list is most severe first, and the most severe ticket opens beside it', async ({ page }) => {
+test('the list is by ticket, most severe first, and the most severe ticket opens beside it', async ({ page }) => {
     await page.goto('attention')
     await settled(page)
     const rows = page.getByTestId('attention-list').getByRole('link')
-    // Broken work, what waits on the operator, the rest by how long it has been open, then a chore's finding.
+    // Broken work, what waits on the operator, the rest by how long it has been open, then a chore's finding; a
+    // ticket's items stay together, ABC-099's PR that waits on a reviewer with the plan and drafts it waits behind.
     await expect(rows).toHaveCount(13)
     const reasons = [
         'worker failed',
         'plan review',
         'epic changed',
         'review waiting',
-        'drafts waiting',
-        'awaiting reply',
         'plan review',
+        'drafts waiting',
+        'needs reviewer',
+        'awaiting reply',
         'awaiting reply',
         'run question',
         'repo missing',
-        'needs reviewer',
         'task ticket unrecorded',
         'lodash-advisory',
     ]
@@ -43,9 +44,13 @@ test('the list is most severe first, and the most severe ticket opens beside it'
     await expect(rows.first().getByTitle('worker_failed')).toHaveText('worker failed')
     // A finding's id is the agent's text: its chip says `finding`, and the id sits beside its chore.
     await expect(rows.nth(12).getByText('finding', { exact: true })).toBeVisible()
+    // A ticket's title is said once, over its first item; the others still name its key.
+    await expect(rows.nth(4)).toContainText('Debounce search input')
+    await expect(rows.nth(5)).toContainText('ABC-099 (web)')
+    await expect(rows.nth(5)).not.toContainText('Debounce search input')
     // An item about a ticket names it by its title too; a repository's has none to name.
     await expect(rows.first()).toContainText('Fix the flaky checkout test')
-    await expect(rows.nth(9).getByText('untitled')).toHaveCount(0)
+    await expect(rows.nth(10).getByText('untitled')).toHaveCount(0)
 
     await expect(rows.first()).toHaveAttribute('aria-current', 'page')
     const detail = page.getByTestId('attention-detail')

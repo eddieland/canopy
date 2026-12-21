@@ -7,14 +7,56 @@ that deliver it (`canopy.notify`).
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import IntEnum
 from typing import Final
 
 from canopy.core import db
 
 #: An attention item is a decision whose action is this prefix and its reason (D020).
 ACTION_PREFIX: Final = "attention:"
+
+#: The reasons that say something broke: a run, a run refused its model, a chore, a review, or the loop itself. The web
+#: UI colors them so (`FAILED` in `ui/src/lib/attention.ts`): a reason added here is added there.
+BROKEN_REASONS: Final[AbstractSet[str]] = frozenset(
+    {
+        "attempt_limit",
+        "canopy_unavailable",
+        "chore_failed",
+        "crashed",
+        "disk_low",
+        "model_list_failed",
+        "model_missing",
+        "review_failed",
+        "review_limit",
+        "unknown_result",
+        "unpushed",
+        "worker_failed",
+    },
+)
+#: The reasons that wait on the operator, the work they are about standing still until they act: a question, a plan, a
+#: review's go-ahead, or a flaky check to rerun. With `_ASKS`, the web UI's `WAITING`.
+_HOLDS: Final[AbstractSet[str]] = frozenset(
+    {
+        "awaiting_reply",
+        "epic_changed",
+        "epic_drift",
+        "flaky_rerun",
+        "plan_review",
+        "review_late",
+        "review_rebuttal",
+        "run_question",
+        "untrusted_artifact_comment",
+        "untrusted_review",
+    },
+)
+#: The reasons that wait on the operator and hold nothing else up: drafts to send, publish, or settle.
+_ASKS: Final[AbstractSet[str]] = frozenset({"drafts_waiting", "review_unsettled", "review_waiting"})
+#: The reasons that come last of a ticket's: a PR done for now, which its other items hold up, and a warning.
+_PARKED: Final[AbstractSet[str]] = frozenset({"needs_reviewer", "ready_to_merge", "ticket_changed"})
 
 
 @dataclass(frozen=True)
@@ -33,11 +75,89 @@ class Item:
     since: str
     repo: str | None = None
     finding: bool = False
+    #: Whether it is about a PR whose latest reviewed commit has a `high` review, or that PR's ticket (DESIGN §21).
+    high: bool = False
 
     @property
     def subject(self) -> str:
         """What the item is about, for display: `PROJ-1`, `api`, or `PROJ-1 (api)`."""
         return subject(self.ticket_key, self.repo)
+
+
+class Severity(IntEnum):
+    """How much an item needs the operator, the worst first: the order the list's groups come in (DESIGN §14)."""
+
+    BROKEN = 0
+    WAITING = 1
+    OTHER = 2
+    FINDING = 3
+
+
+@dataclass(frozen=True)
+class Group:
+    """Every item about one ticket, or about one chore, repository, or other subject, the one to act on first first."""
+
+    #: What its items are about: `PROJ-1`, `chore:deps`, `api`, or `workspace` for those about none of them.
+    about: str
+    #: Whether they are a chore's findings, which are a group of their own apart from its other items.
+    finding: bool
+    items: Sequence[Item]
+
+
+def grouped(items: Iterable[Item], tickets: Mapping[str, str] | None = None) -> list[Group]:
+    """Group the attention list by what its items are about, as `canopy status` and the web UI list it (DESIGN §14).
+
+    A ticket's items come together, whatever their repository, with the one the others wait behind first: what broke,
+    then what stands still until the operator acts, then drafts of theirs, then the rest, and a PR that waits on its
+    reviewer or its merge last. The groups come by their most severe item, a PR with a `high` review first among equals
+    (§21), then by which has had an item that severe open longest.
+
+    `tickets` gives the ticket of an item that names something else, such as a run's question, to list it with that
+    ticket's own.
+
+    Returns:
+        The groups, chores' findings last.
+    """
+    about: dict[tuple[str, bool], list[Item]] = {}
+    for item in items:
+        name = item.ticket_key or item.repo or "workspace"
+        about.setdefault(((tickets or {}).get(name, name), item.finding), []).append(item)
+    groups = [Group(name, finding, sorted(found, key=_within)) for (name, finding), found in about.items()]
+    return sorted(groups, key=_among)
+
+
+def severity(item: Item) -> Severity:
+    """How much `item` needs the operator.
+
+    Returns:
+        A chore's finding is `FINDING`, whatever its reason; a reason of neither kind above is `OTHER`.
+    """
+    if item.finding:
+        return Severity.FINDING
+    if item.reason in BROKEN_REASONS:
+        return Severity.BROKEN
+    return Severity.WAITING if item.reason in _HOLDS or item.reason in _ASKS else Severity.OTHER
+
+
+def _within(item: Item) -> tuple[Severity, bool, bool, datetime, str, str]:
+    """Where `item` comes among those of its group.
+
+    Returns:
+        A key that sorts the item the others wait behind first, and of equals the one open longest.
+    """
+    parked, asks = item.reason in _PARKED, item.reason in _ASKS
+    return severity(item), asks, parked, db.parse_time(item.since), item.reason, item.repo or ""
+
+
+def _among(group: Group) -> tuple[Severity, bool, datetime, str]:
+    """Where `group` comes on the list.
+
+    Returns:
+        A key that sorts by its worst item, then a `high` review, then the longest it has had one that severe.
+    """
+    worst = severity(group.items[0])
+    since = min(db.parse_time(i.since) for i in group.items if severity(i) is worst)
+    return worst, not any(i.high for i in group.items), since, group.about
 
 
 def subject(ticket_key: str | None, repo: str | None) -> str:

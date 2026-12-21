@@ -605,8 +605,15 @@ commands only the overseer runs, though each still answers its own `--help`.
 ## 14. Attention list
 
 After every tick the list is rendered to `<state_dir>/attention.md`, readable only by the operator, one line per item
-grouped by reason. Items disappear when their cause is gone; none is dismissed by hand. `canopy status` prints it
-too, with the loop's state and the running and recent runs.
+grouped by ticket. Items disappear when their cause is gone; none is dismissed by hand. `canopy status` prints it
+too, with the loop's state and the running and recent runs, and the web UI lists it in the same order.
+
+A ticket's items come together, whatever their repository, the one that holds the others up first: a run that broke,
+then what stands still until the operator acts, `flaky_rerun` among them, then drafts of theirs, then the rest, and a
+PR waiting on its reviewer or its merge last. Tickets come by their worst item, then by which has had one that severe
+open longest; an item about a chore, a repository, or the workspace is grouped as one about a ticket is, and chores'
+findings come last. Why: by reason, `ready_to_merge` reads as all there is while the item its merge waits on is under
+another heading.
 
 The operator can hide a ticket, with `canopy hide KEY` or in the web UI, for a duration or until they take it back.
 While the hide holds, none of the ticket's items is listed or notified, those raised later included. It changes only
@@ -633,8 +640,8 @@ raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`,
 `review_waiting` and `review_unsettled` (§34),
 `upkeep_failed` (§26), `task_ticket_unrecorded` (§36), `untrusted_artifact_comment` (§38), `unobserved_pr` (§37), and
 `epic_drift` (§43). An item about one unit names its repository, shown as `KEY (repo)`. An item about a PR whose
-latest reviewed commit has a `high` review (§21), or about its ticket, comes first: within its reason on the list, and
-in a notification.
+latest reviewed commit has a `high` review (§21), or about its ticket, comes first: among the tickets as severe on the list,
+and in a notification.
 
 **Raised by the harness.** Every tick, after reconcile, for a ticket not done, its latest run's status maps to a
 reason: `crashed`, `unpushed`, `unknown_result` (for `unknown` or `timeout`), or `worker_failed` (for `failed`). The
