@@ -139,6 +139,16 @@ describe('EpicSubmitForm', () => {
         )
     })
 
+    it("says its tickets go in the tracker epic's project until another is named", async () => {
+        await renderForm(['web'])
+        write(GOAL, '', 'ABC-90')
+        expect(screen.getByRole('status').textContent).toContain(
+            "Its tickets are filed in ABC, the tracker epic's project, unless you name another.",
+        )
+        write(GOAL, 'WEB', 'ABC-90')
+        expect(screen.getByRole('status').textContent).toContain('With no project it files no tickets.')
+    })
+
     it('submits the goal in a workspace of one, naming no repository, then says so and opens the epic', async () => {
         const { router } = await renderForm(['web'])
         expect(screen.queryByRole('button', { name: /^Its plan reads/u })).toBeNull()
