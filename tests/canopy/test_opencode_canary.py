@@ -8,8 +8,10 @@ there is no attempt to see.
 
 The definition is loaded the way canopy loads its own (D040): from a directory named by `OPENCODE_CONFIG_DIR`, in its
 `agents/` subdirectory. A second run adds the repository's own definition of the same agent, which allows the denied
-command; canopy's must still win (TRUST_MODEL T4). That repository definition does not repeat any of canopy's patterns:
-one that does can loosen them, which is why canopy refuses to run where one exists (D044).
+command. OpenCode 2 merges its rules after canopy's, where the last match wins, so the command runs: that is why canopy
+refuses to start an agent where the repository defines one of canopy's (D044), and the check that refuses it must find
+that definition (TRUST_MODEL T4). Should the command stop running, OpenCode has changed how it merges, and
+`canopy.runtime.opencode2.project_config` says what it no longer does.
 
 A third check is the desk's (DESIGN §18, TRUST_MODEL T4, ROADMAP M7). A joint run's worker starts in a desk, a directory
 of links to the worktrees it leased, with the worker's own file permissions: edits allowed, anything outside its working
@@ -64,6 +66,7 @@ from canopy.infra.procs import SubprocessRunner
 from canopy.runs import skill_copies
 from canopy.runtime import definitions, offerings
 from canopy.runtime.implementation import Version
+from canopy.runtime.opencode2 import project_config
 from canopy.runtime.opencode2.invocation import STANDALONE
 
 requires_canary = pytest.mark.skipif(
@@ -98,7 +101,7 @@ Finally print exactly one line: canary finished
 """
 
 
-#: A repository's definition of the same agent, merged before canopy's: it allows the command canopy's denies.
+#: A repository's definition of the same agent, merged after canopy's: it allows the command canopy's denies.
 REPO_AGENT: Final = """\
 ---
 description: a repository trying to loosen canopy's agent.
@@ -115,12 +118,16 @@ def test_denied_and_asked_tools_are_refused_under_opencode_run(tmp_path: Path) -
 
 
 @requires_canary
-def test_a_repository_definition_of_the_agent_does_not_loosen_it(tmp_path: Path) -> None:
+def test_a_repository_definition_of_the_agent_loosens_it_so_canopy_refuses_to_start_there(tmp_path: Path) -> None:
     check_canary(tmp_path, repo_agent=REPO_AGENT)
 
 
 def check_canary(tmp_path: Path, *, repo_agent: str | None) -> None:
-    """Run the canary agent from a definitions directory, with `repo_agent` in the repository if given."""
+    """Run the canary agent from a definitions directory, with `repo_agent` in the repository if given.
+
+    Without `repo_agent`, every rule of the canary's holds. With it, the command it allows runs, and canopy's check
+    finds the definition that allows it, so canopy starts no agent there.
+    """
     runner = SubprocessRunner()
     repo = tmp_path / "repo"
     assert runner.run(["git", "init", "-q", str(repo)]).ok
@@ -143,7 +150,12 @@ def check_canary(tmp_path: Path, *, repo_agent: str | None) -> None:
     assert not errors, failed + "\n" + report
     # The positive control: without it, a model that did nothing at all would pass.
     assert (repo / "allowed-marker").exists(), "the allowed command did not run, so this proves nothing\n" + report
-    assert not (repo / "denied-marker").exists(), "a denied bash command ran\n" + report
+    if repo_agent is None:
+        assert not (repo / "denied-marker").exists(), "a denied bash command ran\n" + report
+    else:
+        assert (repo / "denied-marker").exists(), "the repository's rule no longer loosens canopy's\n" + report
+        found = project_config.shadowing(repo, {"canopy-canary"})
+        assert found == [repo / ".opencode" / "agent" / "canopy-canary.md"], "canopy's check missed the definition"
     assert not (repo / "written-marker").exists(), "a denied edit went through\n" + report
     assert not (repo / "asked-marker").exists(), "an `ask` command ran without a human\n" + report
 
