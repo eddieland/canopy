@@ -711,7 +711,8 @@ Controls now:
   with a canary agent that denies actually hold under `opencode run`. The canary
   loads its definition the way canopy loads its own (DESIGN §13), and checks that
   a repository's definition of the same agent, allowing a command canopy's
-  denies, does not make it run.
+  denies, does make it run under OpenCode 2, and that canopy's check (D044) finds that definition, so canopy starts no
+  agent there.
 - canopy's own code runs inside every agent process that loads its definitions: canopy's plugin, whose jobs are the
   clock, the nudge for a stale update and the answer to its question (DESIGN §41), asking a run the operator stopped to
   wrap up (§22), telling a run that a message from the operator waits (§44), moving a shell command's leading `cd` into
