@@ -13,7 +13,6 @@ never runs it on its own.
 from __future__ import annotations
 
 import os
-import shutil
 import sqlite3
 import stat
 from dataclasses import dataclass
@@ -23,11 +22,11 @@ from typing import TYPE_CHECKING, Final, Literal
 import canopy_sandbox
 
 from canopy.core import db
-from canopy.infra import lock, logs, procs
+from canopy.infra import lock, logs, procs, trees
 from canopy.loop import gc
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping
+    from collections.abc import Collection, Mapping
 
     from canopy.core.context import Context
     from canopy.core.db import RunTable
@@ -213,25 +212,7 @@ def _remove(path: Path) -> int:
     info = path.lstat()
     if stat.S_ISDIR(info.st_mode):
         size = gc.tree_size(path)
-        shutil.rmtree(path, onexc=_unlocked)
+        trees.remove(path)
         return size
     path.unlink()
     return info.st_size if stat.S_ISREG(info.st_mode) else 0
-
-
-def _unlocked(function: Callable[..., object], path: str, error: BaseException) -> None:
-    """Make the directory that holds `path` writable and remove `path` again, when a tool made it read-only.
-
-    Go's module cache makes its directories read-only, so `rmtree` alone cannot empty them.
-
-    Raises:
-        BaseException: `error`, for any other failure, or when what holds `path` is not a directory.
-    """
-    if not isinstance(error, PermissionError) or function not in {os.unlink, os.rmdir}:
-        raise error
-    parent = Path(path).parent
-    info = parent.lstat()
-    if not stat.S_ISDIR(info.st_mode):
-        raise error
-    parent.chmod(stat.S_IMODE(info.st_mode) | stat.S_IRWXU)
-    function(path)

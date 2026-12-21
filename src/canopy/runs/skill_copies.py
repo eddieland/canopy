@@ -9,18 +9,23 @@ names them (`canopy.core.run_offers`). canopy's plugin, told where the copies ar
 in place of the skill it copied, so what the agent loads, reads, and runs is the copy, and what it changes there is
 removed with the next run's copies.
 
-A copy is of the skill's directory as it is: a link inside it stays a link, so what it names outside the run is still
+A copy is the run's to change and the next run's to remove, so it is its owner's to write whatever the skill's mode,
+which canopy's own skills, in its read-only snapshot, would otherwise give it (#2770). A copy is of the skill's
+directory as it is otherwise: a link inside it stays a link, so what it names outside the run is still
 refused, and a directory past `MAX_FILES` or `MAX_BYTES` is not copied, so the run has that skill's `SKILL.md` alone,
 as before.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from canopy.infra import trees
 from canopy.runs import attachments
 from canopy.runtime.definitions import MAX_SKILL_NAME, SKILL_NAME_RE
 
@@ -70,9 +75,11 @@ def place(directory: Path, offer: AgentOffer, *, within: Iterable[Path], log: lo
         try:
             directory.mkdir(mode=0o700, exist_ok=True)
             shutil.copytree(source, directory / name, symlinks=True)
+            _make_writable(directory / name)
         except OSError as e:
             log.warning("skill not copied for the run", extra={"skill": name, "reason": str(e)})
-            shutil.rmtree(directory / name, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                trees.remove(directory / name)
             continue
         copied.append(name)
     return copied
@@ -105,3 +112,15 @@ def _over_limits(source: Path) -> str | None:
             if size > MAX_BYTES:
                 return f"more than {MAX_BYTES // (1024 * 1024)} MiB"
     return None
+
+
+# Give the copy at `root` its owner's write permission throughout, a directory's search permission too, never following
+# a link: a copy keeps its source's mode, and canopy's own skills come from its read-only snapshot.
+def _make_writable(root: Path) -> None:
+    for parent, dirs, names in os.walk(root, followlinks=False):
+        for entry in [Path(parent), *(Path(parent) / n for n in [*dirs, *names])]:
+            info = entry.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                continue
+            extra = stat.S_IRWXU if stat.S_ISDIR(info.st_mode) else stat.S_IRUSR | stat.S_IWUSR
+            entry.chmod(stat.S_IMODE(info.st_mode) | extra)

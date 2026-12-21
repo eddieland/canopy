@@ -11,12 +11,12 @@ a directory named for a ticket included, is the operator's and is left alone.
 from __future__ import annotations
 
 import os
-import shutil
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
 from canopy.core.workspace import DESKS_DIR
+from canopy.infra import trees
 
 MARKER: Final = ".canopy-desk"
 
@@ -72,8 +72,8 @@ def remove(desk: Path) -> bool:
     """
     if not is_desk(desk):
         return False
-    # rmtree unlinks the worktree links rather than descending into them.
-    shutil.rmtree(desk)
+    # It unlinks the worktree links rather than descending into them, and empties a directory a copy made read-only.
+    trees.remove(desk)
     return True
 
 
