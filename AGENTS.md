@@ -154,7 +154,8 @@ If code and the design disagree, the design doc wins until a decision entry says
   tests in parallel (dev only), `rich` for terminal output (D043), `fastapi` and `uvicorn` for the web UI's server
   (D074, only in `canopy.serve`), `tomlkit` for its edits to the private config (D129, only in `canopy.serve`), and
   `httpx2` for its test client (D079) and, only in the workspace member `canopy-http`, for every HTTP request the
-  programs canopy ships make (D130), `syrupy` for snapshot tests (dev only), `jsonschema` to hold an MCP tool's
+  programs canopy ships make (D130), `syrupy` for snapshot tests (dev only), `markdown-it-py` to render a Markdown
+  artifact with its raw HTML off (only in the workspace member `canopy-artifacts`), `jsonschema` to hold an MCP tool's
   result to its output schema (dev only), `brash` to run the codemods, and `libcst` with it for canopy's own
   (dev only, in `codemods/`), and `opentelemetry-sdk` for telemetry (D132, only in `canopy.infra`).
 

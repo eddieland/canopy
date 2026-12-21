@@ -52,10 +52,15 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 [tool.hatch.build.targets.wheel]
 packages = ["src/canopy_artifacts"]
 
-# click for its command line (D025), pydantic for its tools' arguments (D026), canopy-mcp for the protocol (D124), and
-# nothing from canopy: canopy names it in its runtime's MCP config and never imports it, so what workers publish stays
-# out of the journal (D041, §38).
+# click for its command line (D025), pydantic for its tools' arguments (D026), canopy-mcp for the protocol (D124),
+# markdown-it-py to read a Markdown page's text as Louvre shows it, and nothing from canopy: canopy names it in its
+# runtime's MCP config and never imports it, so what workers publish stays out of the journal (D041, §38).
 # Set here, not in [project], so that each canopy package it requires is pinned to its own version: a release
 # is built and published as one (D046).
 [tool.hatch.metadata.hooks.uv-dynamic-versioning]
-dependencies = ["eddieland-canopy-mcp=={{ version }}", "click>=8.5.1", "pydantic>=2.14.4"]
+dependencies = [
+  "eddieland-canopy-mcp=={{ version }}",
+  "click>=8.5.1",
+  "markdown-it-py>=4.2.0",
+  "pydantic>=2.14.4",
+]
