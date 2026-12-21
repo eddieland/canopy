@@ -335,16 +335,10 @@ def _print_replies(ctx: Context) -> None:
 
 def _print_attention(items: Sequence[attention.Item]) -> None:
     click.echo(f"\nAttention ({len(items)}):")
-    reasons = [i for i in items if not i.finding]
-    for group in sorted({i.reason for i in reasons}):
-        click.echo(f"  {group}")
-        for item in (i for i in reasons if i.reason == group):
-            click.echo(f"    {item.subject}  {attention.age(item.since)}  {_flat(item.detail)}")
-    findings = [i for i in items if i.finding]
-    for chore in sorted({i.subject for i in findings}):
-        click.echo(f"  {chore} findings")
-        for item in (i for i in findings if i.subject == chore):
-            click.echo(f"    {item.reason}  {attention.age(item.since)}  {_flat(item.detail)}")
+    for group in attention.grouped(items):
+        click.echo(f"  {group.about}{' findings' if group.finding else ''}")
+        for item in group.items:
+            click.echo(f"    {attention.named(item)}  {attention.age(item.since)}  {_flat(item.detail)}")
     if not items:
         click.echo("  nothing needs you")
 

@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import starmap
 from pathlib import Path
@@ -28,30 +29,68 @@ def item(key: str, reason: str, detail: str, age: timedelta) -> attention.Item:
     return attention.Item(key, reason, detail, db.format_time(NOW - age))
 
 
-def test_render_groups_by_reason() -> None:
+def test_render_groups_by_ticket() -> None:
+    """Each ticket's items together, the ticket with the worst first, and a chore's findings last (#2769)."""
     items = [
-        item("PROJ-1", "crashed", "run 3 ended crashed", timedelta(hours=2)),
-        item("PROJ-2", "needs_author", "https://example.test/pr/2\nsecond line", timedelta(days=1, hours=3)),
+        item("PROJ-1", "needs_author", "https://example.test/pr/2\nsecond line", timedelta(days=1, hours=3)),
+        replace(item("PROJ-4", "ready_to_merge", "is approved", timedelta(hours=2)), repo="api"),
         item("PROJ-4", "crashed", "run 5 ended crashed", timedelta(seconds=40)),
+        replace(item("chore:deps", "CVE-1", "an advisory", timedelta(days=3)), finding=True),
+        item("chore:deps", "chore_failed", "timed out", timedelta(minutes=5)),
+        attention.Item(None, "connector_failed", "jira", db.format_time(NOW)),
     ]
     assert attention.render(items, NOW) == (
         "# canopy attention\n"
         "\n"
-        "3 items, updated 2026-09-24 12:00 UTC. An item leaves this list when its cause is gone.\n"
+        "6 items, updated 2026-09-24 12:00 UTC. An item leaves this list when its cause is gone.\n"
         "\n"
-        "## crashed\n"
+        "## chore:deps\n"
         "\n"
-        "- PROJ-1, 2h: run 3 ended crashed\n"
-        "- PROJ-4, 40s: run 5 ended crashed\n"
+        "- chore_failed, 5m: timed out\n"
         "\n"
-        "## needs_author\n"
+        "## PROJ-4\n"
         "\n"
-        "- PROJ-2, 1d: https://example.test/pr/2 second line\n"
+        "- crashed, 40s: run 5 ended crashed\n"
+        "- ready_to_merge (api), 2h: is approved\n"
+        "\n"
+        "## PROJ-1\n"
+        "\n"
+        "- needs_author, 1d: https://example.test/pr/2 second line\n"
+        "\n"
+        "## workspace\n"
+        "\n"
+        "- connector_failed, 0s: jira\n"
+        "\n"
+        "## chore:deps findings\n"
+        "\n"
+        "- an advisory, 3d (CVE-1)\n"
     )
 
 
 def test_render_empty() -> None:
     assert attention.render([], NOW) == "# canopy attention\n\nNothing needs you. Updated 2026-09-24 12:00 UTC.\n"
+
+
+def test_a_tickets_items_come_with_the_one_that_holds_the_others_up_first() -> None:
+    """The approved PR of #2769, whose failed check waited on the operator, buried under what waited behind it."""
+    stuck = [
+        item("PROJ-1", "ready_to_merge", "", timedelta(days=9)),
+        item("PROJ-1", "work_remains", "", timedelta(days=3)),
+        item("PROJ-1", "drafts_waiting", "", timedelta(days=5)),
+        item("PROJ-1", "flaky_rerun", "", timedelta(days=2)),
+    ]
+    parked = [item(f"PROJ-{n}", "needs_reviewer", "", timedelta(days=20 + n)) for n in range(2, 5)]
+    first, *rest = attention.grouped([*parked, *stuck])
+    assert first.about == "PROJ-1"
+    assert [i.reason for i in first.items] == ["flaky_rerun", "drafts_waiting", "work_remains", "ready_to_merge"]
+    assert [g.about for g in rest] == ["PROJ-4", "PROJ-3", "PROJ-2"]
+
+
+def test_a_high_impact_ticket_comes_first_among_those_as_severe() -> None:
+    high = replace(item("PROJ-3", "needs_reviewer", "", timedelta(hours=1)), high=True)
+    older = item("PROJ-2", "needs_reviewer", "", timedelta(days=2))
+    broken = item("PROJ-1", "crashed", "", timedelta(minutes=1))
+    assert [g.about for g in attention.grouped([high, older, broken])] == ["PROJ-1", "PROJ-3", "PROJ-2"]
 
 
 def recorded(*items: tuple[str, str]) -> list[Called]:
@@ -63,7 +102,7 @@ def test_every_tick_rewrites_attention_md(scenario: Scenario, canopy_env: Canopy
     path = canopy_env.state_dir / "attention.md"
     scenario.tick(*recorded(("PROJ-3", "needs_author")), dry_run=True)
     text = path.read_text()
-    assert "## needs_author\n\n- PROJ-3, " in text
+    assert "## PROJ-3\n\n- needs_author, " in text
     assert text.endswith(": PROJ-3 detail\n")
     assert path.stat().st_mode & 0o777 == 0o600
 
@@ -178,7 +217,7 @@ def test_a_failed_tick_leaves_the_list_and_notifies_nothing_new(
 ) -> None:
     scenario.tick(*recorded(("PROJ-3", "needs_author")))
     scenario.tick(result="gave up", code=1)
-    assert "- PROJ-3, " in (canopy_env.state_dir / "attention.md").read_text()
+    assert "- needs_author, " in (canopy_env.state_dir / "attention.md").read_text()
     assert len(messages(notified)) == 1
 
 

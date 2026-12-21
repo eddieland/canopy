@@ -12,6 +12,8 @@ from unittest import mock
 import pytest
 
 from canopy.core import cards, gc_passes, run_models
+from canopy.core.context import Context
+from canopy.core.items import Item
 from canopy.core.run_models import Due
 from canopy.core.vocab import ModelsRead
 from canopy.runtime import transcript
@@ -425,3 +427,17 @@ def test_a_running_runs_card_asks_its_question_and_the_operator_answers_it_by_le
     assert json.loads((answers / cards.ANSWER_FILE).read_text())["letter"] == "B"
     ended = c.post("/api/runs/39/answers", json={"letter": "A", "asked_at": asked}, headers=headers)
     assert ended.json()["detail"]["guard"] == "ended"
+
+
+def test_a_running_runs_question_is_listed_with_its_tickets_other_items(backend: Backend) -> None:
+    """The item names its run, and the page groups by the run's ticket (DESIGN §14)."""
+    shown = backend.attention
+    parked = Item("ABC-101", "needs_reviewer", "waits on a reviewer", "2026-10-01T00:00:00.000Z")
+
+    def also_parked(ctx: Context) -> list[Item]:
+        return [parked, *shown(ctx)]
+
+    with mock.patch.object(backend, "attention", also_parked):
+        listed = [(i["ticket_key"], i["reason"]) for i in client(None, backend).get("/api/attention").json()]
+    at = listed.index(("ABC-101", "run_question"))
+    assert listed[at + 1] == ("ABC-101", "needs_reviewer")

@@ -530,7 +530,7 @@ def test_findings_not_listed_are_no_item_on_the_attention_list() -> None:
     page = attention.render([], datetime(2026, 10, 18, tzinfo=UTC), {"chore:x": 3})
     assert page == (
         "# canopy attention\n\nNothing needs you. Updated 2026-10-18 00:00 UTC.\n\n"
-        "## chore:x\n\n- 3 more findings not listed, past the chore's max_findings\n"
+        "## chore:x findings\n\n- 3 more findings not listed, past the chore's max_findings\n"
     )
 
 
@@ -554,7 +554,8 @@ def test_findings_reach_the_attention_list_and_are_notified_once(
     tick(*waits(KEY))
     page = (canopy_env.state_dir / "attention.md").read_text()
     assert (
-        "## chore:build-health\n\n- test_retry fails one run in five https://ci.example.test/job/checkout/90, " in page
+        "## chore:build-health findings\n\n- test_retry fails one run in five https://ci.example.test/job/checkout/90, "
+        in page
     )
     assert page.endswith("(flaky/checkout/test_retry)\n")
     [message] = messages(notified)
@@ -772,7 +773,7 @@ def test_deleting_a_chore_clears_its_items(
     conn = canopy_env.journal()
     run_inline(conn, {"status": "failed", "findings": []})
     tick()
-    assert "## chore_failed" in (canopy_env.state_dir / "attention.md").read_text()
+    assert "## chore:build-health\n\n- chore_failed, " in (canopy_env.state_dir / "attention.md").read_text()
     canopy_env.write_user(canopy_env.user_file.read_text().split("\n[chores.build-health]")[0])
     tick()
     assert "Nothing needs you." in (canopy_env.state_dir / "attention.md").read_text()

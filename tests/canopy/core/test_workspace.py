@@ -424,7 +424,7 @@ def test_a_dry_run_tick_reads_every_pool_and_lists_repositories(
     ]
     [item] = attention.current(conn)
     assert (item.ticket_key, item.reason, item.repo, item.subject) == (None, "repo_missing", "docs", "docs")
-    assert "- docs, " in (ws.state_dir / "attention.md").read_text()
+    assert "## docs\n\n- repo_missing, " in (ws.state_dir / "attention.md").read_text()
 
 
 def test_items_about_two_repositories_are_two_items(ws_scenario: Scenario, ws: Ws, tmp_path: Path) -> None:

@@ -18,6 +18,7 @@ import {
     oldestWaiting,
     pullRequestOf,
     reviewOf,
+    sameTicket,
     severity,
     shownDetail,
 } from './attention'
@@ -90,6 +91,8 @@ describe('severity', () => {
         expect(severity(item('a', 'review_rebuttal', '2026-10-08T12:00:00Z'))).toBe('waiting')
         expect(severity(item('a', 'review_late', '2026-10-08T12:00:00Z'))).toBe('waiting')
         expect(severity(item('a', 'run_question', '2026-10-08T12:00:00Z'))).toBe('waiting')
+        // A flaky check canopy will not rerun stands red until the operator does.
+        expect(severity(item('a', 'flaky_rerun', '2026-10-08T12:00:00Z'))).toBe('waiting')
         expect(severity(item('a', 'needs_reviewer', '2026-10-08T12:00:00Z'))).toBe('other')
         expect(severity(item('a', 'repo_missing', '2026-10-08T12:00:00Z'))).toBe('other')
         // A finding's reason is the chore's own id, which may collide with a ticket reason: it is a finding first.
@@ -107,6 +110,17 @@ describe('bySeverity', () => {
             item('older-failure', 'worker_failed', '2026-10-08T10:50:00Z'),
         ])
         expect(sorted.map((i) => i.id)).toEqual(['older-failure', 'newer-failure', 'question', 'review', 'finding'])
+    })
+})
+
+describe('sameTicket', () => {
+    it("is true of an item under another of its ticket's, and of none about no ticket", () => {
+        const first = item('ABC-1', 'flaky_rerun', '2026-10-08T12:00:00Z')
+        expect(sameTicket({ ...first, reason: 'ready_to_merge' }, first)).toBe(true)
+        expect(sameTicket(item('ABC-2', 'ready_to_merge', '2026-10-08T12:00:00Z'), first)).toBe(false)
+        expect(sameTicket(first, undefined)).toBe(false)
+        const finding = item('a', 'lodash-advisory', '2026-10-08T12:00:00Z', true)
+        expect(sameTicket(finding, finding)).toBe(false)
     })
 })
 

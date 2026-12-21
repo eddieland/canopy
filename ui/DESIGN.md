@@ -927,7 +927,7 @@ reader, so no table repeats them.
   keeps the slots in that state and the pools with one, under `broken` the pools treehouse could not read too. A pool's
   header still counts all its slots. The page's description is the pools' state, with how fresh its read is, since it
   is read on a timer.
-- **The attention list is an inbox**: one list, most severe first, beside the selected item while the page is at
+- **The attention list is an inbox**: one list, by ticket, beside the selected item while the page is at
   least 48rem wide (`@3xl`). There the two scroll apart: the list is `sticky`, as tall as the window has room for, and
   scrolls in itself, so the page scrolls only the item, however tall. Choosing a row takes the page to its top, so the
   item opens at its head and the row stays where it was clicked; an item the URL names whose row is out of view brings
@@ -935,9 +935,12 @@ reader, so no table repeats them.
   the list shows until an item is chosen, which opens in its place with `Back to the list` as its first stop, where the
   focus goes, since the row went with the list. A reply that answers its item moves on to the next item that waits on
   the operator's answer (`nextWaiting`), its row focused, and a toast says what the reply did, since the form that said
-  it goes with its item; with nothing else waiting the item stays. Severity (`src/lib/attention.ts`): broken work
-  first, then what waits on the operator's answer, then every other reason, then chores' findings; within each, the
-  item open longest first. Settings can hide the findings, in this browser alone: the list, its count, and the nav's
+  it goes with its item; with nothing else waiting the item stays. The server orders it, as `canopy status`
+  does (DESIGN §14): a ticket's items together, the one that holds the others up first, and the tickets by the severity
+  (`src/lib/attention.ts`) of their worst item: broken work first, then what waits on the operator, then every other
+  reason, then chores' findings; within each, the one open longest first. A row under another of its ticket's is set in
+  behind a rule and leaves the title to the first, so a ticket's items read as one. Settings can hide the
+  findings, in this browser alone: the list, its count, and the nav's
   badge leave them out, and a muted line above the list counts what it hid, so a hidden finding never reads as none.
   A row reads as an inbox's: its reason, subject, and age, then its ticket's title or its task's first line as the
   subject, then its detail, muted, as the preview. A plan waiting on the operator says after its subject how many

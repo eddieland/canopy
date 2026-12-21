@@ -65,7 +65,6 @@ import { useToast } from '@/hooks/use-toast'
 import { answered } from '@/lib/acknowledged'
 import {
     ask,
-    bySeverity,
     commandOf,
     feedbackPlanOf,
     leftBeforeMerge,
@@ -74,6 +73,7 @@ import {
     oldestWaiting,
     pullRequestOf,
     reviewOf,
+    sameTicket,
     severity,
     shownDetail,
 } from '@/lib/attention'
@@ -94,7 +94,7 @@ interface AttentionSearch {
     item?: string | undefined
 }
 
-/** The attention list: what needs the operator, most severe first, with `?item=` selecting one. */
+/** The attention list: what needs the operator, by ticket, most severe first, with `?item=` selecting one. */
 export const Route = createFileRoute('/attention')({
     // `?item=<id>` selects an item by its fingerprint. Every key is returned, undefined when invalid (see runs.tsx).
     validateSearch: (search: Record<string, unknown>): AttentionSearch => {
@@ -114,7 +114,8 @@ const TONE: Record<Severity, Tone> = {
 
 // What the page shows, the same on every visit, on its title's hover (ui/DESIGN.md, "A detail page leads with what it
 // is about").
-const HELP = 'What needs you, as canopy status lists it, most severe first. An item leaves when its cause is gone.'
+const HELP =
+    'What needs you, as canopy status lists it: by ticket, most severe first. An item leaves when its cause is gone.'
 
 // The page's width under which the list and an item take turns rather than sit side by side: Tailwind's `@3xl`, the
 // `@max-3xl:` and `@3xl:` classes below.
@@ -123,6 +124,9 @@ const TURNS_REM = 48
 // The ids the page moves the focus to: the button back to the list, and an item's row.
 const BACK = 'attention-back'
 const rowId = (item: string): string => `attention-row-${item}`
+
+// A row under another of its ticket's, set in behind a rule, so a ticket's items read as one.
+const FOLLOWS = 'ml-3 border-l pl-1'
 
 // What `canopy models` is for, on an item refused its model about no ticket: it fixes nothing itself, but says what to.
 const MODELS_NOTE =
@@ -134,11 +138,11 @@ function AttentionPage() {
     const navigate = Route.useNavigate()
     const toast = useToast()
     const attention = useAttention()
-    const { data } = attention
+    // In the server's order: by ticket, the one with the worst item first.
+    const { data: items } = attention
     const tickets = useQuery(ticketsQuery).data
     const tasks = useQuery(tasksQuery).data
-    const items = data === undefined ? undefined : bySeverity(data)
-    const { rows, clearing, cleared, burst } = useLeavingRows(data, items)
+    const { rows, clearing, cleared, burst } = useLeavingRows(items, items)
     const selected = useSelected(items, wanted)
     // Narrow, the item chosen is open in the list's place, as a page of its own, until the operator goes back to the
     // list, which then shows it chosen: `listFor` is the item they went back from.
@@ -245,11 +249,12 @@ function AttentionPage() {
                                 ) : (
                                     <PanelScroll ref={scroller} label="Attention items" className="max-h-none min-h-0">
                                         <ul className="flex stagger flex-col gap-0.5 p-1.5">
-                                            {rows.map(({ item, leaving }) =>
+                                            {rows.map(({ item, leaving }, index) =>
                                                 leaving ? (
                                                     <Leaving
                                                         key={item.id}
                                                         item={item}
+                                                        follows={sameTicket(item, rows[index - 1]?.item)}
                                                         asks={askOf(item)}
                                                         done={answered(item, tickets, tasks)}
                                                         burst={item.id === burst}
@@ -258,6 +263,7 @@ function AttentionPage() {
                                                     <Row
                                                         key={item.id}
                                                         item={item}
+                                                        follows={sameTicket(item, rows[index - 1]?.item)}
                                                         asks={askOf(item)}
                                                         selected={item.id === selected?.id}
                                                         done={answered(item, tickets, tasks)}
@@ -409,14 +415,31 @@ function useFocusOnce(wanted: string | undefined): (item: string, id: string) =>
  * tab order, hidden from a screen reader, which hears the list's count change instead. Under reduced motion it is not
  * shown at all, and the item is simply gone.
  */
-function Leaving({ item, asks, done, burst }: { item: AttentionItem; asks: Ask; done: boolean; burst: boolean }) {
+function Leaving({
+    item,
+    follows,
+    asks,
+    done,
+    burst,
+}: {
+    item: AttentionItem
+    follows: boolean
+    asks: Ask
+    done: boolean
+    burst: boolean
+}) {
     return (
         // Not the list's arrival (`stagger`), which would hold a new element hidden through its delay: it is leaving.
-        <li aria-hidden inert data-leaving className="relative animate-none! motion-reduce:hidden">
+        <li
+            aria-hidden
+            inert
+            data-leaving
+            className={cn('relative animate-none! motion-reduce:hidden', follows && FOLLOWS)}
+        >
             <div className="grid animate-leave">
                 <div className="min-h-0 overflow-hidden">
                     <div className="flex flex-col gap-1 rounded-sm px-2.5 py-2">
-                        <RowContent item={item} asks={asks} done={done} />
+                        <RowContent item={item} follows={follows} asks={asks} done={done} />
                     </div>
                 </div>
             </div>
@@ -438,19 +461,21 @@ function Leaving({ item, asks, done, burst }: { item: AttentionItem; asks: Ask; 
 
 function Row({
     item,
+    follows,
     asks,
     selected,
     done,
     onChoose,
 }: {
     item: AttentionItem
+    follows: boolean
     asks: Ask
     selected: boolean
     done: boolean
     onChoose: (item: string) => void
 }) {
     return (
-        <li>
+        <li className={cn(follows && FOLLOWS)}>
             <Link
                 to="/attention"
                 search={{ item: item.id }}
@@ -467,7 +492,7 @@ function Row({
                     selected && 'translate-x-(--lift-x) translate-y-(--lift-y)',
                 )}
             >
-                <RowContent item={item} asks={asks} done={done} />
+                <RowContent item={item} follows={follows} asks={asks} done={done} />
             </Link>
         </li>
     )
@@ -476,9 +501,20 @@ function Row({
 /**
  * What a row of the list says: the item's reason, its subject and age, its ticket's or task's title or its epic's goal,
  * its detail. A plan that waits on the operator says beside its subject how many decisions it leaves open to them, so
- * a plan that asks something is told from one that only wants its approval before either is opened.
+ * a plan that asks something is told from one that only wants its approval before either is opened. A row that
+ * `follows` one of its ticket's leaves the title to that one.
  */
-function RowContent({ item, asks, done }: { item: AttentionItem; asks: Ask; done: boolean }) {
+function RowContent({
+    item,
+    follows,
+    asks,
+    done,
+}: {
+    item: AttentionItem
+    follows: boolean
+    asks: Ask
+    done: boolean
+}) {
     return (
         <>
             <span className="flex items-center gap-2">
@@ -494,7 +530,9 @@ function RowContent({ item, asks, done }: { item: AttentionItem; asks: Ask; done
                 <Age at={item.since} className="ml-auto" />
             </span>
             {/* The title is the row's name and the detail its preview, as an inbox's subject over its first line. */}
-            {item.ticket_key !== null && <TicketTitle title={item.ticket_title} className="font-semibold" />}
+            {item.ticket_key !== null && !follows && (
+                <TicketTitle title={item.ticket_title} className="font-semibold" />
+            )}
             {item.task !== null && <TaskTitle id={item.task} />}
             {item.epic !== null && <EpicGoal id={item.epic} />}
             <span className="line-clamp-2 text-sm wrap-break-word text-muted-foreground">

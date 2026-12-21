@@ -59,7 +59,7 @@ from canopy.core import (
     records,
     sql,
 )
-from canopy.core.items import ACTION_PREFIX, Item, age, fingerprint, one_line, subject
+from canopy.core.items import ACTION_PREFIX, Item, age, fingerprint, grouped, one_line, subject
 from canopy.core.vocab import Decider, Phase, RunKind, RunStatus, TickStatus
 from canopy.infra import logs
 from canopy.infra.text import printable
@@ -222,6 +222,7 @@ __all__ = [
     "age",
     "current",
     "fingerprint",
+    "grouped",
     "keys",
     "listed",
     "subject",
@@ -604,13 +605,13 @@ def _high_first(conn: sqlite3.Connection, items: Sequence[Item]) -> list[Item]:
     """The items about a PR, or its ticket, whose latest reviewed commit has a `high` review first (DESIGN §21).
 
     Returns:
-        `items` in their order, but each such item before every other.
+        `items` in their order, but each such item before every other, and marked `high`.
     """
     prs = {i.ticket_key.removeprefix(PR_PREFIX) for i in items if i.ticket_key and i.ticket_key.startswith(PR_PREFIX)}
     tickets = {i.ticket_key for i in items if i.ticket_key and ":" not in i.ticket_key}
     found = review_impact.high(conn, tickets, prs)
     ranked = {*found.tickets, *(f"{PR_PREFIX}{url}" for url in found.prs)}
-    return sorted(items, key=lambda i: i.ticket_key not in ranked)
+    return sorted((replace(i, high=i.ticket_key in ranked) for i in items), key=lambda i: not i.high)
 
 
 def _task_item(waiting: tasks.Awaiting) -> Item:
@@ -737,7 +738,7 @@ def awaiting_detail(waiting: conversation.Awaiting) -> str:
 
 
 def render(items: Sequence[Item], now: datetime, more: Mapping[str, int] | None = None) -> str:
-    """Return `attention.md`: the items grouped by reason, one line each with key, age, and detail.
+    """Return `attention.md`: the items grouped by ticket (`items.grouped`), one line each with reason, age, and detail.
 
     `more` holds, by `chore:<name>`, how many findings a chore's latest `ok` run found past its `max_findings` and did
     not list (DESIGN §19), said in the chore's section after the ones it did.
@@ -753,20 +754,29 @@ def render(items: Sequence[Item], now: datetime, more: Mapping[str, int] | None 
     else:
         count = f"{len(items)} item{'s' if len(items) != 1 else ''}"
         lines += [f"{count}, updated {stamp}. An item leaves this list when its cause is gone.", ""]
-    reasons = [i for i in items if not i.finding]
-    for reason in sorted({i.reason for i in reasons}):
-        lines += [f"## {reason}", ""]
-        lines += [f"- {i.subject}, {age(i.since, now)}: {one_line(i.detail)}" for i in reasons if i.reason == reason]
+    groups = grouped(items)
+    for group in (g for g in groups if not g.finding):
+        lines += [f"## {group.about}", ""]
+        lines += [f"- {named(i)}, {age(i.since, now)}: {one_line(i.detail)}" for i in group.items]
         lines.append("")
     # A section per chore after the ticket items: one line per finding, with its title, age, and link (DESIGN §19).
-    findings = [i for i in items if i.finding]
-    for chore in sorted({i.subject for i in findings} | set(more)):
-        lines += [f"## {chore}", ""]
-        lines += [f"- {one_line(i.detail)}, {age(i.since, now)} ({i.reason})" for i in findings if i.subject == chore]
+    findings = {g.about: g.items for g in groups if g.finding}
+    for chore in [*findings, *sorted(set(more) - set(findings))]:
+        lines += [f"## {chore} findings", ""]
+        lines += [f"- {one_line(i.detail)}, {age(i.since, now)} ({i.reason})" for i in findings.get(chore, ())]
         if chore in more:
             lines.append(f"- {chore_result.more_text(more[chore])}")
         lines.append("")
     return "\n".join(lines)
+
+
+def named(item: Item) -> str:
+    """Name `item` within its ticket's group: its reason, and its repository when it is about one of the ticket's.
+
+    Returns:
+        `ready_to_merge`, or `ready_to_merge (api)`.
+    """
+    return f"{item.reason} ({item.repo})" if item.repo is not None and item.ticket_key is not None else item.reason
 
 
 def publish(ctx: Context, log: logs.TickAdapter, *, ui: str | None = None, between_ticks: bool = False) -> list[Item]:

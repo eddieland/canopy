@@ -402,7 +402,7 @@ def test_status_and_attention_ages(scenario: Scenario) -> None:
     out = scenario.operator("status").out
     assert "Last tick: 3 overseer_failed (dry run)" in out
     assert "Attention (2):" in out
-    assert "  needs_author\n    PROJ-1  " in out
+    assert "  PROJ-1\n    needs_author  " in out
     assert "d  https://example.test/PROJ-1" in out  # age in days
     assert "Running workers (0/2):\n  none" in out
 

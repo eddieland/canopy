@@ -3,7 +3,10 @@ import { splitLinks } from '@/lib/links'
 import { pullRequestUrl } from '@/lib/pull-request-label'
 import { codeSpans } from '@/lib/rich-text'
 
-/** How urgent an attention item is: the order the attention list shows it in, and its chip's color (DESIGN.md). */
+/**
+ * How urgent an attention item is: its chip's color (DESIGN.md), and the count it is in. The server orders the list by
+ * the same severities (`canopy.core.items`), so a reason added to a set below is added to its there.
+ */
 export type Severity = 'failed' | 'waiting' | 'other' | 'finding'
 
 // Reasons a run is refused for its model (DESIGN §13): the runtime does not list the model chosen, or its list could
@@ -38,10 +41,11 @@ const REVIEW_DRAFT_REASONS = new Set(['review_waiting', 'review_unsettled'])
 // Reasons that wait on the operator's own answer: a private ticket's question or a planner's, an untrusted review's
 // go-ahead (D089), an unlisted author's comment on an artifact to send on (§38), a review's rebuttal of a worker's
 // decline or its late finding (DESIGN §21), a plan to approve (§25), one that departs from its epic's, or one to
-// approve again once its epic's plan changed (§43), the replies a run drafted (§29), or a review's draft (§34), or a
-// running run's question in its progress (§41).
+// approve again once its epic's plan changed (§43), the replies a run drafted (§29), or a review's draft (§34), a
+// flaky check to rerun (§23), or a running run's question in its progress (§41).
 const WAITING = new Set([
     'awaiting_reply',
+    'flaky_rerun',
     'run_question',
     'untrusted_review',
     'untrusted_artifact_comment',
@@ -118,6 +122,11 @@ export function bySeverity(items: AttentionItem[]): AttentionItem[] {
         const age = Date.parse(a.since) - Date.parse(b.since)
         return age === 0 ? a.id.localeCompare(b.id) : age
     })
+}
+
+/** Whether each item is about the same ticket as the one listed before it, whose title then stands for both. */
+export function sameTicket(item: AttentionItem, before: AttentionItem | undefined): boolean {
+    return item.ticket_key !== null && item.ticket_key === before?.ticket_key
 }
 
 /**
