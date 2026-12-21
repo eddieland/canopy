@@ -317,6 +317,7 @@ source = { editable = "packages/canopy-artifacts" }
 dependencies = [
     { name = "click" },
     { name = "eddieland-canopy-mcp" },
+    { name = "markdown-it-py" },
     { name = "pydantic" },
 ]
 
@@ -324,6 +325,7 @@ dependencies = [
 requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
     { name = "eddieland-canopy-mcp", editable = "packages/canopy-mcp" },
+    { name = "markdown-it-py", specifier = ">=4.2.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
 ]
 

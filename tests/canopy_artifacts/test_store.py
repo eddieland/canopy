@@ -214,6 +214,17 @@ def test_an_html_anchor_is_taken_from_the_text_never_the_markup(client: Client) 
     ) == ("anchor_not_found")
 
 
+def test_a_markdown_anchor_is_taken_from_the_words_never_their_marks(client: Client) -> None:
+    source = "# Cache\n\nThe cache is **slow** under load.\n"
+    made = client.call("artifact_publish", title="Cache", content_type="text/markdown", content=source)
+    artifact = made["artifact_id"]
+    read = client.call("artifact_read", artifact_id=artifact)
+    assert (read["content"], read["text"]) == (source, "Cache The cache is slow under load.")
+    client.call("comment_create", artifact_id=artifact, anchor={"exact": "cache is slow"}, body="How slow?")
+    quoting_marks = {"artifact_id": artifact, "anchor": {"exact": "cache is **slow**"}, "body": "How slow?"}
+    assert client.refused("comment_create", **quoting_marks) == "anchor_not_found"
+
+
 def test_threads_and_comments_carry_their_author_state_and_seq(client: Client) -> None:
     artifact = client.publish()["artifact_id"]
     first = client.call("comment_create", artifact_id=artifact, anchor={"exact": "shard it"}, body="Why?")

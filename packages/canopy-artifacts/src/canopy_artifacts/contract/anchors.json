@@ -2,7 +2,8 @@
   "_comment": [
     "Cases every reader of a page's text answers alike (canopy_artifacts.contract): the visible text of each page (its",
     "html, the lines joined), and where each anchor is found in it (null: passage gone). Louvre's page bridge, which",
-    "reads the live page in TypeScript, is held to them too. A change here changes the contract."
+    "reads the live page in TypeScript, is held to them too. The markdown cases are each source's (its lines joined",
+    "with newlines) visible text once rendered, for the readers that render it. A change here changes the contract."
   ],
   "cases": [
     {
@@ -128,6 +129,50 @@
         }
       ],
       "text": "Region p95 eu-west 1,610 ms"
+    }
+  ],
+  "markdown": [
+    {
+      "name": "marks show nothing",
+      "source": [
+        "# Cache *report*",
+        "",
+        "- The cache is **slow** under `load`.",
+        "- See [the plan](https://x.test/p).",
+        "",
+        "1. Shard it."
+      ],
+      "text": "Cache report The cache is slow under load. See the plan. Shard it."
+    },
+    {
+      "name": "a paragraph's lines join, and a fence keeps its words",
+      "source": [
+        "We should",
+        "shard it.",
+        "",
+        "```python",
+        "key = f'{a}*{b}*'",
+        "```"
+      ],
+      "text": "We should shard it. key = f'{a}*{b}*'"
+    },
+    {
+      "name": "tables and strikethrough are GitHub's",
+      "source": [
+        "| Region | p95 |",
+        "|---|---|",
+        "| eu-west | ~~1.2~~ 0.4 s |"
+      ],
+      "text": "Region p95 eu-west 1.2 0.4 s"
+    },
+    {
+      "name": "raw HTML is text",
+      "source": [
+        "Use <b>bold</b> sparingly.",
+        "",
+        "<script>alert(1)</script>"
+      ],
+      "text": "Use <b>bold</b> sparingly. <script>alert(1)</script>"
     }
   ]
 }

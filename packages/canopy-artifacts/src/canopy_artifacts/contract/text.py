@@ -3,7 +3,8 @@
 A version's text is what a reader sees of it, each run of whitespace one space and its ends trimmed, so a passage
 reflowed is still found. For HTML it is the text the page shows, read from its markup with the stdlib's parser, never
 the markup: a tag is no text, and the contents of `script`, `style`, `template`, `title`, and `noscript` (a store shows
-a page with its scripts running) are not shown. For Markdown it is the source, until the local store renders Markdown.
+a page with its scripts running) are not shown. For Markdown it is the text of the page it renders to
+(`markdown_html`), so `**slow**` reads as the word a reader sees and selects.
 
 An anchor is a W3C Web Annotation `TextQuoteSelector` over that text: `exact`, the passage's words, and up to
 `limits.CONTEXT` characters of `prefix` and `suffix` either side, which tell two copies of it apart. It is found again
@@ -18,8 +19,13 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Final, Literal, override
 
+from markdown_it import MarkdownIt
+
 #: The content types a version may have.
 type ContentType = Literal["text/html", "text/markdown"]
+#: CommonMark with GitHub's tables and strikethrough. Raw HTML is off: what looks like a tag is shown as text, so a
+#: Markdown version cannot put markup or a script in its page.
+_MARKDOWN: Final = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
 #: Elements whose contents a page does not show.
 _HIDDEN: Final = frozenset({"noscript", "script", "style", "template", "title"})
 #: Elements that sit inside a line of text, so their tags part no words. Any other tag starts or ends a block, or is
@@ -84,12 +90,19 @@ def visible_text(content_type: ContentType, content: str) -> str:
     Returns:
         The text.
     """
-    if content_type == "text/markdown":
-        return collapse(content)
     parser = _Visible()
-    parser.feed(content)
+    parser.feed(markdown_html(content) if content_type == "text/markdown" else content)
     parser.close()
     return collapse("".join(parser.parts))
+
+
+def markdown_html(source: str) -> str:
+    """Render a Markdown version's `source`, as every store shows it: the body of its page, for a store to style.
+
+    Returns:
+        The HTML, with no raw HTML of the source's own, and no link to a script.
+    """
+    return _MARKDOWN.render(source)
 
 
 def locate(text: str, anchor: Anchor) -> int | None:

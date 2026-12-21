@@ -11,7 +11,7 @@ from typing import Final, cast
 import pytest
 from canopy_artifacts import contract
 from canopy_artifacts.contract.limits import CONTEXT
-from canopy_artifacts.contract.text import Anchor, collapse, locate, visible_text
+from canopy_artifacts.contract.text import Anchor, collapse, locate, markdown_html, visible_text
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
@@ -21,10 +21,12 @@ WORDS: Final = st.text(st.characters(categories=["L", "N", "P", "S"]), min_size=
 TEXTS: Final = st.lists(WORDS, min_size=1, max_size=40).map(" ".join)
 
 #: The cases every reader of a page's text answers alike, as the package ships them: Louvre's tests read them too.
-CASES: Final = cast(
-    "Sequence[Mapping[str, object]]",
-    json.loads((resources.files(contract) / "anchors.json").read_text(encoding="utf-8"))["cases"],
+SHARED: Final = cast(
+    "Mapping[str, Sequence[Mapping[str, object]]]",
+    json.loads((resources.files(contract) / "anchors.json").read_text(encoding="utf-8")),
 )
+CASES: Final = SHARED["cases"]
+MARKDOWN: Final = SHARED["markdown"]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[str(c["name"]) for c in CASES])
@@ -51,8 +53,13 @@ def test_html_text_is_what_the_page_shows_never_its_markup(page: str, text: str)
     assert visible_text("text/html", page) == text
 
 
-def test_markdown_text_is_its_source_whitespace_collapsed() -> None:
-    assert visible_text("text/markdown", "# Plan\n\nShip  the\nthing.\n") == "# Plan Ship the thing."
+@pytest.mark.parametrize("case", MARKDOWN, ids=[str(c["name"]) for c in MARKDOWN])
+def test_markdown_text_is_what_its_rendered_page_shows(case: Mapping[str, object]) -> None:
+    assert visible_text("text/markdown", "\n".join(cast("Sequence[str]", case["source"]))) == case["text"]
+
+
+def test_rendered_markdown_links_to_no_script() -> None:
+    assert "href" not in markdown_html("[x](javascript:alert(1))")
 
 
 def test_a_passage_is_found_by_its_words_and_the_best_matching_copy_wins() -> None:
@@ -100,8 +107,8 @@ def test_html_text_holds_the_words_and_no_markup(words: list[str], data: st.Data
 
 @given(words=st.lists(WORDS, min_size=1, max_size=20), gaps=st.lists(st.sampled_from([" ", "\n", "\t  ", "\n\n"])))
 def test_a_reflowed_text_reads_the_same(words: list[str], gaps: list[str]) -> None:
-    reflowed = "".join(word + (gaps[i % len(gaps)] if gaps else " ") for i, word in enumerate(words))
-    assert visible_text("text/markdown", reflowed) == collapse(" ".join(words))
+    reflowed = "".join(html.escape(word) + (gaps[i % len(gaps)] if gaps else " ") for i, word in enumerate(words))
+    assert visible_text("text/html", reflowed) == collapse(" ".join(words))
 
 
 def test_a_passage_found_everywhere_in_the_longest_version_is_scored_without_copying_the_text() -> None:

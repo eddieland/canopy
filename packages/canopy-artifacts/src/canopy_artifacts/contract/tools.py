@@ -238,8 +238,8 @@ TOOLS: Final[Sequence[Tool]] = (
     _tool(
         "artifact_read",
         "Read a version of an artifact, its latest unless named: its metadata, its content as published, and its "
-        "text, which comment_create's anchors are quoted from: an HTML page's words as a reader sees them, or a "
-        f"Markdown page's source, whitespace collapsed either way. {_UNKNOWN}",
+        "text, which comment_create's anchors are quoted from: the page's words as a reader sees them, without its "
+        f"markup or its Markdown's marks, whitespace collapsed. {_UNKNOWN}",
         Read,
         lambda store, r: store.read(r.artifact_id, r.version),
         canopy_mcp.READS,
