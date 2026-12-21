@@ -121,15 +121,15 @@ class Request:
     repositories: Sequence[Repository] | None = None
     branch_prefix: str | None = None
     review_query: str | None = None
-    #: The tickets among those asked whose title and description canopy keeps whole, as printed, for a tracker epic
-    #: (DESIGN §43): `Observed.texts` holds them. The connector is not told, and prints every ticket alike.
-    whole_texts: AbstractSet[str] = frozenset()
     #: For an `artifacts` source, the feed's cursor: the `through` its last run's `end` line named, 0 at first.
     since: int | None = None
     #: For a `slack` source, the workspace as canopy's messages to the sink name it, which files the sink's threads.
     repo: str | None = None
     #: For a `slack` source, its `operators`: the only Slack user ids whose replies the connector is asked to print.
     operators: Sequence[str] | None = None
+    #: The tickets among those asked whose title and description canopy keeps whole, as printed, for a tracker epic
+    #: (DESIGN §43): `Observed.texts` holds them. The connector is not told, and prints every ticket alike.
+    whole_texts: AbstractSet[str] = frozenset()
 
     def to_json(self) -> dict[str, object]:
         """The request as the connector reads it on stdin.
