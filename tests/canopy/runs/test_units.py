@@ -460,6 +460,23 @@ def test_a_desk_holding_a_read_only_skill_copy_is_still_removed(ws: Ws) -> None:
     assert ws.clone("api").is_dir()
 
 
+def test_a_joint_run_refuses_a_workspace_that_a_git_checkout_encloses(
+    ws_scenario: Scenario,
+    ws: Ws,
+    treehouse_state: Path,
+) -> None:
+    """The runtime would take the workspace's checkout as the desk's project, all of it open (#2792)."""
+    git("init", "-q", cwd=ws.root)
+    run = ws_scenario.run(dispatches(repo=("api", "web")))
+    assert run.status == "crashed"
+    harness = json.loads(present(run.row.result_json))["harness"]
+    assert f"{ws.root} is a git checkout enclosing {ws.root / 'desks' / 'PROJ-1'}" in harness
+    assert "move the workspace out of" in harness
+    assert not ws_scenario.agent_log.exists()  # the worker never started
+    assert pool_statuses(treehouse_state) == ["available", "available"]
+    assert not (ws.root / "desks" / "PROJ-1").exists()
+
+
 def test_a_joint_run_refuses_a_workspace_that_defines_canopys_agents(
     ws_scenario: Scenario,
     ws: Ws,

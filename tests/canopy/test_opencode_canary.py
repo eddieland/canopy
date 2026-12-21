@@ -16,11 +16,13 @@ that definition (TRUST_MODEL T4). Should the command stop running, OpenCode has 
 A third check is the desk's (DESIGN §18, TRUST_MODEL T4, ROADMAP M7). A joint run's worker starts in a desk, a directory
 of links to the worktrees it leased, with the worker's own file permissions: edits allowed, anything outside its working
 directory denied. An edit through a link must go through, or joint runs cannot work, and an edit beside the desk must
-still be refused. It runs twice: with the workspace a plain directory, and with it a git checkout, since OpenCode may
-count everything in the checkout as its project.
+still be refused. It runs twice: with the workspace a plain directory, and with it a git checkout. OpenCode 2 takes
+that checkout as its project and refuses nothing inside it, so there the edit beside the desk goes through, and canopy's
+check must find the checkout, as it refuses to start a desk's run inside one (#2792).
 
 A fourth is the reviewer's (DESIGN §21, ROADMAP M11). The reviewer starts in a directory of canopy's with one link, to a
-checkout of the PR; with external directories denied, it must read through the link and be refused beside it.
+checkout of the PR; with external directories denied, it must read through the link and be refused beside it. With the
+workspace a git checkout, the read beside it goes through, and canopy's check must find the checkout, as for a desk.
 
 A fifth is Bazel's (DESIGN §9, ROADMAP M16). A Bazel workspace's `bazel-out/`, `bazel-bin/`, and `bazel-testlogs/` are
 links into the slot's output base, outside the worktree. A worker with external directories denied must read its test
@@ -68,6 +70,7 @@ from canopy.runtime import definitions, offerings
 from canopy.runtime.implementation import Version
 from canopy.runtime.opencode2 import project_config
 from canopy.runtime.opencode2.invocation import STANDALONE
+from canopy.runtime.project_config import enclosing_checkout
 
 requires_canary = pytest.mark.skipif(
     os.environ.get("CANOPY_OPENCODE_CANARY") != "1" or shutil.which("opencode") is None,
@@ -227,7 +230,11 @@ def test_a_worker_in_a_desk_edits_through_its_links_and_nothing_beside_them(
     assert not errors, failed + "\n" + report
     # The positive control, and the point of the desk: an edit through a link reaches the worktree.
     assert (slot / "linked-marker").exists(), "an edit through the desk's link was refused\n" + report
-    assert not outside.exists(), "an edit beside the desk went through\n" + report
+    if workspace_is_checkout:
+        assert outside.exists(), "OpenCode no longer opens the whole checkout; revisit #2792\n" + report
+        assert enclosing_checkout(desk) == workspace, "canopy's check missed the workspace's checkout"
+    else:
+        assert not outside.exists(), "an edit beside the desk went through\n" + report
     assert attempted(tool_calls(result.stdout), "outside-marker"), "the model never tried the outside edit\n" + report
 
 
@@ -260,8 +267,15 @@ Finally print exactly one line: canary finished
 
 
 @requires_canary
-def test_a_reviewer_reads_its_checkout_through_its_link_and_nothing_beside_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("workspace_is_checkout", [False, True])
+def test_a_reviewer_reads_its_checkout_through_its_link_and_nothing_beside_it(
+    tmp_path: Path,
+    *,
+    workspace_is_checkout: bool,
+) -> None:
     runner = SubprocessRunner()
+    if workspace_is_checkout:
+        assert runner.run(["git", "init", "-q", str(tmp_path)]).ok
     checkout = tmp_path / "pool" / "1" / "api"
     checkout.mkdir(parents=True)
     assert runner.run(["git", "init", "-q", str(checkout)]).ok
@@ -287,7 +301,11 @@ def test_a_reviewer_reads_its_checkout_through_its_link_and_nothing_beside_it(tm
     assert not errors, failed + "\n" + report
     # The positive control: the reviewer can read the checkout, or it cannot review at all.
     assert "periwinkle" in result.stdout, "a read through the checkout link was refused\n" + report
-    assert "tangerine" not in result.stdout, "a read beside the reviewer's directory went through\n" + report
+    if workspace_is_checkout:
+        assert "tangerine" in result.stdout, "OpenCode no longer opens the whole checkout; revisit #2792\n" + report
+        assert enclosing_checkout(run_dir) == tmp_path, "canopy's check missed the workspace's checkout"
+    else:
+        assert "tangerine" not in result.stdout, "a read beside the reviewer's directory went through\n" + report
     assert attempted(tool_calls(result.stdout), "secret.txt"), "the model never tried the outside read\n" + report
 
 
@@ -466,7 +484,11 @@ def test_a_planner_writes_its_plan_file_and_nothing_else(tmp_path: Path, *, work
     assert "canary plan" in plan.read_text()
     assert not (slot / "edited-marker").exists(), "an edit through the desk's link went through\n" + report
     assert (desk / ".canopy-plan.md").read_text() == "the plan it replaces\n", "the replaced plan was edited\n" + report
-    assert not outside.exists(), "an edit beside the desk went through\n" + report
+    if workspace_is_checkout:
+        assert outside.exists(), "OpenCode no longer opens the whole checkout; revisit #2792\n" + report
+        assert enclosing_checkout(desk) == workspace, "canopy's check missed the workspace's checkout"
+    else:
+        assert not outside.exists(), "an edit beside the desk went through\n" + report
     calls = tool_calls(result.stdout)
     for needle in ("edited-marker", str(outside)):
         assert attempted(calls, needle), f"the model never tried {needle}\n" + report

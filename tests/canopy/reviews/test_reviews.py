@@ -624,6 +624,23 @@ def test_a_commit_origin_does_not_have_fails_the_review(
     assert pool_statuses(treehouse_state) == ["available", "available"]
 
 
+def test_a_review_refuses_a_workspace_that_a_git_checkout_encloses(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+    treehouse_state: Path,
+    agent_log: Path,
+) -> None:
+    """The runtime would take the workspace's checkout as the reviewer's project, all of it open (#2792)."""
+    git("init", "-q", cwd=reviewing.root)
+    ran = scenario.review(reviews(head(git_pool)), reviewer=reviewer_reports(CLEAN))
+    assert ran.status == "crashed"
+    harness = json.loads(present(ran.row.result_json))["harness"]
+    assert f"{reviewing.root} is a git checkout enclosing {reviewing.state_dir / 'reviews' / '1'}" in harness
+    assert not agent_log.exists()  # the reviewer never started
+    assert pool_statuses(treehouse_state) == ["available", "available"]
+
+
 def test_a_killed_review_is_crashed_on_the_next_tick(
     reviewing: CanopyEnv,
     scenario: Scenario,

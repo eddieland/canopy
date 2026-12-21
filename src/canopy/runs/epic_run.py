@@ -304,8 +304,8 @@ def _run_agent(
         The agent's process and the result it reported, as one line of JSON; "" when it reported none.
 
     Raises:
-        SetupError: a place the planner reads config from shadows canopy's definitions or names a tracker tool, or the
-            desk cannot be made.
+        SetupError: a place the planner reads config from shadows canopy's definitions or names a tracker tool, a git
+            checkout encloses the desk, or the desk cannot be made.
     """
     runtime = ctx.config.runtime
     tools = ctx.config.tracker.tools()
@@ -318,6 +318,10 @@ def _run_agent(
     )
     if refused is not None:
         raise SetupError(refused)
+    desk_path = desks.path(ctx.workspace.root, epic_runs.desk_key(run.epic_id))
+    checkout = project_config.enclosing_checkout(desk_path)
+    if checkout is not None:
+        raise SetupError(project_config.enclosed_message(desk_path, checkout, "an epic's plan"))
     prompt = epic_starts.prompt_file(Path(run.log_path)).read_text(encoding="utf-8")
     models = agent_models.of_run(ctx.config, runtime.plan_cmd, run.model)
     # The prompt's fixed instructions are its agent's body, in a snapshot every epic's plan run shares (§13).

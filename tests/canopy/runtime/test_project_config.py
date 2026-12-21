@@ -72,3 +72,24 @@ def test_a_file_two_places_share_is_named_once(tmp_path: Path) -> None:
     refused = project_config.refusal([tmp_path, repo], tracker_server="atlassian", version=Version.TWO)
     assert refused is not None
     assert refused.count(str(named)) == 1
+
+
+def test_the_enclosing_checkout_is_the_nearest_git_above_a_start(tmp_path: Path) -> None:
+    workspace = tmp_path / "acme"
+    desk = workspace / "desks" / "PROJ-1"
+    desk.mkdir(parents=True)
+    assert project_config.enclosing_checkout(desk) is None
+    (workspace / ".git").mkdir()
+    assert project_config.enclosing_checkout(desk) == workspace
+    assert project_config.enclosing_checkout(workspace / "desks" / "PROJ-2") == workspace  # not made yet
+    (workspace / "desks" / ".git").write_text("gitdir: /elsewhere\n")  # a file counts too, as a worktree's does
+    assert project_config.enclosing_checkout(desk) == workspace / "desks"
+
+
+def test_a_start_reached_through_a_link_is_looked_up_where_it_leads(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "work").mkdir()
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "plain" / "work").symlink_to(checkout / "work", target_is_directory=True)
+    assert project_config.enclosing_checkout(tmp_path / "plain" / "work") == checkout

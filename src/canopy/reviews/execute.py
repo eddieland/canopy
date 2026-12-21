@@ -298,8 +298,12 @@ def reviewer_dir(ctx: Context, cwd: Path, slot: Path) -> None:
     """Make `cwd`, the reviewer's own directory outside the checkout, private, with a link to the checkout in `slot`.
 
     Raises:
-        SetupError: the runtime would read config of its own from `cwd` or above it, in the workspace.
+        SetupError: a git checkout encloses `cwd`, or the runtime would read config of its own from `cwd` or above it,
+            in the workspace.
     """
+    checkout = project_config.enclosing_checkout(cwd)
+    if checkout is not None:
+        raise SetupError(project_config.enclosed_message(cwd, checkout, "a review"))
     cwd.mkdir(mode=0o700)
     (cwd / start.CHECKOUT_LINK).symlink_to(slot, target_is_directory=True)
     # The reviewer's own directory is canopy's, but the runtime may read config above it, as in a workspace's checkout.
