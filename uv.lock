@@ -68,16 +68,16 @@ wheels = [
 
 [[package]]
 name = "brash"
-version = "0.3.1"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "libcst" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5e/74/9ac2deafd6c09da5f2787810356ff73edb2c0b9128e3fdc2e5397aca942a/brash-0.3.1.tar.gz", hash = "sha256:303086caee1f44e011e009d62a064c9d8c8373384564c8d50a8013332b5c7e70", size = 187910, upload-time = "2026-12-16T15:34:59.68Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/df/fe/71127f23576f92ebf6bb645ec1c64c9a226264491be83a131a5098d645c9/brash-0.4.0.tar.gz", hash = "sha256:6789b947ad8f76ae517d6f452b5b383b3cbd2762bf3fd19e3068f837f72102f6", size = 301337, upload-time = "2026-12-17T23:52:25.482Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6c/09/4677208e3aae2727af2248d3e9a90cc44904f4284f9a6987207f1f8e165e/brash-0.3.1-py3-none-any.whl", hash = "sha256:9223ab145ffe05bbd7a14a8ef794de5323314bdbc209848ed17b41ea0ecd9d6b", size = 58132, upload-time = "2026-12-16T15:34:58.434Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/83/ab097f0e0db1338aff11bc70a20c615e1d9c015892775e89158d600f5281/brash-0.4.0-py3-none-any.whl", hash = "sha256:b8ebf857b2b14f7e3bd22c4e5cd7d4f88b4e9b281038af2fed7e5c638c8d0971", size = 61156, upload-time = "2026-12-17T23:52:24.265Z" },
 ]
 
 [[package]]
