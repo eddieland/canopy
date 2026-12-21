@@ -65,9 +65,16 @@ from your file in exactly the shape below, and records no plan it cannot read so
   why, as below. A list is ids or names separated by commas, or `none`. Every requirement is covered by some entry,
   each contract has an entry that provides it, and an entry that provides an interface comes before one that uses it.
 
+  Size each entry as one pull request a reviewer can take in at once: about 400 lines written by hand, tests and docs
+  included, generated files and lockfiles apart, and within one subsystem of a repository. Where the work is past that,
+  or falls in parts a reviewer could approve apart, make it several entries, each leaving its repository's checks
+  passing. Judge the size from each repository's own rules and the code the entry changes, read rather than searched
+  for, not from how many files match. Two parts that only work together stay one entry, whose paragraph says why.
+
   Work that runs for weeks is planned in waves: design the entries that come first, and sketch the later ones. A
   sketched entry adds a seventh line, `- Designed: no`, keeps every other field as far as it is known, and is never
-  trivial; a later revision designs it, dropping the line, once the work before it has taught what it needs.
+  trivial; a later revision designs it, dropping the line and splitting it as above, once the work before it has taught
+  what it needs.
 
   Where a ticket your message lists under `Its tickets` fulfils an entry, add one more line, `- Members: PROJ-2`,
   naming each such ticket by its key: the operator's approval of the plan registers it against the entry. Name only
