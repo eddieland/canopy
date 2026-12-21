@@ -177,6 +177,17 @@ def reviewing(conn: sqlite3.Connection, number: int, logs_dir: Path) -> int:
         )
 
 
+def test_logins_and_teams_match_in_any_case(ranked: Context) -> None:
+    conn = ranked.conn
+    watched(conn, 1, requested=["ACME/Maps"], author="Sam")
+    watched(conn, 2, reviews=[{"author": "ME", "state": "commented", "commit": HEAD}])
+    found = ranks(ranked)
+    [entry] = found.entries
+    assert (entry.number, entry.ownership) == (1, 2)
+    assert "by Sam, whom you named" in entry.reasons
+    assert found.left_out == {queue.REVIEWED: 1}
+
+
 def test_a_review_published_from_canopys_draft_at_the_head_takes_the_pr_out(ranked: Context, tmp_path: Path) -> None:
     conn = ranked.conn
     watched(conn, 1)

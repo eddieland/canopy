@@ -26,7 +26,7 @@ from canopy.reviews import impact, review_requests
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
 
     from canopy.core.config import Config, Watch
@@ -252,7 +252,8 @@ def _left_out(
     if row.url in own:
         return OWN
     reviews = _reviews(row)
-    by_operator = any(r.get("author") in watch.accounts and r.get("commit") == row.head_sha for r in reviews)
+    accounts = _folded(watch.accounts)
+    by_operator = any(str(r.get("author")).casefold() in accounts and r.get("commit") == row.head_sha for r in reviews)
     if row.head_sha is not None and (by_operator or (row.url, row.head_sha) in published):
         return REVIEWED
     if row.review_decision is ReviewDecision.APPROVED:
@@ -298,9 +299,9 @@ def _ownership(row: records.WatchedPr, watch: Watch, paths: Sequence[str]) -> tu
     Returns:
         The level, and its reasons.
     """
-    requested = {str(who) for who in json.loads(row.requested)}
+    requested = _folded(str(who) for who in json.loads(row.requested))
     level, reasons = 0, list[str]()
-    mine = [who for who in (*watch.accounts, *watch.teams) if who in requested]
+    mine = [who for who in (*watch.accounts, *watch.teams) if who.casefold() in requested]
     if mine:
         level = 2
         reasons.append("requested of you" if mine[0] in watch.accounts else f"requested of {mine[0]}")
@@ -345,7 +346,7 @@ def _value(row: records.WatchedPr, watch: Watch) -> tuple[int, list[str]]:
         The level, and its reasons; a draft, or checks failing or running, is named and adds nothing.
     """
     level, reasons = 0, list[str]()
-    if row.author is not None and row.author in watch.authors:
+    if row.author is not None and row.author.casefold() in _folded(watch.authors):
         level += 1
         reasons.append(f"by {row.author}, whom you named")
     if not any(r.get("commit") == row.head_sha for r in _reviews(row)):
@@ -360,6 +361,15 @@ def _value(row: records.WatchedPr, watch: Watch) -> tuple[int, list[str]]:
     else:
         level += 1
     return level, reasons
+
+
+def _folded(names: Iterable[str]) -> AbstractSet[str]:
+    """`names` case-folded: the host's logins and team slugs name the same account in any case.
+
+    Returns:
+        The names.
+    """
+    return frozenset(name.casefold() for name in names)
 
 
 def _reviews(row: records.WatchedPr) -> list[dict[str, object]]:
