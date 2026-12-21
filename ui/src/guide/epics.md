@@ -25,8 +25,9 @@ Write it as you would a reply, with the same toolbar, and the same microphone wh
   workspace of one needs no choice.
 - **Tracker project**, optional: where its tickets are filed. Leave it out and name a tracker epic, and it's the tracker
   epic's project. With neither, the epic files no tickets.
-- **Tracker epic**, optional: a [tracker epic](glossary#tracker-epic) whose tickets are put to you as suggestions.
-  They're only that: none becomes a member until you add it.
+- **Tracker epic**, optional: a [tracker epic](glossary#tracker-epic) for the same work. Its plan reads the title and
+  description you already wrote there, so the goal can be as short as "as the tracker epic says, leaving out X". Its
+  tickets are put to you as suggestions, and they're only that: none becomes a member until you add it.
 - **Attach a file**, optional: text files for the epic, such as the spec the goal is about, listed under the goal with
   a ✕ to drop one. Each is checked as you choose it, against the same limits as the epic's page, so a PDF or one
   file too many is refused before anything is recorded. Once the epic is, each is attached to it, the same as

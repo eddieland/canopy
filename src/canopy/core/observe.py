@@ -121,6 +121,9 @@ class Request:
     repositories: Sequence[Repository] | None = None
     branch_prefix: str | None = None
     review_query: str | None = None
+    #: The tickets among those asked whose title and description canopy keeps whole, as printed, for a tracker epic
+    #: (DESIGN §43): `Observed.texts` holds them. The connector is not told, and prints every ticket alike.
+    whole_texts: AbstractSet[str] = frozenset()
     #: For an `artifacts` source, the feed's cursor: the `through` its last run's `end` line named, 0 at first.
     since: int | None = None
     #: For a `slack` source, the workspace as canopy's messages to the sink name it, which files the sink's threads.
@@ -169,6 +172,14 @@ class Whole:
 
 
 @dataclass(frozen=True)
+class TicketText:
+    """A ticket's title and description as its connector printed them: text, never authority (TRUST_MODEL T1)."""
+
+    title: str
+    body: str
+
+
+@dataclass(frozen=True)
 class Observed:
     """How one run of a source ended: its status, what it read whole, and what it did not."""
 
@@ -188,6 +199,8 @@ class Observed:
     #: The query's and the review query's results, in order, when the run read them to the end.
     query_result: Sequence[str] | None = None
     review_query_result: Sequence[str] | None = None
+    #: The title and description, as printed, of each of `Request.whole_texts` it read whole, by ticket.
+    texts: Mapping[str, TicketText] = field(default_factory=dict[str, TicketText])
     #: The seconds its connector took to print what it read; None when it printed nothing to record.
     fetch_seconds: float | None = None
     #: The seconds canopy took to check and record what it printed; None when nothing was recorded.
@@ -273,6 +286,11 @@ def recorded(
         ignored=ignored,
         missed=missed,
         stderr=stderr,
+        texts={
+            line.key: TicketText(line.title, line.body)
+            for line in read.lines
+            if isinstance(line, _Ticket) and line.key in request.whole_texts & whole.tickets
+        },
         query_result=query,
         review_query_result=review,
         fetch_seconds=ran.seconds,
@@ -496,7 +514,8 @@ class _Ticket(_Line):
     kind: Literal["ticket"]
     key: _Key
     title: _Title
-    body: _Body = ""
+    # Cut where it is recorded, as a comment's is: an epic's planner reads its tracker epic's as printed (§43).
+    body: str = ""
     state: TicketState
     labels: Annotated[list[_Label], Field(max_length=MAX_LIST)] = []
     updated_at: Time | None = None
@@ -865,7 +884,7 @@ def _insert(
                 records.ObservedTicket,
                 key=line.key,
                 title=line.title,
-                body=line.body,
+                body=contract.cut(line.body, conversation.MAX_COMMENT),
                 state=line.state,
                 labels=json.dumps(labels),
                 updated_at=line.updated_at,

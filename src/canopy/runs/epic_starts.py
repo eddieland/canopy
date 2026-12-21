@@ -156,6 +156,8 @@ def _spawn(ctx: Context, epic: records.Epic, run_id: int, names: Sequence[str]) 
     values = {
         "EPIC_ID": str(epic.id),
         "GOAL": epic.text,
+        # What the operator's own tracker says of the work, read as this run became due; None leaves the section out.
+        "TRACKER_EPIC": _tracker_line(ctx, epic),
         "DESK": run.desk_path,
         "REPOSITORIES": "\n".join(f"- `{name}`: `{Path(run.desk_path) / name}`" for name in names),
         # None leaves the section out: an epic may be planned before any ticket of it exists.
@@ -193,6 +195,19 @@ def _spawn(ctx: Context, epic: records.Epic, run_id: int, names: Sequence[str]) 
         raise _NotStarted(str(e)) from e
     db.claim_run(ctx.conn, "epic_runs", run_id, pid)
     return pid
+
+
+def _tracker_line(ctx: Context, epic: records.Epic) -> str | None:
+    """The tracker epic `epic` names, as its planner reads it: its key, and the file its text is in.
+
+    Returns:
+        The line; None for an epic that names none.
+    """
+    if epic.tracker_epic is None:
+        return None
+    if epics.tracker_epic_text(ctx.state_dir, epic.id) is None:
+        return f"`{epic.tracker_epic}`, which canopy could not read: plan from the goal, and say so in your summary."
+    return f"`{epic.tracker_epic}`, its title and description in `{epics.TRACKER_COPY}`."
 
 
 def _member_line(member: epics.InFlight) -> str:

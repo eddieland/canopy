@@ -235,7 +235,35 @@ def test_a_plan_run_of_an_epic_begun_from_nothing_has_no_such_section(inline: Co
     [started] = start(inline)
     prompt = epic_starts.prompt_file(Path(present(epic_runs.get_run(inline.conn, started.run_id)).log_path)).read_text()
     assert "## Its tickets" not in prompt
+    assert "## The tracker epic" not in prompt
     assert "## Work already begun" not in prompt
+
+
+def test_a_plan_run_reads_its_tracker_epics_text(inline: Context, agent_log: Path) -> None:
+    """#2771: the epic in the operator's tracker, as a source last read it, is a file its planner reads as data."""
+    assert operator("epic", "submit", GOAL, "--tracker-epic", "PROJ-9") == 0
+    epics.keep_tracker_epic(inline.conn, inline.state_dir, "PROJ-9", "Old title", "Old.")
+    epics.keep_tracker_epic(inline.conn, inline.state_dir, "PROJ-9", "Sessions", "Move them, then drop the table.")
+    [started] = start(inline)
+    prompt = epic_starts.prompt_file(Path(present(epic_runs.get_run(inline.conn, started.run_id)).log_path)).read_text()
+    assert "## The tracker epic" in prompt
+    assert f"`PROJ-9`, its title and description in `{epics.TRACKER_COPY}`." in prompt
+    assert "drop the table" not in prompt
+    with planner_does(["cat", epics.TRACKER_COPY], plan=PLAN):
+        run_plan(started.run_id)
+    [*_, [*_, cat]] = commands_run(agent_log)
+    assert cat["stdout"] == "# PROJ-9: Sessions\n\nMove them, then drop the table.\n"
+
+
+def test_a_plan_run_goes_ahead_without_a_tracker_epic_canopy_could_not_read(inline: Context) -> None:
+    """With no `tracker` source, or one that could not read it, the planner is told so and plans from the goal."""
+    assert operator("epic", "submit", GOAL, "--tracker-epic", "PROJ-9") == 0
+    [started] = start(inline)
+    prompt = epic_starts.prompt_file(Path(present(epic_runs.get_run(inline.conn, started.run_id)).log_path)).read_text()
+    assert "`PROJ-9`, which canopy could not read: plan from the goal" in prompt
+    with planner_does(plan=PLAN):
+        run_plan(started.run_id)
+    assert present(epic_runs.get_run(inline.conn, started.run_id)).status is RunStatus.DONE
 
 
 def test_a_blocked_planner_records_its_question_and_no_plan(inline: Context) -> None:
@@ -485,6 +513,7 @@ def test_the_epic_planner_prompt(canopy_env: CanopyEnv, markdown_snapshot: Snaps
     values = {
         "EPIC_ID": "1",
         "GOAL": GOAL,
+        "TRACKER_EPIC": f"`PROJ-1`, its title and description in `{epics.TRACKER_COPY}`.",
         "DESK": "/ws/desks/epic:1",
         "REPOSITORIES": "- `api`: `/ws/desks/epic:1/api`\n- `web`: `/ws/desks/epic:1/web`",
         "MEMBERS": "- PROJ-2; branch `origin/proj-2` in `api`; its plan in `.canopy-member-plans/PROJ-2.md`",

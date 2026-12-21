@@ -47,6 +47,7 @@ def test_an_epic_is_submitted_listed_and_shown(
     shown = capsys.readouterr().out
     assert "  project PROJ" in shown
     assert "  tracker epic PROJ-1: its tickets are suggestions, none a member until you add it" in shown
+    assert "    its text not read yet: the next plan run asks" in shown
     assert f"    {TEXT}" in shown
     assert "Members (0 of at most 8):" in shown
 

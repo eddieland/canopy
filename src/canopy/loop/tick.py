@@ -614,12 +614,14 @@ def _steps(
         chore_reconcile.run(ctx, log)
         memory_reconcile.run(ctx, log)
     if not dry_run:
-        # The operator's tasks, and epics' plans, start in code, before the overseer, which never sees one: it
+        # The operator's tasks, and epics' plans below, start in code, before the overseer, which never sees one: it
         # plans around the slots their runs hold (DESIGN §36, §43). A dry tick starts none (D036).
         reconciled = _start_tasks(ctx, tick_id, reconciled, log)
-        reconciled = _start_epic_plans(ctx, tick_id, reconciled, log)
     archive_unpushed = archive.run(ctx, log, dry_run=dry_run)
     _observe(ctx, tick_id, log, dry_run=dry_run)
+    if not dry_run:
+        # After the sources, which read the tracker epic a plan run is given (DESIGN §43).
+        reconciled = _start_epic_plans(ctx, tick_id, reconciled, log)
     _decide_in_code(ctx, tick_id, archive_unpushed, log, dry_run=dry_run)
 
     now = datetime.now(UTC)

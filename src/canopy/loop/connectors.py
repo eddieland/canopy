@@ -27,11 +27,11 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, assert_never
 from urllib.parse import urlsplit, urlunsplit
 
-from canopy.core import connector_runs, conversation, db, observe, records, review_drafts_manage, sql
+from canopy.core import connector_runs, conversation, db, epics, observe, plans, records, review_drafts_manage, sql
 from canopy.core.vocab import ConnectorRunStatus, PrState, SourceKind
 from canopy.loop import slack_replies
 from canopy.reviews import review_requests, waiting
-from canopy.runs import artifact_feed, drafts, drafts_manage, follow_ups
+from canopy.runs import artifact_feed, drafts, drafts_manage, epic_runs, follow_ups
 
 #: The most tickets a `tracker` source is asked for in one request: canopy's connectors refuse a request of more.
 MAX_TICKETS: Final = 1000
@@ -95,6 +95,7 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
             observed = _recorded(ctx, a, printed, started, log, dry_run=dry_run)
             connector_runs.record(ctx.conn, tick_id, name=a.name, source=a.source, request=a.request, observed=observed)
             _note_follow_ups(ctx, a.kind, a.request, observed)
+            _keep_tracker_epics(ctx, observed, log)
             counts = {"recorded": observed.recorded, "refused": observed.refused, "ignored": observed.ignored}
             log.info("connector ran", extra={"source": a.name, "status": observed.status, **counts})
             observed_by[a.name] = observed
@@ -267,6 +268,18 @@ def _note_follow_ups(ctx: Context, kind: SourceKind, request: observe.Request, o
         follow_ups.note_read(ctx.conn, [t.key for t in request.tickets or ()], observed.whole.tickets)
 
 
+def _keep_tracker_epics(ctx: Context, observed: observe.Observed, log: logs.TickAdapter) -> None:
+    """Keep the text of each tracker epic a `tracker` read was asked for, for its epics' plan runs (DESIGN §43).
+
+    One that cannot be kept is logged, and never ends the tick: the planner is told canopy could not read it.
+    """
+    for key, text in observed.texts.items():
+        try:
+            epics.keep_tracker_epic(ctx.conn, ctx.state_dir, key, text.title, text.body)
+        except (plans.PlanFileError, OSError) as e:
+            log.warning("tracker epic's text not kept", extra={"ticket": key, "error": str(e)})
+
+
 def tracker_request(ctx: Context) -> observe.Request:
     """What a `tracker` source is asked: the query, and every ticket the state block lists, with its newest comment.
 
@@ -274,7 +287,7 @@ def tracker_request(ctx: Context) -> observe.Request:
     follow-ups `follow_ups.ask` chooses are asked for too, after them and in the room they leave under `MAX_TICKETS`,
     so what becomes of each is observed (§18); that they were asked for is recorded now. Only a follow-up's state,
     labels, and close are wanted, so each is asked for its comments since now: a connector then reads at most a page
-    of them, and prints none.
+    of them, and prints none. So is the tracker epic of each epic due a plan run (§43), whose text the run then reads.
 
     Returns:
         The request.
@@ -286,14 +299,18 @@ def tracker_request(ctx: Context) -> observe.Request:
     )
     newest = {c.ticket: c.newest for c in commented.all(ctx.conn)}
     now = datetime.now(UTC)
-    room = MAX_TICKETS - len(keys)
-    fates = follow_ups.ask(ctx.conn, now, room=room, skip=frozenset([*keys, *stopped]))
+    due = epic_runs.due(ctx.conn, ctx.config.policy.max_plan_attempts)
+    named = {epic.tracker_epic for epic in due if epic.tracker_epic is not None}
+    tracked = sorted(named - set(keys))[: max(0, MAX_TICKETS - len(keys))]
+    room = MAX_TICKETS - len(keys) - len(tracked)
+    fates = follow_ups.ask(ctx.conn, now, room=room, skip=frozenset([*keys, *stopped, *tracked]))
     return observe.Request(
         query=ctx.config.tracker.query,
         tickets=[
             *(observe.AskedTicket(key, newest.get(key)) for key in keys),
-            *(observe.AskedTicket(key, db.format_time(now)) for key in fates),
+            *(observe.AskedTicket(key, db.format_time(now)) for key in (*tracked, *fates)),
         ],
+        whole_texts=frozenset(named),
     )
 
 

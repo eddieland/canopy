@@ -26,7 +26,8 @@ class Epic(Row):
     text: str
     #: The tracker project its breakdown's tickets are filed in; None for none.
     project: str | None
-    #: A tracker key whose children are put to the operator as suggestions; None for none.
+    #: A tracker key whose text its plan runs read as data, and whose children are put to the operator as suggestions;
+    #: None for none.
     tracker_epic: str | None
     #: `cli` or `web`: where the operator submitted it.
     channel: str

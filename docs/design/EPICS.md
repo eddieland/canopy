@@ -24,9 +24,11 @@ submission authorizes its plan runs, and its text is the operator's instruction;
 or removing a member, and its attachments (§22), which its plan runs and every run of its members read as data, take the
 same channels, each refused inside a tick or any run (TRUST_MODEL T1). A retried submission from a form records one
 epic, as a retried reply records one message (§22). Work often begins before it is known to be an epic, so a submission
-may name what is under way: its tickets in flight, which become members in the same act, and branches and merged PRs.
-Its plan runs read them, each member with its branches, PRs, and current plan, as data, and write down the design that
-is there.
+may name what is under way: its tickets in flight, which become members in the same act, and branches and merged PRs. A
+tracker epic they name for the same work is read by the `tracker` source (§30) as each plan run comes due, and the run
+is given its title and description as data, as a ticket's planner reads its ticket; one no source could read, the
+planner is told of and the run goes ahead. Its plan runs read what is under way too, each member with its branches, PRs,
+and current plan, as data, and write down the design that is there.
 
 A **member** is a ticket the operator added, or one a filing run filed for it, at any time, before its plan or after.
 A ticket is a member of at most one epic, and at most `policy.max_epic_tickets` are members of one. Membership
