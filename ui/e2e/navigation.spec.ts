@@ -694,25 +694,19 @@ test("a reference's card never takes a click: a link it covers still opens its p
     await expect(page).toHaveURL(new RegExp(`${link.href}$`, 'u'))
 })
 
-test("what a reference's card covers opens no card and no tip over it", async ({ page }) => {
+test("a link a reference's card covers opens no card of its own over it", async ({ page }) => {
     await page.goto('workspace/runs')
     await settled(page)
-    const main = page.getByRole('main')
+    await page.getByRole('main').getByRole('link', { name: 'run:41', exact: true }).first().hover()
     const card = page.getByTestId('run-card')
-    for (const under of ['main a[href^="/tickets/"]', 'main [data-slot=tooltip-trigger][tabindex="0"]']) {
-        await page.mouse.move(8, 8)
-        await expect(card).toBeHidden()
-        await main.getByRole('link', { name: 'run:41', exact: true }).first().hover()
-        await expect(card).toContainText('Sign in with SSO')
-        const covered = await coveredBy(card, under)
-        await page.mouse.move(covered.x, covered.y, { steps: 4 })
-        // Past the moment a card or a tip opens on what the pointer rests on, the card is alone.
-        const rested = await page.evaluate(() => performance.now())
-        await page.waitForFunction((since) => performance.now() - since > 800, rested)
-        await expect(card).toBeVisible()
-        await expect(page.getByTestId('ticket-card')).toHaveCount(0)
-        await expect(page.getByRole('tooltip')).toHaveCount(0)
-    }
+    await expect(card).toContainText('Sign in with SSO')
+    const link = await coveredBy(card, 'main a[href^="/tickets/"]')
+    await page.mouse.move(link.x, link.y, { steps: 4 })
+    // Past the moment a card opens on the link the pointer rests on, the first card is alone.
+    const rested = await page.evaluate(() => performance.now())
+    await page.waitForFunction((since) => performance.now() - since > 800, rested)
+    await expect(card).toBeVisible()
+    await expect(page.getByTestId('ticket-card')).toHaveCount(0)
 })
 
 test("a reference's card stays open while the pointer is on it, and closes once it leaves", async ({ page }) => {

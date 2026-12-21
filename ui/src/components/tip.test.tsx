@@ -48,6 +48,27 @@ describe('Tip', () => {
         expect(screen.queryByRole('tooltip')).toBeNull()
     })
 
+    it("opens nothing over a link's card its text is hovered through, and opens once the card is gone", () => {
+        render(
+            <>
+                <Tip fact="Oct 8, 10:30">
+                    <time>3m ago</time>
+                </Tip>
+                <div data-slot="hover-card-content" data-testid="card" className="pointer-events-none" />
+            </>,
+        )
+        const age = screen.getByText('3m ago')
+        vi.spyOn(age, 'matches').mockReturnValue(true)
+        const card = screen.getByTestId('card')
+        card.getBoundingClientRect = () => new DOMRect(10, 10, 100, 100)
+        document.dispatchEvent(new MouseEvent('pointermove', { clientX: 40, clientY: 40 }))
+        fireEvent.focus(age)
+        expect(screen.queryByRole('tooltip')).toBeNull()
+        card.className = ''
+        fireEvent.blur(age)
+        expect(tipOf(age)).toBe('Oct 8, 10:30')
+    })
+
     it('toggles on a tap, which a touch screen has in place of hover and focus', () => {
         render(
             <Tip fact="ci_failing">
