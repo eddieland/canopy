@@ -605,7 +605,8 @@ DEFAULT_TRACKER_TOOLS: Final[dict[str, McpTools]] = {
         ),
         ("createJiraIssue",),
         # Its follow-ups, the queue label, its comments, and the links between tickets. A comment and a link each have
-        # more than one name: Atlassian has renamed both tools, and a name the server lacks allows nothing.
+        # more than one name, the `*GraphContext` tools being links': Atlassian has renamed both, and a name the
+        # server lacks allows nothing.
         writes=(
             "createJiraIssue",
             "editJiraIssue",
