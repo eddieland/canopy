@@ -97,10 +97,12 @@ NOT_STACKING: Final = Row("wait", "policy.stacking is never, so it waits for its
 #: none of its own: the tickets the measurement counts a row over as held alone. A ticket with a unit that holds
 #: another row, or none, stays the overseer's, and so does one with a stacked PR, which its blocker's merge gives work
 #: no row says (§10, `retarget`), and one that blocks another open ticket, which the overseer stacks on it only where
-#: it is listed. `ci_running`: enabled on MEASUREMENTS "2026-12-22: M38, the rows one alone
-#: held": 44 situations, every disagreement about the phase alone.
+#: it is listed. `ci_running`: enabled on MEASUREMENTS "2026-12-22: M38, the rows one alone held": 44 situations,
+#: every disagreement about the phase alone. `approved`: on the same measurement, 33 situations, its one other
+#: disagreement ruled the overseer's mistake; the harness raises its `ready_to_merge` whoever decides it.
 UNIT_ROWS: Final[Mapping[Phase, Row]] = {
     Phase.CI_RUNNING: Row("wait", "its PR's checks are still running"),
+    Phase.APPROVED: Row("wait", "a person approved its PR, which waits to be merged"),
 }
 
 

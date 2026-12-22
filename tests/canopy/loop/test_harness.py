@@ -15,7 +15,7 @@ import pytest
 
 from canopy.core import db
 from canopy.core.vocab import Decider, Phase, RunStatus, TickStatus
-from canopy.loop import attention, harness, phases
+from canopy.loop import attention, harness, outlook, phases
 from tests.canopy.helpers import (
     KEY,
     LABEL,
@@ -47,6 +47,7 @@ from tests.canopy.observation_helpers import (
     observe_pr,
     observe_ticket,
     query_read,
+    review,
 )
 from tests.canopy.scenario_helpers import (
     dispatches,
@@ -68,6 +69,14 @@ CI_RUNNING: Final = harness.Decision(
     Phase.CI_RUNNING,
     "wait",
     "ci_running: its PR's checks are still running",
+    ("repo",),
+)
+#: What the harness records for a ticket whose PR a person approved.
+APPROVED: Final = harness.Decision(
+    KEY,
+    Phase.APPROVED,
+    "wait",
+    "approved: a person approved its PR, which waits to be merged",
     ("repo",),
 )
 #: What the harness records for a ticket the tracker says is closed.
@@ -331,6 +340,35 @@ def test_a_ticket_whose_prs_checks_are_running_is_the_harnesss_wait(
     assert ticket is not None
     assert ticket.phase is None
     assert [(u.repo, u.phase) for u in db.units(observed, KEY)] == [("repo", Phase.CI_RUNNING)]
+
+
+def test_a_ticket_whose_pr_is_approved_is_the_harnesss_wait(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-12-22, M38), and `ready_to_merge` is raised from its cause."""
+    pr_open(canopy_env, observed)
+    check(observed, "build", "completed", "success")
+    review(observed, 41, "octocat", "approved", FRESH)
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.APPROVED,)
+    assert decided(canopy_env) == [APPROVED]
+
+
+def test_an_approval_that_ends_the_wait_on_checks_wakes_the_loop(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # The harness records `wait` before and after, but the ticket has a `ready_to_merge` to raise (DESIGN §39).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    observed.commit()
+    before = outlook.read(context(canopy_env), NOW)
+    assert outlook.news(before, outlook.read(context(canopy_env), NOW)) == []
+    check(observed, "build", "completed", "success")
+    review(observed, 41, "octocat", "approved", FRESH)
+    observed.commit()
+    assert outlook.news(before, outlook.read(context(canopy_env), NOW)) == [("decision", KEY, "wait", "approved")]
 
 
 @pytest.mark.parametrize("base", ["agent/PROJ-9-base", None])
