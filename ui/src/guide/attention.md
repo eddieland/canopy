@@ -155,8 +155,8 @@ Under its head, an item leads with whatever its reason asks of you, so the thing
   for changes. A plan that leaves decisions open says how many, in the row and beside the button, since that page is
   where they're answered. It waits while the plan is proposed and no plan run of the epic is working. Approving clears
   it, a reply clears it until the next plan, and so does [stopping the epic](epics#stopping-one), though you can still
-  approve its plan from that page. Your notification sinks hear `epic:N` and the plan's number, never your goal or the
-  plan.
+  approve its plan from that page. A plan run that ends without a plan is `epic plan failed` there instead, until your
+  reply starts the next one. Your notification sinks hear `epic:N` and the plan's number, never your goal or the plan.
 - **A model that's gone** (`model missing`, `model list failed`): the ticket's models, the same menus its page
   shows ([Choosing a model](tickets#choosing-a-model)). The runtime's list is read afresh as the item opens, not the
   one canopy kept, so the agent whose model dropped off it is already red: pick one it lists, or clear the override.

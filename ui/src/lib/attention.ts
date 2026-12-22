@@ -32,6 +32,7 @@ const FAILED = new Set([
     'review_limit',
     'canopy_unavailable',
     'disk_low',
+    'epic_plan_failed',
 ])
 
 // The reasons a review's draft raises (DESIGN §34): a review the operator asked for, done with its draft unpublished,

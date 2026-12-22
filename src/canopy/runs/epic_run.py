@@ -6,9 +6,10 @@ desk. A copy of the epic's current plan, when it has one, waits beside it as the
 starts as that plan, for the planner to edit. A `done` whose plan canopy cannot read is refused as the planner reports
 it, saying why, so it can put the plan right (`check`). Once it exits, the plan is kept only when canopy can read its
 ids and its breakdown in the outline's shape (`epic_outline`); then its file is written to the state directory and its
-row recorded `proposed`, for the operator alone to approve. Anything else records no plan. The desk is removed and the
-slots tidied and returned on every exit path this process can see; a run whose process died is closed by reconcile
-(`epic_runs.end`). The run writes nothing about any ticket.
+row recorded `proposed`, for the operator alone to approve. Anything else records no plan; one canopy cannot read is
+kept beside the plans for the operator. The desk is removed and the slots tidied and returned on every exit path this
+process can see; a run whose process died is closed by reconcile (`epic_runs.end`). The run writes nothing about any
+ticket.
 """
 
 from __future__ import annotations
@@ -226,11 +227,13 @@ def _work(ctx: Context, run: records.EpicRun, out: TextIO, log: logs.TickAdapter
             return Outcome(RunStatus.TIMEOUT, parsed, note)
         return Outcome(RunStatus.TIMEOUT, parsed, "the planner ran out of time")
     if parsed is None:
-        note = f"the planner {run_result.MISSING}"
         reading = plans.read(Path(run.desk_path) / plans.WRITTEN)
         problem = _problem(reading, frozenset(trees))
-        # Most likely why it reported none: its `done` was refused, and it did not put the plan right.
-        return Outcome(RunStatus.UNKNOWN, None, f"{note}; its {problem}" if reading.size and problem else note)
+        note = f"the planner {run_result.MISSING}"
+        if reading.size and problem is not None:
+            # Most likely why it reported none: its `done` was refused, and it did not put the plan right.
+            note += f"; its {problem}{_kept_unread(ctx, run, reading, log)}"
+        return Outcome(RunStatus.UNKNOWN, None, note)
     if parsed.status != "done":
         return Outcome(RunStatus(parsed.status), parsed)
     seed = desk_files.get(plans.WRITTEN)
@@ -267,7 +270,8 @@ def _keep(
     ):
         return Outcome(RunStatus.UNKNOWN, parsed, plans.UNREVISED)
     if problem is not None:
-        return Outcome(RunStatus.UNKNOWN, parsed, f"its {problem}; no plan was recorded")
+        kept = _kept_unread(ctx, run, reading, log)
+        return Outcome(RunStatus.UNKNOWN, parsed, f"its {problem}; no plan was recorded{kept}")
     try:
         written = epics.write_plan(ctx.state_dir, run.epic_id, run.id, reading.text)
     except (plans.PlanFileError, OSError) as e:
@@ -286,6 +290,25 @@ def _problem(reading: plans.Reading, repos: frozenset[str]) -> str | None:
     except epic_outline.OutlineError as e:
         return f"plan's ids or breakdown cannot be read: {e.reason}"
     return None
+
+
+def _kept_unread(ctx: Context, run: records.EpicRun, reading: plans.Reading, log: logs.TickAdapter) -> str:
+    """Keep the text of a plan canopy cannot read, which goes with the desk otherwise.
+
+    Returns:
+        Where it is kept, worded to end a run's note, or "" when there is no text or it could not be kept.
+    """
+    if reading.text is None:
+        return ""
+    try:
+        path = epics.keep_unread(ctx.state_dir, run.epic_id, run.id, reading.text)
+    except (plans.PlanFileError, OSError) as e:
+        log.warning(
+            "unreadable epic plan not kept",
+            extra={"epic": run.epic_id, "epic_run_id": run.id, "error": str(e)},
+        )
+        return ""
+    return f"; what it wrote is kept in {path}"
 
 
 def _desk_files(ctx: Context, run: records.EpicRun, current: records.EpicPlan | None) -> dict[str, str]:

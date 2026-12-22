@@ -13,14 +13,15 @@ it is the latest tick.
 
 A chore's open findings are on the list too, from its latest `ok` run, and a chore whose latest run failed has a
 `chore_failed` item the harness records each tick (DESIGN §19). Both are about a chore, named `chore:<name>` where a
-ticket key would be, which no ticket key can equal. Only chores configured for this workspace are listed, and no
-finding the operator dismissed (`listed`). A one-off task whose run asked a question waits on the operator's reply: its
-`awaiting_reply` item is read from the journal as it is listed, named `task:<id>` where a ticket key would be, and
-gone once they reply or stop it (DESIGN §36); so is `task_ticket_unrecorded`, for tickets a task's run reported that
-canopy did not record. So is an epic's plan waiting on the operator, `plan_review` named `epic:<id>`, gone once they
-approve it, reply, or stop the epic (DESIGN §43), and an epic's `epic_finding`, while what its members' runs found its
-approved plan could not hold is newer than the operator's last reply to it, and its `epic_behind`, while a member's PR
-merged after both the plan's latest approval and that reply.
+ticket key would be, which no ticket key can equal. Only chores configured for this workspace are listed, and no finding
+the operator dismissed (`listed`). A one-off task whose run asked a question waits on the operator's reply: its
+`awaiting_reply` item is read from the journal as it is listed, named `task:<id>` where a ticket key would be, and gone
+once they reply or stop it (DESIGN §36); so is `task_ticket_unrecorded`, for tickets a task's run reported that canopy
+did not record. So is an epic's plan waiting on the operator, `plan_review` named `epic:<id>`, gone once they approve
+it, reply, or stop the epic (DESIGN §43), and an epic's `epic_finding`, while what its members' runs found its approved
+plan could not hold is newer than the operator's last reply to it, its `epic_behind`, while a member's PR merged after
+both the plan's latest approval and that reply, and its `epic_plan_failed`, while its latest plan run ended with no plan
+and no reply has started the next.
 
 The web UI's list adds one more source (`shown`): a running run whose progress asks the operator a question they have
 not answered, read from the journal as it is listed, named `run:<id>` or `review:<id>` where a ticket key would be
@@ -189,6 +190,7 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         task_tickets.REASON,
         epic_findings.REASON,
         epic_merges.REASON,
+        epic_runs.FAILED_REASON,
         artifact_authority.REASON,
         cards.REASON,
     },
@@ -563,6 +565,7 @@ def _raised(ctx: Context) -> list[Item]:
     waiting = [_task_item(w) for w in tasks.awaiting(ctx.conn)]
     unrecorded = [_unrecorded_item(u) for u in task_tickets.unrecorded(ctx.conn)]
     plans = epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
+    plans += epic_runs.failed_items(ctx.conn, ctx.config)
     return _high_first(ctx.conn, items) + waiting + unrecorded + plans + findings
 
 

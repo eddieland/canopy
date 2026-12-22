@@ -459,6 +459,22 @@ def write_plan(state_dir: Path, epic_id: int, run_id: int, text: str) -> plans.W
     return plans.write_new(state_dir / PLANS_DIR, str(epic_id), plans.file_name(run_id), text)
 
 
+def keep_unread(state_dir: Path, epic_id: int, run_id: int, text: str) -> Path:
+    """Keep what plan run `run_id` wrote though canopy cannot read it as a plan, beside the epic's plans (DESIGN §43).
+
+    It is no plan: nothing but the operator reads it, so a run's work is not lost with its desk.
+
+    Returns:
+        Its file, `<state_dir>/epics/<epic_id>/<run_id>.unread.md`.
+
+    Raises:
+        PlanFileError: `epics/` or the epic's directory is not the operator's own, or the name is taken.
+    """
+    path = plan_path(state_dir, epic_id, run_id).with_suffix(".unread.md")
+    plans.write_new(state_dir / PLANS_DIR, str(epic_id), path.name, text)
+    return path
+
+
 def record_plan(
     conn: sqlite3.Connection,
     epic_id: int,

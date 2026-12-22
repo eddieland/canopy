@@ -64,6 +64,10 @@ terminal), and the next tick plans again with your reply. Its plan runs count ag
 on its fortieth try. `canopy grant epic:N plan` in a terminal allows that epic one more. A grant starts nothing by
 itself: the run it allows starts for a reply no run has read yet, so if you haven't sent one, reply too.
 
+A plan canopy can't read is handed back to its planner to put right while it's still working. If it ends without one,
+the epic is on [Attention](attention) as `epic plan failed`, and `canopy show epic:N` says what was wrong and which file
+keeps what it wrote.
+
 ## Its members
 
 A member is a ticket you add to the epic, usually one you filed for an entry of the approved plan. You add one from

@@ -279,6 +279,8 @@ describe('ask', () => {
         }
         expect(ask(epic)).toBe('epic')
         expect(feedbackPlanReview(epic)).toBe(false)
+        const failed = { ...epic, reason: 'epic_plan_failed' }
+        expect([ask(failed), severity(failed)]).toEqual(['epic', 'failed'])
     })
 
     it("answers a running run's question here, by letter, about its ticket or none", () => {
