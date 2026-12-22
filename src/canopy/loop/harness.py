@@ -27,7 +27,7 @@ nothing about the ticket.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, TypedDict
@@ -96,7 +96,8 @@ NOT_STACKING: Final = Row("wait", "policy.stacking is never, so it waits for its
 #: The rows of a unit's PR the harness decides, each on a ticket every unit of which holds that row and no other, with
 #: none of its own: the tickets the measurement counts a row over as held alone. A ticket with a unit that holds
 #: another row, or none, stays the overseer's, and so does one with a stacked PR, which its blocker's merge gives work
-#: no row says (§10, `retarget`). `ci_running`: enabled on MEASUREMENTS "2026-12-22: M38, the rows one alone
+#: no row says (§10, `retarget`), and one that blocks another open ticket, which the overseer stacks on it only where
+#: it is listed. `ci_running`: enabled on MEASUREMENTS "2026-12-22: M38, the rows one alone
 #: held": 44 situations, every disagreement about the phase alone.
 UNIT_ROWS: Final[Mapping[Phase, Row]] = {
     Phase.CI_RUNNING: Row("wait", "its PR's checks are still running"),
@@ -138,12 +139,15 @@ def decide(ctx: Context, derived: Iterable[Derived]) -> list[Decision]:
         {i.ticket_key for i in attention.current(ctx.conn) if i.reason == kept_items.MULTI_REPO} if merged else set()
     )
     queried = frozenset(connector_runs.query_result(ctx.conn))
+    blocking = _blocking(ctx.conn, by_ticket)
     found: list[Decision] = []
     for key in sorted(by_ticket):
         subjects = by_ticket[key]
         if key in apart and any(Phase.MERGED in s.phases for s in subjects):
             continue
         decision = _decided(ctx, key, subjects, queried)
+        if decision is not None and decision.repos and key in blocking:
+            continue
         if decision is not None:
             found.append(decision)
     return found
@@ -277,6 +281,16 @@ def _of_units(ctx: Context, key: str, units: Sequence[Derived]) -> Decision | No
     row = UNIT_ROWS[phase]
     repos = tuple(u.repo for u in units if u.repo is not None)
     return Decision(key, phase, row.action, f"{phase}: {row.why}", repos)
+
+
+def _blocking(conn: sqlite3.Connection, keys: Collection[str]) -> frozenset[str]:
+    """The tickets that block one of the open tickets `keys`, as the tracker last said.
+
+    Returns:
+        Their keys.
+    """
+    seen = records.select(records.ObservedTicket).where_in("key", keys).all(conn) if keys else []
+    return frozenset(b for t in seen if t.state is TicketState.OPEN for b in observe.blockers_of(t))
 
 
 def _stacked(ctx: Context, key: str) -> bool:

@@ -348,6 +348,22 @@ def test_a_ticket_whose_pr_is_stacked_or_may_be_is_left_to_the_overseer(
     assert decided(canopy_env) == []
 
 
+def test_a_ticket_that_blocks_an_open_one_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # The overseer stacks the other ticket on it only where the state block lists it (DESIGN §10).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    held(canopy_env, observed, "PROJ-2")
+    observe_ticket(observed, "PROJ-2")
+    observed.commit()
+    assert CI_RUNNING in decided(canopy_env)
+    observed.execute("UPDATE observed_tickets SET blockers = ? WHERE key = 'PROJ-2'", (f'["{KEY}"]',))
+    observed.commit()
+    assert KEY not in {d.key for d in decided(canopy_env)}
+
+
 def test_a_ticket_whose_pr_holds_another_row_beside_it_is_left_to_the_overseer(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,
