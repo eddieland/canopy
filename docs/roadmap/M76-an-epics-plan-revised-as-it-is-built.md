@@ -19,9 +19,10 @@ real work" is the wording that let six weeks pass. Not yet named.
 In order, each in its own PRs, and each used on the trial before the next is built: M67 built six pieces before the
 first was used.
 
-- **Before any code.** `policy.max_epic_tickets` (8) and `policy.max_plan_attempts` (3) are raised in the operator's
-  own config for the trial; a quarter passes both in its first weeks. A bound of an epic's own for revisions, apart
-  from a ticket's plan attempts and never reset (D030), is built only if raising the shared one costs something.
+- **Before any code.** `policy.max_epic_tickets` (25 by default since #2782, 8 before) and `policy.max_plan_attempts`
+  (3) are raised in the operator's own config for the trial; a quarter passes both in its first weeks. A bound of an
+  epic's own for revisions, apart from a ticket's plan attempts and never reset (D030), is built only if raising the
+  shared one costs something.
 - **Stage 1, an epic from what exists.** A submission may name branches, merged PRs, and tickets in flight, which
   become members; the planner reads them with their plans and writes down the design that is there, so an epic starts
   from a ticket that grew (M74's "an epic instead") or from a first version. The outline lets the plan say what it

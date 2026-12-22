@@ -655,11 +655,11 @@ Controls in code, not prompts:
   task runs at once (1 by default, and the workspace file may only lower it), within `capacity.max_workers`, which
   counts task runs with workers' and reviews'; each with the worker's timeout. A task the guards hold waits for a
   later tick. Each run follows an operator's word, so a run that fails is never retried: the task stays as it ended.
-- Epics (DESIGN §43): at most `policy.max_epic_tickets` members each (8 by default, and the workspace file
-  may only lower it); an addition past it is refused whole. One plan run per epic at a time, started only by a
-  live tick, in code, and only after the submission or an operator's reply newer than its latest run, and never once
-  the operator stopped the epic, so a run that fails is never retried on its own; at most `policy.max_plan_attempts`
-  of them, never reset, raised only by the operator, in config or per epic with `canopy grant epic:N plan`; within
+- Epics (DESIGN §43): at most `policy.max_epic_tickets` members each (25 by default, and the workspace file may only
+  lower it); an addition past it is refused whole. One plan run per epic at a time, started only by a live tick, in
+  code, and only after the submission or an operator's reply newer than its latest run, and never once the operator
+  stopped the epic, so a run that fails is never retried on its own; at most `policy.max_plan_attempts` of them, never
+  reset, raised only by the operator, in config or per epic with `canopy grant epic:N plan`; within
   `capacity.max_workers`, which counts plan runs with every other run holding a slot; each with the worker's timeout. A
   member's `implement` on a ticket with no branch, whose approved plan a change of its epic's plan reached, is refused
   (`epic_changed`), whatever the overseer asks for, until the operator approves the plan again or asks for a new one.

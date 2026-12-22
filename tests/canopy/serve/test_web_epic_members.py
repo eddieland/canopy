@@ -86,11 +86,11 @@ def test_each_add_is_refused_naming_its_guard(backend: Backend) -> None:
     )
     assert add(APPROVED, "abc 105").startswith("bad_key: 'abc 105' is not a ticket key")
     assert add(99, "ABC-105") == "unknown_epic: canopy has no epic:99"
-    # The mock's bound is policy.max_epic_tickets' default, 8: epic 1 holds 4.
-    for n in range(4):
+    # The mock's bound is policy.max_epic_tickets' default, 25: epic 1 holds 4.
+    for n in range(21):
         c.post(f"/api/epics/{APPROVED}/members", json={"key": f"WEB-{n}", "entries": []}, headers=headers)
     assert add(APPROVED, "ABC-105") == (
-        f"epic_full: epic:{APPROVED} has 8 members, and policy.max_epic_tickets lets it hold 8"
+        f"epic_full: epic:{APPROVED} has 25 members, and policy.max_epic_tickets lets it hold 25"
     )
     # A refusal changes nothing.
     assert "ABC-105" not in members(backend, APPROVED)

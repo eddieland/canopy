@@ -1127,7 +1127,7 @@
             'type': 'integer',
           }),
           'max_epic_tickets': dict({
-            'default': 8,
+            'default': 25,
             'minimum': 0,
             'title': 'Max Epic Tickets',
             'type': 'integer',

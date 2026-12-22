@@ -49,7 +49,7 @@ def test_an_epic_is_submitted_listed_and_shown(
     assert "  tracker epic PROJ-1: its tickets are suggestions, none a member until you add it" in shown
     assert "    its text not read yet: the next plan run asks" in shown
     assert f"    {TEXT}" in shown
-    assert "Members (0 of at most 8):" in shown
+    assert "Members (0 of at most 25):" in shown
 
 
 @pytest.mark.usefixtures("canopy_env")
@@ -144,7 +144,7 @@ def test_an_epic_begun_from_work_in_flight_records_its_members_and_what_its_plan
     assert sources == [("branch", "repo", "sessions"), ("branch", "repo", "wip/x"), ("pr", None, pr)]
     assert operator("show", "epic:1") == 0
     shown = capsys.readouterr().out
-    assert "Members (2 of at most 8):" in shown
+    assert "Members (2 of at most 25):" in shown
     assert f"Begun from:\n  branch repo:sessions\n  branch repo:wip/x\n  pr {pr}\n" in shown
 
 
@@ -253,7 +253,7 @@ def test_members_are_added_once_and_shown(capsys: pytest.CaptureFixture[str], co
     assert "Already members: PROJ-3." in out
     assert members(conn) == ["PROJ-2", "PROJ-3", "PROJ-4"]
     assert operator("show", "epic:1") == 0
-    assert "Members (3 of at most 8):\n  PROJ-2  no entry  added" in capsys.readouterr().out
+    assert "Members (3 of at most 25):\n  PROJ-2  no entry  added" in capsys.readouterr().out
     db.touch_ticket(conn, "PROJ-2", "repo")
     assert operator("show", "PROJ-2") == 0
     assert "  member of epic:1" in capsys.readouterr().out
@@ -318,7 +318,7 @@ def test_a_lowered_bound_refuses_new_members_but_not_an_existing_one(
 def test_a_workspace_file_may_lower_max_epic_tickets_but_not_raise_it(canopy_env: CanopyEnv) -> None:
     """The bound is a guard a shared file may only tighten (TRUST_MODEL T7)."""
     canopy_env.configure(canopy_env.shared_file, {"policy": {"max_epic_tickets": 30}})
-    assert config.load(canopy_env.root, canopy_env.user_file).policy.max_epic_tickets == 8
+    assert config.load(canopy_env.root, canopy_env.user_file).policy.max_epic_tickets == 25
     canopy_env.configure(canopy_env.shared_file, {"policy": {"max_epic_tickets": 3}})
     assert config.load(canopy_env.root, canopy_env.user_file).policy.max_epic_tickets == 3
 
