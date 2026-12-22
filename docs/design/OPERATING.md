@@ -361,7 +361,8 @@ Agent definitions ship in `agents/`:
   rendered last, with the overseer's checks, and the private worker's the same. MCP: the tracker (comments, labels,
   follow-ups), GitHub (open and update a PR, read reviews and checks, and its issue tools only when they are the
   tickets); merge, review submission, closing, transition, delete, fork, API file and branch writes, and other agents
-  or workflow runs denied by name (D084).
+  or workflow runs denied by name (D084). Off a GitHub tracker, the tracker's server is denied whole but its read tools
+  and the writes a public worker needs, by name (TRUST_MODEL T6).
 - `canopy-reviewer`: no edits, shell, or subagents; MCP read tools only (§21): of the tracker's server, its read tools
   by name, and of GitHub, issue reads only when they are the tickets.
 - `canopy-chore`: no edits or subagents, and no shell but its own history; MCP write tools denied by name, and of the
