@@ -656,13 +656,15 @@ def reporting(mode: Mode, environ: Mapping[str, str]) -> Mode:
         return mode
     return replace(
         mode,
-        tools=(*mode.tools, result_tool(asked)),
+        tools=(*mode.tools, result_tool(asked, environ)),
         instructions=f"{mode.instructions} {_REPORTING}",
     )
 
 
-def result_tool(asked: run_result.Asked) -> Tool:
+def result_tool(asked: run_result.Asked, environ: Mapping[str, str]) -> Tool:
     """The `result` tool of a run that reports `asked`: its input schema is that result's, described field by field.
+
+    `environ` is the run's environment, which its contract's own check reads.
 
     Returns:
         The tool, which validates a call and answers that it was taken.
@@ -670,7 +672,11 @@ def result_tool(asked: run_result.Asked) -> Tool:
     request = asked.input()
 
     def take(arguments: Mapping[str, object], opened: Opener) -> str:  # noqa: ARG001  (it reads no journal)
-        request.model_validate(arguments)
+        result = request.model_validate(arguments)
+        check = asked.contract.check
+        refused = check(result, environ) if check is not None else None
+        if refused is not None:
+            raise tools.Refused(f"result refused: {refused}")
         return _TAKEN
 
     return canopy_mcp.Tool(

@@ -441,17 +441,15 @@ def _ids(id_: str, name: str, value: str, kind: Kind) -> frozenset[str]:
 
 
 def _repos(id_: str, value: str) -> frozenset[str]:
-    """Read an entry's repositories, at least one.
+    """Read an entry's repositories: `_check_references` refuses an entry with none, naming those it may.
 
     Returns:
         Their names.
 
     Raises:
-        OutlineError: it names none, or one that is not a plain name.
+        OutlineError: it names one that is not a plain name.
     """
     names = _parts(value)
-    if not names:
-        raise OutlineError(f"{id_} names no repository")
     for name in names:
         if not _REPO.fullmatch(name):
             raise OutlineError(f"{id_}'s Repositories names {_cut(name)!r}, which is no repository's name")
@@ -530,12 +528,13 @@ def _check_references(
     entries: Mapping[str, Entry],
     repos: AbstractSet[str] | None,
 ) -> None:
-    """Refuse a reference to an id the plan does not hold, or a repository not the epic's.
+    """Refuse a reference to an id the plan does not hold, an entry in no repository, or one not the epic's.
 
     Raises:
-        OutlineError: one names an id missing from its section, an entry comes after itself, or names a repository
-            outside `repos`.
+        OutlineError: one names an id missing from its section, or an entry comes after itself, names no repository,
+            or names one outside `repos`.
     """
+    known_repos = f": the epic's are {', '.join(sorted(repos))}" if repos is not None else ""
     for entry in entries.values():
         for name, refs, known in (
             ("Covers", entry.covers, requirements),
@@ -548,10 +547,17 @@ def _check_references(
                 raise OutlineError(f"{entry.id}'s {name} names {', '.join(missing)}, which the plan does not hold")
         if entry.id in entry.after:
             raise OutlineError(f"{entry.id} comes after itself")
+        if not entry.repos:
+            raise OutlineError(
+                f"{entry.id} names no repository, and an entry is a ticket that changes code in at least one; work "
+                f"that changes none, such as an investigation, is part of the entry that needs it{known_repos}",
+            )
         if repos is not None:
             outside = sorted(entry.repos - repos)
             if outside:
-                raise OutlineError(f"{entry.id} names {', '.join(outside)}, which is not the epic's repository")
+                raise OutlineError(
+                    f"{entry.id} names {', '.join(outside)}, which is not the epic's repository{known_repos}",
+                )
 
 
 def _parts(value: str) -> list[str]:

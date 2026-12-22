@@ -1,14 +1,14 @@
 """`canopy _epic <run_id>`: one plan run of an epic, in the slots the tick leased for it (DESIGN §43).
 
 Checks each slot out at its repository's base, detached, makes the run's desk of links to them, and runs the planner,
-`runtime.plan_cmd`, with the epic's prompt: the planner reads, and writes only its plan, `.canopy-new-plan.md` in
-the desk. A copy of the epic's current plan, when it has one, waits beside it as the plan it replaces, and the plan's
-file starts as that plan, for the planner to edit. On `done`,
-the plan is kept only when canopy can read its ids and its breakdown in the outline's shape (`epic_outline`);
-then its file is written to the state directory and its row recorded `proposed`, for the operator alone to approve.
-Anything else records no plan. The desk is removed and the slots tidied and returned on every exit path this process
-can see; a run whose process died is closed by reconcile (`epic_runs.end`). The run writes nothing about any
-ticket.
+`runtime.plan_cmd`, with the epic's prompt: the planner reads, and writes only its plan, `.canopy-new-plan.md` in the
+desk. A copy of the epic's current plan, when it has one, waits beside it as the plan it replaces, and the plan's file
+starts as that plan, for the planner to edit. A `done` whose plan canopy cannot read is refused as the planner reports
+it, saying why, so it can put the plan right (`check`). Once it exits, the plan is kept only when canopy can read its
+ids and its breakdown in the outline's shape (`epic_outline`); then its file is written to the state directory and its
+row recorded `proposed`, for the operator alone to approve. Anything else records no plan. The desk is removed and the
+slots tidied and returned on every exit path this process can see; a run whose process died is closed by reconcile
+(`epic_runs.end`). The run writes nothing about any ticket.
 """
 
 from __future__ import annotations
@@ -57,6 +57,9 @@ if TYPE_CHECKING:
 MAX_TEXT: Final = 2000
 #: The run's id as its agent's environment names it, so the operator's commands refuse inside it (DESIGN §22).
 RUN_ID_PREFIX: Final = "epic-"
+#: The variable that tells the run's `result` tool which plan to read (`check`): JSON, the plan's `file` and the epic's
+#: `repos`.
+PLAN_ENV: Final = "CANOPY_EPIC_PLAN"
 
 Text = Annotated[StrictStr, contract.bounded(MAX_TEXT)]
 
@@ -85,7 +88,7 @@ class Report(BaseModel):
 
     status: Literal["done", "blocked", "failed"] = Field(
         description="How planning ended: `done` when your plan's file holds a plan canopy can read, which alone "
-        f"records one; {run_result.ENDED}",
+        f"records one, and is refused otherwise, saying why; {run_result.ENDED}",
     )
     summary: StrictStr = Field(
         default="",
@@ -98,11 +101,36 @@ class Report(BaseModel):
     )
 
 
+class _PlanAt(BaseModel):
+    """What `PLAN_ENV` holds: the file a planner writes its plan to, and the repositories its entries may name."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
+
+    file: Path
+    repos: frozenset[str]
+
+
+def check(report: BaseModel, environ: Mapping[str, str]) -> str | None:
+    """Whether a planner's `done` is refused while it runs: the plan its file holds is one canopy cannot read (§43).
+
+    Returns:
+        What is wrong with the plan and what to do, for the planner; None for a plan canopy can read, a result that is
+        not `done`, or an environment that names no plan.
+    """
+    named = environ.get(PLAN_ENV)
+    if named is None or not isinstance(report, Report) or report.status != "done":
+        return None
+    at = _PlanAt.model_validate_json(named)
+    problem = _problem(plans.read(at.file), at.repos)
+    return f"your {problem}. Fix {plans.WRITTEN}, then call this again" if problem is not None else None
+
+
 #: What an epic's planner reports.
 CONTRACT: Final = run_result.Contract(
     "epic_plan",
     f"Report how planning the epic ended, once your plan is written to its file. {run_result.REPORTING}",
     Report,
+    check=check,
 )
 
 
@@ -198,7 +226,11 @@ def _work(ctx: Context, run: records.EpicRun, out: TextIO, log: logs.TickAdapter
             return Outcome(RunStatus.TIMEOUT, parsed, note)
         return Outcome(RunStatus.TIMEOUT, parsed, "the planner ran out of time")
     if parsed is None:
-        return Outcome(RunStatus.UNKNOWN, None, f"the planner {run_result.MISSING}")
+        note = f"the planner {run_result.MISSING}"
+        reading = plans.read(Path(run.desk_path) / plans.WRITTEN)
+        problem = _problem(reading, frozenset(trees))
+        # Most likely why it reported none: its `done` was refused, and it did not put the plan right.
+        return Outcome(RunStatus.UNKNOWN, None, f"{note}; its {problem}" if reading.size and problem else note)
     if parsed.status != "done":
         return Outcome(RunStatus(parsed.status), parsed)
     seed = desk_files.get(plans.WRITTEN)
@@ -224,8 +256,9 @@ def _keep(
         file as it was though the operator asked for changes; `crashed` when it could not be kept.
     """
     reading = plans.read(Path(run.desk_path) / plans.WRITTEN)
+    problem = _problem(reading, repos)
     if reading.text is None:
-        return Outcome(RunStatus.UNKNOWN, parsed, f"its {plans.WRITTEN} is {reading.problem}; no plan was recorded")
+        return Outcome(RunStatus.UNKNOWN, parsed, f"its {problem}; no plan was recorded")
     subject = conversation.Ref(conversation.EPIC, str(run.epic_id))
     if (
         replaced is not None
@@ -233,11 +266,8 @@ def _keep(
         and plans.unrevised(ctx.conn, subject, replaced, seed=seed, text=reading.text, started_at=run.started_at)
     ):
         return Outcome(RunStatus.UNKNOWN, parsed, plans.UNREVISED)
-    try:
-        epic_outline.read(reading.text, repos=repos)
-    except epic_outline.OutlineError as e:
-        note = f"its plan's ids or breakdown cannot be read: {e.reason}; no plan was recorded"
-        return Outcome(RunStatus.UNKNOWN, parsed, note)
+    if problem is not None:
+        return Outcome(RunStatus.UNKNOWN, parsed, f"its {problem}; no plan was recorded")
     try:
         written = epics.write_plan(ctx.state_dir, run.epic_id, run.id, reading.text)
     except (plans.PlanFileError, OSError) as e:
@@ -245,6 +275,17 @@ def _keep(
     plan = epics.record_plan(ctx.conn, run.epic_id, run.id, written)
     log.info("epic plan recorded", extra={"epic": run.epic_id, "plan": plan.id, "size": plan.size})
     return Outcome(RunStatus.DONE, parsed, plan_id=plan.id)
+
+
+def _problem(reading: plans.Reading, repos: frozenset[str]) -> str | None:
+    """Return why canopy cannot read the plan in `reading` as an epic's over `repos`, or None: it reads after `its`."""
+    if reading.text is None:
+        return f"{plans.WRITTEN} is {reading.problem}"
+    try:
+        epic_outline.read(reading.text, repos=repos)
+    except epic_outline.OutlineError as e:
+        return f"plan's ids or breakdown cannot be read: {e.reason}"
+    return None
 
 
 def _desk_files(ctx: Context, run: records.EpicRun, current: records.EpicPlan | None) -> dict[str, str]:
@@ -361,6 +402,7 @@ def _run_agent(
     )
     reports = CONTRACT.asked()
     env |= reports.env()
+    env[PLAN_ENV] = _PlanAt(file=desk_path.absolute() / plans.WRITTEN, repos=frozenset(trees)).model_dump_json()
 
     def start(again: ask_again.Again | None) -> procs.Result:
         words, stdin = argv, command.stdin
