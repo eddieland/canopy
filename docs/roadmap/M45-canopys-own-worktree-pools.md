@@ -62,8 +62,8 @@ What treehouse does that canopy relies on or works around, from its source at th
 - The contract suite runs against canopy's pool too, every case, nothing skipped for one pool only, plus real-git
   tests for two leases at once and a crash between `worktree add` and the journal row.
 - Shadow: each tick's reconcile also classifies every treehouse slot with canopy's own checks and logs a
-  `pool_shadow_mismatch` line wherever they disagree. It changes nothing. Each mismatch the operator explains becomes
-  a contract case, and canopy's checks are fixed until it passes.
+  `pool_shadow_mismatch` line wherever they disagree, twice in a row. It changes nothing. Each mismatch the operator
+  explains becomes a contract case, and canopy's checks are fixed until it passes.
 - Check, live: a week of `canopy loop` on the real queue with the shadow on, whose every mismatch is explained, has a
   case, and passes.
 
@@ -277,4 +277,8 @@ operator's. Stage 3's choice is built too, ahead of stage 2's check at the opera
 across on a switch. A slot a seeding collision quarantines is freed by the operator with `canopy workspace release`,
 in either pool (#811). The operator's pool commands, `canopy workspace slots`, `release` (which also returns a lease
 no running run holds), and `remove-slot`, reach both pools, so the live checks read a pool without treehouse's CLI. The
-default stays `"treehouse"` until stage 3's live check passes.
+default stays `"treehouse"` until stage 3's live check passes. Stage 2's first mismatches are read (MEASUREMENTS
+"2026-12-22: M45, the shadow's mismatches"): all 31 fit a process that came or went between treehouse's read and
+canopy's, not a difference in the rules. So since 2026-12-22 a pool with a disagreement is read again by both, one right
+after the other, and only what they still disagree about is a mismatch; the rest is logged `pool_shadow_settled`. Stage
+2's week starts over on a canopy with that.

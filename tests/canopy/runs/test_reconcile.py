@@ -400,7 +400,8 @@ def test_live_tick_takes_a_ticket_to_a_pushed_branch(
     with overseer_does(*waits("PROJ-1")):
         assert main(["tick"]) == 0
     calls = json.loads(treehouse_state.read_text())["calls"]
-    assert [c[0] for c in calls] == ["status", "get", "return", "status"]
+    # The fake's slots are no worktrees of git's, so the shadow disagrees with it and reads its pool a second time.
+    assert [c[0] for c in calls] == ["status", "status", "get", "return", "status", "status"]
     prompt = agent_runs(agent_log)[-1]["argv"][-1]
     assert '"last_run":{"run_id":1,' in prompt
     assert '"status":"done"' in prompt
