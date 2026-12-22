@@ -9,7 +9,9 @@ changed, and `task.changed` and `epic.changed` for each task and epic whose summ
 commits nothing, but the chores and the attention list are read through the config: a chore added to it shows without
 a journal write. The stream never writes, so its own reads never move `data_version`. Each such read is one snapshot of
 the journal, in a read transaction, so a commit landing partway through cannot pair one list's old rows with another's
-new ones.
+new ones. The streams share each read, and it is spaced by what it costs (`paced_read`), so runs committing several
+times a second under many open pages take a tenth of a processor's time for it, not all of it: a change then shows once
+the next read is due.
 
 The connection is opened, read, and closed on a thread of the stream's own, never on the server's event loop: on a
 journal with months of history one read of the lists takes tens of milliseconds, every open stream reads them on each
@@ -25,6 +27,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
@@ -52,6 +55,8 @@ from canopy.serve.schema.event import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from canopy.core.context import Context
     from canopy.serve.backend import Backend
     from canopy.serve.schema import LastTick, LoopState, TicketSummary
@@ -60,9 +65,56 @@ if TYPE_CHECKING:
     from canopy.serve.schema.task import TaskSummary
 
 #: Reading one pragma costs next to nothing, and a server has a handful of streams open, so a change shows within a
-#: quarter of a second rather than within one. A stream whose page left unheard polls only until its lifetime ends
-#: (`ServeOptions.stream_seconds`).
+#: quarter of a second rather than within one, unless the lists were just read (`paced_read`). A stream whose page left
+#: unheard polls only until its lifetime ends (`ServeOptions.stream_seconds`).
 POLL_SECONDS: Final = 0.25
+
+
+@dataclass(frozen=True)
+class Lists:
+    """Every list a stream sends, read from one snapshot of the journal, and shared by the streams: never changed."""
+
+    attention: AttentionUpdated
+    runs: RunsUpdated
+    tickets: TicketsUpdated
+    #: The newest messages to each ticket's running runs (`run_inbox.running_marks`).
+    ticket_marks: Mapping[str, tuple[int, int]]
+    chores: ChoresUpdated
+    tasks: TasksUpdated
+    #: Each task's newest message, and each epic's.
+    task_messages: Mapping[int, int]
+    epics: EpicsUpdated
+    epic_messages: Mapping[int, int]
+    reviews: ReviewsUpdated
+    requested: ReviewRequestsUpdated
+    spend: Spend
+    tick: LastTick
+    loop: LoopState
+
+
+def read_lists(backend: Backend, ctx: Context) -> Lists:
+    """Read every list a stream sends, from one snapshot.
+
+    Returns:
+        The lists.
+    """
+    with _snapshot(ctx):
+        return Lists(
+            attention=AttentionUpdated(items=views.attention(backend, ctx)),
+            runs=RunsUpdated(runs=views.runs(ctx)),
+            tickets=TicketsUpdated(tickets=views.tickets(ctx)),
+            ticket_marks=run_inbox.running_marks(ctx.conn),
+            chores=ChoresUpdated(chores=chore_views.chores(backend, ctx)),
+            tasks=TasksUpdated(tasks=task_views.tasks_list(ctx)),
+            task_messages=tasks.newest_messages(ctx.conn),
+            epics=EpicsUpdated(epics=epic_views.epics_list(ctx)),
+            epic_messages=epics.newest_messages(ctx.conn),
+            reviews=ReviewsUpdated(reviews=reviews.reviews(ctx)),
+            requested=ReviewRequestsUpdated(requests=reviews.requested(ctx)),
+            spend=spend_views.spend(backend, ctx),
+            tick=tick_views.last_tick(ctx),
+            loop=views.loop_state(ctx),
+        )
 
 
 class Stream:
@@ -138,24 +190,48 @@ class _Reader:
         self._ctx: Context | None = None
         self._sent = _Sent()
         self._version: int | None = None
+        #: When this stream first saw a change it has not sent, and when it last saw one, on `Backend.monotonic`'s
+        #: clock; None when it has sent every change it saw.
+        self._unsent: float | None = None
+        self._changed = 0.0
 
     def read(self) -> list[StreamEvent]:
         """The events for whatever changed since the last read: none if neither the journal nor the config has.
 
         A notice to workers lapses with no commit, so the notice this stream last sent lapsing is a change too.
 
+        A change waits, for a later read, until the lists' next shared read is due (`paced_read`). The first read of
+        a stream waits for nothing.
+
         Returns:
             One event per list that differs from what this stream last sent; empty when neither the journal nor the
-            config the loop serves has changed, and no notice it sent has lapsed.
+            config the loop serves has changed, and no notice it sent has lapsed, or while a change waits.
         """
+        first = self._ctx is None
         if self._ctx is None:
             self._ctx = self._opened.enter_context(self._backend.open())
         current = _data_version(self._ctx)
         served = self._backend.current(self._ctx)
-        if current == self._version and served is self._ctx and not self._sent.notice_lapsed(datetime.now(UTC)):
+        if current != self._version or served is not self._ctx or self._sent.notice_lapsed(datetime.now(UTC)):
+            self._version, self._ctx = current, served
+            self._changed = self._backend.monotonic()
+            if self._unsent is None:
+                self._unsent = self._changed
+        if self._unsent is None:
             return []
-        self._version, self._ctx = current, served
-        return self._sent.changes(self._backend, self._ctx)
+        # Asked for from the first change unsent, not the last: under steady commits, one another stream's read holds
+        # would otherwise always be older than the last, and this stream could wait for ever.
+        reading = self._backend.lists.after(
+            self._unsent,
+            served.config,
+            lambda: read_lists(self._backend, served),
+            clock=self._backend.monotonic,
+            at_once=first,
+        )
+        if reading is None:
+            return []
+        self._unsent = None if reading.began > self._changed else self._changed
+        return self._sent.changes(reading.found)
 
     def close(self) -> None:
         """Close the connection, if a read opened one."""
@@ -195,51 +271,41 @@ class _Sent:
         sent = self.loop.notice if self.loop is not None else None
         return sent is not None and sent.lapses_at <= now
 
-    def changes(self, backend: Backend, ctx: Context) -> list[StreamEvent]:
-        """Read the lists again, from one snapshot, and return an event for each that differs from what was sent.
+    def changes(self, lists: Lists) -> list[StreamEvent]:
+        """Return an event for each of `lists` that differs from what was sent, and take them as sent.
 
         Returns:
             The events in a fixed order, with a `TicketChanged` for each ticket whose summary changed; empty when
             nothing did.
         """
-        with _snapshot(ctx):
-            return self._read(backend, ctx)
-
-    def _read(self, backend: Backend, ctx: Context) -> list[StreamEvent]:
         found: list[StreamEvent] = []
-        attention = AttentionUpdated(items=views.attention(backend, ctx))
-        if attention != self.attention:
-            self.attention = attention
-            found.append(StreamEvent(attention))
-        runs = RunsUpdated(runs=views.runs(ctx))
-        if runs != self.runs:
-            self.runs = runs
-            found.append(StreamEvent(runs))
-        found.extend(self._tickets(ctx))
-        chores = ChoresUpdated(chores=chore_views.chores(backend, ctx))
-        if chores != self.chores:
-            self.chores = chores
-            found.append(StreamEvent(chores))
-        found.extend(self._tasks(ctx))
-        found.extend(self._epics(ctx))
-        reviewed = ReviewsUpdated(reviews=reviews.reviews(ctx))
-        if reviewed != self.reviews:
-            self.reviews = reviewed
-            found.append(StreamEvent(reviewed))
-        requested = ReviewRequestsUpdated(requests=reviews.requested(ctx))
-        if requested != self.requested:
-            self.requested = requested
-            found.append(StreamEvent(requested))
+        if lists.attention != self.attention:
+            self.attention = lists.attention
+            found.append(StreamEvent(lists.attention))
+        if lists.runs != self.runs:
+            self.runs = lists.runs
+            found.append(StreamEvent(lists.runs))
+        found.extend(self._tickets(lists))
+        if lists.chores != self.chores:
+            self.chores = lists.chores
+            found.append(StreamEvent(lists.chores))
+        found.extend(self._tasks(lists))
+        found.extend(self._epics(lists))
+        if lists.reviews != self.reviews:
+            self.reviews = lists.reviews
+            found.append(StreamEvent(lists.reviews))
+        if lists.requested != self.requested:
+            self.requested = lists.requested
+            found.append(StreamEvent(lists.requested))
         # Sent when a cost changes, not a window: the windows move with the clock on every read.
-        spend = spend_views.spend(backend, ctx)
-        if self.spend is None or _costs(spend) != _costs(self.spend):
-            self.spend = spend
-            found.append(StreamEvent(SpendUpdated(spend=spend)))
-        last = tick_views.last_tick(ctx)
+        if self.spend is None or _costs(lists.spend) != _costs(self.spend):
+            self.spend = lists.spend
+            found.append(StreamEvent(SpendUpdated(spend=lists.spend)))
+        last = lists.tick
         if last != self.tick:
             self.tick = last
             found.append(StreamEvent(TickUpdated(tick=last.tick, acknowledged=last.acknowledged)))
-        loop = views.loop_state(ctx)
+        loop = lists.loop
         if loop != self.loop:
             self.loop = loop
             found.append(
@@ -249,8 +315,8 @@ class _Sent:
             )
         return found
 
-    def _tickets(self, ctx: Context) -> list[StreamEvent]:
-        """Read the tickets again, and say what changed since they were last sent.
+    def _tickets(self, lists: Lists) -> list[StreamEvent]:
+        """Say what changed of the tickets since they were last sent.
 
         A ticket's page holds its conversation too, where a message to its running run says when the run's agent fetched
         it (DESIGN §44), which moves without its summary, so a ticket changes when either does.
@@ -260,21 +326,19 @@ class _Sent:
             running runs changed; empty when none did.
         """
         found: list[StreamEvent] = []
-        tickets = views.tickets(ctx)
-        by_key = {t.key: t for t in tickets}
+        by_key = {t.key: t for t in lists.tickets.tickets}
         if by_key != self.tickets:
             self.tickets = by_key
-            found.append(StreamEvent(TicketsUpdated(tickets=tickets)))
-        marks = run_inbox.running_marks(ctx.conn)
-        states = {k: (t, marks.get(k)) for k, t in by_key.items()}
+            found.append(StreamEvent(lists.tickets))
+        states = {k: (t, lists.ticket_marks.get(k)) for k, t in by_key.items()}
         if self.ticket_states is not None:
             before = self.ticket_states
             found.extend(StreamEvent(TicketChanged(key=k)) for k, state in states.items() if before.get(k) != state)
         self.ticket_states = states
         return found
 
-    def _tasks(self, ctx: Context) -> list[StreamEvent]:
-        """Read the tasks again, and say what changed since they were last sent.
+    def _tasks(self, lists: Lists) -> list[StreamEvent]:
+        """Say what changed of the tasks since they were last sent.
 
         A task's page holds its conversation too, which a reply to a task still running moves without its summary, so a
         task changes when either does.
@@ -284,20 +348,18 @@ class _Sent:
             empty when none did.
         """
         found: list[StreamEvent] = []
-        submitted = TasksUpdated(tasks=task_views.tasks_list(ctx))
-        if submitted != self.tasks:
-            self.tasks = submitted
-            found.append(StreamEvent(submitted))
-        newest = tasks.newest_messages(ctx.conn)
-        states = {t.id: (t, newest.get(t.id)) for t in submitted.tasks}
+        if lists.tasks != self.tasks:
+            self.tasks = lists.tasks
+            found.append(StreamEvent(lists.tasks))
+        states = {t.id: (t, lists.task_messages.get(t.id)) for t in lists.tasks.tasks}
         if self.task_states is not None:
             before = self.task_states
             found.extend(StreamEvent(TaskChanged(id=i)) for i, state in states.items() if before.get(i) != state)
         self.task_states = states
         return found
 
-    def _epics(self, ctx: Context) -> list[StreamEvent]:
-        """Read the epics again, and say what changed since they were last sent.
+    def _epics(self, lists: Lists) -> list[StreamEvent]:
+        """Say what changed of the epics since they were last sent.
 
         An epic's page holds its replies too, which move without its summary while its plan run works, so an epic
         changes when either does.
@@ -307,12 +369,10 @@ class _Sent:
             empty when none did.
         """
         found: list[StreamEvent] = []
-        listed = EpicsUpdated(epics=epic_views.epics_list(ctx))
-        if listed != self.epics:
-            self.epics = listed
-            found.append(StreamEvent(listed))
-        newest = epics.newest_messages(ctx.conn)
-        states = {e.id: (e, newest.get(e.id)) for e in listed.epics}
+        if lists.epics != self.epics:
+            self.epics = lists.epics
+            found.append(StreamEvent(lists.epics))
+        states = {e.id: (e, lists.epic_messages.get(e.id)) for e in lists.epics.epics}
         if self.epic_states is not None:
             before = self.epic_states
             found.extend(StreamEvent(EpicChanged(id=i)) for i, state in states.items() if before.get(i) != state)

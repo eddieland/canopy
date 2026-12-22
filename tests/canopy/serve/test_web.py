@@ -1086,11 +1086,11 @@ def test_a_web_tick_now_asks_the_loop_for_a_tick(ctx: Context) -> None:
 def test_the_stream_sends_the_pause_when_it_changes(ctx: Context) -> None:
     backend = web.backend(ctx, reread.Reload(), tick_now.TickNow())
     sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-    first = [e.root for e in sent.changes(backend, ctx)]
+    first = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     assert LoopUpdated(capacity=DEFAULT_CAPACITY, paused=None) in first
-    assert sent.changes(backend, ctx) == []
+    assert sent.changes(live.read_lists(backend, ctx)) == []
     pause.pause(ctx.conn, channel="cli")
-    [event] = [e.root for e in sent.changes(backend, ctx)]
+    [event] = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     assert isinstance(event, LoopUpdated)
     assert event.paused is not None
     assert event.paused.channel == "cli"

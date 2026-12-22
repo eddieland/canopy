@@ -79,11 +79,11 @@ def test_a_fetch_changes_the_ticket_on_the_stream_though_its_summary_holds(backe
     with backend.open() as ctx:
         cards.make_answers(cards.answers_dir(ctx.state_dir, "41"))
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         assert c.post("/api/runs/41/messages", json=MESSAGE, headers=headers).json()["told"] is True
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         _fetch(backend)
-        events = [e.root for e in sent.changes(backend, ctx)]
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     # Only the ticket's page reads again: the list has nothing new to say.
     assert [type(e) for e in events if isinstance(e, TicketsUpdated)] == []
     assert [e.key for e in events if isinstance(e, TicketChanged)] == ["ABC-101"]
