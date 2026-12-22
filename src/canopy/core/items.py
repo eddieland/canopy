@@ -28,6 +28,7 @@ BROKEN_REASONS: Final[AbstractSet[str]] = frozenset(
         "chore_failed",
         "crashed",
         "disk_low",
+        "epic_plan_failed",
         "model_list_failed",
         "model_missing",
         "review_failed",

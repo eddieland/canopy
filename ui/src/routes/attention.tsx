@@ -830,7 +830,7 @@ function EpicPlanHead({ item, epic, done }: { item: AttentionItem; epic: number;
         return <Head item={item} done={done} body={<Skeleton className="h-5 w-72 max-w-full" />} />
     }
     const plan = data.plan
-    if (plan?.status !== 'proposed') {
+    if (item.reason !== 'plan_review' || plan?.status !== 'proposed') {
         return <Head item={item} done={done} />
     }
     const body = (

@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -190,9 +191,45 @@ def test_a_plan_canopy_cannot_read_is_refused_and_not_recorded(
     assert (refused["error"], refused["text"]) == (True, f"result refused: {said}")
     run = present(epic_runs.get_run(inline.conn, started.run_id))
     assert run.status is RunStatus.UNKNOWN
-    note = f"the planner reported no result; its plan's ids or breakdown cannot be read: {problem}"
-    assert json.loads(present(run.result_json)) == {"harness": note}
+    kept = inline.state_dir / "epics" / "1" / f"{run.id}.unread.md"
+    note = f"the planner reported no result; its plan's ids or breakdown cannot be read: {problem}; what it wrote is"
+    assert json.loads(present(run.result_json)) == {"harness": f"{note} kept in {kept}"}
+    assert (kept.read_text(), stat.S_IMODE(kept.stat().st_mode)) == (plan, 0o600)
     assert epics.plans_of(inline.conn, 1) == []
+
+
+def test_a_plan_run_that_ends_with_no_plan_waits_on_the_operator(inline: Context, canopy_env: CanopyEnv) -> None:
+    """#2782: it raises `epic_plan_failed`, until a reply asks for the next run, or a grant once none is left."""
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    with planner_does(plan=PLAN.replace("Repositories: repo", "Repositories: none")):
+        run_plan(started.run_id)
+    [item] = attention.listed(inline)
+    assert (item.ticket_key, item.reason) == ("epic:1", "epic_plan_failed")
+    said = "epic:1's plan run 1 ended unknown and recorded no plan: `canopy show epic:1` says what"
+    assert item.detail == f"{said}; `canopy reply epic:1` asks for another"
+    assert operator("reply", "epic:1", "Name the repository.") == 0
+    assert attention.listed(inline) == []
+    # With no run left, the reply starts none, so it waits on a grant.
+    canopy_env.configure(canopy_env.user_file, {"policy": {"max_plan_attempts": 1}})
+    limited = inline_context(canopy_env)
+    [item] = attention.listed(limited)
+    assert "the 1 plan runs `policy.max_plan_attempts` and your grants allow" in item.detail
+    assert operator("grant", "epic:1", "plan") == 0
+    assert attention.listed(limited) == []
+
+
+def test_a_planner_that_is_blocked_asks_the_operator_its_question(inline: Context) -> None:
+    """Its question is on the attention list as the run that asked it, never its words: an epic is private (§36)."""
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    with planner_does(plan=None, result={"status": "blocked", "summary": "stuck", "question": "A or B?"}):
+        run_plan(started.run_id)
+    [item] = attention.listed(inline)
+    assert item.detail.startswith("epic:1's plan run 1 asks you a question: `canopy show epic:1` says what")
+    assert "A or B" not in item.detail
+    assert operator("stop", "epic:1") == 0
+    assert attention.listed(inline) == []
 
 
 def test_a_planner_puts_right_the_plan_its_report_was_refused_for(inline: Context, agent_log: Path) -> None:

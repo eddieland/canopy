@@ -39,6 +39,8 @@ RUNS_DIR: Final = "epic-runs"
 EPIC_PREFIX: Final = "epic:"
 #: The attention reason an epic's plan waiting on the operator raises, as a ticket's does (DESIGN §25, §43).
 REASON: Final = "plan_review"
+#: The attention reason an epic raises while its latest plan run ended with no plan, and waits on the operator (§43).
+FAILED_REASON: Final = "epic_plan_failed"
 #: The note a plan run ended by the operator's stop is closed with.
 STOP_NOTE: Final = "the operator stopped the epic with `canopy stop --now`"
 #: The KIND `canopy grant epic:N` takes: more plan runs of the epic.
@@ -264,6 +266,44 @@ def waiting_plans(conn: sqlite3.Connection) -> list[WaitingPlan]:
         .order_by("p.epic_id")
     )
     return [WaitingPlan(p.epic_id, p.id, p.run_id, p.created_at) for p in query.all(conn)]
+
+
+def failed_items(conn: sqlite3.Connection, config: Config) -> list[Item]:
+    """Return an `epic_plan_failed` item for each epic whose latest plan run ended with no plan, as listed (§43).
+
+    One is open until the operator's reply starts the next run, or, once the epic has had every run it may, until they
+    grant it another, since a reply alone then starts none; and never once they stopped the epic. It names the epic and
+    how the run ended, never why, which may quote the plan: an epic is private (§36).
+
+    Returns:
+        The items, by epic, each open since its run ended.
+    """
+    found: list[Item] = []
+    for epic in records.select(records.Epic).where("stopped_at IS NULL").order_by("id").all(conn):
+        runs = runs_of(conn, epic.id)
+        if not runs or runs[-1].status in (RunStatus.RUNNING, RunStatus.DONE, RunStatus.STOPPED):
+            continue
+        run, allowed = runs[-1], limit(conn, config, epic.id)
+        replied = (
+            records.select(records.Message)
+            .where("subject_kind = ? AND subject_id = ?", conversation.EPIC, str(epic.id))
+            .where("source = 'operator' AND id > ?", run.message_id or 0)
+            .exists(conn)
+        )
+        spent = len(runs) >= allowed
+        if replied and not spent:
+            continue
+        ref = f"{EPIC_PREFIX}{epic.id}"
+        after = (
+            f"it has had the {allowed} plan runs `policy.max_plan_attempts` and your grants allow, so "
+            f"{grant_hint(epic.id)} allows another, which a reply asks for"
+            if spent
+            else f"`canopy reply {ref}` asks for another"
+        )
+        how = "asks you a question" if run.status is RunStatus.BLOCKED else f"ended {run.status} and recorded no plan"
+        detail = f"{ref}'s plan run {run.id} {how}: `canopy show {ref}` says what; {after}"
+        found.append(Item(ref, FAILED_REASON, detail, run.ended_at or run.started_at))
+    return found
 
 
 def _review_item(waiting: WaitingPlan) -> Item:

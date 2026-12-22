@@ -640,7 +640,7 @@ def _attention(ctx: Context) -> list[Item]:
     listed = [i for i in ATTENTION if (i.ticket_key, i.reason) not in dismissed and i.ticket_key not in hidden]
     listed += tasks.attention(ctx.conn)
     listed += epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
-    listed += epics.attention(ctx.conn)
+    listed += epic_runs.failed_items(ctx.conn, ctx.config) + epics.attention(ctx.conn)
     return listed + cards.questions(ctx.conn)
 
 
