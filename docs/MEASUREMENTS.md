@@ -1781,3 +1781,30 @@ harness would take. Measured twice by the operator. Cited by M38.
   here, so none is ruled on.
 - Read in the code, not measured: no row says that a stacked PR's blocker merged, which wants a `resume` for `retarget`
   (§10). So a ticket with a stacked PR stays the overseer's under either row.
+
+## 2026-12-22: M45, the shadow's mismatches
+
+Why canopy's checks and treehouse's called an idle slot by different names, from 2026-10-12 to 2026-12-16. Cited by
+M45.
+
+### Setup
+
+- The operator's workspace, one `canopy.log`: 31 `pool_shadow_mismatch` lines in 23 ticks, from 2026-10-17 to
+  2026-12-16. Each line's slot and time were matched against the journal's leases, runs, and ticks, read with
+  `sqlite3 -readonly`. The numbers are as the operator's agent reported them on #513.
+
+### What it found
+
+- Every line is `in-use` on one side and `available` on the other: 16 where canopy alone found a process, 15 where
+  treehouse alone did.
+- No run held any of the slots then, and at 23 of the 31 nothing of canopy's was running at all.
+- treehouse reads the process table once a slot, while `treehouse status` runs; the shadow read it once, after every
+  repository's `treehouse status` had returned.
+- 5 more lines came on 2026-12-21 and 2026-12-22, and are not read here.
+
+### Reading
+
+- All 31 fit a process that came into the slot, or left it, between the two reads, and none a difference in the rules.
+  That is inferred from the times: no line named the process.
+- For the 16, the likeliest process is another `treehouse status`, which runs git in each slot in turn, as the web
+  UI's worktrees page has it do every 10 s. For the 15, nothing in the journal says.

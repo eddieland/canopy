@@ -6,7 +6,8 @@ holds a slot in several pools, and all of them are returned, and its desk remove
 epic's plan run, its slots returned and its desk removed (§43).
 
 While treehouse makes the pools, reconcile also classifies each idle treehouse slot with canopy's own pool's checks and
-logs a `pool_shadow_mismatch` line wherever the two disagree (ROADMAP M45, stage 2). The shadow changes nothing.
+logs a `pool_shadow_mismatch` line wherever the two disagree twice in a row (ROADMAP M45, stage 2). The shadow changes
+nothing.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from canopy.infra import cwds, logs, procs
 from canopy.runs import desks, dispatch, epic_runs, task_run, tasks, tidy
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
 
     from canopy.core.context import Context
@@ -73,7 +74,8 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
             ours = ctx.pool(repo.name)
             found.append((repo.name, ours, ours.status()))
     if ctx.config.pools.backend is PoolKind.TREEHOUSE:
-        shadow(ctx.runner, ws, log, {name: slots for name, _, slots in found})
+        ours_by_repo = {name: ours for name, ours, _ in found}
+        shadow(ctx.runner, ws, log, {n: slots for n, _, slots in found}, lambda name: ours_by_repo[name].status())
     found += _other_pools(ctx, log)
     returned = _close_dead_runs(ctx, log) | _close_dead_task_runs(ctx, log) | _close_dead_epic_runs(ctx, log)
     running = db.running_runs(ctx.conn, "runs")
@@ -110,43 +112,80 @@ def shadow(
     ws: Workspace,
     log: logs.TickAdapter,
     slots: Mapping[str, Sequence[pools.Slot]],
+    reread: Callable[[str], Sequence[pools.Slot]],
 ) -> int:
     """Classify each unleased treehouse slot with canopy's own checks, and log each one where they disagree.
 
-    `slots` is what treehouse said of each cloned repository's pool, by repository name. Nothing is changed, and a
-    check that fails is logged, never raised: the shadow must not stop a tick (ROADMAP M45, stage 2).
+    `slots` is what treehouse said of each cloned repository's pool, by repository name, and `reread` asks it again
+    about one. The two never read a slot at the same moment, so a process that comes or goes between them looks like a
+    disagreement (MEASUREMENTS "2026-12-22: M45, the shadow's mismatches"). So a pool with one is read again by both,
+    one right after the other, and only a slot they still disagree about is a mismatch; one they now agree about is
+    logged `pool_shadow_settled`. Each line names the processes either found. Nothing is changed, and a check that
+    fails is logged, never raised: the shadow must not stop a tick (ROADMAP M45, stage 2).
 
     Returns:
         How many slots it logged a mismatch for.
     """
     mismatches = 0
     # One read of the process table for every slot: on macOS each read is a full `lsof`.
-    try:
-        processes: cwds.Table | None = cwds.table(runner)
-    except cwds.CwdError:
-        processes = None
+    processes = _processes(runner)
     for name, found in slots.items():
         repo = ws.repo(name)
         if repo is None:
             continue
-        for slot in found:
-            if slot.lease_holder or slot.lease_id:
-                continue
-            try:
-                ours = (
-                    pool.classify(runner, repo.path, slot.path, found=processes.inside(slot.path))
-                    if processes is not None
-                    else pool.UNVERIFIED
-                )
-            except OSError as e:
-                ours = f"error: {e}"
-            if ours != slot.status:
-                mismatches += 1
-                log.warning(
-                    "pool_shadow_mismatch",
-                    extra={"repo": name, "slot": str(slot.path), "treehouse": slot.status, "canopy": ours},
-                )
+        first = _disagreements(runner, repo.path, found, processes)
+        if not first:
+            continue
+        try:
+            second = _disagreements(runner, repo.path, reread(name), _processes(runner))
+        except pools.PoolError as e:
+            # With no second read, nothing says the first was a race, so each disagreement of it stands.
+            log.warning("pool_shadow_unread", extra={"repo": name, "error": str(e)})
+            second = first
+        for path, said in second.items():
+            mismatches += 1
+            log.warning("pool_shadow_mismatch", extra={"repo": name, "slot": str(path), **said})
+        for path, said in first.items():
+            if path not in second:
+                log.info("pool_shadow_settled", extra={"repo": name, "slot": str(path), **said})
     return mismatches
+
+
+def _processes(runner: procs.Runner) -> cwds.Table | None:
+    try:
+        return cwds.table(runner)
+    except cwds.CwdError:
+        return None
+
+
+def _disagreements(
+    runner: procs.Runner,
+    clone: Path,
+    found: Iterable[pools.Slot],
+    processes: cwds.Table | None,
+) -> dict[Path, dict[str, object]]:
+    """The unleased slots of `clone`'s pool that canopy's checks, over `processes`, call other than treehouse does.
+
+    Returns:
+        By the slot's path, what each calls it and the processes each found in it, as a log line's fields.
+    """
+    differ: dict[Path, dict[str, object]] = {}
+    for slot in found:
+        if slot.lease_holder or slot.lease_id:
+            continue
+        inside = processes.inside(slot.path) if processes is not None else []
+        try:
+            ours = pool.UNVERIFIED if processes is None else pool.classify(runner, clone, slot.path, found=inside)
+        except OSError as e:
+            ours = f"error: {e}"
+        if ours != slot.status:
+            differ[slot.path] = {
+                "treehouse": slot.status,
+                "canopy": ours,
+                "treehouse_processes": [f"{p.name} ({p.pid})" for p in slot.processes],
+                "canopy_processes": [f"{p.name} ({p.pid})" for p in inside],
+            }
+    return differ
 
 
 def _close_dead_runs(ctx: Context, log: logs.TickAdapter) -> set[str]:
