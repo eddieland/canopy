@@ -289,11 +289,14 @@ def test_a_pool_that_cannot_be_read_again_leaves_the_mismatch_and_the_tick_goes_
     canopy_env: CanopyEnv,
     slots: list[pools.Slot],
 ) -> None:
-    (slots[1].path / "scratch.txt").write_text("left\n")
+    # The process is gone by a second look at the table, which counts for nothing with no second word of treehouse's.
+    came = cwds.Table(((cwds.Found(4242, "git"), slots[0].path),))
     log = mock.create_autospec(logs.TickAdapter, instance=True)
     reread = mock.create_autospec(_reread, side_effect=pools.PoolError("treehouse timed out"))
     ws = workspace.find(canopy_env.root)
-    assert reconcile.shadow(procs.SubprocessRunner(), ws, log, {REPO: slots}, reread) == 1
+    with mock.patch.object(cwds, "table", autospec=True, side_effect=[came, cwds.Table(())]):
+        assert reconcile.shadow(procs.SubprocessRunner(), ws, log, {REPO: slots}, reread) == 1
+    log.info.assert_not_called()
     assert [c.args[0] for c in log.warning.call_args_list] == ["pool_shadow_unread", "pool_shadow_mismatch"]
 
 

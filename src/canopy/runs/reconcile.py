@@ -137,11 +137,11 @@ def shadow(
         if not first:
             continue
         try:
-            again = reread(name)
+            second = _disagreements(runner, repo.path, reread(name), _processes(runner))
         except pools.PoolError as e:
+            # With no second read, nothing says the first was a race, so each disagreement of it stands.
             log.warning("pool_shadow_unread", extra={"repo": name, "error": str(e)})
-            again = found
-        second = _disagreements(runner, repo.path, again, _processes(runner))
+            second = first
         for path, said in second.items():
             mismatches += 1
             log.warning("pool_shadow_mismatch", extra={"repo": name, "slot": str(path), **said})
