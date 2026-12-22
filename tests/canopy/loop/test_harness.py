@@ -62,6 +62,14 @@ if TYPE_CHECKING:
 
 #: What the harness records for a ticket a worker of which is running.
 RUNNING: Final = harness.Decision(KEY, Phase.RUNNING, "wait", "running: a worker of it is running")
+#: What the harness records for a ticket whose PR's checks are running, the row its unit's.
+CI_RUNNING: Final = harness.Decision(
+    KEY,
+    Phase.CI_RUNNING,
+    "wait",
+    "ci_running: its PR's checks are still running",
+    ("repo",),
+)
 #: What the harness records for a ticket the tracker says is closed.
 CLOSED: Final = harness.Decision(KEY, None, "done", "closed: the tracker says it is closed")
 #: What the harness records for an open ticket with no queue label that the query returned.
@@ -305,6 +313,66 @@ def test_a_closed_ticket_whose_pr_holds_a_row_is_left_to_the_overseer(
     observed.commit()
     assert held_rows(canopy_env)[KEY, "repo"] == (Phase.MERGED,)
     assert decided(canopy_env) == []
+
+
+def test_a_ticket_whose_prs_checks_are_running_is_the_harnesss_wait(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-12-22, M38). The phase is the unit's, not the ticket's."""
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    observed.commit()
+    assert held_rows(canopy_env) == {(KEY, None): (), (KEY, "repo"): (Phase.CI_RUNNING,)}
+    assert decided(canopy_env) == [CI_RUNNING]
+    with in_tick(observed) as tick_id:
+        harness.record(observed, tick_id, str(canopy_env.root), [CI_RUNNING])
+    ticket = db.get_ticket(observed, KEY)
+    assert ticket is not None
+    assert ticket.phase is None
+    assert [(u.repo, u.phase) for u in db.units(observed, KEY)] == [("repo", Phase.CI_RUNNING)]
+
+
+@pytest.mark.parametrize("base", ["agent/PROJ-9-base", None])
+def test_a_ticket_whose_pr_is_stacked_or_may_be_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    base: str | None,
+) -> None:
+    # Once its blocker merges it wants a `resume` for `retarget`, which no row says (DESIGN §10).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    observed.execute("UPDATE observed_prs SET base_ref = ?", (base,))
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.CI_RUNNING,)
+    assert decided(canopy_env) == []
+
+
+def test_a_ticket_whose_pr_holds_another_row_beside_it_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    check(observed, "lint", "completed", "failure", run_id=12)
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.CI_RUNNING, Phase.CI_RED)
+    assert decided(canopy_env) == []
+
+
+@pytest.mark.parametrize("rows", [(), (Phase.MERGED,), (Phase.CI_RUNNING,)])
+def test_a_ticket_of_several_units_is_the_harnesss_only_when_each_holds_the_same_row(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    rows: tuple[Phase, ...],
+) -> None:
+    subjects = [
+        phases.Derived(KEY, None, candidate=True, closed=False),
+        phases.Derived(KEY, "api", (Phase.CI_RUNNING,)),
+        phases.Derived(KEY, "web", rows),
+    ]
+    found = [d.repos for d in harness.decide(context(canopy_env), subjects)]
+    assert found == ([("api", "web")] if rows == (Phase.CI_RUNNING,) else [])
 
 
 def test_an_unlabeled_ticket_the_query_returned_is_the_harnesss_skip(
@@ -732,6 +800,12 @@ def several_blockers(conn: sqlite3.Connection) -> None:
         (f'["{BLOCKER}", "{OTHER_BLOCKER}"]', KEY),
     )
     observe_ticket(conn, OTHER_BLOCKER, labels={})
+
+
+def pr_open(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Give KEY a unit in `repo` whose PR is observed open, on the repository's base branch."""
+    db.set_unit(conn, KEY, str(env.root), "repo", pr_url=PR)
+    observe_pr(conn)
 
 
 def decided(env: CanopyEnv) -> list[harness.Decision]:

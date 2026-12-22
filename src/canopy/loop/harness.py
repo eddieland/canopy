@@ -15,7 +15,7 @@ open on a ticket the harness takes stands while the overseer is not given the ti
 The rows it decides are `ROWS`: those it reads from its own journal alone, which need no measurement (§37, The
 evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; `UNLABELED`, an open ticket with
 no queue label the query returned, which it skips; and `BLOCKED`, `SEVERAL_BLOCKERS`, and `NOT_STACKING`, a ticket
-with no blocker to stack on, which waits.
+with no blocker to stack on, which waits; and `UNIT_ROWS`, a ticket whose PRs all hold the same one row, which waits.
 A row that rests on what a connector observed joins them only by a PR citing the measurement that shows the derivation
 right on it; no switch in config turns one on.
 
@@ -93,6 +93,15 @@ SEVERAL_BLOCKERS: Final = Row("wait", "more than one open blocker, so none to st
 #: `wait` until it lands. One with a blocker's PR closed unmerged stays the overseer's, as above.
 NOT_STACKING: Final = Row("wait", "policy.stacking is never, so it waits for its blocker to land")
 
+#: The rows of a unit's PR the harness decides, each on a ticket every unit of which holds that row and no other, with
+#: none of its own: the tickets the measurement counts a row over as held alone. A ticket with a unit that holds
+#: another row, or none, stays the overseer's, and so does one with a stacked PR, which its blocker's merge gives work
+#: no row says (§10, `retarget`). `ci_running`: enabled on MEASUREMENTS "2026-12-22: M38, the rows one alone
+#: held": 44 situations, every disagreement about the phase alone.
+UNIT_ROWS: Final[Mapping[Phase, Row]] = {
+    Phase.CI_RUNNING: Row("wait", "its PR's checks are still running"),
+}
+
 
 @dataclass(frozen=True)
 class Decision:
@@ -103,6 +112,8 @@ class Decision:
     phase: Phase | None
     action: str
     rationale: str
+    #: The units `phase` is of, by repository, where the row is one of `UNIT_ROWS`; none where it is the ticket's own.
+    repos: Sequence[str] = ()
 
 
 class Decided(TypedDict):
@@ -150,7 +161,9 @@ def record(conn: sqlite3.Connection, tick_id: int, repo: str, decisions: Iterabl
     with db.transaction(conn):
         for d in decisions:
             db.touch_ticket(conn, d.key, repo)
-            if d.phase is not None:
+            for unit in d.repos:
+                db.set_unit(conn, d.key, repo, unit, phase=d.phase)
+            if d.phase is not None and not d.repos:
                 db.change_ticket(conn, d.key, "phase", d.phase)
             if d.action == CLOSED.action and live:
                 db.change_ticket(conn, d.key, "done", 1)
@@ -222,9 +235,9 @@ def _decided(
         return Decision(key, None, "wait", why)
     if own.repo is None and own.stale is None and not own.candidate:
         return _closed(conn, key, subjects) if own.closed else _unlabeled(key, subjects, queried)
-    if own.repo is not None or own.stale is not None or not own.phases:
+    if own.repo is not None or own.stale is not None:
         return None
-    return _rowed(ctx, key, subjects)
+    return _rowed(ctx, key, subjects) if own.phases else _of_units(ctx, key, subjects[1:])
 
 
 def _rowed(ctx: Context, key: str, subjects: Sequence[Derived]) -> Decision | None:
@@ -245,6 +258,37 @@ def _rowed(ctx: Context, key: str, subjects: Sequence[Derived]) -> Decision | No
     phase = own.phases[0]
     row = ROWS[phase]
     return Decision(key, phase, row.action, f"{phase}: {row.why}")
+
+
+def _of_units(ctx: Context, key: str, units: Sequence[Derived]) -> Decision | None:
+    """The harness's decision about ticket `key`, fresh and a candidate, no row of whose own holds, from its `units`'.
+
+    Returns:
+        The decision of the one row of `UNIT_ROWS` every unit holds, or None when the ticket is left to the overseer:
+        its units hold different rows, more than one, or none, one is stale, or one's PR is stacked.
+    """
+    held = {tuple(u.phases) for u in units}
+    if len(held) != 1 or any(u.stale is not None for u in units):
+        return None
+    [phases] = held
+    if len(phases) != 1 or phases[0] not in UNIT_ROWS or _stacked(ctx, key):
+        return None
+    phase = phases[0]
+    row = UNIT_ROWS[phase]
+    repos = tuple(u.repo for u in units if u.repo is not None)
+    return Decision(key, phase, row.action, f"{phase}: {row.why}", repos)
+
+
+def _stacked(ctx: Context, key: str) -> bool:
+    """Whether a PR of ticket `key`'s units targets one of the loop's own branches, a blocker's (§10), or may.
+
+    Returns:
+        True for one whose base is under `trust.branch_prefix`, or whose base no source said.
+    """
+    urls = [u.pr_url for u in db.units(ctx.conn, key) if u.pr_url is not None]
+    prs = records.select(records.ObservedPr).where_in("url", urls).all(ctx.conn) if urls else []
+    prefix = ctx.config.trust.branch_prefix
+    return any(pr.base_ref is None or pr.base_ref.startswith(prefix) for pr in prs)
 
 
 def _closed(conn: sqlite3.Connection, key: str, subjects: Sequence[Derived]) -> Decision | None:
