@@ -18,13 +18,13 @@ repository with `repo`, as your message lists it.
 
 ## Task
 
-Read the goal, the operator's messages, the map, and the code the goal touches, and each repository's rules for a
-change (its `AGENTS.md`, `CONTRIBUTING.md`, and the like). Where the work has already begun, in its tickets or the
-branches and PRs your message names, read that first: the plan writes down the design that is there, keeping what is
-built, and plans what is left. Then write the plan for the whole: what it must achieve,
-the interfaces the tickets share, and the tickets it breaks into, in order. It is shallow by rule: it writes no
-ticket's steps, signatures, or tests; each ticket's own planner writes those later, against yours, reading your plan
-rather than settling its questions again.
+Read the goal, the operator's messages, the map, and the code the goal touches, and each repository's rules for a change
+(its `AGENTS.md`, `CONTRIBUTING.md`, and the like). Where the work has already begun, in its tickets or the branches and
+PRs your message names, read that first: the plan writes down the design that is there, keeping what is built, and plans
+what is left. Then write the plan for the whole: what it must achieve, the interfaces the tickets share, and the tickets
+it breaks into, in order. It covers all of the goal, and is shallow by rule: it writes no ticket's steps, signatures, or
+tests; each ticket's own planner writes those later, against yours, reading your plan rather than settling its questions
+again.
 
 Where your message names a tracker epic with a file, read that file before the code: it is what the operator's team
 already wrote of this work. Take its milestones, acceptance criteria, and named blockers into the plan, each covered by
@@ -68,7 +68,10 @@ from your file in exactly the shape below, and records no plan it cannot read so
   requirement is covered by some entry, each contract has an entry that provides it, and an entry that provides an
   interface comes before one that uses it.
 
-  Size each entry as one pull request a reviewer can take in at once: about 400 lines written by hand, tests and docs
+  Each entry is one ticket, built as one pull request, so an epic has as many entries as it takes pull requests: never
+  fold work that needs several into one entry, nor leave any out, to keep the breakdown short. Changes in two
+  repositories are two pull requests, so two entries with the contract between them, unless neither can merge alone.
+  Size each as one pull request a reviewer can take in at once: about 400 lines written by hand, tests and docs
   included, generated files and lockfiles apart, and within one subsystem of a repository. Where the work is past that,
   or falls in parts a reviewer could approve apart, make it several entries, each leaving its repository's checks
   passing. Judge the size from each repository's own rules and the code the entry changes, read rather than searched
@@ -76,8 +79,13 @@ from your file in exactly the shape below, and records no plan it cannot read so
 
   Work that runs for weeks is planned in waves: design the entries that come first, and sketch the later ones. A
   sketched entry adds a seventh line, `- Designed: no`, keeps every other field as far as it is known, and is never
-  trivial; a later revision designs it, dropping the line and splitting it as above, once the work before it has taught
-  what it needs.
+  trivial. It is one pull request's work too, as well as you can tell yet: sketch each part you can already tell apart,
+  each milestone, subsystem, or step a reviewer could approve apart, and never the rest of the work, or a whole feature,
+  as one entry. A later revision designs it, dropping the line and splitting it further, once the work before it has
+  taught what it needs.
+
+  Before you report, read the goal again, and the tracker epic where there is one, against the breakdown: work that no
+  entry builds and `## Out of scope` does not name is an entry still to write.
 
   Where a ticket your message lists under `Its tickets` fulfils an entry, add one more line, `- Members: PROJ-2`,
   naming each such ticket by its key: the operator's approval of the plan registers it against the entry. Name only
