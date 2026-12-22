@@ -348,6 +348,14 @@ def test_workers_deny_dangerous_mcp_tools(agent: str, tool: str) -> None:
     assert not _allowed(_rules(agent), tool)
 
 
+@pytest.mark.parametrize("tool", ["atlassian_executeWrite", "atlassian_executeDestructive"])
+@pytest.mark.parametrize("agent", runtime_definitions.agent_names())
+def test_no_agent_may_write_or_delete_through_atlassians_execute_tools(agent: str, tool: str) -> None:
+    # Each takes the operation in an argument, so no pattern on a write's own name sees it. As shipped, since an agent's
+    # rules for the tracker's server are not rendered for an Atlassian server beside another tracker.
+    assert not _allowed(_rules(agent), tool)
+
+
 @pytest.mark.parametrize("tool", ["github_create_issue", "atlassian_createJiraIssue"])
 def test_the_public_worker_may_create_follow_up_tickets(tool: str) -> None:
     # A public worker files follow-ups in its ticket's project (DESIGN §18, TRUST_MODEL T6). The private worker's
@@ -463,6 +471,8 @@ def test_workers_may_search_their_memory_and_run_no_other_canopy_command(agent: 
         "atlassian_getJiraIssue",
         "atlassian_editJiraIssue",
         "atlassian_addCommentToJiraIssue",
+        "atlassian_addOrEditJiraIssueComment",
+        "atlassian_addGraphContext",
     ],
 )
 def test_the_worker_keeps_the_ticket_tools_it_works_with(tool: str) -> None:
