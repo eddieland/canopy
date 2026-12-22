@@ -100,9 +100,13 @@ NOT_STACKING: Final = Row("wait", "policy.stacking is never, so it waits for its
 #: it is listed. `ci_running`: enabled on MEASUREMENTS "2026-12-22: M38, the rows one alone held": 44 situations,
 #: every disagreement about the phase alone. `approved`: on the same measurement, 33 situations, its one other
 #: disagreement ruled the overseer's mistake; the harness raises its `ready_to_merge` whoever decides it.
+#: `green_unreviewed`: on MEASUREMENTS "2026-12-22: M38, the green row's disagreements", 26 situations, every one but
+#: the phase's a review asked of a head already reviewed, ruled the overseer's mistake. A head owed canopy's review
+#: holds `review_pending` too, so it stays the overseer's; the harness raises `needs_reviewer` itself.
 UNIT_ROWS: Final[Mapping[Phase, Row]] = {
     Phase.CI_RUNNING: Row("wait", "its PR's checks are still running"),
     Phase.APPROVED: Row("wait", "a person approved its PR, which waits to be merged"),
+    Phase.GREEN_UNREVIEWED: Row("wait", "its PR passes its checks and waits for a person to approve it"),
 }
 
 

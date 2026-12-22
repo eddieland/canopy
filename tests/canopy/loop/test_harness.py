@@ -79,6 +79,14 @@ APPROVED: Final = harness.Decision(
     "approved: a person approved its PR, which waits to be merged",
     ("repo",),
 )
+#: What the harness records for a ticket whose green PR no person has approved.
+GREEN: Final = harness.Decision(
+    KEY,
+    Phase.GREEN_UNREVIEWED,
+    "wait",
+    "green_unreviewed: its PR passes its checks and waits for a person to approve it",
+    ("repo",),
+)
 #: What the harness records for a ticket the tracker says is closed.
 CLOSED: Final = harness.Decision(KEY, None, "done", "closed: the tracker says it is closed")
 #: What the harness records for an open ticket with no queue label that the query returned.
@@ -353,6 +361,21 @@ def test_a_ticket_whose_pr_is_approved_is_the_harnesss_wait(
     observed.commit()
     assert held_rows(canopy_env)[KEY, "repo"] == (Phase.APPROVED,)
     assert decided(canopy_env) == [APPROVED]
+
+
+def test_a_ticket_whose_green_pr_no_person_approved_is_the_harnesss_wait_once_its_head_is_reviewed(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-12-22, M38). A head owed canopy's review is the overseer's."""
+    pr_open(canopy_env, observed)
+    check(observed, "build", "completed", "success")
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.GREEN_UNREVIEWED,)
+    assert decided(canopy_env) == [GREEN]
+    canopy_env.append_user("[review]\nagent_prs = true\n")
+    assert Phase.REVIEW_PENDING in held_rows(canopy_env)[KEY, "repo"]
+    assert decided(canopy_env) == []
 
 
 def test_an_approval_that_ends_the_wait_on_checks_wakes_the_loop(

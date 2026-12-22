@@ -247,8 +247,11 @@ phase. Chosen conservatively, for the operator to change: a ticket with a stacke
 retargets it once its blocker merges, and so does one that blocks another open ticket, which the overseer may stack on
 it, and one whose units hold different rows. `merged` waits, though it agreed each time: the derivation cannot tell a
 finished ticket from a change in sequence whose next repository is still to start (§18).
-Left: every other row, each on its measurement, `green_unreviewed` next; the prompt cut to the judgment; and the design
-folded into the sections it names.
+Built (2026-12-22): the `green_unreviewed` row the same way, on MEASUREMENTS "2026-12-22: M38, the green row's
+disagreements". A PR whose head canopy has yet to review holds `review_pending` as well, so the overseer still starts
+its review.
+Left: every other row, each on its measurement; the prompt cut to the judgment; and the design folded into the sections
+it names.
 Open for the operator: the bar a row clears in the measurement (recommended: at least three distinct situations, each
 disagreement the overseer's mistake), and whether `ci_red`'s `resume` needs a shared list of PR labels that hold a PR
 (recommended: yes).
