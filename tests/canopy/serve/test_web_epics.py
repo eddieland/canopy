@@ -42,7 +42,7 @@ def test_the_mock_epics_are_listed_newest_first_each_where_it_stands(backend: Ba
 def test_an_approved_epic_leads_with_its_breakdown_beside_its_members(backend: Backend) -> None:
     found = client(None, backend).get(f"/api/epics/{APPROVED}").json()
     # Three plan runs by the policy, and one the operator granted it.
-    assert (found["bound"], found["max_plan_attempts"]) == (8, 4)
+    assert (found["bound"], found["max_plan_attempts"]) == (25, 4)
     assert found["plan"]["status"] == "approved"
     outline = found["outline"]
     assert (outline["source"], outline["problem"], outline["plan_id"]) == ("approved", None, found["plan"]["id"])
