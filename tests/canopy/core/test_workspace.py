@@ -401,13 +401,18 @@ def test_a_dry_run_tick_reads_every_pool_and_lists_repositories(
         ("docs", "The docs repository.", False, []),
         ("web", "The web repository.", True, []),
     ]
-    # Each cloned repository's pool is read in its clone, with the pools kept under the workspace.
+    # Each cloned repository's pool is read in its clone, with the pools kept under the workspace. Each is read twice:
+    # the fake's slots are no worktrees of git's, so the shadow disagrees with it and reads its pool again.
     pools = th(treehouse_state)
-    assert pools["calls"] == [["status", "--json"], ["status", "--json"]]
-    assert pools["contexts"] == [
-        {"cwd": str(ws.clone("api")), "treehouse_root": str(ws.root)},
-        {"cwd": str(ws.clone("web")), "treehouse_root": str(ws.root)},
-    ]
+    assert pools["calls"] == [["status", "--json"]] * 4
+    assert (
+        pools["contexts"]
+        == [
+            {"cwd": str(ws.clone("api")), "treehouse_root": str(ws.root)},
+            {"cwd": str(ws.clone("web")), "treehouse_root": str(ws.root)},
+        ]
+        * 2
+    )
 
     conn = ws_scenario.conn
     assert decisions(conn, ticked.tick.id) == [
