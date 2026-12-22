@@ -1745,3 +1745,39 @@ nothing else there. Cited by DESIGN §33 (#2750).
 - A read through a link in a skill's directory to `~/.ssh` went through: the directory asked for is the link's.
 - On 2.6.1 and 2.6.5, a call a rule refused failed with the runtime's words alone, with canopy's plugin from `main` as
   with this one: its refusal job no longer adds its line there.
+
+## 2026-12-22: M38, the rows one alone held
+
+How the rows not yet enabled agreed with the overseer, over the tickets only one row held for, which are the ones the
+harness would take. Measured twice by the operator. Cited by M38.
+
+### Setup
+
+- `canopy agreement --days 14 --json` on 2026-12-16: 2026-12-03T05:00Z to 2026-12-17T05:00Z, 407 ticks and 7,991
+  decisions, canopy 0.13.1 through 0.16.1, OpenCode 2.5.1, a workspace of seven repositories.
+- `canopy agreement --days 3 --json` on 2026-12-22 at 17:12Z: from 2026-12-20T05:00Z, 76 ticks and 2,592 decisions,
+  canopy 0.17.1.dev3 through 0.18.0, OpenCode 2.6.1, the same workspace. Its window is short, so it is read for
+  disagreements, not for situations.
+- The numbers are as the operator's agent reported them on #388. "Real" is a disagreement not about the phase alone.
+
+### The rows
+
+| row | 2 weeks: decisions | real | situations | 3 days: decisions | real | situations |
+|---|---|---|---|---|---|---|
+| ci_running | 174 | 0 | 44 | 79 | 0 | 2 |
+| approved | 354 | 1 | 33 | 115 | 0 | 4 |
+| merged | 31 | 0 | 31 | 2 | 0 | 2 |
+| green_unreviewed | 4,256 | 129 | 50 | 1,770 | 351 | 25 |
+
+### Reading
+
+- `ci_running` clears the bar: on each disagreement the overseer waited, as the row says, and left another phase.
+- `approved` clears it with its one real disagreement ruled the overseer's mistake, at the operator's ask and for them
+  to change: a guard refused its `resume`, and it recorded nothing else.
+- `merged` agrees each time, but the measurement does not show the case that matters: a change in sequence (§18), whose
+  first PR merged while another repository's part is still to start. The derivation reads it as `merged`, and a `done`
+  there would drop the rest. So the row stays the overseer's until code can tell the two apart.
+- `green_unreviewed` does not clear it. The 351 are on 7 tickets, and what the overseer decided on them is not recorded
+  here, so none is ruled on.
+- Read in the code, not measured: no row says that a stacked PR's blocker merged, which wants a `resume` for `retarget`
+  (§10). So a ticket with a stacked PR stays the overseer's under either row.

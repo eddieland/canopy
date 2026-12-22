@@ -12,7 +12,9 @@ the tickets left (§6); the state block's `harness`, naming each ticket taken; a
 in §7. The rows enabled are those read from the journal alone: `wait` for `running`, and for a private ticket's
 `needs_human`; and `chore run` for a due chore with no `when` (§19); and, on their measurement, `done` for a closed
 ticket and `skip` for an open one with no queue label that the query returned, each with no worker running and no unit
-holding a row, `wait` for `blocked` with no blocker to stack on, and the
+holding a row, `wait` for `blocked` with no blocker to stack on, `wait` for a ticket whose units' PRs all hold
+`ci_running` and no other row, none of them stacked, since no row says a blocker merged (§10), and which blocks no
+open ticket, since the overseer stacks one only on a blocker listed to it; and the
 operator's review request on a PR that is no ticket's: its review at an unreviewed head, with no context, its wait,
 and its end. No ticket's dispatch is enabled: each rests on an observation. Of the attention
 list held in code, built:
