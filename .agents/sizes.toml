@@ -1,12 +1,12 @@
 # Each bundled prompt, agent definition, and skill's size in characters. This is a record, not a limit: grow or shrink
 # a prompt as the work needs, and update its number here in the same PR, so the diff shows by how much.
 # tests/canopy/test_prompt_sizes.py names the line to update; `make prompt-sizes` prints the sizes, with tokens.
-"agents/canopy-chore.md" = 5148
+"agents/canopy-chore.md" = 5352
 "agents/canopy-overseer.md" = 5423
-"agents/canopy-planner.md" = 6477
-"agents/canopy-reviewer.md" = 6579
-"agents/canopy-worker-private.md" = 9694
-"agents/canopy-worker.md" = 8399
+"agents/canopy-planner.md" = 6681
+"agents/canopy-reviewer.md" = 6783
+"agents/canopy-worker-private.md" = 9898
+"agents/canopy-worker.md" = 8603
 "personas/canopy.md" = 1048
 "personas/eddie.md" = 3673
 "personas/explainer.md" = 1106

@@ -114,6 +114,10 @@ permission:
   "*cancel*": deny
   "*createConfluence*": deny
   "*updateConfluence*": deny
+  # Atlassian's server runs any write or delete it does not list through these two, the operation in an argument that no
+  # pattern above can see.
+  "*_executeWrite": deny
+  "*_executeDestructive": deny
   # GitHub's tools that no canopy prompt asks for, denied by name: OpenCode sends no tool a rule denies whole, so each
   # request is smaller. Its teams, users, and UI data; releases and tags; repository search; and collaborators.
   "*get_teams*": deny
