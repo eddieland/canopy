@@ -244,8 +244,13 @@ def test_an_ended_notice_stays_in_the_state_block_while_a_fresh_pr_shows_a_faile
     with_a_pr(scenario, approve=False)
     scenario.operator("notice", OUTAGE)
     scenario.operator("notice", "--clear")
-    # A check run, so the journal numbers it and a cursor can name it (DESIGN §35).
-    github_shows(github_state, checks=[{**FEEDBACK_RED, "conclusion": conclusion, "run_id": 11}])
+    # A check run, so the journal numbers it and a cursor can name it (DESIGN §35). The PR conflicts with its base, so
+    # the overseer is listed the ticket whatever the check ended as.
+    github_shows(
+        github_state,
+        checks=[{**FEEDBACK_RED, "conclusion": conclusion, "run_id": 11}],
+        mergeable="conflicting",
+    )
     scenario.tick(*waits(KEY), dry_run=True)
     [unit] = scenario.state()["observations"]["tickets"][0]["units"]
     assert unit["observed"] == "fresh"

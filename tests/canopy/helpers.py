@@ -313,6 +313,15 @@ def tracker_unlabels(state: Path, *keys: str) -> None:
     state.write_text(json.dumps({TRACKER_SOURCE: {"lines": lines}}))
 
 
+def check_fails(github_state: Path, *urls: str) -> None:
+    """Make the fake GitHub hold each PR of `urls`, READ_PR if none, with a failed check at its head.
+
+    That is work for the overseer, so it is listed the PR's ticket: one whose PR is green is the harness's (DESIGN §37).
+    """
+    failed = {"name": "unit-tests", "status": "completed", "conclusion": "failure", "run_id": 77}
+    github_state.write_text(json.dumps({"prs": {url: {"checks": [failed]} for url in urls or (READ_PR,)}}))
+
+
 def tick_starts(runner: procs.Runner | None = None, *, tick_id: int | None = None) -> None:
     """Start the runs a tick recorded, as the tick does once its overseer's run has ended (DESIGN §40).
 

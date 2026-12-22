@@ -386,6 +386,7 @@ def test_the_state_block_carries_the_feedback_plan_only_while_feedback_plans_tou
 ) -> None:
     with_a_pr(scenario, approve=False)
     scenario.seen()
+    github_shows(github_state)
     scenario.tick(*waits(KEY), dry_run=True)
     assert "feedback_plan" not in scenario.ticket_state()
 

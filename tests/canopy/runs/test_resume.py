@@ -19,6 +19,7 @@ from tests.canopy.helpers import (
     READ_PR,
     WORKER_DONE,
     Called,
+    check_fails,
     decisions,
     in_tick,
     minute,
@@ -379,12 +380,6 @@ def test_cursors_advance_only_when_the_worker_starts(
     assert rows["PROJ-1"]["comment_cursor"] == c1
     assert rows["PROJ-2"]["comment_cursor"] is None
     assert db.units(conn, "PROJ-2") == []  # nor its review cursor, nor a unit at all
-
-
-def check_fails(github_state: Path) -> None:
-    """Make the fake GitHub hold READ_PR with a check failed at its head, so its ticket is listed to the overseer."""
-    failed = {"name": "unit-tests", "status": "completed", "conclusion": "failure", "run_id": 77}
-    github_state.write_text(json.dumps({"prs": {READ_PR: {"checks": [failed]}}}))
 
 
 def test_state_block_shows_attempts_the_cooldown_and_a_resumes_reasons(

@@ -378,6 +378,20 @@ def test_a_ticket_whose_green_pr_no_person_approved_is_the_harnesss_wait_once_it
     assert decided(canopy_env) == []
 
 
+def test_a_ticket_whose_pr_the_operator_asked_to_have_reviewed_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # Asked before the PR was the ticket's: the overseer answers the request, as the ticket's (DESIGN §21).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "completed", "success")
+    observed.commit()
+    assert decided(canopy_env) == [GREEN]
+    observed.execute("INSERT INTO review_requests (pr_url, created_at, channel) VALUES (?, ?, 'cli')", (PR, FRESH))
+    observed.commit()
+    assert decided(canopy_env) == []
+
+
 def test_an_approval_that_ends_the_wait_on_checks_wakes_the_loop(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,

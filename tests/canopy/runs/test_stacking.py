@@ -15,6 +15,7 @@ from tests.canopy.helpers import (
     TRACKER_SOURCE,
     WORKER_DONE,
     agent_runs,
+    check_fails,
     commands_run,
     decisions,
     planner_does,
@@ -92,9 +93,14 @@ def test_implement_stacked_on_a_blocker_starts_from_its_branch_and_targets_it(
     assert ": branch `agent/PROJ-1-first` from `main`; PR: " in read(first)
 
 
-def test_later_runs_on_a_stacked_ticket_take_the_base_they_are_given(scenario: Scenario, git_pool: GitPool) -> None:
-    # Each PR one the `vcs` source reads, and reads before a dispatch rests on it, so the overseer is listed both
-    # tickets (DESIGN §39).
+def test_later_runs_on_a_stacked_ticket_take_the_base_they_are_given(
+    scenario: Scenario,
+    git_pool: GitPool,
+    github_state: Path,
+) -> None:
+    # Each PR one the `vcs` source reads, a check of it failed, and reads before a dispatch rests on it, so the
+    # overseer is listed both tickets (DESIGN §39).
+    check_fails(github_state, READ_PR, SECOND_PR)
     first = dispatches(slug="first")
     scenario.run(first, worker=pushes(FIRST, "PROJ-1: the blocker", prs={"repo": READ_PR}))
     scenario.tick(*waits("PROJ-1", rationale="PR open"))
