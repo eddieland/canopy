@@ -241,14 +241,14 @@ patterns, to be ruled on once each, by what they share: what they are about, the
 rows did not allow, and the phase it left a subject at that no row held for; each with its count, its distinct tickets,
 and up to three of the overseer's rationales, each a different ticket's, those about the phase alone last. The text
 lists only the patterns; `--json` gives them as `patterns`, beside each disagreement.
-Built (2026-12-22): the `ci_running` row, on MEASUREMENTS "2026-12-22: M38, the rows one alone held": the harness
-records `wait` for a ticket whose units' PRs all hold it and no other row, and sets the units' phase. Chosen
-conservatively, for the operator to change: a ticket with a stacked PR stays the overseer's, which retargets it once
-its blocker merges, and so does one that blocks another open ticket, which the overseer may stack on it, and one whose
-units hold different rows. `merged` waits, though it agreed each time: the
-derivation cannot tell a finished ticket from a change in sequence whose next repository is still to start (§18).
-Left: every other row, each on its measurement, `approved` and `green_unreviewed` next; the prompt cut
-to the judgment; and the design folded into the sections it names.
+Built (2026-12-22): the `ci_running` and `approved` rows, on MEASUREMENTS "2026-12-22: M38, the rows one alone held":
+the harness records `wait` for a ticket whose units' PRs all hold one of them and no other row, and sets the units'
+phase. Chosen conservatively, for the operator to change: a ticket with a stacked PR stays the overseer's, which
+retargets it once its blocker merges, and so does one that blocks another open ticket, which the overseer may stack on
+it, and one whose units hold different rows. `merged` waits, though it agreed each time: the derivation cannot tell a
+finished ticket from a change in sequence whose next repository is still to start (§18).
+Left: every other row, each on its measurement, `green_unreviewed` next; the prompt cut to the judgment; and the design
+folded into the sections it names.
 Open for the operator: the bar a row clears in the measurement (recommended: at least three distinct situations, each
 disagreement the overseer's mistake), and whether `ci_red`'s `resume` needs a shared list of PR labels that hold a PR
 (recommended: yes).
