@@ -24,6 +24,13 @@ labels = ["agent-ready-yourname"]
 # denied.
 # mcp_server = "atlassian"
 # read_tools = ["getJiraIssue", "searchJiraIssuesUsingJql", "listJiraIssueComments"]
+# The tools of that server a public worker may write with, beside the read tools; every other one is denied. The rule
+# is canopy's own and beats your OpenCode config's for `canopy-worker`, so name here what you want it to have. Unset,
+# the default for "jira" with the server "atlassian" is its tools that create, edit, comment on, and link a ticket.
+# With a server of another name there is no default: until you name its tools here, no rule but the worker's own
+# patterns on write tools' names holds it.
+# Not for a GitHub tracker, whose server workers open PRs through.
+# write_tools = ["createJiraIssue", "editJiraIssue", "addOrEditJiraIssueComment", "createJiraIssueLink"]
 
 [capacity]
 max_workers = 2

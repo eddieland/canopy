@@ -1843,6 +1843,21 @@
             'title': 'Ticket Url',
             'type': 'string',
           }),
+          'write_tools': dict({
+            'anyOf': list([
+              dict({
+                'items': dict({
+                  'type': 'string',
+                }),
+                'type': 'array',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Write Tools',
+          }),
         }),
         'title': 'Tracker',
         'type': 'object',

@@ -7,7 +7,8 @@ decides from config, what each agent may do (`canopy.runtime.agents.Rules`), `re
 files mark for it:
 
 - the tracker's MCP server and the tools of it the private worker and the planner may call: its read tools, and for
-  the private worker alone, its tools that create a ticket and those that write to a PR (DESIGN §22, §25); and the
+  the private worker alone, its tools that create a ticket and those that write to a PR (DESIGN §22, §25); off a GitHub
+  tracker, the public worker, its reads and the writes canopy or config names for it (TRUST_MODEL T6); and the
   reviewer and the chore, its reads only; off a GitHub tracker, the reviewer's denial of GitHub's issue reads, and both
   workers' and the planner's of GitHub's issue tools (DESIGN §13). The overseer's definition denies every MCP server
   but canopy's as shipped, so nothing of the tracker's is rendered into it (DESIGN §39);
@@ -97,7 +98,8 @@ _REVIEWER_FILE: Final = _file(REVIEWER)
 _CHORE_FILE: Final = _file(CHORE)
 #: The definitions that may call only the tracker's read tools, rendered at their marked line.
 _READ_ONLY_TRACKER_FILES: Final = (_PRIVATE_FILE, _file(PLANNER))
-_WORKER_FILES: Final = (_file(WORKER), _PRIVATE_FILE)
+_WORKER_FILE: Final = _file(WORKER)
+_WORKER_FILES: Final = (_WORKER_FILE, _PRIVATE_FILE)
 #: The definitions that deny GitHub's issue tools off a GitHub tracker, at their marked line.
 _GITHUB_ISSUE_FILES: Final = (*_WORKER_FILES, _file(PLANNER))
 #: The line of the shipped worker definitions the rules for a rebased branch's push are rendered at.
@@ -119,7 +121,7 @@ _REPLY_BASH: Final = ('    "gh pr comment*": deny\n',)
 _REPLY_BASH_ISSUES: Final = ('    "gh issue comment*": deny\n',)
 _REPLY_TOOLS: Final = ('  "*reply_to_pull_request_comment*": deny\n', '  "*add_comment_to_pending_review*": deny\n')
 _REPLY_TOOLS_ISSUES: Final = ('  "*add_issue_comment*": deny\n',)
-#: The line of the shipped private worker's and planner's definitions the tracker's rules are rendered at.
+#: The line of the shipped workers' and planner's definitions the tracker's rules are rendered at.
 _TOOLS_MARKER: Final = "  # canopy: tracker tools\n"
 #: The line of the shipped reviewer's and chore's definitions the tracker's rules are rendered at, above their denials
 #: of GitHub's tools by name and patterns, so that no allow rendered there reopens a write they close (D021).
@@ -210,9 +212,7 @@ def render(files: Mapping[str, bytes], rules: Rules) -> dict[str, bytes]:
         DefinitionsError: A definition lacks a line it is rendered at.
     """
     found = dict(files)
-    for rel in _READ_ONLY_TRACKER_FILES:
-        if rel in found:
-            found[rel] = render_private(found[rel].decode(), rules.tracker_tools, rel).encode()
+    _render_tracker_tools(found, rules)
     for rel in _WORKER_FILES:
         if rel in found:
             text = render_rebase(found[rel].decode(), rel, rebase=rules.rebase)
@@ -234,6 +234,16 @@ def render(files: Mapping[str, bytes], rules: Rules) -> dict[str, bytes]:
         found[_CHORE_FILE] = render_chore_reads(text, rules.tracker_tools, rules.tracker_provider).encode()
     _render_models(found, rules)
     return found
+
+
+def _render_tracker_tools(found: dict[str, bytes], rules: Rules) -> None:
+    """Render into `found`, in place, the tools of the tracker's server the workers and the planner may call."""
+    for rel in _READ_ONLY_TRACKER_FILES:
+        if rel in found:
+            found[rel] = render_private(found[rel].decode(), rules.tracker_tools, rel).encode()
+    if _WORKER_FILE in found:
+        text = found[_WORKER_FILE].decode()
+        found[_WORKER_FILE] = render_public(text, rules.tracker_tools, rules.tracker_provider).encode()
 
 
 def _render_models(found: dict[str, bytes], rules: Rules) -> None:
@@ -271,6 +281,24 @@ def _render_by_agent(found: dict[str, bytes], rules: Rules) -> None:
             found[rel] = render_body(found[rel].decode(), rel, rules.bodies.get(agent)).encode()
 
 
+def render_public(text: str, tools: McpTools | None, provider: str) -> str:
+    """Return the public worker's definition with the tracker's rules at its marked line, where its writes are known.
+
+    As for the private worker, every tool of the server is denied by a wildcard, and its read tools and the public
+    worker's writes allowed by name after it, so a write no pattern names fails closed (D021, TRUST_MODEL T6). On a
+    GitHub tracker, whose server the worker's PRs go through, and with no writes known, the line stays as it is: the
+    definition's patterns alone hold the worker there.
+
+    Raises:
+        DefinitionsError: `text` has no marked line to render the tracker's tools at.
+    """
+    if _TOOLS_MARKER not in text:
+        raise DefinitionsError(f"{_WORKER_FILE} has no line {_TOOLS_MARKER.strip()!r} to render the tracker's tools at")
+    if tools is None or tools.writes is None or provider == _GITHUB:
+        return text
+    return _render_tools(text, tools.server, dict.fromkeys((*tools.allowed, *tools.writes)))
+
+
 def render_private(text: str, tools: McpTools | None, name: str = _PRIVATE_FILE) -> str:
     """Return definition `name`, the private worker's or the planner's, with the tracker's rules.
 
@@ -292,7 +320,16 @@ def render_private(text: str, tools: McpTools | None, name: str = _PRIVATE_FILE)
         allowed = list(dict.fromkeys((*tools.allowed, *writes)))
     else:
         allowed = [tool for tool in tools.allowed if tool not in writes]
-    rules = [f'  "{tools.server}_*": deny\n', *(f'  "{tools.server}_{tool}": allow\n' for tool in allowed)]
+    return _render_tools(text, tools.server, allowed)
+
+
+def _render_tools(text: str, server: str, allowed: Iterable[str]) -> str:
+    """Render `server` denied by a wildcard at the tools marker, then each of `allowed` allowed by name.
+
+    Returns:
+        `text` with the rules after its marked line.
+    """
+    rules = [_deny(f"{server}_*"), *(f'  "{server}_{tool}": allow\n' for tool in allowed)]
     return text.replace(_TOOLS_MARKER, _TOOLS_MARKER + "".join(rules), 1)
 
 
@@ -340,8 +377,9 @@ def render_github_issues(text: str, name: str, tools: McpTools | None, provider:
     Only the `tracker-github` skill names them, and OpenCode sends no tool a rule denies whole, so each run's request is
     smaller by their schemas. The patterns match by tool name whatever the server, so one that matches a tool of the
     tracker's that canopy knows, such as a `list_issues` of its own, is left out, and GitHub's tool of that name stays:
-    the worker's rules allow no tracker tool by name to win it back, and each pattern left out only keeps a tool. On a
-    GitHub tracker, whose issues are the tickets, and with no tracker tools known, the marked line stays as it is.
+    the public worker's rules may allow no tracker tool by name to win it back, and each pattern left out only keeps a
+    tool. On a GitHub tracker, whose issues are the tickets, and with no tracker tools known, the marked line stays as
+    it is.
 
     Raises:
         DefinitionsError: `text` has no marked line to render the denials at.

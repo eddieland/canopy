@@ -940,10 +940,16 @@ Controls:
 - Worker MCP write scope is comments and PRs on the ticket it was dispatched for and the repositories of the units its
   run covers: one repository, or each repository of a joint run (DESIGN §18). Prompts name those repositories and forbid
   writing elsewhere; permissions should match where the runtime allows. A worker may also create follow-up tickets in
-  its ticket's project, linked to its ticket, with no labels or assignee (DESIGN §18), which authorize nothing: the
-  public worker's definition does not deny the tracker's create tools, and the private worker's allows them by name,
-  whole. A ticket's body is text the worker wrote, so a steered worker can publish what it read in one, as it can in a
-  comment.
+  its ticket's project, linked to its ticket, with no labels or assignee (DESIGN §18), which authorize nothing:
+  neither worker's definition denies the tracker's create tools, whole. A ticket's body is text the worker wrote, so a steered
+  worker can publish what it read in one, as it can in a comment.
+- Off a GitHub tracker, where its writes are known, the public worker's definition denies every tool of the tracker's
+  server by a wildcard, then allows by name its read tools and the writes above (`tracker.write_tools`, or the
+  provider's defaults for its usual server), so a tool canopy does not know, such as one that closes a sprint or shares
+  a page, fails closed. The operator's own OpenCode config cannot deny one of those writes, since the definition is
+  merged after it (D044); `tracker.write_tools` can. Residual: on a GitHub tracker, whose server the worker's PRs go
+  through, and on a server whose writes nobody named, only the patterns on write tools' names hold it (D084); and no
+  tool is held to the worker's own ticket, which the prompt alone does.
 - The planner (DESIGN §25) writes one file, its plan, at its desk's root, and nothing else: its `edit` rules deny every
   path but that file's name, and it has no web or subagent tools, and no shell but the commands the operator names for
   it in `runtime.allow_bash` (above), such as a tracker CLI's reads while its MCP server is down; it reads git through
