@@ -2,10 +2,11 @@
 
 A worker, a planner, a reviewer, a one-off task's worker, or a chore's agent reports how its run ended by calling
 `result`, a tool of a server canopy gives the run, with its result's fields as the call's arguments. So the runtime
-writes the JSON, the tool's input schema says what each field is, and the server refuses a result that does not
-validate while the agent can still send it again. The server writes nothing: the harness reads the last call the server
-took from the events the agent prints, as it reads a `status` update (`core.cards`), and holds it to the same input. So
-nothing the agent writes reaches the journal but what canopy observes it print (TRUST_MODEL T1).
+writes the JSON, the tool's input schema says what each field is, and the server refuses a result that does not validate
+while the agent can still send it again. A contract may hold a result to more than its fields (`Contract.check`), such
+as the file it says is written. The server writes nothing: the harness reads the last call the server took from the
+events the agent prints, as it reads a `status` update (`core.cards`), and holds it to the same input. So nothing the
+agent writes reaches the journal but what canopy observes it print (TRUST_MODEL T1).
 
 What a run reports is its `Contract`: the fields every run of its kind reports, and groups of fields only some are asked
 for, such as memory's while a tier of it is on. The run is told which in `CANOPY_RESULT`, the contract's name and the
@@ -26,7 +27,7 @@ from canopy.runtime import servers
 from canopy.runtime.watch import Watch
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from canopy.infra import procs
     from canopy.runtime.implementation import Version
@@ -102,6 +103,9 @@ class Contract:
     model: type[BaseModel]
     #: The fields only some runs are asked for, by the group's name: a model whose fields join the result's.
     groups: Mapping[str, type[BaseModel]] = field(default_factory=dict)
+    #: What else the server holds a result that validates to, by the run's environment: why it is refused, or None to
+    #: take it. It is for the agent, which can still put it right; the harness checks the same once the run ends.
+    check: Callable[[BaseModel, Mapping[str, str]], str | None] | None = None
 
     def input(self, asked: Collection[str] = ()) -> type[BaseModel]:
         """The tool's input for a run asked for the groups `asked`: the result's fields, and those groups'.

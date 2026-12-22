@@ -1478,7 +1478,7 @@ def test_a_reviews_run_is_not_served_the_messages_tool(tmp_path: Path) -> None:
 def test_every_field_a_run_may_report_is_described_and_no_other_is_taken(name: str) -> None:
     """The tool's schema, not the prompt, says what each field holds, at every depth, for every group of fields."""
     found = mcp.CONTRACTS[name]
-    listed = mcp.result_tool(found.asked(found.groups)).listed()
+    listed = mcp.result_tool(found.asked(found.groups), {}).listed()
     schema = listed["inputSchema"]
     assert isinstance(schema, dict)
     assert undescribed(schema) == []

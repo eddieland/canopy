@@ -61,9 +61,12 @@ from your file in exactly the shape below, and records no plan it cannot read so
   ```
 
   `Covers` names the requirements it meets, `Provides` and `Uses` the contracts, `Repositories` the repositories it
-  changes, by their names in your message, `After` the entries it must follow, and `Trivial` is `no`, or `yes,` and
-  why, as below. A list is ids or names separated by commas, or `none`. Every requirement is covered by some entry,
-  each contract has an entry that provides it, and an entry that provides an interface comes before one that uses it.
+  changes, by their names in your message, `After` the entries it must follow, and `Trivial` is `no`, or `yes,` and why,
+  as below. A list is ids or names separated by commas, or `none`, except `Repositories`, which names at least one: an
+  entry is a ticket a worker does by changing code. Work that changes none is no entry: look into it now, as you plan,
+  and write what you found in `## Decisions`, or make it the first step of the entry that needs its answer. Every
+  requirement is covered by some entry, each contract has an entry that provides it, and an entry that provides an
+  interface comes before one that uses it.
 
   Size each entry as one pull request a reviewer can take in at once: about 400 lines written by hand, tests and docs
   included, generated files and lockfiles apart, and within one subsystem of a repository. Where the work is past that,
@@ -132,8 +135,8 @@ report `failed` with a summary saying why.
 ## Result
 
 Report your result by calling `canopy_run_result`, as the last thing you do: its arguments say what each field holds.
-Nothing you print is read as your result. If the call is refused, fix what the refusal names and call it again; once it
-is taken, end your run.
+Nothing you print is read as your result. canopy reads your plan as you report `done`, and refuses the call where it
+cannot: fix what the refusal names, in the plan or in the call, and call it again; once it is taken, end your run.
 
 Only `done` records a plan, and only when `{{PLAN_OUT}}` holds one canopy can read: not empty, at most
 {{MAX_PLAN_CHARS}} characters, and its ids and breakdown in the shape above.

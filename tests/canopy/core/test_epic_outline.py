@@ -128,8 +128,18 @@ def test_a_plan_canopy_cannot_read_in_the_outline_s_shape_is_refused_whole(old: 
 
 def test_an_entry_in_a_repository_not_the_epic_s_is_refused() -> None:
     """Given the epic's repositories, an entry naming another is refused."""
-    with pytest.raises(OutlineError, match="B2 names web, which is not the epic's repository"):
+    with pytest.raises(OutlineError, match="B2 names web, which is not the epic's repository: the epic's are api"):
         read(repos=frozenset({"api"}))
+
+
+def test_an_entry_in_no_repository_is_refused_naming_those_it_may() -> None:
+    """#2782: what the planner that wrote it reads, so it says what an entry is and which repositories there are."""
+    with pytest.raises(OutlineError) as caught:
+        read(edited("- Repositories: web", "- Repositories: none"), repos=frozenset({"api", "web"}))
+    assert caught.value.reason == (
+        "B2 names no repository, and an entry is a ticket that changes code in at least one; work that changes none, "
+        "such as an investigation, is part of the entry that needs it: the epic's are api, web"
+    )
 
 
 def test_a_heading_below_an_entry_s_is_part_of_it() -> None:

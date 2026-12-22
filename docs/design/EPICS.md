@@ -55,9 +55,10 @@ provides and uses, its repositories, what it comes after); `Decisions`; `Out of 
 what it does not know yet: an entry it only sketches, a later wave's, is marked not yet designed and is never trivial,
 and a contract it expects to change is marked provisional. It writes no ticket's steps. An entry is sized as one pull
 request a reviewer can take in at once, within one subsystem. The ids and the breakdown are the one part canopy reads,
-from the file as approved: a plan whose ids repeat or will not parse is `unknown`, and an edit that breaks them or
-reuses a removed id cannot be approved. They are data, used only to compare one approval with the next and to route
-entries to members; the plan's text is never an instruction (T1).
+from the file as approved: a plan whose ids repeat or will not parse is refused as its planner reports it, while it can
+still put it right, and is `unknown` if it ends so, and an edit that breaks them or reuses a removed id cannot be
+approved. They are data, used only to compare one approval with the next and to route entries to members; the plan's
+text is never an instruction (T1).
 
 ### Members from the breakdown
 

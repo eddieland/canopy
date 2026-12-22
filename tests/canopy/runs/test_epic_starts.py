@@ -20,6 +20,7 @@ from tests.canopy.helpers import (
     AS_AN_AGENT,
     EDITORS_TERMINAL,
     PRINTS_ENV,
+    Called,
     InlineRunner,
     agent_runs,
     commands_run,
@@ -42,6 +43,12 @@ from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import CanopyEnv, GitPool, git
 
 GOAL: Final = "Move sessions to the new store."
+#: The planner's report of a plan it says is done, refused while canopy cannot read it.
+REPORTS_DONE: Final = Called("canopy_run_result", {"status": "done"})
+IN_NO_REPOSITORY: Final = (
+    "B1 names no repository, and an entry is a ticket that changes code in at least one; work that changes none, such "
+    "as an investigation, is part of the entry that needs it: the epic's are repo"
+)
 PLAN: Final = """\
 # Epic: sessions in the new store
 
@@ -156,24 +163,49 @@ def test_an_epic_plan_refuses_a_workspace_that_a_git_checkout_encloses(inline: C
 
 
 @pytest.mark.parametrize(
-    ("plan", "note"),
+    ("plan", "problem"),
     [
-        (None, "its .canopy-new-plan.md is missing; no plan was recorded"),
-        (PLAN.replace("## Contracts", "## Interfaces"), "its plan's ids or breakdown cannot be read"),
-        (PLAN.replace("Repositories: repo", "Repositories: web"), "B1 names web, which is not the epic's"),
+        (PLAN.replace("## Contracts", "## Interfaces"), "the plan has no `## Contracts` section"),
+        (
+            PLAN.replace("Repositories: repo", "Repositories: web"),
+            "B1 names web, which is not the epic's repository: the epic's are repo",
+        ),
+        (PLAN.replace("Repositories: repo", "Repositories: none"), IN_NO_REPOSITORY),
     ],
-    ids=["no plan", "an outline canopy cannot read", "a repository not the epic's"],
+    ids=["an outline canopy cannot read", "a repository not the epic's", "an entry in no repository"],
 )
-def test_a_plan_canopy_cannot_read_is_not_recorded(inline: Context, plan: str | None, note: str) -> None:
-    """A `done` run whose plan is missing, or whose ids or breakdown canopy cannot read, is `unknown`: no plan."""
+def test_a_plan_canopy_cannot_read_is_refused_and_not_recorded(
+    inline: Context,
+    agent_log: Path,
+    plan: str,
+    problem: str,
+) -> None:
+    """#2782: `done` is refused, saying why, while the planner runs; one that never puts it right is `unknown`."""
     assert operator("epic", "submit", GOAL) == 0
     [started] = start(inline)
-    with planner_does(plan=plan):
+    with planner_does(plan=plan, then_tools=[REPORTS_DONE]):
         run_plan(started.run_id)
+    [refused] = agent_runs(agent_log)[0]["tools"]
+    said = f"your plan's ids or breakdown cannot be read: {problem}. Fix .canopy-new-plan.md, then call this again"
+    assert (refused["error"], refused["text"]) == (True, f"result refused: {said}")
     run = present(epic_runs.get_run(inline.conn, started.run_id))
     assert run.status is RunStatus.UNKNOWN
-    assert note in json.loads(present(run.result_json))["harness"]
+    note = f"the planner reported no result; its plan's ids or breakdown cannot be read: {problem}"
+    assert json.loads(present(run.result_json)) == {"harness": note}
     assert epics.plans_of(inline.conn, 1) == []
+
+
+def test_a_planner_puts_right_the_plan_its_report_was_refused_for(inline: Context, agent_log: Path) -> None:
+    """#2782: a refused `done` ends nothing, so the plan its planner then puts right is the one recorded."""
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    # Reported before the plan is written, then once it is.
+    with planner_does(plan=PLAN, tools=[REPORTS_DONE]):
+        run_plan(started.run_id)
+    [refused] = agent_runs(agent_log)[0]["tools"]
+    assert (refused["error"], "your .canopy-new-plan.md is missing" in refused["text"]) == (True, True)
+    assert present(epic_runs.get_run(inline.conn, started.run_id)).status is RunStatus.DONE
+    assert present(epics.current_plan(inline.conn, 1)).run_id == started.run_id
 
 
 def test_a_planner_that_ends_without_a_result_is_asked_once_more_in_its_session(
