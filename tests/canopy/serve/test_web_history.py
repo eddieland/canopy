@@ -98,7 +98,8 @@ def test_no_read_grows_with_the_history_behind_it(backend: Backend) -> None:
 def test_the_stream_reads_the_same_lists_over_a_long_history(backend: Backend) -> None:
     with backend.open() as ctx:
         add_history(ctx.conn, 0, 1_500)
-        events = [e.root for e in live._Sent().changes(backend, ctx)]  # noqa: SLF001  (the stream's own record)
+        sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     [tickets] = [e for e in events if isinstance(e, live.TicketsUpdated)]
     # The mock's eight of the day, newest first, the two it landed in October, its feedback plans' seven of eight days
     # before, the rest it landed, then the history's newest.

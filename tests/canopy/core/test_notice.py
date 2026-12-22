@@ -5,6 +5,7 @@ by the loop.
 """
 
 import io
+import itertools
 import os
 import sqlite3
 import sys
@@ -316,7 +317,10 @@ def test_the_web_channel_sets_and_clears_the_notice_as_canopy_notice_does(ctx: C
 
 def test_the_stream_sends_a_notice_and_its_lapse_which_commits_nothing(ctx: Context) -> None:
     # The banner leaves when the notice lapses, though nothing reaches the journal then for the stream to see.
-    reader = live._Reader(web.backend(ctx, reread.Reload(), tick_now.TickNow()))  # noqa: SLF001  (one stream's reads)
+    backend = web.backend(ctx, reread.Reload(), tick_now.TickNow())
+    # A clock on which every read's turn has come.
+    backend.monotonic = itertools.count(0.0, 60.0).__next__
+    reader = live._Reader(backend)  # noqa: SLF001  (one stream's reads)
     try:
         reader.read()
         held = notice.set_notice(ctx.conn, OUTAGE, minutes=60, channel="cli")
