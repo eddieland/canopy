@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import textwrap
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Final
 
-from canopy.briefs import result, sources
-from canopy.briefs.kept import Brief, Mark, Quote
+from canopy.briefs import result, second, sources
+from canopy.briefs.kept import Brief, Mark, Quote, Status
 from canopy.core.memory_text import visible
 from canopy.core.workspace import github_lines_url
 
@@ -40,7 +40,12 @@ def page(brief: Brief) -> list[str]:
         ]
         return [*head, "", f"No brief: its run ended {brief.status}.", *said]
     marks = brief.marks()
-    lines = [*head, "", *_wrap(report.summary), "", *_wrap(_standing(brief, marks.values()))]
+    lines = [*head, "", *_wrap(report.summary)]
+    # Straight under the summary, which most people act on, and before any item.
+    for ref, said in second.given(report).summary.items():
+        if objection := _objection(brief, ref):
+            lines.extend(("", *_wrap(f'"{said}" {objection}', first="  ", rest="  ")))
+    lines.extend(("", *_wrap(_standing(brief, marks.values()))))
     named = dict(result.items(report))
     for letter, title in _SECTIONS:
         found = [(ref, item) for ref, item in named.items() if ref.startswith(letter)]
@@ -52,6 +57,8 @@ def page(brief: Brief) -> list[str]:
     for number, question in enumerate(report.questions, 1):
         about = f" ({', '.join(question.about)})" if question.about else ""
         lines.extend(_wrap(f"{question.whom}: {question.text}{about}", first=f"  Q{number}  ", rest=_INDENT))
+        if objection := _objection(brief, f"Q{number}"):
+            lines.extend(_wrap(objection, first=_INDENT, rest=_INDENT + "  "))
     lines.extend(("", "NOT READ", *_wrap(report.unread, first="  ", rest="  ")))
     lines.extend(
         ("", *_wrap(f"`canopy brief show {brief.number} A1` shows an item in depth, each quote whole with its link.")),
@@ -74,6 +81,10 @@ def item(brief: Brief, ref: str) -> list[str] | None:
             lines.extend(("", f"  {source.kind} {visible(source.at)}: {_said(quote)}"))
             lines.extend(_wrap(f'"{source.quote}"', first="    ", rest="    "))
             lines.extend([f"    {url}"] if (url := _url(brief, source)) else [])
+    for reason in verdict.sources if (verdict := brief.verdicts().get(ref)) is not None else ():
+        lines.extend(("", f"  the second reader quotes {reason.kind} {visible(reason.at)}: quote found there"))
+        lines.extend(_wrap(f'"{reason.quote}"', first="    ", rest="    "))
+        lines.extend([f"    {url}"] if (url := _url(brief, reason)) else [])
     if found.detail:
         lines.append("")
         for paragraph in found.detail.split("\n"):
@@ -81,6 +92,19 @@ def item(brief: Brief, ref: str) -> list[str] | None:
     return lines
 
 
+#: What the second reader's verdict is called beside its reason, and how the verdicts are counted.
+_SAID: Final[Mapping[second.Holds, str]] = {
+    "holds": "it holds, with less behind it",
+    "overstated": "it says too much",
+    "wrong": "it is wrong",
+    "cannot tell": "nothing it could read settles it",
+}
+_COUNTED: Final[Sequence[tuple[second.Holds, str]]] = (
+    ("holds", "hold"),
+    ("overstated", "say too much"),
+    ("wrong", "wrong"),
+    ("cannot tell", "it could not settle"),
+)
 #: Each section's letter and heading, in the order the page shows them.
 _SECTIONS: Final = (
     ("W", "HOW IT WORKS"),
@@ -100,12 +124,50 @@ def _standing(brief: Brief, marks: Iterable[Mark]) -> str:
     """
     counts = Counter(marks)
     said = ", ".join(f"{counts[mark]} marked {mark.value}" for mark in Mark if counts[mark])
-    minutes = max(1, round(result.words(brief.report) / _WORDS_A_MINUTE)) if brief.report is not None else 1
+    words = result.words(brief.report) if brief.report is not None else 0
+    words += sum(result.words(verdict.why) for verdict in brief.verdicts().values())
+    minutes = max(1, round(words / _WORDS_A_MINUTE))
     return (
         f"About {minutes} minute{'s' * (minutes != 1)} to read. Claims: {said}. canopy found the words quoted for "
         "each fact, and for what is inferred, where the brief says they are; that they bear the claim out is the "
         "agent's word, and so is what follows from a claim: think an experiment through before you run it."
+        f"{_second_reader(brief)}"
     )
+
+
+def _second_reader(brief: Brief) -> str:
+    """What a second reader made of the brief as a whole, if one was asked.
+
+    Returns:
+        A sentence or two, after a space; "" when none was asked.
+    """
+    found = brief.second_reading
+    if found is None:
+        return ""
+    if found.status is not Status.DONE:
+        return f" A second reader was to check it, and its run ended {found.status}, so nobody has: {found.note}"
+    verdicts = brief.verdicts().values()
+    counts = Counter(verdict.verdict for verdict in verdicts)
+    said = ", ".join(f"{counts[held]} {words}" for held, words in _COUNTED if counts[held])
+    return (
+        f" A second agent, which did not write it, checked each of its {len(verdicts)} parts: {said}. What it objects "
+        "to is said there. It can be wrong too, and may miss what the first missed."
+    )
+
+
+def _objection(brief: Brief, ref: str) -> str:
+    """What the second reader says against `ref`, or of the mark it lowered, for the page.
+
+    Returns:
+        One paragraph, "" when it holds as it stands.
+    """
+    verdict = brief.verdicts().get(ref)
+    if verdict is None or (verdict.verdict == "holds" and ref not in brief.lowered()):
+        return ""
+    # Its reason may be the part's own words, whose name the reader has just seen.
+    places = ", ".join(dict.fromkeys(reason.at for reason in verdict.sources if reason.at != ref))
+    at = f" ({places})" if places else ""
+    return f"SECOND READER, {_SAID[verdict.verdict]}: {verdict.why}{at}"
 
 
 def _item(brief: Brief, ref: str, item: result.Item, mark: Mark | None, *, quotes: bool = True) -> list[str]:
@@ -121,6 +183,8 @@ def _item(brief: Brief, ref: str, item: result.Item, mark: Mark | None, *, quote
     def add(label: str, text: str) -> None:
         lines.extend(_wrap(f"{label}: {text}", first=_INDENT, rest=_INDENT + "  "))
 
+    if objection := _objection(brief, ref):
+        lines.extend(_wrap(objection, first=_INDENT, rest=_INDENT + "  "))
     if isinstance(item, result.Claim) and item.because:
         add("Because", item.because)
     if quotes and isinstance(item, result.Claim):
@@ -176,7 +240,7 @@ def _quotes(brief: Brief, ref: str) -> list[tuple[result.Source, Quote]]:
     return [(source, quote) for (cites, source), quote in pairs if cites == ref]
 
 
-def _url(brief: Brief, source: result.Source) -> str:
+def _url(brief: Brief, source: result.Source | second.Reason) -> str:
     """The page that shows a line of the repository, when its host is one canopy knows the pages of (D115).
 
     Returns:

@@ -24,7 +24,7 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy start URL --review` | Reviews another's PR once, at its head; nothing is posted. `--notes TEXT`: what to look at; `--persona NAME`: its voice, again for one review in each. |
 | `canopy stop URL` | Ends a PR's review request; a running review finishes. `canopy show URL` shows it and its reviews. |
 | `canopy review show [ID]` | canopy's PR reviews of the last 14 days; with ID, one in full. |
-| `canopy brief run [--repo NAME] [--about TEXT]` | Has an agent that only reads write a derisking brief of a repository: how it works, what it rests on, what would settle its risks, each claim marked a fact, inferred, or a guess. `--ticket KEY` and `--document FILE` add what it reads; `--dry-run`. Off until `[brief] enabled`. |
+| `canopy brief run [--repo NAME] [--about TEXT]` | Has an agent that only reads write a derisking brief of a repository: how it works, what it rests on, what would settle its risks, each claim marked a fact, inferred, or a guess. `--ticket KEY` and `--document FILE` add what it reads; `--dry-run`. Off until `[brief] enabled`; with `second_reader` there, a second agent checks it first. |
 | `canopy brief show N [ITEM]` | A brief, or one item of it in depth, such as `A1`; `--json`. `canopy brief list` lists them. Its claims are an agent's: check one before acting on it. |
 | `canopy forget KEY` | Forgets a ticket's branch and PRs so its next implement starts over; runs still count. |
 | `canopy grant KEY KIND` | One more run of KIND for a ticket at its attempt limit; `--runs N` for more. |

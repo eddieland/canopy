@@ -22,6 +22,7 @@ test('the tab names the page, after what blocks on the operator', async ({ page 
     await expect(page).toHaveTitle(`(${count}) Attention · canopy`)
 
     const nav = page.getByRole('navigation', { name: 'Main' })
+    await nav.getByRole('link', { name: /^Work(?!space|trees)/u }).click()
     await nav.getByRole('link', { name: 'Tickets' }).click()
     await page.getByTestId('tickets').getByRole('link', { name: 'ABC-102', exact: true }).click()
     await expect(page).toHaveTitle(`(${count}) ABC-102 Export reports as CSV · canopy`)
@@ -60,6 +61,7 @@ test('the nav moves between pages without reloading the shell', async ({ page })
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Ticks')
     await expect(nav.getByRole('link', { name: 'Ticks' })).toHaveAttribute('data-status', 'active')
 
+    await nav.getByRole('link', { name: /^Work(?!space|trees)/u }).click()
     await nav.getByRole('link', { name: 'Tickets' }).click()
     // Out of Workspace, its pages fold away again.
     await expect(nav.getByRole('link', { name: 'Ticks' })).toHaveCount(0)

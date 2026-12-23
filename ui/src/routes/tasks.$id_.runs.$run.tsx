@@ -29,6 +29,7 @@ import { shortSha } from '@/lib/reviews'
 import { taskTitle } from '@/lib/tasks'
 import { tickId } from '@/lib/ticks'
 import { RUN_TOKENS_TITLE, runTokens } from '@/lib/transcript'
+import { useOpensFailure } from '@/lib/work'
 
 // What every task run's page shows, on its title's hover: its description is the run's state.
 const HELP =
@@ -67,6 +68,7 @@ function Loaded({ task, run }: { task: number; run: number }) {
     // The Run panel shows a transcript row as the context chart does, so the page holds how the transcript is shown.
     const view = useTranscriptView()
     const title = taskRunRef(task, run)
+    useOpensFailure(detail?.task.latest?.id === run ? detail.task : undefined)
     if (error instanceof ApiError && error.status === 404) {
         return (
             <NoRun task={task} title={title}>
