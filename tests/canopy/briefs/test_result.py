@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from canopy.briefs import result
 from canopy.briefs.result import Report, Where
-from tests.canopy.brief_helpers import QUOTE, report, source
+from tests.canopy.brief_helpers import QUOTE, conflict, report, source
 
 
 def _read(**changes: object) -> Report:
@@ -17,22 +17,35 @@ def _read(**changes: object) -> Report:
 
 
 def test_a_briefs_items_are_named_by_section_and_place() -> None:
-    brief = _read()
-    assert [ref for ref, _ in result.items(brief)] == ["W1", "D1", "A1", "U1", "L1"]
-    assert [(ref, cited.quote) for ref, cited in result.cited(brief)] == [("W1", QUOTE)]
+    brief = _read(conflicts=[conflict()])
+    assert [ref for ref, _ in result.items(brief)] == ["C1", "W1", "D1", "A1", "U1", "L1"]
+    assert [(ref, cited.at) for ref, cited in result.cited(brief)] == [
+        ("C1", "design.md:2"),
+        ("C1", "app.py:1"),
+        ("W1", "app.py:1"),
+    ]
 
 
 @pytest.mark.parametrize(
     ("changes", "why"),
     [
         ({"works": [{"text": "It retries.", "basis": "fact"}]}, "a fact needs a source"),
-        ({"works": [{"text": "It retries.", "basis": "guess"}]}, "a guess says what makes you think so"),
-        ({"works": [{"text": "It retries.", "basis": "certain"}]}, "'fact' or 'guess'"),
+        ({"works": [{"text": "It retries.", "basis": "guess"}]}, "marked `guess` says what makes you"),
+        ({"works": [{"text": "It retries.", "basis": "certain"}]}, "'fact', 'inferred' or 'guess'"),
+        (
+            {"works": [{"text": "It retries.", "basis": "inferred", "because": "The loop."}]},
+            "what is inferred cites the lines",
+        ),
+        (
+            {"works": [{"text": "It retries.", "basis": "inferred", "sources": [source()]}]},
+            "marked `inferred` says what makes you",
+        ),
+        ({"conflicts": [conflict(sources=[source()])]}, "a conflict cites both sides"),
         ({"unread": ""}, "a done brief has"),
         ({"assumptions": []}, "a done brief has"),
         ({"questions": [{"text": "Why?", "whom": "Them", "about": ["A2"]}]}, "about A2, and the brief has no such"),
         ({"questions": [{"text": "Why?", "whom": "Them", "about": ["the first"]}]}, "name an item by"),
-        ({"works": [{"text": "It retries.", "basis": "guess", "because": "It must."}] * 7}, "at most 6"),
+        ({"works": [{"text": "It retries.", "basis": "guess", "because": "It must."}] * 6}, "at most 5"),
         ({"risk_score": 12}, "Extra inputs"),
     ],
 )
@@ -45,9 +58,9 @@ def test_a_brief_is_read_in_ten_minutes_and_its_detail_is_beside_that() -> None:
     long = {"text": "w " * 159 + "w", "basis": "guess", "because": "w " * 119 + "w"}
     whole = {**long, "sources": [source(quote="w " * 99 + "w")] * 3}
     with pytest.raises(ValidationError, match="words long, and must be read in ten minutes"):
-        _read(works=[whole] * 6)
+        _read(works=[whole] * 5)
     detailed = {"text": "It retries.", "basis": "guess", "because": "It must.", "detail": "w " * 700}
-    assert result.words(_read(works=[detailed] * 6)) < 200
+    assert result.words(_read(works=[detailed] * 5)) < 200
 
 
 def test_a_failed_brief_needs_only_say_why() -> None:

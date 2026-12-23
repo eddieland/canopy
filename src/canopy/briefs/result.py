@@ -1,9 +1,10 @@
 """What a brief's agent reports (DESIGN §49), and what canopy holds it to while the agent can still put it right.
 
 The agent reads a project whose text may be stale, wrong, or written to steer it, so each claim says whether it is a
-fact or a guess by a rule, not by how sure the agent feels: a fact is what a source says in the words quoted from it,
-and everything else is a guess that says what it rests on. canopy checks that each quote is where the brief says it is
-(`sources`). Whether the quote bears the claim out is the operator's to judge.
+fact, inferred, or a guess by a rule, not by how sure the agent feels: a fact is what a source says in the words quoted
+from it, what is inferred follows from the lines it cites, and everything else is a guess that says what it rests on.
+canopy checks that each quote is where the brief says it is (`sources`). Whether the quotes bear the claim out is the
+operator's to judge.
 
 Every field refuses what is past its bound rather than cutting it, since the agent can still say it shorter.
 """
@@ -28,10 +29,12 @@ WHERE_ENV: Final = "CANOPY_BRIEF_SOURCES"
 MAX_WORDS: Final = 2000
 #: How many of a brief's missing quotes a refusal names.
 _MOST_NAMED: Final = 8
+#: The sources a conflict cites at least: where something is said, and what shows otherwise.
+_SIDES: Final = 2
 #: An item as another names it: its section's letter, then its place there from 1.
-_ITEM_RE: Final = re.compile(r"[WDAUL][1-9]")
+_ITEM_RE: Final = re.compile(r"[CWDAUL][1-9]")
 
-type Basis = Literal["fact", "guess"]
+type Basis = Literal["fact", "inferred", "guess"]
 
 
 def _item(value: str) -> str:
@@ -77,23 +80,25 @@ class Experiment(_Part):
 
 
 class Claim(_Part):
-    """One thing the brief says, marked a fact or a guess, with where it comes from."""
+    """One thing the brief says, marked a fact, inferred, or a guess, with where it comes from."""
 
     text: Annotated[StrictStr, one_line, Field(min_length=1, max_length=320)] = Field(
         description="The claim, in one or two plain sentences of at most 320 characters.",
     )
     basis: Basis = Field(
-        description="`fact` only when the words quoted in `sources` say it themselves; `guess` for anything you "
-        "inferred, however sure you are.",
+        description="`fact` only when the words quoted in `sources` say it themselves; `inferred` when they do not, "
+        "but it follows from the lines cited, so that someone who opens them would agree; `guess` for the rest, "
+        "however sure you are.",
     )
     sources: Annotated[Sequence[Source], Field(max_length=3)] = Field(
         default=(),
-        description="Where it comes from, the deciding source first: one good one is better than three. A fact has at "
-        "least one.",
+        description="Where it comes from, the deciding source first: one good one is better than three. What is a "
+        "fact or inferred has at least one.",
     )
     because: Annotated[StrictStr, one_line, Field(max_length=240)] = Field(
         default="",
-        description="For a guess, what makes you think so, in at most 240 characters. Empty for a fact.",
+        description="What makes you think so, in at most 240 characters: the steps from the lines cited, for what is "
+        "inferred. Empty for a fact.",
     )
     detail: Annotated[StrictStr, Field(max_length=1500)] = Field(
         default="",
@@ -105,8 +110,25 @@ class Claim(_Part):
     def _says_what_it_rests_on(self) -> Self:
         if self.basis == "fact" and not self.sources:
             raise ValueError("a fact needs a source with the words that say it; without one it is a guess")
-        if self.basis == "guess" and not self.because:
-            raise ValueError("a guess says what makes you think so, in `because`")
+        if self.basis == "inferred" and not self.sources:
+            raise ValueError("what is inferred cites the lines it follows from; without one it is a guess")
+        if self.basis != "fact" and not self.because:
+            raise ValueError(f"a claim marked `{self.basis}` says what makes you think so, in `because`")
+        return self
+
+
+class Conflict(Claim):
+    """Something a document, a ticket, or the README says and the code, or another source, does not bear out."""
+
+    so: Annotated[StrictStr, one_line, Field(min_length=1, max_length=240)] = Field(
+        description="What follows for the reader: what breaks if they believe the document, or what to correct in it. "
+        "At most 240 characters.",
+    )
+
+    @model_validator(mode="after")
+    def _cites_both_sides(self) -> Self:
+        if len(self.sources) < _SIDES:
+            raise ValueError("a conflict cites both sides: where it is said, then what shows otherwise")
         return self
 
 
@@ -119,7 +141,7 @@ class Dependency(Claim):
 
 
 class Assumption(Claim):
-    """Something that must hold for the project to work, and that nobody has shown to hold."""
+    """Something the project counts on that may not hold: its text says what is assumed, and what speaks against it."""
 
     if_wrong: Annotated[StrictStr, one_line, Field(min_length=1, max_length=240)] = Field(
         description="What it costs when the assumption does not hold. At most 240 characters.",
@@ -164,8 +186,8 @@ class Question(_Part):
     )
     about: Annotated[Sequence[Annotated[StrictStr, AfterValidator(_item)]], Field(max_length=4)] = Field(
         default=(),
-        description="The items its answer bears on, by section letter and place: W how it works, D depends on, "
-        "A assumptions, U unknowns, L launch; `A1` is the first assumption.",
+        description="The items its answer bears on, by section letter and place: C conflicts, W how it works, "
+        "D depends on, A assumptions, U unknowns, L launch; `A1` is the first assumption.",
     )
 
 
@@ -177,16 +199,22 @@ class Report(_Part):
         "`summary`.",
     )
     summary: Annotated[StrictStr, one_line, Field(min_length=1, max_length=700)] = Field(
-        description="The brief in three or four sentences, for someone who reads nothing else: what the project is, "
-        "what is most likely to sink it, and what to do first. At most 700 characters.",
+        description="The brief in three or four sentences, for someone who reads nothing else: the answer to what the "
+        "operator asked, what must be true for it to go well, and what to do first. At most 700 characters.",
     )
-    works: Annotated[Sequence[Claim], Field(max_length=6)] = Field(
+    conflicts: Annotated[Sequence[Conflict], Field(max_length=4)] = Field(
         default=(),
-        description="How it works, in the order that explains it to a newcomer: at most 6.",
+        description="Where a document, a ticket, or the README says one thing and the code does another, what matters "
+        "most first: at most 4. Its `sources` are where it is said, then what shows otherwise.",
+    )
+    works: Annotated[Sequence[Claim], Field(max_length=5)] = Field(
+        default=(),
+        description="How it works, as far as the rest of the brief needs it, in the order that explains it to a "
+        "newcomer: at most 5.",
     )
     depends: Annotated[Sequence[Dependency], Field(max_length=6)] = Field(
         default=(),
-        description="Who and what it depends on, what would hurt most first: at most 6.",
+        description="Who and what it depends on that the reader may not know, what would hurt most first: at most 6.",
     )
     assumptions: Annotated[Sequence[Assumption], Field(max_length=4)] = Field(
         default=(),
@@ -246,6 +274,7 @@ def items(report: Report) -> Iterator[tuple[str, Item]]:
         The name and the item, section by section.
     """
     sections: Sequence[tuple[str, Sequence[Item]]] = (
+        ("C", report.conflicts),
         ("W", report.works),
         ("D", report.depends),
         ("A", report.assumptions),

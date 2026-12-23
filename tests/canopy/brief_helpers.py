@@ -19,6 +19,18 @@ def source(at: str = "app.py:1", quote: str = QUOTE, kind: str = "code") -> dict
     return {"kind": kind, "at": at, "quote": quote}
 
 
+def conflict(**changes: object) -> dict[str, Any]:
+    """A place where a document and the code disagree, as an agent reports one, with `changes` to its fields."""
+    return {
+        "text": "The design says a failed call is dropped; the code tries it again.",
+        "basis": "inferred",
+        "because": "The constant bounds the loop around the call.",
+        "sources": [source("design.md:2", "never tries again", "document"), source()],
+        "so": "A slow service is asked three times as often as planned.",
+        **changes,
+    }
+
+
 def report(**changes: object) -> dict[str, Any]:
     """A done brief as its agent reports it, one item to a section, with `changes` to its fields."""
     return {
