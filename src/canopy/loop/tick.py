@@ -56,6 +56,8 @@ from canopy.core import (
 from canopy.core.config import render_command
 from canopy.core.items import one_line
 from canopy.core.vocab import Decider, TickStatus
+from canopy.explorations import round as exploration_round
+from canopy.explorations import start as exploration_start
 from canopy.infra import lock, logs, metrics, procs, resources, text, tracing
 from canopy.loop import (
     acknowledge,
@@ -618,6 +620,8 @@ def _steps(
         # The operator's tasks, and epics' plans below, start in code, before the overseer, which never sees one: it
         # plans around the slots their runs hold (DESIGN §36, §43). A dry tick starts none (D036).
         reconciled = _start_tasks(ctx, tick_id, reconciled, log)
+    # A round of an exploration is settled and started in code too (DESIGN §47); a dry tick starts none.
+    _explore(ctx, tick_id, log, dry_run=dry_run)
     archive_unpushed = archive.run(ctx, log, dry_run=dry_run)
     _observe(ctx, tick_id, log, dry_run=dry_run)
     if not dry_run:
@@ -701,6 +705,7 @@ class Step(StrEnum):
     GC = "gc"
     RECONCILE = "reconcile"
     TASKS = "tasks"
+    EXPLORATIONS = "explorations"
     EPICS = "epics"
     CONNECTORS = "connectors"
     DERIVE = "derive"
@@ -774,6 +779,22 @@ def _start_tasks(
         return reconciled
     running = reconciled.capacity.running + len(started)
     return replace(reconciled, capacity=replace(reconciled.capacity, running=running))
+
+
+def _explore(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:
+    """Settle the rounds whose process is gone, and on a live tick start the rounds that are due (DESIGN §47).
+
+    A round is started in code and never reaches the overseer. A failure here is logged, and the tick goes on: an
+    exploration waits for the next tick, and nothing else waits on one.
+    """
+    with _step(Step.EXPLORATIONS) as traced:
+        try:
+            exploration_round.settle_dead(ctx, log)
+            started = 0 if dry_run else len(exploration_start.start_due(ctx, tick_id, log))
+        except Exception as e:
+            log.exception("explorations not run", extra={"error": str(e)})
+            return
+        traced.set(started=started)
 
 
 def _start_epic_plans(

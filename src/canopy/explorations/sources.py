@@ -1,0 +1,321 @@
+"""A round's copy of its exploration's sources (DESIGN §47): what its agent reads, and the hash of every file.
+
+Before a round canopy copies each source the operator named into the round's desk, `desk/sources/<name>/`, and the
+agent reads the copies, never the operator's files. What a source holds is whatever anyone wrote there, so the copy is
+made in code and bounded (TRUST_MODEL T3): regular files of UTF-8 text only, never through a link, never a hidden file
+or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files
+and bytes. What is left out is counted, never named to the agent. The copies are removed when the round is settled
+(`clear`): what the journal remembers of a file is its hash.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from canopy.core import exploration_brief, explorations, memory_text
+from canopy.runtime import project_config
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from canopy.core import records
+    from canopy.runtime.implementation import Version
+
+#: The most bytes of one file a round is given: a larger file is left out, never cut.
+MAX_FILE_BYTES: Final = 512 * 1024
+#: The most files of one source a round is given.
+MAX_SOURCE_FILES: Final = 400
+#: The most bytes a round is given, over all its sources.
+MAX_ROUND_BYTES: Final = 16 * 1024 * 1024
+#: The most entries of a round's sources canopy looks at: past it the walk ends, and the rest is left out.
+MAX_ENTRIES: Final = 20_000
+#: Directories never walked: version control's, and installed packages.
+SKIPPED_DIRS: Final = frozenset({".git", ".hg", "node_modules", ".venv", "__pycache__"})
+#: The directory of a desk that holds the copies, each source's under its name.
+SOURCES_DIR: Final = "sources"
+#: Where each exploration's directory is, in the state directory: the operator's only.
+EXPLORATIONS_DIR: Final = "explorations"
+
+
+@dataclass(frozen=True)
+class Copied:
+    """One named source as a round has it."""
+
+    #: The name the operator gave the source.
+    name: str
+    #: Each file copied, by its path inside the source, with the sha256 of its bytes.
+    files: Mapping[str, str]
+    #: The bytes of those files.
+    bytes: int
+    #: How many files and directories were left out: links, hidden names, what is not UTF-8 text, and what is past a
+    #: bound.
+    left_out: int
+    #: Why the source could not be read, in canopy's words; None when it could.
+    problem: str | None
+
+    @property
+    def digest(self) -> str:
+        """Hash the source as copied: equal for two rounds exactly when every file's path and bytes are.
+
+        Returns:
+            The sha256 over the sorted `(path, sha256)` pairs.
+        """
+        whole = hashlib.sha256()
+        for path, sha in sorted(self.files.items()):
+            whole.update(f"{path}\0{sha}\n".encode())
+        return whole.hexdigest()
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """A round's sources as canopy copied them."""
+
+    sources: Sequence[Copied]
+
+    @property
+    def readable(self) -> bool:
+        """Whether any source has a file the round can read."""
+        return any(source.files for source in self.sources)
+
+    def files(self) -> dict[str, dict[str, str]]:
+        """Return each source's files with their hashes, by the source's name: what a round's reads are held to."""
+        return {source.name: dict(source.files) for source in self.sources}
+
+    def problems(self) -> str:
+        """Return why each source could not be read, or holds nothing canopy copies, in canopy's words."""
+        return "; ".join(f"{s.name}: {s.problem or 'it holds no file canopy copies'}" for s in self.sources)
+
+    def to_json(self) -> str:
+        """Write it as the journal keeps a round's snapshot (`exploration_rounds.sources_json`).
+
+        Returns:
+            A JSON array with, for each source, its `name`, `digest`, the count of its `files`, its `bytes`, its
+            `left_out`, its `problem`, and `hashes`, each file's sha256 by its path.
+        """
+        return json.dumps(
+            [
+                {
+                    "name": s.name,
+                    "digest": s.digest,
+                    "files": len(s.files),
+                    "bytes": s.bytes,
+                    "left_out": s.left_out,
+                    "problem": s.problem,
+                    "hashes": dict(sorted(s.files.items())),
+                }
+                for s in self.sources
+            ],
+        )
+
+
+def desk_of(state_dir: Path, exploration_id: int) -> Path:
+    """Return the desk of exploration `exploration_id`'s rounds, `<state_dir>/explorations/<id>/desk`."""
+    return state_dir / EXPLORATIONS_DIR / str(exploration_id) / "desk"
+
+
+def runs_dir(state_dir: Path, exploration_id: int) -> Path:
+    """Return where exploration `exploration_id`'s rounds log, made mode 0700 with its parents if it was missing."""
+    path = state_dir / EXPLORATIONS_DIR / str(exploration_id) / "runs"
+    for made in (path.parent.parent, path.parent, path):
+        made.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+
+def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) -> Snapshot:
+    """Replace `desk`'s copies with a fresh copy of each source `exploration` names, bounded, and hash every file.
+
+    The desk is made mode 0700 and holds nothing but `sources/`, each source's files under its name, mode 0600. A
+    source that is a file is copied under its own name. Entries are taken in sorted order, so what a bound leaves out
+    is the same from round to round.
+
+    Args:
+        exploration: The exploration whose sources to copy.
+        desk: Where its round's agent starts.
+        version: The runtime's version, which names the files it would read as config or instructions.
+
+    Returns:
+        Each source as copied, in the order the operator named them.
+    """
+    clear(desk)
+    desk.mkdir(mode=0o700, parents=True, exist_ok=True)
+    desk.chmod(0o700)
+    root = desk / SOURCES_DIR
+    root.mkdir(mode=0o700)
+    budget = _Budget(version, bytes_left=MAX_ROUND_BYTES, entries_left=MAX_ENTRIES)
+    copied: list[Copied] = []
+    for source in explorations.sources_of(exploration):
+        into = root / source.name
+        into.mkdir(mode=0o700)
+        copied.append(_copy_source(source, into, budget))
+    return Snapshot(tuple(copied))
+
+
+def clear(desk: Path) -> None:
+    """Remove the copies in `desk`, as a settled round leaves it: a desk that is missing has none."""
+    shutil.rmtree(desk / SOURCES_DIR, ignore_errors=True)
+
+
+@dataclass
+class _Budget:
+    """What one round's copy may still take, counted across its sources."""
+
+    version: Version
+    bytes_left: int
+    entries_left: int
+
+
+@dataclass
+class _Taken:
+    """What was copied of one source so far."""
+
+    files: dict[str, str] = field(default_factory=dict)
+    bytes: int = 0
+    left_out: int = 0
+
+
+def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Copied:
+    taken = _Taken()
+    problem = _copy_root(Path(source.path), into, taken, budget)
+    return Copied(source.name, taken.files, taken.bytes, taken.left_out, problem)
+
+
+def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | None:  # noqa: PLR0911  (a reason each)
+    """Copy the source at `path`, a file or a directory, into `into`.
+
+    Returns:
+        Why it could not be read, or None.
+    """
+    try:
+        found = path.lstat()
+    except FileNotFoundError:
+        return "it is missing"
+    except OSError as e:
+        return f"it is not readable: {e.strerror}"
+    if stat.S_ISLNK(found.st_mode):
+        # Resolved when the exploration was opened: a link here was put in its place since.
+        return "it is a link, which canopy does not follow"
+    if stat.S_ISREG(found.st_mode):
+        try:
+            parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError as e:
+            return f"it is not readable: {e.strerror}"
+        with contextlib.closing(_Fd(parent)):
+            _copy_file(parent, path.name, path.name, into=into, taken=taken, budget=budget)
+        return None
+    if not stat.S_ISDIR(found.st_mode):
+        return "it is not a file or a directory"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        return f"it is not readable: {e.strerror}"
+    with contextlib.closing(_Fd(fd)):
+        _walk(fd, "", into, taken, budget)
+    return None
+
+
+@dataclass(frozen=True)
+class _Fd:
+    """An open directory, closed with `contextlib.closing`."""
+
+    fd: int
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+
+def _walk(fd: int, prefix: str, into: Path, taken: _Taken, budget: _Budget) -> None:
+    """Copy the files of the directory open at `fd`, whose path inside its source is `prefix`, and those beneath it.
+
+    Every entry is opened by its name in the directory already open, never by a path, so a directory swapped for a
+    link while canopy walks is not followed.
+    """
+    try:
+        with os.scandir(fd) as found:
+            entries = sorted(found, key=lambda entry: entry.name)
+    except OSError:
+        taken.left_out += 1
+        return
+    for entry in entries:
+        if budget.entries_left <= 0:
+            taken.left_out += 1
+            continue
+        budget.entries_left -= 1
+        name = entry.name
+        if name.startswith(".") or entry.is_symlink():
+            taken.left_out += 1
+        elif entry.is_dir(follow_symlinks=False):
+            if name in SKIPPED_DIRS:
+                taken.left_out += 1
+                continue
+            try:
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError:
+                taken.left_out += 1
+                continue
+            with contextlib.closing(_Fd(child)):
+                _walk(child, f"{prefix}{name}/", into, taken, budget)
+        else:
+            _copy_file(fd, name, f"{prefix}{name}", into=into, taken=taken, budget=budget)
+
+
+def _copy_file(fd: int, name: str, rel: str, *, into: Path, taken: _Taken, budget: _Budget) -> None:
+    """Copy the file `name` of the directory open at `fd` to `into/rel`, or count it as left out."""
+    text = _read(fd, name, rel, taken, budget)
+    if text is None:
+        taken.left_out += 1
+        return
+    target = into / rel
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(out, "wb") as f:
+        f.write(text)
+    taken.files[rel] = hashlib.sha256(text).hexdigest()
+    taken.bytes += len(text)
+    budget.bytes_left -= len(text)
+
+
+def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes | None:  # noqa: PLR0911  (a rule each)
+    """Read the file `name` of the directory open at `fd`, if a round may be given it.
+
+    Returns:
+        Its bytes; None for a hidden name, one the runtime reads as config or instructions, a path a brief could not
+        cite, anything but a regular file, one past a bound, or one that is not UTF-8 text.
+    """
+    if name.startswith(".") or project_config.reads(name, version=budget.version):
+        return None
+    if len(taken.files) >= MAX_SOURCE_FILES or not _citable(rel):
+        return None
+    try:
+        # Never through a link; non-blocking, so a FIFO cannot hold the read open: it is refused below.
+        opened = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except OSError:
+        return None
+    with os.fdopen(opened, "rb") as f:
+        found = os.fstat(opened)
+        if not stat.S_ISREG(found.st_mode) or found.st_size > MAX_FILE_BYTES:
+            return None
+        try:
+            # One byte past the bound tells a file that grew since from one within it; never the whole of a large file.
+            raw = f.read(MAX_FILE_BYTES + 1)
+        except OSError:
+            return None
+    if len(raw) > min(MAX_FILE_BYTES, budget.bytes_left) or b"\0" in raw:
+        return None
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return raw
+
+
+def _citable(rel: str) -> bool:
+    """Return whether a brief's evidence could cite the path `rel`: within its bound, hiding no text."""
+    return len(rel) <= exploration_brief.MAX_PATH and not any(memory_text.hidden_char(c) for c in rel)

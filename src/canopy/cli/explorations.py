@@ -13,10 +13,11 @@ from typing import TYPE_CHECKING, Final
 
 import click
 
-from canopy.cli.common import CliError, open_context
-from canopy.core import conversation, exploration_budget, explorations
+from canopy.cli.common import CliError, leave_the_tick, open_context
+from canopy.core import chore_runs, conversation, exploration_budget, exploration_rounds, explorations, run_spans
 from canopy.core.items import age
-from canopy.core.vocab import ExplorationStatus
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
+from canopy.explorations import round as exploration_round
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
 
@@ -247,6 +248,27 @@ def stop(ctx: Context, exploration_id: int, *, now: bool) -> int:
         click.echo(f"{_ref(exploration_id)} is stopped; no round of it starts again. Its brief stays to read.")
     if stopped.running is not None:
         click.echo(f"Its round {stopped.running.n} is still running and will finish.")
+    return 0
+
+
+@click.command("_explore", hidden=True)
+@click.argument("round_id", type=click.IntRange(min=1))
+@click.pass_context
+def cmd_explore_process(click_ctx: click.Context, round_id: int) -> int:
+    """Do one round of an exploration. Started by a tick, detached; not for people or agents."""
+    leave_the_tick()
+    ctx = open_context(click_ctx)
+    found = exploration_rounds.get(ctx.conn, round_id)
+    if found is None:
+        raise CliError(f"no exploration round {round_id}")
+    try:
+        with run_spans.span(ctx, "chore_runs", found.run_id) as traced:
+            settled = exploration_round.explore(ctx, round_id, out=sys.stdout)
+            run = chore_runs.get_chore_run(ctx.conn, found.run_id)
+            traced.ended(run.status if run is not None else ChoreRunStatus.CRASHED)
+    except exploration_round.RoundError as e:
+        raise CliError(str(e)) from None
+    click.echo(f"exploration round {round_id}: {settled.outcome}")
     return 0
 
 

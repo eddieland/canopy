@@ -1,0 +1,369 @@
+"""Starting an exploration's round (DESIGN §47): which are due, the guards, the round's prompt, and its launch.
+
+A live tick starts a due round in code, before the overseer, which never sees an exploration. The guards hold in code
+(TRUST_MODEL T3): nothing with `capacity.max_explorations` 0, one round per exploration at a time, at most
+`max_explorations` at once and within `capacity.max_chores`, never past the exploration's budget, and never sooner
+than its time between rounds unless the operator advised since. `prepare` does everything for one round but start its
+process: the copy of the sources, the rows, the prompt, and what the round's report will be held to.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from canopy.chores import history
+from canopy.core import (
+    agent_models,
+    chore_runs,
+    db,
+    exploration_brief,
+    exploration_budget,
+    exploration_rounds,
+    explorations,
+    prompts,
+    run_result,
+)
+from canopy.core.memory_text import visible
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
+from canopy.explorations import sources
+from canopy.infra import lock, logs, procs
+
+if TYPE_CHECKING:
+    import sqlite3
+    from collections.abc import Sequence
+
+    from canopy.core import records
+    from canopy.core.context import Context
+    from canopy.core.exploration_result import Standing
+
+#: The most lines of the record of reads a round's prompt carries, and the most files it lists as not yet read.
+MAX_LEDGER: Final = 60
+MAX_FRESH: Final = 40
+#: How many earlier rounds a round's prompt carries.
+MAX_ROUNDS_SHOWN: Final = 5
+#: The suffix of the file beside a round's log that holds what its report is held to (`exploration_result.Standing`).
+STANDING_SUFFIX: Final = ".standing"
+
+
+class NotStarted(Exception):  # noqa: N818  (an outcome the tick logs, not an error)
+    """No round of the exploration was started, and why, in canopy's words."""
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """A round ready for its process: its rows recorded, its sources copied, its prompt and its standing written."""
+
+    #: The round, running, and its chore run's id.
+    round: records.ExplorationRound
+    run_id: int
+    #: The prompt its agent is started with, and what its report is held to.
+    prompt: str
+    standing: Standing
+    #: Where its agent starts: the directory that holds the copies of the sources.
+    desk: Path
+    #: The files beside the run's log that hold the prompt and the standing.
+    prompt_path: Path
+    standing_path: Path
+
+
+@dataclass(frozen=True)
+class Started:
+    """A round that was started: its exploration, the round, its chore run, and the pid of its `canopy _explore`."""
+
+    exploration_id: int
+    round_id: int
+    run_id: int
+    pid: int
+
+
+def due(conn: sqlite3.Connection, now: datetime | None = None) -> list[records.Exploration]:
+    """Return the explorations a round of is due, by id: `exploration_rounds.due` at `now`, the present if None."""
+    return exploration_rounds.due(conn, now if now is not None else datetime.now(UTC))
+
+
+def start_due(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Started]:
+    """Start a round of each exploration that is due, as far as the guards allow (DESIGN §47).
+
+    Serialized with dispatches and chore runs by the dispatch lock, so two cannot both pass a capacity check. An
+    exploration whose budget is used up is left `spent` and starts nothing; one no source of which can be read is
+    left `stuck`. A round the capacity holds waits for a later tick, and records nothing.
+
+    Returns:
+        The rounds started, in the order of their explorations' ids.
+    """
+    if ctx.config.capacity.max_explorations <= 0:
+        return []
+    started: list[Started] = []
+    with lock.hold(ctx.dispatch_lock_path, wait=True):
+        waiting = due(ctx.conn)
+        if waiting and not _model_usable(ctx, log):
+            return []
+        for exploration in waiting:
+            fields = {"exploration": exploration.id}
+            over = exploration_budget.over_budget(exploration, exploration_budget.spent(ctx.conn, exploration.id))
+            if over is not None:
+                explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.SPENT, over)
+                log.info("exploration's budget is spent; no round started", extra={**fields, "reason": over})
+                continue
+            held = _held(ctx)
+            if held is not None:
+                log.info("exploration's round waits", extra={**fields, "reason": held})
+                continue
+            try:
+                ready = prepare(ctx, exploration, tick_id=tick_id)
+            except NotStarted as e:
+                log.warning("exploration's round not started", extra={**fields, "reason": str(e)})
+                continue
+            launched = _launch(ctx, ready, log)
+            if launched is not None:
+                started.append(launched)
+    return started
+
+
+def prepare(
+    ctx: Context,
+    exploration: records.Exploration,
+    *,
+    tick_id: int | None,
+    now: datetime | None = None,
+) -> Prepared:
+    """Do everything for the next round of `exploration` but start its process (DESIGN §47).
+
+    Copies its sources into its desk; records the round's chore run and the round, with the duties it owes; and writes
+    the prompt and the `Standing` beside the run's log. The caller holds the dispatch lock and has checked the budget
+    and the capacity. `round.settle` ends what this begins, given what the round's agent reported.
+
+    Args:
+        ctx: The workspace.
+        exploration: The exploration, open, with no round running.
+        tick_id: The tick that starts the round.
+        now: When the round starts, as its row records it; the present if None.
+
+    Returns:
+        The round, ready for `canopy _explore`.
+
+    Raises:
+        NotStarted: no source of it holds a file canopy copies, which leaves it `stuck`; it is no longer open, or a
+            round of it runs; or the prompt could not be rendered or written, which closes the round `failed`.
+    """
+    desk = sources.desk_of(ctx.state_dir, exploration.id)
+    snapshot = sources.snapshot(exploration, desk, version=ctx.config.runtime.version)
+    if not snapshot.readable:
+        sources.clear(desk)
+        reason = f"no source could be read: {snapshot.problems()}"
+        explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.STUCK, reason)
+        raise NotStarted(reason)
+    model = agent_models.of_template(ctx.config.runtime.models, ctx.config.runtime.chore_cmd)
+    started_at = db.format_time(now) if now is not None else db.now()
+    try:
+        with db.transaction(ctx.conn):
+            run_id = chore_runs.insert_chore_run(
+                ctx.conn,
+                tick_id=tick_id,
+                chore=f"{explorations.PREFIX}{exploration.id}",
+                logs_dir=sources.runs_dir(ctx.state_dir, exploration.id),
+                model=model.name if model is not None else None,
+            )
+            made = exploration_rounds.begin(
+                ctx.conn,
+                exploration.id,
+                run_id=run_id,
+                tick_id=tick_id,
+                sources_json=snapshot.to_json(),
+                started_at=started_at,
+            )
+    except exploration_rounds.NotStarted as e:
+        sources.clear(desk)
+        raise NotStarted(str(e)) from None
+    run = chore_runs.get_chore_run(ctx.conn, run_id)
+    log_path = Path(run.log_path) if run is not None else Path()
+    try:
+        standing = exploration_rounds.standing_of(ctx.conn, made)
+        prompt = render(ctx, exploration, made, standing)
+        prompt_path, standing_path = prompt_file(log_path), standing_file(log_path)
+        logs.write_private(prompt_path, prompt)
+        logs.write_private(standing_path, standing.to_json())
+    except (OSError, prompts.PromptError) as e:
+        note = f"could not start the round: {e}"
+        exploration_rounds.settle(ctx.conn, made.id, None, note=note, status=ChoreRunStatus.CRASHED)
+        sources.clear(desk)
+        raise NotStarted(note) from e
+    return Prepared(made, run_id, prompt, standing, desk, prompt_path, standing_path)
+
+
+def prompt_file(log_path: Path) -> Path:
+    """Return the file holding a round's rendered prompt: beside its log at `log_path`, as `<run_id>.prompt`."""
+    return log_path.with_suffix(".prompt")
+
+
+def standing_file(log_path: Path) -> Path:
+    """Return the file holding what a round's report is held to: beside its log, as `<run_id>.standing`."""
+    return log_path.with_suffix(STANDING_SUFFIX)
+
+
+def render(
+    ctx: Context,
+    exploration: records.Exploration,
+    made: records.ExplorationRound,
+    standing: Standing,
+) -> str:
+    """Return the prompt of round `made` of `exploration`, which starts from `standing` (DESIGN §47).
+
+    The question, the stopping rule, and the advice are the operator's, and given as instructions. The rest is data
+    and given as JSON, each text of a round's with its hidden characters named: the brief, the last rounds, what was
+    read, and the sources as copied.
+
+    Raises:
+        PromptError: the prompt file cannot be rendered.
+    """
+    conn = ctx.conn
+    version, _ = exploration_rounds.current(conn, exploration.id)
+    advice = [m for m in explorations.pending_advice(conn, exploration.id) if m.id in standing.advice]
+    values: dict[str, str | None] = {
+        "RESULT": run_result.tool_name(history.SERVER),
+        "QUESTION": exploration.question,
+        "UNTIL": exploration.until,
+        "ADVICE": "\n".join(f"- {m.id}: {m.body}" for m in advice) or prompts.NONE,
+        "VERSION": str(version),
+        "BRIEF": _data(json.loads(exploration_brief.stored(standing.brief))),
+        "ROUNDS": _data(_rounds(conn, made)),
+        "LEDGER": _data(_ledger(conn, exploration.id, standing)),
+        "SOURCES": _data(_sources(conn, made, standing)),
+        "ROUND": str(made.n),
+        "MAX_ROUNDS": str(exploration.max_rounds),
+        "REFUTE": f"`{standing.refute}`." if standing.refute is not None else "none leads yet.",
+        "PRUNE": (
+            "The brief is near the most it may hold: this round leaves it smaller, and dead ends may leave it to "
+            "make room."
+            if standing.prune
+            else "The brief is within its bound: this round owes no pruning."
+        ),
+    }
+    return prompts.render_exploration(ctx.config, values)
+
+
+def _data(value: object) -> str:
+    """Return `value` as a fenced block of JSON no text inside it can close."""
+    return "```json\n" + json.dumps(value, indent=1).replace("`", "\\u0060") + "\n```"
+
+
+def _rounds(conn: sqlite3.Connection, made: records.ExplorationRound) -> list[dict[str, object]]:
+    """Return the rounds before `made`, newest first, at most `MAX_ROUNDS_SHOWN`: each one's step and outcome."""
+    earlier = [r for r in explorations.rounds_of(conn, made.exploration_id) if r.n < made.n]
+    shown: list[dict[str, object]] = []
+    for i, r in enumerate(reversed(earlier[-MAX_ROUNDS_SHOWN:])):
+        entry: dict[str, object] = {
+            "round": r.n,
+            "step": r.step_kind,
+            "outcome": r.outcome,
+            "summary": visible(r.summary) if r.summary else None,
+        }
+        if i == 0 and r.refused_reason:
+            entry["refused"] = r.refused_reason
+        shown.append(entry)
+    return shown
+
+
+def _ledger(conn: sqlite3.Connection, exploration_id: int, standing: Standing) -> dict[str, object]:
+    """Return what earlier rounds read, each file's newest read first, at most `MAX_LEDGER`, and the count left out."""
+    newest: dict[tuple[str, str], records.ExplorationRead] = {}
+    for read in exploration_rounds.reads_of(conn, exploration_id):
+        newest.setdefault((read.source, read.path), read)
+    lines: list[dict[str, object]] = []
+    for (source, path), read in list(newest.items())[:MAX_LEDGER]:
+        line: dict[str, object] = {"source": source, "path": path, "gist": visible(read.gist)}
+        if standing.sources.get(source, {}).get(path) != read.sha256:
+            line["changed"] = True
+        lines.append(line)
+    return {"read": lines, "more": max(0, len(newest) - MAX_LEDGER)}
+
+
+def _sources(
+    conn: sqlite3.Connection,
+    made: records.ExplorationRound,
+    standing: Standing,
+) -> Sequence[dict[str, object]]:
+    """Return each source as copied for `made`, with its files no round read as they are now, `MAX_FRESH` in all."""
+    read = {(r.source, r.path, r.sha256) for r in exploration_rounds.reads_of(conn, made.exploration_id)}
+    room = MAX_FRESH
+    shown: list[dict[str, object]] = []
+    for source in json.loads(made.sources_json):
+        name = str(source["name"])
+        fresh = [path for path, sha in sorted(standing.sources.get(name, {}).items()) if (name, path, sha) not in read]
+        listed, room = fresh[:room], max(0, room - len(fresh))
+        shown.append(
+            {
+                "name": name,
+                "files": source["files"],
+                "bytes": source["bytes"],
+                "left_out": source["left_out"],
+                "problem": source["problem"],
+                "fresh": listed,
+                "fresh_more": len(fresh) - len(listed),
+            },
+        )
+    return shown
+
+
+def _held(ctx: Context) -> str | None:
+    """Why no round may start now: the rounds running fill `max_explorations`, or the chore runs `max_chores`.
+
+    Returns:
+        The reason, or None when one may start.
+    """
+    capacity = ctx.config.capacity
+    rounds = exploration_rounds.running(ctx.conn)
+    if rounds >= capacity.max_explorations:
+        return f"{rounds} of {capacity.max_explorations} rounds are running"
+    # A round is a chore run, so the rounds running are among these.
+    chores = len(db.running_runs(ctx.conn, "chore_runs"))
+    if chores >= capacity.max_chores:
+        return f"{chores} of {capacity.max_chores} chore runs are running"
+    return None
+
+
+def _model_usable(ctx: Context, log: logs.TickAdapter) -> bool:
+    """Look the chore agent's chosen model up in the runtime's list, as a chore's start does (DESIGN §13).
+
+    One that cannot be used is never fallen back from: every round waits until it is back, and the wait is logged.
+
+    Returns:
+        True when no model is chosen, or the runtime lists it.
+    """
+    model = agent_models.of_template(ctx.config.runtime.models, ctx.config.runtime.chore_cmd)
+    if model is None:
+        return True
+    try:
+        agent_models.check(ctx.runner, ctx.workspace.root, model, version=ctx.config.runtime.version, conn=ctx.conn)
+    except agent_models.ModelError as e:
+        log.warning("explorations' rounds wait: their model cannot be used", extra={"guard": e.guard})
+        return False
+    return True
+
+
+def _launch(ctx: Context, ready: Prepared, log: logs.TickAdapter) -> Started | None:
+    """Spawn `canopy _explore` for the round `ready`.
+
+    Returns:
+        The round as started, or None when its process could not be: the round is then closed `failed`.
+    """
+    made = ready.round
+    fields = {"exploration": made.exploration_id, "round": made.n, "chore_run_id": ready.run_id}
+    try:
+        # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
+        argv = [sys.executable, "-m", "canopy", "_explore", str(made.id)]
+        pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=ready.prompt_path.with_suffix(".log"))
+    except (OSError, procs.ProcError) as e:
+        note = f"could not start the round: {e}"
+        exploration_rounds.settle(ctx.conn, made.id, None, note=note, status=ChoreRunStatus.CRASHED)
+        sources.clear(ready.desk)
+        log.error("exploration's round not started", extra={**fields, "reason": str(e)})  # noqa: TRY400
+        return None
+    db.claim_run(ctx.conn, "chore_runs", ready.run_id, pid)
+    log.info("exploration's round started", extra={**fields, "pid": pid})
+    return Started(made.exploration_id, made.id, ready.run_id, pid)
