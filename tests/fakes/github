@@ -19,7 +19,7 @@ State keys, each optional:
     review      [URL]: the review query's result, when the request has one. Default none.
     down        true: the reader prints nothing, not even its `end` line, and exits 1.
     hang        PATH: the reader creates PATH, then sleeps a minute before it reads, as a reader GitHub never answers.
-    sleep       seconds the reader sleeps before it reads, as a read of many PRs takes.
+    sleep       seconds the reader sleeps before it reads, as a read of many PRs takes. Default 0.
     login       who the poster posts as. Default `me`.
     post        how the next post ends: `ok` (the default), `refused` (nothing posted, `"submitted": false`),
                 `pending_left` (nothing posted, and its pending review left), `unknown` (no `end` line), or, for a
