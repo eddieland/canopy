@@ -18,6 +18,8 @@ Each thread starts with a post of the same shape, naming what it is about, and e
 A reply stays in its thread, unless `--broadcast` names what it holds, such as `--broadcast blocked` for a worker's
 question: then it is shown in the channel too.
 
+With `--channel` and `--board`, a prototype, the channel gets one post a day instead, edited in place (`board`).
+
 Exit codes: 0 posted (a 2xx reply, and `"ok": true` from the Web API); 1 the post failed, with Slack's reply on stderr;
 2 the command line, the secret file, the channel, the threads file, or the message on stdin is not usable, saying which.
 canopy retries anything but 0 on its next tick.
@@ -43,7 +45,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 
 import canopy_http
 import click
@@ -1552,6 +1554,19 @@ class Slack:
     + "; ".join(f"{k}, {v}" for k, v in BROADCASTS.items())
     + ".",
 )
+@click.option(
+    "--board",
+    is_flag=True,
+    help="With --channel, keep one post a day that says what needs you, edited in place, and ping in its thread.",
+)
+@click.option("--mention", default=None, help="With --board, your Slack member id, which its pings name.")
+@click.option(
+    "--ping-after",
+    type=click.IntRange(0, 24 * 60),
+    default=None,
+    help="With --board, how many minutes a ping waits, in case you settle it first. Default: 10.",
+)
+@click.option("--quiet", default=None, help="With --board, the local hours that hold pings back, such as 18:00-09:00.")
 @click.pass_context
 def main(
     ctx: click.Context,
@@ -1563,6 +1578,10 @@ def main(
     icon_emoji: str | None,
     threads: bool,
     broadcasts: tuple[str, ...],
+    board: bool,
+    mention: str | None,
+    ping_after: int | None,
+    quiet: str | None,
 ) -> None:
     """Post the canopy message on stdin to Slack: canopy's Slack sink (DESIGN §20).
 
@@ -1589,7 +1608,9 @@ def main(
             send = to_channel
             threaded = (to_channel, checked) if threads else None
         parsed = read_message(sys.stdin.read())
-        if threaded is None:
+        if board and channel is not None:
+            ok, reply = _on_board(parsed, slack.api_url, ctx.params, (mention, ping_after, quiet))
+        elif threaded is None:
             ok, reply = send(render(parsed), blocks(parsed))
         else:
             to_channel, checked = threaded
@@ -1603,6 +1624,44 @@ def main(
     if not ok:
         print(f"canopy-notify-slack: Slack refused the post: {reply[:_MAX_REPLY]}", file=sys.stderr)  # noqa: T201
         ctx.exit(1)
+
+
+def _on_board(
+    message: Mapping[str, object],
+    api_url: str,
+    given: Mapping[str, Any],
+    pinging: tuple[str | None, int | None, str | None],
+) -> tuple[bool, str]:
+    """Deliver `message` to the day's board, with the command line's options `given`, those for its pings in `pinging`.
+
+    Returns:
+        Whether Slack took it, and its reply when it did not.
+    """
+    # Here, since the module builds on this one, and only `--board` needs it.
+    from canopy_notify_slack import board  # noqa: PLC0415
+
+    channel = check_channel(given["channel"])
+    mention, after, quiet = pinging
+    token = read_token(given["token_file"] or default_token_file())
+    headers = {"Content-Type": "application/json; charset=utf-8", "Authorization": f"Bearer {token}"}
+    posing = {
+        **({} if given["username"] is None else {"username": check_username(given["username"])}),
+        **({} if given["icon_emoji"] is None else {"icon_emoji": check_icon_emoji(given["icon_emoji"])}),
+    }
+    pings = board.Pings(
+        mention=None if mention is None else board.check_mention(mention),
+        after=timedelta(minutes=10 if after is None else after),
+        quiet=None if quiet is None else board.parse_quiet(quiet),
+    )
+    api = board.Api(slack_client(api_url, headers), api_url, channel, posing)
+    try:
+        with board.boards(board.default_boards_file(), channel, str(message.get("repo") or "")) as recorded:
+            # Saved before anything is posted, so a file that cannot be written refuses the delivery whole.
+            recorded.save()
+            board.deliver(message, api, recorded, pings, datetime.now(UTC).astimezone())
+    except board.RefusedError as e:
+        return False, str(e)
+    return True, ""
 
 
 def _check_options(given: Mapping[str, object]) -> None:
@@ -1619,5 +1678,12 @@ def _check_options(given: Mapping[str, object]) -> None:
         raise click.UsageError("--threads needs --channel")
     if given.get("broadcasts") and not given.get("threads"):
         raise click.UsageError("--broadcast needs --threads")
+    if channel is None and given.get("board"):
+        raise click.UsageError("--board needs --channel")
+    if given.get("board") and given.get("threads"):
+        raise click.UsageError("--board and --threads are two ways to fill the channel; give one")
+    for name, flag in (("mention", "--mention"), ("ping_after", "--ping-after"), ("quiet", "--quiet")):
+        if given.get(name) is not None and not given.get("board"):
+            raise click.UsageError(f"{flag} needs --board")
     if channel is not None and given.get("webhook_file") is not None:
         raise click.UsageError("--webhook-file and --channel are two ways to post; give one")
