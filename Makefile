@@ -4,6 +4,7 @@
 .PHONY: sandbox-canary linters lint-ruff-format lint-ruff lint-brash lint-pyrefly lint-rumdl lint-ec lint-shellcheck
 .PHONY: lint-actionlint lint-zizmor lint-tsc
 .PHONY: hooks screenshots test-plugin pool-contract treehouse prompt-sizes burn-in burn-in-py burn-in-ui ui-e2e-burn-in
+.PHONY: soak
 
 ##@ General
 
@@ -151,6 +152,14 @@ ui-e2e-burn-in: ui/node_modules ## Build ui/ and run the Playwright spec files c
 	$(need-base)
 	@$(if $(ALL),,if git diff --quiet $(BASE) -- ui/e2e; then echo "No Playwright test changed."; exit 0; fi;) \
 	npm --prefix ui run test:e2e -- $(if $(ALL),,--only-changed=$(BASE) --pass-with-no-tests) --repeat-each=$(REPEAT)
+
+# The real loop against a fake world (tests/soak). A seed that breaks a promise is printed: `make soak SEED=7` plays it
+# alone and shrinks it to the steps that matter.
+FIRST ?= 0
+SEEDS ?= 20
+STEPS ?= 150
+soak: ## Play SEEDS seeds of STEPS simulated ticks from FIRST, or SEED alone, and check canopy's promises after each
+	uv run python -m tests.soak --steps $(STEPS) $(if $(SEED),--seed $(SEED),--first $(FIRST) --seeds $(SEEDS))
 
 ##@ Web UI (ui/; needs Node 22.12+, D079)
 
