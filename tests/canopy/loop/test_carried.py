@@ -190,6 +190,18 @@ def test_a_wait_beside_an_ask_for_the_last_worker_that_never_started_is_not_kept
     assert kept(scenario) == {}
 
 
+@pytest.mark.usefixtures("git_pool")
+def test_a_wait_beside_an_ask_for_the_last_slot_that_never_started_is_not_kept(scenario: Scenario) -> None:
+    """A worker is free throughout: the ask held the repository's one slot, until its start was refused."""
+    scenario.configures(capacity={"max_workers": 2, "slots_per_repo": 1})
+    scenario.seen(KEY, OTHER)
+    refusal = dispatch.Refusal("no_worktree", "the pool gave none")
+    with mock.patch.object(dispatch, "start", autospec=True, side_effect=refusal):
+        ticked = scenario.tick(dispatches(OTHER), *waits(KEY))
+    assert "refused:no_worktree" in ticked.actions
+    assert kept(scenario) == {}
+
+
 def test_a_wait_in_a_tick_that_failed_is_not_kept(scenario: Scenario) -> None:
     scenario.seen(KEY)
     scenario.tick(*waits(KEY), exit_code=1, code=1)
