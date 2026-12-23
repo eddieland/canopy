@@ -221,23 +221,26 @@ def test_reconcile_tidies_the_slot_of_a_run_closed_before_its_slot_was(
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
 
-def test_a_kept_slot_whose_worktree_was_removed_goes_back(
+def test_a_kept_slot_whose_directory_is_gone_goes_back(
     scenario: Scenario,
     worktree_pool: tuple[Path, list[Path]],
     treehouse_state: Path,
 ) -> None:
-    """The operator's way out of a slot nothing can tidy: with its directory and git's of it gone, nothing is kept."""
+    """Nothing is left in it to protect, and git's own directory for it goes with the objects it names."""
     primary, _ = worktree_pool
     run = scenario.run(dispatches(slug="work"), worker=worker_does(["sh", "-c", LOCKED]))
-    shutil.rmtree(slot_of(scenario.conn, run.id).slot_path)
-    scenario.tick(*waits("PROJ-1"))
-    assert "leased" in [s["status"] for s in pool(treehouse_state)]
-    assert objects_of(scenario.env, run.id).is_dir()  # git's own directory for the slot still names its objects
+    path = Path(slot_of(scenario.conn, run.id).slot_path)
+    own = own_dir(path)
+    kept = next(s for s in pool(treehouse_state) if s["status"] == "leased")
+    refused = scenario.operator("workspace", "release", "repo", str(kept["name"]), code=1)
+    clone = scenario.env.root / "repos" / "repo"
+    assert f"delete {path} and run `git worktree prune` in {clone}, and treehouse forgets it" in refused.err
 
-    git("worktree", "prune", cwd=primary)
+    shutil.rmtree(path)
     scenario.tick(*waits("PROJ-1"))
     assert all(s["status"] == "available" for s in pool(treehouse_state))
     assert not objects_of(scenario.env, run.id).exists()
+    assert not own.exists()
     git("gc", "--quiet", cwd=primary)
 
 

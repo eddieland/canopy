@@ -115,7 +115,7 @@ def cmd_release(click_ctx: click.Context, repo: str, slot: str) -> int:
                 log = logs.for_tick(None)
                 ended = ended_slots.find(ctx, s.lease_id)
                 if ended is not None and not ended_slots.tidied(ctx, ended, log):
-                    raise CliError(f"slot {s.name} {_untidied(ctx, repo, s)}; nothing released")
+                    raise CliError(f"slot {s.name} {_untidied(ctx, repo, found)}; nothing released")
                 outcome = found.pool.return_slot(s.path, lease_id=s.lease_id, lease_holder=s.lease_holder)
                 if ended is not None:
                     ended_slots.remove_objects(ctx, ended, log)
@@ -277,17 +277,25 @@ def _unreleasable(slot: pools.Slot, held: Mapping[str, str]) -> str:
     return f"is {slot.status}, and nothing holds it"
 
 
-def _untidied(ctx: Context, repo: str, slot: pools.Slot) -> str:
-    """Why release leaves `slot`, whose run has ended and which could not be tidied, and what the operator can do.
+def _untidied(ctx: Context, repo: str, found: Found) -> str:
+    """Why release leaves the slot, whose run has ended and which could not be tidied, and what the operator can do.
+
+    treehouse forgets a slot, and its lease, once its directory is gone, so there is then nothing to release.
 
     Returns:
         A clause saying so.
     """
-    clone = ctx.workspace.root / workspace.REPOS_DIR / repo
+    match found.kind:
+        case PoolKind.CANOPY:
+            give_up = f"delete {found.slot.path} and release it again"
+        case PoolKind.TREEHOUSE:
+            clone = ctx.workspace.root / workspace.REPOS_DIR / repo
+            give_up = f"delete {found.slot.path} and run `git worktree prune` in {clone}, and treehouse forgets it"
+        case unknown:
+            assert_never(unknown)
     return (
         "still could not be tidied after its run, and a return would run git in it; canopy.log says why. Put that "
-        f"right and release it again, or give up what is in it: delete {slot.path}, run `git worktree prune` in "
-        f"{clone}, and release it again"
+        f"right and release it again, or give up what is in it: {give_up}"
     )
 
 

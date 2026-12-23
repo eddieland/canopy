@@ -14,10 +14,10 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import config, db, hostgit, pool, pools, workspace
+from canopy.core import config, db, dead_runs, hostgit, plans, pool, pools, workspace
 from canopy.core.context import Context
 from canopy.core.vocab import PoolKind, RunStatus, TickStatus
-from canopy.infra import logs, procs, resources
+from canopy.infra import lock, logs, procs, resources
 from canopy.runs import reconcile, tidy
 from tests.canopy.conftest import Ws, seed_pools
 from tests.canopy.helpers import (
@@ -516,6 +516,25 @@ def test_release_returns_a_canopy_lease_no_running_run_holds(
     assert not (lease.path / "stray.txt").exists()
 
 
+def untidied(ctx: Context) -> tuple[pools.Lease, Path, Path]:
+    """Lease a slot of `api` from canopy's pool for a run that has ended and could not tidy it.
+
+    Returns:
+        The lease, git's own directory for the slot, whose locked index fails the tidy, and the run's objects.
+    """
+    lease = ctx.pool("api").lease("PROJ-1")
+    run_id = held_by_a_run(ctx.conn, lease, "PROJ-1", pool_=PoolKind.CANOPY)
+    link = present(hostgit.read_link(lease.path))
+    db.set_slot_link(ctx.conn, run_id, "api", link)
+    db.finish_run(ctx.conn, "runs", run_id, RunStatus.CRASHED, "{}")
+    objects = tidy.objects_dir(ctx.state_dir / "runs", run_id)
+    objects.mkdir(parents=True)
+    (objects / "left").touch()  # as a sandboxed worker's git writes
+    own = present(hostgit.own_git_dir(lease.path, link))
+    (own / "index.lock").touch()
+    return lease, own, objects
+
+
 def test_release_leaves_a_slot_its_ended_run_could_not_tidy_until_it_can_be(
     ws: Ws,
     canopy_env: CanopyEnv,
@@ -523,29 +542,94 @@ def test_release_leaves_a_slot_its_ended_run_could_not_tidy_until_it_can_be(
 ) -> None:
     use(canopy_env, "canopy")
     conn = ws.journal()
-    ctx = context(ws, canopy_env, conn)
-    lease = ctx.pool("api").lease("PROJ-1")
-    run_id = held_by_a_run(conn, lease, "PROJ-1", pool_=PoolKind.CANOPY)
-    link = present(hostgit.read_link(lease.path))
-    db.set_slot_link(conn, run_id, "api", link)
-    db.finish_run(conn, "runs", run_id, RunStatus.CRASHED, "{}")
-    objects = tidy.objects_dir(ctx.state_dir / "runs", run_id)
-    objects.mkdir(parents=True)
-    (objects / "left").touch()  # as a sandboxed worker's git writes
-    index_lock = present(hostgit.own_git_dir(lease.path, link)) / "index.lock"
-    index_lock.touch()
+    lease, own, objects = untidied(context(ws, canopy_env, conn))
 
     assert main(["workspace", "slots", "api"]) == 0
     assert "canopy could not tidy it, so it stays leased for you: canopy.log says why" in capsys.readouterr().out
     assert main(["workspace", "release", "api", "1"]) == 1
-    assert "slot 1 still could not be tidied after its run" in capsys.readouterr().err
+    refused = capsys.readouterr().err
+    assert "slot 1 still could not be tidied after its run" in refused
+    assert f"delete {lease.path} and release it again; nothing released" in refused
     assert canopy_rows(conn) == [("api", str(lease.path), "canopy:PROJ-1")]
     assert objects.is_dir()
 
-    index_lock.unlink()
+    (own / "index.lock").unlink()
     assert main(["workspace", "release", "api", "1"]) == 0
     assert canopy_rows(conn) == [("api", str(lease.path), None)]
     assert not objects.exists()
+
+
+@pytest.mark.parametrize("by", ["release", "reconcile"])
+def test_an_untidied_slot_whose_directory_is_gone_is_freed_though_another_took_its_git_directory(
+    ws: Ws,
+    canopy_env: CanopyEnv,
+    by: str,
+) -> None:
+    """A lease that makes a slot prunes the gone one's git directory, and git gives the new slot its name."""
+    use(canopy_env, "canopy")
+    conn = ws.journal()
+    ctx = context(ws, canopy_env, conn)
+    gone, own, objects = untidied(ctx)
+    shutil.rmtree(gone.path)
+    live = ctx.pool("api").lease("PROJ-2")
+    held_by_a_run(conn, live, "PROJ-2", pool_=PoolKind.CANOPY)
+    assert hostgit.own_git_dir(live.path, present(hostgit.read_link(live.path))) == own
+
+    if by == "release":
+        assert main(["workspace", "release", "api", "1"]) == 0
+    else:
+        # The run that holds the other slot has no process here, and is not what this is about.
+        with mock.patch.object(dead_runs, "find", autospec=True, return_value=[]):
+            reconcile.run(ctx, logs.for_tick(None))
+
+    assert canopy_rows(conn) == [("api", str(gone.path), None), ("api", str(live.path), "canopy:PROJ-2")]
+    assert not objects.exists()
+    git("status", cwd=live.path)
+
+
+def test_reconcile_leaves_a_slot_leased_again_since_it_read_the_pool(ws: Ws, canopy_env: CanopyEnv) -> None:
+    """A run may return its slot and end, and a review lease it, between reconcile's reads of the pool and the runs."""
+    use(canopy_env, "canopy")
+    conn = ws.journal()
+    ctx = context(ws, canopy_env, conn)
+    ours = ctx.pool("api")
+    lease = ours.lease("PROJ-1")
+    run_id = held_by_a_run(conn, lease, "PROJ-1", pool_=PoolKind.CANOPY)
+    copy = lease.path / plans.COPY
+
+    def changes_hands(_ctx: Context, _log: logs.TickAdapter) -> list[tuple[str, pools.Pool, list[pools.Slot]]]:
+        ours.return_slot(lease.path, lease_id=lease.lease_id, lease_holder=lease.lease_holder)
+        db.finish_run(conn, "runs", run_id, RunStatus.DONE, "{}")
+        assert ours.lease("review:1").path == lease.path
+        copy.write_text("the reviewer's\n")
+        return []
+
+    with mock.patch.object(reconcile, "_other_pools", autospec=True, side_effect=changes_hands):
+        reconcile.run(ctx, logs.for_tick(None))
+
+    assert copy.read_text() == "the reviewer's\n"
+    assert canopy_rows(conn) == [("api", str(lease.path), "canopy:review:1")]
+
+
+def test_reconcile_tidies_an_ended_run_s_slot_under_the_lock_slots_are_leased_under(
+    ws: Ws,
+    canopy_env: CanopyEnv,
+) -> None:
+    use(canopy_env, "canopy")
+    conn = ws.journal()
+    ctx = context(ws, canopy_env, conn)
+    lease, own, _ = untidied(ctx)
+    (own / "index.lock").unlink()
+    locked: list[bool] = []
+
+    def tidies(*_args: object, **_kwargs: object) -> bool:
+        locked.append(lock.held(ctx.dispatch_lock_path))
+        return True
+
+    with mock.patch.object(tidy, "tidy", autospec=True, side_effect=tidies):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert locked == [True]
+    assert canopy_rows(conn) == [("api", str(lease.path), None)]
 
 
 def test_release_refuses_inside_one_of_canopy_s_runs(ws: Ws, capsys: pytest.CaptureFixture[str]) -> None:

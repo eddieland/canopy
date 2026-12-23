@@ -74,6 +74,8 @@ ENV: Final = {
 UNSIGNED: Final = ("-c", "commit.gpgsign=false")
 LINK: Final = ".git"
 COMMONDIR: Final = "commondir"
+#: The file in a worktree's own git directory that names the worktree's `.git`.
+GITDIR: Final = "gitdir"
 #: What `git worktree add` writes in `commondir`: the common directory is the one that holds `worktrees/<slot>/`.
 COMMONDIR_CONTENT: Final = b"../..\n"
 _LINK_PREFIX: Final = b"gitdir:"
@@ -249,6 +251,23 @@ def own_git_dir(worktree: Path, link: bytes) -> Path | None:
         return None
     named = link.removeprefix(_LINK_PREFIX).strip()
     return worktree / os.fsdecode(named) if named else None
+
+
+def forget_gone(worktree: Path, link: bytes) -> None:
+    """Remove the git directory of `worktree`, whose own directory is gone, as `git worktree prune` would.
+
+    `link` is what its `.git` file held, which says where that git directory is. git gives a pruned worktree's name to
+    the next one it makes, so the directory there is removed only while its `gitdir` still names `worktree`.
+
+    Raises:
+        OSError: it could not be removed.
+    """
+    own = own_git_dir(worktree, link)
+    named = _read_file(own / GITDIR) if own is not None else None
+    if own is None or named is None:
+        return
+    if (own / os.fsdecode(named.rstrip(b"\n"))).resolve() == (worktree / LINK).resolve():
+        shutil.rmtree(own)
 
 
 def _read_file(path: Path) -> bytes | None:

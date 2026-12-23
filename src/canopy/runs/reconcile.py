@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final, assert_never
 
 from canopy.core import cards, conversation, db, dead_runs, definitions, pool, pools, workspace
 from canopy.core.vocab import PoolKind, RunStatus
-from canopy.infra import cwds, logs, procs
+from canopy.infra import cwds, lock, logs, procs
 from canopy.runs import desks, dispatch, ended_slots, epic_runs, task_run, tasks, tidy
 
 if TYPE_CHECKING:
@@ -310,7 +310,7 @@ def _return_stale(
     """Return repository `name`'s canopy leases in `pool_` that no running run holds.
 
     One a run that has ended took is tidied first, and stays leased while it cannot be, for the operator (DESIGN §8
-    step 6).
+    step 6). Slots are leased under the dispatch lock, so it is held while a lease is confirmed, tidied, and returned.
 
     Returns:
         The slots still leased.
@@ -322,13 +322,18 @@ def _return_stale(
         if slot.canopy_key is None or slot.lease_id in held:
             leased.append(slot)
             continue
-        ended = ended_slots.find(ctx, slot.lease_id)
-        if ended is not None and not ended_slots.tidied(ctx, ended, log):
-            leased.append(slot)
-            continue
-        outcome = pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
-        if ended is not None:
-            ended_slots.remove_objects(ctx, ended, log)
+        with lock.hold(ctx.dispatch_lock_path, wait=True):
+            ended = ended_slots.find(ctx, slot.lease_id)
+            if ended is not None:
+                # `slots` was read before the runs were: the run may have returned it since, and another leased it.
+                if not any(s.lease_id == slot.lease_id for s in pool_.status()):
+                    continue
+                if not ended_slots.tidied(ctx, ended, log):
+                    leased.append(slot)
+                    continue
+            outcome = pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+            if ended is not None:
+                ended_slots.remove_objects(ctx, ended, log)
         log.warning(
             "canopy lease with no running worker; returned",
             extra={
