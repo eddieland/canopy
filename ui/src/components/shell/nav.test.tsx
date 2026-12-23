@@ -111,6 +111,7 @@ const REPORTS = [
     'Trials',
     'Skills',
     'Tools',
+    'Changes',
 ] as const
 
 // The Work section's links with its pages open.
@@ -194,6 +195,7 @@ describe('Nav', () => {
         ['Trials', '/reports/trials?until=2026-10-31', REPORTS],
         ['Skills', '/reports/skills?days=30', REPORTS],
         ['Tools', '/reports/tools?days=30', REPORTS],
+        ['Changes', '/reports/changes?days=30', REPORTS],
     ] as const)('marks %s current on its own page, not the section over it', async (page, at, opened) => {
         await renderNav({ at, items: [] })
         expect(listed()).toEqual(opening(opened))

@@ -534,6 +534,94 @@
         'title': 'Version',
         'type': 'integer',
       }),
+      'Watch': dict({
+        'additionalProperties': False,
+        'description': '''
+          The `[review.watch]` table: a search whose PRs canopy observes and ranks for the operator (DESIGN §21, M77).
+          
+          It authorizes no review: a PR in the queue is reviewed only when the operator asks, as any other is. Private as
+          `review.query` is, since it aims the operator's attention, and later their spend, at other people's PRs (T7).
+        ''',
+        'properties': dict({
+          'accounts': dict({
+            'items': dict({
+              'type': 'string',
+            }),
+            'maxItems': 100,
+            'minItems': 1,
+            'title': 'Accounts',
+            'type': 'array',
+          }),
+          'authors': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'maxItems': 100,
+            'title': 'Authors',
+            'type': 'array',
+          }),
+          'large_lines': dict({
+            'default': 400,
+            'minimum': 1,
+            'title': 'Large Lines',
+            'type': 'integer',
+          }),
+          'migration_paths': dict({
+            'default': list([
+              '**/migrations/',
+              '**/alembic/',
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'maxItems': 100,
+            'title': 'Migration Paths',
+            'type': 'array',
+          }),
+          'paths': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'maxItems': 100,
+            'title': 'Paths',
+            'type': 'array',
+          }),
+          'query': dict({
+            'title': 'Query',
+            'type': 'string',
+          }),
+          'risky_paths': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'maxItems': 100,
+            'title': 'Risky Paths',
+            'type': 'array',
+          }),
+          'teams': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'maxItems': 100,
+            'title': 'Teams',
+            'type': 'array',
+          }),
+        }),
+        'required': list([
+          'query',
+          'accounts',
+        ]),
+        'title': 'Watch',
+        'type': 'object',
+      }),
       'WorkerModelRule': dict({
         'additionalProperties': False,
         'description': 'One `[[runtime.worker_model_rules]]` table: a worker model for the tickets whose approved plan it matches.',
@@ -1409,6 +1497,17 @@
             'minimum': 0,
             'title': 'Settle Minutes',
             'type': 'integer',
+          }),
+          'watch': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/Watch',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
           }),
         }),
         'title': 'Review',

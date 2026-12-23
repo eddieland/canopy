@@ -14,6 +14,7 @@ export interface ReportPage {
         | '/reports/trials'
         | '/reports/skills'
         | '/reports/tools'
+        | '/reports/changes'
     /** Its name. */
     label: string
     /** What it holds, for an operator who does not know it yet. */
@@ -71,5 +72,10 @@ export const REPORT_PAGES = [
         to: '/reports/tools',
         label: 'Tools',
         hint: 'Which MCP servers and tools each agent is offered, which it calls, and what their calls return',
+    },
+    {
+        to: '/reports/changes',
+        label: 'Changes',
+        hint: 'What changed of the settings, models, and definitions, and the figures before a day against those after',
     },
 ] as const satisfies readonly ReportPage[]

@@ -17,6 +17,7 @@ const PAGES = [
     'reports/tools',
     'chores/deps',
     'reports/runs',
+    'reports/changes',
 ] as const
 
 // What a figure reads as: digits and what goes with them, `$1,234.56`, `12 of 15`, `40%`, `3.0h`, `1.2M`, `–`.
