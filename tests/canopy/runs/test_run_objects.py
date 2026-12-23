@@ -351,6 +351,24 @@ def test_a_joint_run_s_objects_stay_while_one_of_its_slots_is_kept(
     assert not objects_of(ws_scenario.env, run.id).exists()
 
 
+def test_a_joint_run_s_objects_stay_while_one_of_its_slots_is_another_s(
+    ws: Ws,
+    ws_scenario: Scenario,
+    treehouse_state: Path,
+) -> None:
+    """The last slot still the run's own goes back tidied, but the other may need the objects."""
+    locks_web = 'touch "$CANOPY_GIT_OBJECTS/left" "$(git -C web rev-parse --absolute-git-dir)/index.lock"'
+    run = ws_scenario.run(dispatches(repo=("api", "web")), worker=worker_does(["sh", "-c", locks_web]))
+    api, web = db.run_slots(ws_scenario.conn, run.id)
+    theirs = inline_context(ws_scenario.env).pool("api").lease_as("operator:PROJ-2")
+    assert str(theirs.path) == api.slot_path
+
+    (Path(web.slot_path) / ".git" / "index.lock").unlink()
+    ws_scenario.tick(*waits("PROJ-1"))
+    assert [leases(treehouse_state, ws, name) for name in ("api", "web")] == [[theirs.lease_id], []]
+    assert (objects_of(ws_scenario.env, run.id) / "left").exists()
+
+
 def reconciles(canopy_env: CanopyEnv) -> None:
     """Reconcile as a tick does, in this process, so a patch can end it part way."""
     ctx = inline_context(canopy_env)
@@ -454,7 +472,10 @@ def test_a_slot_leased_again_since_a_close_was_cut_short_is_left_alone(
     worktree_pool: tuple[Path, list[Path]],
     conn: sqlite3.Connection,
 ) -> None:
-    """The dead close returned the slot, and another run works in it: only what lies beside the log is removed."""
+    """The dead close returned the slot, and another run works in it.
+
+    Nothing says it was tidied first, so the objects stay with it.
+    """
     assert worktree_pool
     run_id = dispatch(conn, InlineRunner())
     row = slot_of(conn, run_id)
@@ -471,7 +492,7 @@ def test_a_slot_leased_again_since_a_close_was_cut_short_is_left_alone(
     with mock.patch.object(tidy, "tidy", autospec=True) as tidied:
         reconciles(canopy_env)
     tidied.assert_not_called()
-    assert not objects_of(canopy_env, run_id).exists()
+    assert tidy.used(objects_of(canopy_env, run_id))
     assert not lifelock.exists()
 
 

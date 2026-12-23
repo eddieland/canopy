@@ -565,6 +565,38 @@ def test_a_slot_the_operator_returned_untidied_keeps_what_it_needs(
     assert (objects / "kept").exists() is leased_again
 
 
+@pytest.mark.parametrize(("table", "start"), LEASING)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_objects_kept_for_a_slot_that_is_another_s_outlast_a_close_cut_short(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    """The close kept them and died before its lifelock's file went, so the next tick finishes it, by the same rule."""
+    start(canopy_env)
+    ctx = inline_context(canopy_env)
+    [row] = db.running_runs(conn, table)
+    [slot, *_] = dead_with_slots(canopy_env, conn, table)
+    objects = Path(row.log_path).with_suffix(".objects")
+    tidy.make_objects(objects)
+    (objects / "kept").touch()
+    path = Path(slot.slot_path)
+    pool_ = ctx.pool("repo")
+    pool_.return_slot(path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+    assert pool_.lease_as("operator:PROJ-2").path == path
+    with (
+        mock.patch.object(procs, "drop_lifelock", autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, table) == []
+
+    reconcile.run(ctx, logs.for_tick(None))
+    assert (objects / "kept").exists()
+    assert not procs.lifelock(Path(row.log_path)).exists()
+
+
 @pytest.mark.usefixtures("git_pool", "agent_log")
 def test_a_closed_run_whose_slot_cannot_be_returned_keeps_no_dead_run_open(
     canopy_env: CanopyEnv,
