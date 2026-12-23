@@ -2,7 +2,8 @@
 
 The operator's side is played through canopy's own functions, as their commands call them: `opened` opens one and
 `advised` sends it advice. What a round leaves is written as rows: `a_round` is a round with its run, `a_version` the
-version of the brief it made, and `answered` its answer to a word of advice. Nothing here runs an agent.
+version of the brief it made, `adopted` the two at once for a brief given whole, and `answered` its answer to a word
+of advice. Nothing here runs an agent.
 
 **Briefs and reports.** Briefs and round reports written by hand, and generated, for the tests of the rules.
 
@@ -124,6 +125,25 @@ def a_version(
     ).returned(conn)
     records.update(records.ExplorationRound).set(version=version).where("id = ?", made_by.id).run(conn)
     return made
+
+
+def adopted(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    found: Brief,
+    *,
+    cost_usd: float | None = None,
+) -> records.ExplorationRound:
+    """A round of exploration `exploration_id` that revised its brief to `found`, kept as its next version."""
+    made_by = a_round(conn, exploration_id, outcome=RoundOutcome.REVISED, cost_usd=cost_usd)
+    row = a_version(conn, made_by, leading=found.leading, confidence=found.confidence)
+    kept = records.update(records.ExplorationBrief).set(
+        brief_json=exploration_brief.stored(found),
+        sha256=exploration_brief.sha256(found),
+        size=exploration_brief.size(found),
+    )
+    kept.where("id = ?", row.id).run(conn)
+    return made_by
 
 
 def answered(conn: sqlite3.Connection, by: records.ExplorationRound, message_id: int, answer: str) -> None:

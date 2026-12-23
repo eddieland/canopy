@@ -155,6 +155,7 @@ export const mockAttention: AttentionItem[] = [
         pr: null,
         task: null,
         epic: null,
+        exploration: null,
         run: null,
         review: null,
     },

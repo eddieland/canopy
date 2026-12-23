@@ -3,13 +3,14 @@
 import sqlite3
 from typing import Final
 
-from canopy.core import exploration_brief, exploration_versions, explorations, records
-from canopy.core.exploration_brief import EMPTY, Brief
+from canopy.core import exploration_versions, explorations
+from canopy.core.exploration_brief import EMPTY
 from canopy.core.exploration_versions import Digest
 from canopy.core.vocab import Confidence, RoundOutcome
 from tests.canopy.exploration_helpers import (
     a_round,
     a_version,
+    adopted,
     advised,
     answered,
     brief,
@@ -32,25 +33,6 @@ SECOND: Final = brief(
 )
 
 
-def _adopted(
-    conn: sqlite3.Connection,
-    exploration_id: int,
-    found: Brief,
-    *,
-    cost_usd: float | None = None,
-) -> records.ExplorationRound:
-    """A round of exploration `exploration_id` that revised its brief to `found`, kept as its next version."""
-    made_by = a_round(conn, exploration_id, outcome=RoundOutcome.REVISED, cost_usd=cost_usd)
-    row = a_version(conn, made_by, leading=found.leading, confidence=found.confidence)
-    kept = records.update(records.ExplorationBrief).set(
-        brief_json=exploration_brief.stored(found),
-        sha256=exploration_brief.sha256(found),
-        size=exploration_brief.size(found),
-    )
-    kept.where("id = ?", row.id).run(conn)
-    return made_by
-
-
 def test_an_exploration_with_no_version_reads_as_the_empty_brief(conn: sqlite3.Connection) -> None:
     """Before its first round, the newest version is 0 and thinks nothing, and nothing changed."""
     opened(conn)
@@ -65,9 +47,9 @@ def test_each_version_is_read_back_as_the_brief_it_kept(conn: sqlite3.Connection
     """The newest is the last one made, each is read by its number, and another exploration's are not its own."""
     opened(conn)
     other = opened(conn, "Another question?")
-    _adopted(conn, 1, FIRST)
-    _adopted(conn, other.id, SECOND)
-    _adopted(conn, 1, SECOND)
+    adopted(conn, 1, FIRST)
+    adopted(conn, other.id, SECOND)
+    adopted(conn, 1, SECOND)
     assert exploration_versions.current(conn, 1) == (2, SECOND)
     assert exploration_versions.at(conn, 1, 1) == FIRST
     assert exploration_versions.at(conn, 1, 2) == SECOND
@@ -88,22 +70,22 @@ def test_a_version_whose_text_is_no_brief_reads_as_empty(conn: sqlite3.Connectio
 def test_a_key_ruled_out_stays_so_once_pruned_from_the_brief(conn: sqlite3.Connection) -> None:
     """Every dead end of every version is remembered, whichever version still lists it."""
     opened(conn)
-    _adopted(conn, 1, FIRST)
+    adopted(conn, 1, FIRST)
     assert exploration_versions.ruled_out(conn, 1) == frozenset()
-    _adopted(conn, 1, SECOND)
-    _adopted(conn, 1, brief(candidates=[candidate("cache")], dead_ends=[dead_end("disks")]))
+    adopted(conn, 1, SECOND)
+    adopted(conn, 1, brief(candidates=[candidate("cache")], dead_ends=[dead_end("disks")]))
     assert exploration_versions.ruled_out(conn, 1) == {"runners", "disks"}
 
 
 def test_the_digest_says_what_changed_since_the_version_last_read(conn: sqlite3.Connection) -> None:
     """It reads the change from the version read to the newest, then the advice answered and the rounds since."""
     opened(conn)
-    _adopted(conn, 1, FIRST, cost_usd=1.0)
+    adopted(conn, 1, FIRST, cost_usd=1.0)
     assert explorations.mark_read(conn, 1) == 1
     assert exploration_versions.digest(conn, 1) == Digest(since=1, version=1, lines=(), view_changed=False)
     advice = advised(conn, 1, "Look at the cache first.")
     answered(conn, a_round(conn, 1, cost_usd=0.25), advice, "Read.")
-    _adopted(conn, 1, SECOND, cost_usd=0.5)
+    adopted(conn, 1, SECOND, cost_usd=0.5)
     a_round(conn, 1, outcome=None, cost_usd=4.0)
     found = exploration_versions.digest(conn, 1)
     assert (found.since, found.version, found.view_changed) == (1, 2, True)
@@ -122,7 +104,7 @@ def test_the_digest_of_a_brief_never_read_starts_from_the_empty_one(conn: sqlite
     """With no version read, every round counts, and their cost is left unsaid when none reported one."""
     opened(conn)
     a_round(conn, 1)
-    _adopted(conn, 1, FIRST)
+    adopted(conn, 1, FIRST)
     found = exploration_versions.digest(conn, 1)
     assert (found.since, found.version, found.view_changed) == (0, 1, False)
     assert found.lines == (
@@ -136,7 +118,7 @@ def test_the_digest_of_a_brief_never_read_starts_from_the_empty_one(conn: sqlite
 def test_rounds_that_left_the_brief_alone_are_still_counted(conn: sqlite3.Connection) -> None:
     """A round after the version read that made none adds its line, and no change of view."""
     opened(conn)
-    _adopted(conn, 1, FIRST)
+    adopted(conn, 1, FIRST)
     explorations.mark_read(conn, 1)
     a_round(conn, 1, outcome=RoundOutcome.REFUSED, cost_usd=0.1)
     assert exploration_versions.digest(conn, 1) == Digest(

@@ -510,6 +510,7 @@ async function listItem(page: Page, reason: string, detail: string) {
                     pr: null,
                     task: null,
                     epic: null,
+                    exploration: null,
                     run: null,
                     review: null,
                     repo: null,

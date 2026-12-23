@@ -79,6 +79,7 @@ import {
 } from '@/lib/attention'
 import type { Ask, Severity } from '@/lib/attention'
 import { useFindingsHidden } from '@/lib/attention-findings'
+import { basePath } from '@/lib/base'
 import { counted } from '@/lib/descriptions'
 import { epicTitle } from '@/lib/epics'
 import { onGitHub } from '@/lib/links'
@@ -979,6 +980,17 @@ function Subject({ item }: { item: AttentionItem }) {
     }
     if (item.review !== null) {
         return <ReviewLink id={item.review} />
+    }
+    if (item.exploration !== null) {
+        // The exploration's page, by its path under the base path, as an address typed in would open it.
+        return (
+            <a
+                href={`${basePath}/tasks/explorations/${item.exploration}`}
+                className="shrink-0 readout text-xs text-accent underline-offset-4 hover:underline"
+            >
+                {item.subject}
+            </a>
+        )
     }
     return <span className="font-mono text-xs">{item.subject}</span>
 }
