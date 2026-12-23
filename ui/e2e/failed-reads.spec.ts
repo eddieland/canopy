@@ -19,6 +19,7 @@ const PAGES = [
     { page: 'reports/skills', read: '**/api/reports/skills*' },
     { page: 'reports/tools', read: '**/api/reports/tools*' },
     { page: 'reports/runs', read: '**/api/reports/runs*' },
+    { page: 'reports/changes', read: '**/api/reports/compare*' },
     { page: 'search?q=web', read: '**/api/search*' },
     { page: 'workspace/worktrees', read: '**/api/worktrees' },
     { page: 'workspace/checklists', read: '**/api/checklists' },

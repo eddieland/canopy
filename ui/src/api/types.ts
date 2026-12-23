@@ -720,3 +720,11 @@ export type InsightRuns = Schemas['InsightRuns']
 export type InsightSpan = Schemas['InsightSpan']
 /** The days a read of what changed may ask for: the last week, fortnight, or month. */
 export type InsightDays = 7 | 14 | 30
+/** What changed of the workspace's setup, the newest first. */
+export type ChangesReport = Schemas['ChangesReport']
+/** The figures of the days before a day against those from it on, and what changed in either. */
+export type ComparisonReport = Schemas['ComparisonReport']
+/** One change of the workspace's setup, and the tick or run that first carried it. */
+export type SetupChange = Schemas['SetupChange']
+/** A setting a tick ran under with another value than the tick before it. */
+export type SettingChange = Schemas['SettingChange']

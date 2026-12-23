@@ -255,9 +255,9 @@ export function sampleNoun({ metric }: Pick<Insight, 'metric'>): string {
 }
 
 /** What a side's samples are, for the page of the runs behind them: `the runs behind cost of a landed ticket`. */
-export function samplesLabel(insight: Pick<Insight, 'metric' | 'kind' | 'reason'>): string {
+export function samplesLabel(insight: Pick<Insight, 'metric' | 'kind' | 'reason'>, page = 'Reports'): string {
     const runs = sampleNoun(insight) === 'run' ? 'the runs counted for' : 'the runs behind'
-    return `${runs} ${figureName(insight)}, on Reports`
+    return `${runs} ${figureName(insight)}, on ${page}`
 }
 
 /**

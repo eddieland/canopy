@@ -65,6 +65,10 @@ Above the months, what changed: a set of those figures over the last 7, 14, or 3
 many before them, each side with the runs it was read from. One is said to have moved only with 10 samples on each
 side, when the difference passes a test that all of them are held to together, and by enough to matter; it says how many
 figures it read, and how many had too few samples, and never why one moved.
+The changes page dates what changed of the setup itself, from what ticks and runs recorded of it: the settings kept
+once per digest, the models asked for and served, and the definitions snapshots, never a text, command, or path of the
+config. It compares those figures over as many days on each side of any day, by the same tests, and lists every other
+change in either window, since a comparison is not proof of cause.
 The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
 with each day's failed runs by kind, and the CI page: each check's red runs from the check runs canopy keeps (§35),
 whether a `resume` for `ci` turned them green on the next head, whether a rerun on the same head did, which tells a
