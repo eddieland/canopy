@@ -144,6 +144,32 @@ class Pool(Protocol):
         ...
 
 
+def holds(pool: Pool, lease_id: str) -> bool:
+    """Whether lease `lease_id` holds a slot of `pool` now.
+
+    Slots are leased under the dispatch lock, so the answer lasts while the caller holds it.
+
+    Returns:
+        True if so.
+
+    Raises:
+        PoolError: the pool cannot be read.
+    """
+    return any(slot.lease_id == lease_id for slot in pool.status())
+
+
+def gone_back(pool: Pool, lease_id: str) -> bool:
+    """Whether lease `lease_id` is over, so the slot it held may be another's, as `holds` reads it.
+
+    Returns:
+        True if so; False when the pool cannot be read, as whatever is done in the slot next will say.
+    """
+    try:
+        return not holds(pool, lease_id)
+    except PoolError:
+        return False
+
+
 def holder_for(key: str) -> str:
     """Return the lease holder canopy uses for ticket `key`."""
     return f"{HOLDER_PREFIX}{key}"

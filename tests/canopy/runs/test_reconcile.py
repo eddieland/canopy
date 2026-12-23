@@ -2,17 +2,19 @@
 
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Final
 from unittest import mock
 
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import chore_runs, config, db, dead_runs, definitions, pools, review_runs, treehouse
+from canopy.core import chore_runs, config, db, dead_runs, definitions, pools, records, review_runs, treehouse
 from canopy.core.vocab import RunStatus, StartStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention
@@ -21,6 +23,7 @@ from tests.canopy.helpers import (
     DEAD_PID,
     READ_PR,
     WORKER_DONE,
+    InlineRunner,
     agent_runs,
     check_fails,
     commit_and_push,
@@ -40,11 +43,13 @@ from tests.canopy.helpers import (
     worker_does,
 )
 from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
-from tests.conftest import CanopyEnv, GitPool, executable, pool_state
+from tests.conftest import CanopyEnv, GitPool, executable, git, pool_state
 
 
-def lease(treehouse_state: Path, key: str) -> dict[str, str]:
-    result = procs.SubprocessRunner().run(["treehouse", "get", "--lease", "--lease-holder", f"canopy:{key}", "--json"])
+def lease(env: CanopyEnv, key: str) -> dict[str, str]:
+    """Lease a slot for ticket `key` from the pool canopy reads, which treehouse finds by its directory and root."""
+    argv = ["treehouse", "get", "--lease", "--lease-holder", f"canopy:{key}", "--json"]
+    result = procs.SubprocessRunner().run(argv, cwd=env.repo, env={"TREEHOUSE_ROOT": str(env.root)})
     assert result.ok, result.stderr
     leased: dict[str, str] = json.loads(result.stdout)
     return leased
@@ -128,7 +133,7 @@ def test_a_run_never_claimed_is_crashed_and_its_slot_returned(
     conn: sqlite3.Connection,
 ) -> None:
     with overseer_does(*waits("PROJ-1")):
-        never_started = add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=None)
+        never_started = add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=None)
         assert main(["tick"]) == 0
     run = present(db.get_run(conn, never_started))
     assert run.status == "crashed"
@@ -145,7 +150,7 @@ def test_a_run_a_stop_killed_is_closed_stopped_though_the_stop_died_before_closi
 ) -> None:
     """`canopy stop --now` records that it was asked before it kills: a run it killed but never closed is no crash."""
     with overseer_does(*waits("PROJ-1")):
-        killed = add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=DEAD_PID)
+        killed = add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=DEAD_PID)
         assert db.ask_stop(conn, "runs", killed)
         assert main(["tick"]) == 0
     run = present(db.get_run(conn, killed))
@@ -165,8 +170,8 @@ def test_a_worker_is_alive_while_it_holds_its_lifelock_whatever_its_pid(
 ) -> None:
     # The lock beside a run's log says whether its `_run` lives; the pid counts only for a run that has none.
     with overseer_does(*waits("PROJ-1", "PROJ-2")):
-        holding = add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=DEAD_PID)
-        let_go = add_run(conn, "PROJ-2", lease(treehouse_state, "PROJ-2"), pid=os.getpid())
+        holding = add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=DEAD_PID)
+        let_go = add_run(conn, "PROJ-2", lease(canopy_env, "PROJ-2"), pid=os.getpid())
         runs = canopy_env.state_dir / "runs"
         for run_id in (holding, let_go):
             conn.execute("UPDATE runs SET log_path = ? WHERE id = ?", (str(runs / f"{run_id}.log"), run_id))
@@ -192,7 +197,7 @@ def test_old_definitions_snapshots_are_removed_only_when_no_run_is_live(
     with overseer_does(*waits("PROJ-1")):
         old = canopy_env.state_dir / "runtime" / "0123456789abcdef"
         old.mkdir(parents=True)
-        live = add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=os.getpid())
+        live = add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=os.getpid())
 
         # A live run may be one of an earlier canopy, still loading the old snapshot.
         assert main(["tick", "--dry-run"]) == 0
@@ -364,6 +369,91 @@ def test_a_task_s_report_is_kept_from_its_slot_only_while_its_own_lease_holds_it
     assert (present(tasks.get_run(conn, run_id)).report_sha256 is None) is leased_again
 
 
+def live_worker(env: CanopyEnv) -> int:
+    """Start a ticket's run, claimed by this process: return its id."""
+    conn = env.journal()
+    tracker_holds(conn)
+    with in_tick(conn):
+        runner = InlineRunner()
+        assert not overseer_calls(dispatches(slug="work"), runner=runner).error
+        tick_starts(runner)
+    [run] = db.running_runs(conn, "runs")
+    assert db.claim_run(conn, "runs", run.id, os.getpid())
+    return run.id
+
+
+#: Each kind of run that leases slots, by its table, and what starts one.
+LEASING: Final = [("runs", live_worker), ("task_runs", live_task), ("epic_runs", epic_planning)]
+
+
+def dead_with_slots(
+    env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+) -> list[records.TaskRun | records.EpicRunSlot | records.RunSlot]:
+    """The slots of the one running run in `table`, whose process is gone now."""
+    [row] = db.running_runs(conn, table)
+    os.close(lock.take(procs.lifelock(Path(row.log_path))))
+    if table == "runs":
+        return list(db.run_slots(conn, row.id))
+    if table == "epic_runs":
+        return list(epic_runs.slots_of(conn, row.id))
+    return [present(tasks.get_run(conn, row.id))]
+
+
+@pytest.mark.parametrize(("table", "start"), LEASING)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_no_slot_changes_hands_while_a_dead_run_is_closed(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    """A tick beside `canopy stop --now` would return its slot, lease it again, and have it tidied under the new run."""
+    start(canopy_env)
+    assert dead_with_slots(canopy_env, conn, table)
+    ctx = inline_context(canopy_env)
+    busy: list[bool] = []
+
+    def tidies(*_: object, **__: object) -> bool:
+        assert db.running_runs(conn, table) == []
+        busy.append(lock.held(ctx.dispatch_lock_path))
+        return True
+
+    with mock.patch.object(tidy, "tidy", autospec=True, side_effect=tidies):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert busy
+    assert all(busy)
+
+
+@pytest.mark.parametrize(("table", "start"), LEASING)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_slot_a_dead_run_had_returned_is_left_to_the_run_that_has_it_now(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    """A run returns its slots before its row is closed, so one that dies between the two is closed by a later tick."""
+    start(canopy_env)
+    ctx = inline_context(canopy_env)
+    [slot, *_] = dead_with_slots(canopy_env, conn, table)
+    path = Path(slot.slot_path)
+    pool_ = ctx.pool("repo")
+    pool_.return_slot(path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+    assert pool_.lease_as("operator:PROJ-2").path == path
+    (path / "work.txt").write_text("not committed yet\n")
+    git("add", "work.txt", cwd=path)
+    (path / tasks.REPORT).write_text("What the other found.\n")
+
+    with mock.patch.object(tidy, "tidy", autospec=True, return_value=True) as tidied:
+        reconcile.run(ctx, logs.for_tick(None))
+    assert str(path) not in {str(call.args[1]) for call in tidied.call_args_list}
+    assert db.running_runs(conn, table) == []
+    assert (path / tasks.REPORT).exists()
+    assert "work.txt" in git("diff", "--cached", "--name-only", cwd=path)
+
+
 @pytest.mark.usefixtures("git_pool", "agent_log")
 def test_a_closed_run_whose_slot_cannot_be_returned_keeps_no_dead_run_open(
     canopy_env: CanopyEnv,
@@ -445,7 +535,7 @@ def test_attention_from_the_latest_run(
     status: str,
     reason: str | None,
 ) -> None:
-    run_id = add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=DEAD_PID, status=status)
+    run_id = add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=DEAD_PID, status=status)
     items = attention.from_runs(conn)
     if reason is None:
         assert items == []
@@ -460,10 +550,10 @@ def test_attention_clears_with_a_newer_run_or_when_done(
     treehouse_state: Path,
     conn: sqlite3.Connection,
 ) -> None:
-    add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=DEAD_PID, status="crashed")
-    add_run(conn, "PROJ-2", lease(treehouse_state, "PROJ-2"), pid=DEAD_PID, status="crashed")
+    add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=DEAD_PID, status="crashed")
+    add_run(conn, "PROJ-2", lease(canopy_env, "PROJ-2"), pid=DEAD_PID, status="crashed")
     assert [i.ticket_key for i in attention.from_runs(conn)] == ["PROJ-1", "PROJ-2"]
-    add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=os.getpid())
+    add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=os.getpid())
     db.set_ticket(conn, "PROJ-2", "repo", done=True)
     assert attention.from_runs(conn) == []
 
@@ -473,7 +563,7 @@ def test_a_stopped_ticket_raises_no_attention_until_started_again(
     treehouse_state: Path,
     conn: sqlite3.Connection,
 ) -> None:
-    add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=DEAD_PID, status="crashed")
+    add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=DEAD_PID, status="crashed")
     with db.transaction(conn):
         db.set_start(conn, db.SUBJECT_TICKET, "PROJ-1", status=StartStatus.STARTED, channel="cli")
         db.set_start(conn, db.SUBJECT_TICKET, "PROJ-1", status=StartStatus.STOPPED, channel="cli")
@@ -491,10 +581,11 @@ def test_treehouse_return_failure_stops_the_tick(
     conn: sqlite3.Connection,
     tmp_path: Path,
 ) -> None:
-    add_run(conn, "PROJ-1", lease(treehouse_state, "PROJ-1"), pid=DEAD_PID)
+    add_run(conn, "PROJ-1", lease(canopy_env, "PROJ-1"), pid=DEAD_PID)
     broken = tmp_path / "bin"
     broken.mkdir()
-    executable(broken / "treehouse", '#!/bin/sh\n[ "$1" = status ] && echo "[]" && exit 0\necho boom >&2; exit 2\n')
+    works = shutil.which("treehouse")
+    executable(broken / "treehouse", f'#!/bin/sh\n[ "$1" != return ] && exec {works} "$@"\necho boom >&2; exit 2\n')
     with mock.patch.dict(os.environ, {"PATH": f"{broken}{os.pathsep}{os.environ['PATH']}"}):
         assert main(["tick"]) == 1
         tick = last_tick(conn)

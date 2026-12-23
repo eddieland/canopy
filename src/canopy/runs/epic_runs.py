@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 from canopy.core import conversation, db, pools, records, sql
 from canopy.core.items import Item
 from canopy.core.vocab import PlanStatus, RunKind, RunStatus
-from canopy.infra import procs
+from canopy.infra import lock, procs
 from canopy.runs import desks, ending, tidy
 
 if TYPE_CHECKING:
@@ -412,11 +412,15 @@ def release(ctx: Context, run: records.EpicRun, log: logs.TickAdapter) -> Releas
         dealt.add(slot.lease_id)
         link = slot.git_link
         path = Path(slot.slot_path)
+        pool_ = ctx.pool_of(slot.pool, slot.repo)
+        if pools.gone_back(pool_, slot.lease_id):
+            # Its own process returned it, and died before it closed the run. It may be another run's now.
+            continue
         if not tidy.tidy(ctx.runner, path, link=link, base=slot.base_branch, objects=objects, log=log, fields=fields):
             tidied = returned = False
             continue
         try:
-            outcome = ctx.pool_of(slot.pool, slot.repo).return_slot(
+            outcome = pool_.return_slot(
                 path,
                 lease_id=slot.lease_id,
                 lease_holder=slot.lease_holder,
@@ -442,10 +446,13 @@ def _close(ctx: Context, run: records.EpicRun, status: RunStatus, note: str, log
     # Its process is gone, but a planner it started may not be. Stop it before its slots go back to their pools.
     if run.agent_pid is not None and procs.kill_group(run.agent_pid):
         log.warning("killed the agent a gone process left behind", extra={**fields, "agent_pid": run.agent_pid})
-    if not close_run(ctx.conn, run.id, status, json.dumps({"harness": note})):
-        # Its own process closed it first, and returned its slots.
-        return None
-    released = release(ctx, run, log)
+    # A tick returns an ended run's slots, and leases them to others, under the same lock, so none of them changes hands
+    # between the close and the last return. One its own process had returned already may be another run's now.
+    with lock.hold(ctx.dispatch_lock_path, wait=True):
+        if not close_run(ctx.conn, run.id, status, json.dumps({"harness": note})):
+            # Its own process closed it first, and returned its slots.
+            return None
+        released = release(ctx, run, log)
     # Last, so reconcile finds a run whose close was cut short here.
     procs.drop_lifelock(Path(run.log_path))
     log.warning("epic plan run closed without its process", extra={**fields, "status": status, "note": note})
