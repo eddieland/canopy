@@ -24,17 +24,27 @@ def insights_report(backend: Backend, ctx: Context, days: int | None) -> Insight
     return InsightsReport(
         days=found.days,
         picked=days is not None,
-        before=_span(found.before),
-        after=_span(found.after),
-        figures=[_figure(f) for f in found.figures],
+        before=span_of(found.before),
+        after=span_of(found.after),
+        figures=[figure_of(f) for f in found.figures],
     )
 
 
-def _span(of: Span) -> InsightSpan:
+def span_of(of: Span) -> InsightSpan:
+    """A window, as the API sends it.
+
+    Returns:
+        Its first and last day.
+    """
     return InsightSpan(first=of.first, last=of.last)
 
 
-def _figure(of: Figure) -> Insight:
+def figure_of(of: Figure) -> Insight:
+    """A figure in both windows, as the API sends it.
+
+    Returns:
+        The figure, each of its sides naming at most `MAX_IDS` runs.
+    """
     return Insight(
         metric=of.metric.value,
         verdict=of.verdict.value,

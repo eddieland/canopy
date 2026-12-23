@@ -216,32 +216,55 @@ def signature(note: str) -> str:
     return note
 
 
-def _changes(conn: sqlite3.Connection, now: datetime, days: int) -> Changes:
-    start, end = spend.window(now, days)
-    since = db.format_time(start)
-    earlier, _ = spend.window_before(since, days * BEFORE)
-    before, after = _span(earlier, start), _span(start, end)
+def compared(
+    conn: sqlite3.Connection,
+    before: Span,
+    after: Span,
+    *,
+    new_failures: bool = True,
+) -> Sequence[Figure]:
+    """Read every figure in two windows that meet, and test them all together.
+
+    Args:
+        conn: The journal, in a snapshot.
+        before: The earlier window, which ends where `after` starts.
+        after: The later window.
+        new_failures: Whether to look for failures the days before had none of, which are counted, not tested.
+
+    Returns:
+        Those that moved, the surest first, then those that did not, then those too thin to say.
+    """
     drawn = [
         *_from_runs(conn, before, after),
         *_from_landed(conn, before, after),
         _answer_wait(conn, before, after),
-        *_new_failures(conn, before, after),
+        *(_new_failures(conn, before, after) if new_failures else ()),
     ]
     # A kind or a reason with no run on either side is nothing to compare, such as plans where the policy asks for none.
     drawn = [f for f in drawn if (f.kind is None and f.reason is None) or _seen(f)]
-    judged = _judged(drawn)
     order = list(Verdict)
-    return Changes(
-        days=days,
-        before=before,
-        after=after,
-        figures=sorted(judged, key=lambda f: (order.index(f.verdict), -f.score if f.verdict is Verdict.MOVED else 0)),
+    return sorted(
+        _judged(drawn),
+        key=lambda f: (order.index(f.verdict), -f.score if f.verdict is Verdict.MOVED else 0),
     )
 
 
-def _span(start: datetime, end: datetime) -> Span:
+def span(start: datetime, end: datetime) -> Span:
+    """The window from one local midnight to another.
+
+    Returns:
+        Its days, and the journal times it is read between.
+    """
     first, after = start.astimezone().date(), end.astimezone().date()
     return Span(first, after - timedelta(days=1), db.format_time(start), db.format_time(end))
+
+
+def _changes(conn: sqlite3.Connection, now: datetime, days: int) -> Changes:
+    start, end = spend.window(now, days)
+    since = db.format_time(start)
+    earlier, _ = spend.window_before(since, days * BEFORE)
+    before, after = span(earlier, start), span(start, end)
+    return Changes(days=days, before=before, after=after, figures=compared(conn, before, after))
 
 
 def _seen(figure: Figure) -> bool:

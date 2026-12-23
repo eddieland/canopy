@@ -1201,6 +1201,8 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/reports/trials/summary",
         "/api/reports/runs",
         "/api/reports/insights",
+        "/api/reports/changes",
+        "/api/reports/compare",
         "/api/tick",
         "/api/tickets",
         "/api/tickets/{key}",

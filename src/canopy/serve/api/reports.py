@@ -18,13 +18,23 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING, Annotated, Final
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import AfterValidator
 
 from canopy.core import config, evidence
 from canopy.core import spend as spending
 from canopy.core.vocab import PlanEffort, ResumeReason, RunKind, RunStatus
-from canopy.serve import checklist_views, evidence_views, insight_views, insights, monthly, report_views, trial_views
+from canopy.serve import (
+    checklist_views,
+    evidence_views,
+    insight_views,
+    insights,
+    monthly,
+    report_views,
+    setup_change_views,
+    setup_changes,
+    trial_views,
+)
 from canopy.serve.api.deps import BackendDep
 from canopy.serve.schema.checklist import ChecklistCounts, ChecklistSummary
 from canopy.serve.schema.ci import CiReport, CiSummary
@@ -35,6 +45,7 @@ from canopy.serve.schema.insights import InsightsReport
 from canopy.serve.schema.plan_report import PlansReport, PlansSummary
 from canopy.serve.schema.reports import MonthlyReport
 from canopy.serve.schema.review_report import ReviewsReport, ReviewsSummary
+from canopy.serve.schema.setup_changes import ChangesReport, ComparisonReport
 from canopy.serve.schema.skill_report import SkillsReport, SkillsSummary
 from canopy.serve.schema.tool_report import ToolsReport, ToolsSummary
 from canopy.serve.schema.trial_report import TrialsReport, TrialsSummary
@@ -597,6 +608,57 @@ def report_insights(
     test every figure shares, so a quiet window says nothing moved. Each side names the runs it was read from.
     """
     return backend.heavy_read(("insights", days), lambda ctx: insight_views.insights_report(backend, ctx, days))
+
+
+@router.get("/reports/changes", operation_id="getReportChanges", summary="Get the log of changes")
+def report_changes(backend: BackendDep) -> ChangesReport:
+    """What changed of the workspace's setup over the last year: settings, models, and definitions, the newest first.
+
+    Each names the tick or run that first carried it. A setting is one of those `canopy config show` lists, or a
+    model: the journal records no text, command, or path of the config, so no change to one is here.
+    """
+    return backend.heavy_read(("changes",), lambda ctx: setup_change_views.changes_report(backend, ctx))
+
+
+@router.get(
+    "/reports/compare",
+    operation_id="getReportComparison",
+    summary="Compare the days before and after a day",
+)
+def report_comparison(
+    backend: BackendDep,
+    at: Annotated[
+        date | None,
+        Query(
+            ge=_FIRST_DAY,
+            le=_LAST_DAY,
+            description="The local day the later days start on, itself wholly after, today at the latest. When not "
+            "given, the newest day something changed with `days` days since, or the first of the last `days` days.",
+        ),
+    ] = None,
+    days: Annotated[
+        int,
+        Query(
+            json_schema_extra={"enum": list(setup_changes.WINDOWS)},
+            description="How many local days to read on each side: 7, 14, or 30.",
+        ),
+        AfterValidator(_one_of(setup_changes.WINDOWS)),
+    ] = setup_changes.DEFAULT_DAYS,
+) -> ComparisonReport:
+    """The figures of What changed for the days from a day on, against as many before it, each tested for a change.
+
+    It says what differs, never why: the other changes in either window are listed with it. Each side names the runs
+    it was read from.
+
+    Raises:
+        HTTPException: 422 when `at` is after today, which has no days to compare.
+    """
+    if at is not None and at > backend.clock().astimezone().date():
+        raise HTTPException(status_code=422, detail="at must be today or before")
+    return backend.heavy_read(
+        ("compare", at, days),
+        lambda ctx: setup_change_views.comparison_report(backend, ctx, at, days),
+    )
 
 
 # The values a comma-separated parameter names, each once, in order: tuples, so the filters they make are hashable.
