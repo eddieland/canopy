@@ -52,6 +52,8 @@ _MOVING: Final = frozenset({"observed_at", "last_seen_at", "started_last_24h"})
 _OF_THE_TICK: Final = frozenset({"tick_id", "now", "dry_run"})
 #: The overseer's decision this keeps, and repeats.
 _WAIT: Final = "wait"
+#: How the reason of a wait the harness repeats starts.
+_UNCHANGED: Final = "unchanged: "
 
 
 @dataclass(frozen=True)
@@ -168,10 +170,22 @@ def decide(ctx: Context, tick_id: int, block: Shown, *, woken_by: WokenBy | None
             )
             if opened[row.tick_id] or key in blocking or _stacked_on(conn, key) or later.exists(conn):
                 continue
-            why = f"unchanged: nothing about it has changed since the overseer's wait in tick {row.tick_id}"
+            why = f"{_UNCHANGED}nothing about it has changed since the overseer's wait in tick {row.tick_id}"
             db.record_decision(conn, tick_id, key, _WAIT, why, decider=Decider.HARNESS)
             carried.append(key)
     return carried
+
+
+def carried_in(conn: sqlite3.Connection, tick_id: int) -> bool:
+    """Whether the harness repeated a wait of the overseer's in tick `tick_id`.
+
+    Returns:
+        True if it repeated any.
+    """
+    return any(
+        d.decider is Decider.HARNESS and d.action == _WAIT and (d.rationale or "").startswith(_UNCHANGED)
+        for d in db.decisions_for_tick(conn, tick_id)
+    )
 
 
 def remember(ctx: Context, tick_id: int, block: Shown) -> None:

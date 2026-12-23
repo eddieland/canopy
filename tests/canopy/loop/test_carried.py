@@ -35,6 +35,7 @@ from tests.canopy.scenario_helpers import (
     dispatches,
     fails,
     github_shows,
+    loops,
     with_a_blocker,
     with_a_pr,
 )
@@ -365,6 +366,24 @@ def test_the_merge_of_a_closed_blockers_pr_lists_the_ticket_it_unblocks_when_not
     blocker_shows(github_state, "fed4321", state="merged")
     scenario.tick(*waits(KEY, BLOCKER), woken_by="poll")
     assert KEY in listed(scenario)
+
+
+def test_a_tick_that_carried_every_wait_starts_the_idle_count_again(scenario: Scenario) -> None:
+    """The overseer's second look at the wait comes an interval after it, as after a tick that ran the overseer."""
+    scenario.configures(
+        loop={"interval_minutes": 1, "idle_max_minutes": 8, "min_gap_minutes": 1},
+        tracker={"query_every_minutes": 60},
+    )
+    scenario.seen(KEY)
+    scenario.operator("start", OTHER)
+    scenario.tick(*waits(KEY, OTHER))
+    # Three idle ticks in a row, then the operator stops the other ticket at minute 7, which leaves KEY as it was.
+    stops = {7.0: lambda: scenario.operator("stop", OTHER)}
+    looped = loops(scenario, *waits(KEY, OTHER), ticks=5, at=stops, dry_run=False)
+    assert looped.woken_by == ["start", "timer", "timer", "starts", "timer"]
+    assert [t.overseer_ran for t in looped.ticks] == [1, 1, 1, 0, 1]
+    assert looped.started[:3] == [0, 2, 6]
+    assert looped.started[4] - looped.started[3] == 1
 
 
 @pytest.mark.usefixtures("git_pool")

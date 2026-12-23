@@ -149,7 +149,8 @@ operator did nothing. Rejected: idle as a tick that changed nothing, since recor
 any tick from counting (MEASUREMENTS 2026-10-14).
 
 After each idle tick in a row that ran the overseer the wait doubles, up to `loop.idle_max_minutes` and never below the
-base wait; one that ran none cost nothing and leaves the count as it was. The timer is the overseer's second look at
+base wait; one that ran none cost nothing and leaves the count as it was, unless it repeated a wait of the overseer's
+(step 4), which starts the count again as the overseer's run would have. The timer is the overseer's second look at
 what it was left and waited on, since the polls see the rest; its runs on a quiet queue then come cold (§40). Whatever
 pacing chose, the wait ends at the earliest harness gate ahead: the CI cooldown's end (§8), a chore coming due (§19), a
 PR head settling (§21), or a notice lapsing (§8); a gate already open sets no deadline, so it cannot make the loop

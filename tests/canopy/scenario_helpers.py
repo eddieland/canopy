@@ -1226,9 +1226,10 @@ def loops(
     scenario: Scenario,
     *moves: Called | list[str],
     ticks: int = 2,
-    at: Mapping[float, Callable[[], None]] | None = None,
+    at: Mapping[float, Callable[[], object]] | None = None,
+    dry_run: bool = True,
 ) -> Looped:
-    """Run `canopy loop` in `scenario`, dry, for `ticks` ticks on a fake clock, its overseer making `moves`.
+    """Run `canopy loop` in `scenario`, dry unless told, for `ticks` ticks on a fake clock, its overseer making `moves`.
 
     `at` acts during the waits: each action runs once, as the loop's clock reaches that many minutes, such as a
     source that answers otherwise from then on. The clock starts at 0 and only a wait moves it. The overseer records
@@ -1274,7 +1275,7 @@ def loops(
     ):
         repeat.run(
             context(scenario.env),
-            dry_run=True,
+            dry_run=dry_run,
             interval_minutes=None,
             max_ticks=ticks,
             console=term,
