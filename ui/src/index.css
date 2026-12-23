@@ -1368,7 +1368,7 @@ slowing as they fade, about five seconds each. Unseen at rest, its first frame, 
 }
 
 /*
- * The aurora along the header's foot: the nav's section colors, in the nav's order (`SECTIONS` in `lib/sections.ts`),
+ * The aurora along the header's foot: the sections' colors, in the order of `SECTIONS` in `lib/sections.ts`,
  * so the header reads as the rail turned on its side. Settings, out of the nav, is out of it too. A palette may give it
  * a form of its own (`tokens.css`): another image (`--aurora-image`), another height (`--aurora-height`), a bloom, a
  * blurred copy of it over it (`--aurora-bloom`), and a mask that cuts it and its bloom to a shape (`--aurora-mask`),

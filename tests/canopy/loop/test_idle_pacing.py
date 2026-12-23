@@ -859,7 +859,7 @@ def test_a_configured_gap_holds_an_early_wake(canopy_env: CanopyEnv, treehouse_s
     assert [w for _, w in recorded(canopy_env)] == ["start", "message"]
 
 
-def test_the_gap_runs_from_the_end_of_a_long_tick(
+def test_the_gap_runs_from_the_start_of_a_tick(
     canopy_env: CanopyEnv,
     treehouse_state: Path,
     agent_log: Path,
@@ -888,8 +888,8 @@ def test_the_gap_runs_from_the_end_of_a_long_tick(
     db.touch_ticket(ctx.conn, KEY, "/r")
     with overseer_does(), mock.patch.object(tick, "run", autospec=True, side_effect=runs_ninety_seconds):
         loop_ticks(ctx, time)
-    # Two minutes from the first tick's end, not 30 seconds: the gap is quiet time between ticks.
-    assert sum(time.slept) == pytest.approx(120)
+    # Two minutes from the first tick's start, so 30 seconds from its end: a long tick does not pay for the gap twice.
+    assert sum(time.slept) == pytest.approx(30)
     assert [w for _, w in recorded(canopy_env)] == ["start", "message"]
 
 

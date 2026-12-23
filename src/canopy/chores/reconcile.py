@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from canopy.chores import start
 from canopy.core import dead_runs, outbox
 from canopy.core.vocab import ChoreRunStatus
+from canopy.infra import procs
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
@@ -16,11 +19,15 @@ if TYPE_CHECKING:
 def run(ctx: Context, log: logs.TickAdapter) -> list[int]:
     """Mark running chore runs whose `_chore` is gone `crashed`. Returns their ids.
 
-    The agent leads its own process group, so whatever is left of it is killed first.
+    The agent leads its own process group, so whatever is left of it is killed first. A chore holds nothing more, so one
+    whose close was cut short left its lifelock's file alone.
 
     Returns:
         The ids of the chore runs this call closed. A run another process closed first is not among them.
     """
+    lifelocks = (ctx.state_dir / start.RUNS_DIR).glob("*/*.lock")
+    for left in dead_runs.unfinished(ctx.conn, "chore_runs", lifelocks):
+        procs.drop_lifelock(Path(left.log_path))
     closed: list[int] = []
     for row in dead_runs.find(ctx.conn, "chore_runs"):
         fields = {"chore_run_id": row.id, "chore": row.chore, "pid": row.pid}

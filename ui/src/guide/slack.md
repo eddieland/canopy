@@ -195,6 +195,29 @@ the file and the worst that happens is a fresh thread for each ticket, and repli
 Slack refuses a post halfway through a delivery, canopy sends the delivery again next tick, and the sink posts only
 what it hadn't, so nobody reads the same run ending twice.
 
+## A board instead (prototype)
+
+`--board` turns the channel around: one post a day that says what needs you right now, edited in place as you deal with
+it, instead of a trail of everything that happened. Editing a post pings nobody. So when something stops until you
+act, such as a question or a plan, you also get a short reply under the board with your name on it.
+
+```toml
+[notify.sinks.slack]
+cmd = "canopy-notify-slack --channel C0123ABCD --board --mention U0123ABCD --quiet 18:00-09:00"
+events = ["attention", "loop", "runs"]
+digest_every_minutes = 60
+```
+
+`--mention` is your Slack member id: your profile, the three dots, **Copy member ID**. Leave the channel's
+notifications on Slack's default, mentions only. A ping waits ten minutes first (`--ping-after`), so what you settle at
+your desk never buzzes your pocket, and a rough patch arrives as one message rather than six. `--quiet` holds pings
+until the hours end; the board stays current all night, for anyone who can't sleep. Merges wait on the board
+without pinging, because they're happy to. Leave `runs` in `events`: a question is often told only there.
+
+It's `--board` or `--threads`, not both, so [replies](#replying-from-slack) don't work with it. The board needs a bot
+token, and your workspace has to let it edit its own posts. If it doesn't, you get a new board an hour at most, and
+threads will suit you better.
+
 ## Replying from Slack
 
 With threads on, you can answer a ticket where you read about it: reply in its thread, and canopy takes it as if you'd

@@ -307,8 +307,10 @@ A slot is:
   `unverified`.
 
 The chips filter by state. A slot held by no running run is marked as such: the next tick returns it, or the
-`canopy workspace release` command its note gives you returns it now. A pool larger than its declared size says so,
-and `canopy workspace sync` removes the idle slots over it. In a terminal, `canopy workspace slots` lists the same.
+`canopy workspace release` command its note gives you returns it now. If canopy couldn't tidy a slot after its run, it
+keeps the slot leased instead of handing it on, and the note says so: `canopy.log` has the reason, and once you've put
+that right the next tick returns the slot. A pool larger than its declared size says so, and `canopy workspace sync`
+removes the idle slots over it. In a terminal, `canopy workspace slots` lists the same.
 
 A dirty slot is the one to look at. The pool never reuses it and counts it as busy, so it quietly shrinks the pool until
 someone deals with it, and once the rest are busy the next lease is refused. Nothing in canopy cleans it for you,

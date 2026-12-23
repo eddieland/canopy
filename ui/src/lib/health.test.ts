@@ -119,7 +119,15 @@ describe('health', () => {
             runs: 2,
             failed: 0,
             costUsd: 0.5,
-            sorts: [{ what: 'live', runs: 2, costUsd: 0.5, statuses: [{ status: 'ok', failed: false, runs: 2 }] }],
+            sorts: [
+                {
+                    kind: 'overseer',
+                    what: 'live',
+                    runs: 2,
+                    costUsd: 0.5,
+                    statuses: [{ status: 'ok', failed: false, runs: 2 }],
+                },
+            ],
         })
         expect([workers?.runs, workers?.failed, workers?.costUsd]).toEqual([6, 1, 1.25])
         expect(workers?.sorts.map((s) => [s.what, s.runs, s.costUsd])).toEqual([

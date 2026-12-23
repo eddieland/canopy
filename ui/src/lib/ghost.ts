@@ -15,6 +15,13 @@ export const GHOST_TIPS = {
         'Dear Traveler, the Guardian opened the inbox again. I hid behind them. It seemed safest.',
         "Field report: the top item is the most dangerous. I'd go in shooting.",
     ],
+    '/work': [
+        'Eyes up, Guardian. Tickets, tasks, and epics in one list. The Vanguard would call this a strike.',
+        'Field report: one failure nobody opened. I opened it. I have regrets.',
+        'Grimoire: some tickets have stood still so long the Hive built a temple around them.',
+        'Dear Traveler, found everything the Guardian ever handed over. They hand over a lot.',
+        "Scanning... the ones on top are waiting on you. I'm waiting on you too, for morale.",
+    ],
     '/tickets/': [
         "Eyes up, Guardian. A whole list of tickets, and each one thinks it's the main quest.",
         'Grimoire: "should be quick" has felled more Guardians than the Hive ever did.',
@@ -239,6 +246,13 @@ export const GHOST_TIPS = {
         'Grimoire: an offer names the server, never its tools. We learn their names when they are called.',
         'Scanning... six failed calls. Some are denies doing their job. Some are just Tuesday.',
         'Dear Traveler, a tool nobody calls still rides in every call. The Darkness loves a free ride.',
+    ],
+    '/reports/runs': [
+        'Eyes up, Guardian. You asked the number for its sources. Bold. It had some.',
+        'Field report: three runs behind the three. The count holds. The Vex would be impressed.',
+        'Grimoire: a filter is a sight. Narrow it too far and there is nothing left to shoot at.',
+        'Scanning... every run in this figure, newest first. One timed out. I will not say which.',
+        'Dear Traveler, the Guardian removed every filter. We now see everything. Please advise.',
     ],
     '/workspace/ticks/': [
         "Eyes up, Guardian. Between two ticks there's a tock. Nobody has survived seeing one.",
