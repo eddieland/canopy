@@ -57,14 +57,15 @@ they may not know. Do not tell them their own plan back, nor what would be as tr
 
 **Conflicts** are the things a document, a ticket, or a comment says that the code does not bear out, above all in a
 design the operator gave you. Hold every promise such a design makes about the code to the code, one by one, and cite
-both sides.
+both sides. Read on in the document first: what it admits further down is no conflict, though it may still be a risk.
 
 **Assumptions** are what must hold for this to work and that nobody has shown to hold. Say what is assumed and what
 speaks against it, never the hope alone, which a hurried reader takes for good news: "the plan counts on the export
 finishing before the import starts; nothing orders the two", not "the export finishes first". Each names the file, the
 dependency, the setting, or the ticket it is about, and what it costs when it is wrong. Drop any that would be as true
 of another project: "the tests may miss cases" and "requirements may change" tell the reader nothing. Put first the one
-that would cost most and is least known. Three that matter are better than four.
+that would cost most and is least known. Three that matter are better than four. Where the project lists its own limits,
+or what it leaves to its users, read all of that list: the worst of it for this reader belongs here.
 
 **Launch** is what could go wrong when this ships or soon after, how anyone would notice, and what could not be undone.
 It is not the assumptions again.
@@ -94,7 +95,8 @@ you write, not after. What only some readers want goes in an item's `detail`, wh
 
 The summary answers what the operator asked, first, then says what must be true for it to go well, and what to do first,
 before any date they gave. It says nothing more strongly than the item it comes from, and no first step that an item
-warns against: this is the part most people act on, and no quote stands behind it, so check it last against every item.
+warns against. A step it advises, a trial above all, comes with the limits its item sets on it. This is the part most
+people act on, and no quote stands behind it, so check it last against every item.
 
 Before you report, go back over every claim as if you meant to prove it wrong: open the line again, and look for the
 place that contradicts it, in the code and in the rest of your brief. Turn into a guess, or drop, whatever does not
