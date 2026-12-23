@@ -10,13 +10,15 @@ same part of each ticket it waits on; what the whole block says of the workspace
 worker and a review are free to start, and a slot in each of its repositories; the runs the operator granted it; and the
 settings and the definitions the overseer runs under. It leaves out only when each thing was read, which every tick
 changes. A ticket the block shows something stale of, or whose blocker it does not show, has none: what it waits on is
-not all there to compare.
+not all there to compare. Nor has one whose closed blocker's PR has not merged under `policy.stacking` `never`: it waits
+for that merge (DESIGN §10), and the block shows no PR of a closed ticket.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,7 +26,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 from canopy.core import db, definitions, pool, recorded_runs, records, review_runs
 from canopy.core.items import ACTION_PREFIX
-from canopy.core.vocab import Decider, TicketState
+from canopy.core.vocab import Decider, PrState, TicketState
 from canopy.loop import harness_reviews
 from canopy.loop.state import SUBJECT_KEYS, subject_part
 from canopy.runs import epic_runs, policy
@@ -66,6 +68,8 @@ class Shown:
     #: Each listed ticket's digest, by key; none for one whose wait may hang on what the block does not show.
     digests: Mapping[str, str]
     room: Room
+    #: When the room was read, a time as the journal writes it.
+    read_at: str
 
 
 def shown(ctx: Context, tick_id: int, state: OverseerState) -> Shown:
@@ -80,6 +84,7 @@ def shown(ctx: Context, tick_id: int, state: OverseerState) -> Shown:
         Their digests, and the room there was.
     """
     to_come = state.get("dispatches_to_come")
+    read_at = db.now()
     room = room_now(
         ctx,
         workers=to_come["holds_workers"] if to_come is not None else 0,
@@ -95,7 +100,7 @@ def shown(ctx: Context, tick_id: int, state: OverseerState) -> Shown:
         "worker": room.worker,
         "review": room.review,
     }
-    parts = _Parts(state, ctx.config.trust.branch_prefix)
+    parts = _Parts(state, ctx.config.trust.branch_prefix, _unlanded(ctx))
     grants = policy.grants(ctx.conn)
     planned = policy.ticket_grants(ctx.conn, policy.PLAN)
     digests: dict[str, str] = {}
@@ -115,7 +120,7 @@ def shown(ctx: Context, tick_id: int, state: OverseerState) -> Shown:
             "plans_granted": planned.get(key, 0),
         }
         digests[key] = hashlib.sha256(json.dumps(_still(whole), sort_keys=True).encode()).hexdigest()
-    return Shown(digests, room)
+    return Shown(digests, room, read_at)
 
 
 def remember(ctx: Context, tick_id: int, block: Shown) -> None:
@@ -124,11 +129,14 @@ def remember(ctx: Context, tick_id: int, block: Shown) -> None:
     Call it as a live tick closes `ok`. A ticket the overseer recorded anything else about, a dispatch, a review, a
     refusal of either, or `done`, is not one it left waiting; an attention item beside its `wait` says why it waits. A
     ticket it recorded nothing about it was not shown, so what is kept of that one stands. Nothing is kept when the room
-    to start something is not what the block said: a wait may then hang on what the tick itself took or let go.
+    to start something is not what the block said: a wait may then hang on what the tick itself took or let go. So each
+    run that held a worker at any time since counts, one the tick started that ended before it closed too, as does each
+    the overseer asked for that did not start, which held one until it was turned down.
     """
     conn = ctx.conn
     waits: dict[str, str] = {}
-    other = {r.ticket_key for r in recorded_runs.asked_in(conn, tick_id)}
+    asked = recorded_runs.asked_in(conn, tick_id)
+    other = {r.ticket_key for r in asked}
     decided: set[str] = set()
     for d in db.decisions_for_tick(conn, tick_id):
         if d.ticket_key is None or d.decider is not Decider.OVERSEER:
@@ -140,12 +148,18 @@ def remember(ctx: Context, tick_id: int, block: Shown) -> None:
                 waits[d.ticket_key] = d.created_at
         elif not d.action.startswith(ACTION_PREFIX):
             other.add(d.ticket_key)
-    same_room = room_now(ctx) == block.room
+    turned_down = [r for r in asked if r.run_id is None]
+    room = room_now(
+        ctx,
+        workers=len(recorded_runs.workers(turned_down)),
+        reviews=sum(r.kind in recorded_runs.HOLDS_REVIEW for r in turned_down),
+        since=block.read_at,
+    )
     for key in sorted(decided):
         records.delete(records.OverseerWait).where("ticket_key = ?", key).run(conn)
         digest = block.digests.get(key)
         # The operator may have removed the ticket while the overseer ran.
-        if key not in waits or key in other or digest is None or not same_room or db.get_ticket(conn, key) is None:
+        if key not in waits or key in other or digest is None or room != block.room or db.get_ticket(conn, key) is None:
             continue
         records.insert(
             records.OverseerWait,
@@ -156,25 +170,86 @@ def remember(ctx: Context, tick_id: int, block: Shown) -> None:
         ).run(conn)
 
 
-def room_now(ctx: Context, *, workers: int = 0, reviews: int = 0) -> Room:
+def room_now(ctx: Context, *, workers: int = 0, reviews: int = 0, since: str | None = None) -> Room:
     """Read from the journal whether anything may start now, past the `workers` and `reviews` held for others.
+
+    With `since`, a time the journal wrote, a run that ended at or after it still holds what it held.
 
     Returns:
         The room there is.
     """
     conn, capacity = ctx.conn, ctx.config.capacity
-    since = db.format_time(datetime.now(UTC) - timedelta(days=1))
-    today = len(review_runs.review_runs_since(conn, since, revisions=True)) + reviews
-    running = len(db.running_runs(conn, "review_runs")) + reviews
-    worker = db.busy_workers(conn) + workers < capacity.max_workers
-    held = _slots_held(conn)
+    held = _Held.since(conn, since)
+    day = db.format_time(datetime.now(UTC) - timedelta(days=1))
+    today = len(review_runs.review_runs_since(conn, day, revisions=True)) + reviews
+    worker = held.workers + workers < capacity.max_workers
+    slots = held.slots(conn)
     return Room(
         worker=worker,
-        review=worker and running < capacity.max_reviews and today < capacity.max_reviews_per_day,
+        review=worker and len(held.reviews) + reviews < capacity.max_reviews and today < capacity.max_reviews_per_day,
         slots=frozenset(
-            r.name for r in ctx.workspace.repos if held.get(r.name, 0) < (capacity.slots_for(r.name) or pool.MAX_SLOTS)
+            r.name for r in ctx.workspace.repos if slots[r.name] < (capacity.slots_for(r.name) or pool.MAX_SLOTS)
         ),
     )
+
+
+@dataclass(frozen=True)
+class _Held:
+    """The runs that hold a worker, and a slot of each repository they work in, one list a table (`db.SLOT_TABLES`)."""
+
+    runs: Sequence[records.Run]
+    reviews: Sequence[records.ReviewRun]
+    tasks: Sequence[records.TaskRun]
+    epics: Sequence[records.EpicRun]
+
+    @classmethod
+    def since(cls, conn: sqlite3.Connection, since: str | None) -> _Held:
+        """Read the running runs, and with `since` those that ended at or after it.
+
+        Returns:
+            Them.
+        """
+        # A NULL `since` matches no ended run.
+        held: Final = "status = 'running' OR ended_at >= ?"
+        return cls(
+            records.select(records.Run).where(held, since).all(conn),
+            records.select(records.ReviewRun).where(held, since).all(conn),
+            records.select(records.TaskRun).where(held, since).all(conn),
+            records.select(records.EpicRun).where(held, since).all(conn),
+        )
+
+    @property
+    def workers(self) -> int:
+        """How many workers they hold, one each."""
+        return len(self.runs) + len(self.reviews) + len(self.tasks) + len(self.epics)
+
+    def slots(self, conn: sqlite3.Connection) -> Counter[str | None]:
+        """How many slots of each repository's pool they hold, a slot leased by anything else not counted.
+
+        Returns:
+            The count by repository; None is a repository no run named.
+        """
+        leased = db.all_run_slots(conn, [r.id for r in self.runs])
+        held = Counter[str | None](s.repo for slots in leased.values() for s in slots)
+        held.update(r.repo for r in (*self.reviews, *self.tasks))
+        held.update(s.repo for r in self.epics for s in epic_runs.slots_of(conn, r.id))
+        return held
+
+
+def _unlanded(ctx: Context) -> frozenset[str]:
+    """The tickets with a PR not seen merged, which block another until it is, closed too, when nothing stacks (§10).
+
+    Returns:
+        Their keys; none unless `policy.stacking` is `never`, since a closed blocker is otherwise resolved.
+    """
+    if ctx.config.policy.stacking != "never":
+        return frozenset()
+    query = records.select(records.TicketUnit).where(
+        "pr_url IS NOT NULL AND NOT EXISTS "
+        "(SELECT 1 FROM observed_prs p WHERE p.url = ticket_units.pr_url AND p.state = ?)",
+        PrState.MERGED,
+    )
+    return frozenset(u.ticket_key for u in query.all(ctx.conn))
 
 
 @dataclass(frozen=True)
@@ -184,6 +259,8 @@ class _Parts:
     state: OverseerState
     #: What the loop's own branches start with (`trust.branch_prefix`).
     prefix: str
+    #: The tickets that block another until their PR merges, closed or not (`_unlanded`).
+    unlanded: AbstractSet[str]
 
     def of(self, key: str) -> dict[str, object]:
         """What the block says of ticket `key`, as a run given it alone would read it.
@@ -199,10 +276,12 @@ class _Parts:
 
         Returns:
             Their keys; None when the block does not show `key`, or one of them, whole and fresh, so a change could go
-            unseen.
+            unseen, or a closed blocker still blocks it.
         """
         seen = self._fresh(key)
         if seen is None:
+            return None
+        if any(b["state"] != TicketState.OPEN and b["key"] in self.unlanded for b in seen.get("blockers", [])):
             return None
         found = {b["key"] for b in seen.get("blockers", []) if b["state"] == TicketState.OPEN}
         for unit in seen.get("units", []):
@@ -249,17 +328,3 @@ def _ages(seen: TicketObservation) -> Iterable[str]:
 
 def _branches(units: Iterable[Mapping[str, object]]) -> list[object]:
     return [u["branch"] for u in units if u["branch"] is not None]
-
-
-def _slots_held(conn: sqlite3.Connection) -> dict[str, int]:
-    """How many slots of each repository's pool the running runs hold, a slot leased by anything else not counted.
-
-    Returns:
-        The count by repository, one with none left out.
-    """
-    workers = db.all_run_slots(conn, [r.id for r in db.running_runs(conn, "runs")])
-    held = [s.repo for slots in workers.values() for s in slots]
-    held += [r.repo for r in db.running_runs(conn, "review_runs")]
-    held += [r.repo for r in db.running_runs(conn, "task_runs")]
-    held += [s.repo for r in epic_runs.running(conn) for s in epic_runs.slots_of(conn, r.id)]
-    return {repo: held.count(repo) for repo in set(held) if repo is not None}
