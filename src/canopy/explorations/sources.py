@@ -145,7 +145,9 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
         Each source as copied, in the order the operator named them.
     """
     clear(desk)
-    desk.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Each level the operator's only, as the runs' directory beside it is.
+    for made in (desk.parent.parent, desk.parent, desk):
+        made.mkdir(mode=0o700, parents=True, exist_ok=True)
     desk.chmod(0o700)
     root = desk / SOURCES_DIR
     root.mkdir(mode=0o700)

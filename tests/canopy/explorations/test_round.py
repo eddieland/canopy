@@ -2,19 +2,21 @@
 
 import json
 from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
+from unittest import mock
 
 import pytest
 
 from canopy.chores import history
 from canopy.chores import reconcile as chore_reconcile
 from canopy.cli.main import main
-from canopy.core import chore_runs, exploration_result, exploration_rounds, explorations, records
+from canopy.core import chore_runs, db, exploration_result, exploration_rounds, explorations, records
 from canopy.core.context import Context
 from canopy.core.exploration_brief import Brief
 from canopy.core.exploration_result import Report
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
+from canopy.core.vocab import ChoreRunStatus, Confidence, ExplorationStatus, RoundOutcome
 from canopy.explorations import round as exploration_round
 from canopy.explorations import sources, start
 from canopy.infra import logs
@@ -24,8 +26,10 @@ from tests.canopy.exploration_helpers import (
     advised,
     brief,
     candidate,
+    dead_end,
     evidence,
     opened,
+    question,
     reads,
     refutation,
     report,
@@ -34,7 +38,16 @@ from tests.canopy.exploration_helpers import (
     run_round,
     sourced,
 )
-from tests.canopy.helpers import InlineRunner, agent_runs, calls_of, context, inline_servers, present
+from tests.canopy.helpers import (
+    InlineRunner,
+    agent_runs,
+    calls,
+    calls_of,
+    chore_reports,
+    context,
+    inline_servers,
+    present,
+)
 from tests.canopy.scenario_helpers import Scenario
 
 FILES: Final = {"a.md": "the cache misses nightly", "b.md": "the disk is slow", "c.md": "nothing here"}
@@ -256,3 +269,165 @@ def test_the_result_tool_refuses_mid_run_what_the_harness_would(scenario: Scenar
     settled = present(exploration_rounds.get(ctx.conn, prepared.round.id))
     assert (settled.outcome, settled.summary) == (RoundOutcome.FAILED, "the round reported no result")
     assert exploration_rounds.current(ctx.conn, exploration.id)[0] == 0
+
+
+def test_a_round_that_times_out_is_failed(scenario: Scenario, tmp_path: Path) -> None:
+    ctx = context(scenario.env)
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    prepared = start.prepare(ctx, exploration, tick_id=None)
+    # A round's timeout is a constant in code: here a second, with an agent that sleeps past it.
+    with mock.patch.object(exploration_round, "ROUND_TIMEOUT_MINUTES", 1 / 60), chore_reports("", sleep=60):
+        assert main(["_explore", str(prepared.round.id)], runner=InlineRunner()) == 0
+    settled = present(exploration_rounds.get(ctx.conn, prepared.round.id))
+    assert settled.outcome is RoundOutcome.FAILED
+    assert present(settled.summary).startswith("the round timed out")
+    assert present(chore_runs.get_chore_run(ctx.conn, prepared.run_id)).status == ChoreRunStatus.TIMEOUT
+    assert not (prepared.desk / sources.SOURCES_DIR).exists()
+
+
+def test_the_chores_history_tool_fails_soft_inside_a_round(scenario: Scenario, tmp_path: Path) -> None:
+    """A round's chore is named `exploration:N`, no chore's name: the history tool refuses it, and the round goes on."""
+    ctx = context(scenario.env)
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    prepared = start.prepare(ctx, exploration, tick_id=None)
+    asks = [calls(history.tool_name(), name=f"exploration:{exploration.id}")]
+    with chore_reports(first().model_dump(mode="json", exclude_none=True), tools=asks):
+        assert main(["_explore", str(prepared.round.id)], runner=InlineRunner()) == 0
+    called = calls_of(ctx.conn, "chore_runs", prepared.run_id)
+    assert [(tool, failed) for tool, failed, _ in called] == [
+        ("canopy_chore_history", True),
+        ("canopy_chore_result", False),
+    ]
+    assert present(exploration_rounds.get(ctx.conn, prepared.round.id)).outcome is RoundOutcome.REVISED
+
+
+# Weeks of rounds, a day apart, each settled from what its agent would have reported.
+
+DAY_0: Final = datetime(2026, 10, 24, 9, 0, tzinfo=UTC)
+FILLER: Final = "the nightly build waits on the shared disk while the cache warms up again and again "
+
+
+def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) -> None:  # noqa: PLR0915  (one story)
+    """Twelve rounds: files appear, advice is answered, revisions are refused, the lead changes, a prune, and done."""
+    source = sourced(tmp_path, {"a.md": "the cache misses nightly", "b.md": "the disk is slow"})
+    exploration = opened(ctx.conn, QUESTION, source)
+    days = iter(range(1, 30))
+
+    def a_day_later(sent: Report | None, *, prune: bool = False) -> records.ExplorationRound:
+        now = DAY_0 + timedelta(days=next(days))
+        assert [e.id for e in start.due(ctx.conn, now)] == [exploration.id]
+
+        def reports(prepared: start.Prepared) -> Report | None:
+            assert prepared.standing.prune is prune
+            return sent
+
+        return run_round(ctx, exploration.id, reports, now=now)
+
+    def version() -> int:
+        return exploration_rounds.current(ctx.conn, exploration.id)[0]
+
+    held = refutation("cache")
+    on_a, on_b, on_c, on_d = (evidence(path=f"{name}.md") for name in "abcd")
+    cache_idea = candidate("cache", supports=[on_a])
+    disk_idea = candidate("disk", supports=[on_b])
+
+    # Week 1: the first reads, a second idea, and the operator's advice answered.
+    assert a_day_later(revised(brief(candidates=[cache_idea], leading="cache"), reads=reads("a.md"))).version == 1
+    sourced(tmp_path, {"c.md": "the cache was resized in March"})
+    two = brief(candidates=[cache_idea, disk_idea], leading="cache")
+    assert a_day_later(revised(two, reads=reads("b.md"), refutation=held)).version == 2
+    advice = advised(ctx.conn, exploration.id, "Check whether the cache was resized.")
+    weakened = candidate("cache", supports=[on_a], against=[on_c])
+    three = brief(candidates=[weakened, disk_idea], leading="cache")
+    answer = [{"advice": advice, "answer": "Read the resize note: it weakens the cache idea."}]
+    answered = revised(three, reads=reads("c.md"), refutation=refutation("cache", "weakened"), answers=answer)
+    assert a_day_later(answered).version == 3
+    assert explorations.pending_advice(ctx.conn, exploration.id) == []
+    # A revision that drops an idea without ruling it out is refused, and a round that reads nothing new is flat.
+    dropped = a_day_later(revised(brief(candidates=[weakened], leading="cache"), refutation=held))
+    assert (dropped.outcome, version()) == (RoundOutcome.REFUSED, 3)
+    assert "disk" in present(dropped.refused_reason)
+    repeat = a_day_later(report("unchanged", reads=reads("a.md"), refutation=held))
+    assert repeat.outcome is RoundOutcome.UNCHANGED
+    assert not exploration_rounds.brought_new(ctx.conn, repeat)
+
+    # Week 2: a new file turns the lead, the old lead is ruled out, and may not come back under its name.
+    sourced(tmp_path, {"d.md": "the disk queue is 40 minutes deep at night"})
+    disk_now = candidate("disk", supports=[on_b, on_d])
+    four = brief(candidates=[weakened, disk_now], leading="disk", confidence=Confidence.MEDIUM)
+    turned = a_day_later(revised(four, reads=reads("d.md"), refutation=refutation("cache", "refuted")))
+    assert (turned.version, exploration_rounds.brought_new(ctx.conn, turned)) == (4, True)
+    disk_held = refutation("disk")
+    five = brief(
+        candidates=[disk_now],
+        leading="disk",
+        confidence=Confidence.MEDIUM,
+        dead_ends=[dead_end("cache", why="it was resized in March, and the builds stayed slow")],
+    )
+    assert a_day_later(revised(five, refutation=disk_held)).version == 5
+    back = brief(candidates=[disk_now, candidate("cache")], leading="disk", confidence=Confidence.MEDIUM)
+    returned = a_day_later(revised(back, refutation=disk_held))
+    assert (returned.outcome, version()) == (RoundOutcome.REFUSED, 5)
+    assert exploration_rounds.ruled_out(ctx.conn, exploration.id) == {"cache"}
+
+    # Week 3: the brief grows past what canopy lets stand, is pruned when told, and the exploration concludes.
+    long_claim, long_text = (FILLER * 8)[:560], (FILLER * 4)[:270]
+    grown = [candidate(f"net-{i}", claim=long_claim, supports=[evidence(long_text, "d.md")] * 4) for i in range(1, 8)]
+    six = brief(
+        (FILLER * 30)[:2000],
+        candidates=[disk_now, *grown],
+        leading="disk",
+        confidence=Confidence.MEDIUM,
+        dead_ends=five.dead_ends,
+        open_questions=[question("queue")],
+    )
+    assert a_day_later(revised(six, refutation=disk_held)).version == 6
+    small = [candidate(f"net-{i}") for i in range(1, 8)]
+    seven = brief(
+        candidates=[disk_now, *small],
+        leading="disk",
+        confidence=Confidence.HIGH,
+        dead_ends=five.dead_ends,
+        open_questions=[question("queue")],
+    )
+    pruned = a_day_later(revised(seven, refutation=disk_held, step={"kind": "prune", "why": "Told to."}), prune=True)
+    assert (pruned.version, pruned.step_kind) == (7, "prune")
+    sourced(tmp_path, {"e.md": "the queue was halved on a second disk"})
+    fresh = a_day_later(report("unchanged", reads=reads("e.md"), refutation=disk_held))
+    assert exploration_rounds.brought_new(ctx.conn, fresh)
+    ended = a_day_later(
+        report("done", conclusion="The shared disk; a second one halves the wait.", refutation=disk_held),
+    )
+
+    assert (ended.n, ended.outcome) == (12, RoundOutcome.DONE)
+    rounds = explorations.rounds_of(ctx.conn, exploration.id)
+    assert [r.outcome.value if r.outcome else None for r in rounds] == [
+        "revised",
+        "revised",
+        "revised",
+        "refused",
+        "unchanged",
+        "revised",
+        "revised",
+        "refused",
+        "revised",
+        "revised",
+        "unchanged",
+        "done",
+    ]
+    assert [r.version for r in rounds if r.version is not None] == [1, 2, 3, 4, 5, 6, 7]
+    recorded = list(reversed(exploration_rounds.reads_of(ctx.conn, exploration.id)))
+    assert [(r.path, r.repeat) for r in recorded] == [
+        ("a.md", False),
+        ("b.md", False),
+        ("c.md", False),
+        ("a.md", True),
+        ("d.md", False),
+        ("e.md", False),
+    ]
+    assert [db.parse_time(r.started_at) for r in rounds] == [
+        DAY_0 + timedelta(days=n) for n in range(1, len(rounds) + 1)
+    ]
+    now = standing_now(ctx, exploration.id)
+    assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "The shared disk; a second one halves the wait.")
+    assert start.due(ctx.conn, DAY_0 + timedelta(days=60)) == []
