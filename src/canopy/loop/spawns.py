@@ -21,19 +21,22 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, assert_never
 
-from canopy.core import context, db, recorded_runs
+from canopy.chores import start as chore_start
+from canopy.core import chore_runs, context, db, recorded_runs, review_runs
 from canopy.core.vocab import RecordedKind, RecordedStatus, ResumeReason, RunKind
+from canopy.infra import logs, procs
 from canopy.loop import chore_tools, harness_dispatches, harness_reviews, review_tools, tools
 from canopy.loop.harness_dispatches import Rank
+from canopy.reviews import start as review_start
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from canopy.core import records
     from canopy.core.context import Context
-    from canopy.infra import logs
 
 #: The guard a recorded run is refused under when starting it raised; what it was for is decided again next tick.
 SPAWN_FAILED: Final = "spawn_failed"
@@ -90,6 +93,25 @@ def as_asked(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool
         thread.join()
 
 
+def settle(ctx: Context) -> None:
+    """Record what became of each recorded run whose tick died starting it, before the next tick closes the rest.
+
+    One whose process was spawned started, whatever it has done since: its decision is recorded in its own tick and its
+    cursors moved, as that tick would have, so this one starts no second run for the same item (DESIGN §40). One that
+    was not is left for `recorded_runs.close_unstarted`, and so is one this fails to record, which is logged.
+    """
+    for recorded in recorded_runs.unsettled(ctx.conn):
+        log = logs.for_tick(recorded.tick_id)
+        try:
+            if _settled(ctx, recorded):
+                log.warning("recorded a run a dead tick had started", extra={"recorded_run_id": recorded.id})
+        except Exception as e:
+            log.exception(
+                "recording a run a dead tick had started raised",
+                extra={"recorded_run_id": recorded.id, "error": str(e)},
+            )
+
+
 def start(ctx: Context, recorded: records.RecordedRun, *, slot_later: bool = False) -> None:
     """Start `recorded` through its kind's verb, under its guards again, which records its decision or its refusal.
 
@@ -106,6 +128,48 @@ def start(ctx: Context, recorded: records.RecordedRun, *, slot_later: bool = Fal
             chore_tools.spawn_chore(ctx, recorded)
         case _:
             assert_never(recorded.kind)
+
+
+def _settled(ctx: Context, recorded: records.RecordedRun) -> bool:
+    """Record the decision of the run `recorded` was starting as, if that run's process was spawned.
+
+    Returns:
+        True if it was, and its decision is now recorded.
+    """
+    if recorded.run_id is None:
+        return False
+    match recorded.kind:
+        case RecordedKind.DISPATCH:
+            run = db.get_run(ctx.conn, recorded.run_id)
+            if run is None or not _spawned(run):
+                return False
+            tools.settle_dispatch(ctx, recorded, run)
+        case RecordedKind.REVIEW | RecordedKind.REVISION:
+            review = review_runs.get_review_run(ctx.conn, recorded.run_id)
+            if review is None or not _spawned(review):
+                return False
+            started = review_start.Started(review.id, review.pid or 0, Path(review.slot_path or ""))
+            if recorded.kind is RecordedKind.REVIEW:
+                review_tools.review_started(ctx, recorded, started)
+            else:
+                review_tools.revision_started(ctx, recorded, started)
+        case RecordedKind.CHORE:
+            chore = chore_runs.get_chore_run(ctx.conn, recorded.run_id)
+            if chore is None or not _spawned(chore):
+                return False
+            chore_tools.chore_started(ctx, recorded, chore_start.Started(chore.id, chore.pid or 0))
+        case _:
+            assert_never(recorded.kind)
+    return True
+
+
+def _spawned(run: records.Run | records.ReviewRun | records.ChoreRun) -> bool:
+    """Whether `run`'s own process was spawned: one claimed the run, or holds its lifelock and has yet to claim it.
+
+    Returns:
+        True if it was, though it may have ended since.
+    """
+    return run.pid is not None or procs.running(Path(run.log_path), run.pid)
 
 
 class _Watch:
@@ -211,6 +275,10 @@ def _recorded(
             start(ctx, recorded, slot_later=slot_later)
         except Exception as e:
             log.exception("starting a recorded run raised", extra={"recorded_run_id": recorded.id, "error": str(e)})
+            now = recorded_runs.get(ctx.conn, recorded.id)
+            # What raised may have come after its process was spawned: then it started, and was not refused.
+            if now is not None and now.status is RecordedStatus.RECORDED and _settled(ctx, now):
+                return
             if recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED):
                 db.record_decision(
                     ctx.conn,

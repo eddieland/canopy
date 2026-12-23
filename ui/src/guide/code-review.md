@@ -157,7 +157,8 @@ nobody.
 Noise is half the story; the other half is what the reviewer misses, and you can only count that on bugs you already
 know about. Keep a few as `[[review.eval_cases]]` in the workspace's private config: PRs that were reverted or fixed
 forward, each with the line its bug was on, and a few you know are clean. `canopy review eval` reviews every case at
-its commit and reports how many of the bugs it found and how many alarms it raised on the clean ones; `--persona` and
+its commit and reports how many of the bugs it found and how many of the clean ones it raised alarms on, each with the
+range the true rate is likely in, or, under ten cases, that there are too few to read as a rate. `--persona` and
 `--model` try something else on the same cases. Run it when you change the reviewer's prompt, persona, or model, before
 you decide the change helped; `canopy status` reminds you when none of your saved scores is of the reviewer as it's set
 now. It's a measurement, not a gate: nothing it finds reaches the loop, and each result lands
@@ -209,7 +210,8 @@ Some habits make the score mean something:
   in. Five bugs that are all off-by-ones measure the reviewer on off-by-ones.
 - **Mind the thread.** The reviewer reads the PR's description and comments, so a PR whose thread ends "this broke
   prod, reverting" hands it the answer. Prefer cases whose conversation doesn't, or expect a flattering score.
-- **Start small.** Each case is a full review, on your spend, so a handful of each kind is plenty to begin with.
+- **Start small.** Each case is a full review, on your spend, so begin with a handful of each kind. Read what it did
+  on each one: canopy won't call the count a rate until there are ten of a kind.
 
 Check a new case with `canopy review eval --dry-run`, which lists every case and flags one whose repository canopy
 doesn't know or hasn't cloned, then `canopy review eval --case NAME` to review it alone. Run evals while the loop is
