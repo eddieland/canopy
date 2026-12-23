@@ -252,7 +252,11 @@ def own_git_dir(worktree: Path, link: bytes) -> Path | None:
     if not link.startswith(_LINK_PREFIX):
         return None
     named = link.removeprefix(_LINK_PREFIX).strip()
-    return Path(os.path.normpath(worktree / os.fsdecode(named))) if named else None
+    if not named:
+        return None
+    own = worktree / os.fsdecode(named)
+    # Resolved as git does, through any symlink on the way, which taking out each `..` from the text would not be.
+    return Path(os.path.realpath(own.parent)) / own.name
 
 
 def named_by_git_dir(worktree: Path, link: bytes) -> Path | None:
@@ -263,14 +267,17 @@ def named_by_git_dir(worktree: Path, link: bytes) -> Path | None:
 
     Returns:
         `worktree` itself when the directory is still its own, else the other's path, or None when `link` names no git
-        directory of a worktree.
+        directory of a worktree, or one whose `gitdir` holds no path that can be read.
     """
-    own = own_git_dir(worktree, link)
-    content = _read_file(own / GITDIR) if own is not None else None
-    if own is None or content is None:
+    try:
+        own = own_git_dir(worktree, link)
+        content = _read_file(own / GITDIR) if own is not None else None
+        if own is None or content is None:
+            return None
+        named = (own / os.fsdecode(content.rstrip(b"\n"))).parent
+        return worktree if named.resolve() == worktree.resolve() else named
+    except (OSError, ValueError, RuntimeError):  # too long, a NUL, or, before Python 3.13, a loop of symlinks
         return None
-    named = (own / os.fsdecode(content.rstrip(b"\n"))).parent
-    return worktree if named.resolve() == worktree.resolve() else named
 
 
 def forget_gone(worktree: Path, link: bytes) -> None:

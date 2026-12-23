@@ -12,6 +12,7 @@ for, have none.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -142,7 +143,9 @@ def remove_objects(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> None
         moved = hostgit.named_by_git_dir(lease.path, lease.link) if lease.link is not None else None
         # A slot of the pool there is not this one moved, but one made since, given the name of its git directory.
         known = {lease.path.resolve(), *(s.path.resolve() for s in slots)}
-        if moved is not None and moved.exists() and moved.resolve() not in known and tidy.used(slot.objects):
+        # `Path.exists` raises for a name too long, which whoever wrote the `gitdir` could give.
+        there = moved is not None and os.path.exists(moved)  # noqa: PTH110
+        if moved is not None and there and moved.resolve() not in known and tidy.used(slot.objects):
             kept = {**slot.fields, "moved_to": str(moved), "objects": str(slot.objects)}
             log.warning("run's object directory kept for a slot moved out of its pool", extra=kept)
             return

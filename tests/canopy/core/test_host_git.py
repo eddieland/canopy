@@ -199,6 +199,33 @@ def test_a_gone_worktree_s_git_directory_is_found_by_a_relative_link(worktree_po
     assert not own.exists()
 
 
+def test_a_relative_link_is_followed_through_a_symlinked_pool(
+    worktree_pool: tuple[Path, list[Path]],
+    tmp_path: Path,
+) -> None:
+    """As git follows it: a pool's directory may be a symlink to another volume, where a `..` leads elsewhere."""
+    _, slots = worktree_pool
+    own = present(hostgit.own_git_dir(slots[0], present(hostgit.read_link(slots[0]))))
+    pools = tmp_path / "linked" / "deep" / "pools"
+    pools.parent.mkdir(parents=True)
+    pools.symlink_to(slots[0].parent)
+    link = f"gitdir: {os.path.relpath(own.resolve(), slots[0].resolve())}\n".encode()
+    slot = pools / slots[0].name
+    assert present(hostgit.own_git_dir(slot, link)).samefile(own)
+    assert hostgit.named_by_git_dir(slot, link) == slot
+
+
+@pytest.mark.parametrize("content", [b"/a\0b/.git\n", b"/" + b"x" * 5000 + b"/.git\n"], ids=["nul", "too-long"])
+def test_a_git_directory_that_names_no_readable_path_is_not_the_worktree_s(
+    worktree_pool: tuple[Path, list[Path]],
+    content: bytes,
+) -> None:
+    _, slots = worktree_pool
+    link = present(hostgit.read_link(slots[0]))
+    (present(hostgit.own_git_dir(slots[0], link)) / hostgit.GITDIR).write_bytes(content)
+    assert hostgit.named_by_git_dir(slots[0], link) != slots[0]
+
+
 def test_a_clone_has_no_git_directory_named_by_a_link(git_pool: GitPool) -> None:
     assert hostgit.own_git_dir(git_pool.slots[0], b"") is None
     assert not hostgit.commondir_moved(git_pool.slots[0], b"")
