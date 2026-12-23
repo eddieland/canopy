@@ -9,8 +9,8 @@ Sections are numbered across the whole design; the [README](README.md) has the m
 
 A **derisking brief** is for someone made responsible for a project before they know it. It says how the project works,
 who and what it depends on, its riskiest assumptions, what is not known, what could go wrong at launch, the cheapest
-experiment that would settle each, and what to ask the owners. First of all it says where the documents and the code
-disagree, which nobody who read only one of them would know. The operator asks for one, of one repository, with
+experiment that would settle each, and what to ask the owners. Before the risks it says where the documents and the
+code disagree, which nobody who read only one of them would know. The operator asks for one, of one repository, with
 whatever they have on it: their own words on what it is for, tickets, and documents such as a design. Off until they
 turn it on in private config (§12), and nothing in the loop starts one: no tick, no agent, no text.
 
