@@ -139,6 +139,12 @@ def test_a_draft_and_failing_checks_buy_less_and_say_so(ranked: Context) -> None
     assert "checks running" in reasons[3]
 
 
+def test_an_authors_reply_on_their_own_pr_is_no_review_of_it(ranked: Context) -> None:
+    watched(ranked.conn, 1, author="Dana", reviews=[{"author": "dana", "state": "commented", "commit": HEAD}])
+    [entry] = ranks(ranked).entries
+    assert "no review at its head" in entry.reasons
+
+
 def test_a_draft_ranks_after_a_pr_that_waits_among_equal_signals(ranked: Context) -> None:
     conn = ranked.conn
     # A named author's draft and a ready PR with passing checks: both value 2.

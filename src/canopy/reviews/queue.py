@@ -349,7 +349,10 @@ def _value(row: records.WatchedPr, watch: Watch) -> tuple[int, list[str]]:
     if row.author is not None and row.author.casefold() in _folded(watch.authors):
         level += 1
         reasons.append(f"by {row.author}, whom you named")
-    if not any(r.get("commit") == row.head_sha for r in _reviews(row)):
+    # GitHub records an author's reply on their own PR as a review, which is no one's reading of it.
+    author = (row.author or "").casefold()
+    others = [r for r in _reviews(row) if str(r.get("author")).casefold() != author]
+    if not any(r.get("commit") == row.head_sha for r in others):
         level += 1
         reasons.append("no review at its head")
     if row.draft:
@@ -397,7 +400,7 @@ def _review_note(canopy: Canopy) -> str:
     if canopy.verdict is not None:
         return f" [canopy: {canopy.verdict}, {canopy.impact} impact]"
     if canopy.status is not None:
-        return f" [canopy's review {canopy.status}]"
+        return f" [canopy's review {canopy.status}{', review asked' if canopy.requested else ''}]"
     return " [review asked]" if canopy.requested else ""
 
 
