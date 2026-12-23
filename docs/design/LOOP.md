@@ -22,17 +22,17 @@ in order:
    tags all logs. Migrations wait while any detached run's own process is alive, since it writes the old schema; a
    journal with migrations this canopy does not know is refused (D068).
 
-3. **Reconcile local state.** A run of any kind whose own process is gone is marked `crashed`, what is left of its
-   agent killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every
-   pool (§18). Memory proposals expire (§28). A live tick starts the operator's queued tasks (§36). Each source that
-   reads runs its connector once, and what it read whole replaces what the journal held; a source that fails changes
-   nothing and the tick goes on (§30). A source whose newest run is the loop's poll that read all the tick would ask,
-   ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once, and records which;
-   the claims check still holds each dispatch to the read's age (§35). Drafts are checked against what the `vcs` run
-   read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the pool cannot be read
-   or a return fails, the tick fails and the overseer does not run. The tick records the newest journal message it
-   could read, which marks what was acknowledged (§22) and what idle pacing compares against, and records the
-   harness's own attention items (§14).
+3. **Reconcile local state.** A run of any kind whose own process is gone is marked `crashed`, what is left of its agent
+   killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every pool
+   (§18), once it is tidied (§8 step 6). Memory proposals expire (§28). A live tick starts the operator's queued tasks
+   (§36). Each source that reads runs its connector once, and what it read whole replaces what the journal held; a
+   source that fails changes nothing and the tick goes on (§30). A source whose newest run is the loop's poll that read
+   all the tick would ask, ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once,
+   and records which; the claims check still holds each dispatch to the read's age (§35). Drafts are checked against
+   what the `vcs` run read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the
+   pool cannot be read or a return fails, the tick fails and the overseer does not run. The tick records the newest
+   journal message it could read, which marks what was acknowledged (§22) and what idle pacing compares against, and
+   records the harness's own attention items (§14).
 
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can
@@ -332,6 +332,7 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
    Then what the run changed in each slot is recorded and its diffs kept (§45).
    A `resume` for `ci` that left a check flaky and pushed nothing may then be kicked (§23).
 6. Always tidy and return each slot, except after SIGKILL, which reconcile handles (§6 step 3); an untidy one is kept.
+   It stays leased, for the operator, and its run's objects with it, until a tick or `release` (§18) can tidy it.
 7. Close the run with its status and validated result, noting where the harness's status differs from the worker's,
    and in the same transaction its report and question (§22), memory (§28), and drafts (§29).
 

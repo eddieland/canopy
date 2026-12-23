@@ -14,11 +14,11 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import config, db, pool, pools, workspace
+from canopy.core import config, db, hostgit, pool, pools, workspace
 from canopy.core.context import Context
 from canopy.core.vocab import PoolKind, RunStatus, TickStatus
 from canopy.infra import logs, procs, resources
-from canopy.runs import reconcile
+from canopy.runs import reconcile, tidy
 from tests.canopy.conftest import Ws, seed_pools
 from tests.canopy.helpers import (
     BRANCH,
@@ -514,6 +514,38 @@ def test_release_returns_a_canopy_lease_no_running_run_holds(
     )
     assert canopy_rows(conn) == [("api", str(lease.path), None)]
     assert not (lease.path / "stray.txt").exists()
+
+
+def test_release_leaves_a_slot_its_ended_run_could_not_tidy_until_it_can_be(
+    ws: Ws,
+    canopy_env: CanopyEnv,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    use(canopy_env, "canopy")
+    conn = ws.journal()
+    ctx = context(ws, canopy_env, conn)
+    lease = ctx.pool("api").lease("PROJ-1")
+    run_id = held_by_a_run(conn, lease, "PROJ-1", pool_=PoolKind.CANOPY)
+    link = present(hostgit.read_link(lease.path))
+    db.set_slot_link(conn, run_id, "api", link)
+    db.finish_run(conn, "runs", run_id, RunStatus.CRASHED, "{}")
+    objects = tidy.objects_dir(ctx.state_dir / "runs", run_id)
+    objects.mkdir(parents=True)
+    (objects / "left").touch()  # as a sandboxed worker's git writes
+    index_lock = present(hostgit.own_git_dir(lease.path, link)) / "index.lock"
+    index_lock.touch()
+
+    assert main(["workspace", "slots", "api"]) == 0
+    assert "canopy could not tidy it, so it stays leased for you: canopy.log says why" in capsys.readouterr().out
+    assert main(["workspace", "release", "api", "1"]) == 1
+    assert "slot 1 still could not be tidied after its run" in capsys.readouterr().err
+    assert canopy_rows(conn) == [("api", str(lease.path), "canopy:PROJ-1")]
+    assert objects.is_dir()
+
+    index_lock.unlink()
+    assert main(["workspace", "release", "api", "1"]) == 0
+    assert canopy_rows(conn) == [("api", str(lease.path), None)]
+    assert not objects.exists()
 
 
 def test_release_refuses_inside_one_of_canopy_s_runs(ws: Ws, capsys: pytest.CaptureFixture[str]) -> None:

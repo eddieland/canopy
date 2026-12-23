@@ -1,0 +1,146 @@
+"""A slot an ended run still leases, tidied before anything returns it (DESIGN §8 step 6, §15).
+
+A run tidies its slot before it returns it, so one still leased to a run that has ended is a slot the run could not
+tidy, or could not return, or one whose end was cut short. A return runs git in the slot, which may name a git directory
+the worker made or objects only the run's object directory holds. So reconcile, before it returns a lease no running run
+holds, and `canopy workspace release`, before it does the same for the operator, tidy the slot again from what the
+journal recorded of it, and leave it leased, its run's objects kept, while that fails.
+
+Only a worker's, a task's, and an epic's plan run have a slot to tidy: a reviewer's, and a lease no run was recorded
+for, have none.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from canopy.core import db, hostgit, pools, records
+from canopy.core.vocab import RunStatus
+from canopy.runs import dispatch, epic_runs, task_starts, tidy
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from canopy.core.context import Context
+    from canopy.core.vocab import PoolKind
+    from canopy.infra import logs
+
+
+@dataclass(frozen=True)
+class Lease:
+    """A lease a run took, and the pool it took it from."""
+
+    pool: PoolKind
+    repo: str
+    lease_id: str
+
+
+@dataclass(frozen=True)
+class EndedSlot:
+    """A slot leased to a run that has ended, with what tidying it needs."""
+
+    path: Path
+    #: What its `.git` file held when the run started; None when the run never read it.
+    link: bytes | None
+    base: str
+    #: The run's object directory, which every slot of the run shares.
+    objects: Path
+    #: The leases of the run's other slots.
+    others: Sequence[Lease]
+    #: The run and the slot, for the log.
+    fields: Mapping[str, object]
+
+
+def find(ctx: Context, lease_id: str) -> EndedSlot | None:
+    """Return the slot lease `lease_id` holds, if a run that has ended took it.
+
+    Returns:
+        The slot, or None when the run is still running, or no run that tidies its slot took the lease.
+    """
+    if slot := records.select(records.RunSlot).where("lease_id = ?", lease_id).one(ctx.conn):
+        run = db.get_run(ctx.conn, slot.run_id)
+        if run is None or run.status is RunStatus.RUNNING:
+            return None
+        objects = tidy.objects_dir(dispatch.runs_dir(ctx), run.id)
+        return _of(slot, objects, db.run_slots(ctx.conn, run.id), {"run_id": run.id, "ticket": run.ticket_key})
+    if planned := records.select(records.EpicRunSlot).where("lease_id = ?", lease_id).one(ctx.conn):
+        plan_run = epic_runs.get_run(ctx.conn, planned.run_id)
+        if plan_run is None or plan_run.status is RunStatus.RUNNING:
+            return None
+        objects = epic_runs.objects_dir(Path(plan_run.log_path))
+        return _of(planned, objects, epic_runs.slots_of(ctx.conn, plan_run.id), {"epic_run_id": plan_run.id})
+    task_run = records.select(records.TaskRun).where("lease_id = ?", lease_id).one(ctx.conn)
+    if task_run is None or task_run.status is RunStatus.RUNNING:
+        return None
+    objects = task_starts.objects_dir(Path(task_run.log_path))
+    return _of(task_run, objects, [task_run], {"task_run_id": task_run.id, "task": task_run.task_id})
+
+
+def untidied(ctx: Context, lease_id: str) -> bool:
+    """Whether lease `lease_id` holds a slot its run ended without tidying, for a note to the operator.
+
+    A run's object directory goes once each of its slots is tidied, so one still there says so, and no git runs.
+
+    Returns:
+        True if so; False for a lease `find` finds no slot for.
+    """
+    slot = find(ctx, lease_id) if lease_id else None
+    return slot is not None and slot.objects.is_dir()
+
+
+def tidied(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> bool:
+    """Tidy `slot` as its run would have, or find that nothing is left of it to tidy.
+
+    Nothing is left once the slot's directory and git's own directory for it are both gone, as they are when the
+    operator gives it up.
+
+    Returns:
+        Whether it may be returned. If not, the log says why, and the slot is left leased.
+    """
+    if slot.link is not None and not slot.path.exists():
+        own = hostgit.own_git_dir(slot.path, slot.link)
+        if own is None or not own.exists():
+            return True
+    return tidy.tidy(
+        ctx.runner,
+        slot.path,
+        link=slot.link,
+        base=slot.base,
+        objects=slot.objects,
+        log=log,
+        fields=slot.fields,
+    )
+
+
+def remove_objects(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> None:
+    """Remove the object directory of the run that held `slot`, tidied and returned, unless another slot needs it.
+
+    A joint run's other slot that is still leased to it may name the objects, and so may one whose pool cannot be read.
+    """
+    for other in slot.others:
+        try:
+            slots = ctx.pool_of(other.pool, other.repo).status()
+        except pools.PoolError as e:
+            log.warning("run's object directory kept", extra={**slot.fields, "repo": other.repo, "error": str(e)})
+            return
+        if any(s.lease_id == other.lease_id for s in slots):
+            return
+    tidy.remove_objects(slot.objects, log)
+
+
+def _of(
+    slot: records.RunSlot | records.EpicRunSlot | records.TaskRun,
+    objects: Path,
+    all_slots: Sequence[records.RunSlot | records.EpicRunSlot | records.TaskRun],
+    run: Mapping[str, object],
+) -> EndedSlot:
+    return EndedSlot(
+        path=Path(slot.slot_path),
+        link=slot.git_link,
+        base=str(slot.base_branch),
+        objects=objects,
+        others=[Lease(s.pool, str(s.repo), s.lease_id) for s in all_slots if s.lease_id != slot.lease_id],
+        fields={**run, "slot": slot.slot_path, "repo": slot.repo, "lease_id": slot.lease_id},
+    )

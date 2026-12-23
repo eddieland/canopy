@@ -4,8 +4,8 @@
 while it still has slots, since a lease goes back to the pool that made it. Each slot comes with the running run,
 review, or task whose lease holds it, matched by lease id as reconcile matches them. `release` frees a slot nothing
 running holds: one a failed seeding quarantined, which only the operator frees, or a `canopy:` lease the next tick's
-reconcile would return. `remove-slot` removes one slot only if nothing in it could be lost, as sync's trim does. Both
-change a pool only between ticks.
+reconcile would return, tidied first as reconcile tidies it (`runs.ended_slots`). `remove-slot` removes one slot only if
+nothing in it could be lost, as sync's trim does. Both change a pool only between ticks.
 """
 
 from __future__ import annotations
@@ -22,8 +22,9 @@ from canopy.cli.common import CliError, between_ticks, open_context, require_wor
 from canopy.cli.params import REPO
 from canopy.core import conversation, db, pool, pools, records, reports, workspace
 from canopy.core.vocab import PoolKind
+from canopy.infra import logs
 from canopy.infra.text import one_line, printable
-from canopy.runs import checkouts, tasks
+from canopy.runs import checkouts, ended_slots, tasks
 
 if TYPE_CHECKING:
     import sqlite3
@@ -87,12 +88,13 @@ def cmd_slots(click_ctx: click.Context, repos: tuple[str, ...], *, as_json: bool
 def cmd_release(click_ctx: click.Context, repo: str, slot: str) -> int:
     """Free a slot of REPO's pool that nothing running holds, so the next lease can reuse it.
 
-    Two holds are freed. When seeding finds a file already in a reused slot, the lease fails and the pool holds the
-    slot as `quarantined: worktree seeding failed`, counted as busy, until it is released. Look at the slot first:
-    release resets it as a return does and keeps its ignored files, the one seeding collided with too, so a lease that
-    seeds it fails again until you remove that file. And a `canopy:` lease whose run, review, or task is no longer
-    running is returned now, as the next tick's reconcile would return it: its processes ended, its changes and
-    unpushed commits discarded. SLOT is the slot's number, as `canopy workspace slots` shows it, or its path. A slot
+    Two holds are freed. When seeding finds a file already in a reused slot, the lease fails and the pool holds the slot
+    as `quarantined: worktree seeding failed`, counted as busy, until it is released. Look at the slot first: release
+    resets it as a return does and keeps its ignored files, the one seeding collided with too, so a lease that seeds it
+    fails again until you remove that file. And a `canopy:` lease whose run, review, or task is no longer running is
+    returned now, as the next tick's reconcile would return it: its processes ended, its changes and unpushed commits
+    discarded. If canopy could not tidy the slot when its run ended, release tries again, and refuses while it cannot,
+    saying how to give the slot up. SLOT is the slot's number, as `canopy workspace slots` shows it, or its path. A slot
     a running run, review, or task holds is refused: its lease goes back when that ends. Waits for a running tick to
     end.
     """
@@ -110,7 +112,13 @@ def cmd_release(click_ctx: click.Context, repo: str, slot: str) -> int:
             if s.lease_holder == pools.QUARANTINED:
                 outcome, did = found.pool.release(s.path), f"released slot {s.name} ({s.path})"
             elif s.lease_id and s.canopy_key is not None and s.lease_id not in held:
+                log = logs.for_tick(None)
+                ended = ended_slots.find(ctx, s.lease_id)
+                if ended is not None and not ended_slots.tidied(ctx, ended, log):
+                    raise CliError(f"slot {s.name} {_untidied(ctx, repo, s)}; nothing released")
                 outcome = found.pool.return_slot(s.path, lease_id=s.lease_id, lease_holder=s.lease_holder)
+                if ended is not None:
+                    ended_slots.remove_objects(ctx, ended, log)
                 did = f"returned slot {s.name} ({s.path}), whose lease {s.lease_holder} no running run held"
             else:
                 raise CliError(f"slot {s.name} {_unreleasable(s, held)}; nothing released")
@@ -269,6 +277,20 @@ def _unreleasable(slot: pools.Slot, held: Mapping[str, str]) -> str:
     return f"is {slot.status}, and nothing holds it"
 
 
+def _untidied(ctx: Context, repo: str, slot: pools.Slot) -> str:
+    """Why release leaves `slot`, whose run has ended and which could not be tidied, and what the operator can do.
+
+    Returns:
+        A clause saying so.
+    """
+    clone = ctx.workspace.root / workspace.REPOS_DIR / repo
+    return (
+        "still could not be tidied after its run, and a return would run git in it; canopy.log says why. Put that "
+        f"right and release it again, or give up what is in it: delete {slot.path}, run `git worktree prune` in "
+        f"{clone}, and release it again"
+    )
+
+
 def _read(ctx: Context, repo: workspace.Repo, held: Mapping[str, str]) -> list[dict[str, Any]]:
     """Each of `repo`'s pools as `slots` reports it: its slots, or why they could not be read.
 
@@ -301,6 +323,7 @@ def _read(ctx: Context, repo: workspace.Repo, held: Mapping[str, str]) -> list[d
                 held,
                 rows.get(str(s.path)) if kind is PoolKind.CANOPY else None,
                 ref=s.name if counts[s.name] == 1 else str(s.path),
+                untidied=ended_slots.untidied(ctx, s.lease_id),
             )
             for s in slots
         ]
@@ -341,6 +364,7 @@ def _slot(
     row: records.PoolSlot | None,
     *,
     ref: str,
+    untidied: bool,
 ) -> dict[str, Any]:
     """One slot as `slots` reports it, with what holds its lease and, under canopy's pool, its row's base and seeds.
 
@@ -361,11 +385,11 @@ def _slot(
         "processes": [{"pid": p.pid, "name": p.name} for p in slot.processes],
         "base": row.base if row is not None else None,
         "seeded": json.loads(row.seeded) if row is not None else None,
-        "note": None if holder is not None else _note(repo, kind, slot, ref),
+        "note": None if holder is not None else _note(repo, kind, slot, ref, untidied=untidied),
     }
 
 
-def _note(repo: str, kind: PoolKind, slot: pools.Slot, ref: str) -> str | None:
+def _note(repo: str, kind: PoolKind, slot: pools.Slot, ref: str, *, untidied: bool) -> str | None:
     """What frees a slot nothing running holds, when it waits on the operator or on the next tick or sync.
 
     Returns:
@@ -376,7 +400,7 @@ def _note(repo: str, kind: PoolKind, slot: pools.Slot, ref: str) -> str | None:
             "a failed seeding holds it, counted as busy: remove the file seeding collided with, then "
             f"`canopy workspace release {repo} {ref}`"
         )
-    if slot.lease_id and (held := _held_note(repo, slot, ref)) is not None:
+    if slot.lease_id and (held := _held_note(repo, slot, ref, untidied=untidied)) is not None:
         return held
     if slot.status == pool.DIRTY:
         return (
@@ -387,7 +411,7 @@ def _note(repo: str, kind: PoolKind, slot: pools.Slot, ref: str) -> str | None:
     return None
 
 
-def _held_note(repo: str, slot: pools.Slot, ref: str) -> str | None:
+def _held_note(repo: str, slot: pools.Slot, ref: str, *, untidied: bool) -> str | None:
     """What frees a leased `slot`, by who holds its lease: a sync, the operator's desk, or a run no longer running.
 
     Returns:
@@ -397,6 +421,11 @@ def _held_note(repo: str, slot: pools.Slot, ref: str) -> str | None:
         return "held by a sync that did not finish; the next `canopy workspace sync` returns it"
     if (key := checkouts.key_of(slot.lease_holder)) is not None:
         return f"held by your desk for {key}, on its branch; `canopy desk {key} --close` returns it"
+    if slot.canopy_key is not None and untidied:
+        return (
+            "its run has ended, but canopy could not tidy it, so it stays leased for you: canopy.log says why. Put "
+            f"that right, and the next tick returns it, or `canopy workspace release {repo} {ref}` does now"
+        )
     if slot.canopy_key is not None:
         return (
             f"no running run holds this lease; `canopy workspace release {repo} {ref}` returns it now, as the next "

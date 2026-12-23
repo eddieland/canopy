@@ -709,7 +709,7 @@ open item is never notified twice, and an item that returns after going away is 
   records the status; the ticket goes to attention (§14). A run that prints nothing for `runtime.stall_minutes`, when
   set, is ended as a timeout, its note naming the silence rather than the timeout; one whose spend passes
   `runtime.max_run_cost_usd` likewise, its note naming what it spent.
-- Stale lease without a run: returned in reconcile.
+- Stale lease without a run: returned in reconcile, tidied first; one that cannot be is kept (§8 step 6).
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer
   does not run, and the item of that name stays until a tick ends otherwise (§6 step 5).

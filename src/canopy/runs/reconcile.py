@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Final, assert_never
 from canopy.core import cards, conversation, db, dead_runs, definitions, pool, pools, workspace
 from canopy.core.vocab import PoolKind, RunStatus
 from canopy.infra import cwds, logs, procs
-from canopy.runs import desks, dispatch, epic_runs, task_run, tasks, tidy
+from canopy.runs import desks, dispatch, ended_slots, epic_runs, task_run, tasks, tidy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -56,7 +56,7 @@ class Reconciled:
 
 
 def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
-    """Close runs whose process is gone and return canopy leases no running run holds.
+    """Close runs whose process is gone and return canopy leases no running run holds, except a slot canopy cannot tidy.
 
     A repository in the map with no clone has no pool to read; the tick raises `repo_missing` for it instead.
 
@@ -92,7 +92,7 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
     held |= {s.lease_id for r in plan_runs for s in epic_runs.slots_of(ctx.conn, r.id)}
     leased: dict[str, list[pools.Slot]] = {}
     for name, pool_, slots in found:
-        still = _return_stale(log, name, pool_, slots, held=held, returned=returned)
+        still = _return_stale(ctx, log, name, pool_, slots, held=held, returned=returned)
         leased.setdefault(name, []).extend(still)
     in_use = {r.ticket_key for r in running} | {epic_runs.desk_key(r.epic_id) for r in plan_runs}
     for desk in desks.prune(ws.root, in_use):
@@ -298,6 +298,7 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
 
 
 def _return_stale(
+    ctx: Context,
     log: logs.TickAdapter,
     name: str,
     pool_: pools.Pool,
@@ -307,6 +308,9 @@ def _return_stale(
     returned: AbstractSet[str],
 ) -> list[pools.Slot]:
     """Return repository `name`'s canopy leases in `pool_` that no running run holds.
+
+    One a run that has ended took is tidied first, and stays leased while it cannot be, for the operator (DESIGN §8
+    step 6).
 
     Returns:
         The slots still leased.
@@ -318,7 +322,13 @@ def _return_stale(
         if slot.canopy_key is None or slot.lease_id in held:
             leased.append(slot)
             continue
+        ended = ended_slots.find(ctx, slot.lease_id)
+        if ended is not None and not ended_slots.tidied(ctx, ended, log):
+            leased.append(slot)
+            continue
         outcome = pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+        if ended is not None:
+            ended_slots.remove_objects(ctx, ended, log)
         log.warning(
             "canopy lease with no running worker; returned",
             extra={
