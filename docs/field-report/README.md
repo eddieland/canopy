@@ -79,7 +79,7 @@ Others, from the first pass, **unchecked** unless `PRIOR_ART.md` covers them:
   limits.
 - **Cloud agents** (Devin, Cursor, Codex, Jules, Factory, Amp, OpenHands, Rovo Dev, Sentry Seer): they run with your
   laptop closed, in a sandbox by default, and react to events in seconds. canopy takes minutes: a median of 5m22s from
-  an event to its run on 2026-12-21, before the steps in [EVENT_TO_RUN.md](../EVENT_TO_RUN.md) that shorten it.
+  an event to its run on 2026-12-21, before the steps in [EVENT_TO_RUN.md](../EVENT_TO_RUN.md) meant to shorten it.
 - **Gas Town:** many agents watching other agents, one of which merges. Its own README now sends users to a successor.
 
 This field moves fast. Terragon shut down in February 2026, and Ona's cloud wound down in October after OpenAI bought it
@@ -262,8 +262,8 @@ The ten in [REPORT_IDEAS.md](REPORT_IDEAS.md) are ranked there. Its first three 
   whose pages were then read, and Hacker News and Amp, whose pages were not.
 - **Not tried:** no tool was installed or run, Paseo included. "None found" means a search came up empty, not that a
   feature is missing.
-- **canopy's own data was not available here,** so no figure in this report comes from your journal. Ideas marked
-  "measure first" need it.
+- **canopy's own data was not available here,** so no figure in this report comes from your journal, except the
+  event-to-run time quoted from [EVENT_TO_RUN.md](../EVENT_TO_RUN.md). Ideas marked "measure first" need it.
 
 [autofix]: https://github.com/RoryDotGG/paseo-auto-fix
 [bob]: https://bob.ibm.com/docs/ide/features/bobalytics

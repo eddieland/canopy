@@ -129,8 +129,8 @@ whoever is working on them. Merge nothing.
 
 ## 6. Give M77 a turn signal and a strict ready list
 
-Size S. Changes a draft milestone only. M77's first stage is being built in open PRs, #2764 to #2767, and #2767 edits the
-same file, so settle those first.
+Size S. Changes a draft milestone only. M77's first stage is PRs #2764 to #2767: the first is merged, the rest are
+open, and #2767 edits the same file, so settle those first.
 
 ```text
 Improve the draft milestone docs/roadmap/M77-a-review-queue.md in eddieland/canopy with three ideas from other tools.
