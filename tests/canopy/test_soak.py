@@ -22,12 +22,20 @@ from tests.soak.events import Event, Step
 from tests.soak.world import World, opened
 
 SEEDS: Final = range(4)
+FILES: Final = Event("files")
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_a_short_plan_breaks_nothing(seed: int) -> None:
     played = machine.play(plan.draw(seed, 25))
     assert played.ok, str(played)
+
+
+def test_a_live_run_whose_pid_no_tick_recorded_breaks_nothing() -> None:
+    """The tick died between the spawn and the write, and the run goes on: the journal's NULL pid is not a death."""
+    steps = [Step((FILES,)), Step((Event("tick_dies", ("spawn",)), Event("worker", ("slow",)))), *[Step()] * 4]
+    held = machine.play(steps)
+    assert held.ok, str(held)
 
 
 def test_a_plan_is_the_same_each_time_it_is_played() -> None:
@@ -99,7 +107,6 @@ def _a_step_raises() -> AbstractContextManager[Any]:
     return mock.patch.object(phases, "derive", autospec=True, side_effect=ValueError("a bad row"))
 
 
-FILES = Event("files")
 SABOTAGED: Final = [
     pytest.param(
         _no_running_check,

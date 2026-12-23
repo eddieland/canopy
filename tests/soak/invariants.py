@@ -14,6 +14,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final, Literal
 
 from canopy.core import config
@@ -130,13 +131,12 @@ def no_run_outlives_its_process(world: World) -> Iterator[str]:
     # Only a tick that got through reconcile has closed them.
     if last is None or last.died is not None or last.status in ("none", "reconcile_failed", "error"):
         return
-    for row in rows(world, "SELECT id, pid, tick_id FROM runs WHERE status = 'running' ORDER BY id"):
-        proc = world.runner.children.get(row["pid"]) if row["pid"] is not None else None
-        # One the tick itself just started is alive, or the world killed it after the tick's reconcile.
-        if row["tick_id"] == last.tick_id:
-            continue
-        if proc is None or not proc.alive:
-            yield f"run {row['id']} is running in the journal, and its process (pid {row['pid']}) is gone"
+    # By its log, not its pid: a tick killed between a spawn and its write leaves a live run with no pid recorded.
+    alive = {proc.log_path for proc in world.runner.children.values() if proc.alive}
+    for row in rows(world, "SELECT id, log_path, tick_id FROM runs WHERE status = 'running' ORDER BY id"):
+        # One the tick itself just started may have been killed since, after the tick's reconcile.
+        if row["tick_id"] != last.tick_id and Path(row["log_path"]) not in alive:
+            yield f"run {row['id']} is running in the journal, and the process that logs to {row['log_path']} is gone"
 
 
 @invariant("journal: a run's row is closed whole, and an open one has ended nowhere")
