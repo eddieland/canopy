@@ -1177,7 +1177,7 @@ def _record_harness_items(
     """Record the attention items the harness raises itself, every tick their cause holds (DESIGN §14).
 
     `archive_unpushed` is what this tick's archive pass found not pushed, if anything (DESIGN §25), and `kept` the slots
-    its reconcile could not tidy, by repository (§8 step 6).
+    its reconcile could not tidy or return, by repository (§8 step 6).
     """
     for item in attention.from_runs(ctx.conn, labels=frozenset(ctx.config.tracker.labels)):
         _harness_item(ctx, tick_id, item.ticket_key, item.reason, item.detail)
@@ -1208,7 +1208,7 @@ def _record_harness_items(
 
 
 def _record_pool_items(ctx: Context, tick_id: int, kept: Mapping[str, Sequence[pools.Slot]]) -> None:
-    """Record the items the pools raise: upkeep that failed (§26), and `kept`, the slots not tidied (§8 step 6)."""
+    """Record the items the pools raise: upkeep that failed (§26), and `kept`, the slots not returned (§8 step 6)."""
     for failed in upkeep.failed_items(ctx):
         _harness_item(ctx, tick_id, None, upkeep.REASON, failed.detail, repo=failed.repo)
     for repo, slots in kept.items():
@@ -1223,8 +1223,8 @@ def _kept_detail(repo: str, slots: Sequence[pools.Slot]) -> str:
     """
     named = ", ".join(sorted(f"{s.name} ({s.path})" for s in slots))
     return (
-        f"canopy could not tidy {len(slots)} of the pool's slots after their runs, so they stay leased and no run can "
-        f"use them: {named}. canopy.log says why. Put that right and the next tick returns them, or run "
+        f"canopy could not tidy or return {len(slots)} of the pool's slots after their runs, so they stay leased and "
+        f"no run can use them: {named}. canopy.log says why. Put that right and the next tick returns them, or run "
         f"`canopy workspace release {repo} {min(s.name for s in slots)}`, which says how to give one up"
     )
 

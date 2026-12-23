@@ -290,3 +290,13 @@ def test_every_git_the_harness_runs_goes_through_hostgit() -> None:
         if isinstance(node, ast.Constant) and node.value == "git"
     ]
     assert found == []
+
+
+def test_a_nul_a_worker_wrote_names_no_directory(worktree_pool: tuple[Path, list[Path]]) -> None:
+    """Every read of the pool looks at these files, so one that raised would stop each tick."""
+    _, slots = worktree_pool
+    link = present(hostgit.read_link(slots[0]))
+    own = present(hostgit.own_git_dir(slots[0], link))
+    assert hostgit.own_git_dir(slots[0], b"gitdir: /a\0b/c\n") is None
+    (own / hostgit.COMMONDIR).write_bytes(b"/a\0b\n")
+    assert hostgit.commondir_moved(slots[0], link)

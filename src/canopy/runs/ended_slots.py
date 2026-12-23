@@ -99,14 +99,18 @@ def untidied(ctx: Context, lease_id: str) -> bool:
 def tidied(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> bool:
     """Tidy `slot` as its run would have, or find that nothing is left of it to tidy.
 
-    Nothing is left once the slot's directory is gone, as when the operator gives it up. git's own directory for it may
-    still name the run's objects, which would fail a `git gc` once they are removed, so it goes too. The caller holds
-    the dispatch lock, under which slots are leased, and has found the lease still holding the slot.
+    Nothing is left once the slot's directory is gone, as when the operator gives it up. One whose parent is gone too is
+    kept: the pool may be on a volume that is not mounted now. git's own directory for a slot that is gone may still
+    name the run's objects, which would fail a `git gc` once they are removed, so it goes too. The caller holds the
+    dispatch lock, under which slots are leased, and has found the lease still holding the slot.
 
     Returns:
         Whether it may be returned. If not, the log says why, and the slot is left leased.
     """
     if not slot.path.exists():
+        if not slot.path.parent.is_dir():
+            log.error("slot and the directory that holds it are not there; slot kept", extra={**slot.fields})
+            return False
         if slot.link is not None and tidy.used(slot.objects):
             try:
                 hostgit.forget_gone(slot.path, slot.link)
