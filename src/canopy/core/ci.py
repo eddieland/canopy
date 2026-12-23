@@ -358,7 +358,11 @@ def not_ci(conn: sqlite3.Connection, roles: CheckRoles, prs: Iterable[str]) -> d
         Their names, by PR URL, as a container a name is tested against; none for a PR no unit has, or whose
         repository the map does not have.
     """
-    units = records.view(_UnitPr).from_("ticket_units").where_in("pr_url", tuple(prs)).all(conn)
+    # One parameter for the PRs, not one each: a long window may list more than SQLite takes.
+    urls = json.dumps(list(prs))
+    units = (
+        records.view(_UnitPr).from_("ticket_units").where("pr_url IN (SELECT value FROM json_each(?))", urls).all(conn)
+    )
     by_repo: dict[str | None, _Remembered] = {}
     for unit in units:
         if unit.repo not in by_repo:
