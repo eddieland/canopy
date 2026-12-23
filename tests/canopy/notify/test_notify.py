@@ -846,6 +846,7 @@ def test_a_json_message_links_each_subject_to_its_page_in_the_web_ui() -> None:
         Item(f"pr:{pr}", "review_requested", "d", since),
         Item(None, "repo_missing", "d", since, repo="web"),
         Item("epic:2", "plan_review", "d", since),
+        Item("exploration:4", "exploration_stuck", "d", since),
     ]
     events = [
         message.Event(1, "run.started", since, {"ticket": "PROJ-1", "run": 3}),
@@ -870,6 +871,7 @@ def test_a_json_message_links_each_subject_to_its_page_in_the_web_ui() -> None:
         f"{UI}pull-requests/pr?url=https%3A%2F%2Fgithub.test%2Fo%2Fr%2Fpull%2F7",
         f"{UI}attention",
         f"{UI}epics/2/plan",
+        f"{UI}tasks/explorations/4",
     ]
     # An event's own field named `ui` is dropped: the link is canopy's.
     assert [e["ui"] for e in body["events"]] == [

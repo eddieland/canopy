@@ -127,6 +127,8 @@ _PR: Final = "pr:"
 _TASK: Final = "task:"
 #: An epic's item (DESIGN §43): its plan waiting on the operator, read on the epic's plan page.
 _EPIC: Final = "epic:"
+#: An exploration's item (DESIGN §47): it speaks up, and is read on the exploration's page.
+_EXPLORATION: Final = "exploration:"
 _SOURCES: Final[dict[str, MessageSource]] = {
     "worker": "worker",
     "operator": "operator",
@@ -151,8 +153,9 @@ def attention(backend: Backend, ctx: Context) -> list[AttentionItem]:
     it is listed with that ticket's items.
 
     Returns:
-        One item per entry, its subject split into a ticket key, a chore name, a PR, a task's or an epic's id, or a
-        run's or a review's id, with the ticket's title, and its detail without control characters.
+        One item per entry, its subject split into a ticket key, a chore name, a PR, a task's, an epic's, or an
+        exploration's id, or a run's or a review's id, with the ticket's title, and its detail without control
+        characters.
     """
     items = backend.attention(ctx)
     found: list[AttentionItem] = []
@@ -164,7 +167,8 @@ def attention(backend: Backend, ctx: Context) -> list[AttentionItem]:
         epic = _numbered(key, _EPIC)
         run = _numbered(key, cards.RUN_PREFIX)
         review = _numbered(key, cards.REVIEW_PREFIX)
-        named = (chore, pr, task, epic, run, review)
+        exploration = _numbered(key, _EXPLORATION)
+        named = (chore, pr, task, epic, exploration, run, review)
         ticket = key if key is not None and all(n is None for n in named) else None
         if run is not None or review is not None:
             ticket = _asked_about(ctx.conn, run, review)
@@ -184,6 +188,7 @@ def attention(backend: Backend, ctx: Context) -> list[AttentionItem]:
                 pr=pr,
                 task=task,
                 epic=epic,
+                exploration=exploration,
                 run=run,
                 review=review,
             ),

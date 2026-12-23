@@ -199,6 +199,10 @@ REQUIRED_REVIEWER: Final = ("PR_URL", "SHA", "CHECKOUT")
 #: A one-off task's prompt (DESIGN §36). An override must still carry the operator's text and the branch it may push.
 TASK: Final = "task.md"
 REQUIRED_TASK: Final = ("TASK", "BRANCH")
+#: An exploration round's prompt (DESIGN §47), and the placeholders an override must still carry: the operator's
+#: question and advice, the brief in force, the sources, and the duties the round's result is held to.
+EXPLORATION: Final = "exploration.md"
+REQUIRED_EXPLORATION: Final = ("QUESTION", "ADVICE", "BRIEF", "LEDGER", "SOURCES", "REFUTE", "PRUNE", "RESULT")
 #: An epic's plan's prompt (DESIGN §43), and the placeholders it must use: the operator's goal, the repositories
 #: it covers, and the file it writes, without which canopy finds no plan.
 EPIC_PLAN: Final = "epic-plan.md"
@@ -1363,6 +1367,18 @@ def render_task(
     standing = (REQUIRED_STANDING,) if config.paths.instructions_read("worker") is not None else ()
     required = (*REQUIRED_TASK, *pr_skill, *noticed, *attached)
     return render(config, TASK, values, required=required, one_of=(*standing, _required_attribution(config)))
+
+
+def render_exploration(config: Config, values: Mapping[str, str | None]) -> str:
+    """Return an exploration round's prompt (DESIGN §47) with every `{{NAME}}` replaced from `values`.
+
+    It must carry `REQUIRED_EXPLORATION`. A round is canopy's chore agent on a prompt canopy writes: no standing
+    instructions, notice, or persona reaches it, only the exploration's own question and advice.
+
+    Returns:
+        The rendered prompt.
+    """
+    return render(config, EXPLORATION, values, required=REQUIRED_EXPLORATION)
 
 
 def render_reviser(

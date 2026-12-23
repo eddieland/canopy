@@ -30,12 +30,13 @@ MAX_LINES: Final = 20
 STALE_EVENTS: Final = timedelta(hours=24)
 _DONE_LISTED: Final = 10
 #: The attention list's subjects that are not tickets: a chore, by `chore:<name>`, a PR, by `pr:<url>`, a one-off
-#: task, by `task:<id>`, which has no page of its own yet (DESIGN §36), and an epic, by `epic:<id>`, whose one item is
-#: its plan waiting on the operator (§43).
+#: task, by `task:<id>`, which has no page of its own yet (DESIGN §36), an epic, by `epic:<id>`, whose one item is
+#: its plan waiting on the operator (§43), and an exploration, by `exploration:<id>`, as it speaks up (§47).
 _CHORE: Final = "chore:"
 _PR: Final = "pr:"
 _TASK: Final = "task:"
 _EPIC: Final = "epic:"
+_EXPLORATION: Final = "exploration:"
 #: How a `ci.flaky` event's `cause` reads in its line: the worker's estimate, so hedged.
 _CAUSES: Final = {
     FlakyCause.TEST: "likely a flaky test",
@@ -203,7 +204,7 @@ def _flaky_line(f: Mapping[str, object]) -> str:
 
 
 def item_page(ui: str | None, ticket_key: str | None) -> str | None:
-    """The web UI's page for an attention item's subject: its ticket's, chore's, PR's, or epic's plan's, else the list.
+    """The web UI's page for an attention item's subject: its ticket's, chore's, PR's, epic's plan's, or exploration's.
 
     Returns:
         The page's URL under `ui`, or None when `ui` is None.
@@ -216,6 +217,8 @@ def item_page(ui: str | None, ticket_key: str | None) -> str | None:
         return page(ui, "pull-requests", "pr", query=ticket_key.removeprefix(_PR))
     if ticket_key.startswith(_EPIC):
         return page(ui, "epics", ticket_key.removeprefix(_EPIC), "plan")
+    if ticket_key.startswith(_EXPLORATION):
+        return page(ui, "tasks", "explorations", ticket_key.removeprefix(_EXPLORATION))
     return page(ui, "tickets", ticket_key)
 
 

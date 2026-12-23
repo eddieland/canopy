@@ -43,7 +43,8 @@ const REVIEW_DRAFT_REASONS = new Set(['review_waiting', 'review_unsettled'])
 // go-ahead (D089), an unlisted author's comment on an artifact to send on (§38), a review's rebuttal of a worker's
 // decline or its late finding (DESIGN §21), a plan to approve (§25), one that departs from its epic's, or one to
 // approve again once its epic's plan changed (§43), the replies a run drafted (§29), or a review's draft (§34), a
-// flaky check to rerun (§23), or a running run's question in its progress (§41).
+// flaky check to rerun (§23), a running run's question in its progress (§41), or an exploration that is stuck until
+// they advise it (§47).
 const WAITING = new Set([
     'awaiting_reply',
     'flaky_rerun',
@@ -55,6 +56,7 @@ const WAITING = new Set([
     'plan_review',
     'epic_changed',
     'epic_drift',
+    'exploration_stuck',
     'drafts_waiting',
     ...REVIEW_DRAFT_REASONS,
 ])

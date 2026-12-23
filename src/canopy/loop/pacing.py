@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import chore_view, db, notice
+from canopy.core import chore_view, db, exploration_rounds, explorations, notice
 from canopy.core.items import subject
 from canopy.core.vocab import TickStatus
 from canopy.loop import attention
@@ -172,6 +172,7 @@ def _nothing_since(ctx: Context, read_at: str, message_id: int) -> bool:
         and not db.granted_after(ctx.conn, read_at)
         and not notice.moved_after(ctx.conn, read_at)
         and not tasks.moved_after(ctx.conn, read_at)
+        and not explorations.moved_after(ctx.conn, read_at)
         and not review_requests.made_after(ctx.conn, read_at)
     )
 
@@ -190,7 +191,9 @@ def gate(ctx: Context, now: datetime) -> datetime | None:
     dues = [d for s in chore_view.states(ctx.conn, ctx.config, ctx.workspace) if (d := s.due_at(now)) is not None]
     lapse = notice.lapses(ctx.conn, now)
     settles = settle.next_settle(ctx.conn, ctx.config, now)
-    later = [t for t in (lapse, settles) if t is not None]
+    # An open exploration's next round, only while rounds may start at all (DESIGN §47).
+    rounds = exploration_rounds.next_due(ctx.conn, now) if ctx.config.capacity.max_explorations > 0 else None
+    later = [t for t in (lapse, settles, rounds) if t is not None]
     return min((t for t in (*cooldowns, *dues, *later) if t > now), default=None)
 
 

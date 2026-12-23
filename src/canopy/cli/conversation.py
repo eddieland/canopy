@@ -425,8 +425,8 @@ def cmd_stop(click_ctx: click.Context, ref: str, *, now: bool, wrap_up: bool) ->
     --now ends it: its processes are killed, its slots returned, and it ends `stopped`. With --wrap-up, a ticket's
     running run is told on its next tool call to keep its work (commit and push it), report its result, and start
     nothing new; it ends on its own, or at its timeout if it goes on. A PR's review request ends; a review of it
-    already running finishes. An exploration (`exploration:N`) starts no round again; a round already running
-    finishes.
+    already running finishes. An exploration (`exploration:N`) starts no round again, and a round of it that is
+    running is ended as it is.
     """
     _operator("stop")
     subject = _ref(ref, "stop")

@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 CONFIG_DIR: Final = ".opencode"
 _AGENT_PATTERNS: Final = ("agent/**/*.md", "agents/**/*.md", "mode/*.md", "modes/*.md")
 _CONFIG_FILES: Final = ("opencode.json", "opencode.jsonc")
+#: The names of the files the runtime reads as its config or as instructions to its agent, wherever it finds one,
+#: in lowercase: a copy of a file under one of these names is never put where an agent starts (DESIGN §47).
+READ_NAMES: Final = frozenset({*_CONFIG_FILES, "agents.md", "claude.md", "context.md"})
 #: A key named `canopy`, or `canopy` and more, in a JSON config file: how one names an MCP server of canopy's, `canopy`
 #: for the overseer's or `canopy_run`, `canopy_git`, and the rest for the other agents' (DESIGN §27). OpenCode names a
 #: server's tool `<server>_<tool>` with every character outside `[A-Za-z0-9_-]` made `_` (`servers.tool_name`), so a

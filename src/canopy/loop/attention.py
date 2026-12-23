@@ -53,6 +53,7 @@ from canopy.core import (
     epic_changes,
     epic_findings,
     epic_merges,
+    exploration_items,
     hides,
     kept_items,
     memory,
@@ -193,6 +194,7 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         epic_runs.FAILED_REASON,
         artifact_authority.REASON,
         cards.REASON,
+        *exploration_items.REASONS,
     },
 )
 #: What the harness records itself, so the overseer does not, and the state block does not list to it.
@@ -535,9 +537,9 @@ def _raised(ctx: Context) -> list[Item]:
     `review_waiting` and `review_unsettled`, gone once the operator publishes or a read settles it (§34). An item
     about a ticket's next step in the queue is left out while the ticket is out of it (`_dequeued`), and listed again
     should it come back while its cause holds. So do a
-    task's `awaiting_reply` and `task_ticket_unrecorded`, which no tick records (DESIGN §36), and an epic's
-    `plan_review` (§43). An item about a PR whose latest review is `high` impact, or about its ticket, comes before the
-    rest (§21), so a notification lists it first.
+    task's `awaiting_reply` and `task_ticket_unrecorded`, which no tick records (DESIGN §36), an epic's
+    `plan_review` (§43), and what an exploration raises as it speaks up (§47). An item about a PR whose latest review
+    is `high` impact, or about its ticket, comes before the rest (§21), so a notification lists it first.
     """
     configured = set(chore_view.configured(ctx.config, ctx.workspace))
     dequeued = _dequeued(ctx.conn)
@@ -566,7 +568,8 @@ def _raised(ctx: Context) -> list[Item]:
     unrecorded = [_unrecorded_item(u) for u in task_tickets.unrecorded(ctx.conn)]
     plans = epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
     plans += epic_runs.failed_items(ctx.conn, ctx.config)
-    return _high_first(ctx.conn, items) + waiting + unrecorded + plans + findings
+    explored = exploration_items.items(ctx.conn)
+    return _high_first(ctx.conn, items) + waiting + unrecorded + plans + explored + findings
 
 
 def _dequeued(conn: sqlite3.Connection) -> frozenset[str]:

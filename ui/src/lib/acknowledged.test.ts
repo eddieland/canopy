@@ -100,4 +100,18 @@ describe('answered', () => {
             expect(answered(unrecorded, mockTickets, tasks({ standing: 'stopped' }))).toBe(false)
         })
     })
+
+    it('is never what an exploration raises, which goes once the journal says it was read or advised', () => {
+        const spoke = {
+            ...item,
+            id: 'e3',
+            subject: 'exploration:3',
+            ticket_key: null,
+            ticket_title: null,
+            exploration: 3,
+        }
+        for (const reason of ['exploration_changed', 'exploration_stuck', 'exploration_ended']) {
+            expect(answered({ ...spoke, reason }, mockTickets, mockTasks)).toBe(false)
+        }
+    })
 })

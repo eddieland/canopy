@@ -198,10 +198,11 @@ cannot reach internal systems and require handing a vendor write access.
 ## 5. Components
 
 The harness is one Python package, `canopy`, in layered subpackages (D041). Top to bottom: `__main__`; `cli`; `loop`;
-`serve`; the features, `runs`, `setup`, `chores`, `notify`, `reviews`, and `memory`; `core`; `runtime`; `infra`. A
-module imports from its own package and lower layers only. Features never import each other; what two share moves down
-to `core`, and what only `cli`, `loop`, or `serve` read of a feature stays in it. `tests/canopy/test_layers.py`
-enforces this and fails on a module outside the packages it lists.
+`serve`; `explorations`; the features, `runs`, `setup`, `chores`, `notify`, `reviews`, and `memory`; `core`;
+`runtime`; `infra`. A module imports from its own package and lower layers only. Features never import each other;
+what two share moves down to `core`, and what only `cli`, `loop`, or `serve` read of a feature stays in it.
+`explorations` sits above the features because it is made of them: a round is a chore's run (§47).
+`tests/canopy/test_layers.py` enforces this and fails on a module outside the packages it lists.
 
 ```text
 canopy (harness, Python)
@@ -211,6 +212,9 @@ canopy (harness, Python)
                the overseer's verbs, which its MCP server serves as tools (§27)
   serve/       the web UI's server (§22, D079), above the features it shows; the only package that imports fastapi,
                starlette, uvicorn, or anyio
+  explorations/
+               the rounds of the operator's explorations (§47): their sources, their start, and the detached
+               _explore, above the features it reuses
   runs/        worker runs on tickets (§8) and the operator's tasks (§36): guards, leases, the detached _run and
                _task, reconcile
   chores/      the operator's recurring chores (§19)
