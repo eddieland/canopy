@@ -427,6 +427,28 @@ def test_objects_kept_with_a_slot_that_could_not_be_tidied_stay(
     assert not objects_of(canopy_env, run_id).exists()
 
 
+def test_the_objects_of_a_slot_treehouse_forgot_stay_after_a_close_cut_short(
+    canopy_env: CanopyEnv,
+    worktree_pool: tuple[Path, list[Path]],
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+) -> None:
+    """Moved away or on a volume not mounted, it may hold the only commits that name them: it did not go back."""
+    assert worktree_pool
+    run_id = dispatch(conn, InlineRunner())
+    sandboxed_worker_then_kill(canopy_env, conn, run_id, Path(slot_of(conn, run_id).slot_path))
+    lifelock = let_go_of_lifelock(canopy_env, run_id)
+    assert db.finish_run(conn, "runs", run_id, RunStatus.CRASHED, "{}")
+    state = json.loads(treehouse_state.read_text())
+    for listed in state["pools"].values():
+        listed["slots"] = []
+    treehouse_state.write_text(json.dumps(state))
+
+    reconciles(canopy_env)
+    assert tidy.used(objects_of(canopy_env, run_id))
+    assert not lifelock.exists()
+
+
 def test_a_slot_leased_again_since_a_close_was_cut_short_is_left_alone(
     canopy_env: CanopyEnv,
     worktree_pool: tuple[Path, list[Path]],

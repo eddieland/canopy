@@ -237,15 +237,16 @@ def _finish(
 ) -> None:
     """Finish closing `run`, which leased `slots`: remove what lies beside its log, its lifelock's file last.
 
-    Its objects go only once no slot is under a lease of its own; until then a slot may need them. A task's report is
-    kept from a slot only while the run's own lease holds it, since the slot may be another run's now. Slots are leased
-    under the dispatch lock, so it is held throughout. What cannot be read or removed is logged and left for the next
-    tick.
+    Its objects go only once every slot went back to its pool: until then a slot may need them, and for one the pool no
+    longer lists they stay, as it may hold the only commits that name them. A task's report is kept from a slot only
+    while the run's own lease holds it, since the slot may be another run's now. Slots are leased under the dispatch
+    lock, so it is held throughout. What cannot be read or removed is logged and left for the next tick.
     """
     log_path = Path(run.log_path)
     with lock.hold(ctx.dispatch_lock_path, wait=True):
         try:
-            held = [s for s in slots if any(s.lease_id == p.lease_id for p in ctx.pool_of(s.pool, s.repo).status())]
+            listed = [(s, ctx.pool_of(s.pool, s.repo).status()) for s in slots]
+            held = [s for s, there in listed if any(s.lease_id == p.lease_id for p in there)]
             # A worker's and a task's run keep one beside their log.
             cards.remove_answers(log_path.with_suffix(".answers"))
             for slot in held:
@@ -253,7 +254,8 @@ def _finish(
                     if slot.report_sha256 is None:
                         task_run.keep_report(ctx, slot, log)
                     task_run.drop_report(slot, log)
-            ended = ended_slots.find(ctx, slots[0].lease_id) if slots and not held else None
+            back = all(pools.gone_back(there, Path(s.slot_path), s.lease_id) for s, there in listed)
+            ended = ended_slots.find(ctx, slots[0].lease_id) if slots and back else None
             if ended is not None:
                 ended_slots.remove_objects(ctx, ended, log)
         except (pools.PoolError, OSError) as e:
@@ -262,7 +264,7 @@ def _finish(
         procs.drop_lifelock(log_path)
     log.warning(
         "finished closing a run whose close was cut short",
-        extra={**fields, "still_leased": [s.slot_path for s in held]},
+        extra={**fields, "still_leased": [s.slot_path for s in held], "slots_back": back},
     )
 
 
