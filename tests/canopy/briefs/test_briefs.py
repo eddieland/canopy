@@ -20,8 +20,8 @@ from canopy.briefs import kept, page, result
 from canopy.briefs.kept import Mark
 from canopy.core import conversation, prompts
 from canopy.core.context import Context
-from tests.canopy.brief_helpers import QUOTE, conflict, report, source
-from tests.canopy.helpers import agent_runs, pool_statuses, told
+from tests.canopy.brief_helpers import QUOTE, conflict, objection, reading, report, source
+from tests.canopy.helpers import Script, agent_runs, pool_statuses, scripted, told
 from tests.canopy.review_helpers import head, reviewer_reports
 from tests.canopy.scenario_helpers import Scenario
 from tests.conftest import CanopyEnv, GitPool, git
@@ -40,6 +40,19 @@ def commit(reviewing: CanopyEnv, scenario: Scenario, git_pool: GitPool, tmp_path
     git("push", "--quiet", str(git_pool.origin), "HEAD:main", cwd=seed)
     scenario.configures("private", brief={"enabled": True})
     return head(git_pool)
+
+
+def has_second_reader(scenario: Scenario) -> None:
+    """Turn briefs and their second reader on, and have the reviewer's command pass the title that tells them apart."""
+    command = "env OPENCODE_CONFIG_DIR={definitions_dir} agent run --agent canopy-reviewer --format json"
+    scenario.configures(runtime={"review_cmd": f"{command} --title={{title}} {{prompt}}"})
+    scenario.configures("private", brief={"enabled": True, "second_reader": True})
+
+
+def second_reports(reported: object, *commands: list[str]) -> Script:
+    """Until the block ends, a brief's second reader, whose session's title says so first, reports `reported`."""
+    result = reported if isinstance(reported, str) else json.dumps(reported)
+    return scripted("REVIEWER", {"FOR": json.dumps({"second": {"RESULT": result, "COMMANDS": json.dumps(commands)}})})
 
 
 def saved(env: CanopyEnv, number: int = 1) -> dict[str, Any]:
@@ -121,6 +134,78 @@ def test_a_quote_only_the_harness_can_look_for_marks_its_claim_unsupported(scena
         printed = scenario.operator("brief", "run")
     assert "It ran five times before. [unsupported]" in printed.out
     assert "quote not found: the commit does not say it" in " ".join(printed.out.split())
+
+
+def test_a_second_reader_checks_the_brief_before_it_is_shown(
+    scenario: Scenario,
+    commit: str,
+    treehouse_state: Path,
+    agent_log: Path,
+) -> None:
+    del commit
+    has_second_reader(scenario)
+    lowered = {"basis": "inferred", "why": "The line sets a number; the loop is elsewhere."}
+    found = reading(W1=lowered, S2=objection("A1", "An import can run twice", "brief"), Q1=objection())
+    with (
+        reviewer_reports(report()),
+        second_reports(
+            found,
+            ["cat", "brief.json", "checkout/app.py"],
+            ["cat", "../brief.json"],
+        ),
+    ):
+        printed = scenario.operator("brief", "run", "--about", "I own this from Monday.")
+
+    shown = " ".join(printed.out.split())
+    assert "It tries each call three times. [inferred] SECOND READER, it holds, with less behind it" in shown
+    assert '"What would sink it is an import that runs twice." SECOND READER, it says too much: Only a' in shown
+    assert "checked each of its 8 parts: 6 hold, 2 say too much." in shown
+    assert json.loads(scenario.operator("brief", "show", "1", "--json").out)["marks"]["W1"] == "inferred"
+    assert "the second reader quotes" not in scenario.operator("brief", "show", "1", "W1").out
+
+    first, checked = agent_runs(agent_log)
+    assert checked["argv"][checked["argv"].index("--agent") + 1] == "canopy-reviewer"
+    assert checked["cwd"] == first["cwd"]
+    [read, while_reading] = checked["commands"]
+    # A run stopped here leaves the brief, saying that nobody checked it.
+    assert json.loads(while_reading["stdout"])["second_reading"]["note"] == "canopy stopped before the reading ended"
+    assert '"It tries each call three times."' in read["stdout"]
+    assert read["stdout"].endswith(f"{QUOTE}\n")
+    assert "I own this from Monday." in told(checked)
+    assert not Path(checked["cwd"]).exists()
+    assert pool_statuses(treehouse_state) == ["available", "available"]
+
+
+@pytest.mark.parametrize(
+    ("reported", "status", "why"),
+    [
+        ({"status": "failed", "summary": "The checkout is empty."}, "failed", "The checkout is empty."),
+        (reading(W1=objection(quote="RETRIES = 5")), "unknown", "the second reader"),
+        ("not json", "unknown", "the second reader"),
+    ],
+)
+def test_a_brief_stands_when_its_second_reader_does_not_finish(
+    scenario: Scenario,
+    commit: str,
+    reported: object,
+    status: str,
+    why: str,
+) -> None:
+    del commit
+    has_second_reader(scenario)
+    with reviewer_reports(report()), second_reports(reported):
+        printed = scenario.operator("brief", "run")
+    assert "It tries each call three times. [fact]" in printed.out
+    assert f"its run ended {status}, so nobody has: {why}" in " ".join(printed.out.split())
+    assert saved(scenario.env)["second_reading"]["status"] == status
+
+
+def test_a_brief_that_failed_has_no_second_reader(scenario: Scenario, commit: str, agent_log: Path) -> None:
+    del commit
+    has_second_reader(scenario)
+    with reviewer_reports({"status": "failed", "summary": "The checkout is empty."}):
+        scenario.operator("brief", "run", code=1)
+    assert len(agent_runs(agent_log)) == 1
 
 
 def test_briefs_are_off_until_the_operator_turns_them_on(scenario: Scenario, agent_log: Path) -> None:
@@ -216,6 +301,28 @@ def test_an_item_in_depth(snapshot: SnapshotAssertion) -> None:
     assert "\n\n===\n\n".join("\n".join(page.item(brief, ref) or []) for ref in ("W1", "A1", "U1")) == snapshot
 
 
+def test_a_brief_its_second_reader_objects_to(snapshot: SnapshotAssertion) -> None:
+    found = reading(
+        S2=objection("A1", "An import can run twice", "brief"),
+        W1={"basis": "inferred", "why": "The line sets a number; the loop is elsewhere."},
+        A1={**objection(), "verdict": "wrong", "why": "A unique index refuses the second.\u202e"},
+        U1={"verdict": "cannot tell", "why": "Only the owner knows."},
+        Q1=objection(),
+    )
+    second_reading = kept.Second(status=kept.Status.DONE, reading=kept.second.Reading.model_validate(found))
+    brief = _brief().model_copy(update={"second_reading": second_reading})
+    assert "\n".join([*page.page(brief), "", "===", "", *(page.item(brief, "A1") or [])]) == snapshot
+
+
+def test_a_second_reader_lowers_a_mark_and_never_raises_one() -> None:
+    found = kept.second.Reading.model_validate(
+        reading(W1={"basis": "guess", "why": "Its name."}, D1={"basis": "fact"}),
+    )
+    second_reading = kept.Second(status=kept.Status.DONE, reading=found)
+    marks = _brief().model_copy(update={"second_reading": second_reading}).marks()
+    assert (marks["W1"], marks["D1"]) == (Mark.GUESS, Mark.GUESS)
+
+
 def test_a_brief_hides_nothing_an_agent_wrote(scenario: Scenario) -> None:
     del scenario
     brief = _brief(summary="All is\u200b well.\u202e")
@@ -262,3 +369,19 @@ def test_the_brief_prompt(ctx: Context, markdown_snapshot: SnapshotAssertion) ->
     assert not [
         line for line in bare.splitlines() if line in {"## What the operator said", "## Tickets", "## Documents"}
     ]
+
+
+def test_the_second_readers_prompt(ctx: Context, markdown_snapshot: SnapshotAssertion) -> None:
+    values = {
+        "TRACKER_PROVIDER": "jira",
+        "TIMEOUT_MINUTES": "45",
+        "REPO": "api",
+        "SHA": "a" * 40,
+        "CHECKOUT": "/briefs/3/run/checkout",
+        "BASE": "main",
+        "BRIEF": "/briefs/3/run/brief.json",
+        "ABOUT": "I own this from Monday.",
+        "TICKETS": "- PROJ-1",
+        "DOCUMENTS": "- `/briefs/3/run/documents/design.md`",
+    }
+    assert prompts.render_brief(ctx.config, values, second=True) == markdown_snapshot

@@ -3,7 +3,8 @@
 The operator starts one, in the foreground, and only with `brief.enabled`. The agent is the reviewer's, which has no
 tool that writes (`core.readers`): it reads the checkout, its history, the tickets named, and copies of the documents
 attached, and what it reports is the brief. canopy looks for each quote while the agent runs (`result.check`) and once
-more when it has ended, so what a brief says of its quotes is the harness's own finding.
+more when it has ended, so what a brief says of its quotes is the harness's own finding. With `brief.second_reader`,
+the same agent runs again, on what the first reported and in the same slot, and says of each item whether it holds.
 
 A brief records nothing in the journal, and nothing the loop reads changes: no run, attention item, notification, or
 spend comes of one. Its slot is leased as `HOLDER`, a free one or none, and counts against no limit of the loop's; it
@@ -22,8 +23,8 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import ValidationError
 
-from canopy.briefs import kept, result, sources
-from canopy.briefs.kept import Brief, Status
+from canopy.briefs import kept, result, second, sources
+from canopy.briefs.kept import Brief, Second, Status
 from canopy.core import agent_env, agent_models, db, definitions, prompts, readers, run_result
 from canopy.infra import lock, logs, procs
 from canopy.runtime import stdout
@@ -42,10 +43,14 @@ MAX_DOCUMENTS: Final = 8
 MAX_DOCUMENT_BYTES: Final = 256 * 1024
 #: What the run is called to its agent's tools: no review's name, so it keeps no card and is asked nothing (§41).
 _RUN_PREFIX: Final = "brief-"
-#: In a brief's own directory: the agent's working directory while it runs, and what it was sent and printed.
+#: In a brief's own directory: the agents' working directory while they run, and what each was sent and printed.
 _CWD: Final = "run"
 _PROMPT_FILE: Final = "prompt.md"
 _LOG_FILE: Final = "agent.log"
+_SECOND_PROMPT_FILE: Final = "second-prompt.md"
+_SECOND_LOG_FILE: Final = "second-agent.log"
+#: In the agents' working directory: the brief as its second reader is given it.
+_GIVEN_FILE: Final = "brief.json"
 
 
 class BriefError(Exception):
@@ -113,12 +118,14 @@ def planned(ctx: Context, wanted: Order) -> list[str]:
     Returns:
         A few lines.
     """
+    minutes = f"{ctx.config.brief.timeout_minutes} minutes"
+    more = ", and a second reader as many" if ctx.config.brief.second_reader else ""
     return [
         f"would brief {wanted.repo.name} at the head of its default branch, in a free slot of its pool",
         f"about: {wanted.about or 'running and changing it as it stands'}",
         f"tickets: {', '.join(wanted.tickets) or 'none'}",
         f"documents: {', '.join(name for name, _ in wanted.documents) or 'none'}",
-        f"the agent, the reviewer's, has {ctx.config.brief.timeout_minutes} minutes; nothing was started",
+        f"the agent, the reviewer's, has {minutes}{more}; nothing was started",
     ]
 
 
@@ -227,10 +234,17 @@ def _written(ctx: Context, wanted: Order, lease: pools.Lease) -> Brief:
         readers.own_dir(ctx, cwd, slot, "a brief")
         for root in (documents, cwd / kept.DOCUMENTS_DIR):
             _write_documents(root, wanted.documents)
-        prompt = _prompt(ctx, brief, cwd)
-        logs.write_private(where / _PROMPT_FILE, prompt)
-        done = _agent(ctx, brief, prompt, slot, where)
-        brief = _ended(ctx, brief, done, slot, documents if wanted.documents else None)
+        attached = documents if wanted.documents else None
+        looked_in = result.Where(checkout=slot, documents=cwd / kept.DOCUMENTS_DIR if attached else None)
+        title = f"brief of {brief.repo}"
+        role = _Role(title, _PROMPT_FILE, _LOG_FILE, result.CONTRACT, result.WHERE_ENV, looked_in)
+        done = _agent(ctx, brief, role, _prompt(ctx, brief, cwd), where)
+        brief = _ended(ctx, brief, done, slot, attached)
+        if ctx.config.brief.second_reader and brief.status is Status.DONE and brief.report is not None:
+            # Kept first, saying it is unchecked, so a run stopped in its second reading leaves a brief that owns to it.
+            unended = Second(status=Status.UNKNOWN, note="canopy stopped before the reading ended")
+            kept.save(ctx.state_dir, brief.model_copy(update={"second_reading": unended}))
+            brief = brief.model_copy(update={"second_reading": _second(ctx, brief, brief.report, slot, where)})
     except readers.Unreadable as e:
         brief = brief.model_copy(update={"status": Status.FAILED, "note": str(e)})
     except (
@@ -254,7 +268,12 @@ def _write_documents(root: Path, documents: Sequence[tuple[str, str]]) -> None:
         logs.write_private(root / name, text)
 
 
-def _prompt(ctx: Context, brief: Brief, cwd: Path) -> str:
+def _prompt(ctx: Context, brief: Brief, cwd: Path, *, given: Path | None = None) -> str:
+    """The prompt of the agent that writes the brief, or with `given`, of the one that checks the brief in that file.
+
+    Returns:
+        The rendered prompt.
+    """
     return prompts.render_brief(
         ctx.config,
         {
@@ -268,34 +287,49 @@ def _prompt(ctx: Context, brief: Brief, cwd: Path) -> str:
             "ABOUT": brief.about or None,
             "TICKETS": "\n".join(f"- {key}" for key in brief.tickets) or None,
             "DOCUMENTS": "\n".join(f"- `{cwd / kept.DOCUMENTS_DIR / name}`" for name in brief.documents) or None,
+            **({"BRIEF": str(given)} if given is not None else {}),
         },
+        second=given is not None,
     )
 
 
-def _agent(ctx: Context, brief: Brief, prompt: str, slot: Path, where: Path) -> procs.Result:
-    """Run the agent, its output kept in the brief's directory.
+@dataclass(frozen=True)
+class _Role:
+    """What one of a brief's two agents is run for, and where what it was sent and printed is kept."""
+
+    title: str
+    prompt_file: str
+    log_file: str
+    contract: run_result.Contract
+    #: The variable its server reads `looked_in` from, to hold its report to the sources.
+    where_env: str
+    looked_in: result.Where
+
+
+def _agent(ctx: Context, brief: Brief, role: _Role, prompt: str, where: Path) -> procs.Result:
+    """Run an agent in `role`, its prompt and output kept in the brief's directory, `where`.
 
     Returns:
         Its finished process.
     """
+    logs.write_private(where / role.prompt_file, prompt)
     process = readers.reader(
         ctx,
         prompt,
-        slot,
+        role.looked_in.checkout,
         models=None,
-        title=f"brief of {brief.repo}",
+        title=role.title,
         repo=brief.repo,
         run=f"{_RUN_PREFIX}{brief.number}",
-        reports=result.CONTRACT.asked(),
+        reports=role.contract.asked(),
     )
-    looked_in = result.Where(checkout=slot, documents=where / _CWD / kept.DOCUMENTS_DIR if brief.documents else None)
-    with logs.open_private(where / _LOG_FILE) as out:
+    with logs.open_private(where / role.log_file) as out:
         out.write("--- agent stdout ---\n")
         out.flush()
         done = ctx.runner.run(
             process.argv,
             cwd=where / _CWD,
-            env={**process.env, result.WHERE_ENV: looked_in.model_dump_json()},
+            env={**process.env, role.where_env: role.looked_in.model_dump_json()},
             stdin=process.stdin,
             timeout=ctx.config.brief.timeout_minutes * 60,
             unset=agent_env.unset(os.environ),
@@ -312,11 +346,9 @@ def _ended(ctx: Context, brief: Brief, done: procs.Result, slot: Path, documents
     Returns:
         `brief`, with how it ended, what it cost, if its runtime said, and the report.
     """
-    usage = stdout.read(done.stdout, version=ctx.config.runtime.version).usage
-    cost = usage.cost_usd if usage is not None else None
+    cost = _cost(ctx, done)
     if done.timed_out:
-        limit, stall = ctx.config.brief.timeout_minutes, ctx.config.runtime.stall_minutes
-        note = run_result.killed("the brief's agent", done, minutes=limit, stall_minutes=stall)
+        note = _timed_out(ctx, done, "the brief's agent")
         return brief.model_copy(update={"status": Status.TIMEOUT, "note": note, "cost_usd": cost})
     try:
         report = result.Report.model_validate_json(readers.reported(ctx, done, result.CONTRACT.asked()))
@@ -339,3 +371,44 @@ def _ended(ctx: Context, brief: Brief, done: procs.Result, slot: Path, documents
             "quotes": kept.checked(report, sources.Roots(slot, documents, commit)),
         },
     )
+
+
+def _second(ctx: Context, brief: Brief, report: result.Report, slot: Path, where: Path) -> Second:
+    """Have an agent that did not write `brief` check it. Whatever comes of that, the brief stands as it was written.
+
+    Returns:
+        How its run ended, and its reading when that is one of this brief.
+    """
+    cwd = where / _CWD
+    file, given = cwd / _GIVEN_FILE, second.given(report)
+    documents = cwd / kept.DOCUMENTS_DIR if brief.documents else None
+    looked_in = second.Where(checkout=slot, documents=documents, brief=file)
+    title = f"second reading of a brief of {brief.repo}"
+    role = _Role(title, _SECOND_PROMPT_FILE, _SECOND_LOG_FILE, second.CONTRACT, second.WHERE_ENV, looked_in)
+    try:
+        logs.write_private(file, given.model_dump_json(indent=1) + "\n")
+        done = _agent(ctx, brief, role, _prompt(ctx, brief, cwd, given=file), where)
+    except (prompts.PromptError, definitions.DefinitionsError, procs.ProcError, OSError) as e:
+        return Second(status=Status.CRASHED, note=f"{type(e).__name__}: {e}")
+    cost = _cost(ctx, done)
+    if done.timed_out:
+        return Second(status=Status.TIMEOUT, note=_timed_out(ctx, done, "the second reader"), cost_usd=cost)
+    try:
+        reading = second.Reading.model_validate_json(readers.reported(ctx, done, second.CONTRACT.asked()))
+    except ValidationError:
+        return Second(status=Status.UNKNOWN, note=f"the second reader {run_result.MISSING}", cost_usd=cost)
+    if reading.status != "done":
+        return Second(status=Status.FAILED, note=reading.summary, cost_usd=cost)
+    if found := second.faults(reading, given, sources.Roots(slot, documents)):
+        return Second(status=Status.UNKNOWN, note=f"its reading is not of this brief: {found[0]}", cost_usd=cost)
+    return Second(status=Status.DONE, cost_usd=cost, reading=reading)
+
+
+def _cost(ctx: Context, done: procs.Result) -> float | None:
+    usage = stdout.read(done.stdout, version=ctx.config.runtime.version).usage
+    return usage.cost_usd if usage is not None else None
+
+
+def _timed_out(ctx: Context, done: procs.Result, who: str) -> str:
+    limit, stall = ctx.config.brief.timeout_minutes, ctx.config.runtime.stall_minutes
+    return run_result.killed(who, done, minutes=limit, stall_minutes=stall)

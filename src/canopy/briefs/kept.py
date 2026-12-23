@@ -15,7 +15,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from canopy.briefs import result, sources
+from canopy.briefs import result, second, sources
 from canopy.infra import logs
 
 #: Where a workspace keeps its briefs, in the state directory.
@@ -63,6 +63,18 @@ class Quote(BaseModel):
     why: str = ""
 
 
+class Second(BaseModel):
+    """What came of the second reader: how its run ended, and its reading when that was one of this brief."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True, defer_build=True)
+
+    status: Status
+    #: canopy's note on how the run ended, when it did not end `done`.
+    note: str = ""
+    cost_usd: float | None = None
+    reading: second.Reading | None = None
+
+
 class Brief(BaseModel):
     """One brief, as kept: what it was written from, how its run ended, and what the agent reported."""
 
@@ -85,17 +97,45 @@ class Brief(BaseModel):
     report: result.Report | None = None
     #: What canopy found of each quote, in the order `result.cited` gives them.
     quotes: Sequence[Quote] = ()
+    #: What came of its second reader; None when none was asked.
+    second_reading: Second | None = None
+
+    def verdicts(self) -> Mapping[str, second.Verdict]:
+        """What the second reader found, by the name of the item, question, or sentence of the summary.
+
+        Returns:
+            Its verdicts; none without a reading that is done.
+        """
+        reading = self.second_reading.reading if self.second_reading is not None else None
+        return {verdict.item: verdict for verdict in reading.verdicts} if reading is not None else {}
+
+    def lowered(self) -> Mapping[str, result.Basis]:
+        """The claims the second reader found earned less than the brief gave them; it never raises one.
+
+        Returns:
+            The basis each earned, by its item's name.
+        """
+        verdicts = self.verdicts()
+        return {
+            ref: earned
+            for ref, item in (result.items(self.report) if self.report is not None else ())
+            if isinstance(item, result.Claim)
+            and ref in verdicts
+            and (earned := verdicts[ref].basis) is not None
+            and second.lower(item.basis, earned)
+        }
 
     def marks(self) -> Mapping[str, Mark]:
-        """Each claim's mark by its item's name; an unknown claims nothing, so it has none.
+        """Each claim's mark by its item's name, on the basis `lowered` leaves it; an unknown claims nothing, so none.
 
         Returns:
             The marks, in the order the brief shows the items.
         """
         if self.report is None:
             return {}
+        lowered = self.lowered()
         return {
-            ref: _mark(item, [q.check for q in self.quotes if q.item == ref])
+            ref: _mark(lowered.get(ref, item.basis), [q.check for q in self.quotes if q.item == ref])
             for ref, item in result.items(self.report)
             if isinstance(item, result.Claim)
         }
@@ -170,10 +210,10 @@ def _numbers(parent: Path) -> list[int]:
     return [int(entry.name) for entry in parent.iterdir() if entry.name.isascii() and entry.name.isdecimal()]
 
 
-def _mark(claim: result.Claim, checks: Sequence[sources.Check]) -> Mark:
-    if claim.basis == "guess":
+def _mark(basis: result.Basis, checks: Sequence[sources.Check]) -> Mark:
+    if basis == "guess":
         return Mark.GUESS
-    fact = claim.basis == "fact"
+    fact = basis == "fact"
     if sources.Check.FOUND in checks:
         return Mark.FACT if fact else Mark.INFERRED
     if sources.Check.UNCHECKED not in checks:

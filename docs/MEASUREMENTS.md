@@ -1895,3 +1895,54 @@ What a derisking brief gets right, wrong, and leaves out, before the operator re
 - What no quote stands behind is where a brief can hurt: the summary and the experiments.
 - So M80's second reader looks worth its cost, on all three: each fact against its quote, each experiment through the
   code, and the summary against every item. Whether it finds what these critics found is its own trial.
+
+## 2026-12-23: M80, a second reader against the briefs' known faults
+
+Whether a second agent finds what the critics found in the five briefs of the section above, and how much it objects to
+that is sound. Cited by M80.
+
+### Setup
+
+- Five readings, one of each brief, by stand-ins as above: a fresh coding agent each, given the prompt canopy renders
+  for a second reader, the brief as canopy gives it, the checkout, and the design. None was told that faults were known.
+- The answers are the first critics': 29 items overstated. The rest is 111 parts, a sentence of the summary or an item
+  each: 107 judged to hold and 4 sentences no critic judged. The line on what was not read is not given to the reader.
+- Which sentence of a summary each critic's note meant, and the scoring, were fixed before any reading was opened.
+- **No repository here is a fair test.** The prompt was written by someone who had read all 29 faults, and it names the
+  kinds they were. It was run once and not changed after. So read the catch rate as an upper bound.
+- Four readings passed canopy's checks, two after one refused quote each. The third row's was not put through them: the
+  trial's environment stopped that agent from running the checker. It counts here for 1 fault caught and 2 objections.
+
+### What it found
+
+| Brief | Known faults | Caught | Parts with none | Objected to |
+| --- | --- | --- | --- | --- |
+| `wakaq`, round 1 | 5 | 4 | 24 | 1 |
+| Stack Lifecycle Deployment, round 1 | 7 | 4 | 21 | 0 |
+| `wakaq`, round 2 | 5 | 1 | 21 | 2 |
+| Stack Lifecycle Deployment, round 2 | 3 | 0 | 25 | 3 |
+| devvm, round 3 | 9 | 6 | 20 | 2 |
+| All | 29 | 15 | 111 | 8 |
+
+- **It caught 15 of 29.** For 12 it gave the critic's reason; for 3 it objected to the same item for another.
+- By place: 11 of 19 in items, 2 of 2 in questions, and 2 of 8 in summaries.
+- **It objected to 8 of 111 parts with no known fault.** Each was then opened in the source by the author of the prompt,
+  who is no neutral judge: 6 are right, 1 is arguable, and 1 is wrong. The wrong one said a maintainer had not written
+  nearly all the code because the commits credit an AI model as co-author. Of the 6, critics had noted 3 in passing
+  while judging the item to hold.
+- One of the 6 is the worst fault of the first trial, which its item-by-item critic had missed: the summary that
+  advised an apply its own item warns against. Another is as harmful, and no critic saw it: restoring a copy of the
+  database on a test install starts every overdue schedule against the live clouds.
+- It lowered 9 of the 11 marks the critics thought too high, and 3 of the 67 they thought right.
+- What it missed is mostly a condition stated elsewhere: a summary flatter than its items, a "retries only timeouts"
+  that leaves out cancelled tasks, an experiment whose ordinary result is not listed.
+- Each took two to three minutes and 150,000 to 230,000 tokens.
+
+### Reading
+
+- It earns a place, not trust: a brief it lets through still has faults, about half of those known here.
+- What it objects to is worth reading: one plainly false objection in five briefs, beside two pieces of advice that
+  could have changed live infrastructure.
+- It is weakest on the summary, which is what most people read. The page says it can miss things, and must go on
+  saying so.
+- It stays off by default until it is tried on a repository its prompt was not written against, with the real runtime.
