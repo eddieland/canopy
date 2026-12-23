@@ -18,6 +18,7 @@ import pytest
 from canopy_notify_slack import board
 from click.testing import Result
 
+from canopy.core import items
 from tests.canopy_notify_slack.helpers import token_file
 from tests.conftest import invoke
 
@@ -408,6 +409,105 @@ def test_a_refused_delivery_goes_on_where_it_stopped_when_canopy_retries(sink: _
     assert sink.slack.boards[0].shown.count("filed 1 follow-up") == 1
 
 
+def test_a_retry_says_what_holds_by_then_not_what_the_refused_delivery_said(sink: _Sink) -> None:
+    crashed = _item("P-1", "crashed", "It crashed.")
+    sink.tell()
+    sink.slack.refuses = {"chat.update": "ratelimited"}
+    with pytest.raises(board.RefusedError):
+        sink.tell(1, added=[crashed])
+    # It cleared before the retry, so canopy never tells of it again, nor that it was resolved.
+    sink.slack.refuses = {}
+    sink.tell(2)
+    assert sink.slack.boards[0].text == "Nothing needs you"
+    sink.tell(3, added=[crashed])
+    sink.slack.refuses = {"chat.update": "ratelimited"}
+    with pytest.raises(board.RefusedError):
+        sink.tell(4, resolved=[crashed])
+    sink.slack.refuses = {}
+    sink.tell(5, still_open=1)
+    assert sink.slack.boards[0].text == "1 needs you"
+    assert len(sink.slack.pings) == 1
+
+
+def test_a_ping_slack_took_back_without_answering_is_made_again(sink: _Sink) -> None:
+    sink.pings = PATIENT
+    sink.tell(events=[_plan("P-1")])
+    answer = sink.slack.answer
+
+    def lossy(method: str, given: dict[str, Any]) -> dict[str, Any]:
+        reply = answer(method, given)
+        return {} if method == "chat.deleteScheduledMessage" else reply
+
+    with mock.patch.object(sink.slack, "answer", autospec=True, side_effect=lossy), pytest.raises(board.RefusedError):
+        sink.tell(2, events=[_plan("P-2")])
+    sink.tell(3, events=[_plan("P-2")])
+    sink.tell(20)
+    assert sink.slack.pings == [f"Approve the plan for P-1; Approve the plan for P-2 <@{ME}>"]
+
+
+@pytest.mark.parametrize("pings", [AT_ONCE, NIGHT])
+def test_the_same_need_asked_again_pings_with_its_new_words(sink: _Sink, pings: board.Pings) -> None:
+    sink.pings = pings
+    sink.tell(600, events=[_ended("P-1", "blocked", question="Red?")])
+    sink.tell(700, events=[_started("P-1"), _ended("P-1", "blocked", question="Now blue?", run=2)])
+    sink.tell(25 * 60)
+    asked = ["Red?", "Now blue?"] if pings is AT_ONCE else ["Now blue?"]
+    assert sink.slack.pings == [f"Answer P-1: {q} <@{ME}>" for q in asked]
+
+
+def test_a_need_that_gives_way_to_another_of_its_kind_pings_for_that_one(sink: _Sink) -> None:
+    sink.tell(added=[_item("P-1", "crashed", "It crashed.")])
+    failed = _item("P-1", "worker_failed", "It failed.")
+    sink.tell(5, resolved=[_item("P-1", "crashed")], added=[failed], still_open=1)
+    assert sink.slack.pings == [f"See why P-1 broke: {said} <@{ME}>" for said in ("It crashed.", "It failed.")]
+
+
+def test_a_flaky_check_told_by_its_run_and_its_item_is_one_ask(sink: _Sink) -> None:
+    url = "https://github.com/acme/api/pull/7"
+    flaky = {"kind": "ci.flaky", "ticket": "P-1", "run": 3, "prs": [url], "estimate": "The runner."}
+    sink.tell(events=[flaky])
+    sink.tell(3, added=[_item("P-1", "flaky_rerun", f"rerun the failed check on {url}: The runner.", repo="api")])
+    assert sink.slack.boards[0].text == "1 needs you"
+    assert sink.slack.pings == [f"Rerun a check for P-1: The runner. <@{ME}>"]
+
+
+def test_a_run_answers_no_attention_item_canopy_still_holds(sink: _Sink) -> None:
+    sink.tell(added=[_item("P-1", "attempt_limit", "At its limit.", repo="api")])
+    sink.tell(5, events=[_started("P-1")], still_open=1)
+    assert sink.slack.boards[0].text == "1 needs you"
+
+
+def test_a_run_the_operator_stopped_is_nothing_to_look_into(sink: _Sink) -> None:
+    sink.tell(events=[_started("P-1"), _ended("P-1", "stopped")])
+    assert (sink.slack.boards[0].text, sink.slack.pings) == ("Nothing needs you", [])
+
+
+def test_only_what_stands_still_pings(sink: _Sink) -> None:
+    sink.tell(added=[_item("chore:deps", "advisory-1", "One."), _item("P-2", "drafts_waiting", "2 drafts")])
+    assert sink.slack.pings == []
+    assert "*1 for later*\n• *P-2: drafts waiting* Add retries" in sink.slack.boards[0].shown
+    assert "1 finding" in sink.slack.boards[0].shown
+    sink.tell(1, added=[_item("chore:deps", "chore_failed", "It crashed.")])
+    assert sink.slack.pings == [f"chore:deps: chore failed: It crashed. <@{ME}>"]
+
+
+def test_every_reason_canopy_says_is_broken_or_held_pings() -> None:
+    loud = {r for r, slot in board._SLOTS.items() if slot not in board._CALM}  # noqa: SLF001
+    assert loud == items.BROKEN_REASONS | items._HOLDS  # noqa: SLF001
+
+
+def test_a_resolved_item_canopy_left_out_is_counted(sink: _Sink) -> None:
+    sink.tell(added=[_item("P-1", "crashed", "It crashed.")])
+    sink.tell(5, still_open=0)
+    assert "1 listed here no longer open: see `canopy status`" in sink.slack.boards[0].shown
+
+
+def test_each_merge_links_its_own_pull_request_on_any_github(sink: _Sink) -> None:
+    urls = {"api": "https://github.example/acme/api/pull/7", "web": "https://github.example/acme/web/pull/9"}
+    sink.tell(added=[_item("P-1", "ready_to_merge", f"{url} is approved", repo=r) for r, url in urls.items()])
+    assert all(f"• <{url}> Add retries" in sink.slack.boards[0].shown for url in urls.values())
+
+
 def test_two_workspaces_sharing_the_file_each_keep_their_own_board(sink: _Sink) -> None:
     def tell(repo: str) -> None:
         mine = dataclasses.replace(sink)
@@ -467,6 +567,14 @@ def test_what_is_no_state_is_posted_as_the_sink_does_without_a_board(sink: _Sink
     # One that needs the operator names them.
     assert texts[2].endswith(f"<@{ME}>")
     assert len(texts) == 3
+
+
+def test_quiet_hours_hold_what_is_posted_by_itself_and_names_the_operator(sink: _Sink) -> None:
+    sink.pings = NIGHT
+    sink.tell(18 * 60, events=[{"kind": "loop.sink_failing", "sink": "desktop", "error": "exit 1"}])
+    assert len(sink.slack.boards) == 1
+    [held] = sink.slack.scheduled.values()
+    assert (held["post_at"], held.get("thread_ts")) == ((NINE + timedelta(days=1)).timestamp(), None)
 
 
 def test_a_digest_only_says_the_board_is_fresh(sink: _Sink) -> None:

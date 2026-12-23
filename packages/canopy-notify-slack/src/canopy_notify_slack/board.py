@@ -9,7 +9,9 @@ request ready to merge, is on the board and never pings.
 
 canopy sends what changed, not all that is open, so the sink remembers what it was told, in
 `$XDG_STATE_HOME/canopy/slack-boards.json`, a part of it for each channel and repository. A delivery holds the file's
-lock from its first read to its last write, so two sinks that share it take turns. If the file is lost, the next
+lock from its first read to its last write, so two sinks that share it take turns. canopy tells a refused delivery
+again as it stands by then, so what a message says is kept only once all of it is done; what was already posted or
+pinged is kept at once, so it is not done twice. If the file is lost, the next
 delivery posts a new board, which counts what it no longer knows. If the post is gone, so does it, at once; if Slack
 refuses the edit for another reason, at most once an hour. Everything here needs only the `chat:write` scope.
 """
@@ -17,6 +19,7 @@ refuses the edit for another reason, at most once an hour. Everything here needs
 from __future__ import annotations
 
 import contextlib
+import copy
 import dataclasses
 import fcntl
 import json
@@ -54,11 +57,13 @@ from canopy_notify_slack import (
     render,
 )
 
-#: What the run that started, or the plan approved, answers.
+#: What a run that starts answers.
 _ANSWERED: Final = ("question", "plan", "broken", "limit", "untrusted", "flaky")
-#: What each attention reason asks of the operator, an event that tells the same need first named with it.
+#: What each attention reason asks of the operator, an event that tells the same need first named with it. `stuck` is
+#: one that says so only in canopy's words. A reason not here waits for a convenient moment.
 _SLOTS: Final[Mapping[str, str]] = {
     "awaiting_reply": "question",
+    "run_question": "question",
     "plan_review": "plan",
     "worker_failed": "broken",
     "crashed": "broken",
@@ -66,15 +71,32 @@ _SLOTS: Final[Mapping[str, str]] = {
     "unpushed": "broken",
     "attempt_limit": "limit",
     "untrusted_review": "untrusted",
+    "untrusted_artifact_comment": "untrusted",
     "flaky_rerun": "flaky",
     "ready_to_merge": "merge",
     "needs_reviewer": "reviewer",
     "disk_low": "disk",
+    **dict.fromkeys(
+        (
+            "canopy_unavailable",
+            "chore_failed",
+            "epic_changed",
+            "epic_drift",
+            "epic_plan_failed",
+            "model_list_failed",
+            "model_missing",
+            "review_failed",
+            "review_late",
+            "review_limit",
+            "review_rebuttal",
+        ),
+        "stuck",
+    ),
 }
 #: What stands still for nobody meanwhile: shown on the board, and never pinged.
-_CALM: Final = frozenset({"merge", "reviewer", "finding"})
+_CALM: Final = frozenset({"merge", "reviewer", "finding", "later"})
 #: What can be open for each of a ticket's repositories at once.
-_PER_REPO: Final = frozenset({"merge", "reviewer", "untrusted"})
+_PER_REPO: Final = frozenset({"merge", "reviewer", "untrusted", "limit"})
 #: How `_ALIKE` or more asks of one kind read as one.
 _TOGETHER: Final[Mapping[str, str]] = {
     "question": "Answer {} questions",
@@ -98,6 +120,8 @@ _TOLD: Final = frozenset(
 )
 _ROUTINE: Final = frozenset({"review.ended"})
 _NOTED: Final = frozenset({"follow_ups.filed", "epic.changed", "ci.kicked"})
+#: A pull request's address in an item's detail, on any GitHub.
+_PULL: Final = re.compile(r"https?://[^\s<>|]+/pull/\d+")
 #: Slack's error for a post it no longer has.
 _GONE: Final = "message_not_found"
 #: Slack's errors for a post it has and will not edit: another app's or token's, or past the workspace's edit window.
@@ -106,6 +130,8 @@ _FROZEN: Final = frozenset({"cant_update_message", "edit_window_closed", "block_
 _FROZEN_FOR: Final = timedelta(hours=1)
 #: The nearest future a post is scheduled in: sooner than this it is posted at once.
 _SOON: Final = timedelta(seconds=15)
+#: Slack refuses to take back a post this close to its time, with a margin for a clock that differs.
+_TOO_LATE: Final = timedelta(seconds=90)
 #: The boards file's format.
 _VERSION: Final = 1
 _QUIET: Final = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)")
@@ -241,8 +267,16 @@ class Api:
         # Both always: `text` alone would drop the blocks.
         self._call("chat.update", {"channel": channel, "ts": ts, "text": text, "blocks": shown})
 
-    def schedule(self, under: tuple[str, str], at: datetime, text: str, shown: list[Block], *, broadcast: bool) -> str:
-        """Leave Slack a reply to post at `at`, `under` a post named by its channel and `ts`.
+    def schedule(
+        self,
+        under: tuple[str, str | None],
+        at: datetime,
+        text: str,
+        shown: list[Block],
+        *,
+        broadcast: bool,
+    ) -> str:
+        """Leave Slack a reply to post at `at`, `under` a post named by its channel and `ts`, or in that channel.
 
         Returns:
             Its id, for `unschedule`.
@@ -296,6 +330,8 @@ class Need:
     reason: str
     #: When it was asked for, an ISO time.
     since: str
+    #: Which asking this is, such as the run that asked: the same need asked again with another one pings again.
+    asking: str
     #: The attention items that say it, each `_item_key`; none while only an event has.
     items: list[str] = field(default_factory=list[str])
 
@@ -351,8 +387,29 @@ class Pending:
     #: When it posts, in seconds since the epoch, and the board it replies under.
     at: float
     thread: str
-    #: The keys of the needs it names.
-    needs: list[str]
+    #: The needs it names, each key's `asking`.
+    needs: dict[str, str]
+    #: Whether Slack was asked to take it back, and may have.
+    recalled: bool = False
+
+
+@dataclass
+class Known:
+    """What canopy's messages have said, for as long as it may still hold."""
+
+    #: The local day the counts and notes are of.
+    day: str = ""
+    needs: dict[str, Need] = field(default_factory=dict[str, Need])
+    #: The attention items heard of and still open, each `_item_key`.
+    items: list[str] = field(default_factory=list[str])
+    #: How many canopy said are open: more than those in `items`, or fewer, when a message left some out.
+    open: int = 0
+    #: Each ticket a run is working on, to the day it started.
+    working: dict[str, str] = field(default_factory=dict[str, str])
+    #: The tickets whose first pull request the day saw.
+    opened: list[str] = field(default_factory=list[str])
+    settled: int = 0
+    notes: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -362,28 +419,20 @@ class Board:
     path: Path
     #: The channel and repository, as a JSON list: the key of this record's part of the file.
     scope: str
+    #: As of the last delivery that was done whole.
+    known: Known = field(default_factory=Known)
     #: The board's local day, the channel and `ts` Slack gave it, and when it was posted, in seconds since the epoch.
     day: str = ""
     channel: str = ""
     ts: str = ""
     posted_at: float = 0
-    needs: dict[str, Need] = field(default_factory=dict[str, Need])
-    #: The attention items heard of and still open, each `_item_key`.
-    items: set[str] = field(default_factory=set[str])
-    #: How many canopy said are open: any past those in `items` were never heard of.
-    open: int = 0
-    #: Each ticket a run is working on, to the day it started, and the PR its runs named.
-    working: dict[str, str] = field(default_factory=dict[str, str])
-    prs: dict[str, str] = field(default_factory=dict[str, str])
-    opened: int = 0
-    settled: int = 0
-    notes: list[str] = field(default_factory=list[str])
-    #: The keys of the needs no ping has been made for yet, and the time a ping taken back for them was to go.
-    owed: list[str] = field(default_factory=list[str])
-    due: float | None = None
+    #: The needs a ping was made for, each key's `asking`.
+    told: dict[str, str] = field(default_factory=dict[str, str])
     pending: Pending | None = None
-    #: Fingerprints of what a delivery that has not finished has taken in, so canopy's retry skips it.
-    heard: set[str] = field(default_factory=set[str])
+    #: The time a ping taken back, or held by quiet hours, is still to go.
+    due: float | None = None
+    #: Fingerprints of the events a delivery that is not done yet has posted by themselves.
+    posted: list[str] = field(default_factory=list[str])
 
     def save(self) -> None:
         """Replace this scope in the file, leaving the others. Whoever calls holds the file's lock.
@@ -391,13 +440,7 @@ class Board:
         Raises:
             SinkError: The file cannot be read or written.
         """
-        mine = {f.name: getattr(self, f.name) for f in dataclasses.fields(self) if f.name not in {"path", "scope"}}
-        mine |= {
-            "needs": {k: dataclasses.asdict(n) for k, n in self.needs.items()},
-            "pending": dataclasses.asdict(self.pending) if self.pending else None,
-            "items": sorted(self.items),
-            "heard": sorted(self.heard),
-        }
+        mine = {k: v for k, v in dataclasses.asdict(self).items() if k not in {"path", "scope"}}
         scopes = _scopes(self.path) | {self.scope: mine}
         tmp: Path | None = None
         try:
@@ -444,39 +487,59 @@ def boards(path: Path, channel: str, repo: str) -> Generator[Board]:
 def deliver(message: Mapping[str, object], api: Api, board: Board, pings: Pings, now: datetime) -> None:
     """Take in one canopy message at `now`, a local time: edit the day's board, and ping for what newly needs it.
 
-    The board is saved as each step is done, so a delivery Slack refuses midway goes on from there when canopy retries.
-
     Raises:
-        RefusedError: Slack refused a call that has no way around it.
+        RefusedError: Slack refused a call that has no way around it. canopy tells the message again.
     """
-    _hear(board, message, now)
-    board.save()
-    _post_apart(board, message, api, pings)
-    _show(board, Path(str(message.get("repo") or "")).name or "canopy", api, now)
-    _ping(board, api, pings, now)
-    board.heard.clear()
+    known = _heard(board.known, message, now)
+    repo = Path(str(message.get("repo") or "")).name or "canopy"
+    _post_apart(board, message, api, pings, now)
+    _show(board, known, repo, api, now)
+    _ping(board, known, api, pings, now)
+    board.known = known
+    board.posted.clear()
     board.save()
 
 
-def _hear(board: Board, message: Mapping[str, object], now: datetime) -> None:
-    """Bring what the board remembers up to date with `message`, skipping what a refused delivery took in."""
-    before = dict(board.needs)
+def _heard(known: Known, message: Mapping[str, object], now: datetime) -> Known:
+    """What is known once `message` is told, on the day `now` is in.
+
+    Returns:
+        A copy of `known`, brought up to date.
+    """
+    out = copy.deepcopy(known)
+    today = now.date().isoformat()
+    if out.day != today:
+        _new_day(out, now)
+        out.day = today
+    before = {k: n.asking for k, n in out.needs.items() if n.slot != "reviewer"}
     given = message.get("attention")
     attention: dict[str, object] = {str(k): v for k, v in given.items()} if isinstance(given, dict) else {}
-    steps = [
-        *((_hear_event, e) for e in _dicts(message.get("events")) if not _apart(e)),
-        *((_hear_resolved, r) for r in _dicts(attention.get("resolved"))),
-        *((_hear_added, a) for a in _dicts(attention.get("added"))),
-    ]
-    for take, item in steps:
-        if (print_ := _fingerprint(item)) not in board.heard:
-            take(board, item, now)
-            board.heard.add(print_)
+    # What was resolved first: a run that broke again since has an event, and its new item is yet to come.
+    for r in _dicts(attention.get("resolved")):
+        _hear_resolved(out, r)
+    for e in _dicts(message.get("events")):
+        _hear_event(out, e, now)
+    for a in _dicts(attention.get("added")):
+        _hear_added(out, a, now)
     count = attention.get("open")
-    board.open = count if isinstance(count, int) else len(board.items)
-    board.settled += sum(n.slot != "reviewer" for k, n in before.items() if k not in board.needs)
-    board.owed = [k for k in board.owed if k in board.needs]
-    board.owed += [k for k, n in board.needs.items() if k not in before and n.slot not in _CALM]
+    out.open = count if isinstance(count, int) else len(out.items)
+    out.settled += sum(k not in out.needs or out.needs[k].asking != asking for k, asking in before.items())
+    return out
+
+
+def _new_day(known: Known, now: datetime) -> None:
+    """Forget the day's counts, and what no message will ever say has ended."""
+    known.opened, known.settled, known.notes = list[str](), 0, list[str]()
+    yesterday = (now - timedelta(days=1)).isoformat()
+    known.working = {t: day for t, day in known.working.items() if day >= yesterday[:10]}
+    # An attention item is resolved in time. What only an event told has one by the next tick, or was dealt with before
+    # that; but a question on a ticket has none, and the loop says itself when it recovers.
+    week = (now - timedelta(days=KEEP_DAYS)).isoformat()
+    known.needs = {
+        k: n
+        for k, n in known.needs.items()
+        if n.items or n.since >= (week if n.slot in {"question", "loop"} else yesterday)
+    }
 
 
 def _apart(e: Mapping[str, object]) -> bool:
@@ -485,95 +548,108 @@ def _apart(e: Mapping[str, object]) -> bool:
     return e.get("kind") not in _TOLD | _ROUTINE | _NOTED
 
 
-def _hear_event(board: Board, e: Mapping[str, object], now: datetime) -> None:
+def _hear_event(known: Known, e: Mapping[str, object], now: datetime) -> None:
     kind, ticket = e.get("kind"), str(e.get("ticket") or "")
     match kind:
         case "run.started":
-            board.working[ticket] = now.date().isoformat()
-            _answered(board, ticket, _ANSWERED)
+            known.working[ticket] = now.date().isoformat()
+            _answered(known, ticket, _ANSWERED)
         case "run.ended":
-            _hear_ended(board, e, now)
+            _hear_ended(known, e, now)
         case "plan.proposed":
-            _ask(board, "plan", e, "", now)
+            _ask(known, "plan", e, "", now)
         case "plan.approved":
-            _answered(board, ticket, ("plan",))
+            _answered(known, ticket, ("plan",))
         case "ci.flaky" if not _lines(e.get("kicked")):
-            _ask(board, "flaky", e, str(e.get("estimate") or ""), now, pr=next(iter(_lines(e.get("prs"))), ""))
+            _ask(known, "flaky", e, str(e.get("estimate") or ""), now, pr=next(iter(_lines(e.get("prs"))), ""))
         case "loop.failing":
-            _ask(board, "loop", e, f"{e.get('count')} ticks in a row ended other than ok.", now)
+            _ask(known, "loop", e, f"{e.get('count')} ticks in a row ended other than ok.", now)
         case "loop.recovered":
-            _answered(board, "", ("loop",))
+            _answered(known, "", ("loop",))
         case _ if kind in _NOTED:
-            board.notes = [*board.notes, _event_shown(e).lines[0]][-_NOTES:]
+            known.notes = [*known.notes, _event_shown(e).lines[0]][-_NOTES:]
         case _:
             pass
 
 
-def _hear_ended(board: Board, e: Mapping[str, object], now: datetime) -> None:
+def _hear_ended(known: Known, e: Mapping[str, object], now: datetime) -> None:
     ticket, status = str(e.get("ticket") or ""), e.get("status")
-    board.working.pop(ticket, None)
-    if e.get("pr"):
-        board.opened += e.get("run_kind") == "implement" and ticket not in board.prs
-        board.prs[ticket] = str(e["pr"])
+    known.working.pop(ticket, None)
+    if e.get("pr") and e.get("run_kind") == "implement" and ticket not in known.opened:
+        known.opened.append(ticket)
     if status == "blocked":
-        _ask(board, "question", e, str(e.get("question") or e.get("summary") or ""), now)
-    elif status != "done":
-        _ask(board, "broken", e, str(e.get("summary") or f"Its {e.get('run_kind')} run ended {status}."), now)
+        _ask(known, "question", e, str(e.get("question") or e.get("summary") or ""), now)
+    # A run that was stopped, the operator stopped.
+    elif status not in {"done", "stopped"}:
+        _ask(known, "broken", e, str(e.get("summary") or f"Its {e.get('run_kind')} run ended {status}."), now)
 
 
-def _hear_resolved(board: Board, r: Mapping[str, object], now: datetime) -> None:
-    del now
-    item = _item_key(r)
-    board.items.discard(item)
-    key = _need_key(_slot(r), r)
-    if (need := board.needs.get(key)) is not None:
+def _hear_resolved(known: Known, r: Mapping[str, object]) -> None:
+    item, key = _item_key(r), _need_key(_slot(r), r)
+    known.items = [i for i in known.items if i != item]
+    if (need := known.needs.get(key)) is not None:
         need.items = [i for i in need.items if i != item]
         if not need.items:
-            del board.needs[key]
+            del known.needs[key]
 
 
-def _hear_added(board: Board, a: Mapping[str, object], now: datetime) -> None:
-    slot, detail = _slot(a), str(a.get("detail") or "")
-    pr = re.search(r"https://github\.com/[^/\s]+/[^/\s]+/pull/\d+", detail)
+def _hear_added(known: Known, a: Mapping[str, object], now: datetime) -> None:
+    slot, detail, item, key = _slot(a), str(a.get("detail") or ""), _item_key(a), _need_key(_slot(a), a)
+    found = _PULL.search(detail)
+    pr = found[0] if found else ""
     # What these say beside their first line is only the PR's address, which their link is.
     said = "" if slot in {"plan", "merge", "reviewer"} else detail
-    _ask(board, slot, a, said, now, pr=pr[0] if pr else "")
-    need = board.needs[_need_key(slot, a)]
-    if (item := _item_key(a)) not in need.items:
+    if slot == "untrusted" and pr:
+        said = said.replace(f" on {pr}", "")
+    if (need := known.needs.get(key)) is None:
+        need = _ask(known, slot, a, said, now, pr=pr)
+    if item not in need.items:
         need.items.append(item)
-    board.items.add(item)
+    if item not in known.items:
+        known.items.append(item)
 
 
-def _ask(board: Board, slot: str, item: Mapping[str, object], said: str, now: datetime, *, pr: str = "") -> None:
-    """Record what `item` asks for, unless it was asked before: the first telling's words stay."""
-    ticket = str(item.get("ticket") or "")
-    board.needs.setdefault(
-        _need_key(slot, item),
-        Need(
-            slot=slot,
-            ticket=ticket,
-            title=str(item.get("title") or ""),
-            detail=said,
-            pr=pr or board.prs.get(ticket, ""),
-            page=str(item.get("ui") or ""),
-            reason=str(item.get("reason") or slot),
-            since=now.isoformat(),
-        ),
+def _ask(known: Known, slot: str, item: Mapping[str, object], said: str, now: datetime, *, pr: str = "") -> Need:
+    """Record what `item`, an event or an attention item, asks for, in place of what was asked before it.
+
+    Returns:
+        The need: the one there already when `item` is of the same asking.
+    """
+    # The run, plan, or tick an event is of, or what an item says and since when.
+    by = next((f"{k} {item[k]}" for k in ("plan", "run", "tick") if item.get(k) is not None), None)
+    asking = by or f"{item.get('reason') or slot} {item.get('since')}"
+    key = _need_key(slot, item)
+    before = known.needs.get(key)
+    if before is not None and before.asking == asking:
+        return before
+    need = known.needs[key] = Need(
+        slot=slot,
+        ticket=str(item.get("ticket") or ""),
+        title=str(item.get("title") or ""),
+        detail=said,
+        pr=pr,
+        page=str(item.get("ui") or ""),
+        reason=str(item.get("reason") or slot),
+        since=now.isoformat(),
+        asking=asking,
+        items=before.items if before is not None else list[str](),
     )
+    return need
 
 
-def _answered(board: Board, ticket: str, slots: Sequence[str]) -> None:
-    board.needs = {k: n for k, n in board.needs.items() if n.ticket != ticket or n.slot not in slots}
+def _answered(known: Known, ticket: str, slots: Sequence[str]) -> None:
+    # One an attention item backs stays until canopy resolves that: it may be another repository's, and is told once.
+    known.needs = {k: n for k, n in known.needs.items() if n.items or n.ticket != ticket or n.slot not in slots}
 
 
 def _slot(item: Mapping[str, object]) -> str:
     reason = str(item.get("reason"))
-    return _SLOTS.get(reason) or ("finding" if str(item.get("ticket") or "").startswith("chore:") else "other")
+    return _SLOTS.get(reason) or ("finding" if str(item.get("ticket") or "").startswith("chore:") else "later")
 
 
 def _need_key(slot: str, item: Mapping[str, object]) -> str:
     repo = item.get("repo") if slot in _PER_REPO or not item.get("ticket") else None
-    reason = item.get("reason") if slot in {"finding", "other"} else None
+    reason = item.get("reason") if slot in {"finding", "later", "stuck"} else None
     return json.dumps([slot, item.get("ticket"), repo if slot != "loop" else None, reason])
 
 
@@ -581,20 +657,30 @@ def _item_key(item: Mapping[str, object]) -> str:
     return json.dumps([item.get("ticket"), item.get("repo"), item.get("reason")])
 
 
-def _post_apart(board: Board, message: Mapping[str, object], api: Api, pings: Pings) -> None:
-    """Post what is no part of a board as the sink posts it without one, naming the operator if it needs them."""
-    events = [e for e in _dicts(message.get("events")) if _apart(e) and _fingerprint(e) not in board.heard]
-    if not events:
-        return
-    cut: dict[str, object] = {**message, "attention": {}, "events": events, "digest": None, "omitted": 0}
-    me = f"<@{pings.mention}>" if pings.mention and any(_needs_you(e) for e in events) else ""
-    shown = blocks(cut)
-    api.post(f"{render(cut)} {me}".strip(), [*shown[:49], _context(me)] if me else shown)
-    board.heard |= {_fingerprint(e) for e in events}
-    board.save()
+def _post_apart(board: Board, message: Mapping[str, object], api: Api, pings: Pings, now: datetime) -> None:
+    """Post what is no part of a board as the sink posts it without one, naming the operator if it needs them.
+
+    One that names them waits for quiet hours to end.
+    """
+    events = [e for e in _dicts(message.get("events")) if _apart(e) and _fingerprint(e) not in board.posted]
+    asking = [e for e in events if pings.mention and _needs_you(e)]
+    for some, me in ((asking, f"<@{pings.mention}>"), ([e for e in events if e not in asking], "")):
+        if not some:
+            continue
+        cut: dict[str, object] = {**message, "attention": {}, "events": some, "digest": None, "omitted": 0}
+        text, shown = f"{render(cut)} {me}".strip(), blocks(cut)
+        if me:
+            shown = [*shown[:49], _context(me)]
+        waits = pings.due(now - pings.after) if me else now
+        if waits - now > _SOON:
+            api.schedule((api.channel, None), waits, text, shown, broadcast=False)
+        else:
+            api.post(text, shown)
+        board.posted += [_fingerprint(e) for e in some]
+        board.save()
 
 
-def _show(board: Board, repo: str, api: Api, now: datetime) -> None:
+def _show(board: Board, known: Known, repo: str, api: Api, now: datetime) -> None:
     """Edit the day's board, or post one: for a new day, or in place of one that is gone or can no longer be edited.
 
     Raises:
@@ -603,7 +689,7 @@ def _show(board: Board, repo: str, api: Api, now: datetime) -> None:
     today = now.date().isoformat()
     if board.ts and board.day == today:
         try:
-            api.edit(board.channel, board.ts, *_drawn(board, repo, now))
+            api.edit(board.channel, board.ts, *_drawn(known, repo, now))
         except RefusedError as e:
             if e.error != _GONE and e.error not in _FROZEN:
                 raise
@@ -615,68 +701,67 @@ def _show(board: Board, repo: str, api: Api, now: datetime) -> None:
         # A past board that cannot be folded is only a stale post: today's says what is still open.
         with contextlib.suppress(RefusedError):
             api.edit(board.channel, board.ts, *_folded(board, repo))
-        _new_day(board, now)
-    board.channel, board.ts = api.post(*_drawn(board, repo, now))
+    board.channel, board.ts = api.post(*_drawn(known, repo, now))
     board.day, board.posted_at = today, now.timestamp()
     board.save()
 
 
-def _new_day(board: Board, now: datetime) -> None:
-    """Forget the day's counts, and what no message will ever say has ended."""
-    board.opened = board.settled = 0
-    board.notes = []
-    yesterday = (now - timedelta(days=1)).date().isoformat()
-    board.working = {t: day for t, day in board.working.items() if day >= yesterday}
-    # An item is resolved in time; an ask only an event told, such as a question on a ticket since dropped, may not be.
-    since = (now - timedelta(days=KEEP_DAYS)).isoformat()
-    board.needs = {k: n for k, n in board.needs.items() if n.items or n.since >= since}
-    known = {n.ticket for n in board.needs.values()} | set(board.working)
-    board.prs = {t: pr for t, pr in board.prs.items() if t in known}
-
-
-def _drawn(board: Board, repo: str, now: datetime) -> tuple[str, list[Block]]:
-    """The day's board: what needs the operator, what is ready to merge, then the rest in small type.
+def _drawn(known: Known, repo: str, now: datetime) -> tuple[str, list[Block]]:
+    """The day's board: what needs the operator, what can wait for them, then the rest in small type.
 
     Returns:
         The notification text, and the blocks.
     """
-    asks = _in_order(n for n in board.needs.values() if n.slot not in _CALM)
-    merges = [n for n in board.needs.values() if n.slot == "merge"]
-    counted = {s: sum(n.slot == s for n in board.needs.values()) for s in ("reviewer", "finding")}
+    needs = known.needs.values()
+    asks = _in_order([n for n in needs if n.slot not in _CALM])
     head = f"{len(asks)} need{'s' if len(asks) == 1 else ''} you" if asks else "Nothing needs you"
     out = [_section(f"*{head}* · as of {now:%H:%M}"), *_listed(asks)]
-    if merges:
-        lines = [f"• {n.link() or escape(n.ticket)} {escape(n.title)}" for n in merges[:_SHOWN_LINES]]
-        lines += [f"and {len(merges) - _SHOWN_LINES} more"] if len(merges) > _SHOWN_LINES else []
-        out += [{"type": "divider"}, _section(f"*{len(merges)} ready to merge*", *lines)]
-    unheard = board.open - len(board.items)
-    rest = [
-        f"{len(board.working)} working: {escape(', '.join(sorted(board.working)[:_SHOWN_LINES]))}"
-        if board.working
-        else "",
-        f"{counted['reviewer']} with a reviewer" if counted["reviewer"] else "",
-        f"{counted['finding']} finding{'s' if counted['finding'] != 1 else ''}" if counted["finding"] else "",
-        f"{unheard} more open, not listed here: see `canopy status`" if unheard > 0 else "",
-    ]
+    for slot, named in (("merge", "ready to merge"), ("later", "for later")):
+        if some := [n for n in needs if n.slot == slot]:
+            lines = [_calmly(n) for n in some[:_SHOWN_LINES]]
+            lines += [f"and {len(some) - _SHOWN_LINES} more"] if len(some) > _SHOWN_LINES else []
+            out += [{"type": "divider"}, _section(f"*{len(some)} {named}*", *lines)]
     out.append({"type": "divider"})
-    if any(rest):
-        out.append(_context(" · ".join(r for r in rest if r)))
-    out += [_context(note) for note in board.notes]
-    out.append(_context(" · ".join([f"*canopy* · {escape(repo)}", *_tally(board)])))
+    if rest := _rest(known):
+        out.append(_context(" · ".join(rest)))
+    out += [_context(note) for note in known.notes]
+    out.append(_context(" · ".join([f"*canopy* · {escape(repo)}", *_tally(known)])))
     return head, out
+
+
+def _calmly(n: Need) -> str:
+    if n.slot == "merge":
+        return f"• {n.link() or escape(n.ticket)} {escape(n.title)}"
+    link = n.link()
+    return f"• *{escape(n.asked())}* {escape(n.title)}" + (f" · {link}" if link else "")
+
+
+def _rest(known: Known) -> list[str]:
+    readers, findings = (sum(n.slot == s for n in known.needs.values()) for s in ("reviewer", "finding"))
+    working = escape(", ".join(sorted(known.working)[:_SHOWN_LINES]))
+    unheard = known.open - len(known.items)
+    parts = [
+        f"{len(known.working)} working: {working}" if known.working else "",
+        f"{readers} with a reviewer" if readers else "",
+        f"{findings} finding{'s' if findings != 1 else ''}" if findings else "",
+        f"{unheard} more open, not listed here: see `canopy status`" if unheard > 0 else "",
+        f"{-unheard} listed here no longer open: see `canopy status`" if unheard < 0 else "",
+    ]
+    return [p for p in parts if p]
 
 
 def _folded(board: Board, repo: str) -> tuple[str, list[Block]]:
     named = _day_named(board.day)
-    line = " · ".join([f"*{named}* · {escape(repo)}", *_tally(board), "what is open moved to the next day"])
+    line = " · ".join([f"*{named}* · {escape(repo)}", *_tally(board.known), "what is open moved to the next day"])
     return named, [_context(line)]
 
 
-def _tally(board: Board) -> list[str]:
-    return [f"{board.opened} PR{'s' if board.opened != 1 else ''} opened", f"{board.settled} settled"]
+def _tally(known: Known) -> list[str]:
+    opened = len(known.opened)
+    return [f"{opened} PR{'s' if opened != 1 else ''} opened", f"{known.settled} settled"]
 
 
-def _in_order(needs: Generator[Need] | Sequence[Need]) -> list[Need]:
+def _in_order(needs: Sequence[Need]) -> list[Need]:
     return sorted(needs, key=lambda n: (n.slot not in {"loop", "disk"}, n.since))
 
 
@@ -716,19 +801,21 @@ def _brief(n: Need) -> str:
     return f"• *{escape(n.ticket)}* {escape(n.title)}{said}" + (f" · {link}" if link else "")
 
 
-def _ping(board: Board, api: Api, pings: Pings, now: datetime) -> None:
+def _ping(board: Board, known: Known, api: Api, pings: Pings, now: datetime) -> None:
     """Leave Slack one ping for all that is owed one, and for what the ping it holds names and still needs it.
 
     Raises:
         RefusedError: Slack did not answer.
     """
-    if board.pending is not None and not _taken_back(board, board.pending, api, now):
+    loud = {k: n.asking for k, n in known.needs.items() if n.slot not in _CALM}
+    if board.pending is not None and not _taken_back(board, board.pending, loud, api, now):
         return
-    wanted = board.owed = [k for k in board.owed if k in board.needs]
-    if not wanted:
+    board.told = {k: asking for k, asking in board.told.items() if loud.get(k) == asking}
+    owed = {k: asking for k, asking in loud.items() if k not in board.told}
+    if not owed:
         board.due = None
         return
-    text, shown = _pinged(_in_order([board.needs[k] for k in wanted]), pings)
+    text, shown = _pinged(_in_order([known.needs[k] for k in owed]), pings)
     due = pings.due(now) if board.due is None else datetime.fromtimestamp(board.due, now.tzinfo)
     aloud = pings.mention is None
     if due - now > _SOON:
@@ -737,20 +824,22 @@ def _ping(board: Board, api: Api, pings: Pings, now: datetime) -> None:
         except RefusedError as e:
             if not e.error:
                 raise
-            if pings.quiet is not None and pings.due(now - pings.after) > now:
+            if pings.due(now - pings.after) > now:
                 # Quiet hours, and Slack will not wait for their end: the first delivery after it posts the ping.
                 board.due = due.timestamp()
                 return
         else:
-            board.pending = Pending(name, due.timestamp(), board.ts, wanted)
-            board.owed, board.due = list[str](), None
+            board.pending = Pending(name, due.timestamp(), board.ts, owed)
+            board.told |= owed
+            board.due = None
             return
     api.post(text, shown, thread=board.ts, broadcast=aloud)
-    board.owed, board.due = list[str](), None
+    board.told |= owed
+    board.due = None
 
 
-def _taken_back(board: Board, held: Pending, api: Api, now: datetime) -> bool:
-    """Take back the ping Slack holds if it no longer says what it should, and owe what it named and still needs it.
+def _taken_back(board: Board, held: Pending, loud: Mapping[str, str], api: Api, now: datetime) -> bool:
+    """Take back the ping Slack holds if it no longer says what it should, so what it named is owed one again.
 
     Returns:
         Whether a ping may be made now: False when the one Slack holds is still right.
@@ -760,17 +849,23 @@ def _taken_back(board: Board, held: Pending, api: Api, now: datetime) -> bool:
     """
     # Past its time, it has gone out.
     if held.at > now.timestamp():
-        still = [k for k in held.needs if k in board.needs]
-        if still == held.needs and not board.owed and held.thread == board.ts:
+        right = all(loud.get(k) == asking for k, asking in held.needs.items())
+        if right and held.thread == board.ts and all(board.told.get(k) == asking for k, asking in loud.items()):
             return False
+        asked, held.recalled = held.recalled, True
+        board.save()
         try:
             api.unschedule(board.channel, held.id)
         except RefusedError as e:
             if not e.error:
                 raise
-            # Too late to take back: it goes out as it is, and what is new gets a ping of its own.
+            # Too late, or done already by a try whose answer never came. Slack refuses only in the last minute, so
+            # before that it no longer has it; and if it was asked, a ping too many is better than one lost.
+            gone = asked or held.at - now.timestamp() > _TOO_LATE.total_seconds()
         else:
-            board.owed = [*still, *(k for k in board.owed if k not in still)]
+            gone = True
+        if gone:
+            board.told = {k: asking for k, asking in board.told.items() if k not in held.needs}
             board.due = held.at
     board.pending = None
     board.save()
@@ -814,26 +909,20 @@ def _read(path: Path, scope: str, given: object) -> Board:
         return Board(path, scope)
     mine = {str(k): v for k, v in given.items()}
     try:
-        pending = mine["pending"]
+        known, pending = dict(mine["known"]), mine["pending"]
+        known["needs"] = {str(k): Need(**n) for k, n in known["needs"].items()}
         board = Board(
             path,
             scope,
+            known=Known(**known),
             day=str(mine["day"]),
             channel=str(mine["channel"]),
             ts=str(mine["ts"]),
             posted_at=float(mine["posted_at"]),
-            needs={str(k): Need(**n) for k, n in mine["needs"].items()},
-            items=set(map(str, mine["items"])),
-            open=int(mine["open"]),
-            working={str(k): str(v) for k, v in mine["working"].items()},
-            prs={str(k): str(v) for k, v in mine["prs"].items()},
-            opened=int(mine["opened"]),
-            settled=int(mine["settled"]),
-            notes=list(map(str, mine["notes"])),
-            owed=list(map(str, mine["owed"])),
-            due=None if mine["due"] is None else float(mine["due"]),
+            told={str(k): str(v) for k, v in mine["told"].items()},
             pending=None if pending is None else Pending(**pending),
-            heard=set(map(str, mine["heard"])),
+            due=None if mine["due"] is None else float(mine["due"]),
+            posted=list(map(str, mine["posted"])),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         return Board(path, scope)

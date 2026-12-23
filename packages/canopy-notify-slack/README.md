@@ -66,9 +66,10 @@ only `chat:write`, and calls `chat.update`, `chat.scheduleMessage`, and `chat.de
 
 - The day's post says what needs you, what is ready to merge, and in small type what else goes on. Each delivery edits
   it, which notifies nobody. A new day posts a new one with what is still open, and folds the last to a line.
-- What stands still until you act also gets a reply under the board that mentions you: a question, a plan, a run that
-  broke or reached its limit, an untrusted comment, a flaky check, the loop, the disk. Merges, reviewers, and a chore's
-  findings never ping. Without `--mention`, the reply is shown in the channel instead.
+- What broke, or stands still until you act, also gets a reply under the board that mentions you: a question, a plan, a
+  run that failed or reached its limit, an untrusted comment, a flaky check, a failed chore, the loop, the disk. The
+  rest never pings: merges, reviewers, drafts, a chore's findings. Without `--mention`, the reply is shown in the
+  channel instead.
 - A waiting ping is a post scheduled in Slack. Asks that come meanwhile join it, and it is taken back if you settle
   them all first. Slack takes nothing back in its last minute.
 - A digest posts nothing, and freshens the board's "as of". What is no state, such as a chore's summary, a task's
@@ -77,9 +78,10 @@ only `chat:write`, and calls `chat.update`, `chat.scheduleMessage`, and `chat.de
 
 canopy sends what changed, not all that is open, so the sink remembers the rest in
 `$XDG_STATE_HOME/canopy/slack-boards.json`, by channel and workspace, and a delivery locks the file until it ends. If it
-is lost, the next delivery posts a new board that counts what it no longer knows. A deleted board is posted again. Where
-Slack refuses the edit, by the workspace's rules, a new board comes at most once an hour. A Slack answer that never
-arrives can leave a second board or ping.
+is lost, the next delivery posts a new board that counts what it no longer knows. It counts too what a message past 20
+items left out: one that was added never pings, and one that was resolved stays listed. A deleted board is posted again.
+Where Slack refuses the edit, by the workspace's rules, a new board comes at most once an hour. A Slack answer that
+never arrives can leave a second board or ping.
 
 ## `canopy-connect-slack`
 
