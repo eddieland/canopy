@@ -166,24 +166,25 @@ on the prototype `a-one-work.html` as it stands after the critic. Concepts are t
 
 | | Steps in A | Steps | Today | Concepts in A | Today |
 |---|---|---|---|---|---|
-| J1 | ABC-102's `Answer` line; type "Blue"; Send | 3 | 3 | work, question: 2 | 3 |
-| J2 | ABC-105's `Approve plan` line; Approve (the kit derives this ask; the mock's list lacks it) | 2 | 2 | work, plan: 2 | 3 |
-| J3 | ABC-100's `Fix` line; Open run 40 | 2 | 2 | work, run: 2 | 3 |
-| J4 | ABC-099's `Send drafts` line, for web#88; Send all | 2 | 2 | work, draft, pull request: 3 | 4 |
+| J1 | ABC-102's `Answer` line; type "Blue"; Send | 3 | 3 | work, ticket, question: 3 | 3 |
+| J2 | ABC-105's `Approve plan` line; Approve (the kit derives this ask; the mock's list lacks it) | 2 | 2 | work, ticket, plan: 3 | 3 |
+| J3 | ABC-100's `Fix` line; Open run 40 | 2 | 2 | work, ticket, run: 3 | 3 |
+| J4 | ABC-099's `Send drafts` line, for web#88; Send all | 2 | 2 | work, ticket, draft, pull request: 4 | 4 |
 | J5 | api#14's `Read review` line, reviews 5 and 6; Publish | 2 | 2 | work, pull request, review, draft: 4 | 4 |
 | J6 | type in the box on the home page; Start | 2 | 3 | work, task: 2 | 2 |
 | J7 | Kind: task; task:5, whose report is in the pane | 2 | 2 | work, task: 2 | 2 |
-| J8 | chore:deps's `Look` line, the lodash advisory; File a ticket | 2 | 2 | work, finding, ticket: 3 | 4 |
+| J8 | chore:deps's `Look` line, the lodash advisory; File a ticket | 2 | 2 | work, chore, finding, ticket: 4 | 4 |
 | J9 | Kind: epic; epic:1, "on its parts: 2 of 4 filed" | 2 | 2 | work, epic: 2 | 2 |
 | J10 | none: the rail's Working and Spent, $20.56 in 24h | 0 | 0 | working, run, spend: 3 | 3 |
 | J11 | Memory; Promote on `web-tests` | 2 | 2 | memory, proposal, lesson: 3 | 3 |
-| J12 | ABC-107's line: Why it is where it is, "epic:1's plan changed C1 since you approved plan 11" | 1 | 1 | work, epic, plan: 3 | 4 |
-| **Total** | | **22** | **23** | **31** | **37** |
+| J12 | ABC-107's line: Why it is where it is, "epic:1's plan changed C1 since you approved plan 11" | 1 | 1 | work, ticket, epic, plan: 4 | 4 |
+| **Total** | | **22** | **23** | **37** | **37** |
 
 No journey is longer than today's, and only J6 is shorter: the box is on the home page. The hand count was 19 and 27.
 J3, J7 and J9 went back to two steps each when the groups folded and a line came to open its piece beside the list.
 
-- The six concepts saved are one noun, `ticket`, not needed in J1 to J4 and J12, and `chore`, not needed in J8.
+- No concept is saved. An earlier count gave A 31, by not charging `ticket` or `chore` for choosing an ask's row.
+  Today's Attention shows the same row and was charged for it, so both are charged here.
 - J7 and J9 go through Kind, which is today's sidebar entry under another name. They save nothing.
 - Every ask in J1, J2, J4, J5 and J8 is settled beside the list, as on today's Attention. J3 leaves it for the run.
 

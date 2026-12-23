@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fewer nouns in the sidebar: six models beside today</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* A page of its own, not an app screen: it takes the kit's colors and type and none of its frame. */
+html, body { height: auto; overflow: auto; }
+body { display: block; margin: 0; background: var(--background); color: var(--foreground); font: 15px/1.55 var(--sans); }
+main { max-width: 1640px; margin: 0 auto; padding: 48px 40px 80px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em; }
+h2 { font-size: 20px; margin: 0 0 6px; }
+h3 { font-size: 14px; margin: 0; }
+h4 { font: 500 12px var(--mono); color: var(--muted-foreground); margin: 14px 0 2px; }
+p { margin: 0; max-width: 74ch; }
+a { color: var(--accent); text-underline-offset: 3px; }
+.lead { font-size: 17px; margin-bottom: 10px; }
+.muted { color: var(--muted-foreground); }
+.cols { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; margin: 32px 0 12px; }
+article { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+article.pick { border-color: var(--accent); }
+article h3 a { text-decoration: none; color: var(--foreground); }
+article h3 a:hover { text-decoration: underline; }
+.nav { list-style: none; margin: 0; padding: 0; flex: 1; font-size: 13.5px; }
+.nav li { padding: 5px 0; }
+.nav .sub { color: var(--muted-foreground); padding: 1px 0 5px 12px; font-size: 12.5px; line-height: 1.4; }
+.nav .cap { font: 11px var(--mono); color: var(--muted-foreground); padding-top: 12px; }
+dl { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; border-top: 1px solid var(--border); padding-top: 10px; }
+dl div { display: flex; flex-direction: column-reverse; }
+dt { font-size: 12px; color: var(--muted-foreground); }
+dd { margin: 0; font: 500 18px var(--mono); font-variant-numeric: tabular-nums; }
+.model { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2.4fr); gap: 32px; padding: 36px 0; border-top: 1px solid var(--border); align-items: start; }
+.shot img { width: 100%; height: auto; display: block; border: 1px solid var(--border); border-radius: var(--radius); }
+.links { margin-top: 18px; display: flex; gap: 18px; flex-wrap: wrap; }
+.after { margin: 0 0 44px; }
+@media (max-width: 1180px) { .cols { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } .model { grid-template-columns: 1fr; } main { padding: 28px 20px 60px; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Fewer nouns in the sidebar</h1>
+<p class="lead">Six ways to lay out canopy’s navigation, beside today’s, each a working prototype on the same demo data. The study recommends F.</p>
+<p class="muted">Click a name to use it. What to look for: where would you go to find something you handed over last week, and what would you see first in the morning?</p>
+<div class="cols"><article>
+<h3><a href="0-today.html">Today</a></h3><ul class="nav"><li class="">Attention</li><li class="">Tickets</li><li class="">Tasks</li><li class="">Epics</li><li class="">Pull requests</li><li class="sub">Reviews, Drafts</li><li class="">Workspace</li><li class="sub">Runs, Ticks, Worktrees, Checklists, Sessions</li><li class="">Chores</li><li class="">Reports</li><li class="sub">ten pages</li><li class="">Memory</li></ul>
+<dl><div><dt>showing</dt><dd>11</dd></div><div><dt>steps</dt><dd>23</dd></div><div><dt>nouns</dt><dd>37</dd></div></dl></article><article>
+<h3><a href="a-one-work.html">A · One work item</a></h3><ul class="nav"><li class="">Work</li><li class="">Memory</li><li class="">Loop</li><li class="">Reports</li></ul>
+<dl><div><dt>showing</dt><dd>6</dd></div><div><dt>steps</dt><dd>22</dd></div><div><dt>nouns</dt><dd>37</dd></div></dl></article><article>
+<h3><a href="b-by-intent.html">B · By intent</a></h3><ul class="nav"><li class="">Hand over</li><li class="">Needs you</li><li class="">With canopy</li><li class="">With others</li><li class="">Scheduled</li><li class="">Finished</li><li class="">Reviews</li><li class="">Find</li><li class="">Improve</li><li class="">Troubleshoot</li></ul>
+<dl><div><dt>showing</dt><dd>12</dd></div><div><dt>steps</dt><dd>20</dd></div><div><dt>nouns</dt><dd>37</dd></div></dl></article><article>
+<h3><a href="c-timeline.html">C · One timeline</a></h3><ul class="nav"><li class="">Now</li><li class="">Open work</li><li class="">Pull requests</li><li class="">Coming up</li><li class="">Loop</li><li class="">Memory</li><li class="">Reports</li><li class="">Everything</li><li class="">New view</li></ul>
+<dl><div><dt>showing</dt><dd>12</dd></div><div><dt>steps</dt><dd>20</dd></div><div><dt>nouns</dt><dd>37</dd></div></dl></article><article>
+<h3><a href="d-behind-search.html">D · Nouns behind search</a></h3><ul class="nav"><li class="">New…</li><li class="">Attention</li><li class="">Tickets (kept)</li><li class="">Pull requests (kept)</li><li class="">Memory (waiting)</li><li class="">Explorations (new)</li><li class="">Recent</li><li class="">Working</li></ul>
+<dl><div><dt>showing</dt><dd>7</dd></div><div><dt>steps</dt><dd>23</dd></div><div><dt>nouns</dt><dd>36</dd></div></dl></article><article>
+<h3><a href="e-by-subject.html">E · By subject</a></h3><ul class="nav"><li class="">Attention</li><li class="">All work</li><li class="cap">EPICS AND EXPLORATIONS</li><li class="sub">one row each</li><li class="cap">REPOSITORIES</li><li class="sub">one row each</li><li class="cap">CHORES</li><li class="sub">one row each</li><li class="cap">THE LOOP</li><li class="sub">Runs and ticks, Memory, Reports, Settings</li></ul>
+<dl><div><dt>showing</dt><dd>22</dd></div><div><dt>steps</dt><dd>22</dd></div><div><dt>nouns</dt><dd>36</dd></div></dl></article><article class="pick">
+<h3><a href="f-small-sidebar.html">F · A small sidebar</a></h3><ul class="nav"><li class="">Attention</li><li class="">Work</li><li class="sub">Chores</li><li class="">Pull requests</li><li class="sub">Reviews, Drafts</li><li class="">Workspace</li><li class="sub">its five pages</li><li class="">Reports</li><li class="sub">its ten pages</li><li class="">Memory</li></ul>
+<dl><div><dt>showing</dt><dd>8</dd></div><div><dt>steps</dt><dd>23</dd></div><div><dt>nouns</dt><dd>37</dd></div></dl></article></div>
+<p class="muted after">Showing: sidebar entries on the home page, Guide and Settings among them. Steps and nouns: over twelve journeys, by a script that clicks them (<a href="JOURNEYS.md">JOURNEYS.md</a>). They are nearly the same everywhere, so choose by what reads clearly, not by the count.</p>
+<section class="model" id="0-today"><div><h2>Today</h2><p>Nine sections, each a noun, and up to ten pages under one of them.</p>
+<h4>Best at</h4><p>Short paths: Attention settles most things where they are listed.</p><h4>Worst at</h4><p>Five places could hold the thing you handed over, and you must know its kind to pick one.</p><h4>Explorations</h4><p>Under Tasks, as that session plans; the nav has no third level for it.</p>
+<p class="links"><a href="0-today.html">Open the prototype</a></p></div>
+<a class="shot" href="0-today.html"><img loading="lazy" src="screenshots/0-today-home.jpg" alt="Today, its home page on the demo data" width="1720" height="1000"></a></section><section class="model" id="a-one-work"><div><h2>A · One work item</h2><p>Everything with a reference is one list, and that list is the home page and the inbox.</p>
+<h4>Best at</h4><p>The smallest sidebar. One page to learn, and a new noun costs a word on a row.</p><h4>Worst at</h4><p>The home page does three jobs. Reviews of coworkers’ PRs and everything not waiting on you sit in folded lines.</p><h4>Explorations</h4><p>A kind in Work, under Comes back.</p>
+<p class="links"><a href="a-one-work.html">Open the prototype</a><a href="models/a-one-work.md">Paper and critic</a></p></div>
+<a class="shot" href="a-one-work.html"><img loading="lazy" src="screenshots/a-one-work-home.jpg" alt="A · One work item, its home page on the demo data" width="1720" height="1000"></a></section><section class="model" id="b-by-intent"><div><h2>B · By intent</h2><p>A place for each question you ask, not for each noun.</p>
+<h4>Best at</h4><p>Fewest steps, because rows carry the action and the answer. It names work that is standing still.</p><h4>Worst at</h4><p>A thing moves house as its state changes, so you must guess its state to find it.</p><h4>Explorations</h4><p>In Scheduled, and in Needs you when its brief changes.</p>
+<p class="links"><a href="b-by-intent.html">Open the prototype</a><a href="models/b-by-intent.md">Paper and critic</a></p></div>
+<a class="shot" href="b-by-intent.html"><img loading="lazy" src="screenshots/b-by-intent-home.jpg" alt="B · By intent, its home page on the demo data" width="1720" height="1000"></a></section><section class="model" id="c-timeline"><div><h2>C · One timeline</h2><p>What waits, what runs and what ended in one stream, with saved views beside it.</p>
+<h4>Best at</h4><p>The best answer to “what happened while I was away?”</p><h4>Worst at</h4><p>Stalled work makes no event: eight of 16 open tickets have been silent for a week. Saved views grow by a click.</p><h4>Explorations</h4><p>Its changes are news in Now; its next round is in Coming up.</p>
+<p class="links"><a href="c-timeline.html">Open the prototype</a><a href="models/c-timeline.md">Paper and critic</a></p></div>
+<a class="shot" href="c-timeline.html"><img loading="lazy" src="screenshots/c-timeline-home.jpg" alt="C · One timeline, its home page on the demo data" width="1720" height="1000"></a></section><section class="model" id="d-behind-search"><div><h2>D · Nouns behind search</h2><p>The nouns stay as they are. You keep the rows you use, and search finds the rest.</p>
+<h4>Best at</h4><p>Search over every noun and page, which every model needs.</p><h4>Worst at</h4><p>It does not answer the question asked, and hiding pages has failed here five times.</p><h4>Explorations</h4><p>A row marked new, until you drop it.</p>
+<p class="links"><a href="d-behind-search.html">Open the prototype</a><a href="models/d-behind-search.md">Paper and critic</a></p></div>
+<a class="shot" href="d-behind-search.html"><img loading="lazy" src="screenshots/d-behind-search-home.jpg" alt="D · Nouns behind search, its home page on the demo data" width="1720" height="1000"></a></section><section class="model" id="e-by-subject"><div><h2>E · By subject</h2><p>An outline of epics, repositories and chores, with the work under each.</p>
+<h4>Best at</h4><p>A page for each repository: its work, rules, checks and lessons.</p><h4>Worst at</h4><p>Twice as long as today, and it grows with every epic, repository and chore.</p><h4>Explorations</h4><p>A row of its own in the outline.</p>
+<p class="links"><a href="e-by-subject.html">Open the prototype</a><a href="models/e-by-subject.md">Paper and critic</a></p></div>
+<a class="shot" href="e-by-subject.html"><img loading="lazy" src="screenshots/e-by-subject-home.jpg" alt="E · By subject, its home page on the demo data" width="1720" height="1000"></a></section><section class="model" id="f-small-sidebar"><div><h2>F · A small sidebar</h2><p>Attention stays. Tickets, tasks and epics become one Work list; everything else keeps its place.</p>
+<h4>Best at</h4><p>Three fewer names, no lost page, no broken link, and it can be built one small PR at a time.</p><h4>Worst at</h4><p>It saves no steps, and Work mixes 37 tickets with a few tasks and epics.</p><h4>Explorations</h4><p>A kind in Work: “reads only · daily”.</p>
+<p class="links"><a href="f-small-sidebar.html">Open the prototype</a><a href="models/f-small-sidebar.md">Paper and critic</a></p></div>
+<a class="shot" href="f-small-sidebar.html"><img loading="lazy" src="screenshots/f-small-sidebar-work.jpg" alt="F · A small sidebar, its Work page on the demo data" width="1720" height="1000"></a></section>
+<p class="muted"><a href="README.md">README.md</a> has the recommendation, the first step and the open questions. Explorations are another session’s design and are invented here, and marked so. Some rows are marked derived: the demo journal does not raise them itself.</p>
+</main>
+</body>
+</html>

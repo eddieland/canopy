@@ -81,6 +81,8 @@ to choose that path.
 Rulings, so every model is counted with one ruler (the critics caught four designs that were not):
 
 - The page or list a path goes through is a concept whatever its name: "Needs you" and "Attention" each count one.
+- An item chosen in a list of what needs you is charged for its kind (ticket, chore, pull request), in every model
+  alike: the row is the same row. A's first count left that out, and its lead of six concepts was only that.
 - The kind chosen in a form is a concept.
 - J2 does not add a step for reading the plan, in any model.
 - J7 may not use task:5's row on Attention: it is there only because canopy failed to record a ticket. The ordinary
@@ -176,3 +178,6 @@ From the inventory and the history; `INVENTORY.md` has the detail.
   `PRODUCT.md` and `REQUIREMENTS.md` say so; epic runs take a worker's place but show in neither Runs nor Working, and
   `core/spend.py` may not count them; a task in a repository with no clone waits without saying why.
 - 04:43 Stop time is back (above). Order of value: F and its README recommendation, the comparison page, then polish.
+- 05:03 All six prototypes built and checked, 20 to 23 steps, 36 or 37 concepts: **the counts do not separate the
+  models.** Three judges now use and rank them; the two best get a second round.
+- `JOURNEYS.md` is written by a script from `journeys/*.json`.

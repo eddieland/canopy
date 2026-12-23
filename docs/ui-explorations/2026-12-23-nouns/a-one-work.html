@@ -600,19 +600,19 @@ K.router({
 
 // ---- 8. The twelve journeys: the shortest honest path from Work, and what it asks you to know. ---------------------
 K.hud({
-    J1: { steps: [{ click: 'a[data-attn="awaiting_reply"][data-uid="ticket:ABC-102"]' }, { type: 'Blue, to match the toolbar.', into: '[data-k="answer-box"]' }, { click: '[data-act="answer"]' }], concepts: ['Work', 'question'] },
-    J2: { steps: [{ click: 'a[data-attn="plan_review"][data-uid="ticket:ABC-105"]' }, { click: '[data-act="approve-plan"]' }], concepts: ['Work', 'plan'] },
-    J3: { steps: [{ click: 'a[data-attn="worker_failed"][data-uid="ticket:ABC-100"]' }, { click: '[data-k="open-run"][data-uid="run:40"]' }], concepts: ['Work', 'run'] },
-    J4: { steps: [{ click: 'a[data-attn="drafts_waiting"]' }, { click: '[data-act="send-drafts"]' }], concepts: ['Work', 'draft', 'pull request'] },
+    J1: { steps: [{ click: 'a[data-attn="awaiting_reply"][data-uid="ticket:ABC-102"]' }, { type: 'Blue, to match the toolbar.', into: '[data-k="answer-box"]' }, { click: '[data-act="answer"]' }], concepts: ['Work', 'ticket', 'question'] },
+    J2: { steps: [{ click: 'a[data-attn="plan_review"][data-uid="ticket:ABC-105"]' }, { click: '[data-act="approve-plan"]' }], concepts: ['Work', 'ticket', 'plan'] },
+    J3: { steps: [{ click: 'a[data-attn="worker_failed"][data-uid="ticket:ABC-100"]' }, { click: '[data-k="open-run"][data-uid="run:40"]' }], concepts: ['Work', 'ticket', 'run'] },
+    J4: { steps: [{ click: 'a[data-attn="drafts_waiting"]' }, { click: '[data-act="send-drafts"]' }], concepts: ['Work', 'ticket', 'draft', 'pull request'] },
     J5: { steps: [{ click: 'a[data-attn="review_waiting"]' }, { click: '[data-act="publish-review"]' }], concepts: ['Work', 'pull request', 'review', 'draft'] },
     J6: { steps: [{ type: 'Find the slowest test in web and say why it is slow.', into: '[data-k="submit-text"]' }, { click: '[data-act="submit"]' }], concepts: ['Work', 'task'] },
     // By its kind, as an ordinary one-off that has ended is found: not by the ask task:5 happens to have.
     J7: { steps: [{ click: '[data-filter="kind:task"]' }, { click: 'a.a-main[data-uid="task:5"]' }], concepts: ['Work', 'task'] },
-    J8: { steps: [{ click: 'a[data-attn="lodash-advisory"]' }, { click: '[data-act="file-ticket"]' }], concepts: ['Work', 'finding', 'ticket'] },
+    J8: { steps: [{ click: 'a[data-attn="lodash-advisory"]' }, { click: '[data-act="file-ticket"]' }], concepts: ['Work', 'chore', 'finding', 'ticket'] },
     J9: { steps: [{ click: '[data-filter="kind:epic"]' }, { click: 'a.a-main[data-uid="epic:1"]' }], concepts: ['Work', 'epic'] },
     J10: { steps: [], concepts: ['Working (the rail)', 'run', 'spend'] },
     J11: { steps: [{ click: '[data-nav="Memory"]' }, { click: '[data-proposal="5"] [data-act="promote"]' }], concepts: ['Memory', 'proposal', 'lesson'] },
-    J12: { steps: [{ click: 'a[data-attn="epic_changed"][data-uid="ticket:ABC-107"]' }], concepts: ['Work', 'epic', 'plan'] },
+    J12: { steps: [{ click: 'a[data-attn="epic_changed"][data-uid="ticket:ABC-107"]' }], concepts: ['Work', 'ticket', 'epic', 'plan'] },
 });
 })();
 </script>

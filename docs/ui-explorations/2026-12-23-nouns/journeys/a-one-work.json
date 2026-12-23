@@ -7,22 +7,22 @@
   "journeys": {
     "J1": {
       "steps": 3,
-      "concepts": 2,
+      "concepts": 3,
       "ok": true
     },
     "J2": {
       "steps": 2,
-      "concepts": 2,
+      "concepts": 3,
       "ok": true
     },
     "J3": {
       "steps": 2,
-      "concepts": 2,
+      "concepts": 3,
       "ok": true
     },
     "J4": {
       "steps": 2,
-      "concepts": 3,
+      "concepts": 4,
       "ok": true
     },
     "J5": {
@@ -42,7 +42,7 @@
     },
     "J8": {
       "steps": 2,
-      "concepts": 3,
+      "concepts": 4,
       "ok": true
     },
     "J9": {
@@ -62,7 +62,7 @@
     },
     "J12": {
       "steps": 1,
-      "concepts": 3,
+      "concepts": 4,
       "ok": true
     }
   }
