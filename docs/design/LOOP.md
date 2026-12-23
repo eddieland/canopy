@@ -39,7 +39,10 @@ in order:
    cache it. After its fixed sections come the observations (§30): what the connectors last read of each ticket and
    its units, each fresh, stale, or unobserved. The overseer's prompt is its agent definition's system prompt (§13),
    not part of the block. The block lists the overseer's own open attention items with what each names, not their
-   detail, which may quote a comment, so none is recorded twice (§37).
+   detail, which may quote a comment, so none is recorded twice (§37). On a tick a change woke, the harness first
+   records the overseer's last `wait` again on each ticket nothing changed on, so the overseer is left what changed.
+   It repeats only a wait of an `ok` tick at most `loop.idle_max_minutes` old, while all the block would show of the
+   ticket and what it waits on, and what is free to start, is as it was then; a doubt leaves the ticket to the overseer.
 
 5. **Check the disk and the overseer's tools, then run the overseer.** If the state directory's or the workspace's
    filesystem has less than `loop.min_free_disk_mib` free, the tick records `attention:disk_low` and closes

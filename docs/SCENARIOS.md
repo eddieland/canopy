@@ -458,6 +458,10 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
 - **S92. The kept diffs over a week** (M69). After a week of `canopy loop` against the real queue, record in
   `MEASUREMENTS.md` beside its 2026-11-10 M69 section: the disk the kept diff files take per run and per day, apart
   from the run's other files, and how many runs kept none and why (`canopy show run:ID` and the run's Diff panel say).
+- **S97. The waits the harness carries over a week** (#2709). After a week of `canopy loop` against the real queue,
+  count the decisions whose rationale starts `unchanged:`, and the tickets the overseer dispatched or raised at the
+  next tick the timer woke though nothing on them had changed: each is one it would have acted on sooner had it been
+  listed. Expect a handful at most. Record them in `MEASUREMENTS.md` with `canopy latency --days 7` before and after.
 
 ## Retired
 

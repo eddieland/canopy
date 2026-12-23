@@ -1,24 +1,46 @@
-"""What the overseer was shown of each ticket it waited on is kept as a digest that moves only as the ticket does."""
+"""The harness repeats the overseer's wait on a ticket nothing changed on, on a tick a change woke (issue #2709).
+
+What the overseer was shown of each ticket it waited on is kept as a digest, which moves only as the ticket does.
+"""
 
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 from unittest import mock
 
 import pytest
 
 from canopy.core import db, records
-from canopy.core.vocab import ResumeReason, RunKind
-from canopy.loop import carried
-from tests.canopy.helpers import KEY, LABEL, TRACKER_SOURCE, raises, waits
-from tests.canopy.scenario_helpers import BLOCKER_PR, dispatches, github_shows, with_a_blocker, with_a_pr
+from canopy.core.vocab import Decider, ResumeReason, RunKind, TickStatus
+from canopy.loop import carried, pacing
+from tests.canopy.helpers import (
+    DRAFTS_PR,
+    KEY,
+    LABEL,
+    TRACKER_SOURCE,
+    overseer_script,
+    present,
+    raises,
+    titled_overseer,
+    waits,
+)
+from tests.canopy.scenario_helpers import (
+    BLOCKER_BRANCH,
+    BLOCKER_PR,
+    dispatches,
+    github_shows,
+    with_a_blocker,
+    with_a_pr,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
-    from tests.canopy.scenario_helpers import Scenario
+    from canopy.loop import tick
+    from tests.canopy.scenario_helpers import Scenario, Ticked
 
 OTHER: Final = "PROJ-2"
 #: A blocker of KEY's.
@@ -161,6 +183,169 @@ def test_a_block_that_cannot_be_digested_fails_no_tick(scenario: Scenario) -> No
     with mock.patch.object(carried, "shown", autospec=True, side_effect=ValueError("no")):
         scenario.tick(*waits(KEY))
     assert kept(scenario) == {}
+
+
+@pytest.mark.parametrize("woken_by", ["message", "starts", "grant", "task", "request", "notice", "run", "poll"])
+def test_a_tick_a_change_woke_lists_the_overseer_no_ticket_that_did_not_change(
+    scenario: Scenario,
+    woken_by: tick.WokenBy,
+) -> None:
+    scenario.seen(KEY, OTHER)
+    waited = scenario.tick(*waits(KEY, OTHER))
+    ticked = scenario.tick(woken_by=woken_by)
+    assert (ticked.tick.status, ticked.tick.overseer_ran, ticked.tick.left) == (TickStatus.OK, 0, 0)
+    why = f"unchanged: nothing about it has changed since the overseer's wait in tick {waited.tick.id}"
+    assert carries(ticked) == {KEY: why, OTHER: why}
+
+
+def test_a_comment_on_one_ticket_of_many_lists_the_overseer_that_one(scenario: Scenario, connector_state: Path) -> None:
+    others = [f"PROJ-{n}" for n in range(2, 13)]
+    scenario.configures(trust={"authorized_repliers": ["acc-1"]})
+    tracker_shows(connector_state)
+    scenario.seen(KEY, *others)
+    scenario.tick(*waits(KEY, *others))
+    tracker_shows(connector_state, comment="Go.")
+    ticked = scenario.tick(*waits(KEY), woken_by="poll")
+    assert listed(scenario) == [KEY]
+    assert {h["ticket"] for h in scenario.state()["harness"]} == set(others)
+    assert carries(ticked).keys() == set(others)
+
+
+@pytest.mark.parametrize("woken_by", ["timer", "gate", "start", "key", "web", None])
+def test_a_tick_no_change_woke_lists_every_ticket(scenario: Scenario, woken_by: tick.WokenBy | None) -> None:
+    scenario.seen(KEY, OTHER)
+    scenario.tick(*waits(KEY, OTHER))
+    ticked = scenario.tick(*waits(KEY, OTHER), woken_by=woken_by)
+    assert (carries(ticked), listed(scenario)) == ({}, [KEY, OTHER])
+
+
+def test_a_dry_run_carries_nothing(scenario: Scenario) -> None:
+    scenario.seen(KEY)
+    scenario.tick(*waits(KEY))
+    assert carries(scenario.tick(*waits(KEY), dry_run=True, woken_by="poll")) == {}
+
+
+def test_a_wait_is_carried_no_longer_than_idle_max_minutes_after_the_overseers_own(scenario: Scenario) -> None:
+    scenario.configures(loop={"interval_minutes": 30, "idle_max_minutes": 120})
+    scenario.seen(KEY)
+    scenario.tick(*waits(KEY))
+    scenario.time_passes(minutes=60)
+    assert carries(scenario.tick(woken_by="poll")).keys() == {KEY}
+    scenario.time_passes(minutes=59)
+    # A carried wait does not start the time again.
+    assert carries(scenario.tick(woken_by="poll")).keys() == {KEY}
+    scenario.time_passes(minutes=2)
+    assert carries(scenario.tick(*waits(KEY), woken_by="poll")) == {}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_dispatch_of_a_carried_ticket_is_refused(scenario: Scenario, connector_state: Path) -> None:
+    scenario.configures(trust={"authorized_repliers": ["acc-1"]})
+    tracker_shows(connector_state)
+    scenario.seen(KEY, OTHER)
+    scenario.tick(*waits(KEY, OTHER))
+    tracker_shows(connector_state, comment="Go.")
+    ticked = scenario.tick(*waits(KEY), dispatches(OTHER), woken_by="poll")
+    assert "refused:decided" in ticked.actions
+    assert ticked.runs == []
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_the_last_worker_let_go_lists_every_ticket(scenario: Scenario) -> None:
+    scenario.configures(capacity={"max_workers": 1})
+    scenario.seen(KEY)
+    working = scenario.starts(dispatches(OTHER))
+    settled(scenario, KEY)
+    assert carries(scenario.tick(woken_by="poll")).keys() >= {KEY}
+    working.finishes()
+    assert KEY not in carries(scenario.tick(*waits(KEY, OTHER), woken_by="run"))
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_ticket_that_blocks_an_open_one_is_never_carried(
+    scenario: Scenario,
+    connector_state: Path,
+    github_state: Path,
+) -> None:
+    with_a_blocker(scenario)
+    tracker_shows(connector_state, blockers=[BLOCKER])
+    blocker_shows(github_state, "fed4321")
+    scenario.seen(KEY)
+    settled(scenario, KEY, BLOCKER)
+    assert carries(scenario.tick(*waits(BLOCKER), woken_by="poll")).keys() == {KEY}
+    blocker_shows(github_state, "fed8765")
+    assert carries(scenario.tick(*waits(KEY, BLOCKER), woken_by="poll")) == {}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_ticket_an_open_pr_is_stacked_on_is_never_carried(scenario: Scenario, github_state: Path) -> None:
+    with_a_blocker(scenario)
+    with_a_pr(scenario, approve=False)
+    stacked = {"pr": {"head_sha": "abc1234", "base_ref": BLOCKER_BRANCH}, "checks": [RED]}
+    below = {"pr": {"head_sha": "fed4321"}, "checks": [RED]}
+    github_state.write_text(json.dumps({"prs": {DRAFTS_PR: stacked, BLOCKER_PR: below}}))
+    settled(scenario, KEY, BLOCKER)
+    assert carries(scenario.tick(*waits(BLOCKER), woken_by="poll")).keys() == {KEY}
+
+
+def test_a_gate_opened_since_the_wait_lists_every_ticket(scenario: Scenario) -> None:
+    scenario.seen(KEY)
+    waited = scenario.tick(*waits(KEY))
+    read = db.parse_time(present(waited.tick.read_at))
+    with mock.patch.object(pacing, "gate", autospec=True, return_value=read):
+        assert carries(scenario.tick(*waits(KEY), woken_by="poll")) == {}
+    ahead = read + timedelta(hours=1)
+    with mock.patch.object(pacing, "gate", autospec=True, return_value=ahead):
+        assert carries(scenario.tick(woken_by="poll")).keys() == {KEY}
+
+
+def test_a_wait_before_a_tick_that_failed_is_not_carried(scenario: Scenario) -> None:
+    """The overseer decided about the ticket in it, and what it would have recorded beside that is unknown."""
+    scenario.seen(KEY)
+    scenario.tick(*waits(KEY))
+    scenario.tick(*waits(KEY), exit_code=1, code=1)
+    assert carries(scenario.tick(*waits(KEY), woken_by="poll")) == {}
+
+
+def test_the_overseers_item_on_a_carried_ticket_stays_on_the_list(scenario: Scenario) -> None:
+    scenario.seen(KEY)
+    for _ in range(3):
+        scenario.tick(*waits(KEY), raises(KEY, "needs_human"))
+    assert carries(scenario.tick(woken_by="poll")).keys() == {KEY}
+    assert scenario.attention() == [(KEY, "needs_human")]
+
+
+def test_a_carried_ticket_is_no_subject_of_its_own(scenario: Scenario, connector_state: Path) -> None:
+    scenario.configures(loop={"overseer_per_subject": True}, trust={"authorized_repliers": ["acc-1"]})
+    tracker_shows(connector_state)
+    scenario.seen(KEY, OTHER)
+    scripts = {key: overseer_script(*waits(key)) for key in (KEY, OTHER)}
+    titled_overseer(scenario.env)
+    scenario.tick(overseers=scripts)
+    tracker_shows(connector_state, comment="Go.")
+    ticked = scenario.tick(overseers=scripts, woken_by="poll")
+    assert (carries(ticked).keys(), ticked.tick.left) == ({OTHER}, 1)
+
+
+def test_a_failure_to_carry_lists_every_ticket(scenario: Scenario) -> None:
+    scenario.seen(KEY)
+    scenario.tick(*waits(KEY))
+    with mock.patch.object(carried, "decide", autospec=True, side_effect=ValueError("no")):
+        assert carries(scenario.tick(*waits(KEY), woken_by="poll")) == {}
+
+
+def listed(scenario: Scenario) -> list[str]:
+    """The tickets the latest overseer was listed to decide."""
+    return [t["key"] for t in scenario.state()["tickets"]]
+
+
+def carries(ticked: Ticked) -> dict[str, str]:
+    """The tickets the harness carried a wait on in the tick, each with what it recorded."""
+    return {
+        str(d.ticket_key): str(d.rationale)
+        for d in ticked.decisions
+        if d.decider is Decider.HARNESS and d.action == "wait" and str(d.rationale).startswith("unchanged: ")
+    }
 
 
 def kept(scenario: Scenario) -> dict[str, records.OverseerWait]:

@@ -590,6 +590,7 @@ class Scenario:
         hold: bool = False,
         code: int = 0,
         result: str = TICK_DONE,
+        woken_by: tick.WokenBy | None = None,
         **overseer: Unpack[Behavior],
     ) -> Ticked:
         """Run one tick, `canopy tick`, its overseer making `moves`, and wait for each run it dispatches to end.
@@ -604,7 +605,8 @@ class Scenario:
         `result`, by default the line that ends a tick, and runs as `overseer` says (`exit_code`, `says`, ...). Where
         the tick runs it once per subject, under `titled_overseer`, a run plays what `overseers` gives for its subject
         instead, an `overseer_script`, by the word its session title starts with: a ticket's key, a PR's URL, or
-        `chores` (DESIGN §40). The tick must exit `code`, and a failure says how it ended instead.
+        `chores` (DESIGN §40). With `woken_by`, the tick is one the loop ran for it, such as `poll`. The tick must exit
+        `code`, and a failure says how it ended instead.
 
         Returns:
             What the tick did.
@@ -620,17 +622,19 @@ class Scenario:
             stack.enter_context(_each_subject(overseers or {}))
             if hold:
                 stack.enter_context(self._held())
+            if woken_by is not None:
+                stack.enter_context(_woken(woken_by))
             exited, printed = _printing(lambda: main(argv))
-            tick = last_tick(self.conn)
-            started = self.conn.execute("SELECT id FROM runs WHERE tick_id = ? ORDER BY id", (tick.id,)).fetchall()
+            ran = last_tick(self.conn)
+            started = self.conn.execute("SELECT id FROM runs WHERE tick_id = ? ORDER BY id", (ran.id,)).fetchall()
             # A run is detached from the tick, so the worker's script must last until it ends.
             ids = [int(r["id"]) for r in started]
             runs = [] if hold else [self.ran(wait_for_run(self.conn, run_id)) for run_id in ids]
         working = [self._at_work(run_id) for run_id in ids] if hold else []
-        made = db.decisions_for_tick(self.conn, tick.id)
-        ticked = Ticked(present(db.get_tick(self.conn, tick.id)), made, runs, printed, working)
-        self.story.append(f"tick {tick.id}, exits {exited}: {ticked}")
-        assert exited == code, f"tick {tick.id} exited {exited}, not {code}: {ticked}"
+        made = db.decisions_for_tick(self.conn, ran.id)
+        ticked = Ticked(present(db.get_tick(self.conn, ran.id)), made, runs, printed, working)
+        self.story.append(f"tick {ran.id}, exits {exited}: {ticked}")
+        assert exited == code, f"tick {ran.id} exited {exited}, not {code}: {ticked}"
         return ticked
 
     def run(
@@ -1198,6 +1202,24 @@ def sends_drafts(entries: object, *, pr: str = DRAFTS_PR) -> Script:
     It sends `entries` as its drafts, whatever they hold, so a test can send ones canopy refuses.
     """
     return pushes(prs={"repo": pr}, drafts=entries)
+
+
+@contextmanager
+def _woken(by: tick.WokenBy) -> Iterator[None]:
+    """`canopy tick` runs its tick as the loop does one `by` started, whatever the command passes."""
+    run = tick.run
+
+    def woken(
+        ctx: Context,
+        *,
+        dry_run: bool,
+        woken_by: tick.WokenBy | None = None,
+        ui: str | None = None,
+    ) -> tick.Outcome:
+        return run(ctx, dry_run=dry_run, woken_by=by, ui=ui)
+
+    with mock.patch.object(tick, "run", autospec=True, side_effect=woken):
+        yield
 
 
 def loops(
