@@ -144,10 +144,12 @@ ticket, task, and epic is there, sorted by whose move it is:
   moves on, and so does the red number in the nav. After a week it moves on by itself. This browser remembers what
   you opened; another one doesn't.
 - **Waiting on you**: a question, a plan, replies to send, a run that broke. Each row leads with what to do, and `+1`
-  says there is more than one thing. These are on [Attention](attention) too, where you can answer them on the spot.
+  says there is more than one thing. These are on [Attention](attention) too, where you can answer them on the spot,
+  though a new plan may take a tick to get there.
 - **Standing still**: open tickets nothing has moved for a week, that nothing runs on and Attention doesn't mention.
   Nobody is stuck, exactly. Nobody is doing anything, either.
-- **Also open**, then what **Ended**, the newest first.
+- **Also open**, what's running first, then what **Ended**, a ticket you stopped included. An epic's age counts from
+  the day you submitted it.
 
 A row says its kind and what its agent may do: `ticket · pushes`, `epic · plans`. The chips keep one kind, and the
 filter finds any word a row shows, `crashed` included. Chores never end, so they get one line above the list instead of

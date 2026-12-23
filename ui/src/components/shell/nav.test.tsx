@@ -57,6 +57,7 @@ function renderNav({
     client.setQueryDefaults(keys.tickets, { enabled: false })
     client.setQueryDefaults(keys.tasks, { enabled: false })
     client.setQueryDefaults(keys.epics, { enabled: false })
+    client.setQueryDefaults(keys.hiddenTickets, { enabled: false })
     client.setQueryData(keys.tasks, tasks)
     client.setQueryData(keys.tickets, tickets)
     client.setQueryData(keys.epics, [])
@@ -115,7 +116,7 @@ const REPORTS = [
 // The Work section's links with its pages open.
 const WORK = ['Work', 'Tickets', 'Tasks', 'Epics', 'Chores'] as const
 
-// The nav's sections, in its order, with no pages open under any: six, which a new page joins only as DESIGN.md says.
+// The nav's sections, in its order, with no pages open under any.
 const SECTIONS = ['Attention', 'Work', 'Pull requests', 'Workspace', 'Reports', 'Memory']
 
 // The nav's links with the pages under one section open: the section, then its pages.

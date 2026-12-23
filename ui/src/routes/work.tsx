@@ -146,6 +146,8 @@ function KindLink({
         <Link
             to="/work"
             search={{ kind, q }}
+            // Else `all`, whose search names no kind, would read as the current page beside the kind chosen.
+            activeOptions={{ explicitUndefined: true }}
             data-selected={chosen === kind}
             className={cn(
                 'flex h-6 items-center gap-1.5 rounded-sm px-2 font-mono text-xs text-muted-foreground',
@@ -197,7 +199,8 @@ function Group({ group, rows }: { group: WorkGroup; rows: WorkRow[] }) {
                     {search.show !== undefined && (
                         <Link
                             to="/work"
-                            search={{ kind: search.kind, q: search.q }}
+                            search={{ kind: search.kind, show: undefined, q: search.q }}
+                            activeOptions={{ explicitUndefined: true }}
                             className="ml-auto font-normal text-accent hover:underline"
                         >
                             Show every group

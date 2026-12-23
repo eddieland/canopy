@@ -27,7 +27,12 @@ test('Work lists every kind by whose move it is, and a kind chip keeps one', asy
         .getByRole('link', { name: /^epics/u })
         .click()
     await expect(page).toHaveURL(/\/work\?kind=epic$/u)
+    await expect(page.getByTestId('work-row-epic:2')).toBeVisible()
     await expect(page.getByTestId(/^work-row-(?!epic:)/u)).toHaveCount(0)
+    // Only the chip chosen is the current page to a screen reader.
+    await expect(page.getByRole('navigation', { name: 'Filter by kind' }).locator('[aria-current=page]')).toHaveText(
+        /^epics/u,
+    )
 })
 
 test('opening a failed task takes it off the top of Work and out of the nav count', async ({ page }) => {
@@ -51,6 +56,7 @@ test('All ended opens the whole group, and Show every group comes back', async (
     await list.getByRole('link', { name: /^All \d+ ended$/u }).click()
     await expect(page).toHaveURL(/\/work\?show=ended$/u)
     await expect(list.getByRole('heading')).toHaveCount(1)
+    await expect(list.getByRole('link', { name: /^All \d+ ended$/u })).toHaveCount(0)
     await list.getByRole('link', { name: 'Show every group' }).click()
     await expect(page).toHaveURL(/\/work$/u)
     await expect(page.getByTestId('work-group-waiting')).toBeVisible()

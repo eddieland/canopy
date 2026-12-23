@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 
 import type { AttentionItem, EpicSummary, RunState, TaskSummary, TicketSummary } from '@/api/types'
-import { ask, bySeverity, severity, shownDetail } from '@/lib/attention'
+import { answered } from '@/lib/acknowledged'
+import { ask, blocking, severity, shownDetail } from '@/lib/attention'
 import type { Ask } from '@/lib/attention'
 import { EPIC_LOOK, epicTitle } from '@/lib/epics'
 import { phaseLabel } from '@/lib/phase'
@@ -59,7 +60,10 @@ export interface WorkRow {
     may: string | null
     /** The last thing said of it, one line; null when the lists hold none. */
     said: string | null
-    /** The time its age counts from: since it began to wait, for one that waits, else since it last moved. */
+    /**
+     * The time its age counts from: since it began to wait, for one that waits, else since it last moved. An epic's is
+     * when it was submitted or stopped, as its summary carries no activity time.
+     */
     at: string
 }
 
@@ -73,6 +77,8 @@ export interface WorkLists {
     epics: readonly EpicSummary[]
     /** The attention list, whole. */
     attention: readonly AttentionItem[]
+    /** The keys of the tickets the operator hid, whose items the attention list leaves out. */
+    hidden: ReadonlySet<string>
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
@@ -88,23 +94,39 @@ const LEAD: Record<Ask, string> = {
     drafts: 'send drafts',
     review: 'read review',
     question: 'answer',
-    task: 'answer',
-    epic: 'approve plan',
+    task: 'look',
+    epic: 'look',
     model: 'pick a model',
     command: 'look',
     ticket: 'look',
     none: 'look',
 }
 
+// The same for a task's item or an epic's, where its reason says more than whose it is; any other is `look`.
+const LEAD_BY_REASON: Partial<Record<string, string>> = {
+    awaiting_reply: 'answer',
+    run_question: 'answer',
+    plan_review: 'approve plan',
+    // A planner that stopped, most often on a question: a reply settles it.
+    epic_plan_failed: 'answer',
+}
+
+// Reasons that hold nothing up, though the attention list lists them: a note that canopy's record is short of
+// something, which finished work may carry for good.
+const NOTES = new Set(['task_ticket_unrecorded', 'follow_up_unrecorded', 'archive_unpushed'])
+
 /**
  * Every piece of work, group by group in `WORK_GROUPS`' order. What waits is in the attention list's order, then what
- * only its own summary says waits, the longest first; what stands still, the longest first; the rest, the newest
- * activity first. `opened` holds the failed runs the operator has opened (`openedKey`), and `now` is the time in ms.
+ * only its own summary says waits, the longest first; what stands still, the longest first; the rest, what is running
+ * and then the newest (`WorkRow.at`) first. `opened` holds the failed runs the operator has opened (`openedKey`), and
+ * `now` is the time in ms.
  */
 export function workRows(lists: WorkLists, opened: ReadonlySet<string>, now: number): WorkRow[] {
     const asks = asksByRef(lists.attention)
     const rows = [
-        ...lists.tickets.map((ticket) => ticketRow(ticket, asks.get(ticket.key) ?? [], now)),
+        ...lists.tickets.map((ticket) =>
+            ticketRow(ticket, asks.get(ticket.key) ?? [], lists.hidden.has(ticket.key), now),
+        ),
         ...lists.tasks.map((task) => taskRow(task, asks.get(taskRef(task.id)) ?? [], opened, now)),
         ...lists.epics.map((epic) => epicRow(epic, asks.get(epicRef(epic.id)) ?? [])),
     ]
@@ -119,7 +141,7 @@ export function workRows(lists: WorkLists, opened: ReadonlySet<string>, now: num
         if (group === 'waiting') {
             return held.toSorted(inAttentionOrder)
         }
-        return held.toSorted((a, b) => (group === 'still' ? oldestFirst(a, b) : oldestFirst(b, a)))
+        return held.toSorted((a, b) => (group === 'still' ? oldestFirst(a, b) : runningFirst(a, b)))
     })
 }
 
@@ -134,7 +156,7 @@ export function countKinds(rows: readonly WorkRow[]): Record<WorkKind, number> {
 
 /** Whether the list shows a row: its kind and group are the ones chosen, and what it shows holds every word of `q`. */
 export function workShown(row: WorkRow, filter: WorkFilter): boolean {
-    const text = [row.ref, row.kind, row.lead, row.title, row.said].join(' ').toLowerCase()
+    const text = [row.ref, row.kind, row.may, row.lead, row.title, row.said].join(' ').toLowerCase()
     const words = filter.q?.toLowerCase().trim().split(/\s+/u) ?? []
     return (
         (filter.kind === undefined || row.kind === filter.kind) &&
@@ -196,14 +218,25 @@ export function useOpenedFailures(): ReadonlySet<string> {
     return useStoredSetting(openedSetting)
 }
 
-/** Keeps that the operator is on a task's page, if its latest run failed, so the failure is new to them no longer. */
-export function useOpensFailure(task: Pick<TaskSummary, 'id' | 'latest' | 'standing'>): void {
-    const key = taskFailed(task) ? openedKey(task) : null
+/**
+ * Keeps that the operator saw a task's failure, once the page that shows it is in a tab they are looking at, so it is
+ * new to them no longer. `task` is undefined while the page shows no latest run of one.
+ */
+export function useOpensFailure(task: Pick<TaskSummary, 'id' | 'latest' | 'standing'> | undefined): void {
+    const key = task !== undefined && taskFailed(task) ? openedKey(task) : null
     useEffect(() => {
-        const opened = openedSetting.get()
-        if (key !== null && !opened.has(key)) {
-            openedSetting.set(new Set([...opened, key].slice(-OPENED_MAX)))
+        if (key === null) {
+            return
         }
+        const mark = () => {
+            const opened = openedSetting.get()
+            if (document.visibilityState === 'visible' && !opened.has(key)) {
+                openedSetting.set(new Set([...opened, key].slice(-OPENED_MAX)))
+            }
+        }
+        mark()
+        document.addEventListener('visibilitychange', mark)
+        return () => document.removeEventListener('visibilitychange', mark)
     }, [key])
 }
 
@@ -211,10 +244,15 @@ function oldestFirst(a: WorkRow, b: WorkRow): number {
     return Date.parse(a.at) - Date.parse(b.at)
 }
 
-/** The attention items about each piece of work, by its reference, the most severe first, as the list orders them. */
+function runningFirst(a: WorkRow, b: WorkRow): number {
+    const running = Number(b.state === 'running') - Number(a.state === 'running')
+    return running === 0 ? oldestFirst(b, a) : running
+}
+
+/** The attention items about each piece of work, by its reference, in the list's own order, the server's. */
 function asksByRef(attention: readonly AttentionItem[]): Map<string, AttentionItem[]> {
     const asks = new Map<string, AttentionItem[]>()
-    for (const item of bySeverity([...attention])) {
+    for (const item of attention) {
         const ref =
             item.task === null ? (item.epic === null ? item.ticket_key : epicRef(item.epic)) : taskRef(item.task)
         if (ref !== null && !item.finding) {
@@ -234,29 +272,35 @@ function waitingOn(first: AttentionItem, more: number, lead: string): Pick<WorkR
     }
 }
 
-// The items that need an answer: broken, or waiting on the operator's own; a PR parked on a reviewer is neither.
+// The items that hold the work up until the operator acts: a PR parked on a reviewer does not, nor a note.
 function needsYou(items: readonly AttentionItem[]): AttentionItem[] {
-    return items.filter((item) => severity(item) === 'failed' || severity(item) === 'waiting')
+    return items.filter((item) => blocking(item) && !NOTES.has(item.reason))
 }
 
-function ticketRow(ticket: TicketSummary, items: readonly AttentionItem[], now: number): WorkRow {
+function ticketRow(ticket: TicketSummary, items: readonly AttentionItem[], hidden: boolean, now: number): WorkRow {
+    const held = ticket.plan_waits || items.some((item) => item.reason === 'epic_changed')
     const base = {
         kind: 'ticket',
         ref: ticket.key,
         id: ticket.key,
         title: ticket.title,
         // A plan that waits on approval is what stands between the ticket and its branch.
-        may: ticket.done || ticket.plan_waits ? null : 'pushes',
+        may: ticket.done || held ? null : 'pushes',
         said: null,
         at: ticket.active_at,
     } as const
-    const asks = needsYou(items)
+    // The attention list is the latest tick's, so what the operator answered since is still on it.
+    const asks = needsYou(items).filter((item) => !answered(item, [ticket]))
     const [first] = asks
     if (first !== undefined) {
         return { ...base, group: 'waiting', ...waitingOn(first, asks.length - 1, LEAD[ask(first, ticket)]) }
     }
     if (ticket.done) {
         return { ...base, group: 'ended', state: 'done', lead: 'done' }
+    }
+    // Nothing dispatches a ticket the operator stopped, so it is theirs to start again, not work standing still.
+    if (ticket.start === 'stopped' && ticket.running_run === null) {
+        return { ...base, group: 'ended', state: 'stopped', lead: 'stopped', may: null }
     }
     // The overseer raises these on its next tick; until it does, the ticket's own summary says so.
     if (ticket.plan_waits || ticket.feedback_plan !== null) {
@@ -269,7 +313,7 @@ function ticketRow(ticket: TicketSummary, items: readonly AttentionItem[], now: 
     if (ticket.running_run !== null) {
         return { ...base, group: 'open', state: 'running', lead: 'running', said: phaseLabel(ticket) }
     }
-    const still = items.length === 0 && now - Date.parse(ticket.active_at) > WEEK_MS
+    const still = items.length === 0 && !hidden && now - Date.parse(ticket.active_at) > WEEK_MS
     return { ...base, group: still ? 'still' : 'open', state: 'stopped', lead: phaseLabel(ticket) }
 }
 
@@ -296,7 +340,7 @@ function taskRow(
     const asks = needsYou(items)
     const [first] = asks
     if (first !== undefined) {
-        const lead = severity(first) === 'failed' ? 'fix' : LEAD.task
+        const lead = LEAD_BY_REASON[first.reason] ?? (severity(first) === 'failed' ? 'fix' : LEAD.task)
         return { ...base, group: 'waiting', ...waitingOn(first, asks.length - 1, lead) }
     }
     if (look.state === 'blocked') {
@@ -326,7 +370,7 @@ function epicRow(epic: EpicSummary, items: readonly AttentionItem[]): WorkRow {
     const asks = needsYou(items)
     const [first] = asks
     if (first !== undefined) {
-        const lead = severity(first) === 'failed' ? 'fix' : LEAD.epic
+        const lead = LEAD_BY_REASON[first.reason] ?? LEAD.epic
         return { ...base, group: 'waiting', ...waitingOn(first, asks.length - 1, lead) }
     }
     // Proposed waits on an approval, unplanned on a reply.

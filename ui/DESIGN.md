@@ -83,18 +83,18 @@ Rules:
   pulse; the run it names does, on the runs page), `held` is `status-stopped`, `dirty` is `status-blocked`, `broken`
   is `status-failed`. An `idle` slot is a hollow ring in `muted-foreground`: nothing holds it, so no status color
   claims it.
-- **Section colors**, one per section, each taken from something its page is about, so the color says what the page
-  is for (`src/lib/sections.ts`): Attention rose, an alarm light; Tickets sky, a message bubble; Tasks chartreuse, a
-  new shoot, yellow-green before it is `status-running`'s emerald; Epics fuchsia, a transit map's route line, one line
-  tying many stops together; Pull requests violet, the purple a merged PR turns; Workspace indigo, the night shift;
-  Chores orange, a hi-vis vest; Reports gold, coins; Memory pale azure, the forget-me-not, which shares done's hue at
-  no cost since its page shows no run state; Settings slate, the machinery, worn on its trail alone since it sits in
-  the rail's footer. A new section takes a color the same way, and stays apart
-  from its neighbours in the nav and from the status colors on its own page; nine nav hues, five statuses, and the
-  accent leave the wheel full, so a new one may mean moving another. They go on the nav's icons, highlight, and active
-  label, the hairline beside the pages open under a section, the first step of the page header's trail, and the
-  header's aurora and name, and nowhere in a page's data: there a color is a state's. A page in no section (the 404)
-  takes the accent.
+- **Section colors**, one per section, each taken from something its page is about, so the color says what the page is
+  for (`src/lib/sections.ts`): Attention rose, an alarm light; Tickets sky, a message bubble; Tasks chartreuse, a new
+  shoot, yellow-green before it is `status-running`'s emerald; Epics fuchsia, a transit map's route line, one line tying
+  many stops together; Pull requests violet, the purple a merged PR turns; Workspace indigo, the night shift; Chores
+  orange, a hi-vis vest; Reports gold, coins; Memory pale azure, the forget-me-not, which shares done's hue at no cost
+  since its page shows no run state; Settings slate, the machinery, worn on its trail alone since it sits in the rail's
+  footer. A new section takes a color the same way, and stays apart from its neighbours in the nav and from the status
+  colors on its own page; nine section hues, five statuses, and the accent leave the wheel full, so a new one may mean
+  moving another. Work wears Tickets' color, and the pages under it wear their own on their trail. They go on the nav's
+  icons, highlight, and active label, the hairline beside the pages open under a section, the first step of the page
+  header's trail, and the header's aurora and name, and nowhere in a page's data: there a color is a state's. A page in
+  no section (the 404) takes the accent.
 - **Fills** color a chart's series and nothing else, in the report pages' charts and their legends, and are fills,
   never text, so a legend's words are `muted-foreground` beside a swatch. Each reaches 3:1 on `surface` in both themes
   and every palette, WCAG's bar for a graphic, which `tokens.test.ts` measures. The spend series (`src/lib/spend.ts`)
@@ -258,8 +258,9 @@ Rules:
 - **The nav's counts.** The Attention item shows how many items it lists, on every page, split by severity: broken in
   `status-failed`, waiting on the operator's answer in `status-blocked`, the rest muted, each only when there is one;
   never in the section's rose, too near the failure color to tell apart at that size. Since color alone tells the
-  numbers apart, they are said in words on hover and to a screen reader. That split is the nav's alone: the list's
-  panel header gives the whole and does not say it again. The Memory item counts the proposals waiting on the operator,
+  numbers apart, they are said in words on hover and to a screen reader. That split is the nav's alone: the list's panel
+  header gives the whole and does not say it again. The Work item counts the failed tasks not opened in this browser, in
+  `status-failed`, and the tickets standing still, muted. The Memory item counts the proposals waiting on the operator,
   in `status-blocked`, and the Reviews item the reviews with a result the operator has not seen, in the color of the
   worst finding among them; each is said in words, and shows nothing while none waits. What they have seen is the
   journal's (DESIGN §22): a review's page marks it as it shows the result, and a new review's row, wherever a list shows
@@ -402,8 +403,8 @@ Rules:
   near 4.5:1 on the bare canvas, so on their tint the label is shaded toward black (`nav-label-shade`). In a page,
   **selected is the accent's tint**: the selected inbox row and the runs page's chosen filter. Hover stays
   `surface-raised`, so selected and hovered differ.
-- **The aurora**: a hairline along the header's foot, over its border, fading through the nav's colors in the nav's
-  order. It is static.
+- **The aurora**: a hairline along the header's foot, over its border, fading through the sections' colors in
+  `SECTIONS`' order. It is static.
 
 ## Fun
 
