@@ -198,7 +198,8 @@ class Report(_Part):
         description=f"`done` with the brief, at most {MAX_WORDS:,} words with every field but `detail` counted; "
         "`failed` when you could not read enough to write one, with why in `summary`.",
     )
-    summary: Annotated[StrictStr, one_line, Field(min_length=1, max_length=700)] = Field(
+    summary: Annotated[StrictStr, one_line, Field(max_length=700)] = Field(
+        default="",
         description="The brief in three or four sentences, for someone who reads nothing else: the answer to what the "
         "operator asked, what must be true for it to go well, and what to do first. At most 700 characters.",
     )
@@ -240,6 +241,8 @@ class Report(_Part):
 
     @model_validator(mode="after")
     def _whole(self) -> Self:
+        if not self.summary:
+            raise ValueError("a brief has a `summary`, and a failed one says there why it could not be written")
         if self.status != "done":
             return self
         if not (self.works and self.assumptions and self.questions and self.unread):
