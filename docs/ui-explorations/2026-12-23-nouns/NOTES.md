@@ -31,7 +31,7 @@ instead of continuing.
 | File | What | State |
 |---|---|---|
 | `INVENTORY.md` | every noun the operator meets | done: 141 nouns |
-| `PRIOR_ART.md` | how other tools collapsed or split nouns, with links | being written by an agent from `research/prior-*.md` |
+| `PRIOR_ART.md` | how other tools collapsed or split nouns, with links | done: 11 pages opened, the rest marked (from search) |
 | `demo-data.js` | the mock journal's API at 6a195ec, trimmed | done |
 | `kit.css`, `kit.js`, `KIT.md`, `verify.mjs` | what every prototype shares | an agent is building it |
 | `0-today.html` | the baseline: today's sidebar on the kit | with the kit |
@@ -135,3 +135,4 @@ From the inventory and the history; `INVENTORY.md` has the detail.
   prior-art researchers.
 - 04:14 The workflow finished: 19 of 19 agents. Three agents running: the kit, `INVENTORY.md`, `PRIOR_ART.md`.
 - Next: check and commit the two documents, open the draft PR, then one fresh agent per model once the kit passes.
+- 04:20 `INVENTORY.md` and `PRIOR_ART.md` committed; draft PR eddieland/canopy#2817 open, CI green on the first push.
