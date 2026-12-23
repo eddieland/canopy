@@ -10,7 +10,7 @@ operator's acts since the last tick read the journal end the wait early (DESIGN 
 `canopy reply`; a ticket started or stopped; attempts or reviews granted; a notice to workers set or cleared. With idle
 pacing on, a run ending after the tick read the journal does too. A config reload does not: it applies at the wait's
 next step and leaves its deadline as it was. Nothing but the operator asking for a tick now, with `TICK_NOW_KEY` on a
-terminal or from the web UI (`tick_now`), starts a tick sooner than `loop.min_gap_minutes` after the last one ended:
+terminal or from the web UI (`tick_now`), starts a tick sooner than `loop.min_gap_minutes` after the last one started:
 not a gate, not an early wake. A deferred start waits the same way before the first tick, from when the loop started.
 Each tick's row records whether it was idle and what ended the wait before it (`ticks.idle`, `ticks.woken_by`), so
 spend can be split by what it bought (ROADMAP M33).
@@ -568,7 +568,9 @@ def _ticks(
         if outcome.tick_id is not None:
             db.set_tick_loop(ctx.conn, outcome.tick_id, idle=idle, woken_by=woken_by)
         last = max_ticks is not None and statuses.total() >= max_ticks
-        wait = None if last or stop.requested else _wait_after(ctx, pace, idle_count)
+        # Past already when the tick took longer than the gap: what is in hand by then starts the next at once.
+        earliest = started + _gap_seconds(ctx)
+        wait = None if last or stop.requested else _wait_after(ctx, pace, idle_count, left=earliest - ended)
         # The derivation in shadow, against what the overseer did (DESIGN §30): measured, never acted on.
         derived = phases.tally(ctx.conn, outcome.tick_id) if outcome.tick_id is not None else Counter[phases.Verdict]()
         _log_wait(outcome, wait, idle=idle, idle_count=idle_count, churn=churn, derived=derived)
@@ -599,7 +601,7 @@ def _ticks(
             sleep=sleep,
             clock=clock,
             wake=functools.partial(_early, settings, polls, seen, since, read_at),
-            earliest=ended + _gap_seconds(ctx),
+            earliest=earliest,
             keys=keys,
             asked=settings.asked.take,
             log=log,
@@ -650,17 +652,19 @@ def _log_wait(
     )
 
 
-def _wait_after(ctx: Context, pace: pacing.Pace, idle_count: int) -> float:
-    """Seconds to wait after a tick ends: `pacing`'s, but at least `loop.min_gap_minutes`.
+def _wait_after(ctx: Context, pace: pacing.Pace, idle_count: int, *, left: float) -> float:
+    """Seconds to wait after a tick ends: `pacing`'s, but at least what the tick left of `loop.min_gap_minutes`.
+
+    `left` is that, negative after a tick longer than the gap.
 
     Returns:
-        The longer of `pacing.wait` and the gap.
+        The longer of the two, never negative: `pacing` waits for no gate already open.
     """
-    return max(pacing.wait(ctx, pace, idle_count, datetime.now(UTC)), _gap_seconds(ctx))
+    return max(pacing.wait(ctx, pace, idle_count, datetime.now(UTC)), left)
 
 
 def _gap_seconds(ctx: Context) -> float:
-    """The least time from one tick's end to the next's start, or from the loop's start to its first tick.
+    """The least time from one tick's start to the next's, or from the loop's start to its first tick.
 
     Returns:
         The gap in seconds.
@@ -899,9 +903,11 @@ def _wait(
     Returns:
         What ended the wait early, if anything did.
     """
-    woken: Woken | None = None
     # The line before the wait, a tick's or the loop's first, says whether it began paused; a log notes each change.
     was = pause.paused(ctx.conn)
+    # What is in hand as the wait begins, before a step can start a poll: once `earliest` has passed, the tick is due.
+    if (woken := wake()) is not None:
+        deadline = min(deadline, max(earliest, clock()))
     with Live(console=console, transient=True, auto_refresh=False) as live:
         while not stop.requested:
             pressed = keys() if keys is not None else ""

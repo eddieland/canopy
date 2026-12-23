@@ -16,6 +16,7 @@ import pytest
 
 from canopy.core import connector_runs, db
 from canopy.core.vocab import Decider, TickStatus
+from canopy.loop import tick
 from tests.canopy.helpers import DRAFTS_PR, KEY, LABEL, waits
 from tests.canopy.scenario_helpers import dispatches, loops, pushes
 
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from canopy.core.context import Context
     from tests.canopy.scenario_helpers import Scenario
 
 #: Both sources, the fake connector playing each under its own name. The loop's clock is a fake one, and the journal's
@@ -257,7 +259,52 @@ def test_the_first_poll_after_a_tick_is_due_from_the_ticks_read_not_its_end(scen
     )
     # Due two minutes after the read, the poll comes at the wait's first look past them, half a minute after the tick.
     assert looped.woken_by == ["start", "poll"]
-    assert (looped.polled, looped.started) == ([2.25], [0, 2.75])
+    assert (looped.polled, looped.started) == ([2.25], [0, 2.25])
+
+
+def test_a_change_behind_a_long_ticks_read_is_acted_on_as_the_gap_from_its_start_ends(
+    scenario: Scenario,
+    polled: Path,
+) -> None:
+    scenario.configures(loop={"min_gap_minutes": 3})
+    tracker_shows(polled, labeled())
+    looped = loops(
+        scenario,
+        *waits(KEY),
+        at={0: lambda: tracker_shows(polled, labeled(), REPLY)},
+        poll_seconds=30,
+        tick_seconds=105,
+    )
+    # The poll found the comment at minute 2.75. Counted from the first tick's end, the gap would hold it to 4.75.
+    assert looped.woken_by == ["start", "poll"]
+    assert (looped.polled, looped.started) == ([2.25], [0, 3])
+
+
+def test_what_came_in_during_a_tick_longer_than_the_gap_starts_the_next_before_any_poll(
+    scenario: Scenario,
+    polled: Path,
+) -> None:
+    scenario.configures(loop={"min_gap_minutes": 1})
+    tracker_shows(polled, labeled())
+    ran = tick.run
+
+    def replied_to(
+        ctx: Context,
+        *,
+        dry_run: bool,
+        woken_by: tick.WokenBy | None = None,
+        ui: str | None = None,
+    ) -> tick.Outcome:
+        outcome = ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        if woken_by == "start":
+            scenario.operator("reply", KEY, "Go ahead.")
+        return outcome
+
+    with mock.patch.object(tick, "run", new=replied_to):  # a function, as `loops` specs its own patch from it
+        looped = loops(scenario, *waits(KEY), tick_seconds=150)
+    # A poll is due too, two minutes after the tick's read, and would hold the reply for as long as it takes.
+    assert looped.woken_by == ["start", "message"]
+    assert (looped.polled, looped.started) == ([], [0, 2.5])
 
 
 def test_a_tick_that_reads_late_holds_the_next_poll_until_the_interval_after_its_read(

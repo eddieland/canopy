@@ -89,15 +89,16 @@ In order, each a small PR with a scenario test. Steps 1 to 3 change no stated pr
 
 1. `fix(loop)`: a wake whose time has come starts the tick without another poll: a whole read saved on each such
    wake, whenever a read runs past `connect.every_minutes`.
-2. `fix(loop)`: the first poll after a tick is due from the tick's start, as a poll's is from its own, not from the
+2. `fix(loop)`: the first poll after a tick is due from the tick's read, as a poll's is from its own, not from the
    tick's end. An event behind a tick is read up to a whole interval sooner. §6 already says "after the last read".
 3. `feat(latency)`: `canopy latency` reports the acting tick's start to the ask, per kind of run. The ruler for 5.
 4. `feat(loop)`: record what the overseer was shown of each ticket it waited on. A table, and no behavior.
 5. `feat(loop)`: the harness repeats the overseer's `wait` on a ticket nothing changed on (The target path). Changes
    §37's rule that a ticket is the harness's only when every row on it is one the harness decides, and D008 with it.
-6. `feat(loop)`: `loop.min_gap_minutes` counts from the tick's start. Changes §6, The loop, step 5; T3 stands.
+6. `feat(loop)`: `loop.min_gap_minutes` counts from the tick's start. Changes §6, The loop, step 5; T3's bound becomes
+   one overseer run per gap from start to start. In one PR with step 2, which alone gains nothing at a gap of 3 minutes.
 
-`make bench-loop` (another PR, not merged yet) replays this queue over the fakes, with one event between ticks. It
+`make bench-loop` replays this queue over the fakes, with one event between ticks. It
 shows steps 4 and 5: the tickets listed, the overseer's run, event to ask. Steps 1, 2, and 6 show in scenario tests on
 the loop's clock, and all of it in a week of `canopy latency`.
 
