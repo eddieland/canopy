@@ -198,18 +198,18 @@ def remember(ctx: Context, tick_id: int, block: Shown) -> None:
     ticket it recorded nothing about it was not shown, so what is kept of that one stands. Nothing is kept when the room
     to start something is not what the block said: a wait may then hang on what the tick itself took or let go. So each
     run that held a worker at any time since counts, one the tick started that ended before it closed too. Nor is
-    anything kept when a run this tick asked for, the harness's own included, was turned down at its start: until then
-    it held a worker, and a slot or a review, that a wait may have been for.
+    anything kept when a dispatch or a review this tick asked for, the harness's own included, was turned down at its
+    start: until then it held a worker, and a slot or a review, that a wait may have been for.
     """
     conn = ctx.conn
     waits: dict[str, str] = {}
     asked = recorded_runs.asked_in(conn, tick_id)
     other = {r.ticket_key for r in asked}
     decided: set[str] = set()
-    turned_down = any(r.run_id is None for r in asked)
+    turned_down = any(r.run_id is None and r.kind in recorded_runs.HOLDS_WORKER for r in asked)
     for d in db.decisions_for_tick(conn, tick_id):
-        # A dispatch or a review of the harness's own that did not start.
-        turned_down |= d.decider is Decider.HARNESS and d.action.startswith(_REFUSED)
+        # A dispatch or a review of the harness's own that did not start. A chore holds nothing a wait can be for.
+        turned_down |= d.decider is Decider.HARNESS and d.chore is None and d.action.startswith(_REFUSED)
         if d.ticket_key is None or d.decider is not Decider.OVERSEER:
             continue
         decided.add(d.ticket_key)

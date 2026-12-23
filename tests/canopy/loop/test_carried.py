@@ -23,6 +23,7 @@ from tests.canopy.helpers import (
     KEY,
     LABEL,
     TRACKER_SOURCE,
+    chore_toml,
     overseer_script,
     present,
     raises,
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
 
     from canopy.loop import tick
     from tests.canopy.scenario_helpers import Scenario, Ticked
+    from tests.conftest import CanopyEnv
 
 OTHER: Final = "PROJ-2"
 #: A blocker of KEY's.
@@ -233,6 +235,18 @@ def test_a_wait_beside_an_ask_for_the_last_slot_that_never_started_is_not_kept(s
         ticked = scenario.tick(dispatches(OTHER), *waits(KEY))
     assert "refused:no_worktree" in ticked.actions
     assert kept(scenario) == {}
+
+
+def test_a_wait_beside_a_chore_that_was_turned_down_is_kept(scenario: Scenario, canopy_env: CanopyEnv) -> None:
+    """Two chores of the harness's are due, and one may run: a chore holds no worker and no slot."""
+    (canopy_env.home / "chores").mkdir()
+    for name in ("build-health", "queue-age"):
+        (canopy_env.home / "chores" / f"{name}.md").write_text("Look.\n")
+        canopy_env.append_user(chore_toml(name))
+    scenario.seen(KEY)
+    ticked = scenario.tick(*waits(KEY))
+    assert "refused:chore_capacity" in ticked.actions
+    assert set(kept(scenario)) == {KEY}
 
 
 def test_a_wait_in_a_tick_that_failed_is_not_kept(scenario: Scenario) -> None:
