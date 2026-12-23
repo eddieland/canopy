@@ -16,7 +16,8 @@ place, and under it a short reply only when something stands still until they ac
 54 pings where today's threads make 1,233 messages. It needs no scope beyond `chat:write`, and a lost state file costs
 one stale post.
 
-It is prototyped as an option of the sink, off by default, in the pull request stacked on this one.
+It is prototyped as an option of the sink, `--board`, off by default: `packages/canopy-notify-slack/README.md`. Fed the
+same stretches, the prototype makes the same posts and pings as the drawing.
 
 The most urgent finding needs no new design. **With threads on, as the guide suggests for a bot token, all 125 asks of
 the busy week landed as silent replies**, under a post that names only the ticket. What reached the phone was that post.

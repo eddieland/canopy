@@ -38,13 +38,48 @@ events = ["attention", "loop", "runs", "reviews"]
 - `--threads`: with `--channel`, post each ticket's and review's messages in its own thread, a new one each day.
 - `--broadcast KIND`: with `--threads`, also show a reply in the channel when it holds `attention`, `plan`, or
   `blocked`; repeat it for more than one.
+- `--board`: with `--channel` and without `--threads`, keep one post a day that says what needs you, edited in place.
+  A prototype; see [The board](#the-board).
+- `--mention ID`: with `--board`, your Slack member id, which its pings name.
+- `--ping-after MINUTES`: with `--board`, how long a ping waits in case you settle it first; 10 by default.
+- `--quiet HH:MM-HH:MM`: with `--board`, the local hours that hold pings back until they end.
 
 With `--threads`, the sink records its threads in `$XDG_STATE_HOME/canopy/slack-threads.json` and keeps each for a
 week. Text from the journal is escaped and set `verbatim`, so it cannot mention a person or `@channel`, or show one
 link and point at another.
 
 Exit codes: 0 posted; 1 the post failed, with Slack's reply on stderr; 2 the command line, the secret file, the
-channel, the threads file, or the message is not usable. canopy retries anything but 0 on its next tick.
+channel, the threads or boards file, or the message is not usable. canopy retries anything but 0 on its next tick.
+
+### The board
+
+```toml
+[notify.sinks.slack]
+cmd = "canopy-notify-slack --channel C0123ABCD --board --mention U0123ABCD --ping-after 10 --quiet 18:00-09:00"
+events = ["attention", "loop", "runs"]
+digest_every_minutes = 60
+```
+
+A prototype of what [the Slack exploration](../../docs/ui-explorations/2026-12-23-slack/README.md) recommends. It needs
+only `chat:write`, and calls `chat.update`, `chat.scheduleMessage`, and `chat.deleteScheduledMessage` beside
+`chat.postMessage`.
+
+- The day's post says what needs you, what is ready to merge, and in small type what else goes on. Each delivery edits
+  it, which notifies nobody. A new day posts a new one with what is still open, and folds the last to a line.
+- What stands still until you act also gets a reply under the board that mentions you: a question, a plan, a run that
+  broke or reached its limit, an untrusted comment, a flaky check, the loop, the disk. Merges, reviewers, and a chore's
+  findings never ping. Without `--mention`, the reply is shown in the channel instead.
+- A waiting ping is a post scheduled in Slack. Asks that come meanwhile join it, and it is taken back if you settle
+  them all first. Slack takes nothing back in its last minute.
+- A digest posts nothing, and freshens the board's "as of". What is no state, such as a chore's summary, a task's
+  result, or a failing sink, is posted as it is without `--board`.
+- `--username` and `--icon-emoji` name the board and an immediate ping; Slack takes neither for a scheduled one.
+
+canopy sends what changed, not all that is open, so the sink remembers the rest in
+`$XDG_STATE_HOME/canopy/slack-boards.json`, by channel and workspace, and a delivery locks the file until it ends. If it
+is lost, the next delivery posts a new board that counts what it no longer knows. A deleted board is posted again. Where
+Slack refuses the edit, by the workspace's rules, a new board comes at most once an hour. A Slack answer that never
+arrives can leave a second board or ping.
 
 ## `canopy-connect-slack`
 
