@@ -1,6 +1,6 @@
 # M79. Whether a change to a model, prompt, or persona helped
 
-REQUIREMENTS R23 and R24, DESIGN §13, §21, §25, §28, §31, §37, §42, and §47, TRUST_MODEL T1, T2, T3, and T7, D003, D020,
+REQUIREMENTS R23 and R24, DESIGN §13, §21, §25, §28, §31, §37, §42, and §48, TRUST_MODEL T1, T2, T3, and T7, D003, D020,
 D026, D036, D114, D125. Asked for by the operator (2026-12-23), from
 [issue 1417](https://github.com/eddieland/canopy/issues/1417),
 [2434](https://github.com/eddieland/canopy/issues/2434), [2435](https://github.com/eddieland/canopy/issues/2435),
@@ -13,7 +13,7 @@ the operator's cases and prints bare counts, "4 of 6", with nothing to say that 
 It has no cases until the operator finds some, no bound on what it spends, and its spend is in no report. The workers'
 trial marks an arm under ten tickets as too few and compares nothing above that. A PR can be reviewed on several models
 and the reviews are not compared. `canopy tick --dry-run --model` runs the overseer on a candidate and compares it with
-nothing. So §47 names the four shared parts, a case, an arm, the read, and the budget, and each stage puts one more role
+nothing. So §48 names the four shared parts, a case, an arm, the read, and the budget, and each stage puts one more role
 on them.
 
 ## Stages
@@ -48,7 +48,7 @@ Each in its own PRs, in order, and each used before the next is built.
 - **Stage 3, trials of the reviewer and the planner** (issue 2436). `[runtime.trials]` gains both roles, drawn as the
   workers' is or replayed: a share of live runs also run on the candidate, on the same head or plan input, and only
   recorded, under the eval budget. `until` ends each with `trial_ended`, as today. `canopy trial report` reads every
-  role through §47's read, the workers' included, whose tickets are drawn and so are two groups, not pairs: an exact
+  role through §48's read, the workers' included, whose tickets are drawn and so are two groups, not pairs: an exact
   test stratified by plan size, one verdict, and only once `until` has passed, since a look after every ticket finds
   differences that are not there. An arm that is the live model measures the role's own spread.
 
@@ -95,13 +95,20 @@ model, and reads which found what and whether the two can be told apart; the eva
 within the budget; they add one case of their own from a miss canopy offered; and after a real change to the reviewer's
 prompt they score it again and compare. The numbers go in `MEASUREMENTS.md`. Each later stage is accepted on its own.
 
+## Settled
+
+By the operator, 2026-12-23:
+
+- `evals.monthly_budget_usd` defaults to 0, so once the budget is built, a `canopy review eval` that ran before asks for
+  the key first.
+- Eval results get journal tables of their own, and the PR that adds them changes TRUST_MODEL T1's sentence that an eval
+  records nothing in the journal.
+- Starter cases may be public PRs, used only to compare setups and never shown as a score for a model.
+
 ## Open
 
 The operator's to settle, each with what was chosen meanwhile:
 
-- **How much starter scores mean.** The PRs are public and old enough that a model may have met their fixes in training.
-  Kept as a way to try the scorer and compare arms; the operator's own cases are the measure.
-- **The budget's default.** 0, so a `canopy review eval` that ran before this milestone now asks for the key first.
 - **Scores saved before this milestone**, as files, are left where they are and not read: each scored a handful of cases
   once, under no version of the read. `canopy status` asks for a new one.
 - **Three lines.** Kept from the first scorer. Each hit's title is shown, so one near the bug and about something else

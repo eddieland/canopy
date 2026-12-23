@@ -139,7 +139,7 @@ not go in the middle of the sequence.
   - [46. The comment on a done ticket](DONE_COMMENTS.md#46-the-comment-on-a-done-ticket)
 - [Whether a change helped](EVALS.md): the cases, runs, statistics, and budget that say whether a new model, prompt, or
   persona made an agent better.
-  - [47. Whether a change helped](EVALS.md#47-whether-a-change-helped)
+  - [48. Whether a change helped](EVALS.md#48-whether-a-change-helped)
 
 ## 1. Problem
 

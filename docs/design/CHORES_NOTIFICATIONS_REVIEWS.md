@@ -359,7 +359,7 @@ PR's text: rendered as text, never served as a file.
 ### Scoring the reviewer
 
 `canopy review eval` scores the reviewer on PRs whose bugs are known and PRs known to be clean, each reviewed as a PR's
-first review (§47). A case authorizes a review as `review.query` does, so only the operator runs one, never in a tick or
+first review (§48). A case authorizes a review as `review.query` does, so only the operator runs one, never in a tick or
 a run, and nothing of an eval reaches a worker, a draft, or attention.
 
 ### Open

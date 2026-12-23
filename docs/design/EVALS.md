@@ -4,7 +4,7 @@ Part of the canopy design, normative like all of it: how the operator learns whe
 made an agent better, before or while it does live work. Sections are numbered across the whole design; the
 [README](README.md) has the map. Previous: [The comment on a done ticket](DONE_COMMENTS.md).
 
-## 47. Whether a change helped
+## 48. Whether a change helped
 
 The operator changes an agent's model, prompt, or persona often, and reads the result by hand, from different tickets
 and PRs before and after. canopy answers it with four parts every role shares, so a reviewer's score, a trial's report,
@@ -17,10 +17,10 @@ in its section.
   two agents can be compared on it, and neither scored.
 - **An arm** is what is being judged: a role with its model, persona, and prompt, the last two known by the digest of
   their text. The first arm is the control, and every other is read against it.
-- **A run** is one arm on one case, once, made to judge the arm. It is recorded in tables of its own, with what it
-  answered, how it scored, its minutes, and its cost, never as a live run. So nothing it says reaches a worker, a draft,
-  a PR, the attention list, or a notification, and nothing the loop reads changes (as D036 holds for a dry tick). It
-  starts only in capacity live work leaves free, and is not counted as live work once it runs.
+- **A run** is one arm on one case, once, made to judge the arm. It is recorded in journal tables of its own, with what
+  it answered, how it scored, its minutes, and its cost, never as a live run. So nothing it says reaches a worker, a
+  draft, a PR, the attention list, or a notification, and nothing the loop reads changes (as D036 holds for a dry
+  tick). It starts only in capacity live work leaves free, and is not counted as live work once it runs.
 - **The read** is the statistics, in one place and the same for every report.
 
 ### What a number may claim
@@ -36,9 +36,8 @@ in its section.
 - **A run that did not finish is no score**, and is counted beside the rate. It cannot win a comparison either: a
   difference that the unfinished cases could account for is not called one, or an arm would gain by crashing on the
   hard ones.
-- **What a score cannot see is said beside it.** A finding near the bug's lines may name something else. A public case
-  may be one the model met in training, so its score compares two arms and is not how often the reviewer finds bugs in
-  the operator's code. Agreement between two agents is not correctness. Cost and minutes are shown, not tested.
+- **What a score cannot see is said beside it.** A finding near the bug's lines may name something else. Agreement
+  between two agents is not correctness. Cost and minutes are shown, not tested.
 
 A score gates nothing and changes no setting: `runtime.models` is the operator's (§13). Rejected: a composite number
 over recall, noise, and cost, which hides the trade the operator is making; a model judging whether a finding names the
@@ -67,9 +66,11 @@ their shell, never in a tick or a run (T1). Cases come from two places, never mi
   numbers, never the code. Asked for by name, and then only, it fetches those commits from their public repositories
   into a cache of its own, with no history after the commit reviewed, and gives the reviewer no way to look the PR up,
   since its page names the revert. The code is a stranger's, read as data as any PR is (T1): a reviewer the operator has
-  given a way to run it is refused there.
+  given a way to run it is refused there. A model may have met a public PR's fix in training, so the starter set only
+  compares setups: canopy shows what each arm did on each case and whether the arms can be told apart, and never shows
+  the result as a score for a model.
 
-`canopy status` says when the reviewer as configured now has no score.
+`canopy status` says when the reviewer as configured now has no score on the operator's cases.
 
 ### How the other roles use it
 
