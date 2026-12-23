@@ -13,6 +13,7 @@ the report is right before the tick catches up.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, plan_metrics, plans, records
@@ -37,7 +38,7 @@ def read(conn: sqlite3.Connection, state_dir: Path, written: Sequence[records.Pl
     cached = {
         m.plan_id: m
         for m in records.select(records.PlanMetric)
-        .where_in("plan_id", [p.id for p in written])
+        .where("plan_id IN (SELECT value FROM json_each(?))", json.dumps([p.id for p in written]))
         .where("version = ?", plan_metrics.VERSION)
         .all(conn)
     }

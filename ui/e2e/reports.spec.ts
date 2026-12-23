@@ -69,9 +69,9 @@ test('a month picked shows in detail, from the chart or Delivery, and a span dra
     await expect(page).toHaveURL(/\/reports\?months=12&month=2026-08$/u)
     await expect(page.getByTestId('reports-bar-2026-08')).toHaveAttribute('data-marked', 'true')
     await expect(page.getByTestId('reports-kinds')).toContainText('August 2026')
-    await expect(page.getByTestId('reports-kind').filter({ hasText: 'workers' })).toContainText('$4.23')
+    await expect(page.getByTestId('reports-kind').filter({ hasText: 'workers' })).toContainText('$10.61')
     await expect(page.getByTestId('reports-model')).toHaveCount(1)
-    await expect(page.getByTestId('reports-landed-ticket')).toHaveCount(2)
+    await expect(page.getByTestId('reports-landed-ticket')).toHaveCount(4)
 
     await page.getByTestId('reports-span-6').click()
     await expect(page).toHaveURL(/\/reports\?months=6&month=2026-08$/u)

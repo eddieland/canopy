@@ -210,8 +210,6 @@ def spawn_review(ctx: Context, recorded: records.RecordedRun, *, slot_later: boo
     """
     one, context = review_start.recorded_request(recorded)
     tick_id = recorded.tick_id
-    in_persona = f" in {one.persona}" if one.persona is not None else ""
-    on_context = f"; context={context}" if context else ""
     try:
         started = review_start.start(ctx, tick_id=tick_id, request=one, context=context, spawning=recorded.id)
     except review_start.Refusal as r:
@@ -222,8 +220,19 @@ def spawn_review(ctx: Context, recorded: records.RecordedRun, *, slot_later: boo
         if tick is not None:
             _record_refused(ctx, tick, one, r)
         return
+    review_started(ctx, recorded, started)
+
+
+def review_started(ctx: Context, recorded: records.RecordedRun, started: review_start.Started) -> None:
+    """Close `recorded` as the review run `started`, and record its decision, both or neither (DESIGN §40)."""
+    one, context = review_start.recorded_request(recorded)
+    tick_id = recorded.tick_id
+    in_persona = f" in {one.persona}" if one.persona is not None else ""
+    on_context = f"; context={context}" if context else ""
     rationale = truncate(f"review run {started.run_id}: {one.sha} in {started.slot}{in_persona}{on_context}")
-    db.record_decision(ctx.conn, tick_id, one.ticket, review_start.DISPATCH_ACTION, rationale, pr=one.pr)
+    with db.transaction(ctx.conn):
+        recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
+        db.record_decision(ctx.conn, tick_id, one.ticket, review_start.DISPATCH_ACTION, rationale, pr=one.pr)
     logs.for_tick(tick_id).info(
         "review started",
         extra={"pr": one.pr, "review_run_id": started.run_id, "pid": started.pid, "persona": one.persona},
@@ -437,8 +446,17 @@ def spawn_revision(ctx: Context, recorded: records.RecordedRun, *, slot_later: b
         recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED)
         _revision_refused(ctx, tick_id, run_id, pr, r)
         return
+    revision_started(ctx, recorded, started)
+
+
+def revision_started(ctx: Context, recorded: records.RecordedRun, started: review_start.Started) -> None:
+    """Close `recorded` as the revision run `started`, and record its decision, both or neither (DESIGN §40)."""
+    tick_id, pr = recorded.tick_id, recorded.pr_url
+    run_id = ReviewRevise.model_validate(recorded_runs.request_of(recorded)).run
     rationale = truncate(f"revision run {started.run_id} of review run {run_id}'s draft in {started.slot}")
-    db.record_decision(ctx.conn, tick_id, None, review_start.DISPATCH_ACTION, rationale, pr=pr)
+    with db.transaction(ctx.conn):
+        recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
+        db.record_decision(ctx.conn, tick_id, None, review_start.DISPATCH_ACTION, rationale, pr=pr)
     logs.for_tick(tick_id).info(
         "revision started",
         extra={"pr": pr, "review_run_id": run_id, "revision_run_id": started.run_id, "pid": started.pid},
