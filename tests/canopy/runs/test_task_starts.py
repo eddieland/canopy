@@ -1080,7 +1080,7 @@ def test_a_task_run_s_prompt_carries_every_reply_no_run_reported_on(inline: Cont
     # Once a run reported on them they are bounded as the rest is.
     assert "One more." in last
     assert replies[0] not in last
-    assert "older messages are left out" in last
+    assert "other messages are left out" in last
     assert start(inline) == []
 
 
