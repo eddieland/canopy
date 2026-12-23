@@ -288,14 +288,24 @@ class InlineRunner:
         ):
             yield
 
-    def _served(self, entry: Mapping[str, Any], calls: Collection[list[Any]]) -> list[tuple[str, bool, int, int]]:
-        """Answer `calls` as the local MCP server `entry` names would, in this process (`mcp.run_stdio`)."""
+    def _served(
+        self,
+        entry: Mapping[str, Any],
+        calls: Collection[list[Any]],
+        wait: Callable[[], None] | None = None,
+    ) -> list[tuple[str, bool, int, int]]:
+        """Answer `calls` as the local MCP server `entry` names would, in this process (`mcp.run_stdio`).
+
+        Each call starts once `wait` returns, at once if None, as the fake agent's own `served` does.
+        """
         flags = set(entry["command"][5:])
         cwd = Path(entry.get("cwd") or Path.cwd())
         answers: list[tuple[str, bool, int, int]] = []
         with contextlib.chdir(cwd):
             mode, start = _mode(flags)
             for n, (name, arguments) in enumerate(calls, 1):
+                if wait is not None:
+                    wait()
                 request: dict[str, object] = {"jsonrpc": "2.0", "id": n, "method": "tools/call"}
                 request["params"] = {"name": name, "arguments": arguments}
                 line = json.dumps(request, default=str).encode()
