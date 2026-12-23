@@ -45,8 +45,10 @@ class Mark(StrEnum):
     FACT = "fact"
     #: Called a fact on a source canopy cannot read, a ticket.
     UNCHECKED = "fact, unchecked"
-    #: Called a fact, and no quote of it is where the brief says.
+    #: Called a fact, or inferred, and no quote of it is where the brief says.
     UNSUPPORTED = "unsupported"
+    #: Follows from lines the brief cites, at least one of them found. That it does is the agent's word.
+    INFERRED = "inferred"
     GUESS = "guess"
 
 
@@ -171,6 +173,9 @@ def _numbers(parent: Path) -> list[int]:
 def _mark(claim: result.Claim, checks: Sequence[sources.Check]) -> Mark:
     if claim.basis == "guess":
         return Mark.GUESS
+    fact = claim.basis == "fact"
     if sources.Check.FOUND in checks:
-        return Mark.FACT
-    return Mark.UNCHECKED if sources.Check.UNCHECKED in checks else Mark.UNSUPPORTED
+        return Mark.FACT if fact else Mark.INFERRED
+    if sources.Check.UNCHECKED not in checks:
+        return Mark.UNSUPPORTED
+    return Mark.UNCHECKED if fact else Mark.GUESS

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import textwrap
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Final
 
 from canopy.briefs import result, sources
@@ -26,8 +26,7 @@ def page(brief: Brief) -> list[str]:
     """The whole brief, but what each item says in depth.
 
     Returns:
-        Its lines, without line ends: what it was written from, the summary, each section, and an address for each
-        source that has one.
+        Its lines, without line ends: what it was written from, the summary, and each section.
     """
     head = [f"Brief {brief.number}: {brief.repo} at {brief.commit[:12]} ({brief.branch}), {brief.started_at[:10]}"]
     head.extend(_wrap(f"About: {brief.about}") if brief.about else [])
@@ -37,7 +36,7 @@ def page(brief: Brief) -> list[str]:
     if report is None or report.status != "done":
         said = [
             *(["", *_wrap(report.summary)] if report is not None else []),
-            *(["", brief.note] if brief.note else []),
+            *(["", *_wrap(brief.note)] if brief.note else []),
         ]
         return [*head, "", f"No brief: its run ended {brief.status}.", *said]
     marks = brief.marks()
@@ -54,8 +53,10 @@ def page(brief: Brief) -> list[str]:
         about = f" ({', '.join(question.about)})" if question.about else ""
         lines.extend(_wrap(f"{question.whom}: {question.text}{about}", first=f"  Q{number}  ", rest=_INDENT))
     lines.extend(("", "NOT READ", *_wrap(report.unread, first="  ", rest="  ")))
-    links = _links(brief)
-    return [*lines, "", "SOURCES", *links] if links else lines
+    lines.extend(
+        ("", *_wrap(f"`canopy brief show {brief.number} A1` shows an item in depth, each quote whole with its link.")),
+    )
+    return lines
 
 
 def item(brief: Brief, ref: str) -> list[str] | None:
@@ -82,11 +83,12 @@ def item(brief: Brief, ref: str) -> list[str] | None:
 
 #: Each section's letter and heading, in the order the page shows them.
 _SECTIONS: Final = (
+    ("C", "WHERE THE DOCUMENTS AND THE CODE DISAGREE"),
     ("W", "HOW IT WORKS"),
-    ("D", "WHO AND WHAT IT DEPENDS ON"),
     ("A", "RISKIEST ASSUMPTIONS, WORST FIRST"),
-    ("U", "WHAT IS NOT KNOWN"),
     ("L", "WHAT COULD GO WRONG AT LAUNCH"),
+    ("U", "WHAT IS NOT KNOWN"),
+    ("D", "WHO AND WHAT IT DEPENDS ON"),
 )
 
 
@@ -100,8 +102,9 @@ def _standing(brief: Brief, marks: Iterable[Mark]) -> str:
     said = ", ".join(f"{counts[mark]} marked {mark.value}" for mark in Mark if counts[mark])
     minutes = max(1, round(result.words(brief.report) / _WORDS_A_MINUTE)) if brief.report is not None else 1
     return (
-        f"About {minutes} minute{'s' * (minutes != 1)} to read. Claims: {said}. For each fact, canopy found the words "
-        "quoted where the brief says they are; that they bear the claim out is the agent's word."
+        f"About {minutes} minute{'s' * (minutes != 1)} to read. Claims: {said}. canopy found the words quoted for "
+        "each fact, and for what is inferred, where the brief says they are; that they bear the claim out is the "
+        "agent's word, and so is what follows from a claim: think an experiment through before you run it."
     )
 
 
@@ -121,18 +124,34 @@ def _item(brief: Brief, ref: str, item: result.Item, mark: Mark | None, *, quote
     if isinstance(item, result.Claim) and item.because:
         add("Because", item.because)
     if quotes and isinstance(item, result.Claim):
-        for source, quote in _quotes(brief, ref)[:1]:
+        found = _quotes(brief, ref)
+        shown = 2 if isinstance(item, result.Conflict) else 1
+        for source, quote in found[:shown]:
             missing = f" ({_said(quote)})" if quote.check is not sources.Check.FOUND else ""
             add(source.at, f'"{source.quote}"{missing}')
-    if isinstance(item, result.Assumption):
-        add("If wrong", item.if_wrong)
-    if isinstance(item, result.LaunchRisk):
-        add("You would see", item.notice)
-    if isinstance(item, result.Unknown):
-        add("Looked in", item.looked)
-    if isinstance(item, result.Assumption | result.LaunchRisk | result.Unknown):
-        add(f"To settle it ({item.experiment.effort})", f"{item.experiment.do} {item.experiment.settles}")
+        if more := [source.at for source, _ in found[shown:]]:
+            add("Also", ", ".join(more))
+    for label, text in _follows(item):
+        add(label, text)
     return lines
+
+
+def _follows(item: result.Item) -> Iterator[tuple[str, str]]:
+    """What an item's own kind says after its claim: what follows from it, and what would settle it.
+
+    Yields:
+        Each label and its text.
+    """
+    if isinstance(item, result.Conflict):
+        yield "So", item.so
+    if isinstance(item, result.Assumption):
+        yield "If wrong", item.if_wrong
+    if isinstance(item, result.LaunchRisk):
+        yield "You would see", item.notice
+    if isinstance(item, result.Unknown):
+        yield "Looked in", item.looked
+    if isinstance(item, result.Assumption | result.LaunchRisk | result.Unknown):
+        yield f"To settle it ({item.experiment.effort})", f"{item.experiment.do} {item.experiment.settles}"
 
 
 def _said(quote: Quote) -> str:
@@ -155,22 +174,6 @@ def _quotes(brief: Brief, ref: str) -> list[tuple[result.Source, Quote]]:
         return []
     pairs = zip(result.cited(brief.report), brief.quotes, strict=False)
     return [(source, quote) for (cites, source), quote in pairs if cites == ref]
-
-
-def _links(brief: Brief) -> list[str]:
-    """Each address the page's quotes are at, after the items that cite it.
-
-    Returns:
-        A line per address, in the order the page first cites them.
-    """
-    cites: dict[str, list[str]] = {}
-    for ref in brief.marks():
-        for source, _ in _quotes(brief, ref):
-            if url := _url(brief, source):
-                refs = cites.setdefault(url, [])
-                if ref not in refs:
-                    refs.append(ref)
-    return [f"  {', '.join(refs)}  {url}" for url, refs in cites.items()]
 
 
 def _url(brief: Brief, source: result.Source) -> str:

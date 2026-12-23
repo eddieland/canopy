@@ -67,7 +67,7 @@ def cmd_brief_run(
     except briefs.BriefError as e:
         raise CliError(f"brief refused: {e}") from None
     _print(brief, as_json=as_json)
-    click.echo(f"kept as brief {brief.number}; `canopy brief show {brief.number} A1` shows one item in depth", err=True)
+    click.echo(f"kept as brief {brief.number}", err=True)
     return 0 if brief.status is kept.Status.DONE else 1
 
 

@@ -20,7 +20,7 @@ from canopy.briefs import kept, page, result
 from canopy.briefs.kept import Mark
 from canopy.core import conversation, prompts
 from canopy.core.context import Context
-from tests.canopy.brief_helpers import QUOTE, report, source
+from tests.canopy.brief_helpers import QUOTE, conflict, report, source
 from tests.canopy.helpers import agent_runs, pool_statuses, told
 from tests.canopy.review_helpers import head, reviewer_reports
 from tests.canopy.scenario_helpers import Scenario
@@ -78,7 +78,7 @@ def test_a_brief_is_written_from_the_head_and_kept_out_of_the_journal(
     assert f"Brief 1: repo at {commit[:12]} (main)" in printed.out
     assert "It tries three times. [fact]" in printed.out
     assert "It must ship in May. [fact, unchecked]" in printed.out
-    assert "canopy brief show 1 A1" in printed.err
+    assert "canopy brief show 1 A1" in printed.out
 
     [run] = agent_runs(agent_log)
     assert run["argv"][run["argv"].index("--agent") + 1] == "canopy-reviewer"
@@ -189,7 +189,8 @@ def test_briefs_are_listed_and_one_item_is_shown_in_depth(scenario: Scenario, co
 
 
 def _brief(**changes: object) -> kept.Brief:
-    quotes = [kept.Quote(item="W1", check=kept.sources.Check.FOUND)]
+    checks = {"C1": 2, "W1": 1} if "conflicts" in changes else {"W1": 1}
+    quotes = [kept.Quote(item=ref, check=kept.sources.Check.FOUND) for ref, n in checks.items() for _ in range(n)]
     return kept.Brief(
         number=3,
         started_at="2026-01-02T03:04:05Z",
@@ -207,7 +208,7 @@ def _brief(**changes: object) -> kept.Brief:
 
 
 def test_a_brief_as_the_operator_reads_it(snapshot: SnapshotAssertion) -> None:
-    assert "\n".join(page.page(_brief())) == snapshot
+    assert "\n".join(page.page(_brief(conflicts=[conflict()]))) == snapshot
 
 
 def test_an_item_in_depth(snapshot: SnapshotAssertion) -> None:
@@ -227,6 +228,20 @@ def test_a_claim_is_a_fact_only_while_a_quote_of_it_is_found() -> None:
     brief = _brief()
     assert brief.marks() == {"W1": Mark.FACT, "D1": Mark.GUESS, "A1": Mark.GUESS, "L1": Mark.GUESS}
     assert brief.model_copy(update={"quotes": missing}).marks()["W1"] is Mark.UNSUPPORTED
+
+
+@pytest.mark.parametrize(
+    ("check", "mark"),
+    [
+        (kept.sources.Check.FOUND, Mark.INFERRED),
+        (kept.sources.Check.UNCHECKED, Mark.GUESS),
+        (kept.sources.Check.MISSING, Mark.UNSUPPORTED),
+    ],
+)
+def test_what_is_inferred_stands_on_a_line_canopy_found(check: kept.sources.Check, mark: Mark) -> None:
+    works = [{"text": "It retries.", "basis": "inferred", "because": "The loop.", "sources": [source()]}]
+    brief = _brief(works=works).model_copy(update={"quotes": [kept.Quote(item="W1", check=check)]})
+    assert brief.marks()["W1"] is mark
 
 
 def test_the_brief_prompt(ctx: Context, markdown_snapshot: SnapshotAssertion) -> None:
