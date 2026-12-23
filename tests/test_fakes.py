@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -102,6 +103,25 @@ def test_agent_reads_the_settings_of_the_ticket_its_title_names_first(agent_log:
         for untitled in (["--title=PROJ-1 resume", "PROJ-2"], ["PROJ-2"]):
             other = run(["agent", "--agent", "canopy-worker", *untitled])
             assert (other.returncode, other.stdout.splitlines()[-1]) == (0, "for the role")
+
+
+def test_agent_makes_the_calls_of_the_tickets_its_prompt_lists_at_its_pace(agent_log: Path) -> None:
+    """LISTED's calls are made for the tickets the prompt's state block lists, in its order, at THINKS and PACE."""
+    listed = {key: [["canopy_decide", {"key": key}]] for key in ("PROJ-1", "PROJ-2", "PROJ-3")}
+    prompt = 'The state.\n```json\n{"tickets": [{"key": "PROJ-3"}, {"key": "PROJ-1"}]}\n```\nDecide each.'
+    env = {"FAKE_AGENT_LISTED": json.dumps(listed), "FAKE_AGENT_THINKS": "0.2", "FAKE_AGENT_PACE": "0.1"}
+    launched = time.time() * 1000
+
+    with mock.patch.dict(os.environ, env):
+        result = run(["agent", "--format", "json", prompt])
+
+    assert result.ok
+    assert [call["arguments"]["key"] for call in json.loads(agent_log.read_text())["tools"]] == ["PROJ-1", "PROJ-3"]
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    first, second = (e["part"]["state"]["time"]["start"] for e in events if e["type"] == "tool_use")
+    # Each time is a whole millisecond, so one may read a millisecond early.
+    assert first - launched >= 199
+    assert second - first >= 99
 
 
 PR: Final = "https://github.com/acme/api/pull/7"
