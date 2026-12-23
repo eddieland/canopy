@@ -1624,6 +1624,30 @@ def test_canopy_records_a_watchs_prs_and_drops_one_the_watch_no_longer_returns(
     assert watching().missed == "did not read the watch whole"
 
 
+def test_a_watched_prs_file_name_that_holds_a_line_separator_leaves_it_watched(
+    github: tuple[Fake, str],
+    canopy_env: CanopyEnv,
+) -> None:
+    """The reader ends a line with a newline alone, and prints every other character a file's name holds as it is."""
+    fake, url = github
+    odd = "billing/a\N{LINE SEPARATOR}b\N{NEXT LINE}c\N{PARAGRAPH SEPARATOR}.py"
+    fake.pulls["acme", "api", 7] = Pull(node="PR_7", files=[odd])
+    fake.searches["is:pr"] = [PR]
+    canopy_env.append_user('[review.watch]\nquery = "is:pr"\naccounts = ["me"]\n')
+    conn = canopy_env.journal()
+    found = observe.observe(
+        conn,
+        config.load(canopy_env.root, canopy_env.user_file),
+        InProcess(url),
+        config.Source(kind="vcs", cmd="canopy-connect-github"),
+        observe.Request(watch="is:pr"),
+        log=logs.for_tick(None),
+    )
+    assert (found.status, found.recorded) == (ConnectorRunStatus.OK, {"watched": 1})
+    [row] = records.select(records.WatchedPr).all(conn)
+    assert json.loads(row.paths)[0].startswith("billing/a")
+
+
 def test_endpoints_are_github_coms_api_host_or_the_servers_own() -> None:
     assert canopy_github.endpoint("github.com") == "https://api.github.com/graphql"
     assert canopy_github.endpoint("ghe.example.com") == "https://ghe.example.com/api/graphql"
