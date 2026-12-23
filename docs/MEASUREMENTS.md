@@ -1679,6 +1679,100 @@ The 13 disagreements listed fall into two patterns:
 - The phase alone: harmless. A disagreement on the phase alone does not count against the row.
 - With both, the row clears the bar: 14 situations, and no disagreement left that is the derivation's.
 
+## 2026-12-17: the overseer's waits on tickets nothing changed on
+
+How often the overseer waited on a ticket again with nothing new on it, and how often it then decided otherwise. Asked
+for by issue #2709 before any change to what the overseer is listed, and cited by the proposal in
+[EVENT_TO_RUN.md](EVENT_TO_RUN.md).
+
+### Setup
+
+- The journal of the operator's workspace, read on 2026-12-17: seven repositories and about 45 tickets in the query,
+  as #2706 describes it, canopy 0.16.1.dev13+7c4ebc00, one overseer run a tick (`loop.overseer_per_subject` off). The
+  numbers are as the operator reported them on #2709; nothing was measured again for this section.
+- Window: 2026-12-03T19:00Z to 2026-12-17T19:00Z, 481 live ticks closed `ok` that ran the overseer. The cost table is
+  over 45 days, from 2026-11-02T19:00Z.
+- A pair is two consecutive overseer decisions on one ticket, the earlier a `wait`. Where a tick held a refusal and a
+  `wait` for the ticket, the `wait` is its decision. A change counts when it falls between the two ticks' reads.
+- A ticket is unchanged between them with no new numbered item on it or its units' PRs, no new message, no run started
+  or ended, the same derived rows, and no operator write (a grant, an override, a start or stop, an attachment, a
+  forget, a plan approval, a write from the web UI). A unit's PR is the one it names now. Not counted, so they show
+  under "what moved" below: capacity, a time gate, a blocker, a notice, a head no check had reported on, and a label
+  changed on the tracker.
+
+### Waits on unchanged tickets
+
+| | count |
+|---|---|
+| pairs, the earlier decision a `wait` | 10,072 |
+| of those, the ticket unchanged | 9,252 (91.9%) |
+| unchanged, and the later decision a `wait` again | 9,023 (97.5% of unchanged) |
+| unchanged, and the later decision something else | 229 |
+
+The 820 changed pairs, by what changed, a pair counted under each: a new item 711, derived rows 521, a message 162, a
+new head 118, an operator write 89, a run started or ended 81.
+
+### The 229 that went the other way
+
+Each was read against both ticks' decisions and rationales.
+
+| what moved | cases | tickets | unchanged waits before it, median / max |
+|---|---|---|---|
+| nothing: a review asked of a head already reviewed, refused `reviewed` | 116 | 6 | 2 / 74 |
+| nothing: a `flaky_rerun` item recorded again on the same failing check | 47 | 4 | 0 / 6 |
+| a time gate lapsed: the review settle period (24), the CI cooldown (3) | 27 | 24 | 0 / 7 |
+| a new head the review gate saw before any check reported on it | 10 | 10 | 1 / 10 |
+| a PR left draft, the ticket's own or its blocker's | 10 | 10 | 13 / 52 |
+| a blocker ticket changed | 6 | 5 | 8 / 69 |
+| capacity freed, or the ask was refused for capacity | 5 | 5 | 1 / 1 |
+| nothing found: the overseer acted against its own hold | 8 | 8 | 3 / 43 |
+
+Of the last 8: 6 are a `resume` or a review on a ticket held the tick before for a failed run or a worker's unanswered
+question, with no reply, message, grant, or run in between; 1 is a plan on a ticket an authorized comment had asked to
+hold; 1 is a plan on a blocked ticket whose blockers were still open. A relabel on the tracker is not in the
+definition and could explain some. Whether each was right is not judged.
+
+### How long an unchanged ticket is waited on
+
+430 streaks of consecutive unchanged waits on one ticket: 5 ticks at the median, 66 at p90, 480 at most; 1.0 hours,
+24.4, and 335.9. 148 ran 10 ticks or more, 49 ran 50 or more, and 45 ran a day or more.
+
+### Tickets with one row of judgment that only waits
+
+Tickets left to the overseer whose rows were all the harness's (`running`, `ci_running`, `needs_human`,
+`pushed_no_pr`, `conflicted`, `review_pending`, `merged`) but for `green_unreviewed` or `plan_proposed`: 12 a tick at
+the median, 23 at p90, 25 at most, 52.8% of the overseer's decisions on tickets. On them it recorded `wait` 5,568
+times, `dispatch:review` 69, `dispatch:resume` 11, and 218 refusals (`reviewed` 162, `settling` 47, others 9).
+
+### What a ticket adds to an overseer run
+
+Runs that ended `ok`, over the 45 days, by the tickets each decided:
+
+| tickets decided | runs | first call input | of it, read from the cache | of it, written to it | output | cost |
+|---|---|---|---|---|---|---|
+| 1 to 5 | 94 | 35.1k | 4.2k | 30.8k | 1.0k | $0.109 |
+| 6 to 10 | 394 | 38.6k | 11.3k | 27.3k | 1.4k | $0.094 |
+| 11 to 15 | 611 | 42.5k | 14.8k | 27.7k | 1.9k | $0.132 |
+| 16 to 20 | 273 | 45.4k | 14.1k | 31.3k | 2.4k | $0.181 |
+| 21 or more | 1,117 | 53.8k | 8.0k | 45.7k | 2.8k | $0.208 |
+
+How long a run took, from the issue's first reading of the same 45 days, whose counts of runs differ a little from the
+table's: 21 s at the mean for 1 to 5 tickets, 30 s for 6 to 10, 41 s for 11 to 15, 62 s for 16 to 20, and 54 s for 21
+or more.
+
+### Reading
+
+- Of 9,252 waits followed by a decision on an unchanged ticket, 8 went the other way on judgment alone, and 58 on a
+  change outside the ticket's own observations: a gate, a head with no check yet, draft state, a blocker, capacity.
+- 163 of the 229 are no second look: an ask a guard refuses, and an item the harness already holds (§37).
+- A rule in code for "unchanged" would have to count each of those 58 as a change. The journal holds all but a head no
+  check has reported on.
+- The first call grows 0.8k to 1k tokens with each ticket decided, and mostly writes the provider's cache rather than
+  reading it: ticks start 6 to 9 minutes apart.
+- Not in this window: the rows the harness has taken since. A ticket whose units are all `ci_running`, all
+  `approved`, or all `green_unreviewed`, with no other row, became the harness's on 2026-12-22 (§37), so the overseer
+  is listed fewer tickets than it was here.
+
 ## 2026-12-19: M38, the blocked row with several open blockers
 
 What the overseer recorded for a ticket only `blocked` held, with two open blockers that both had PRs, which the
