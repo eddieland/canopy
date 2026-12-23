@@ -137,6 +137,9 @@ not go in the middle of the sequence.
 - [The comment on a done ticket](DONE_COMMENTS.md): the one comment canopy posts of its own, on a public ticket it
   marks done.
   - [46. The comment on a done ticket](DONE_COMMENTS.md#46-the-comment-on-a-done-ticket)
+- [Explorations](EXPLORATIONS.md): a question the operator opens for canopy to research in rounds, the brief it
+  keeps and revises, and when it speaks up.
+  - [47. Explorations](EXPLORATIONS.md#47-explorations)
 
 ## 1. Problem
 
