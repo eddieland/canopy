@@ -4,7 +4,11 @@ Reads only.
 """
 
 import json
+import sqlite3
 from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from typing import Final
+from unittest import mock
 
 import pytest
 
@@ -42,6 +46,9 @@ from tests.canopy.helpers import (
 )
 from tests.canopy.web_helpers import client, signed_in_client
 from tests.conftest import REPO_NAME, CanopyEnv
+
+#: The most parameters a statement takes in the test that stands in for a journal past SQLite's own limit.
+PARAMETERS: Final = 40
 
 
 def test_the_monthly_report_reads_local_months_oldest_first(backend: Backend) -> None:
@@ -584,3 +591,22 @@ def test_the_ci_report_reads_reruns_heads_by_day_and_time_to_green(canopy_env: C
     )
     assert found["median_hours_to_green"] == pytest.approx(12.5)
     assert [(f["run_id"], f["hours_to_green"]) for f in found["fixes"]] == [(fix, pytest.approx(24))]
+
+
+@pytest.mark.parametrize("path", ["reviews?days=366", "plans?days=366", "monthly?months=12"])
+def test_a_report_binds_no_parameter_for_each_row_it_reads(backend: Backend, path: str) -> None:
+    """A statement takes only so many parameters, 32,766 as SQLite is built, and years of runs are more than that."""
+    with backend.open() as ctx:
+        for n in range(PARAMETERS):
+            # On a planned ticket whose PR a run named, for feedback no plan covers.
+            worker_ran(ctx.conn, RunKind.RESUME, earlier(T0, 0, 1 + n), key="ABC-085", reasons=[ResumeReason.REVIEW])
+    read = client(None, backend).get(f"/api/reports/{path}").json()
+    connect = db.connect
+
+    def limited(journal: Path) -> sqlite3.Connection:
+        conn = connect(journal)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, PARAMETERS)
+        return conn
+
+    with mock.patch.object(db, "connect", autospec=True, side_effect=limited):
+        assert client(None, backend).get(f"/api/reports/{path}").json() == read

@@ -359,8 +359,12 @@ def report(
             .all(conn)
         )
         keys = sorted({p.ticket_key for p in written})
-        every = records.select(records.Plan).where_in("ticket_key", keys).order_by("id").all(conn)
-        tickets = {t.key: t for t in records.select(records.Ticket).where_in("key", keys).all(conn)}
+        # One parameter for the keys, not one each: a long window may hold more than SQLite takes.
+        named = json.dumps(keys)
+        of_tickets = records.select(records.Plan).where("ticket_key IN (SELECT value FROM json_each(?))", named)
+        every = of_tickets.order_by("id").all(conn)
+        titled = records.select(records.Ticket).where("key IN (SELECT value FROM json_each(?))", named)
+        tickets = {t.key: t for t in titled.all(conn)}
         runs = _runs(conn, keys)
         said = _comments(conn, keys)
         replied = _replies(conn, keys, repliers)
