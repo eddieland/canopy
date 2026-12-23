@@ -28,12 +28,23 @@ import shutil
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr, ValidationError
 
-from canopy.core import agent_env, agent_models, config, definitions, hostgit, personas, pools, prompts
+from canopy.core import (
+    agent_env,
+    agent_models,
+    config,
+    definitions,
+    finding_match,
+    hostgit,
+    personas,
+    pools,
+    prompts,
+    stats,
+)
 from canopy.core import review_result as result
 from canopy.core.vocab import ReviewRunStatus
 from canopy.infra import lock, logs, procs, resources
@@ -49,9 +60,6 @@ if TYPE_CHECKING:
     from canopy.runtime.agents import Model
     from canopy.runtime.report import Usage
 
-#: How many lines from a confirmed line a finding's location may be and still find the bug: a reviewer often names the
-#: line a defect starts on, or the call that reaches it, a line or two from the one the fix changed.
-TOLERANCE: Final = 3
 #: The lease holder of an eval's slot: not a `canopy:` holder, so a tick's reconcile does not return it as a dead run's.
 HOLDER: Final = "canopy-eval"
 #: The remote-tracking branch an eval's checkout names the case's base by, which `{{BASE}}` names to the reviewer.
@@ -153,19 +161,19 @@ class Eval:
     saved: Path
 
     @property
-    def recall(self) -> tuple[int, int]:
-        """The bug cases scored whose bug was found, and the bug cases scored."""
+    def recall(self) -> stats.Rate:
+        """The bug cases whose bug was found, of the bug cases scored."""
         bugs = [s for s in self.scored if s.scored and s.case.kind == "bug"]
-        return sum(s.found is not None for s in bugs), len(bugs)
+        return stats.Rate(sum(s.found is not None for s in bugs), len(bugs))
 
     @property
-    def false_alarms(self) -> tuple[int, int, Counter[str]]:
-        """The clean cases scored with any finding, the clean cases scored, and their findings by severity."""
+    def false_alarms(self) -> tuple[stats.Rate, Counter[str]]:
+        """The clean cases with any finding, of the clean cases scored, and their findings by severity."""
         clean = [s for s in self.scored if s.scored and s.case.kind == "clean"]
         by_severity: Counter[str] = Counter()
         for s in clean:
             by_severity.update(s.findings)
-        return sum(any(s.findings.values()) for s in clean), len(clean), by_severity
+        return stats.Rate(sum(any(s.findings.values()) for s in clean), len(clean)), by_severity
 
     def as_json(self) -> dict[str, object]:
         """Return the eval as one JSON object, as it is saved.
@@ -173,14 +181,19 @@ class Eval:
         Returns:
             What it ran with, its recall and false alarms, and each case's score.
         """
-        found, bugs = self.recall
-        alarmed, clean, by_severity = self.false_alarms
+        recall = self.recall
+        alarmed, by_severity = self.false_alarms
         costs = [s.cost_usd for s in self.scored if s.cost_usd is not None]
         return {
             "started_at": self.started_at,
             **setup_json(self.setup),
-            "recall": {"found": found, "of": bugs},
-            "false_alarms": {"cases": alarmed, "of": clean, **{s: by_severity[s] for s in SEVERITIES}},
+            "recall": {"found": recall.hits, "of": recall.of, **_read_json(recall)},
+            "false_alarms": {
+                "cases": alarmed.hits,
+                "of": alarmed.of,
+                **{s: by_severity[s] for s in SEVERITIES},
+                **_read_json(alarmed),
+            },
             "cost_usd": round(sum(costs), 4) if costs else None,
             "cases": [
                 {
@@ -274,7 +287,7 @@ def setup_json(setup: Setup) -> dict[str, object]:
         "prompt": {"path": str(setup.prompt), "digest": setup.prompt_digest, "yours": setup.yours},
         "persona": {"name": setup.persona.name, "digest": setup.persona.digest},
         "model": setup.model,
-        "tolerance": TOLERANCE,
+        "tolerance": finding_match.TOLERANCE,
     }
 
 
@@ -324,21 +337,24 @@ def lines(done: Eval) -> list[str]:
     Returns:
         A heading, what it ran with, a table of each case's score, and its recall, false alarms, and cost.
     """
-    found, bugs = done.recall
-    alarmed, clean, by_severity = done.false_alarms
+    alarmed, by_severity = done.false_alarms
     costs = [s.cost_usd for s in done.scored if s.cost_usd is not None]
     cost = f" Cost ${sum(costs):.2f}." if costs else ""
     severities = ", ".join(f"{by_severity[s]} {s}" for s in SEVERITIES)
     return [
         f"## {done.started_at[:10]}: canopy review eval",
         "",
-        f"With {_with(done.setup)}. A bug is found by a finding within {TOLERANCE} lines of a line it is on.",
+        (
+            f"With {_with(done.setup)}. A bug is found by a finding within {finding_match.TOLERANCE} lines of a line "
+            "it is on. A range is a rate's 95% interval."
+        ),
         "",
         "| Case | Kind | Review | Score |",
         "| --- | --- | --- | --- |",
         *(f"| {s.case.name} | {s.case.kind} | {s.status} | {_cell(_score_text(s))} |" for s in done.scored),
         "",
-        f"Recall: {found} of {bugs} bug cases. False alarms: {alarmed} of {clean} clean cases, {severities}.{cost}",
+        f"Recall on bug cases: {done.recall}.",
+        f"Clean cases with a false alarm: {alarmed}; {severities}.{cost}",
     ]
 
 
@@ -480,6 +496,15 @@ def _with(setup: Setup) -> str:
         f"prompt `{setup.prompt.name}` ({whose}) at {setup.prompt_digest[:12]}, "
         f"persona `{setup.persona.name}` at {setup.persona.digest[:12]}, and {model}"
     )
+
+
+def _read_json(rate: stats.Rate) -> dict[str, object]:
+    """What may be read from a rate, as JSON beside its count.
+
+    Returns:
+        `interval`, its 95% interval's two ends from 0 to 1, and `too_few`, whether to read the rate at all.
+    """
+    return {"interval": [round(end, 4) for end in rate.interval], "too_few": rate.too_few}
 
 
 def _score_text(s: Scored) -> str:
@@ -718,34 +743,7 @@ def _scored(case: EvalCase, outcome: execute.Outcome, usage: Usage | None) -> Sc
     findings = Counter[str](f.severity for f in reported)
     hit = None
     if case.kind == "bug":
-        spots = [_spot(line) for line in case.lines]
-        hit = next(((f.location, f.severity) for f in reported if _on(_spot(f.location), spots)), None)
+        bug = [finding_match.spot(line) for line in case.lines]
+        on_it = (f for f in reported if finding_match.near(finding_match.spot(f.location), bug))
+        hit = next(((f.location, f.severity) for f in on_it), None)
     return Scored(case, outcome.status, outcome.note, hit, dict(findings), cost)
-
-
-def _spot(location: str) -> tuple[str, int, int] | None:
-    """Where `location` names: its path, made plain, and its first and last line; None for no line, or no path.
-
-    Returns:
-        The path, the first line, and the last.
-    """
-    found = config.EVAL_LINE_RE.match(location.strip())
-    if found is None:
-        return None
-    first = int(found["first"])
-    last = int(found["last"]) if found["last"] is not None else first
-    return str(PurePosixPath(os.path.normpath(found["path"]))), first, max(first, last)
-
-
-def _on(spot: tuple[str, int, int] | None, confirmed: Iterable[tuple[str, int, int] | None]) -> bool:
-    """Whether `spot` is in the same file as one of `confirmed`, within `TOLERANCE` lines of it.
-
-    Returns:
-        True when it overlaps one, widened by the tolerance on each side.
-    """
-    if spot is None:
-        return False
-    path, first, last = spot
-    return any(
-        c is not None and c[0] == path and first - TOLERANCE <= c[2] and c[1] <= last + TOLERANCE for c in confirmed
-    )
