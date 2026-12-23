@@ -323,3 +323,13 @@ def restarts(world: World, index: int) -> None:
     """The operator starts a ticket again."""
     if ticket := world.ticket(index):
         world.operator("start", ticket.key)
+
+
+# Not drawn: what the world does to see that the loop still works once a plan is over (`machine.SETTLING`).
+
+
+@event(0)
+def calms(world: World) -> None:
+    """The loop is resumed, and a ticket is filed that nothing is wrong with, however many there are."""
+    world.operator("resume")
+    world.last_filed = world.file_ticket(over=True)

@@ -98,9 +98,14 @@ def slots(world: World) -> list[dict[str, Any]]:
 
 @invariant("DESIGN §6: a tick a dead process left running is closed `abandoned` by the next")
 def no_tick_is_left_running(world: World) -> Iterator[str]:
-    last = world.ticks[-1] if world.ticks else None
+    # Each that died since a tick last got to its end, with none after it to close it: a paused loop runs none.
+    died: set[int | None] = set()
+    for ticked in reversed(world.ticks):
+        if ticked.died is None and ticked.status != "none":
+            break
+        died.add(ticked.tick_id)
     for row in rows(world, "SELECT id FROM ticks WHERE status = 'running' ORDER BY id"):
-        if last is None or last.died is None or row["id"] != last.tick_id:
+        if row["id"] not in died:
             yield f"tick {row['id']} is still running, and no tick is"
 
 
@@ -116,6 +121,15 @@ def nothing_is_swallowed(world: World) -> Iterator[str]:
     for line in world.raised():
         last = str(line["exc"]).strip().splitlines()[-1]
         yield f"tick {line.get('tick_id')} logged {line['msg']!r} and went on: {last}\n{line['exc']}"
+
+
+@invariant("DESIGN §6: a tick that is not paused, with no other running, runs")
+def every_tick_runs(world: World) -> Iterator[str]:
+    last = world.ticks[-1] if world.ticks else None
+    if last is None or last.status != "none" or last.died is not None:
+        return
+    if "paused" not in last.summary:
+        yield f"step {world.steps} ran no tick: {last.summary or 'it said nothing'}"
 
 
 # Runs
@@ -412,3 +426,12 @@ def nothing_runs_once_settled(world: World) -> Iterator[str]:
         kept = slot.get("lease_id") in world.untidied.values()
         if str(slot.get("lease_holder") or "").startswith("canopy:") and not kept:
             yield f"slot {slot['path']} is still leased to {slot['lease_holder']} after the world settled"
+
+
+@invariant("DESIGN §6: whatever happened before, the loop takes up a new ticket", when="settled")
+def a_new_ticket_is_worked(world: World) -> Iterator[str]:
+    if world.last_filed is None:
+        return
+    worked = rows(world, "SELECT id FROM runs WHERE ticket_key = ? AND status = 'done'", world.last_filed)
+    if not worked:
+        yield f"{world.last_filed}, filed once all was well again, has had no run that ended done"

@@ -3,7 +3,8 @@
 canopy has no clock of its own to fake: some forty modules read `datetime.now(UTC)`. Each is given a `datetime` whose
 `now` adds the world's offset, so a cooldown, a schedule, or a retention sees simulated time, while `time.monotonic`,
 which times real processes, stays real. A file's mtime is real, so the world moves the files written in a step to the
-simulated time as the step ends (`Clock.stamp`), for the code that reads a file's age.
+simulated time as the step ends (`Clock.stamp`), for the code that reads a file's age. SQLite reads the time itself for
+a column's `strftime(..., 'now')` default, so each connection gets a `strftime` that reads this clock.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import contextlib
 import importlib
 import os
 import pkgutil
+import sqlite3
 import sys
 import time
 from collections.abc import Generator
@@ -22,6 +24,7 @@ from typing import Final, override
 from unittest import mock
 
 import canopy
+from canopy.core import db
 
 #: The real ones, kept for the clock's own reads.
 REAL_DATETIME: Final = datetime
@@ -63,6 +66,14 @@ class Clock:
                         with contextlib.suppress(OSError):
                             os.utime(path, (found.st_atime + ahead, found.st_mtime + ahead), follow_symlinks=False)
 
+    def _strftime(self, *args: float | str | None) -> str | None:
+        """SQLite's own `strftime`, given the world's time where it is asked for `'now'`."""
+        now = self.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+        given = [now if arg == "now" else arg for arg in args]
+        with contextlib.closing(sqlite3.connect(":memory:")) as plain:
+            [[said]] = plain.execute(f"SELECT strftime({', '.join('?' * len(given))})", given)
+        return str(said) if said is not None else None
+
     @contextlib.contextmanager
     def installed(self) -> Generator[None]:
         """Until the block ends, every module of canopy reads this clock as `datetime.now` and `time.time`."""
@@ -87,7 +98,15 @@ class Clock:
         def ahead() -> float:
             return REAL_TIME() + clock.offset.total_seconds()
 
+        connect = db.connect
+
+        def connected(path: Path) -> sqlite3.Connection:
+            conn = connect(path)
+            conn.create_function("strftime", -1, self._strftime)
+            return conn
+
         with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(db, "connect", autospec=True, side_effect=connected))
             for module in _modules():
                 if getattr(module, "datetime", None) is REAL_DATETIME:
                     stack.enter_context(mock.patch.object(module, "datetime", SoakDatetime))

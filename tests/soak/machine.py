@@ -19,7 +19,7 @@ from tests.soak.world import Settings, World, opened
 #: The quiet steps a world is left alone for before `settled` invariants are asked: every held run goes on, every
 #: source answers, and the clock runs well past each cooldown and staleness limit.
 SETTLING: Final = (
-    Step((Event("finishes"), Event("resumes")), 60),
+    Step((Event("finishes"), Event("calms")), 60),
     *(Step((Event("finishes"),), 60) for _ in range(5)),
 )
 
@@ -103,12 +103,13 @@ def play(
 
 
 def _step(world: World, step: Step, when: invariants.When, findings: Collection[str]) -> list[Violation]:
+    found: list[Violation] = []
     try:
-        world.play(step)
+        world.play(step, between=lambda: found.extend(invariants.check(world, "always", findings)))
     except Exception:  # noqa: BLE001  (whatever a step raises is a finding, told with its traceback)
         world.story.append(f"{world.steps}. {step} -> raised")
         return [Violation("the_step_raised", "no step of the world raises", traceback.format_exc())]
-    return invariants.check(world, when, findings)
+    return list(dict.fromkeys([*found, *invariants.check(world, when, findings)]))
 
 
 def _remove(tmp: Path) -> None:

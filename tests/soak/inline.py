@@ -43,7 +43,7 @@ INLINE: Final = frozenset({"connector", "canopy-connect-github", "canopy-post-gi
 
 
 class Died(BaseException):
-    """A simulated process was killed where it stood: nothing it had left to do happens, not even its `finally`s' work.
+    """A simulated process was killed where it stood.
 
     A `BaseException`, so no `except Exception` of canopy's catches it, as none catches a SIGKILL. What an `except
     BaseException` or a `finally` still runs starts no process (`InlineRunner.dead`) and reaches no journal
