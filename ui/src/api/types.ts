@@ -553,6 +553,10 @@ export type SessionsProgress = Schemas['SessionsProgress']
 export type SessionsWhose = Schemas['SessionsWhose']
 /** A PR the operator asked canopy to review that no review of is running yet: it waits on a tick (DESIGN §21). */
 export type RequestedReview = Schemas['RequestedReview']
+/** The review queue (DESIGN §21): the PRs `[review.watch]` returned, ranked from facts, and those it leaves out. */
+export type ReviewQueue = Schemas['ReviewQueue']
+/** One PR in the review queue, with the facts behind its place. */
+export type QueuedPr = Schemas['QueuedPr']
 /** One review run of a PR at a commit (DESIGN §21): canopy's own review, never on the PR (D114). */
 export type ReviewSummary = Schemas['ReviewSummary']
 /** A PR the journal knows (DESIGN §22): one of the loop's own, by its ticket's unit, or one canopy reviewed. */
@@ -720,3 +724,11 @@ export type InsightRuns = Schemas['InsightRuns']
 export type InsightSpan = Schemas['InsightSpan']
 /** The days a read of what changed may ask for: the last week, fortnight, or month. */
 export type InsightDays = 7 | 14 | 30
+/** What changed of the workspace's setup, the newest first. */
+export type ChangesReport = Schemas['ChangesReport']
+/** The figures of the days before a day against those from it on, and what changed in either. */
+export type ComparisonReport = Schemas['ComparisonReport']
+/** One change of the workspace's setup, and the tick that first ran under it. */
+export type SetupChange = Schemas['SetupChange']
+/** A setting a tick ran under with another value than the tick before it. */
+export type SettingChange = Schemas['SettingChange']

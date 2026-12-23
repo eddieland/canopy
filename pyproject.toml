@@ -381,7 +381,7 @@ search-path = [
 # Markdown: every default rule. Tables and code blocks may run past the line length: neither can be wrapped.
 [tool.rumdl]
 line-length = 120
-# Agent definitions open with front matter and CLAUDE.md with an include, not a heading.
+# Agent definitions open with front matter, not a heading.
 disable = ["MD041"]
 # Generated design explorations, kept as they were rendered, test snapshots, compared byte for byte, and the
 # Impeccable skill and its subagents, vendored as upstream ships them (npx impeccable update replaces them whole).

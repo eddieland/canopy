@@ -24,6 +24,7 @@ from canopy.core.vocab import (
     NumberedItem,
     PassReason,
     PrState,
+    ReviewDecision,
     ReviewItem,
     ReviewState,
     SourceKind,
@@ -63,6 +64,40 @@ class ObservedPr(Row):
     #: When a source first observed it at `head_sha`, kept while later reads find the same head; None only for a row
     #: written by hand.
     head_observed_at: str | None = None
+
+
+@dataclass(frozen=True)
+class WatchedPr(Row):
+    """A PR a review watch returned, as the GitHub reader last read it: facts alone, never its text (DESIGN §21)."""
+
+    TABLE: ClassVar[LiteralString] = "watched_prs"
+
+    url: str
+    repository: str
+    number: int
+    author: str | None
+    head_sha: str | None
+    state: PrState | None
+    draft: bool
+    created_at: str | None
+    #: When it last became ready for review; None while a draft.
+    ready_at: str | None
+    review_decision: ReviewDecision | None
+    #: Who a review is asked of, as a JSON list of logins and `ORG/SLUG` teams.
+    requested: str
+    #: Each reviewer's latest review, as a JSON list of objects with its `author`, `state`, and `commit`.
+    reviews: str
+    additions: int
+    deletions: int
+    files: int
+    #: The paths it changes, as a JSON list, up to the reader's bound; `paths_complete` is False when it changes more.
+    paths: str
+    paths_complete: bool
+    #: How many checks at its head passed, failed, and have not finished.
+    checks_passed: int
+    checks_failed: int
+    checks_pending: int
+    observed_at: str
 
 
 @dataclass(frozen=True)
