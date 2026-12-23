@@ -57,7 +57,7 @@ def test_a_brief_that_does_not_say_what_it_rests_on_is_refused(changes: Mapping[
 def test_a_brief_is_read_in_ten_minutes_and_its_detail_is_beside_that() -> None:
     long = {"text": "w " * 159 + "w", "basis": "guess", "because": "w " * 119 + "w"}
     whole = {**long, "sources": [source(quote="w " * 99 + "w")] * 3}
-    with pytest.raises(ValidationError, match="words long, and must be read in ten minutes"):
+    with pytest.raises(ValidationError, match=r"words long \(.*works [0-9]+, .*\), and must be read in ten minutes"):
         _read(works=[whole] * 5)
     detailed = {"text": "It retries.", "basis": "guess", "because": "It must.", "detail": "w " * 700}
     assert result.words(_read(works=[detailed] * 5)) < 200
