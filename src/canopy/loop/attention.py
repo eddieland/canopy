@@ -124,6 +124,9 @@ MAINTENANCE_ON: Final = "auto_maintenance_on"
 #: The newest of the pools' upkeep in a repository's primary clone or a slot of its pool failed (`loop.upkeep`,
 #: DESIGN §26).
 UPKEEP_FAILED: Final = "upkeep_failed"
+#: Slots of a repository's pool canopy could not tidy when their run ended, kept leased for the operator, so the pool
+#: is that much smaller (`runs.reconcile`, DESIGN §8 step 6).
+SLOT_KEPT: Final = "slot_kept"
 #: A run's question the operator has not answered: a private ticket's worker's, or a planner's (DESIGN §22, §25).
 AWAITING_REPLY: Final = "awaiting_reply"
 #: A git on `PATH` too old to put canopy's marks on a worker's commits (TRUST_MODEL T5).
@@ -176,6 +179,7 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         "repo_missing",
         MAINTENANCE_ON,
         UPKEEP_FAILED,
+        SLOT_KEPT,
         GIT_TOO_OLD,
         TRIAL_ENDED,
         *ONLY_FROM_CAUSES,

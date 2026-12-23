@@ -332,7 +332,8 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
    Then what the run changed in each slot is recorded and its diffs kept (§45).
    A `resume` for `ci` that left a check flaky and pushed nothing may then be kicked (§23).
 6. Always tidy and return each slot, except after SIGKILL, which reconcile handles (§6 step 3); an untidy one is kept.
-   It stays leased, for the operator, and its run's objects with it, until a tick or `release` (§18) can tidy it.
+   It stays leased, for the operator, and its run's objects with it, until a tick or `release` (§18) can tidy it; each
+   tick until then raises `slot_kept` about its repository (§14).
 7. Close the run with its status and validated result, noting where the harness's status differs from the worker's,
    and in the same transaction its report and question (§22), memory (§28), and drafts (§29).
 

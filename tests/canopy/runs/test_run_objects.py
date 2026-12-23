@@ -14,8 +14,10 @@ from typing import Final
 import pytest
 
 from canopy.core import cards, db, hostgit
+from canopy.core.items import Item
 from canopy.core.vocab import RunStatus, TickStatus
 from canopy.infra.procs import SubprocessRunner
+from canopy.loop import attention
 from canopy.runs import tidy
 from tests.canopy.conftest import Ws
 from tests.canopy.helpers import (
@@ -169,6 +171,11 @@ def test_reconcile_tidies_the_slots_of_a_killed_run(
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
 
+def kept_items(scenario: Scenario) -> list[Item]:
+    """The open items about slots canopy could not tidy."""
+    return [i for i in attention.current(scenario.conn) if i.reason == attention.SLOT_KEPT]
+
+
 def test_a_slot_run_could_not_tidy_stays_leased_until_it_can_be(
     scenario: Scenario,
     git_pool: GitPool,
@@ -187,13 +194,35 @@ def test_a_slot_run_could_not_tidy_stays_leased_until_it_can_be(
         assert [s["lease_id"] for s in pool(treehouse_state) if s["status"] == "leased"] == [slot.lease_id]
         assert tidy.used(objects_of(scenario.env, run.id))  # the slot's HEAD still names a commit only it holds
         assert (own_dir(path) / "HEAD").read_text() == left
+        [item] = kept_items(scenario)
+        assert (item.repo, item.ticket_key) == ("repo", None)
+        assert f"no run can use them: 1 ({path})." in item.detail
+        assert "`canopy workspace release repo 1`" in item.detail
 
     (own_dir(path) / "index.lock").unlink()
     scenario.tick(*waits("PROJ-1"))
+    assert kept_items(scenario) == []
     assert all(s["status"] == "available" for s in pool(treehouse_state))
     assert git("rev-parse", "HEAD", cwd=path) == git_pool.remote_head("main")
     assert not objects_of(scenario.env, run.id).exists()
     assert_healthy(path, primary)
+
+
+def test_the_tick_that_closes_a_dead_run_raises_the_slot_it_could_not_tidy(
+    scenario: Scenario,
+    worktree_pool: tuple[Path, list[Path]],
+) -> None:
+    """The operator hears of it from that tick, not from one that tries it again."""
+    assert worktree_pool
+    run_id = dispatch(scenario.conn, InlineRunner())
+    slot = Path(slot_of(scenario.conn, run_id).slot_path)
+    sandboxed_worker_then_kill(scenario.env, scenario.conn, run_id, slot)
+    (own_dir(slot) / "index.lock").touch()
+
+    scenario.tick(*waits("PROJ-1"))
+    assert present(db.get_run(scenario.conn, run_id)).status is RunStatus.CRASHED
+    [item] = kept_items(scenario)
+    assert str(slot) in item.detail
 
 
 def test_reconcile_tidies_the_slot_of_a_run_closed_before_its_slot_was(
