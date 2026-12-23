@@ -181,7 +181,8 @@ def no_recorded_run_outlives_its_tick(world: World) -> Iterator[str]:
     for row in rows(world, query):
         if row["status"] == "recorded" and row["tick"] != "running":
             yield f"recorded run {row['id']} is still to start, and its tick has ended {row['tick']}"
-        if (row["status"] == "started") != (row["run_id"] is not None):
+        # One still recorded may name the run it is starting as, for the next tick to finish if this one dies.
+        if row["status"] != "recorded" and (row["status"] == "started") != (row["run_id"] is not None):
             yield f"recorded run {row['id']} is {row['status']} with run_id {row['run_id']}"
         if (row["status"] == "recorded") != (row["closed_at"] is None):
             yield f"recorded run {row['id']} is {row['status']} with closed_at {row['closed_at']}"
