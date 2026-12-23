@@ -123,7 +123,7 @@ describe('ExplorationReason', () => {
             />,
         )
         const line = screen.getByTestId('exploration-reason')
-        expect(line.textContent).toBe(`Why it is stuck, from canopy or its last round: ${asked}`)
+        expect(line.textContent).toBe(`Why it is stuck: ${asked}`)
         expect(line.className).toContain('text-status-blocked')
     })
 
@@ -205,6 +205,35 @@ describe('ExplorationRounds', () => {
         expect(
             revised.getByText('The leading idea is now the retries the new gateway client does not make.'),
         ).toBeTruthy()
+    })
+
+    it('shows what a stuck round asks under its summary, labelled as the round’s words', () => {
+        const [newest, ...earlier] = mockExploration.rounds
+        if (newest === undefined) {
+            throw new Error('no mock rounds')
+        }
+        const asked = 'Which gateway do you mean: <b>the old one</b>?'
+        show(<ExplorationRounds rounds={[{ ...newest, outcome: 'stuck', version: null, said: asked }, ...earlier]} />)
+        const line = screen.getByTestId('round-3-said')
+        // As text: markup in a model's words is shown, never rendered.
+        expect(line.textContent).toBe(`The round asks: ${asked}`)
+        expect(line.querySelector('b')).toBeNull()
+        const round = screen.getByTestId('round-3')
+        const summary = within(round).getByText(newest.summary ?? '')
+        expect(summary.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        // A round that neither asked nor concluded says nothing of its own.
+        expect(screen.queryByTestId('round-2-said')).toBeNull()
+    })
+
+    it('shows what a done round concludes', () => {
+        const [newest] = mockExploration.rounds
+        if (newest === undefined) {
+            throw new Error('no mock rounds')
+        }
+        show(<ExplorationRounds rounds={[{ ...newest, outcome: 'done', said: 'The gateway client is the cause.' }]} />)
+        expect(screen.getByTestId('round-3-said').textContent).toBe(
+            'The round concludes: The gateway client is the cause.',
+        )
     })
 
     it('says none has run yet', () => {

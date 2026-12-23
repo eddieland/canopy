@@ -1,7 +1,7 @@
 """The mock journal's explorations (DESIGN §47), for `python -m canopy.serve --mock`.
 
 One in each state the page shows: open for three weeks with a brief at its sixth version and a change of view the
-operator has not read, stuck after three rounds that found nothing new, done, its budget spent, and opened today with
+operator has not read, stuck on a question its last round asks, done, its budget spent, and opened today with
 no round yet. Every version of a brief here passes the rules a round's revision is held to (`exploration_brief`).
 
 A round is a chore's run, which the reports and the spend read, a year of them back. So that no other page of the
@@ -274,6 +274,8 @@ class _Round:
     #: The brief it made; None when it made none.
     brief: Brief | None = None
     refused: str | None = None
+    #: What it asked the operator, ending stuck, or concluded, ending done; None for any other round.
+    said: str | None = None
     #: The advice it answered, by its place in the exploration's advice, and each answer.
     answers: Mapping[int, str] | None = None
 
@@ -396,7 +398,7 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
         sources={"runbooks": f"{_HOME}/notes/runbooks", "dumps": f"{_HOME}/exports/query-plans"},
         opened=-10 * _DAY,
         status=ExplorationStatus.STUCK,
-        reason="3 rounds in a row found nothing new",
+        reason="round 4 asks you a question",
         max_rounds=12,
         rounds=(
             _Round(
@@ -422,9 +424,11 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
             ),
             _Round(
                 -7 * _DAY,
-                RoundOutcome.UNCHANGED,
+                RoundOutcome.STUCK,
                 ("read", "The query plans are unread."),
                 "The query plans could not be read, and the runbooks hold nothing new.",
+                said="The query plans are not at the path you named for `dumps`. Where are they, or should I go on "
+                "from the runbooks alone?",
             ),
         ),
         seen_version=1,
@@ -461,6 +465,7 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
                 "test database and fail only side by side: 40 serial runs passed. Give each worker its own "
                 "database.",
                 _DONE_BRIEFS[1],
+                said="The flakes come of two suites sharing one test database: give each CI worker its own.",
             ),
         ),
         seen_version=2,
@@ -658,6 +663,7 @@ def _round(
         step_why=entry.step[1],
         summary=entry.summary,
         refused_reason=entry.refused,
+        said=entry.said,
         version=version,
         started_at=at(entry.started),
         ended_at=at(entry.started + 15),

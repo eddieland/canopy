@@ -30,9 +30,14 @@ def test_the_mock_holds_an_exploration_in_each_state_and_lets_rounds_start(backe
         assert len(explorations.pending_advice(ctx.conn, first.id)) == 1
         digest = exploration_versions.digest(ctx.conn, first.id)
         assert (digest.since, digest.version, digest.view_changed) == (5, 6, True)
-        # Stuck after three rounds in a row that made no version, one of them refused with canopy's reason.
+        # Stuck on what its last round asks, after rounds that made no version, one refused with canopy's reason.
         flat = explorations.rounds_of(ctx.conn, mock_explorations.STUCK)[-3:]
-        assert [r.outcome for r in flat] == [RoundOutcome.UNCHANGED, RoundOutcome.REFUSED, RoundOutcome.UNCHANGED]
+        assert [r.outcome for r in flat] == [RoundOutcome.UNCHANGED, RoundOutcome.REFUSED, RoundOutcome.STUCK]
+        assert [r.said is not None for r in flat] == [False, False, True]
+        assert every[mock_explorations.STUCK].status_reason == "round 4 asks you a question"
+        # The done one's last round concludes, and no round of the open one says anything of its own.
+        assert explorations.rounds_of(ctx.conn, mock_explorations.DONE)[-1].said is not None
+        assert all(r.said is None for r in explorations.rounds_of(ctx.conn, mock_explorations.OPEN))
         assert flat[1].refused_reason is not None
         assert all(r.version is None for r in flat)
         spent = every[mock_explorations.SPENT]

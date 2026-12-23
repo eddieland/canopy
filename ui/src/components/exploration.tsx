@@ -89,9 +89,9 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
 }
 
 /**
- * Why an exploration stands as it does, on a line of its own under its question: canopy's words, or what its last
- * round reported, a stuck one's question to the operator or a done one's conclusion. That is a model's text, so it is
- * shown as text and labelled, never run into the facts canopy states of it. Nothing while it has no reason.
+ * Why an exploration stands as it does, on a line of its own under its question, in canopy's words: what a stuck
+ * round asks the operator, or a done one concludes, is that round's own and shown with it, in the rounds. Nothing
+ * while it has no reason.
  */
 export function ExplorationReason({ detail }: { detail: ExplorationDetail }) {
     const { standing } = detail.exploration
@@ -105,7 +105,7 @@ export function ExplorationReason({ detail }: { detail: ExplorationDetail }) {
             className={cn('text-xs', waits ? 'text-status-blocked' : 'text-muted-foreground')}
             data-testid="exploration-reason"
         >
-            {`Why it is ${standing}, from canopy or its last round: `}
+            {`Why it is ${standing}: `}
             <span className="whitespace-pre-wrap">{detail.status_reason}</span>
         </p>
     )
@@ -376,6 +376,15 @@ function Round({ round }: { round: ExplorationRound }) {
                 </p>
             )}
             {round.summary !== null && <p className="whitespace-pre-wrap">{round.summary}</p>}
+            {round.said !== null && (
+                // The round's words, a model's: labelled as its own and shown as text, apart from canopy's.
+                <p data-testid={`round-${String(round.n)}-said`}>
+                    <span className="text-xs text-muted-foreground">
+                        {round.outcome === 'stuck' ? 'The round asks: ' : 'The round concludes: '}
+                    </span>
+                    {round.said}
+                </p>
+            )}
             {round.refused_reason !== null && (
                 <p className="text-xs text-status-failed">{`canopy refused its revision: ${round.refused_reason}`}</p>
             )}

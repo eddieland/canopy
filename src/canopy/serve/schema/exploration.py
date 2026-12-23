@@ -150,6 +150,9 @@ class ExplorationRound(Model):
     """Why it chose that step, the round's text; None when it reported none."""
     summary: str | None = None
     """What it says it did, the round's text; None when it reported none."""
+    said: str | None = None
+    """What the round itself said when it ended stuck or done: its question for the operator, or its conclusion. A
+    model's words, data; None for any other round."""
     refused_reason: str | None = None
     """Why canopy's rules turned its revision down, in canopy's words; None unless it was refused."""
     version: int | None = None
@@ -202,10 +205,9 @@ class ExplorationDetail(Model):
     cadence: str
     """How often a round is due, as `--every` takes it: `1d`."""
     status_reason: str | None = None
-    """Why it stands as it does; None while it is open, and once the operator stopped it.
+    """Why it stands as it does, in canopy's words; None while it is open, and once the operator stopped it.
 
-    Canopy's words, or what its last round reported, a stuck one's question or a done one's conclusion: a model's
-    text, untrusted, which the page shows as text on a line of its own.
+    What a stuck round asked or a done one concluded is that round's `said`, never here.
     """
     sources: list[ExplorationSource]
     """The sources the operator named, in the order they gave them."""

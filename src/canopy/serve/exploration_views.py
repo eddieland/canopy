@@ -171,6 +171,7 @@ def _round(row: records.ExplorationRound, cost: float | None) -> ExplorationRoun
         step_kind=_flat(row.step_kind) if row.step_kind else None,
         step_why=_flat(row.step_why) if row.step_why else None,
         summary=lines(row.summary) if row.summary else None,
+        said=_flat(row.said) if row.said else None,
         refused_reason=_flat(row.refused_reason) if row.refused_reason else None,
         version=row.version,
         started_at=db.parse_time(row.started_at),

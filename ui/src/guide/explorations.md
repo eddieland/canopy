@@ -46,7 +46,7 @@ Top to bottom, the page is the order you'd want on a Monday morning.
 
 **The question**, in your words, with the stopping rule if you gave one. The line under the title says where it
 stands, what it has used, and how often a round is due. Why it stands so sits under the question, on a line of its
-own: when a round asked you something or said it was done, those words are the round's, a model's, not canopy's.
+own, in canopy's words.
 
 **New since you last read** appears only when something is. It lists what the brief changed since the version you
 last read: a new leading idea, a change of confidence, candidates added or ruled out, evidence added, questions opened
@@ -69,7 +69,8 @@ finishes.
 
 **Rounds** lists each round, newest first: how it ended, the step it chose and why, and what it says it did. A
 *refused* round is one whose revision broke a rule: the brief stayed as it was, and the row says which rule in
-canopy's words.
+canopy's words. A round that asked you something, or said it was done, shows its question or its conclusion under
+that, labelled as the round's: those words are a model's, not canopy's.
 
 **Sources** lists the files and directories you named, with how many files the newest round's copy held and how many
 it left out (hidden files, anything that isn't text, anything past a bound). A source canopy couldn't read says why.

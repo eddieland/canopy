@@ -77,13 +77,19 @@ def test_an_exploration_is_shown_with_its_brief_its_digest_and_its_history(backe
 def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> None:
     c = client(None, backend)
     stuck = c.get(f"/api/explorations/{mock_explorations.STUCK}").json()
-    assert stuck["status_reason"] == "3 rounds in a row found nothing new"
+    # Why it is stuck is canopy's; what the round asks is the round's own, on its line of the rounds.
+    assert stuck["status_reason"] == "round 4 asks you a question"
+    asked = stuck["rounds"][0]
+    assert (asked["n"], asked["outcome"]) == (4, "stuck")
+    assert asked["said"].startswith("The query plans are not at the path you named")
+    assert [r["said"] for r in stuck["rounds"][1:]] == [None, None, None]
     assert stuck["sources"][1]["problem"] == "nothing is at the path"
     assert stuck["digest"]["lines"] == []
     spent = c.get(f"/api/explorations/{mock_explorations.SPENT}").json()
     assert spent["status_reason"] == "it has run 3 of the 3 rounds its budget allows"
     done = c.get(f"/api/explorations/{mock_explorations.DONE}").json()
     assert (done["exploration"]["standing"], done["rounds"][0]["outcome"]) == ("done", "done")
+    assert done["rounds"][0]["said"].startswith("The flakes come of two suites sharing one test database")
     new = c.get(f"/api/explorations/{mock_explorations.NEW}").json()
     assert (new["brief"], new["versions"], new["rounds"], new["advice"]) == (None, [], [], [])
     assert new["digest"] == {"since": 0, "version": 0, "lines": []}
@@ -136,6 +142,8 @@ def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_cha
     assert shown["status_reason"] == "3 rounds in a row found nothing new"
     [only] = shown["rounds"]
     assert (only["summary"], only["version"], only["run_id"] > 0) == ("Read  the notes.\nTwo lines.", 1, True)
+    # A round that neither asked nor concluded said nothing.
+    assert only["said"] is None
     [advice] = shown["advice"]
     assert (advice["text"], advice["channel"]) == ("Look at [31m the cache.", "cli")
     assert (advice["answer"]["text"], advice["answer"]["round"]) == ("The cache  is cold.", 1)
@@ -147,3 +155,17 @@ def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_cha
     assert shown["sources"] == [
         {"name": "notes", "path": "/srv/notes", "files": None, "left_out": None, "problem": None},
     ]
+
+
+def test_what_a_stuck_round_asks_is_sent_on_its_round_on_one_line_without_control_characters(ctx: Context) -> None:
+    """A round's question is the round's field, cleaned as its other text is; why it is stuck stays canopy's."""
+    found = opened(ctx.conn, "Why is the build slow?")
+    a_round(ctx.conn, found.id, outcome=RoundOutcome.UNCHANGED, summary="Nothing new.")
+    a_round(ctx.conn, found.id, outcome=RoundOutcome.STUCK, said="Which cache\x1b[31m do you mean:\n the CI one?\x07")
+    explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, "round 2 asks you a question")
+    c, _headers = signed_in_client(ctx)
+    shown = c.get(f"/api/explorations/{found.id}").json()
+    assert shown["status_reason"] == "round 2 asks you a question"
+    asked, before = shown["rounds"]
+    assert (asked["n"], asked["outcome"], asked["said"]) == (2, "stuck", "Which cache [31m do you mean: the CI one?")
+    assert before["said"] is None
