@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from canopy.core import conversation, db
+from canopy.core import conversation, db, records
 from canopy.core.vocab import ResumeReason, RunKind
 from tests.canopy.helpers import KEY, LABEL, present
 from tests.canopy.scenario_helpers import dispatches, pushes
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.usefixtures("git_pool")
 
-LEFT_OUT: Final = "older messages are left out"
+LEFT_OUT: Final = "other messages are left out"
 
 
 def resumes_for_reply(scenario: Scenario) -> Called:
@@ -89,3 +89,35 @@ def test_new_replies_past_the_character_bound_are_all_in_the_prompt(scenario: Sc
     # They take the whole bound, so the one an earlier run heard is what is left out.
     assert "Heard already." not in prompt
     assert f"[1 {LEFT_OUT}.]" in prompt
+
+
+def test_a_new_reply_keeps_the_question_it_answers_and_the_newest_message_stays(scenario: Scenario) -> None:
+    """A reply of one word means nothing alone, and what a worker said last is what the operator would reply to."""
+    conn = scenario.conn
+    scenario.operator("start", KEY)
+
+    def says(source: str, kind: str, body: str) -> None:
+        records.insert(
+            records.Message,
+            subject_kind="ticket",
+            subject_id=KEY,
+            at=db.now(),
+            source=source,
+            kind=kind,
+            channel="run" if source == "worker" else "tracker",
+            body=body,
+        ).run(conn)
+        conn.commit()
+
+    says("worker", "question", "Drop the old table?")
+    scenario.operator("reply", KEY, "Yes.")
+    for n in range(25):
+        says("tracker", "comment", f"Chatter {n}.")
+    prompt = present(conversation.prompt_conversation(conn, KEY))
+    assert prompt.index("> Drop the old table?") < prompt.index("> Yes.") < prompt.index("> Chatter 24.")
+    assert f"[7 {LEFT_OUT}.]" in prompt
+
+    for n in range(conversation.PROMPT_MESSAGES):
+        scenario.operator("reply", KEY, f"Instruction {n}.")
+    says("worker", "report", "The table is gone.")
+    assert "> The table is gone." in present(conversation.prompt_conversation(conn, KEY))
