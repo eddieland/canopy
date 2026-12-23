@@ -201,7 +201,7 @@ export function modelNames(ids: Iterable<string>): ReadonlyMap<string, string> {
 }
 
 /** Every model a list of `runs` may name: the ones that served each, and the one canopy asked for. */
-export function runModelIds(runs: Iterable<Run>): string[] {
+export function runModelIds(runs: Iterable<Pick<Run, 'model' | 'models'>>): string[] {
     const ids: string[] = []
     for (const run of runs) {
         if (run.model !== null) {

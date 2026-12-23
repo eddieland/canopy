@@ -320,8 +320,8 @@ def start(
 ) -> Started:
     """Check the guards, lease a slot, record the review run, render its prompt, and spawn `canopy _review`.
 
-    `spawning` is the recorded review this spawns, which the guards then do not count as running, closed as started with
-    the lock still held (DESIGN §40).
+    `spawning` is the recorded review this spawns, which the guards then do not count as running, and which names the
+    run from before its process is spawned; the caller closes it with the review's decision (DESIGN §40).
 
     Returns:
         The new review run's id, the pid of its `canopy _review`, and the slot it leased.
@@ -351,11 +351,10 @@ def start(
             model=model,
         )
         lease = lease_slot(ctx, run_id, repo, base=_base(ctx.conn, request.pr))
-        with returned_on_failure(ctx, repo, lease):
+        with returned_on_refusal(ctx, repo, lease):
             prompt = _prompt(ctx, run_id, request, lease, attempt=attempt, context=context, persona=persona)
-            started = spawn(ctx, run_id, lease, prompt)
-        recorded_runs.started(ctx.conn, spawning, started.run_id)
-        return started
+            recorded_runs.starting(ctx.conn, spawning, run_id)
+            return spawn(ctx, run_id, lease, prompt)
 
 
 def record(
@@ -461,11 +460,18 @@ def lease_slot(ctx: Context, run_id: int, repo: str, *, base: str | None) -> poo
 
 
 @contextlib.contextmanager
-def returned_on_failure(ctx: Context, repo: str, lease: pools.Lease) -> Iterator[None]:
-    """Return `lease`'s slot to `repo`'s pool if the block raises: nothing started holds it."""
+def returned_on_refusal(ctx: Context, repo: str, lease: pools.Lease) -> Iterator[None]:
+    """Return `lease`'s slot to `repo`'s pool if the block refuses: nothing started holds it.
+
+    Anything else raised, a Ctrl-C or a failing journal, may come after the spawn, when the slot is the live run's. The
+    run is still `running` then, so reconcile returns the slot once its process is gone.
+
+    Raises:
+        Refusal: the block's.
+    """
     try:
         yield
-    except BaseException:
+    except Refusal:
         with contextlib.suppress(pools.PoolError):
             ctx.pool(repo).return_slot(lease.path, lease_id=lease.lease_id, lease_holder=lease.lease_holder)
         raise
