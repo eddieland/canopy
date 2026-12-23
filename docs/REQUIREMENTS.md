@@ -2,10 +2,10 @@
 
 The primary operator's requirements, written down 2026-10-06 (R11 to R13 on 2026-10-08, R14 on 2026-10-09, R15 to R17 on
 2026-10-14, R18 on 2026-10-15, R19 on 2026-10-16, R20 to R22 and R26 on 2026-10-17, R23 and R24 on 2026-10-19, R25 on
-2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01, R30 on 2026-12-20), and where canopy stands on each. The design
-(`design/`) is how canopy meets them; this file is what it must meet. Where the two disagree, the conflict is listed
-under [Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the design doc stays normative until then
-(AGENTS.md).
+2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01, R30 on 2026-12-20, R32 and R33 on 2026-12-23), and where canopy stands
+on each. The design (`design/`) is how canopy meets them; this file is what it must meet. Where the two disagree, the
+conflict is listed under [Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the design doc stays
+normative until then (AGENTS.md).
 
 A bare § is a section of the design (`design/`). Status words:
 
@@ -392,6 +392,22 @@ would buy, and whether the review is theirs to give. A prepared review is what a
 read, edit, and publish, posted nowhere before that (D114). Where it should end: a list of PRs ready for the operator to
 approve, because each is low risk or high value, the approval still theirs. What value means is not yet settled (M77,
 Open).
+
+### R32. Learn an unfamiliar project fast enough to derisk it
+
+Planned (M80, §49): a first cut, off by default, over one repository, tickets, and documents. The operator is made
+responsible for projects they know little about, and needs to know within minutes, not days, how one works, who and
+what it depends on, which assumptions are riskiest, what nobody knows, what could go wrong at launch, what would settle
+each cheaply, and what to ask its owners. Every claim must lead to its source and say whether it is a fact or a guess:
+a confident brief that is wrong costs more than none. It must be short, with depth on demand, and it must read only.
+
+### R33. Review each PR well in less time
+
+Planned (M81, a sketch). R30 answers which PRs need the operator, and in what order; this is what happens once one is
+open. The operator reviews more code than they can read closely, much of it in code they do not know, and wants from a
+prepared review what lets them review the change themselves: what changed and why, in plain words; where to look first,
+and why there; what is mechanical; and the question or two worth asking. The review stays theirs: canopy's help must
+not become the only thing they look at.
 
 ## Nice to have
 

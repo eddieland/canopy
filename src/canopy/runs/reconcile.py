@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING, Final, Literal, assert_never
 
 from canopy.core import cards, conversation, db, dead_runs, definitions, pool, pools, records, workspace
 from canopy.core.vocab import PoolKind, RunStatus
-from canopy.infra import cwds, logs, procs
-from canopy.runs import desks, dispatch, epic_runs, task_run, task_starts, tasks, tidy
+from canopy.infra import cwds, lock, logs, procs
+from canopy.runs import desks, dispatch, ended_slots, epic_runs, task_run, task_starts, tasks, tidy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 #: The note a ticket's run ended by the operator's `canopy stop --now` is closed with, by the stop or, should the stop
 #: not live to close it, by reconcile.
 STOP_NOTE: Final = "the operator stopped the ticket with `canopy stop --now`"
-#: What a slot that could not be tidied is said to have come to: still leased, for the operator.
-_KEPT: Final = "kept"
 #: The row that names a slot a worker's, a plan's, or a task's run leased.
 type _RunSlot = records.RunSlot | records.EpicRunSlot | records.TaskRun
 
@@ -58,10 +56,13 @@ class Reconciled:
 
     capacity: Capacity
     leased: Mapping[str, Sequence[pools.Slot]] = field(default_factory=dict[str, list[pools.Slot]])
+    #: Each repository's slots an ended run still leases because canopy could not tidy them, by its name: they wait on
+    #: the operator, so the tick raises `slot_kept` for each repository here (DESIGN §14).
+    kept: Mapping[str, Sequence[pools.Slot]] = field(default_factory=dict[str, list[pools.Slot]])
 
 
 def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
-    """Close runs whose process is gone and return canopy leases no running run holds.
+    """Close runs whose process is gone and return canopy leases no running run holds, except a slot canopy cannot tidy.
 
     A repository in the map with no clone has no pool to read; the tick raises `repo_missing` for it instead.
 
@@ -83,8 +84,8 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
         shadow(ctx.runner, ws, log, {n: slots for n, _, slots in found}, lambda name: ours_by_repo[name].status())
     found += _other_pools(ctx, log)
     returned = _close_dead_runs(ctx, log) | _close_dead_task_runs(ctx, log) | _close_dead_epic_runs(ctx, log)
-    # After them: a slot that can never be returned raises here every tick, and must not keep a dead run open.
-    returned |= _finish_closed_runs(ctx, log)
+    # Before the stale leases go back: a task's report is still in its slot.
+    _finish_closed_runs(ctx, log)
     running = db.running_runs(ctx.conn, "runs")
     running_slots = db.all_run_slots(ctx.conn, [r.id for r in running])
     held = {s.lease_id for slots in running_slots.values() for s in slots}
@@ -98,9 +99,12 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
     plan_runs = epic_runs.running(ctx.conn)
     held |= {s.lease_id for r in plan_runs for s in epic_runs.slots_of(ctx.conn, r.id)}
     leased: dict[str, list[pools.Slot]] = {}
+    kept: dict[str, list[pools.Slot]] = {}
     for name, pool_, slots in found:
-        still = _return_stale(log, name, pool_, slots, held=held, returned=returned)
+        still, untidied = _return_stale(ctx, log, name, pool_, slots, held=held, returned=returned)
         leased.setdefault(name, []).extend(still)
+        if untidied:
+            kept.setdefault(name, []).extend(untidied)
     in_use = {r.ticket_key for r in running} | {epic_runs.desk_key(r.epic_id) for r in plan_runs}
     for desk in desks.prune(ws.root, in_use):
         log.warning("desk with no running run; removed", extra={"desk": str(desk)})
@@ -111,7 +115,7 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
     busy = len(running) + len(reviews) + len(task_runs) + len(plan_runs)
     capacity = Capacity(max_workers=ctx.config.capacity.max_workers, running=busy)
     log.info("reconciled", extra={"running": capacity.running, "available": capacity.available})
-    return Reconciled(capacity, leased)
+    return Reconciled(capacity, leased, kept)
 
 
 def shadow(
@@ -195,19 +199,12 @@ def _disagreements(
     return differ
 
 
-def _finish_closed_runs(ctx: Context, log: logs.TickAdapter) -> set[str]:
-    """Let go of what a closed run still holds, where the process that closed it died first (DESIGN §15, §26).
+def _finish_closed_runs(ctx: Context, log: logs.TickAdapter) -> None:
+    """Let go of what a closed run left beside its log, where the process that closed it died first (DESIGN §15, §26).
 
-    A slot kept for the operator, and the object directory kept with it, are not touched: the close that kept them was
-    not cut short. A desk left behind goes with the others no running run holds.
-
-    Returns:
-        The lease ids dealt with, returned or kept.
-
-    Raises:
-        pools.PoolError: a slot could not be returned.
+    A slot such a run still leases is left to `_return_stale`, which tidies it and removes the run's objects with it. A
+    run whose slot was kept for the operator is not among these: its close was not cut short.
     """
-    dealt: set[str] = set()
     tables: tuple[tuple[Literal["runs", "task_runs", "epic_runs"], str], ...] = (
         ("runs", dispatch.RUNS_DIR),
         ("task_runs", task_starts.RUNS_DIR),
@@ -215,9 +212,7 @@ def _finish_closed_runs(ctx: Context, log: logs.TickAdapter) -> set[str]:
     )
     for table, logs_dir in tables:
         for run in dead_runs.unfinished(ctx.conn, table, (ctx.state_dir / logs_dir).glob("*.lock")):
-            slots = _slots_of(ctx, table, run.id)
-            dealt |= _finish(ctx, run, slots, log, {"table": table, "run_id": run.id})
-    return dealt
+            _finish(ctx, run, _slots_of(ctx, table, run.id), log, {"table": table, "run_id": run.id})
 
 
 def _slots_of(ctx: Context, table: Literal["runs", "task_runs", "epic_runs"], run_id: int) -> Sequence[_RunSlot]:
@@ -239,41 +234,36 @@ def _finish(
     slots: Sequence[_RunSlot],
     log: logs.TickAdapter,
     fields: Mapping[str, object],
-) -> set[str]:
-    """Finish closing `run`, which leased `slots`: let go of what it still holds, then remove its lifelock's file.
+) -> None:
+    """Finish closing `run`, which leased `slots`: remove what lies beside its log, its lifelock's file last.
 
-    A slot is touched only while the run's own lease holds it: one no longer under it was tidied before it went back,
-    and may be another run's now. A run whose pool or files cannot be read is logged and left whole for the next tick.
-
-    Returns:
-        The lease ids dealt with: returned, kept, or left for the next tick.
-
-    Raises:
-        pools.PoolError: a slot could not be returned.
+    Its objects go only once no slot is under a lease of its own; until then a slot may need them. A task's report is
+    kept from a slot only while the run's own lease holds it, since the slot may be another run's now. Slots are leased
+    under the dispatch lock, so it is held throughout. What cannot be read or removed is logged and left for the next
+    tick.
     """
     log_path = Path(run.log_path)
-    leases = {s.lease_id for s in slots}
-    try:
-        held = [s for s in slots if any(s.lease_id == p.lease_id for p in ctx.pool_of(s.pool, s.repo).status())]
-    except pools.PoolError as e:
-        log.exception("closed run not finished: a pool of its slots not read", extra={**fields, "error": str(e)})
-        return leases
-    for slot in held:
-        if isinstance(slot, records.TaskRun):
-            if slot.report_sha256 is None:
-                task_run.keep_report(ctx, slot, log)
-            task_run.drop_report(slot, log)
-    # A worker's and a task's run keep both beside their log, and an epic's plan run its object directory.
-    answers, objects = log_path.with_suffix(".answers"), log_path.with_suffix(".objects")
-    try:
-        outcomes = _let_go(ctx, held, answers=answers, objects=objects, log=log, fields=fields)
-    except OSError as e:
-        log.exception("closed run not finished", extra={**fields, "error": str(e)})
-        return leases
-    procs.drop_lifelock(log_path)
-    finished = {**fields, "slots": [s.slot_path for s in held], "returned": [*outcomes.values()]}
-    log.warning("finished closing a run whose close was cut short", extra=finished)
-    return set(outcomes)
+    with lock.hold(ctx.dispatch_lock_path, wait=True):
+        try:
+            held = [s for s in slots if any(s.lease_id == p.lease_id for p in ctx.pool_of(s.pool, s.repo).status())]
+            # A worker's and a task's run keep one beside their log.
+            cards.remove_answers(log_path.with_suffix(".answers"))
+            for slot in held:
+                if isinstance(slot, records.TaskRun):
+                    if slot.report_sha256 is None:
+                        task_run.keep_report(ctx, slot, log)
+                    task_run.drop_report(slot, log)
+            ended = ended_slots.find(ctx, slots[0].lease_id) if slots and not held else None
+            if ended is not None:
+                ended_slots.remove_objects(ctx, ended, log)
+        except (pools.PoolError, OSError) as e:
+            log.exception("closed run not finished", extra={**fields, "error": str(e)})
+            return
+        procs.drop_lifelock(log_path)
+    log.warning(
+        "finished closing a run whose close was cut short",
+        extra={**fields, "still_leased": [s.slot_path for s in held]},
+    )
 
 
 def _close_dead_runs(ctx: Context, log: logs.TickAdapter) -> set[str]:
@@ -327,7 +317,9 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
     """Close a run whose `_run` is gone, or was killed, as `status`: stop its worker, tidy and return its slots.
 
     Its desk and its object directory are removed too. Reconcile closes a crashed run this way, and `canopy stop --now`
-    a stopped one (DESIGN §22). A close cut short after the row closed is finished by the next tick's reconcile.
+    a stopped one (DESIGN §22). Each slot is tidied as `_run` would have (DESIGN §8): its `.git` file checked against
+    what `_run` recorded, and the slot moved off the run's own objects. One that cannot be tidied is not returned, and
+    the object directory is kept. A close cut short after the row closed is finished by the next tick's reconcile.
 
     Returns:
         The lease ids it dealt with, returned or kept, which reconcile then leaves alone.
@@ -335,6 +327,7 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
     Raises:
         pools.PoolError: a slot could not be returned.
     """
+    returned: set[str] = set()
     slots = db.run_slots(ctx.conn, run.id)
     fields = {
         "run_id": run.id,
@@ -346,47 +339,10 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
     # `_run` is gone, but a worker it started may not be. Stop it before its slots go back to their pools.
     dead_runs.kill_agent("runs", run, log, fields)
     conversation.close_run(ctx.conn, ctx.config, run, status, json.dumps({"harness": note}))
-    outcomes = _let_go(
-        ctx,
-        slots,
-        answers=cards.answers_dir(ctx.state_dir, str(run.id)),
-        objects=tidy.objects_dir(dispatch.runs_dir(ctx), run.id),
-        log=log,
-        fields=fields,
-    )
-    if dispatch.in_desk(run.kind, slots):
-        desks.remove(desks.path(ctx.workspace.root, run.ticket_key))
-    # Last, so `_finish_closed_runs` finds a run whose close was cut short here.
-    procs.drop_lifelock(Path(run.log_path))
-    log.warning(
-        "run closed without its `_run`",
-        extra={**fields, "status": status, "note": note, "returned": [*outcomes.values()]},
-    )
-    return set(outcomes)
-
-
-def _let_go(
-    ctx: Context,
-    slots: Iterable[_RunSlot],
-    *,
-    answers: Path,
-    objects: Path,
-    log: logs.TickAdapter,
-    fields: Mapping[str, object],
-) -> dict[str, str]:
-    """Remove a closed run's answers directory, tidy and return each of `slots`, then remove its object directory.
-
-    Each slot is tidied as `_run` would have (DESIGN §8): its `.git` file checked against what `_run` recorded, and the
-    slot moved off the run's own objects. One that cannot be tidied is not returned, and the object directory is kept.
-
-    Returns:
-        What became of each slot, by its lease id: what its pool said, or `_KEPT`.
-
-    Raises:
-        pools.PoolError: a slot could not be returned.
-    """
-    outcomes: dict[str, str] = {}
-    cards.remove_answers(answers)
+    outcomes: list[str] = []
+    cards.remove_answers(cards.answers_dir(ctx.state_dir, str(run.id)))
+    objects = tidy.objects_dir(dispatch.runs_dir(ctx), run.id)
+    tidied = True
     for slot in slots:
         where = {**fields, "slot": slot.slot_path, "repo": slot.repo}
         link = slot.git_link
@@ -399,20 +355,29 @@ def _let_go(
             log=log,
             fields=where,
         ):
-            outcomes[slot.lease_id] = _KEPT  # for the operator: not returned as a stale lease either
+            tidied = False
+            returned.add(slot.lease_id)  # kept for the operator: not returned as a stale lease either
+            outcomes.append("kept")
             continue
         outcome = ctx.pool_of(slot.pool, slot.repo).return_slot(
             Path(slot.slot_path),
             lease_id=slot.lease_id,
             lease_holder=slot.lease_holder,
         )
-        outcomes[slot.lease_id] = outcome.value
-    if _KEPT not in outcomes.values():
+        returned.add(slot.lease_id)
+        outcomes.append(outcome.value)
+    if tidied:
         tidy.remove_objects(objects, log)
-    return outcomes
+    if dispatch.in_desk(run.kind, slots):
+        desks.remove(desks.path(ctx.workspace.root, run.ticket_key))
+    # Last, so `_finish_closed_runs` finds a run whose close was cut short here.
+    procs.drop_lifelock(Path(run.log_path))
+    log.warning("run closed without its `_run`", extra={**fields, "status": status, "note": note, "returned": outcomes})
+    return returned
 
 
 def _return_stale(
+    ctx: Context,
     log: logs.TickAdapter,
     name: str,
     pool_: pools.Pool,
@@ -420,20 +385,42 @@ def _return_stale(
     *,
     held: AbstractSet[str],
     returned: AbstractSet[str],
-) -> list[pools.Slot]:
+) -> tuple[list[pools.Slot], list[pools.Slot]]:
     """Return repository `name`'s canopy leases in `pool_` that no running run holds.
 
+    One a run that has ended took is tidied first, and stays leased while it cannot be, for the operator (DESIGN §8
+    step 6). Slots are leased under the dispatch lock, so it is held while a lease is confirmed, tidied, and returned.
+
+    `returned` holds the leases of the runs reconcile just closed, each returned, or kept as one that cannot be tidied.
+
     Returns:
-        The slots still leased.
+        The slots still leased, and the slots kept because canopy could not tidy them.
     """
     leased: list[pools.Slot] = []
+    kept: list[pools.Slot] = []
+    closed = [s for s in slots if s.lease_id and s.lease_id in returned]
+    if closed:
+        now = {s.lease_id for s in pool_.status()}
+        kept += [s for s in closed if s.lease_id in now]
     for slot in slots:
         if not slot.lease_id or slot.lease_id in returned:
             continue
         if slot.canopy_key is None or slot.lease_id in held:
             leased.append(slot)
             continue
-        outcome = pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+        with lock.hold(ctx.dispatch_lock_path, wait=True):
+            ended = ended_slots.find(ctx, slot.lease_id)
+            if ended is not None:
+                # `slots` was read before the runs were: the run may have returned it since, and another leased it.
+                if not any(s.lease_id == slot.lease_id for s in pool_.status()):
+                    continue
+                if not ended_slots.tidied(ctx, ended, log):
+                    leased.append(slot)
+                    kept.append(slot)
+                    continue
+            outcome = pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+            if ended is not None:
+                ended_slots.remove_objects(ctx, ended, log)
         log.warning(
             "canopy lease with no running worker; returned",
             extra={
@@ -444,7 +431,7 @@ def _return_stale(
                 "returned": outcome.value,
             },
         )
-    return leased
+    return leased, kept
 
 
 def _other_pools(ctx: Context, log: logs.TickAdapter) -> list[tuple[str, pools.Pool, Sequence[pools.Slot]]]:

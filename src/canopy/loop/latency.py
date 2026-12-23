@@ -27,10 +27,11 @@ time at its source to then, and canopy's own part of it from when canopy first o
 over a window of local days by the item's source time (`spend.window`), a check or status run's by when it was first
 observed; split, when asked, by that time's local day or local hour of the day, every kind together.
 
-A run starts after the tick that asked for it ends its overseer (§40), so the tick is not the end of the wait. Each run
-a live tick started in the window, by its start, is counted by its kind: a worker's `runs.kind`, a review, a revision
-of a review's draft, or a chore. One the overseer asked for is timed from its ask, the moment its recorded run was
-recorded, to its start; the harness's own record no ask, so they are counted and not timed. An item a tick acted on is
+A run starts some way into the tick that decided it (§40), so the tick's start is not the end of the wait. Each run a
+live tick started in the window, by its start, is counted by its kind: a worker's `runs.kind`, a review, a revision of a
+review's draft, or a chore. One the overseer asked for is timed in two legs: from its tick's start to its ask, the
+moment its recorded run was recorded, which is the tick's reads, its own work, and the overseer up to the ask; and from
+the ask to its start. The harness's own record no ask, so they are counted and not timed. An item a tick acted on is
 timed to the start of the first run that tick started on its ticket, a worker's or a review's, and counted under that
 run's kind; one whose tick started none there has no run. Each kind of item counts those a run answered as well, and
 their wait to it, since a comment and a red check do not wait alike.
@@ -225,6 +226,13 @@ class Started(records.View):
     started_at: str
     #: When the overseer asked for it, as its recorded run was recorded; None for the harness's own.
     asked_at: str | None
+    #: When the tick that started it started: the tick it was asked in, since a tick starts only its own asks (§40).
+    tick_started_at: str
+
+    @property
+    def tick_ask(self) -> float | None:
+        """The seconds from its tick's start to its ask; None for one the harness started, which records no ask."""
+        return None if self.asked_at is None else _seconds(self.tick_started_at, self.asked_at)
 
     @property
     def ask(self) -> float | None:
@@ -235,13 +243,16 @@ class Started(records.View):
         """Return the run as one JSON object.
 
         Returns:
-            Its fields, each journal time as the journal holds it, and `ask_s` in seconds to a tenth, or null.
+            Its fields, each journal time as the journal holds it, and `tick_ask_s` and `ask_s` in seconds to a tenth,
+            or null.
         """
         return {
             "kind": self.kind,
             "ticket": self.ticket,
             "started_at": self.started_at,
+            "tick_started_at": self.tick_started_at,
             "asked_at": self.asked_at,
+            "tick_ask_s": _tenths(self.tick_ask),
             "ask_s": _tenths(self.ask),
         }
 
@@ -258,6 +269,9 @@ class RunLatency:
     #: The runs started; those the overseer asked for are `asked`, the rest the harness's own.
     runs: int
     asked: int
+    #: The median and 90th percentile, by the nearest rank, from the start of the tick a run was asked in to the ask.
+    tick_ask_median: float | None
+    tick_ask_p90: float | None
     #: The median and 90th percentile, by the nearest rank, from the overseer's ask to the run's start.
     ask_median: float | None
     ask_p90: float | None
@@ -273,14 +287,16 @@ class RunLatency:
         """Return the counts and durations as one JSON object.
 
         Returns:
-            `kind`, `runs`, `asked`, `events`, and `ask_median_s`, `ask_p90_s`, `event_median_s`, `event_p90_s`, and
-            `event_observed_median_s`, each in seconds to a tenth, or null.
+            `kind`, `runs`, `asked`, `events`, and `tick_ask_median_s`, `tick_ask_p90_s`, `ask_median_s`, `ask_p90_s`,
+            `event_median_s`, `event_p90_s`, and `event_observed_median_s`, each in seconds to a tenth, or null.
         """
         return {
             "kind": self.kind,
             "runs": self.runs,
             "asked": self.asked,
             "events": self.events,
+            "tick_ask_median_s": _tenths(self.tick_ask_median),
+            "tick_ask_p90_s": _tenths(self.tick_ask_p90),
             "ask_median_s": _tenths(self.ask_median),
             "ask_p90_s": _tenths(self.ask_p90),
             "event_median_s": _tenths(self.event_median),
@@ -533,7 +549,10 @@ def _started(since: str, until: str) -> sql.Select:
         .left_join("recorded_runs a ON a.run_id = c.id AND a.kind = ?", RecordedKind.CHORE)
     )
     return (
-        sql.select("s.kind AS kind, s.ticket AS ticket, s.started_at AS started_at, s.asked_at AS asked_at")
+        sql.select(
+            "s.kind AS kind, s.ticket AS ticket, s.started_at AS started_at, s.asked_at AS asked_at, "
+            "t.started_at AS tick_started_at",
+        )
         .from_("({}) AS s", sql.union(workers, reviews, chores, every=True))
         .join("ticks t ON t.id = s.tick_id")
         .where("t.dry_run = 0 AND s.started_at >= ? AND s.started_at < ?", since, until)
@@ -651,6 +670,7 @@ def _run_row(kind: str, started: Sequence[Started], items: Sequence[Item]) -> Ru
     Returns:
         The row.
     """
+    tick_asks = sorted(a for r in started if (a := r.tick_ask) is not None)
     asks = sorted(a for r in started if (a := r.ask) is not None)
     answered = [i for i in items if i.run_kind is not None and not i.backfilled]
     events = sorted(i.to_run for i in answered if i.to_run is not None)
@@ -659,6 +679,8 @@ def _run_row(kind: str, started: Sequence[Started], items: Sequence[Item]) -> Ru
         kind=kind,
         runs=len(started),
         asked=len(asks),
+        tick_ask_median=_median(tick_asks),
+        tick_ask_p90=_high(tick_asks),
         ask_median=_median(asks),
         ask_p90=_high(asks),
         events=len(answered),

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from canopy.core import db, pools, review_runs, workspace
 from canopy.core.context import Context
-from canopy.core.vocab import PoolKind, TickStatus
+from canopy.core.vocab import PoolKind, RunStatus, TickStatus
+from canopy.runs import tidy
 from canopy.serve import mock
 from canopy.serve.mock import tasks as mock_tasks
 from tests.canopy.helpers import KEY, running_run
@@ -107,6 +108,29 @@ def test_each_slot_shows_what_holds_it_and_what_runs_in_it(ctx: Context, treehou
     # The operator's own desk (DESIGN §18): only they close it.
     assert f"`canopy desk {KEY} --close`" in by_name["10"]["note"]
     assert (by_name["6"]["branch"], by_name["6"]["detached"], by_name["6"]["holder"]) == (None, True, None)
+
+
+def test_a_slot_its_ended_run_could_not_tidy_says_so(ctx: Context, treehouse_state: Path) -> None:
+    run_id = running_run(ctx, KEY)
+    ctx.conn.execute(
+        "INSERT INTO run_slots (run_id, slot_path, lease_id, lease_holder, base_branch) VALUES (?, ?, ?, ?, ?)",
+        (run_id, "/pool/1", "lease-run", f"canopy:{KEY}", "main"),
+    )
+    db.finish_run(ctx.conn, "runs", run_id, RunStatus.CRASHED, "{}")
+    slots = [leased("1", f"canopy:{KEY}", "lease-run")]
+    treehouse_state.write_text(pool_state(ctx.workspace.repos[0].path, slots))
+    c, _ = signed_in_client(ctx)
+    objects = tidy.objects_dir(ctx.state_dir / "runs", run_id)
+    objects.mkdir(parents=True)
+    [pool] = c.get("/api/worktrees").json()
+    [kept] = pool["worktrees"]
+    assert (kept["state"], kept["run"]) == ("held", None)
+    assert "canopy could not tidy it, so it stays leased for you" in kept["note"]
+    assert "`canopy workspace release repo 1`" in kept["note"]
+
+    objects.rmdir()
+    [pool] = c.get("/api/worktrees").json()
+    assert "reconcile returns it" in pool["worktrees"][0]["note"]
 
 
 def test_a_pool_that_cannot_be_read_says_why_and_the_others_still_show(ctx: Context, treehouse_state: Path) -> None:

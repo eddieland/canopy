@@ -5,9 +5,10 @@ way. Surveyed 2026-09-29, aide 2026-10-18, shared plans across tickets 2026-11-0
 tickets](#shared-plans-across-tickets)), tools for token efficiency 2026-11-08 ([Tools for token
 efficiency](#tools-for-token-efficiency)), a session plugin's hooks 2026-11-10 ([Hooks inside a
 session](#hooks-inside-a-session)), planners of multi-ticket work 2026-11-11 ([Planning an
-epic](#planning-an-epic)), Paseo 2026-12-17, which the operator is weighing a switch to ([Paseo](#paseo)), and plans
-revised while the work is built 2026-12-18 ([A plan revised as it is built](#a-plan-revised-as-it-is-built)). Why
-canopy is built anyway is D050.
+epic](#planning-an-epic)), Paseo 2026-12-17, which the operator is weighing a switch to ([Paseo](#paseo)), plans
+revised while the work is built 2026-12-18 ([A plan revised as it is built](#a-plan-revised-as-it-is-built)), and how
+people review a lot of code and learn unfamiliar projects 2026-12-23 ([Reading for a staff
+engineer](#reading-for-a-staff-engineer)). Why canopy is built anyway is D050.
 
 The canopy statuses below are as of those dates and are not kept current. Check the code before acting on one.
 
@@ -490,6 +491,89 @@ improves what is built.
   up a chain to the person, each escalation tracked and raised again when it goes stale
   ([escalation](https://github.com/gastownhall/gastown/blob/main/docs/design/escalation.md)). One agent's words
   become another's instruction, which T1 rules out; the staleness rule is what canopy's attention items already do.
+
+## Reading for a staff engineer
+
+Surveyed 2026-12-23 for REQUIREMENTS R32 and R33 and ROADMAP M80 and M81, asked by the operator: how strong engineers
+review many PRs and derisk projects they do not know, what studies found catches defects, and what turns into noise.
+Only sources marked † were opened. The rest were read as abstracts or search excerpts, since the survey's network
+reached few hosts: open one before resting a number on it. What was opened is mostly Microsoft's and Google's, which
+tilts it. None measures one senior reviewer working through a large queue, which is the case at hand.
+
+### Reviewing a lot of code
+
+- **Understanding is the limit.** Of 570 review comments at Microsoft, 14% were about defects, and finding defects was
+  the outcome said to need the most understanding of the change ([study](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/ICSE202013-codereview.pdf)†).
+  Reviewers who had reviewed a file before left about twice the share of useful comments, 65 to 71% against 32 to 37%
+  ([study](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bosu2015useful.pdf)†).
+- **Small changes and early files get the attention.** Usefulness falls as files rise (the same study†). One of two
+  seeded defects was much less likely to be found in the last file than in the first
+  ([experiment](https://arxiv.org/abs/2208.04259)). Which order is best is not settled: an experiment on it found no
+  sufficient evidence ([orderings](https://www.zora.uzh.ch/entities/publication/245eb643-3ebd-476c-a613-8097ff6d9582)).
+- **One pointed question beats a list.** Asking reviewers to look for security problems raised the odds of finding one
+  eightfold, and a tailored checklist on top added nothing significant ([experiment](https://arxiv.org/abs/2202.04586)).
+- **An AI review narrows the look.** With one in hand, 29 professionals looked mostly at the lines it flagged, found no
+  more severe defects, and saved no time ([experiment](https://arxiv.org/abs/2411.11401)). Meta's randomised trial of
+  AI patches slowed reviewers until they were folded ([trial](https://arxiv.org/abs/2507.13499)). Before-and-after
+  studies by vendors report time saved; the controlled ones do not. No study was found of an AI summary's effect on
+  defects missed, nor of anything marked safe to skim.
+- **The author's words mislead.** Framing a change as bug-free cut models' detection of known vulnerabilities sharply
+  ([study](https://arxiv.org/abs/2603.18740)), and people lean on the description most in files they do not know.
+- **Order by whose turn it is.** Gerrit's attention set says who must act, since when, and why, by plain rules, and lets
+  everyone else ignore the change
+  ([docs](https://github.com/GerritCodeReview/gerrit/blob/master/Documentation/user-attention-set.txt)†). A ranking
+  without its reason was not acted on, in a priority inbox
+  ([PRioritizer](https://repository.tudelft.nl/record/uuid:a4df21b6-708b-4c15-a601-45f986a918f5)) and in Google's bug
+  prediction ([study](https://research.google/pubs/does-bug-prediction-support-human-developers-findings-from-a-google-case-study/)).
+
+### Derisking a project you do not know
+
+All of the practice here is advice; no controlled comparison was found.
+
+- **Hardest first, smallest test.** Larson tests a migration on the hardest teams first, since easy ones give false
+  confidence ([post](https://lethain.com/migrations/)); Shape Up looks for the few unknowns that could multiply the work
+  ([chapter](https://basecamp.com/shapeup/1.4-chapter-05)).
+- **Where outages start.** Google's postmortems name binary and configuration pushes as the trigger of about two thirds
+  ([workbook](https://sre.google/workbook/postmortem-analysis/)). In five distributed systems, 92% of the catastrophic
+  failures came from wrong handling of errors the software had already signalled, a third of them patterns a search
+  finds, and most reproduce in a unit test
+  ([study](https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-yuan.pdf)).
+- **Why is not in the code.** The hardest questions developers report are about intent and rationale
+  ([survey](https://ecs.wgtn.ac.nz/foswiki/pub/Events/PLATEAU/2010Program/plateau10-latoza.pdf)); those go to owners.
+- **Documents go stale.** Over a quarter of 918 popular projects had a document naming code that is gone
+  ([study](https://arxiv.org/pdf/2212.01479)). A document is a claim to compare with the code.
+- **Imagining failure finds reasons, not truth.** The premortem's often-quoted 30% is disputed
+  ([critique](https://corporate.jasoncollins.blog/premortem)); it lowers overconfidence.
+
+### Machine-written explanations
+
+- **Links resolve; support is another matter.** In four answer engines half the sentences were fully supported by what
+  they cited, and the answers that felt most useful were the worst cited
+  ([study](https://aclanthology.org/2023.findings-emnlp.467/)). Trust rose with citations even when they were random,
+  and about one cited answer in ten was checked ([study](https://arxiv.org/abs/2501.01303)). So the evidence belongs
+  beside the claim, not behind a link.
+- **Stated confidence is no guide** for code ([study](https://arxiv.org/pdf/2402.02047)), while plain doubt in the first
+  person does make readers check ([study](https://arxiv.org/pdf/2405.00623)).
+- **Names are believed.** A maintainer saw a repository explainer go wrong where a name no longer fits what the code
+  does ([thread](https://news.ycombinator.com/item?id=45884169)). No independent error rate for DeepWiki or Google's
+  Code Wiki was found.
+- **Repository text is an attack surface**: rare in the wild, effective when tried
+  ([study](https://arxiv.org/abs/2611.28763)).
+
+### What becomes noise
+
+Lists that only grow (Google once needed a vice president's approval to add a launch question,
+[chapter](https://sre.google/sre-book/reliable-product-launches/)); likelihood-by-impact grids, which rank poorly
+([argument](https://onlinelibrary.wiley.com/doi/10.1111/j.1539-6924.2008.01030.x)); threats a model adds because it can,
+which groups then accept ([pilot](https://arxiv.org/html/2408.07537v2)); and findings nobody acts on, which Google
+counts as false whatever their truth
+([article](https://cacm.acm.org/research/lessons-from-building-static-analysis-tools-at-google/)).
+
+### What canopy takes from it
+
+A derisking brief (§49) marks fact or guess by rule, puts the deciding words beside the claim, checks that they are
+there, keeps few risks with one experiment each and no score, sends why to people, and says what it did not read. A
+reading guide (M81) would give context before findings, name reasons rather than scores, and call nothing safe.
 
 ## Lessons canopy's design already answers
 

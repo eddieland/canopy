@@ -16,7 +16,7 @@ from canopy.core import chore_runs, config, db, dead_runs, definitions, pools, r
 from canopy.core.vocab import RunStatus, StartStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention
-from canopy.runs import epic_runs, reconcile, task_starts, tidy
+from canopy.runs import epic_runs, reconcile, task_starts, tasks, tidy
 from tests.canopy.helpers import (
     DEAD_PID,
     READ_PR,
@@ -332,6 +332,36 @@ def test_a_task_or_plan_run_whose_close_was_cut_short_is_finished(
     assert not objects.exists()
     assert not procs.lifelock(log_path).exists()
     assert {s["status"] for s in pool(treehouse_state)} == {"available"}
+
+
+@pytest.mark.parametrize("leased_again", [False, True])
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_task_s_report_is_kept_from_its_slot_only_while_its_own_lease_holds_it(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    *,
+    leased_again: bool,
+) -> None:
+    """The process that closed the run died before it read the report; its slot may be another run's by now."""
+    run_id = live_task(canopy_env)
+    run = present(tasks.get_run(conn, run_id))
+    lifelock = procs.lifelock(Path(run.log_path))
+    os.close(lock.take(lifelock))
+    db.finish_run(conn, "task_runs", run_id, RunStatus.CRASHED, "{}")
+    slot = Path(run.slot_path)
+    ctx = inline_context(canopy_env)
+    if leased_again:
+        pool_ = ctx.pool("repo")
+        pool_.return_slot(slot, lease_id=run.lease_id, lease_holder=run.lease_holder)
+        assert pool_.lease_as("operator:PROJ-2").path == slot
+    report = slot / tasks.REPORT
+    report.write_text("What I found.\n")
+
+    reconcile.run(ctx, logs.for_tick(None))
+
+    assert not lifelock.exists()
+    assert report.exists() is leased_again
+    assert (present(tasks.get_run(conn, run_id)).report_sha256 is None) is leased_again
 
 
 @pytest.mark.usefixtures("git_pool", "agent_log")

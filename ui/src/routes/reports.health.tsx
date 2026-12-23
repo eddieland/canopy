@@ -17,6 +17,7 @@ import { ChartTable } from '@/components/chart-table'
 import { ChoreLink, ChoreRunLink } from '@/components/chore-link'
 import { Cost } from '@/components/cost'
 import { DayChart, DayChartLegend } from '@/components/day-chart'
+import { Evidence } from '@/components/evidence'
 import { LinkedText } from '@/components/linked-text'
 import { Empty, PageHeader, Panel, PanelHeader, PanelLoading, PanelScroll, PanelSkeleton } from '@/components/panel'
 import { PullRequestLink } from '@/components/pull-request-link'
@@ -51,6 +52,7 @@ import {
     healthWindow,
     minutesText,
     nearLimit,
+    outcomeEvidence,
     outcomeTree,
     previousHealthFigures,
 } from '@/lib/health'
@@ -248,7 +250,7 @@ function Outcomes({ found, span }: { found: HealthReport; span: string }) {
                     rows: kind.sorts,
                     testId: `health-kind-${kind.kind}`,
                 }))}
-                columns={OUTCOME_COLUMNS}
+                columns={outcomeColumns(found.per_day)}
                 rowKey={(line) => ('sorts' in line ? line.kind : line.what)}
                 label="How runs ended"
                 className="max-h-[28rem]"
@@ -265,48 +267,71 @@ function Outcomes({ found, span }: { found: HealthReport; span: string }) {
 /**
  * The outcomes table's columns, for a kind's row and its sorts': the kind, or the sort; the kind's failed runs' share
  * of its ended ones, or how the sort's runs ended as chips, a failed ending in the failed state's tone; the runs; and
- * what they cost.
+ * what they cost. A worker's and a plan's counts open the runs they counted, over `days`.
  */
-const OUTCOME_COLUMNS: ReportColumn<OutcomeKind | OutcomeSort>[] = [
-    {
-        key: 'kind',
-        kind: 'name',
-        label: 'kind',
-        cell: (line) =>
-            'sorts' in line ? (
-                KIND_NAME[line.kind]
-            ) : (
-                <span className="font-mono">
-                    <Word word={line.what} />
-                </span>
+function outcomeColumns(days: readonly HealthDay[]): ReportColumn<OutcomeKind | OutcomeSort>[] {
+    return [
+        {
+            key: 'kind',
+            kind: 'name',
+            label: 'kind',
+            cell: (line) =>
+                'sorts' in line ? (
+                    KIND_NAME[line.kind]
+                ) : (
+                    <span className="font-mono">
+                        <Word word={line.what} />
+                    </span>
+                ),
+        },
+        {
+            key: 'ended',
+            kind: 'bar',
+            label: 'ended',
+            hint: ENDED_HINT,
+            cell: (line) =>
+                'sorts' in line ? (
+                    <Evidence
+                        of={outcomeEvidence(days, line, (st) => st.failed)}
+                        label={`${KIND_NAME[line.kind]} that failed, on Health`}
+                    >
+                        {shareText(failedShare(line))}
+                    </Evidence>
+                ) : (
+                    <span className="flex flex-wrap gap-1">
+                        {line.statuses.map((st) => (
+                            <Evidence
+                                key={st.status}
+                                of={outcomeEvidence(days, line, (other) => other === st)}
+                                label="How runs ended, on Health"
+                                className="rounded-sm no-underline hover:brightness-125"
+                            >
+                                <Chip tone={st.failed ? 'failed' : 'plain'} className="gap-1.5">
+                                    <Word word={st.status} />
+                                    <span className="readout">{st.runs}</span>
+                                </Chip>
+                            </Evidence>
+                        ))}
+                    </span>
+                ),
+            bar: (line) => ('sorts' in line ? (failedShare(line) ?? 0) * 100 : 0),
+            fill: 'bg-status-failed',
+            tone: (line) => 'sorts' in line && line.failed > 0 && 'text-status-failed',
+            across: (line) => !('sorts' in line),
+        },
+        {
+            key: 'runs',
+            kind: 'figure',
+            label: 'runs',
+            cell: (line) => (
+                <Evidence of={outcomeEvidence(days, line)} label="How runs ended, on Health">
+                    {line.runs}
+                </Evidence>
             ),
-    },
-    {
-        key: 'ended',
-        kind: 'bar',
-        label: 'ended',
-        hint: ENDED_HINT,
-        cell: (line) =>
-            'sorts' in line ? (
-                shareText(failedShare(line))
-            ) : (
-                <span className="flex flex-wrap gap-1">
-                    {line.statuses.map((st) => (
-                        <Chip key={st.status} tone={st.failed ? 'failed' : 'plain'} className="gap-1.5">
-                            <Word word={st.status} />
-                            <span className="readout">{st.runs}</span>
-                        </Chip>
-                    ))}
-                </span>
-            ),
-        bar: (line) => ('sorts' in line ? (failedShare(line) ?? 0) * 100 : 0),
-        fill: 'bg-status-failed',
-        tone: (line) => 'sorts' in line && line.failed > 0 && 'text-status-failed',
-        across: (line) => !('sorts' in line),
-    },
-    { key: 'runs', kind: 'figure', label: 'runs', cell: (line) => line.runs },
-    { key: 'spent', kind: 'figure', label: 'spent', cell: (line) => <Cost usd={line.costUsd} />, muted: true },
-]
+        },
+        { key: 'spent', kind: 'figure', label: 'spent', cell: (line) => <Cost usd={line.costUsd} />, muted: true },
+    ]
+}
 
 /** A kind's failed runs' share of its ended ones; null for a kind with none ended. */
 function failedShare(kind: OutcomeKind): number | null {

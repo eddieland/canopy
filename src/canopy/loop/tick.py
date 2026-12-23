@@ -102,7 +102,7 @@ from canopy.runtime import agents, invocation, project_config, report, servers, 
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
     from canopy.core import records
     from canopy.core.context import Context
@@ -353,7 +353,6 @@ def _render(
         c for c in chore_view.state_section(chore_view.states(ctx.conn, ctx.config, ctx.workspace), now) if c["when"]
     ]
     shown = [*(int(r.id) for r in running), *(r.id for r in last_runs.values())]
-    reviews = review_view.state_section(ctx.conn, ctx.config, now, taken=harness_reviews.taken(ctx.conn, tick_id))
     units = db.all_units(ctx.conn)
     # What each cursor names, so a live read of a stale subject can tell what it passed (DESIGN §35).
     cursors = [
@@ -361,6 +360,15 @@ def _render(
         *(c for us in units.values() for u in us for c in (u.review_cursor, u.ci_cursor)),
     ]
     observed = observations.section(ctx, tick_id, now, tickets, decided=decided)
+    # The PRs the overseer may ask to review: its tickets', and those `review_prs` names (DESIGN §21).
+    ours = [u.pr_url for t in tickets for u in units.get(t.key, []) if u.pr_url is not None]
+    reviews = review_view.state_section(
+        ctx.conn,
+        ctx.config,
+        now,
+        taken=harness_reviews.taken(ctx.conn, tick_id),
+        acted_on=[*ours, *(p["url"] for p in observed.get("review_prs", []))],
+    )
     built = state.build(
         ctx.config,
         ctx.repo_root,
@@ -519,8 +527,11 @@ def _locked(ctx: Context, *, dry_run: bool, woken_by: WokenBy | None) -> Outcome
     applied = db.migrate(ctx.conn, resources.migrations_dir())
     abandoned = db.abandon_unfinished_ticks(ctx.conn)
     overseer_runs.close_abandoned(ctx.conn)
+    # A run a dead tick started before it could record the decision is recorded now; one it recorded and did not start
+    # is never started: this tick decides again (DESIGN §40).
+    spawns.settle(ctx)
+    # After it, so the decisions it recorded are counted.
     run_metrics.abandoned(ctx.conn, abandoned)
-    # A run a dead tick recorded and did not start is never started: this tick decides again (DESIGN §40).
     unstarted = recorded_runs.close_unstarted(ctx.conn)
     # The settings and the tick that names them are kept together: a tick that fails to start keeps neither.
     with db.transaction(ctx.conn):
@@ -623,7 +634,7 @@ def _steps(
     if not dry_run:
         # After the sources, which read the tracker epic a plan run is given (DESIGN §43).
         reconciled = _start_epic_plans(ctx, tick_id, reconciled, log)
-    _decide_in_code(ctx, tick_id, archive_unpushed, log, dry_run=dry_run)
+    _decide_in_code(ctx, tick_id, archive_unpushed, reconciled.kept, log, dry_run=dry_run)
 
     now = datetime.now(UTC)
     with _step(Step.STATE) as traced:
@@ -813,6 +824,7 @@ def _decide_in_code(
     ctx: Context,
     tick_id: int,
     archive_unpushed: str | None,
+    kept: Mapping[str, Sequence[pools.Slot]],
     log: logs.TickAdapter,
     *,
     dry_run: bool,
@@ -826,7 +838,7 @@ def _decide_in_code(
         # Before anything reads a message or a run: the harness items and the state block see at least every message,
         # and every run that started or ended, up to here. Idle pacing reads the time (DESIGN §6).
         db.set_tick_read(ctx.conn, tick_id)
-        _record_harness_items(ctx, tick_id, archive_unpushed)
+        _record_harness_items(ctx, tick_id, archive_unpushed, kept)
         _record_from_causes(ctx, tick_id, derived, log)
         # Before the overseer, which is then shown only the tickets left to it (DESIGN §37).
         _harness_decides(ctx, tick_id, derived or [], log)
@@ -1156,10 +1168,16 @@ def _query_due(ctx: Context, now: datetime) -> bool:
     return last is None or now - db.parse_time(last) >= timedelta(minutes=every)
 
 
-def _record_harness_items(ctx: Context, tick_id: int, archive_unpushed: str | None) -> None:
+def _record_harness_items(
+    ctx: Context,
+    tick_id: int,
+    archive_unpushed: str | None,
+    kept: Mapping[str, Sequence[pools.Slot]],
+) -> None:
     """Record the attention items the harness raises itself, every tick their cause holds (DESIGN §14).
 
-    `archive_unpushed` is what this tick's archive pass found not pushed, if anything (DESIGN §25).
+    `archive_unpushed` is what this tick's archive pass found not pushed, if anything (DESIGN §25), and `kept` the slots
+    its reconcile could not tidy, by repository (§8 step 6).
     """
     for item in attention.from_runs(ctx.conn, labels=frozenset(ctx.config.tracker.labels)):
         _harness_item(ctx, tick_id, item.ticket_key, item.reason, item.detail)
@@ -1183,11 +1201,32 @@ def _record_harness_items(ctx: Context, tick_id: int, archive_unpushed: str | No
     if archive_unpushed is not None:
         _harness_item(ctx, tick_id, None, archive.REASON, archive_unpushed)
     _record_git_items(ctx, tick_id)
-    for failed in upkeep.failed_items(ctx):
-        _harness_item(ctx, tick_id, None, upkeep.REASON, failed.detail, repo=failed.repo)
+    _record_pool_items(ctx, tick_id, kept)
     # A trial past its last day draws no more tickets, and waits on the operator to read its report (DESIGN §13).
     if (ended := trials.ended(ctx.config)) is not None:
         _harness_item(ctx, tick_id, None, attention.TRIAL_ENDED, ended)
+
+
+def _record_pool_items(ctx: Context, tick_id: int, kept: Mapping[str, Sequence[pools.Slot]]) -> None:
+    """Record the items the pools raise: upkeep that failed (§26), and `kept`, the slots not tidied (§8 step 6)."""
+    for failed in upkeep.failed_items(ctx):
+        _harness_item(ctx, tick_id, None, upkeep.REASON, failed.detail, repo=failed.repo)
+    for repo, slots in kept.items():
+        _harness_item(ctx, tick_id, None, attention.SLOT_KEPT, _kept_detail(repo, slots), repo=repo)
+
+
+def _kept_detail(repo: str, slots: Sequence[pools.Slot]) -> str:
+    """What a `slot_kept` item says of `repo`'s slots: which they are, and the command that frees one or says how.
+
+    Returns:
+        The detail, the same each tick while the same slots are kept, so it is notified once.
+    """
+    named = ", ".join(sorted(f"{s.name} ({s.path})" for s in slots))
+    return (
+        f"canopy could not tidy {len(slots)} of the pool's slots after their runs, so they stay leased and no run can "
+        f"use them: {named}. canopy.log says why. Put that right and the next tick returns them, or run "
+        f"`canopy workspace release {repo} {min(s.name for s in slots)}`, which says how to give one up"
+    )
 
 
 def _record_from_causes(

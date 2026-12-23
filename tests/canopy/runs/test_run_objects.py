@@ -5,7 +5,9 @@ which a sandbox wrapper names to git. These tests play that wrapper in the fake 
 variables from `CANOPY_GIT_OBJECTS`, as `canopy-sandbox` does (`test_sandbox_wrapper.py`).
 """
 
+import json
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Final
@@ -14,10 +16,13 @@ from unittest import mock
 import pytest
 
 from canopy.core import cards, db, hostgit, treehouse
-from canopy.core.vocab import TickStatus
+from canopy.core.items import Item
+from canopy.core.vocab import RunStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.infra.procs import SubprocessRunner
+from canopy.loop import attention
 from canopy.runs import reconcile, tidy
+from tests.canopy.conftest import Ws
 from tests.canopy.helpers import (
     BRANCH,
     DEAD_PID,
@@ -46,6 +51,20 @@ WORKER: Final = (
     SANDBOXED + "git -c core.hooksPath=/dev/null commit --quiet --allow-empty -m 'PROJ-1: work' && "
     "git update-ref refs/worktree/mine HEAD && git fetch --quiet --refmap= origin main"
 )
+
+#: The same worker killed inside a git command, whose lock on the index then fails every checkout in the slot.
+LOCKED: Final = WORKER + ' && touch "$(git rev-parse --absolute-git-dir)/index.lock"'
+
+
+def own_dir(slot: Path) -> Path:
+    """The slot's own git directory, by the link in it."""
+    return present(hostgit.own_git_dir(slot, present(hostgit.read_link(slot))))
+
+
+def leases(treehouse_state: Path, ws: Ws, repo: str) -> list[str]:
+    """The id of each lease the fake pool of `repo`, in the workspace of two, still holds."""
+    slots = json.loads(treehouse_state.read_text())["pools"][str(ws.clone(repo))]["slots"]
+    return [s["lease_id"] for s in slots if s.get("lease_id")]
 
 
 def dispatch(conn: sqlite3.Connection, runner: InlineRunner) -> int:
@@ -156,6 +175,139 @@ def test_reconcile_tidies_the_slots_of_a_killed_run(
     assert all(s["status"] == "available" for s in pool(treehouse_state))
 
 
+def kept_items(scenario: Scenario) -> list[Item]:
+    """The open items about slots canopy could not tidy."""
+    return [i for i in attention.current(scenario.conn) if i.reason == attention.SLOT_KEPT]
+
+
+def test_a_slot_run_could_not_tidy_stays_leased_until_it_can_be(
+    scenario: Scenario,
+    git_pool: GitPool,
+    worktree_pool: tuple[Path, list[Path]],
+    treehouse_state: Path,
+) -> None:
+    """A forced return would run git in it on objects only the run's directory holds: each tick leaves it instead."""
+    primary, _ = worktree_pool
+    run = scenario.run(dispatches(slug="work"), worker=worker_does(["sh", "-c", LOCKED]))
+    slot = slot_of(scenario.conn, run.id)
+    path = Path(slot.slot_path)
+    left = (own_dir(path) / "HEAD").read_text()
+
+    for _ in range(2):
+        scenario.tick(*waits("PROJ-1"))
+        assert [s["lease_id"] for s in pool(treehouse_state) if s["status"] == "leased"] == [slot.lease_id]
+        assert tidy.used(objects_of(scenario.env, run.id))  # the slot's HEAD still names a commit only it holds
+        assert (own_dir(path) / "HEAD").read_text() == left
+        [item] = kept_items(scenario)
+        assert (item.repo, item.ticket_key) == ("repo", None)
+        assert f"no run can use them: 1 ({path})." in item.detail
+        assert "`canopy workspace release repo 1`" in item.detail
+
+    (own_dir(path) / "index.lock").unlink()
+    scenario.tick(*waits("PROJ-1"))
+    assert kept_items(scenario) == []
+    assert all(s["status"] == "available" for s in pool(treehouse_state))
+    assert git("rev-parse", "HEAD", cwd=path) == git_pool.remote_head("main")
+    assert not objects_of(scenario.env, run.id).exists()
+    assert_healthy(path, primary)
+
+
+def test_the_tick_that_closes_a_dead_run_raises_the_slot_it_could_not_tidy(
+    scenario: Scenario,
+    worktree_pool: tuple[Path, list[Path]],
+) -> None:
+    """The operator hears of it from that tick, not from one that tries it again."""
+    assert worktree_pool
+    run_id = dispatch(scenario.conn, InlineRunner())
+    slot = Path(slot_of(scenario.conn, run_id).slot_path)
+    sandboxed_worker_then_kill(scenario.env, scenario.conn, run_id, slot)
+    (own_dir(slot) / "index.lock").touch()
+
+    scenario.tick(*waits("PROJ-1"))
+    assert present(db.get_run(scenario.conn, run_id)).status is RunStatus.CRASHED
+    [item] = kept_items(scenario)
+    assert str(slot) in item.detail
+
+
+def test_reconcile_tidies_the_slot_of_a_run_closed_before_its_slot_was(
+    scenario: Scenario,
+    git_pool: GitPool,
+    worktree_pool: tuple[Path, list[Path]],
+    treehouse_state: Path,
+) -> None:
+    """A tick or a stop killed between closing a dead run's row and tidying its slot leaves a lease of an ended run."""
+    primary, _ = worktree_pool
+    conn = scenario.conn
+    run_id = dispatch(conn, InlineRunner())
+    slot = Path(slot_of(conn, run_id).slot_path)
+    link = (slot / ".git").read_bytes()
+    sandboxed_worker_then_kill(scenario.env, conn, run_id, slot)
+    (slot / ".git").write_text("gitdir: /somewhere/else\n")
+    assert db.finish_run(conn, "runs", run_id, RunStatus.CRASHED, "{}")
+
+    scenario.tick(*waits("PROJ-1"))
+
+    assert (slot / ".git").read_bytes() == link
+    assert git("rev-parse", "HEAD", cwd=slot) == git_pool.remote_head("main")
+    assert not objects_of(scenario.env, run_id).exists()
+    assert_healthy(slot, primary)
+    assert all(s["status"] == "available" for s in pool(treehouse_state))
+
+
+def test_a_kept_slot_whose_directory_is_gone_goes_back(
+    scenario: Scenario,
+    worktree_pool: tuple[Path, list[Path]],
+    treehouse_state: Path,
+) -> None:
+    """Nothing is left in it to protect, and git's own directory for it goes with the objects it names."""
+    primary, _ = worktree_pool
+    run = scenario.run(dispatches(slug="work"), worker=worker_does(["sh", "-c", LOCKED]))
+    path = Path(slot_of(scenario.conn, run.id).slot_path)
+    own = own_dir(path)
+    kept = next(s for s in pool(treehouse_state) if s["status"] == "leased")
+    refused = scenario.operator("workspace", "release", "repo", str(kept["name"]), code=1)
+    clone = scenario.env.root / "repos" / "repo"
+    assert f"delete {path} and run `git worktree prune` in {clone}, and treehouse forgets it" in refused.err
+
+    shutil.rmtree(path)
+    scenario.tick(*waits("PROJ-1"))
+    assert all(s["status"] == "available" for s in pool(treehouse_state))
+    assert not objects_of(scenario.env, run.id).exists()
+    assert not own.exists()
+    git("gc", "--quiet", cwd=primary)
+
+
+def test_a_joint_run_s_objects_stay_while_one_of_its_slots_is_kept(
+    ws: Ws,
+    ws_scenario: Scenario,
+    treehouse_state: Path,
+) -> None:
+    """The slots of a joint run share its object directory, so it goes with the last of them."""
+    locks_web = 'touch "$CANOPY_GIT_OBJECTS/left" "$(git -C web rev-parse --absolute-git-dir)/index.lock"'
+    run = ws_scenario.run(dispatches(repo=("api", "web")), worker=worker_does(["sh", "-c", locks_web]))
+    api, web = db.run_slots(ws_scenario.conn, run.id)
+    lock = Path(web.slot_path) / ".git" / "index.lock"
+    assert [leases(treehouse_state, ws, name) for name in ("api", "web")] == [[], [web.lease_id]]
+
+    ws_scenario.tick(*waits("PROJ-1"))
+    assert leases(treehouse_state, ws, "web") == [web.lease_id]
+    assert objects_of(ws_scenario.env, run.id).is_dir()
+
+    # Its other slot, left leased by an end cut short, goes back alone: the objects are still the kept slot's.
+    state = json.loads(treehouse_state.read_text())
+    [again] = state["pools"][str(ws.clone("api"))]["slots"]
+    again |= {"status": "leased", "lease_id": api.lease_id, "lease_holder": api.lease_holder}
+    treehouse_state.write_text(json.dumps(state))
+    ws_scenario.tick(*waits("PROJ-1"))
+    assert [leases(treehouse_state, ws, name) for name in ("api", "web")] == [[], [web.lease_id]]
+    assert objects_of(ws_scenario.env, run.id).is_dir()
+
+    lock.unlink()
+    ws_scenario.tick(*waits("PROJ-1"))
+    assert leases(treehouse_state, ws, "web") == []
+    assert not objects_of(ws_scenario.env, run.id).exists()
+
+
 def reconciles(canopy_env: CanopyEnv) -> None:
     """Reconcile as a tick does, in this process, so a patch can end it part way."""
     ctx = inline_context(canopy_env)
@@ -221,13 +373,15 @@ def test_objects_kept_with_a_slot_that_could_not_be_tidied_stay(
     lifelock = let_go_of_lifelock(canopy_env, run_id)
     with mock.patch.object(tidy, "tidy", autospec=True, return_value=False):
         reconciles(canopy_env)
-    assert not lifelock.exists()
-    kept = sorted(objects_of(canopy_env, run_id).rglob("*"))
-    assert kept
-
-    for _ in range(2):
-        reconciles(canopy_env)
-    assert sorted(objects_of(canopy_env, run_id).rglob("*")) == kept
+        assert not lifelock.exists()
+        kept = sorted(objects_of(canopy_env, run_id).rglob("*"))
+        assert kept
+        for _ in range(2):
+            reconciles(canopy_env)
+        assert sorted(objects_of(canopy_env, run_id).rglob("*")) == kept
+    # Once it can be tidied they go with it.
+    reconciles(canopy_env)
+    assert not objects_of(canopy_env, run_id).exists()
 
 
 def test_a_slot_leased_again_since_a_close_was_cut_short_is_left_alone(

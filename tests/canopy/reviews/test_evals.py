@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import records, sql
+from canopy.core import finding_match, records, sql
 from canopy.core.context import Context
 from canopy.infra import resources
 from canopy.reviews import evals
@@ -35,6 +35,10 @@ from tests.canopy.scenario_helpers import Scenario
 from tests.conftest import CanopyEnv, GitPool
 
 MODEL: Final = "acme/fake-model-1"
+
+
+#: The 95% intervals of 0 of 1 case, and of 1 of 1.
+INTERVALS: Final = ([0.0, 0.7935], [0.2065, 1.0])
 
 
 def case(name: str, sha: str, base: str, *lines: str, pr: str = PR, repo: str = "repo") -> dict[str, object]:
@@ -84,7 +88,9 @@ def test_an_eval_scores_the_reviewer_and_records_nothing_in_the_journal(
 
     assert "| retry | bug | done | found at `retry.py:1` (blocking) |" in printed.out
     assert "| sound | clean | done | 2 false alarms: 1 blocking, 1 minor |" in printed.out
-    assert "Recall: 1 of 1 bug cases. False alarms: 1 of 1 clean cases, 1 blocking, 0 major, 1 minor." in printed.out
+    assert "Recall on bug cases: 1 of 1, too few to read as a rate." in printed.out
+    alarms = "Clean cases with a false alarm: 1 of 1, too few to read as a rate; 1 blocking, 0 major, 1 minor."
+    assert alarms in printed.out
     assert printed.out.startswith("## ")
     assert "reviewing case 1 of 2, retry" in printed.err
 
@@ -110,13 +116,21 @@ def test_an_eval_scores_the_reviewer_and_records_nothing_in_the_journal(
     assert scenario.attention() == []
 
     result = saved(scenario.env)
-    assert result["recall"] == {"found": 1, "of": 1}
-    assert result["false_alarms"] == {"cases": 1, "of": 1, "blocking": 1, "major": 0, "minor": 1}
+    assert result["recall"] == {"found": 1, "of": 1, "interval": INTERVALS[1], "too_few": True}
+    assert result["false_alarms"] == {
+        "cases": 1,
+        "of": 1,
+        "blocking": 1,
+        "major": 0,
+        "minor": 1,
+        "interval": INTERVALS[1],
+        "too_few": True,
+    }
     assert result["persona"]["name"] == "canopy"
     assert len(result["prompt"]["digest"]) == 64
     assert result["prompt"]["yours"] is False
     assert result["model"] is None
-    assert result["tolerance"] == evals.TOLERANCE
+    assert result["tolerance"] == finding_match.TOLERANCE
     assert [(c["name"], c["status"], c["found"]) for c in result["cases"]] == [
         ("retry", "done", {"location": "retry.py:1", "severity": "blocking"}),
         ("sound", "done", None),
@@ -147,7 +161,8 @@ def test_a_bug_is_found_by_a_finding_within_a_few_lines_of_a_confirmed_one(
     cases(scenario, case("retry", sha, base, line))
     with reviewer_reports(REPORT):
         scenario.operator("review", "eval")
-    assert saved(scenario.env)["recall"] == {"found": int(found), "of": 1}
+    recall = saved(scenario.env)["recall"]
+    assert (recall["found"], recall["of"]) == (int(found), 1)
 
 
 def test_an_evals_reviewer_runs_with_no_prompt_and_none_of_the_operators_editor_or_terminal(
@@ -170,7 +185,8 @@ def test_a_review_that_ends_any_way_but_done_is_not_scored(scenario: Scenario, c
     with reviewer_reports("no result line"):
         printed = scenario.operator("review", "eval")
     assert "| retry | bug | unknown | not scored: the reviewer reported no result |" in printed.out
-    assert "Recall: 0 of 0 bug cases. False alarms: 0 of 0 clean cases" in printed.out
+    assert "Recall on bug cases: 0 of 0, too few" in printed.out
+    assert "Clean cases with a false alarm: 0 of 0, too few" in printed.out
 
 
 def test_a_clean_review_misses_the_bug(scenario: Scenario, commits: tuple[str, str]) -> None:
@@ -179,8 +195,17 @@ def test_a_clean_review_misses_the_bug(scenario: Scenario, commits: tuple[str, s
     with reviewer_reports(CLEAN):
         printed = scenario.operator("review", "eval", "--json")
     result = json.loads(printed.out)
-    assert result["recall"] == {"found": 0, "of": 1}
-    assert result["false_alarms"] == {"cases": 0, "of": 1, "blocking": 0, "major": 0, "minor": 0}
+    recall = result["recall"]
+    assert (recall["found"], recall["of"]) == (0, 1)
+    assert result["false_alarms"] == {
+        "cases": 0,
+        "of": 1,
+        "blocking": 0,
+        "major": 0,
+        "minor": 0,
+        "interval": INTERVALS[0],
+        "too_few": True,
+    }
 
 
 def test_a_case_waits_for_review_capacity_as_any_review_does(
