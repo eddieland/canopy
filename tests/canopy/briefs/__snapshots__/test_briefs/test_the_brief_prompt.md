@@ -27,8 +27,9 @@ for, and any tickets and documents they named.
    and its defaults; migrations, and anything else that cannot be undone; what it calls over the network, and what it
    does when that is slow, down, or wrong; error handlers that swallow, log, or retry everything; work that can run
    twice or at once; versions pinned far behind, or not at all; limits nobody states.
-4. Read the history for what the code cannot tell: what was reverted, what keeps being fixed, what changed most lately,
-   and who changed it. A recent author is someone to ask, not proof that they own it: say it so.
+4. Read the history for what the code cannot tell: how long this version has existed and whether anything says it is run
+   in earnest, what was reverted, what keeps being fixed, what changed most lately, and who changed it. A recent author
+   is someone to ask, not proof that they own it: say it so.
 5. Read the tests for what they leave out, above all of the risks you found.
 
 ## What to write
@@ -92,7 +93,8 @@ and experiments counted, which is about sixteen items and the questions: not eve
 you write, not after. What only some readers want goes in an item's `detail`, which is shown when they ask for it.
 
 The summary answers what the operator asked, first, then says what must be true for it to go well, and what to do first,
-before any date they gave. It says nothing more strongly than the item it comes from.
+before any date they gave. It says nothing more strongly than the item it comes from, and no first step that an item
+warns against: this is the part most people act on, and no quote stands behind it, so check it last against every item.
 
 Before you report, go back over every claim as if you meant to prove it wrong: open the line again, and look for the
 place that contradicts it, in the code and in the rest of your brief. Turn into a guess, or drop, whatever does not
