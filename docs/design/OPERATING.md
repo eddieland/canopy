@@ -61,6 +61,11 @@ first worker run that ended `done`; the page says which a figure used, rather th
 clock. A month that has ended is read once and kept in memory, read again when one of its runs or sessions is added,
 reports, ends, or has its cost read late, when a ticket it marked done is reopened or done again, when the config is
 read again, and hourly, so what canopy learns later of its tickets' PRs shows within the hour.
+Above the months, what changed: a set of those figures over the last 7, 14, or 30 local days against the four times as
+many before them, each side with the runs it was read from. One is said to have moved only with 10 samples on each
+side, when the difference passes a test that all of them are held to together, and by enough to matter; a failure never
+seen in the days before is counted instead, on 3 tickets or more, and said to be untested. It says how many figures it
+read, and how many had too few samples, and never why one moved.
 The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
 with each day's failed runs by kind, and the CI page: each check's red runs from the check runs canopy keeps (§35),
 whether a `resume` for `ci` turned them green on the next head, whether a rerun on the same head did, which tells a
@@ -361,7 +366,8 @@ Agent definitions ship in `agents/`:
   rendered last, with the overseer's checks, and the private worker's the same. MCP: the tracker (comments, labels,
   follow-ups), GitHub (open and update a PR, read reviews and checks, and its issue tools only when they are the
   tickets); merge, review submission, closing, transition, delete, fork, API file and branch writes, and other agents
-  or workflow runs denied by name (D084).
+  or workflow runs denied by name (D084). Off a GitHub tracker, where the writes a public worker needs are known, the
+  tracker's server is denied whole but its read tools and those, by name (TRUST_MODEL T6).
 - `canopy-reviewer`: no edits, shell, or subagents; MCP read tools only (§21): of the tracker's server, its read tools
   by name, and of GitHub, issue reads only when they are the tickets.
 - `canopy-chore`: no edits or subagents, and no shell but its own history; MCP write tools denied by name, and of the
@@ -631,7 +637,7 @@ ticket labeled again has those that still hold listed again.
 
 Reasons are the phase table's attention rows (§7), the run reasons below, `attempt_limit`, and those the sections that
 raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`, `notice_rerun`, and `work_remains`
-(§8), `repo_missing`,
+(§8), `slot_kept` (§8 step 6), `repo_missing`,
 `auto_maintenance_on`, `multi_repo`, and `follow_up_unrecorded` (§18), `chore_failed` and chore findings (§19),
 `review_failed`, `review_limit`, `review_rebuttal`, and `review_late` (§21), `awaiting_reply` (§22, §25),
 `flaky_rerun` (§23), `plan_review`, `plan_changed`, `ticket_changed`, and `archive_unpushed` (§25), `memory_proposal`,
@@ -716,7 +722,7 @@ open item is never notified twice, and an item that returns after going away is 
   goes through to try the runtime, the hold stands while it runs, and failing the same way starts the hold again. A
   run that crashed or timed out is no outage's. So an outage spends no more tickets' attempts (D030). Its detail is
   canopy's words alone; what the runtime said is in each run's note. Reviews and chores are not held.
-- Stale lease without a run: returned in reconcile.
+- Stale lease without a run: returned in reconcile, tidied first; one that cannot be is kept (§8 step 6).
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer
   does not run, and the item of that name stays until a tick ends otherwise (§6 step 5).

@@ -11,11 +11,11 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from canopy.core import contract, records
+from canopy.core import contract, records, sql
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from canopy.core.vocab import Phase
 
@@ -44,7 +44,7 @@ def tracked(conn: sqlite3.Connection, since: str, until: str) -> dict[str, Track
     Returns:
         Each PR by URL, the first named first.
     """
-    return read(conn, until).tracked(since, until)
+    return read_from(conn, since, until).tracked(since, until)
 
 
 @dataclass(frozen=True)
@@ -114,17 +114,48 @@ def read(conn: sqlite3.Connection, until: str) -> Namings:
     Returns:
         Them, to ask `tracked` of for any window that ends by `until`.
     """
-    runs: list[Naming] = []
-    pushed = (
-        records.view(_Reported)
-        .from_("runs")
-        .where("started_at < ? AND result_json IS NOT NULL", until)
-        .order_by("started_at, id")
+    return _with_units(conn, until, _named(conn, sql.frag("started_at < ?", until)))
+
+
+def read_from(conn: sqlite3.Connection, since: str, until: str, prs: Collection[str] = ()) -> Namings:
+    """What `read` gives, of the PRs that runs from `since` on named, and `prs`, alone: each with its whole history.
+
+    A report of a short window reads this: a journal's every result takes far longer to parse than the window's, and
+    SQLite finds the few before it that named the same PRs. A PR that is neither may be missing, or lack its first runs.
+
+    Returns:
+        Them, to ask `tracked` of for any window that starts at `since` or later and ends by `until`.
+    """
+    runs = _named(conn, sql.frag("started_at >= ? AND started_at < ?", since, until))
+    urls = json.dumps(sorted({*prs, *(url for run in runs for url in run.prs)}))
+    # Every run that may have named one of them: what SQLite does not take for JSON is left for `_named` to judge.
+    earlier = sql.frag(
+        "started_at < ? AND CASE WHEN json_valid(result_json)"
+        " THEN result_json ->> '$.pr' IN (SELECT value FROM json_each(?))"
+        " OR EXISTS (SELECT 1 FROM json_each(result_json, '$.prs') AS named"
+        " WHERE named.value IN (SELECT value FROM json_each(?)))"
+        " ELSE 1 END",
+        min(since, until),
+        urls,
+        urls,
     )
-    for run in pushed.all(conn):
-        named = tuple(contract.stored_prs(contract.stored_object(run.result_json)))
-        if named:
-            runs.append(Naming(ticket=run.ticket_key, started_at=run.started_at, prs=named))
+    return _with_units(conn, until, [*_named(conn, earlier), *runs])
+
+
+# The runs of those `which` names whose result named PRs, the earliest started first.
+def _named(conn: sqlite3.Connection, which: sql.Fragment) -> list[Naming]:
+    reported = (
+        records.view(_Reported).from_("runs").where("result_json IS NOT NULL AND {}", which).order_by("started_at, id")
+    )
+    return [
+        Naming(ticket=run.ticket_key, started_at=run.started_at, prs=prs)
+        for run in reported.all(conn)
+        if (prs := tuple(contract.stored_prs(contract.stored_object(run.result_json))))
+    ]
+
+
+# `runs` with the unit that holds each PR they named.
+def _with_units(conn: sqlite3.Connection, until: str, runs: Sequence[Naming]) -> Namings:
     urls = sorted({url for run in runs for url in run.prs})
     units = (
         records.select(records.TicketUnit)

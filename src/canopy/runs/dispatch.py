@@ -199,15 +199,15 @@ def start(
     `review`, read from the journal (DESIGN §21). A `resume` names why it runs in `reasons`, and `cursors` names the
     cursors the dispatch moves, with `review_run`: each needs its reason (DESIGN §8). `reserved` is
     the workers the harness's dispatches to come this tick hold ahead of this one, to leave free (DESIGN §37).
-    `spawning` is the recorded run this spawns, which the guards then do not count as running, closed as started with
-    the lock still held (DESIGN §40).
+    `spawning` is the recorded run this spawns, which the guards then do not count as running, and which names the run
+    from before its process is spawned; the caller closes it with the run's decision (DESIGN §40).
 
     Returns:
         The run that started: its id, branch, the slots it leased, the worker's pid, and its desk if it is joint.
 
     Raises:
         Refusal: a guard refused, or a slot could not be leased or the worker started. Nothing is left running and
-            no slot is left leased: leases are all or nothing.
+            no slot is left leased: leases are all or nothing. Any other exception leaves the slots to reconcile.
     """
     # One dispatch at a time, so two cannot both pass the capacity check. Held from the plan, which reads the ticket's
     # branch, across the leases and the spawn: two first implements must not each name a branch.
@@ -239,11 +239,13 @@ def start(
                 persona=guarded.persona,
                 model=guarded.model,
                 model_rule=guarded.model_rule,
+                spawning=spawning,
             )
-        except BaseException:
+        except Refusal:
+            # Only a refusal says no process works in the slots. Anything else, a Ctrl-C or a failing journal, may come
+            # after the spawn, when they are the live run's; reconcile returns the slots no live run holds.
             _return_all(ctx, leases)
             raise
-        recorded_runs.started(ctx.conn, spawning, started.run_id)
         return started
 
 
@@ -1136,6 +1138,7 @@ def _spawn(
     persona: personas.Persona | None = None,
     model: str | None = None,
     model_rule: str | None = None,
+    spawning: int | None = None,
 ) -> Started:
     # `model` is what the run's agent runs on, as `_check_model` found it listed; None for the runtime's default.
     # `model_rule` is the rule that chose it, if one did.
@@ -1303,7 +1306,7 @@ def _spawn(
         model_rule=model_rule,
         plan_review=offered if planning else None,
     )
-    pid = _launch(ctx, run_id, prompt)
+    pid = _launch(ctx, run_id, prompt, spawning)
     return Started(run_id=run_id, branch=branch, slots=slots, pid=pid, label=plan.label, desk=desk, starts=plan.starts)
 
 
@@ -1364,8 +1367,10 @@ def _followed_values(
     return followed.note, prompts.split_note(followed.pieces, limit), prompts.REQUIRED_SPLIT
 
 
-def _launch(ctx: Context, run_id: int, prompt: str) -> int:
+def _launch(ctx: Context, run_id: int, prompt: str, spawning: int | None) -> int:
     """Write run `run_id`'s prompt, readable only by the operator, and spawn its detached `canopy _run`.
+
+    `spawning` is the recorded run it starts, if any, which names it first (DESIGN §40).
 
     Returns:
         The pid of `canopy _run`, which claims the run.
@@ -1382,6 +1387,7 @@ def _launch(ctx: Context, run_id: int, prompt: str) -> int:
         logs.write_private(prompt_file(ctx, run_id), prompt)
         # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
         argv = [sys.executable, "-m", "canopy", "_run", str(run_id)]
+        recorded_runs.starting(ctx.conn, spawning, run_id)
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=Path(run.log_path))
     except (OSError, procs.ProcError) as e:
         note = json.dumps({"harness": f"could not start the worker: {e}"})

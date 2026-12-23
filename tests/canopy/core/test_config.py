@@ -112,6 +112,8 @@ def test_needs_human_label_is_set_by_the_workspace_and_overridden_by_the_user(ca
         ("paths", "plan_archive_comments = true"),
         # It sets how often the operator's remote is pushed to.
         ("paths", "plan_archive_every_minutes = 0"),
+        # A brief is an agent run on the operator's account, over their clone.
+        ("brief", "enabled = true"),
         ("personas", "worker = 'canopy'"),
         ("personas", "planner = 'skeptic'"),
         ("personas", "reviewer = 'lenient'"),

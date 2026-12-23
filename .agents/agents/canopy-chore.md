@@ -74,6 +74,10 @@ permission:
   "*branch*": deny
   "*fork*": deny
   "*copilot*": deny
+  # Atlassian's server runs any write or delete it does not list through these two, the operation in an argument that no
+  # pattern above can see.
+  "*_executeWrite": deny
+  "*_executeDestructive": deny
   # The artifact store's MCP server, `artifacts.mcp_server`, is for the agents `artifacts.publish_roles` names
   # (DESIGN §38): canopy renders it denied whole at the marked line.
   # canopy: artifact tools

@@ -12,16 +12,17 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import chore_runs, config, db, dead_runs, definitions, review_runs
+from canopy.core import chore_runs, config, db, dead_runs, definitions, pools, review_runs, treehouse
 from canopy.core.vocab import RunStatus, StartStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention
-from canopy.runs import reconcile, task_starts
+from canopy.runs import epic_runs, reconcile, task_starts, tasks, tidy
 from tests.canopy.helpers import (
     DEAD_PID,
     READ_PR,
     WORKER_DONE,
     agent_runs,
+    check_fails,
     commit_and_push,
     epic_planning,
     in_tick,
@@ -234,7 +235,12 @@ def live_task(env: CanopyEnv) -> int:
 def live_chore(env: CanopyEnv) -> int:
     """Record a chore run claimed by this process, so it reads as live: return its id."""
     conn = env.journal()
-    run_id = chore_runs.insert_chore_run(conn, tick_id=None, chore="tidy", logs_dir=env.state_dir / "chores")
+    run_id = chore_runs.insert_chore_run(
+        conn,
+        tick_id=None,
+        chore="tidy",
+        logs_dir=env.state_dir / "chore-runs" / "tidy",
+    )
     assert db.claim_run(conn, "chore_runs", run_id, os.getpid())
     return run_id
 
@@ -266,6 +272,138 @@ def test_a_live_run_of_any_kind_keeps_old_definitions_snapshots(
         db.finish_run(conn, table, run_id, dead_runs.CRASHED[table], "{}")
         assert main(["tick", "--dry-run"]) == 0
         assert not old.exists()
+
+
+@pytest.mark.parametrize(
+    ("table", "start"),
+    [
+        ("review_runs", live_review),
+        ("task_runs", live_task),
+        ("epic_runs", epic_planning),
+        ("chore_runs", live_chore),
+    ],
+)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_lifelock_left_by_a_process_that_died_closing_its_run_is_removed_once_nothing_holds_it(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    run_id = start(canopy_env)
+    [row] = db.running_runs(conn, table)
+    path = procs.lifelock(Path(row.log_path))
+    held = lock.take(path)
+    db.finish_run(conn, table, run_id, dead_runs.CRASHED[table], "{}")
+    with overseer_does():
+        # Its process closed the row and has more to do before it exits.
+        assert main(["tick", "--dry-run"]) == 0
+        assert path.exists()
+
+        os.close(held)
+        assert main(["tick", "--dry-run"]) == 0
+        assert not path.exists()
+
+
+@pytest.mark.parametrize(("table", "start"), [("task_runs", live_task), ("epic_runs", epic_planning)])
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_task_or_plan_run_whose_close_was_cut_short_is_finished(
+    canopy_env: CanopyEnv,
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    start(canopy_env)
+    [row] = db.running_runs(conn, table)
+    log_path = Path(row.log_path)
+    os.close(lock.take(procs.lifelock(log_path)))
+    objects = log_path.with_suffix(".objects")
+    tidy.make_objects(objects)
+    ctx = inline_context(canopy_env)
+    with (
+        mock.patch.object(tidy, "tidy", autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, table) == []
+
+    reconcile.run(ctx, logs.for_tick(None))
+    assert not objects.exists()
+    assert not procs.lifelock(log_path).exists()
+    assert {s["status"] for s in pool(treehouse_state)} == {"available"}
+
+
+@pytest.mark.parametrize("leased_again", [False, True])
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_task_s_report_is_kept_from_its_slot_only_while_its_own_lease_holds_it(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    *,
+    leased_again: bool,
+) -> None:
+    """The process that closed the run died before it read the report; its slot may be another run's by now."""
+    run_id = live_task(canopy_env)
+    run = present(tasks.get_run(conn, run_id))
+    lifelock = procs.lifelock(Path(run.log_path))
+    os.close(lock.take(lifelock))
+    db.finish_run(conn, "task_runs", run_id, RunStatus.CRASHED, "{}")
+    slot = Path(run.slot_path)
+    ctx = inline_context(canopy_env)
+    if leased_again:
+        pool_ = ctx.pool("repo")
+        pool_.return_slot(slot, lease_id=run.lease_id, lease_holder=run.lease_holder)
+        assert pool_.lease_as("operator:PROJ-2").path == slot
+    report = slot / tasks.REPORT
+    report.write_text("What I found.\n")
+
+    reconcile.run(ctx, logs.for_tick(None))
+
+    assert not lifelock.exists()
+    assert report.exists() is leased_again
+    assert (present(tasks.get_run(conn, run_id)).report_sha256 is None) is leased_again
+
+
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_closed_run_whose_slot_cannot_be_returned_keeps_no_dead_run_open(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    epic_planning(canopy_env)
+    [closed] = db.running_runs(conn, "epic_runs")
+    os.close(lock.take(procs.lifelock(Path(closed.log_path))))
+    stuck = {s.lease_id for s in epic_runs.slots_of(conn, closed.id)}
+    real_return = treehouse.return_slot
+
+    def fails_for_it(
+        runner: procs.Runner,
+        path: Path,
+        *,
+        lease_id: str,
+        lease_holder: str,
+        pool: treehouse.Pool,
+    ) -> pools.ReturnOutcome:
+        if lease_id in stuck:
+            raise treehouse.TreehouseError("index.lock exists")
+        return real_return(runner, path, lease_id=lease_id, lease_holder=lease_holder, pool=pool)
+
+    ctx = inline_context(canopy_env)
+    with (
+        mock.patch.object(tidy, "tidy", autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, "epic_runs") == []
+
+    live_task(canopy_env)
+    [dead] = db.running_runs(conn, "task_runs")
+    os.close(lock.take(procs.lifelock(Path(dead.log_path))))
+    with (
+        mock.patch.object(treehouse, "return_slot", autospec=True, side_effect=fails_for_it),
+        pytest.raises(pools.PoolError),
+    ):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, "task_runs") == []
 
 
 def test_stale_canopy_lease_is_returned_and_others_are_not(
@@ -369,15 +507,17 @@ def test_live_tick_takes_a_ticket_to_a_pushed_branch(
     canopy_env: CanopyEnv,
     git_pool: GitPool,
     treehouse_state: Path,
+    github_state: Path,
     agent_log: Path,
     conn: sqlite3.Connection,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """M2 acceptance, against the fakes: label to pushed branch, slot returned, a correct `runs` row."""
+    check_fails(github_state)
     tracker_holds(conn)
     with (
         overseer_does(dispatches(slug="add-login")),
-        # A PR the `vcs` source reads, so the next tick lists the ticket to the overseer (DESIGN §39).
+        # A PR the `vcs` source reads, its check failed, so the next tick lists the ticket to the overseer (DESIGN §39).
         worker_does(
             *commit_and_push("agent/PROJ-1-add-login"),
             result=json.dumps(json.loads(WORKER_DONE) | {"prs": {"repo": READ_PR}}),
@@ -400,7 +540,8 @@ def test_live_tick_takes_a_ticket_to_a_pushed_branch(
     with overseer_does(*waits("PROJ-1")):
         assert main(["tick"]) == 0
     calls = json.loads(treehouse_state.read_text())["calls"]
-    assert [c[0] for c in calls] == ["status", "get", "return", "status"]
+    # The fake's slots are no worktrees of git's, so the shadow disagrees with it and reads its pool a second time.
+    assert [c[0] for c in calls] == ["status", "status", "get", "return", "status", "status"]
     prompt = agent_runs(agent_log)[-1]["argv"][-1]
     assert '"last_run":{"run_id":1,' in prompt
     assert '"status":"done"' in prompt

@@ -19,7 +19,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, StrictBool, StrictI
 from canopy.infra import tracing
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from canopy.core.vocab import PoolKind
 
@@ -142,6 +142,18 @@ class Pool(Protocol):
     def destroy(self, path: Path) -> str | None:
         """Remove slot `path` if nothing in it could be lost. Returns None when it is gone, else why it was kept."""
         ...
+
+
+def gone_back(slots: Collection[Slot], path: Path, lease_id: str) -> bool:
+    """Whether the slot at `path` went back to its pool, which lists `slots`, since lease `lease_id` held it.
+
+    A slot the pool does not list is not one that went back: treehouse forgets one whose directory is gone, as when its
+    volume is not mounted or the operator moved it.
+
+    Returns:
+        True if the pool lists it, and nothing in the pool is under that lease.
+    """
+    return any(slot.path == path for slot in slots) and all(slot.lease_id != lease_id for slot in slots)
 
 
 def holder_for(key: str) -> str:

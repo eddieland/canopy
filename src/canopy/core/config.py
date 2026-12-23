@@ -582,6 +582,8 @@ def link_template(placeholder: str) -> AfterValidator:
 #: (DESIGN §22, §25). Named from the servers' tool lists (Atlassian's Rovo MCP server v2, GitHub's MCP server v2.0.1);
 #: a name wrong here fails closed. Atlassian's server lists only its primary tools unless its URL asks for
 #: `?tools=all`, and runs the rest through `execute*` tools that read or write by argument; those are denied.
+#: The writes are the public worker's, all it needs of the server beside the reads; GitHub's has none, since its server
+#: is also the PRs' and the definition's patterns govern it.
 #: The create tools are the ones a private worker files follow-ups with. GitHub's `issue_write` also edits and closes
 #: issues, which has no narrower tool to name; the prompt keeps it to creating (TRUST_MODEL T6).
 DEFAULT_TRACKER_TOOLS: Final[dict[str, McpTools]] = {
@@ -602,6 +604,19 @@ DEFAULT_TRACKER_TOOLS: Final[dict[str, McpTools]] = {
             "searchJiraIssuesUsingJql",
         ),
         ("createJiraIssue",),
+        # Its follow-ups, the queue label, its comments, and the links between tickets. A comment and a link each have
+        # more than one name, the `*GraphContext` tools being links': Atlassian has renamed both, and a name the
+        # server lacks allows nothing.
+        writes=(
+            "createJiraIssue",
+            "editJiraIssue",
+            "addOrEditJiraIssueComment",
+            "addCommentToJiraIssue",
+            "createJiraIssueLink",
+            "createIssueLink",
+            "addGraphContext",
+            "addTeamworkGraphContext",
+        ),
     ),
     "github": McpTools(
         "github",
@@ -645,6 +660,11 @@ class Tracker(Section):
     # private worker can write, which a shared workspace file must not (TRUST_MODEL T7).
     mcp_server: Annotated[StrictStr, Scope.PRIVATE, AfterValidator(_server_name)] = ""
     read_tools: Annotated[tuple[ToolPart, ...] | None, Scope.PRIVATE] = None
+    # The write tools of that server a public worker may call beside the read tools, every other tool of it denied
+    # (TRUST_MODEL T6). Unset means the provider's defaults, where `mcp_server` is the provider's usual one; with
+    # another server and none named here, the worker's own patterns are all that holds it. Not for a GitHub tracker,
+    # whose server the PRs go through. Private, as `read_tools` is.
+    write_tools: Annotated[tuple[ToolPart, ...] | None, Scope.PRIVATE] = None
     # Whether a labeled ticket canopy has never worked is started privately by its first dispatch, as if the operator
     # had run `canopy start` (DESIGN §22, D119). Private: it turns a label into a start record, which a shared file
     # must not.
@@ -658,9 +678,10 @@ class Tracker(Section):
         """The server and tools a private worker gets, or None if neither config nor a default names any.
 
         Returns:
-            The configured server and read tools, each falling back to the provider's default, and the provider's
-            create and PR tools, none for a provider canopy ships no defaults for; or None when the server or the read
-            tools are still missing.
+            The configured server and read tools, each falling back to the provider's default, the provider's create
+            and PR tools, none for a provider canopy ships no defaults for, and the public worker's writes: the
+            configured ones, else the provider's for its usual server; or None when the server or the read tools are
+            still missing.
         """
         default = DEFAULT_TRACKER_TOOLS.get(self.provider)
         server = self.mcp_server or (default.server if default is not None else "")
@@ -668,8 +689,11 @@ class Tracker(Section):
         if not server or not allowed:
             return None
         if default is None:
-            return McpTools(server, tuple(allowed))
-        return McpTools(server, tuple(allowed), default.create, default.pr_writes)
+            return McpTools(server, tuple(allowed), writes=self.write_tools)
+        writes = self.write_tools
+        if writes is None and server == default.server:
+            writes = default.writes
+        return McpTools(server, tuple(allowed), default.create, default.pr_writes, writes)
 
 
 def _approval_level(value: object) -> object:
@@ -1391,8 +1415,9 @@ class Loop(Section):
 
     interval_minutes: Annotated[Minutes, Scope.PRIVATE] = 15
     # The longest wait after idle ticks in a row (DESIGN §6, Idle pacing). Not above the interval, idle pacing is off.
+    # It is also how long the harness repeats the overseer's wait on a ticket nothing changed on (`loop.carried`).
     idle_max_minutes: Annotated[Minutes, Scope.PRIVATE] = 120
-    # The least time from one tick's end to the next's start, whatever ends the wait, but `TICK_NOW_KEY` (DESIGN §6).
+    # The least time from one tick's start to the next's, whatever ends the wait, but `TICK_NOW_KEY` (DESIGN §6).
     min_gap_minutes: Annotated[Minutes, Scope.PRIVATE] = 1
     # A tick runs no overseer, so dispatches nothing, while the state directory's or the workspace's filesystem has less
     # than this many MiB free (DESIGN §6 step 5). `0` turns the check off.
@@ -1716,6 +1741,17 @@ class Serve(Section):
 #: An agent with a standing instructions file of its own (DESIGN §12): `worker` reaches implement, resume, plan, and
 #: task runs too.
 type StandingAgent = Literal["worker", "overseer", "reviewer", "chore"]
+
+
+class Brief(Section):
+    """The `[brief]` table: derisking briefs, which `canopy brief run` writes when the operator asks (DESIGN §49)."""
+
+    #: Whether `canopy brief run` starts one. Private: it runs an agent on the operator's account.
+    enabled: Annotated[StrictBool, Scope.PRIVATE] = False
+    #: How long the agent that writes one may take, and as long again for a second reader.
+    timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+    #: Whether a second agent, which did not write it, checks each brief before it is shown.
+    second_reader: Annotated[StrictBool, Scope.PRIVATE] = False
 
 
 class Paths(Section):
@@ -2278,6 +2314,7 @@ class Config(Section):
     runtime: Runtime
     loop: Loop
     review: Review
+    brief: Brief
     paths: Paths
     notify: Notify
     serve: Serve
@@ -2362,6 +2399,7 @@ SECTIONS: Final[dict[str, type[Section]]] = {
     "runtime": Runtime,
     "loop": Loop,
     "review": Review,
+    "brief": Brief,
     "paths": Paths,
     "notify": Notify,
     "serve": Serve,

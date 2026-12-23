@@ -12,10 +12,10 @@ from typing import Final
 import pytest
 
 from canopy.core import health
-from canopy.core.vocab import RunStatus
+from canopy.core.vocab import Decider, RunStatus
 from canopy.runs import policy
 from tests.canopy.helpers import Script, waits, worker_does
-from tests.canopy.scenario_helpers import Scenario, dispatches
+from tests.canopy.scenario_helpers import Scenario, Ticked, dispatches
 
 #: An `error` event's `error` that either runtime names as `RATE_LIMITED`: OpenCode 1 by its `name` and `data`'s
 #: message, 2 by its `type` and message.
@@ -85,6 +85,23 @@ def test_a_probe_that_fails_the_same_way_holds_again(scenario: Scenario) -> None
     assert scenario.refuses(dispatches("PROJ-5"))[0][0] == f"refused:{policy.RUNTIME_FAILING}"
 
 
+def test_a_wait_from_the_hold_is_not_repeated_once_it_ends(scenario: Scenario) -> None:
+    """The overseer may have waited for the hold, so the harness lists the ticket again when a dispatch may go."""
+    scenario.seen("PROJ-8", "PROJ-9")
+    outage(scenario, "PROJ-1", "PROJ-2", "PROJ-3")
+    every = waits("PROJ-1", "PROJ-2", "PROJ-3", "PROJ-8", "PROJ-9")
+    scenario.tick(*every)
+    assert "PROJ-9" in repeated(scenario.tick(*every, woken_by="poll"))
+
+    scenario.time_passes(minutes=31)
+    assert repeated(scenario.tick(*every, woken_by="poll")) == set()
+    # Nor is one from beside the run let through to try the runtime, once that has.
+    probe = scenario.starts(dispatches("PROJ-8"))
+    scenario.tick(*every)
+    probe.finishes()
+    assert "PROJ-9" not in repeated(scenario.tick(*every, woken_by="run"))
+
+
 @pytest.mark.parametrize(
     "worked",
     [
@@ -112,3 +129,8 @@ def test_the_guard_is_off_by_default(scenario: Scenario) -> None:
     for key in ("PROJ-1", "PROJ-2", "PROJ-3"):
         scenario.run(dispatches(key), worker=limited())
     assert scenario.run(dispatches("PROJ-4")).status == RunStatus.DONE
+
+
+def repeated(ticked: Ticked) -> set[str | None]:
+    """The tickets the harness repeated the overseer's wait on in the tick."""
+    return {d.ticket_key for d in ticked.decisions if d.decider is Decider.HARNESS and d.action == "wait"}

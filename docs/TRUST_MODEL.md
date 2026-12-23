@@ -76,6 +76,17 @@ Controls:
   agent wrote or a tool read, ticket and PR text among it, read from the runtime's record when the search is made,
   on one line, bounded, nothing hidden in it, its words marked as data beside the text, never markup, rendered as text,
   and put in no prompt. A query is words, each matched as a word, never the index's query syntax.
+- A derisking brief (DESIGN §49, off by default) is written by the reviewer's agent, whose definition is unchanged but
+  for the prompt it answers to: no edit, shell, web, or posting tool (T4, T6), over one checkout canopy made, the
+  tickets the operator named, and copies of documents they attached. Only the operator's shell starts one, refused
+  inside a tick or a run, and only the operator's words in the request are instructions. All it reads is data and can
+  steer what it says: canopy checks that a quote is where the brief says it is, never that the claim is true, and each
+  brief says so. It is printed as plain text with hidden characters named, its only links the ones canopy made from the
+  repository's own URL, kept private in the state directory, and given to no agent but its own second reader. That one
+  (off by default) is the same agent run again with the same permissions, over the same data and the brief, which is
+  data to it too: it changes no word of the brief and can only object or lower a mark, so steering it hides a fault and
+  never adds a claim. What remains is a brief steered to leave something out: it must say what it did not read, and the
+  operator reads it as a lead, not a clearance.
 - Workers can push only to `trust.branch_prefix` branches, with one exception: the head branch of an open PR the
   operator authored and labeled with one of `tracker.labels` (PR-scoped work, ROADMAP M14, D056). Enforced by the
   worker prompt and by repository branch protection, which the operator must configure. canopy `init` prints the
@@ -606,8 +617,8 @@ Controls in code, not prompts:
   overshoots by at most the call in flight, and a run whose events give no readable cost runs to its timeout.
 - `policy.outage_runs`, off by default: while that many of the newest runs to end ended with an error the runtime
   reported before their agent made a tool call or spent anything, on two tickets or more, every dispatch is refused
-  until `policy.outage_hold_minutes` after the newest, and while the one run let through after it is at work. It only refuses;
-  `canopy grant` does not lift it.
+  until `policy.outage_hold_minutes` after the newest, and while the one run let through after it is at work. It only
+  refuses; `canopy grant` does not lift it.
 - Resumes: one limit per unit, `policy.max_resume_attempts` (6 by default), counts every `resume`, whatever its
   reasons, and every `fix-ci` run from before a resume fixed CI, with their grants (DESIGN §8, D030). The CI cooldown
   holds a `resume` whose only reason is `ci`, so a PR that keeps going red still gets one run per cooldown window; one
@@ -653,7 +664,8 @@ Controls in code, not prompts:
   `loop.min_gap_minutes` and every wake, and leaves idle pacing's count as it was.
 - The loop's polls (DESIGN §6): a poll ends the wait only when a tick would record or list what the latest tick did
   not, or once when a source fails, never again until a poll reads every source whole; the tick it wakes is held by
-  `loop.min_gap_minutes`, as every wake is, so the polls cannot spin the loop.
+  `loop.min_gap_minutes`, as every wake is, so the polls cannot spin the loop. The gap counts from one tick's start to
+  the next's: a storm of wakes gets at most one tick per gap, back to back when each outlasts it.
 - Tracker comments: each body cut at 2000 characters where the tracker source records it (DESIGN §30).
 - Tasks (DESIGN §36): one run per task at a time, started only by a live tick, in code; at most `capacity.max_tasks`
   task runs at once (1 by default, and the workspace file may only lower it), within `capacity.max_workers`, which
@@ -944,10 +956,16 @@ Controls:
 - Worker MCP write scope is comments and PRs on the ticket it was dispatched for and the repositories of the units its
   run covers: one repository, or each repository of a joint run (DESIGN §18). Prompts name those repositories and forbid
   writing elsewhere; permissions should match where the runtime allows. A worker may also create follow-up tickets in
-  its ticket's project, linked to its ticket, with no labels or assignee (DESIGN §18), which authorize nothing: the
-  public worker's definition does not deny the tracker's create tools, and the private worker's allows them by name,
-  whole. A ticket's body is text the worker wrote, so a steered worker can publish what it read in one, as it can in a
-  comment.
+  its ticket's project, linked to its ticket, with no labels or assignee (DESIGN §18), which authorize nothing:
+  neither worker's definition denies the tracker's create tools, whole. A ticket's body is text the worker wrote, so a steered
+  worker can publish what it read in one, as it can in a comment.
+- Off a GitHub tracker, where its writes are known, the public worker's definition denies every tool of the tracker's
+  server by a wildcard, then allows by name its read tools and the writes above (`tracker.write_tools`, or the
+  provider's defaults for its usual server), so a tool canopy does not know, such as one that closes a sprint or shares
+  a page, fails closed. The operator's own OpenCode config cannot deny one of those writes, since the definition is
+  merged after it (D044); `tracker.write_tools` can. Residual: on a GitHub tracker, whose server the worker's PRs go
+  through, and on a server whose writes nobody named, only the patterns on write tools' names hold it (D084); and no
+  tool is held to the worker's own ticket, which the prompt alone does.
 - The planner (DESIGN §25) writes one file, its plan, at its desk's root, and nothing else: its `edit` rules deny every
   path but that file's name, and it has no web or subagent tools, and no shell but the commands the operator names for
   it in `runtime.allow_bash` (above), such as a tracker CLI's reads while its MCP server is down; it reads git through
@@ -1514,6 +1532,8 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - A `review.query` that matches other people's PRs, or a review request on one, runs an agent on their code and text
   under your account, though it posts nothing. A reviewer definition of your own that runs commands runs the PR's
   code on your machine.
+- A derisking brief sends the repository, tickets, and documents you name to the reviewer's model provider, as a review
+  does its PR. Check a claim before you act on it: canopy has checked that its quote exists, not that it is right.
 - Point a notification sink only at a place whose audience may read the tickets and PRs it quotes, and keep the
   Slack sink's webhook or token file readable only by you. Give a bot token only the `chat:write` scope, and for a
   `slack` source the one history scope its channel needs, `channels:history` or `groups:history`: the file holds

@@ -19,6 +19,7 @@ from tests.canopy.helpers import (
     READ_PR,
     WORKER_DONE,
     Called,
+    check_fails,
     decisions,
     in_tick,
     minute,
@@ -381,7 +382,12 @@ def test_cursors_advance_only_when_the_worker_starts(
     assert db.units(conn, "PROJ-2") == []  # nor its review cursor, nor a unit at all
 
 
-def test_state_block_shows_attempts_the_cooldown_and_a_resumes_reasons(scenario: Scenario, git_pool: GitPool) -> None:
+def test_state_block_shows_attempts_the_cooldown_and_a_resumes_reasons(
+    scenario: Scenario,
+    git_pool: GitPool,
+    github_state: Path,
+) -> None:
+    check_fails(github_state)
     scenario.run(worker=pushes())
     old_fix_ci(scenario.conn, ended=datetime.now(UTC) - timedelta(hours=2))
     # Its PR one the `vcs` source reads, so the overseer is listed the ticket (DESIGN §39).
@@ -401,7 +407,12 @@ def test_state_block_shows_attempts_the_cooldown_and_a_resumes_reasons(scenario:
     assert db.parse_time(state["now"]) < until
 
 
-def test_a_resume_that_leaves_a_flaky_check_tells_the_overseer_one_bit(scenario: Scenario, git_pool: GitPool) -> None:
+def test_a_resume_that_leaves_a_flaky_check_tells_the_overseer_one_bit(
+    scenario: Scenario,
+    git_pool: GitPool,
+    github_state: Path,
+) -> None:
+    check_fails(github_state)
     scenario.run(worker=pushes())
     summary = "Left unit-tests: the runner was lost before any test ran. Run 77 of main lost one the same way."
     # On a PR the `vcs` source reads, so the overseer is listed the ticket (DESIGN §39).

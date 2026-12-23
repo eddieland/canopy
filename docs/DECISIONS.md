@@ -428,11 +428,11 @@ such as a shipped migration, may still cite one, and git history has its text.
 - Rejected: one identified comment per commit with a marker (the M11 design); repository automation on the verdict.
 - Revisit: with a bot identity.
 
-## D115. The web UI's branch links default to the GitHub page a clone URL implies
+## D115. canopy's links to a repository default to the GitHub pages a clone URL implies
 
-- A repository's GitHub `url` gives `https://github.com/OWNER/REPO/tree/{branch}` unless its map sets `branch_url`.
-  This one URL format is the only host knowledge in the harness; it builds a link and calls nothing. Settled by the
-  operator.
+- A repository's GitHub `url` gives `https://github.com/OWNER/REPO/tree/{branch}` unless its map sets `branch_url`,
+  and `/blob/{commit}/{path}#L{line}` for the lines a brief quotes (DESIGN §49). These two URL formats are the only
+  host knowledge in the harness; they build a link and call nothing. The first is settled by the operator.
 - Why: most workspaces are GitHub, and a link that needs a template per repository is a link nobody configures.
 - Rejected: templates only (more config for the common case); formats for other hosts (a template covers them).
 - Revisit: if a second host is common enough to want its own default.

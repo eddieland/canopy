@@ -876,6 +876,22 @@ def test_stop_now_says_a_slot_it_could_not_tidy_was_not_returned(
     assert "leased" in pool_statuses(treehouse_state)
 
 
+def test_reconcile_keeps_a_task_s_slot_until_it_can_be_tidied(inline: Context, treehouse_state: Path) -> None:
+    submit()
+    [started] = start(inline)
+    run = present(tasks.get_run(inline.conn, started.run_id))
+    objects = task_starts.objects_dir(Path(run.log_path))
+    tidy.make_objects(objects)
+    with mock.patch.object(tidy, "tidy", autospec=True, return_value=False):
+        assert operator("stop", "task:1", "--now") == 0
+        reconcile.run(inline, logs.for_tick(None))
+        assert "leased" in pool_statuses(treehouse_state)
+        assert objects.is_dir()
+    reconcile.run(inline, logs.for_tick(None))
+    assert set(pool_statuses(treehouse_state)) == {"available"}
+    assert not objects.exists()
+
+
 def test_a_stop_inside_a_run_is_refused(capsys: pytest.CaptureFixture[str], inline: Context) -> None:
     submit()
     with in_run(7):
@@ -1009,6 +1025,8 @@ BLOCKED: Final[dict[str, object]] = {
     "prs": [],
 }
 
+FAILED: Final[dict[str, object]] = {**DONE, "status": "failed", "summary": "the network was down"}
+
 
 def waiting_items(ctx: Context) -> list[Item]:
     return [i for i in attention.listed(ctx) if i.reason == "awaiting_reply"]
@@ -1055,6 +1073,31 @@ def test_a_reply_starts_the_next_run_on_the_branch_with_the_conversation(
     assert "task:1: done, in repo" in shown
     assert f"message 2, run {first.run_id}'s question" in shown
     assert "message 3, your reply to message 2 via cli" in shown
+
+
+def test_a_task_run_s_prompt_carries_every_reply_no_run_reported_on(inline: Context, agent_log: Path) -> None:
+    """A reply starts one run, so one the prompt's bound left out would reach no run at all."""
+    submit()
+    [first] = start(inline)
+    with private_worker_does(result=BLOCKED):
+        run_task(inline, first.run_id)
+    replies = [f"Instruction {n:02}." for n in range(1, conversation.PROMPT_MESSAGES + 3)]
+    for reply in replies:
+        assert operator("reply", "task:1", reply) == 0
+    # A run that ends without a report said nothing of what it did with them, so the next one hears them all again.
+    for reply, result in (("Go.", FAILED), ("Try again.", DONE), ("One more.", DONE)):
+        assert operator("reply", "task:1", reply) == 0
+        [run] = start(inline)
+        with private_worker_does(result=result):
+            run_task(inline, run.run_id)
+    _, failed, done, last = [told(ran) for ran in agent_runs(agent_log)]
+    assert [r for r in replies if r not in failed] == []
+    assert [r for r in [*replies, "Go."] if r not in done] == []
+    # Once a run reported on them they are bounded as the rest is.
+    assert "One more." in last
+    assert replies[0] not in last
+    assert "other messages are left out" in last
+    assert start(inline) == []
 
 
 def test_a_blocked_run_raises_awaiting_reply_naming_the_task_until_a_reply(inline: Context) -> None:

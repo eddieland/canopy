@@ -148,7 +148,7 @@ from typing import Any, Final, Literal, Self, Unpack, assert_never
 from unittest import mock
 
 from canopy.cli.main import main
-from canopy.core import db, records, review_runs, run_inbox
+from canopy.core import db, observe, records, review_runs, run_inbox
 from canopy.core.context import Context
 from canopy.core.vocab import Phase, ResumeReason, ReviewRunStatus, RunKind, RunStatus, TickStatus
 from canopy.infra import logs, procs
@@ -543,8 +543,10 @@ class Looped:
 
     #: The ticks' rows, closed, in the order they ran.
     ticks: Sequence[records.Tick]
-    #: The minute of the loop's clock each tick started at, the first at 0: a tick takes none of it.
+    #: The minute of the loop's clock each tick started at, the first at 0.
     started: Sequence[float]
+    #: The minute of the loop's clock each poll of the connectors started at.
+    polled: Sequence[float]
     #: What the loop printed, a logfmt line for each event, as to the daemon's file.
     printed: str
 
@@ -590,6 +592,7 @@ class Scenario:
         hold: bool = False,
         code: int = 0,
         result: str = TICK_DONE,
+        woken_by: tick.WokenBy | None = None,
         **overseer: Unpack[Behavior],
     ) -> Ticked:
         """Run one tick, `canopy tick`, its overseer making `moves`, and wait for each run it dispatches to end.
@@ -604,7 +607,8 @@ class Scenario:
         `result`, by default the line that ends a tick, and runs as `overseer` says (`exit_code`, `says`, ...). Where
         the tick runs it once per subject, under `titled_overseer`, a run plays what `overseers` gives for its subject
         instead, an `overseer_script`, by the word its session title starts with: a ticket's key, a PR's URL, or
-        `chores` (DESIGN §40). The tick must exit `code`, and a failure says how it ended instead.
+        `chores` (DESIGN §40). With `woken_by`, the tick is one the loop ran for it, such as `poll`. The tick must exit
+        `code`, and a failure says how it ended instead.
 
         Returns:
             What the tick did.
@@ -620,17 +624,19 @@ class Scenario:
             stack.enter_context(_each_subject(overseers or {}))
             if hold:
                 stack.enter_context(self._held())
+            if woken_by is not None:
+                stack.enter_context(_woken(woken_by))
             exited, printed = _printing(lambda: main(argv))
-            tick = last_tick(self.conn)
-            started = self.conn.execute("SELECT id FROM runs WHERE tick_id = ? ORDER BY id", (tick.id,)).fetchall()
+            ran = last_tick(self.conn)
+            started = self.conn.execute("SELECT id FROM runs WHERE tick_id = ? ORDER BY id", (ran.id,)).fetchall()
             # A run is detached from the tick, so the worker's script must last until it ends.
             ids = [int(r["id"]) for r in started]
             runs = [] if hold else [self.ran(wait_for_run(self.conn, run_id)) for run_id in ids]
         working = [self._at_work(run_id) for run_id in ids] if hold else []
-        made = db.decisions_for_tick(self.conn, tick.id)
-        ticked = Ticked(present(db.get_tick(self.conn, tick.id)), made, runs, printed, working)
-        self.story.append(f"tick {tick.id}, exits {exited}: {ticked}")
-        assert exited == code, f"tick {tick.id} exited {exited}, not {code}: {ticked}"
+        made = db.decisions_for_tick(self.conn, ran.id)
+        ticked = Ticked(present(db.get_tick(self.conn, ran.id)), made, runs, printed, working)
+        self.story.append(f"tick {ran.id}, exits {exited}: {ticked}")
+        assert exited == code, f"tick {ran.id} exited {exited}, not {code}: {ticked}"
         return ticked
 
     def run(
@@ -1200,25 +1206,48 @@ def sends_drafts(entries: object, *, pr: str = DRAFTS_PR) -> Script:
     return pushes(prs={"repo": pr}, drafts=entries)
 
 
+@contextmanager
+def _woken(by: tick.WokenBy) -> Iterator[None]:
+    """`canopy tick` runs its tick as the loop does one `by` started, whatever the command passes."""
+    run = tick.run
+
+    def woken(
+        ctx: Context,
+        *,
+        dry_run: bool,
+        woken_by: tick.WokenBy | None = None,
+        ui: str | None = None,
+    ) -> tick.Outcome:
+        return run(ctx, dry_run=dry_run, woken_by=by, ui=ui)
+
+    with mock.patch.object(tick, "run", autospec=True, side_effect=woken):
+        yield
+
+
 def loops(
     scenario: Scenario,
     *moves: Called | list[str],
     ticks: int = 2,
-    at: Mapping[float, Callable[[], None]] | None = None,
+    at: Mapping[float, Callable[[], object]] | None = None,
+    dry_run: bool = True,
+    poll_seconds: float = 0,
+    tick_seconds: float = 0,
 ) -> Looped:
-    """Run `canopy loop` in `scenario`, dry, for `ticks` ticks on a fake clock, its overseer making `moves`.
+    """Run `canopy loop` in `scenario`, dry unless told, for `ticks` ticks on a fake clock, its overseer making `moves`.
 
     `at` acts during the waits: each action runs once, as the loop's clock reaches that many minutes, such as a
-    source that answers otherwise from then on. The clock starts at 0 and only a wait moves it. The overseer records
-    no query: a `tracker` source's read is the harness's to record.
+    source that answers otherwise from then on. The clock starts at 0 and only a wait moves it, each poll in one,
+    by `poll_seconds`, and each tick, by `tick_seconds` as it ends. The overseer records no query: a `tracker` source's
+    read is the harness's to record.
 
     Returns:
-        The ticks the loop ran, and the minute each started at.
+        The ticks the loop ran, and the minute each started at, and each poll.
     """
     clock = FakeTime()
     pending = sorted((at or {}).items())
     started: list[float] = []
-    ran = tick.run
+    polled: list[float] = []
+    ran, read = tick.run, poll.run
 
     def acts() -> None:
         while pending and clock.now >= pending[0][0] * 60:
@@ -1232,7 +1261,22 @@ def loops(
         ui: str | None = None,
     ) -> tick.Outcome:
         started.append(clock.now / 60)
-        return ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        outcome = ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        if outcome.tick_id is None:
+            started.pop()  # It found the lock held, and has no row.
+        clock.now += tick_seconds
+        return outcome
+
+    def polls_at(
+        ctx: Context,
+        log: logs.TickAdapter,
+        *,
+        dry_run: bool = False,
+    ) -> Mapping[str, observe.Observed] | None:
+        polled.append(clock.now / 60)
+        observed = read(ctx, log, dry_run=dry_run)
+        clock.now += poll_seconds
+        return observed
 
     clock.on_sleep = acts
     before = int(scenario.conn.execute("SELECT coalesce(max(id), 0) FROM ticks").fetchone()[0])
@@ -1245,6 +1289,7 @@ def loops(
             autospec=True,
             side_effect=ticks_at,
         ),
+        mock.patch.object(poll, "run", autospec=True, side_effect=polls_at),
         # The wait looks for what ends it every half second of the fake clock, reading the journal each time: a wait of
         # hours is tens of thousands of looks, past the tests' timeout on a busy runner. A wait still ends at its
         # deadline, which its last sleep is cut to; an `at` action runs up to one step late.
@@ -1252,7 +1297,7 @@ def loops(
     ):
         repeat.run(
             context(scenario.env),
-            dry_run=True,
+            dry_run=dry_run,
             interval_minutes=None,
             max_ticks=ticks,
             console=term,
@@ -1261,7 +1306,7 @@ def loops(
             clock=clock.clock,
         )
     rows = scenario.conn.execute("SELECT id FROM ticks WHERE id > ? ORDER BY id", (before,)).fetchall()
-    looped = Looped([present(db.get_tick(scenario.conn, int(r["id"]))) for r in rows], started, out.getvalue())
+    looped = Looped([present(db.get_tick(scenario.conn, int(r["id"]))) for r in rows], started, polled, out.getvalue())
     scenario.story.append(f"the loop runs {len(looped.ticks)} ticks\n{looped}")
     return looped
 

@@ -18,7 +18,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from canopy.core import agent_models, db, personas, prompts, recorded_runs, review_drafts, review_revisions, review_runs
+from canopy.core import (
+    agent_models,
+    db,
+    personas,
+    prompts,
+    readers,
+    recorded_runs,
+    review_drafts,
+    review_revisions,
+    review_runs,
+)
 from canopy.core.conversation import printable
 from canopy.core.vocab import RecordedKind, ReviewDraftStatus
 from canopy.infra import lock
@@ -89,8 +99,8 @@ def record(ctx: Context, *, tick_id: int, run_id: int) -> int:
 def begin(ctx: Context, *, tick_id: int, run_id: int, spawning: int | None = None) -> start.Started:
     """Check the guards, record the revision as a review run, lease a slot, render its prompt, and spawn `_review`.
 
-    `spawning` is the recorded revision this spawns, which the guards then do not count as running, closed as started
-    with the lock still held (DESIGN §40).
+    `spawning` is the recorded revision this spawns, which the guards then do not count as running, and which names the
+    run from before its process is spawned; the caller closes it with the revision's decision (DESIGN §40).
 
     Returns:
         The new revision's run id, the pid of its `canopy _review`, and the slot it leased.
@@ -121,11 +131,10 @@ def begin(ctx: Context, *, tick_id: int, run_id: int, spawning: int | None = Non
         )
         # The diff the draft sits on is the review's, from the base it read.
         lease = start.lease_slot(ctx, revision, target.repo, base=review.base_branch)
-        with start.returned_on_failure(ctx, target.repo, lease):
+        with start.returned_on_refusal(ctx, target.repo, lease):
             prompt = _prompt(ctx, revision, target, persona)
-            started = start.spawn(ctx, revision, lease, prompt)
-        recorded_runs.started(ctx.conn, spawning, started.run_id)
-        return started
+            recorded_runs.starting(ctx.conn, spawning, revision)
+            return start.spawn(ctx, revision, lease, prompt)
 
 
 def _guard(
@@ -263,7 +272,7 @@ def _prompt(ctx: Context, run_id: int, target: Target, persona: personas.Persona
     values = {
         "PR_URL": review.pr_url,
         "SHA": review.sha,
-        "CHECKOUT": str(start.run_dir(ctx, run_id) / start.CHECKOUT_LINK),
+        "CHECKOUT": str(start.run_dir(ctx, run_id) / readers.CHECKOUT_LINK),
         "REVIEW_RUN": str(review.id),
         "ATTEMPT": str(target.attempt),
         "MAX_ATTEMPTS": str(target.limit),
