@@ -83,8 +83,8 @@ def item(brief: Brief, ref: str) -> list[str] | None:
 
 #: Each section's letter and heading, in the order the page shows them.
 _SECTIONS: Final = (
-    ("C", "WHERE THE DOCUMENTS AND THE CODE DISAGREE"),
     ("W", "HOW IT WORKS"),
+    ("C", "WHERE THE DOCUMENTS AND THE CODE DISAGREE"),
     ("A", "RISKIEST ASSUMPTIONS, WORST FIRST"),
     ("L", "WHAT COULD GO WRONG AT LAUNCH"),
     ("U", "WHAT IS NOT KNOWN"),

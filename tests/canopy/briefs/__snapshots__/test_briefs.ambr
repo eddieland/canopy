@@ -13,16 +13,16 @@
   the claim out is the agent's word, and so is what follows from a claim: think an experiment through
   before you run it.
   
+  HOW IT WORKS
+    W1  It tries each call three times. [fact]
+        app.py:1: "RETRIES = 3"
+  
   WHERE THE DOCUMENTS AND THE CODE DISAGREE
     C1  The design says a failed call is dropped; the code tries it again. [inferred]
         Because: The constant bounds the loop around the call.
         design.md:2: "never tries again"
         app.py:1: "RETRIES = 3"
         So: A slow service is asked three times as often as planned.
-  
-  HOW IT WORKS
-    W1  It tries each call three times. [fact]
-        app.py:1: "RETRIES = 3"
   
   RISKIEST ASSUMPTIONS, WORST FIRST
     A1  An import can run twice. [guess]

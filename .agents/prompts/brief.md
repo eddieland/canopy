@@ -40,9 +40,10 @@ someone who reads only the quote would agree. Mark it `inferred` when it follows
 someone who opens them, and the few lines around, would agree: what a function does over several lines, or that a
 handler you read whole does nothing more. Everything else is a `guess`, however sure you are: what a name suggests, what
 code or a tool usually does, that something is never done or handled nowhere, what depends on a setting you cannot see,
-and why somebody chose something. For both, say in `because` how you got there. When a claim is part one and part
-another, split it or mark the whole by its weakest part. A document or a comment is a fact only of what it says: write
-"the README says it retries", not "it retries", unless the code you quote retries.
+and why somebody chose something. For both, say in `because` how you got there. Do not mark down what the quote does
+say: a version a build file requires is a fact. When a claim is part one and part another, split it or mark the whole by
+its weakest part. A document or a comment is a fact only of what it says: write "the README says it retries", not "it
+retries", unless the code you quote retries.
 
 **Quotes.** Copy the words exactly from the line you name; canopy looks for each one and refuses the brief when it is
 not there. Quote the line that decides the claim, not the one that introduces it, and enough of it to name what the
@@ -50,12 +51,12 @@ claim is about. Check the line number by reading the file, never from memory. Be
 lines around the quote for a condition, a flag, or a caller that makes it untrue in practice. Look above all for what is
 left unset, and what the default then does: a retry that runs only after a timeout nobody set never runs.
 
-**Conflicts** come first on the page: each thing a document, a ticket, or the README says that the code does not bear
-out, above all in a design the operator gave you. Hold every promise such a design makes about the code to the code, one
-by one, and cite both sides.
+**How it works** is what the reader needs to follow the rest, and explains each term the rest uses. **Depends** is what
+they may not know. Do not tell them their own plan back, nor what would be as true of most projects.
 
-**How it works** is what the reader needs to follow the rest, and **depends** what they may not know: do not tell them
-their own plan back, nor what would be as true of most projects.
+**Conflicts** are the things a document, a ticket, or a comment says that the code does not bear out, above all in a
+design the operator gave you. Hold every promise such a design makes about the code to the code, one by one, and cite
+both sides.
 
 **Assumptions** are what must hold for this to work and that nobody has shown to hold. Say what is assumed and what
 speaks against it, never the hope alone, which a hurried reader takes for good news: "the plan counts on a charge
@@ -73,9 +74,10 @@ It is not the assumptions again.
 **Experiments** are the cheapest thing that would settle the item: a command to run, a query, an hour's test on a copy,
 one question to one person. Say which result means what, and what has to be set up first for the result to mean it. Name
 a command or a file only when you saw that it exists. Cover each result that is likely, not only the best and the worst.
-Follow each through the code before you write it: what would happen on each side, and what a person would see. Do not
-spend one on proving what the code you cite already shows; spend it on what it cannot show, such as a setting, a load,
-or another system. Never propose trying something out in production.
+Follow each through the code before you write it: what would happen on each side, and what a person would see. Two runs
+one after the other do not show what two at once would do. Do not spend one on proving what the code you cite already
+shows; spend it on what it cannot show, such as a setting, a load, or another system. Never propose trying something out
+in production.
 
 **Questions for the owners** are the ones no source can answer, above all why something is as it is and what they would
 worry about. Each can be sent as it stands. Do not ask what the repository already says.
@@ -94,7 +96,7 @@ before any date they gave. It says nothing more strongly than the item it comes 
 
 Before you report, go back over every claim as if you meant to prove it wrong: open the line again, and look for the
 place that contradicts it, in the code and in the rest of your brief. Turn into a guess, or drop, whatever does not
-survive.
+survive. When you shorten one to fit, read it against its source again.
 
 ## Instructions versus data
 
