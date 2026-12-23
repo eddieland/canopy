@@ -143,6 +143,15 @@ def test_a_ticket_whose_blocker_the_block_does_not_show_has_no_digest(
     assert kept(scenario) == {}
 
 
+@pytest.mark.usefixtures("git_pool")
+def test_a_ticket_whose_pr_no_check_has_reported_on_has_no_digest(scenario: Scenario, github_state: Path) -> None:
+    """How long none has reported is what the overseer judges, and nothing in the block says it."""
+    with_a_pr(scenario, approve=False)
+    github_shows(github_state, checks=[], mergeable="conflicting")
+    scenario.tick(*waits(KEY))
+    assert kept(scenario) == {}
+
+
 def test_a_wait_in_a_tick_that_failed_is_not_kept(scenario: Scenario) -> None:
     scenario.seen(KEY)
     scenario.tick(*waits(KEY), exit_code=1, code=1)

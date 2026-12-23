@@ -12,8 +12,8 @@ A digest holds the ticket's part of the block, as a run given it alone would rea
 same part of each ticket it waits on; what the whole block says of the workspace, the policy, and the notices; whether a
 worker and a review are free to start, and a slot in each of its repositories; the runs the operator granted it; and the
 settings and the definitions the overseer runs under. It leaves out only when each thing was read, which every tick
-changes. A ticket the block shows something stale of, or whose blocker it does not show, has none: what it waits on is
-not all there to compare.
+changes. A ticket the block shows something stale of, whose blocker it does not show, or whose PR no check has reported
+on has none: what it waits on is not all there to compare.
 """
 
 from __future__ import annotations
@@ -296,7 +296,7 @@ class _Parts:
 
         Returns:
             Their keys; None when the block does not show `key`, or one of them, whole and fresh, so a change could go
-            unseen.
+            unseen, and when no check has reported at a PR's head, since how long none has is itself the news.
         """
         seen = self._fresh(key)
         if seen is None:
@@ -304,6 +304,9 @@ class _Parts:
         found = {b["key"] for b in seen.get("blockers", []) if b["state"] == TicketState.OPEN}
         for unit in seen.get("units", []):
             pr = unit.get("pr")
+            checks = unit.get("checks")
+            if pr is not None and (checks is None or not any(checks.values())):
+                return None
             if pr is None or (pr["base"] is not None and not pr["base"].startswith(self.prefix)):
                 continue
             owners = {t["key"] for t in self.state["tickets"] if pr["base"] in {t["branch"], *_branches(t["units"])}}
