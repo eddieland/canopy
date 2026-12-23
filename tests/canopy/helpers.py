@@ -1135,6 +1135,8 @@ class Behavior(TypedDict, total=False):
     step_cost: str  # each model call's cost, verbatim JSON, so a test can make it invalid
     errors: str  # a JSON list, each the `error` of an `error` event it prints at the end, with `--format json`
     resent: str  # the result it reports when canopy continues its session to ask for one again
+    thinks: float  # seconds into its run before its first tool call
+    pace: float  # seconds from the start of one tool call to the start of the next, at the soonest
 
 
 #: The fake's name for each of Behavior's keys, after its FAKE_<ROLE>_ prefix.
@@ -1146,6 +1148,8 @@ BEHAVIOR_SETTINGS: Final = {
     "step_cost": "STEP_COST",
     "errors": "ERRORS",
     "resent": "RESENT",
+    "thinks": "THINKS",
+    "pace": "PACE",
 }
 
 
@@ -1222,6 +1226,25 @@ def overseer_script(
     tools = [[move.name, move.arguments] for move in moves if isinstance(move, Called)]
     settings = {"COMMANDS": json.dumps(commands), "RESULT": result, "TOOLS": json.dumps(tools, default=str)}
     return scripted("OVERSEER", settings, behavior)
+
+
+def overseer_answers(
+    listed: Mapping[str, Sequence[Called]],
+    *,
+    result: str = TICK_DONE,
+    **behavior: Unpack[Behavior],
+) -> Script:
+    """The fake overseer's script that makes the calls `listed` gives each ticket its state block lists, and no other.
+
+    It makes them in `listed`'s order and prints `result`: an overseer that decides whichever tickets the harness left
+    it, where a test does not say which those are (FAKE_OVERSEER_LISTED in the fake). With `thinks` and `pace`, each
+    call is made at a known moment of its run, which goes on `sleep` seconds after the last.
+
+    Returns:
+        The script, a block.
+    """
+    calls = {key: [[call.name, call.arguments] for call in made] for key, made in listed.items()}
+    return scripted("OVERSEER", {"LISTED": json.dumps(calls, default=str), "RESULT": result}, behavior)
 
 
 @contextmanager

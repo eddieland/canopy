@@ -26,6 +26,8 @@ State lives in the JSON file named by $FAKE_TREEHOUSE_STATE; a missing file is a
     unmerged    list of str, default []. Slot paths `destroy` keeps as unmerged, though available.
     get_omit    list of str, default []. Fields left out of `get --lease --json` output, to simulate a treehouse whose
                 allocation canopy cannot parse. The slot is leased all the same.
+    get_sleep   seconds `get` sleeps before it takes the lock and leases, as treehouse's fetch and reset of a slot
+                take. Default 0.
     calls       list of argv lists, one per invocation, appended by the fake for assertions.
     contexts    list of {cwd, treehouse_root}, one per invocation, parallel to `calls`.
     pools       with TREEHOUSE_ROOT set, the pools, by the path of the repository the command ran in (the nearest
@@ -44,6 +46,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -252,6 +255,9 @@ def main(argv: list[str]) -> int:
         return 2
     state_path = Path(state_env)
     args = parse(argv)
+    # Read before the lock, so a slow `get` holds up no other command; `save` replaces the file whole.
+    if args.command == "get":
+        time.sleep(float(load(state_path).get("get_sleep", 0)))
     # Like treehouse, every command reads and writes pool state under a lock.
     with state_path.with_suffix(".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

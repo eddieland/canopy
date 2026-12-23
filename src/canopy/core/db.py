@@ -1119,7 +1119,9 @@ def run_reasons(conn: sqlite3.Connection, run_ids: Sequence[int]) -> dict[int, t
     """Return why each `resume` in `run_ids` ran, in the vocabulary's order (DESIGN §8). A run with none is missing."""
     if not run_ids:
         return {}
-    rows = records.select(records.RunReason).where_in("run_id", run_ids).all(conn)
+    # One parameter, not one each: a report asks of every run of its window, which may be past SQLite's limit of them.
+    named_runs = json.dumps(list(run_ids))
+    rows = records.select(records.RunReason).where("run_id IN (SELECT value FROM json_each(?))", named_runs).all(conn)
     found: dict[int, set[ResumeReason]] = {}
     for row in rows:
         found.setdefault(row.run_id, set()).add(row.reason)

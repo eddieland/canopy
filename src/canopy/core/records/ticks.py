@@ -187,7 +187,7 @@ class RecordedRun(Row):
     persona: str | None
     chore: str | None
     status: RecordedStatus
-    #: The run it started as, in its kind's table; None until it starts.
+    #: The run it started as, in its kind's table, named just before that run's process is spawned; None until then.
     run_id: int | None
     recorded_at: str
     closed_at: str | None

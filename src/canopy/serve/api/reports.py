@@ -24,13 +24,14 @@ from pydantic import AfterValidator
 from canopy.core import config, evidence
 from canopy.core import spend as spending
 from canopy.core.vocab import PlanEffort, ResumeReason, RunKind, RunStatus
-from canopy.serve import checklist_views, evidence_views, monthly, report_views, trial_views
+from canopy.serve import checklist_views, evidence_views, insight_views, insights, monthly, report_views, trial_views
 from canopy.serve.api.deps import BackendDep
 from canopy.serve.schema.checklist import ChecklistCounts, ChecklistSummary
 from canopy.serve.schema.ci import CiReport, CiSummary
 from canopy.serve.schema.connector_report import ConnectorsReport, ConnectorsSummary
 from canopy.serve.schema.evidence import ReportRuns, RunEffort, RunReason
 from canopy.serve.schema.health import HealthReport, HealthSummary
+from canopy.serve.schema.insights import InsightsReport
 from canopy.serve.schema.plan_report import PlansReport, PlansSummary
 from canopy.serve.schema.reports import MonthlyReport
 from canopy.serve.schema.review_report import ReviewsReport, ReviewsSummary
@@ -39,7 +40,7 @@ from canopy.serve.schema.tool_report import ToolsReport, ToolsSummary
 from canopy.serve.schema.trial_report import TrialsReport, TrialsSummary
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
 TAG: Final = "reports"
 #: The days the run explorer reads between: no journal is older, and the day after the last is still a day.
@@ -56,6 +57,16 @@ def _at_most(count: int) -> Callable[[str | None], str | None]:
             msg = f"names more than {count}"
             raise ValueError(msg)
         return listed
+
+    return checked
+
+
+def _one_of(windows: Collection[int]) -> Callable[[int | None], int | None]:
+    def checked(days: int | None) -> int | None:
+        if days is not None and days not in windows:
+            msg = f"is not one of {', '.join(map(str, windows))}"
+            raise ValueError(msg)
+        return days
 
     return checked
 
@@ -565,6 +576,27 @@ def report_runs(
         ("report_runs", filters, limit, offset),
         lambda ctx: evidence_views.runs(backend, ctx, filters, limit=limit, offset=offset),
     )
+
+
+@router.get("/reports/insights", operation_id="getReportInsights", summary="Get what changed")
+def report_insights(
+    backend: BackendDep,
+    days: Annotated[
+        int | None,
+        Query(
+            json_schema_extra={"enum": list(insights.WINDOWS)},
+            description="How many local days to compare, today's so far included, with four times as many before them: "
+            "7, 14, or 30. When not given, the shortest in which most figures have enough samples to say anything of.",
+        ),
+        AfterValidator(_one_of(insights.WINDOWS)),
+    ] = None,
+) -> InsightsReport:
+    """The last days' failures, resumes, landed tickets, and waits against the days before, each tested for a change.
+
+    A figure counts what another report counts, over whole local days, and `moved` only when its difference passes a
+    test every figure shares, so a quiet window says nothing moved. Each side names the runs it was read from.
+    """
+    return backend.heavy_read(("insights", days), lambda ctx: insight_views.insights_report(backend, ctx, days))
 
 
 # The values a comma-separated parameter names, each once, in order: tuples, so the filters they make are hashable.
