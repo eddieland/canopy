@@ -31,7 +31,8 @@ release about every two days.
 
 1. **Hold new runs when the model provider is down.** Today an outage can use up the attempts of ticket after ticket.
    Several tools wait it out instead. [#2618](https://github.com/eddieland/canopy/issues/2618) has the design, and
-   [#2655](https://github.com/eddieland/canopy/pull/2655), open, builds it.
+   [#2655](https://github.com/eddieland/canopy/pull/2655), open, builds a narrower form, off by default: a run that
+   crashed does not count.
 2. **Record what is thrown away when a worktree goes back to the pool.** canopy discards uncommitted work and says
    nothing. Four other tools save it, or refuse to delete it.
 3. **Stop re-running an `implement` that pushed nothing.** canopy records it as `done` and starts it again.
@@ -77,7 +78,8 @@ Others, from the first pass, **unchecked** unless `PRIOR_ART.md` covers them:
   Squad): better than canopy for steering an agent as it works. None was found to follow CI unattended with coded
   limits.
 - **Cloud agents** (Devin, Cursor, Codex, Jules, Factory, Amp, OpenHands, Rovo Dev, Sentry Seer): they run with your
-  laptop closed, in a sandbox by default, and react to events in seconds. canopy's tick is about 15 minutes.
+  laptop closed, in a sandbox by default, and react to events in seconds. canopy takes minutes: a median of 5m22s from
+  an event to its run on 2026-12-21, before the steps in [EVENT_TO_RUN.md](../EVENT_TO_RUN.md) that shorten it.
 - **Gas Town:** many agents watching other agents, one of which merges. Its own README now sends users to a successor.
 
 This field moves fast. Terragon shut down in February 2026, and Ona's cloud wound down in October after OpenAI bought it
@@ -179,9 +181,10 @@ product itself was not seen.
 - In an outside test (Vals AI, 2026-12-17, secondary), 15 of Bob's first attempts failed the target tests, and in 14 of
   them Bob reported a pass. That suggests a better question for canopy: did "passes" mean passes? (idea 11 below).
 - For one operator, canopy already has the useful parts: budget, daily spend, and task history.
-- Bob has four things canopy lacks: a landing page about your own day, a written digest of what changed, a personal
-  time-of-day view, and boards you pin yourself. Its editor can also turn your PRs and tasks into a weekly update or a
-  self-review ([changelog][bob-log]).
+- Bob has three things canopy lacks: a landing page about your own day, a personal time-of-day view, and boards you pin
+  yourself. A fourth, a written digest of what changed, canopy gained with
+  [#2842](https://github.com/eddieland/canopy/pull/2842). Bob's editor can also turn your PRs and tasks into a weekly
+  update or a self-review ([changelog][bob-log]).
 - Nothing in the documentation ties spend to a merged PR or a ticket, or reports on review rounds, CI, or plans.
 
 So canopy's reports suit one operator better than Bob's: Bob measures use, and canopy measures what the work led to.

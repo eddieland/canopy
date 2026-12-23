@@ -30,8 +30,8 @@ Each stage is its own PR, and each is useful alone.
 - **Stage 1, an outage holds new runs.** As designed in
   [#2618](https://github.com/eddieland/canopy/issues/2618): when the last few runs, across at least two tickets, all
   failed before the agent did anything, dispatch is refused for a set time, and one run is then let through as a probe.
-  One attention item covers the outage. No attempt is given back. Built, off by default, in
-  [#2655](https://github.com/eddieland/canopy/pull/2655), which is open.
+  One attention item covers the outage. No attempt is given back. A narrower form, off by
+  default, is open in [#2655](https://github.com/eddieland/canopy/pull/2655): a run that crashed does not count there.
 - **Stage 2, a run that did nothing says so.** An `implement` that reports `done` with no branch on origin and no commit
   is recorded apart from `done` and raises attention, instead of starting again. A `resume` may rightly commit nothing.
 - **Stage 3, a repeated CI failure at one commit is one failure.** The same check failing again at a commit already

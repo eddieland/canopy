@@ -12,7 +12,7 @@ session check them first.
 ## 1. Hold new runs while the provider is down
 
 **Your decision.** Size M. Milestone M82, stage 1. [#2655](https://github.com/eddieland/canopy/pull/2655) is open and
-builds this: decide on that one first, and paste the prompt only if you close it.
+builds a narrower form, off by default, in which a run that crashed does not count: decide on that one first.
 
 ```text
 Build issue #2618 in eddieland/canopy, "Hold new runs while the runtime is failing every run the same way". I am the
@@ -129,11 +129,13 @@ whoever is working on them. Merge nothing.
 
 ## 6. Give M77 a turn signal and a strict ready list
 
-Size S. Changes a draft milestone only.
+Size S. Changes a draft milestone only. M77's first stage is being built in open PRs, #2764 to #2767, and #2767 edits the
+same file, so settle those first.
 
 ```text
 Improve the draft milestone docs/roadmap/M77-a-review-queue.md in eddieland/canopy with three ideas from other tools.
-Change only that file: build nothing. Follow AGENTS.md.
+Change only that file: build nothing. Follow AGENTS.md. First read PRs #2764 to #2767, which build its first stage:
+if one already settles an idea below, leave that idea out and say so.
 
 1. Whose turn it is, as a value signal. Gerrit keeps an "attention set" for each change: being asked for a review makes
    it your turn, replying passes the turn, a new push alone does not, and bots never hold it. The clock is how long it
@@ -145,8 +147,8 @@ Change only that file: build nothing. Follow AGENTS.md.
    https://github.com/qodo-ai/pr-agent/blob/main/docs/docs/commands/review.md
 3. Facts about the shape of the diff, worked out in code, as a fourth answer to M77's open question on whether a model
    must sort: only formatting changed, only a rename, or a sensitive path touched. Add it to stage 0's comparison. The
-   reading guide in PR #2819 (M81) plans to list generated files, pure moves, and deletions worked out in code: point to
-   it for those, and do not define them twice.
+   reading guide in docs/roadmap/M81-a-reading-guide.md plans to list generated files, pure moves, and deletions worked
+   out in code: point to it for those, and do not define them twice.
 
 Say for each whether the journal already has the data. Keep the milestone's order, its trust paragraph, and "canopy
 approves nothing". Keep it as short as it is now by tightening other lines. List the choices that are mine under Open.
