@@ -6,6 +6,7 @@ variables from `CANOPY_GIT_OBJECTS`, as `canopy-sandbox` does (`test_sandbox_wra
 """
 
 import json
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -17,15 +18,17 @@ import pytest
 from canopy.core import cards, db, hostgit, pools, treehouse
 from canopy.core.items import Item
 from canopy.core.vocab import RunStatus, TickStatus
+from canopy.infra import lock, logs, procs
 from canopy.infra.procs import SubprocessRunner
 from canopy.loop import attention
-from canopy.runs import tidy
+from canopy.runs import reconcile, tidy
 from tests.canopy.conftest import Ws
 from tests.canopy.helpers import (
     BRANCH,
     DEAD_PID,
     InlineRunner,
     in_tick,
+    inline_context,
     overseer_calls,
     pool,
     present,
@@ -346,6 +349,130 @@ def test_a_joint_run_s_objects_stay_while_one_of_its_slots_is_kept(
     ws_scenario.tick(*waits("PROJ-1"))
     assert leases(treehouse_state, ws, "web") == []
     assert not objects_of(ws_scenario.env, run.id).exists()
+
+
+def reconciles(canopy_env: CanopyEnv) -> None:
+    """Reconcile as a tick does, in this process, so a patch can end it part way."""
+    ctx = inline_context(canopy_env)
+    with in_tick(ctx.conn) as tick_id:
+        reconcile.run(ctx, logs.for_tick(tick_id))
+
+
+def let_go_of_lifelock(canopy_env: CanopyEnv, run_id: int) -> Path:
+    """Leave the file of the lifelock run `run_id`'s killed process held, which the inline runner makes none of."""
+    path = procs.lifelock(canopy_env.state_dir / "runs" / f"{run_id}.log")
+    os.close(lock.take(path))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("module", "dies_at"),
+    [(cards, "remove_answers"), (tidy, "tidy"), (treehouse, "return_slot"), (tidy, "remove_objects")],
+)
+def test_a_close_cut_short_after_the_row_closed_is_finished_by_the_next_reconcile(
+    module: object,
+    dies_at: str,
+    canopy_env: CanopyEnv,
+    git_pool: GitPool,
+    worktree_pool: tuple[Path, list[Path]],
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+) -> None:
+    """The tick that closed a killed run died in turn: nothing is left of it, and its slot goes back tidied."""
+    primary, _ = worktree_pool
+    run_id = dispatch(conn, InlineRunner())
+    slot = Path(slot_of(conn, run_id).slot_path)
+    link = (slot / ".git").read_bytes()
+    sandboxed_worker_then_kill(canopy_env, conn, run_id, slot)
+    lifelock = let_go_of_lifelock(canopy_env, run_id)
+    (slot / ".git").write_text("gitdir: /somewhere/else\n")
+    with (
+        mock.patch.object(module, dies_at, autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        reconciles(canopy_env)
+    assert present(db.get_run(conn, run_id)).status == "crashed"
+
+    reconciles(canopy_env)
+
+    assert not cards.answers_dir(canopy_env.state_dir, str(run_id)).exists()
+    assert not objects_of(canopy_env, run_id).exists()
+    assert not lifelock.exists()
+    assert (slot / ".git").read_bytes() == link
+    assert git("rev-parse", "HEAD", cwd=slot) == git_pool.remote_head("main")
+    assert_healthy(slot, primary)
+    assert all(s["status"] == "available" for s in pool(treehouse_state))
+
+
+def test_objects_kept_with_a_slot_that_could_not_be_tidied_stay(
+    canopy_env: CanopyEnv,
+    worktree_pool: tuple[Path, list[Path]],
+    conn: sqlite3.Connection,
+) -> None:
+    """The close that kept them was not cut short, so no later reconcile takes them for something left behind."""
+    assert worktree_pool
+    run_id = dispatch(conn, InlineRunner())
+    sandboxed_worker_then_kill(canopy_env, conn, run_id, Path(slot_of(conn, run_id).slot_path))
+    lifelock = let_go_of_lifelock(canopy_env, run_id)
+    with mock.patch.object(tidy, "tidy", autospec=True, return_value=False):
+        reconciles(canopy_env)
+        assert not lifelock.exists()
+        kept = sorted(objects_of(canopy_env, run_id).rglob("*"))
+        assert kept
+        for _ in range(2):
+            reconciles(canopy_env)
+        assert sorted(objects_of(canopy_env, run_id).rglob("*")) == kept
+    # Once it can be tidied they go with it.
+    reconciles(canopy_env)
+    assert not objects_of(canopy_env, run_id).exists()
+
+
+def test_the_objects_of_a_slot_treehouse_forgot_stay_after_a_close_cut_short(
+    canopy_env: CanopyEnv,
+    worktree_pool: tuple[Path, list[Path]],
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+) -> None:
+    """Moved away or on a volume not mounted, it may hold the only commits that name them: it did not go back."""
+    assert worktree_pool
+    run_id = dispatch(conn, InlineRunner())
+    sandboxed_worker_then_kill(canopy_env, conn, run_id, Path(slot_of(conn, run_id).slot_path))
+    lifelock = let_go_of_lifelock(canopy_env, run_id)
+    assert db.finish_run(conn, "runs", run_id, RunStatus.CRASHED, "{}")
+    state = json.loads(treehouse_state.read_text())
+    for listed in state["pools"].values():
+        listed["slots"] = []
+    treehouse_state.write_text(json.dumps(state))
+
+    reconciles(canopy_env)
+    assert tidy.used(objects_of(canopy_env, run_id))
+    assert not lifelock.exists()
+
+
+def test_a_slot_leased_again_since_a_close_was_cut_short_is_left_alone(
+    canopy_env: CanopyEnv,
+    worktree_pool: tuple[Path, list[Path]],
+    conn: sqlite3.Connection,
+) -> None:
+    """The dead close returned the slot, and another run works in it: only what lies beside the log is removed."""
+    assert worktree_pool
+    run_id = dispatch(conn, InlineRunner())
+    row = slot_of(conn, run_id)
+    sandboxed_worker_then_kill(canopy_env, conn, run_id, Path(row.slot_path))
+    lifelock = let_go_of_lifelock(canopy_env, run_id)
+    with (
+        mock.patch.object(tidy, "remove_objects", autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        reconciles(canopy_env)
+    again = inline_context(canopy_env).pool("repo").lease_as("operator:PROJ-2")
+    assert str(again.path) == row.slot_path
+
+    with mock.patch.object(tidy, "tidy", autospec=True) as tidied:
+        reconciles(canopy_env)
+    tidied.assert_not_called()
+    assert not objects_of(canopy_env, run_id).exists()
+    assert not lifelock.exists()
 
 
 def test_without_tidying_the_run_directory_cannot_go(
