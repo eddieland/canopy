@@ -710,3 +710,31 @@ The remedy is your runtime config's: deny a tool to an agent by name, or keep a 
 says what an agent is offered right now. Every count of tokens is an estimate, characters over four. A day runs
 midnight to midnight on the clock of the machine canopy runs on, and a run counts on the day it started, once it has
 ended. The page reads the journal alone: it starts no runtime and changes nothing.
+
+## The runs behind a figure
+
+A number on a report is a claim, and you are allowed to ask for its sources. An underlined figure, or a status chip
+with a count on it, opens the **run explorer**: the very worker and plan runs it counted, over the same days, so the
+total at the top is the number you pressed. On [the Health page](#the-health-page) that's each worker's and plan's
+count, each status, and each kind's failure rate, which opens the runs that failed.
+
+The line under the title says which runs these are, in one sentence, days included. Under it, how many matched, how
+many failed, what they cost, and a failure rate once ten have ended; before that it says `too few to say` and how many
+there are, because one failure out of two is an anecdote with a percent sign. Filter by status and the rate goes away:
+failed runs fail 100% of the time.
+
+- **Which runs**: every filter that's on, each with an X to take it off, then the whole match by status and by kind.
+  Press `failed 2` to keep those two. Take off a filter, or press a chip, and you've left the figure you came from, so
+  the line stops quoting it.
+- **Runs**: each run, newest first, 200 to a page: how it ended, what it was and why a resume ran, its ticket, the
+  repositories it held a worktree in, the model that served it, how long it took, what it cost, and when it started.
+  Its id opens its page, and its ticket's key the ticket's.
+
+The address is the whole question, so you can bookmark it, send it, or write one by hand:
+`/reports/runs?repo=web&status=failed,timeout&from=2026-10-01`. The filters are `ids`, `tickets`, `from` and `to`,
+`kind`, `status`, `repo`, `model`, `reason`, and `effort`, the size its planner gave the plan. A list takes commas and
+means any of them; two filters mean both. Leave out `ids`, `tickets`, and `from`, and you get the 30 days ending
+today, or on `to`.
+
+It holds worker and plan runs alone. A tick's, a chore's, a review's, and a task's runs have pages of their own, so
+their figures don't open here. It isn't in the nav either: you get to it by doubting something.

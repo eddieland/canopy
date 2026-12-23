@@ -1833,3 +1833,53 @@ It settles what "2026-12-22: M38, the rows one alone held" left open. Cited by M
   and for them to change (#2681). The two weeks to that day had 50 situations and one other pattern, a reply in the
   tracker that the derivation did not count, which was the derivation's mistake and is fixed (#2685).
 - The harness's `wait` ends the request on these tickets, since the overseer is no longer given them.
+
+## 2026-12-23: the reports on a journal of three years
+
+How long each report takes over a journal far larger than any real one yet, to find what stops working first.
+
+### Setup
+
+- canopy at 6a195ec95, SQLite 3.55.0, Python 3.13, a cloud machine with 4 shared cores and other work on it, so each
+  time is good to about a third.
+- The journal `python -m tests.bench.journal` writes at its full size, seed 1: 25,000 tickets, 137,818 worker and plan
+  runs that ended, 400,000 ticks, 216,000 overseer runs, 590,000 decisions, 489,000 check runs, 104,000 reviews and
+  comments, 1,025 MB. Its shape is made up, not measured. It takes 138 s to write.
+- `python -m tests.bench.reads WORKSPACE --repeat 2`: milliseconds from request to answer, cold / warm. Cold is a new
+  server with the journal out of the page cache; warm the median of two more.
+
+### Times
+
+| read | 7 days | 30 days | 366 days |
+|---|---|---|---|
+| `health` | 305 / 225 | 423 / 375 | 2,581 / 2,640 |
+| `health/summary` | 27 / 18 | 45 / 31 | 299 / 267 |
+| `ci` | 3,197 / 2,778 | 3,018 / 3,065 | 10,413 / 11,393 |
+| `ci/summary` | 2,475 / 2,715 | 3,271 / 3,278 | 7,359 / 7,017 |
+| `reviews` | 500 | 500 | 500 |
+| `reviews/summary` | 500 | 500 | 500 |
+| `plans` | 70 / 32 | 257 / 127 | 12,169 / 10,817 |
+| `plans/summary` | 49 / 32 | 164 / 126 | 9,618 / 10,480 |
+| `checklist` | 461 / 136 | 384 / 355 | 2,032 / 2,231 |
+| `checklist/summary` | 218 / 57 | 189 / 58 | 503 / 258 |
+| `connectors` | 502 / 566 | 556 / 681 | 1,192 / 1,563 |
+| `connectors/summary` | 403 / 430 | 446 / 435 | 1,036 / 1,118 |
+| `skills` | 147 / 222 | 562 / 483 | 3,822 / 3,914 |
+| `skills/summary` | 92 / 77 | 242 / 205 | 3,221 / 3,543 |
+| `tools` | 228 / 234 | 1,101 / 1,099 | 8,071 / 9,336 |
+| `tools/summary` | 125 / 125 | 452 / 399 | 5,131 / 6,185 |
+| `spend/breakdown` | 2,442 / 457 | 2,323 / 1,306 | 14,592 / 13,602 |
+
+`trials` takes 51 / 35 and `trials/summary` 35 / 27. `monthly` answers 500 for 1, 12, and 24 months.
+
+### What it found
+
+- `reviews` does not answer at all, and `monthly` with it, which reads it for each month: `_unplanned` binds a
+  parameter for every resume for feedback there ever was, and past 32,766 SQLite refuses the statement ("too many SQL
+  variables"). It counts runs, not days, so once a journal holds that many, no window answers.
+- `ci` takes 2 to 3 s over any window, however short. About 2 s of it is `tracked_prs.read`, which parses every run's
+  result there is to find the PRs it names. `reviews` and `monthly` read it too.
+- `plans` is quadratic: for each plan it looks through every run of the window's tickets. 6,400 plans take 11 s.
+- `health` scans every decision four times for the refusals of two windows, most of its time over 7 days.
+- The rest grows with its window and is served by indexes: `tools` and `skills` look up each run's rows by its id, and
+  `spend/breakdown` runs some 74 queries.

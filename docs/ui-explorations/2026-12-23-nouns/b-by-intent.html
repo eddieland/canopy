@@ -1,0 +1,802 @@
+<!doctype html>
+<!-- Model B, by intent: the sidebar says whose move is next, and a noun is a chip on a row. On the shared kit (KIT.md);
+     the paper is models/b-by-intent.md. Sections: 1 settings, 2 what the model derives, 3 the home rule, 4 rows and
+     their sentences, 5 the shell, 6 the lists, 7 routes, 8 journeys. Lines are not wrapped. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B · By intent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* One row for every list: a dot, the kind, the thing over its sentence, its wall in words, repository, when, last. */
+.b-row { position: relative; display: grid; grid-template-columns: 8px 88px minmax(0, 1fr) 196px 92px 64px 128px; column-gap: 14px; align-items: start; padding: 9px 14px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.b-row:hover { background: var(--surface-raised); }
+.k-list > .b-row:last-child { border-bottom: 0; }
+.b-row > .k-dot { margin-top: 6px; }
+.b-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; }
+.b-line1 .k-ref { flex: none; font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); }
+.b-line1 .b-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.b-new .b-title { font-weight: 600; }
+.b-line1 .k-chip { height: 18px; }
+.b-main::after { content: ''; position: absolute; inset: 0; }
+.b-main:focus-visible { outline: none; }
+.b-main:focus-visible::after { outline: 2px solid var(--ring); outline-offset: -2px; }
+.b-say { margin-top: 2px; font-size: 13px; color: var(--muted-foreground); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.b-say b { font-weight: 500; color: var(--foreground); }
+.b-up { position: relative; z-index: 1; flex: none; display: inline-flex; }
+.b-up:hover .k-chip { color: var(--foreground); }
+/* A row with a button that acts shows all that button decides: a proposal's text and a finding's detail are never cut. */
+[data-proposal] .b-line1 { align-items: baseline; }
+[data-proposal] .b-title { white-space: normal; }
+.b-row:has([data-act]) .b-say { display: block; }
+.b-wall, .b-repo { font-size: 12px; line-height: 20px; color: var(--muted-foreground); }
+.b-when { font-family: var(--mono); font-size: 12px; line-height: 20px; text-align: right; color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.b-last { position: relative; z-index: 1; display: flex; justify-content: flex-end; min-height: 20px; pointer-events: none; }
+.b-last > .k-btn, .b-last > a { pointer-events: auto; }
+.b-last > .k-btn { margin: -3px 0; }
+.b-opens { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; line-height: 20px; color: var(--foreground); }
+.b-opens .k-icon { color: var(--muted-foreground); }
+.b-cost { font-family: var(--mono); font-size: 12px; line-height: 20px; color: var(--muted-foreground); }
+.b-foot { font-size: 12.5px; color: var(--muted-foreground); display: flex; gap: 18px; flex-wrap: wrap; }
+.b-note { padding: 9px 14px; font-size: 12.5px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
+.b-band { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border: 1px solid color-mix(in oklab, var(--status-blocked) 45%, var(--border)); border-radius: var(--radius); font-size: 13px; }
+/* The sidebar: Hand over is a button, a gap before the pages about canopy itself. */
+.k-nav .b-hand { height: 34px; margin-bottom: 8px; background: var(--surface-raised); color: var(--foreground); border: 1px solid var(--border); font-weight: 500; }
+.k-nav .b-hand:hover { background: color-mix(in oklab, var(--surface-raised) 80%, var(--foreground)); }
+.b-gap { height: 14px; }
+.b-dialog { width: min(720px, calc(100vw - 48px)); }
+.b-dialog .k-textarea { min-height: 112px; }
+.b-dialog .k-label { margin-bottom: 6px; }
+.b-find { display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted-foreground); }
+.b-find:focus-within { border-color: var(--accent); }
+.b-find input { flex: 1; height: 40px; border: 0; background: transparent; outline: none; font-size: 15px; color: var(--foreground); }
+@media (max-width: 1400px) {
+  .b-row { grid-template-columns: 8px 84px minmax(0, 1fr) 124px 62px 58px 118px; column-gap: 10px; }
+  .b-wall, .b-repo { line-height: 1.45; padding-top: 1px; }
+}
+</style>
+</head>
+<body>
+<script src="demo-data.js"></script>
+<script src="kit.js"></script>
+<script>
+(() => {
+'use strict';
+const { h, ui, view, fmt } = K;
+const D = window.DEMO;
+const DAY = 86400e3;
+const ageMs = (iso) => K.now - Date.parse(iso || 0);
+const count = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+const repoOf = (url) => K.short(url);
+
+// ---- 1. The model's settings: the lists, where each uid links, and the pages the palette knows. --------------------
+// A cut has one name: the nav entry, the page's title, the home chip and Find's filter all read it from here.
+const HOMES = {
+    needs: { label: 'Needs you', href: '#/needs-you', icon: 'inbox', hint: 'What stands still until I act?' },
+    canopy: { label: 'With canopy', href: '#/with-canopy', icon: 'bot', hint: 'What is it doing, and what will it do next?' },
+    others: { label: 'With others', href: '#/with-others', icon: 'user', hint: 'Whom could I nudge?' },
+    scheduled: { label: 'Scheduled', href: '#/scheduled', icon: 'calendar-clock', hint: 'What comes back by itself, and when?' },
+    finished: { label: 'Finished', href: '#/finished', icon: 'check', hint: 'What came out of it?' },
+};
+const REVIEWS = { label: 'Reviews', href: '#/reviews', hint: "canopy's reviews of pull requests, newest first" };
+const FIND = { label: 'Find', href: '#/find', icon: 'search', hint: 'Where is that thing? I do not know its state.' };
+const IMPROVE = { label: 'Improve', href: '#/reports', icon: 'chart', hint: 'Is this paying off, and what do I change?' };
+const TROUBLE = { label: 'Troubleshoot', href: '#/workspace', icon: 'activity', hint: 'What happened in the machine?' };
+// Reports and machine pages are tabs on two pages: a new one never gets a sidebar row.
+const IMPROVE_TABS = [['home', 'Monthly report', '#/reports'], ['lessons', 'Lessons', '#/memory'], ['checklists', 'Checklists', '#/workspace/checklists'], ['spend', 'Spend', '#/reports/spend'], ['ci', 'CI', '#/reports/ci'], ['reviews', 'Who reviews', '#/reports/reviews'], ['plans', 'Plans', '#/reports/plans'], ['trials', 'Trials', '#/reports/trials'], ['skills', 'Skills and tools', '#/reports/skills']];
+const TROUBLE_TABS = [['runs', 'Runs', '#/workspace'], ['ticks', 'Ticks', '#/workspace/ticks'], ['health', 'Health', '#/reports/health'], ['connectors', 'Connectors', '#/reports/connectors'], ['worktrees', 'Worktrees', '#/workspace/worktrees'], ['sessions', 'Sessions', '#/workspace/sessions'], ['host', 'Host', '#/system']];
+const KIND = { ticket: 'ticket', task: 'task', epic: 'epic', chore: 'chore', pr: 'PR to read', exploration: 'exploration', review: 'review' };
+
+// The page of one thing keeps today's address: an address must not change with state.
+function href(uid) {
+    const [kind, ...rest] = uid.split(':');
+    const id = rest.join(':');
+    if (kind === 'ticket') return '#/tickets/' + id;
+    if (kind === 'task') return '#/tasks/' + id;
+    if (kind === 'epic') return '#/epics/' + id;
+    if (kind === 'chore') return '#/chores/' + id;
+    if (kind === 'exploration') return '#/tasks/explorations/' + id;
+    if (kind === 'pr') return '#/pull-requests/pr/' + K.enc(uid);
+    if (kind === 'review') return '#/pull-requests/reviews/' + id;
+    if (kind === 'tick') return '#/workspace/ticks/' + id;
+    if (kind === 'run') return '#/workspace/runs/' + id;
+    if (kind === 'taskrun') return `#/tasks/${K.byUid(uid).of.slice(5)}/runs/${id}`;
+    if (kind === 'chorerun') return `#/chores/${rest[0]}/runs/${rest[1]}`;
+    if (kind === 'epicrun') return `#/epics/${rest[0]}/runs/${rest[1]}`;
+    return null;
+}
+const handOver = (kind) => K.setQuery({ new: kind || '1' });
+K.configure({
+    name: 'B · By intent',
+    home: HOMES.needs.href,
+    words: { memory: ['Lessons', 'Lessons'] },
+    href,
+    pages: [
+        ...Object.values(HOMES).map((p) => ({ label: p.label, href: p.href, hint: p.hint, keywords: p === HOMES.needs ? 'attention inbox drafts proposals' : p === HOMES.scheduled ? 'chores' : p === HOMES.canopy ? 'working queue next' : '' })),
+        REVIEWS, FIND,
+        ...['ticket', 'task', 'epic', 'pr'].map((k) => ({ label: 'All ' + { ticket: 'tickets', task: 'tasks', epic: 'epics', pr: 'pull requests' }[k], href: '#/find?kind=' + k, hint: 'Find, by kind' })),
+        ...IMPROVE_TABS.map(([, label, to]) => ({ label: `Improve: ${label}`, href: to, keywords: 'reports memory' })),
+        ...TROUBLE_TABS.map(([, label, to]) => ({ label: `Troubleshoot: ${label}`, href: to, keywords: 'workspace' })),
+        { label: 'Settings', href: '#/settings' }, { label: 'Guide', href: '#/guide' },
+    ],
+    commands: [{ label: 'Hand over', hint: 'n', keywords: 'new start submit job task ticket epic review', run: () => handOver() }],
+});
+
+// ---- 2. What this model derives, on top of the kit's: asks canopy's list lacks today, each marked where it shows. ---
+// The kit rebuilds its model after each action and then calls K.render, so the additions go in at the top of a render.
+const extra = new Map();
+function derive() {
+    if (K.attention.byIntent) return;
+    extra.clear();
+    const S = K.session;
+    const add = (o) => {
+        const a = Object.assign({ finding: false, blocking: true, invented: false, derived: false, resolved: S.resolved[o.id] || null, raw: { subject: K.byUid(o.uid).ref, detail: o.text } }, o);
+        K.attentionAll.push(a);
+        if (!a.resolved) K.attention.push(a);
+        else K.events.push({ at: a.resolved.at, type: a.resolved.how === 'approved' ? 'approved' : 'dismissed', actor: 'operator', uid: a.uid, run: null, session: true, text: a.resolved.how === 'approved' ? 'approved the feedback plan' : 'left it failed', n: 0 });
+    };
+    // A feedback plan that waits and is not stale: ABC-133 to ABC-136 hold one, and the attention list says nothing.
+    for (const t of D.tickets) {
+        const plan = t.feedback_plan;
+        if (!plan || plan.stale || K.attentionAll.some((a) => a.uid === 'ticket:' + t.key && a.plan?.feedback)) continue;
+        const run = D.runs.find((r) => r.ticket_key === t.key && r.kind === 'feedback-plan');
+        add({ id: 'derived:feedback:' + t.key, uid: 'ticket:' + t.key, reason: 'plan_review', severity: 'waiting', ask: 'plan', verb: 'Approve plan', since: run.ended_at, text: `The feedback plan for ${repoOf(plan.pr_urls[0])} waits on your approval.`, plan: { feedback: true, summary: run.summary, run: 'run:' + run.id }, why: 'derived: the ticket holds a feedback plan that waits, and canopy’s list does not say so' });
+    }
+    // A task that failed asks nothing today, so nobody is told; here it is broken until the operator says otherwise.
+    for (const t of D.tasks) {
+        if (t.standing !== 'failed' || S.advice.some((x) => x.uid === 'task:' + t.id)) continue;
+        const run = t.runs_list.at(-1);
+        add({ id: 'derived:failed:task:' + t.id, uid: 'task:' + t.id, reason: 'task_failed', severity: 'failed', ask: 'failed', verb: 'Fix', since: run.ended_at, text: run.summary, run: 'taskrun:' + run.id, why: 'derived: a failed task raises nothing on canopy’s list' });
+    }
+    // An item that names a repository with no clone holds the task that waits for that repository: it is the task's.
+    for (const a of K.attentionAll.filter((x) => x.reason === 'repo_missing')) {
+        const repo = a.text.split(' ')[0];
+        const stuck = D.tasks.find((t) => t.standing === 'queued' && t.repo === repo);
+        if (!stuck) continue;
+        Object.assign(a, { uid: 'task:' + stuck.id, repo, severity: 'waiting', verb: 'Unblock', text: `Cannot start: \`${repo}\` has no clone on this machine. Run \`canopy workspace sync\`.`, joined: 'derived: canopy’s item names the repository, not the task it stops' });
+    }
+    const rank = { failed: 0, waiting: 1, other: 2 };
+    for (const list of [K.attention, K.attentionAll]) list.sort((a, b) => rank[a.severity] - rank[b.severity] || Date.parse(a.since) - Date.parse(b.since));
+    K.events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.n - a.n);
+    K.attentionOf = (uid) => K.attention.filter((a) => a.uid === uid);
+    // The kit names every PR handed over `pr:NaN`: give each the address it was handed over with.
+    for (const it of K.items.filter((x) => x.kind === 'pr' && x.raw.submitted)) {
+        const m = /([\w.-]+)\/([\w.-]+)(?:\/pull\/|#)(\d+)/.exec(it.raw.submitted.text);
+        for (const e of K.events) if (e.session && e.uid === it.uid && e.at === it.raw.submitted.at) e.uid = `pr:${m[1]}/${m[2]}#${m[3]}`;
+        Object.assign(it, { uid: `pr:${m[1]}/${m[2]}#${m[3]}`, ref: `${m[2]}#${m[3]}`, repos: [m[2]], title: `Pull request ${m[2]}#${m[3]}`, text: '', prs: [] });
+        extra.set(it.uid, it);
+    }
+    if (extra.size) {
+        const base = K.byUid;
+        K.byUid = (uid) => extra.get(uid) || base(uid);
+    }
+    for (const it of K.items) {
+        it.attention = K.attentionOf(it.uid);
+        if (it.phase && K.attentionAll.some((a) => a.uid === it.uid && a.resolved?.how === 'approved') && !/session/.test(it.phase)) it.phase = 'plan approved (this session)';
+        it.home = homeOf(it);
+        // The dot and the state chip follow the home, so a finished task with a small ask does not read "needs you".
+        if (it.home === 'needs') it.state = 'needs-you';
+        else if (it.home === 'finished') it.state = endState(it);
+        else if (it.home === 'canopy' && ['needs-you', 'waiting', 'failed'].includes(it.state)) it.state = 'queued';
+        else if (it.home === 'others') it.state = 'waiting';
+    }
+    K.attention.byIntent = true;
+}
+
+// ---- 3. The home rule: one list for each thing, the first line that is true. ---------------------------------------
+const advised = (it) => K.session.advice.some((a) => a.uid === it.uid);
+const touched = (it) => K.attentionAll.some((a) => a.uid === it.uid && a.resolved) || advised(it);
+const asked = (it) => K.attentionAll.some((a) => a.uid === it.uid && a.reason === 'needs_reviewer' && a.resolved);
+/** An ask that moves its thing to Needs you: it is broken, or it waits on the operator's word or hand. */
+const moves = (a) => a.severity !== 'other' || ['needs_reviewer', 'ready_to_merge', 'needs_author', 'multi_repo', 'unobserved_pr', 'repo_missing', 'exploration_stuck'].includes(a.reason);
+function endState(it) {
+    if (it.kind === 'ticket') return it.raw.phase === 'merged' ? 'done' : 'stopped';
+    if (it.kind === 'task') return { done: 'done', failed: 'failed' }[it.raw.standing] || 'stopped';
+    return it.state === 'stopped' ? 'stopped' : 'done';
+}
+function hasEnded(it) {
+    if (it.raw.submitted || it.raw.filed) return false;
+    if (it.kind === 'ticket') return it.raw.done;
+    if (it.kind === 'task') return ['done', 'failed', 'stopped'].includes(it.raw.standing) && !(it.raw.standing === 'failed' && advised(it));
+    if (it.kind === 'epic') return ['closed', 'stopped', 'failed'].includes(it.raw.standing);
+    if (it.kind === 'pr') return it.state === 'done';
+    if (it.kind === 'exploration') return !['open', 'stuck'].includes(it.raw.status);
+    return false;
+}
+function homeOf(it) {
+    if (it.attention.some(moves) && !(hasEnded(it) && it.attention.every((a) => a.severity === 'other'))) return 'needs';
+    if (hasEnded(it)) return 'finished';
+    if (it.kind === 'chore' || it.kind === 'exploration') return 'scheduled';
+    // docs/design/LOOP.md §7 says who acts next on each phase: these wait on CI, a person, or another ticket.
+    if (it.kind === 'ticket' && !touched(it) && ['ci_running', 'green_unreviewed', 'approved', 'blocked'].includes(it.raw.phase)) return 'others';
+    return 'canopy';
+}
+const inHome = (home) => K.items.filter((it) => it.home === home);
+const liveRun = (it) => it.runs.find((r) => r.state === 'working');
+const stoppedByYou = (it) => it.kind === 'ticket' && it.raw.start === 'stopped' && !it.raw.done;
+/** Which panel of With canopy a thing stands in. */
+function step(it) {
+    if (liveRun(it)) return 'running';
+    if (it.kind === 'epic' && it.raw.standing === 'approved' && it.children.length) return 'spread';
+    if (!touched(it) && !it.raw.submitted && !it.raw.filed && (stoppedByYou(it) || ageMs(it.since) > DAY)) return 'still';
+    return 'next';
+}
+/** Everything Needs you lists: a thing once, with its asks; then the small asks, which leave their thing at home. */
+function needRows() {
+    const things = inHome('needs').map((it) => ({ it, asks: it.attention, a: it.attention[0], group: it.attention[0].severity === 'failed' ? 'broken' : 'waiting' }));
+    const small = K.attention.filter((a) => !a.uid || K.byUid(a.uid).home !== 'needs').map((a) => ({ it: a.uid ? K.byUid(a.uid) : null, asks: [a], a, group: a.reason === 'repo_missing' ? 'waiting' : 'look' }));
+    const lessons = K.proposals.map((p) => ({ p, group: 'look' }));
+    const since = (r) => Date.parse(r.a ? r.a.since : r.p.at);
+    return [...things, ...small, ...lessons].sort((x, y) => since(x) - since(y));
+}
+
+// ---- 4. Rows, and the sentence each list says about a thing. -------------------------------------------------------
+/** The wall that matters for a thing, in words: whose text reaches it, and whether it can push. */
+function wallOf(it) {
+    if (it.kind === 'ticket') return it.private ? ['private, can push', 'A private ticket: its worker can push a branch.'] : ['public text, can push', 'Anyone who can write on the ticket reaches its worker, which can push a branch.'];
+    if (it.kind === 'task') return ['your words, can push', 'You wrote what it does. Its worker can push a branch.'];
+    if (it.kind === 'epic') return it.raw.tracker_epic ? ['tracker text, tickets push', 'Made from a tracker epic.'] : ['your words, tickets push', 'You wrote the goal. Only its tickets push.'];
+    if (it.kind === 'chore') return ['outside text, cannot push', "It reads strangers' text, so it may never write."];
+    if (it.kind === 'pr') return [it.raw.review_request || it.raw.submitted || it.runs.some((r) => r.raw.request_id != null) ? 'you asked, only reads' : 'your query, only reads', 'canopy reads the pull request and drafts a review. It never pushes to it.'];
+    return ['your question, only reads', 'It reads the sources you named and pushes nothing.'];
+}
+const kindChip = (kind) => h('span', { class: 'k-kind' }, ui.chip(KIND[kind] || kind, 'kind'));
+const homeChip = (it) => ui.chip(HOMES[it.home].label, it.home === 'needs' ? 'blocked' : 'stopped', { 'data-k': 'home-chip', title: `Its list is ${HOMES[it.home].label}` });
+const invented = () => ui.chip('invented', 'invented', { 'data-k': 'invented', title: 'Invented for this study: the demo journal has none' });
+const derived = (why) => ui.chip('derived', 'invented', { 'data-k': 'derived', title: why });
+const DERIVED_PLAN = 'derived: the ticket says its plan waits, and the demo’s list does not';
+const whyDerived = (a) => a && (a.why || a.joined || (a.derived ? DERIVED_PLAN : null));
+
+/** One row of any list. The title is the link, stretched over the row, so a verb beside it can be a button. */
+function row({ uid, to, attrs, dot, kind, ref, title, chips, say, wall, repo, when, whenTitle, last, fresh, tip }) {
+    return h('div', { class: 'b-row' + (fresh ? ' b-new' : ''), 'data-row': uid },
+        ui.stateDot(dot), kindChip(kind),
+        h('div', { style: 'min-width:0' },
+            h('div', { class: 'b-line1' }, h('span', { class: 'k-ref', text: ref }), h('a', Object.assign({ class: 'b-main b-title', href: to, 'data-uid': uid }, attrs), K.rich(title)), chips),
+            h('div', { class: 'b-say', title: tip }, typeof say === 'string' ? K.rich(say) : say)),
+        h('span', { class: 'b-wall', title: wall && wall[1], text: wall ? wall[0] : '' }),
+        h('span', { class: 'b-repo', title: repo, text: repo || '' }),
+        h('span', { class: 'b-when', title: whenTitle, text: when || '' }),
+        h('span', { class: 'b-last' }, last));
+}
+/** A thing's row: `say` is its list's sentence, `last` what stands at the right, `away` shows its home as a chip. */
+function thing(it, o = {}) {
+    return row(Object.assign({
+        uid: it.uid, to: K.href(it.uid), dot: it.state, kind: it.kind, ref: it.ref, title: it.title, attrs: { 'data-kind': it.kind, 'data-home': it.home },
+        chips: [it.parent ? h('a', { class: 'b-up', href: K.href(it.parent), title: `Part of ${it.parent}: ${K.byUid(it.parent).title}` }, ui.chip(it.parent, 'stopped')) : null, o.away ? homeChip(it) : null, it.invented ? invented() : null, o.derived ? derived(o.derived) : null],
+        say: sentence(it), wall: wallOf(it), repo: it.repos.join(' '), when: fmt.age(it.since), tip: `The journal says: ${it.phase || 'nothing'}`,
+    }, o));
+}
+const PHASE_SAYS = {
+    ready: () => 'ready to start', ci_red: (pr) => `checks fail on ${pr}; canopy fixes them next`, conflicted: (pr) => `${pr} conflicts with its base; canopy brings it in next`,
+    changes_requested: (pr) => `a reviewer asked for changes on ${pr}, and canopy has not made them`, review_findings: (pr) => `canopy's own review of ${pr} found something to fix`,
+    review_pending: (pr) => `checks pass on ${pr}, and canopy has not reviewed its newest commit`, pushed_no_pr: () => 'its branch is pushed, and no pull request is open',
+    human_replied: () => 'you answered; a worker takes it up next', needs_human: () => 'it asked a question on the ticket', plan_proposed: () => 'its plan is written',
+    ci_running: (pr) => `${pr} waits on its checks`, green_unreviewed: (pr) => `${pr} waits on a reviewer`, approved: (pr) => `${pr} is approved and waits to be merged`, blocked: () => 'it waits on another ticket',
+};
+const doing = (run) => run.raw.card?.now || (run.raw.activity?.did ? 'running ' + run.raw.activity.did : null) || { 'epic-plan': 'writing its plan', chore: 'at work; it reports when it ends', task: 'at work; it has reported nothing yet' }[run.kind] || 'at work';
+const lower = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+/** What a thing's own list says about it: the answer, or what happens next, never only a phase's word. */
+function sentence(it) {
+    const raw = it.raw;
+    const settled = K.attentionAll.filter((a) => a.uid === it.uid && a.resolved);
+    if (it.home === 'needs') return it.attention[0].text;
+    if (it.home === 'finished') return outcome(it);
+    if (raw.submitted) return it.kind === 'exploration' ? 'you opened it just now; its first round starts at the next tick' : it.kind === 'pr' ? 'you asked for a review just now; it starts at the next tick' : 'you handed it over just now; it starts at the next tick';
+    if (raw.filed) return `filed from ${raw.filed.from}'s finding just now; ${raw.filed.detail}`;
+    if (it.kind === 'chore') {
+        if (advised(it)) return 'you wrote to it just now; its next run reads that';
+        return raw.latest ? `last: ${raw.latest.summary}` : 'it has not run yet';
+    }
+    if (it.kind === 'exploration') return `${raw.brief.leading ? `leading idea: ${raw.brief.leading}` : 'no leading idea yet'}, confidence ${raw.brief.confidence}; round ${raw.rounds.at(-1)[0]} of ${raw.max_rounds}`;
+    const run = liveRun(it);
+    if (run) return doing(run);
+    if (settled.some((a) => a.resolved.how === 'answered')) return 'you answered; a worker takes it up at the next tick';
+    if (settled.some((a) => a.resolved.how === 'approved')) return it.kind === 'epic' ? 'you approved its plan; its tickets are filed next' : 'you approved its plan; its run starts at the next tick';
+    if (advised(it)) return 'you wrote to it; a run reads that at the next tick';
+    if (it.kind === 'task') return 'it starts at the next tick with a free place';
+    if (it.kind === 'pr') return 'you asked for a review; it has not started';
+    if (it.kind === 'epic') return epicStands(it);
+    if (stoppedByYou(it)) return `you stopped it, with ${it.prs[0]?.ref || 'its work'} open; canopy leaves it alone until you start it again`;
+    return (PHASE_SAYS[raw.phase] || (() => raw.phase))(it.prs[0]?.ref || 'its pull request');
+}
+function epicStands(it) {
+    const kids = it.children.map((uid) => K.byUid(uid));
+    const n = (f) => kids.filter(f).length;
+    const parts = [[n((k) => k.home === 'needs'), (x) => `${x} need${x === 1 ? 's' : ''} you`], [n((k) => k.home === 'canopy' && liveRun(k)), (x) => `${x} running`], [n((k) => k.home === 'canopy' && !liveRun(k) && step(k) === 'next'), (x) => `${x} next`], [n((k) => step(k) === 'still' && k.home === 'canopy'), (x) => `${x} standing still`], [n((k) => k.home === 'others'), (x) => `${x} with others`], [n((k) => k.home === 'finished'), (x) => `${x} finished`]];
+    return `${it.raw.entries_with_members} of ${it.raw.entries} entries have tickets; of its ${kids.length} tickets ${parts.filter(([x]) => x).map(([x, say]) => say(x)).join(', ')}`;
+}
+/** How a finished thing ended, for the filter: merged, answered, read, stopped or failed. */
+function ending(it) {
+    if (it.kind === 'ticket') return it.raw.phase === 'merged' ? 'merged' : 'stopped';
+    if (it.kind === 'pr') return 'read';
+    if (it.kind === 'task') return { done: 'answered', failed: 'failed' }[it.raw.standing] || 'stopped';
+    return it.state === 'done' ? 'answered' : 'stopped';
+}
+function outcome(it) {
+    const raw = it.raw;
+    if (it.kind === 'ticket') {
+        const said = it.runs.find((r) => r.family === 'ticket' && r.kind !== 'plan' && r.summary)?.summary;
+        return raw.phase === 'merged' ? `${it.prs.map((p) => p.ref).join(', ')} merged. ${said || ''}` : 'closed on the tracker, with nothing merged';
+    }
+    if (it.kind === 'task') {
+        const report = raw.messages.filter((m) => m.kind === 'report').at(-1)?.body;
+        const run = raw.runs_list.at(-1);
+        return raw.standing === 'stopped' ? `you stopped it${run ? ` after ${fmt.dur(run.started_at, run.ended_at)}` : ' before it ran'}` : raw.standing === 'failed' ? `failed: ${run.summary}` : (report || run?.summary || 'done').split('\n').filter(Boolean).slice(0, 3).join(' ');
+    }
+    if (it.kind === 'pr') {
+        const mine = K.reviews.filter((r) => r.pr === it.uid);
+        const r = mine.find((x) => x.draft === 'published') || mine[0];
+        return `review ${r.id} ${r.draft === 'published' ? 'published' : 'read'}: ${r.raw.summary || r.raw.note}`;
+    }
+    if (it.kind === 'epic') return `you stopped it${raw.plan ? '' : ' before it had a plan'}`;
+    return raw.brief.thinking;
+}
+const prRef = (a) => /[\w.-]+#\d+/.exec(a.text)?.[0] || 'its pull request';
+const opens = (label) => h('span', { class: 'b-opens' }, label, ui.icon('chevron-right', true));
+const cost = (it) => (it.cost ? h('span', { class: 'b-cost', title: 'What it cost', text: fmt.usd(it.cost) }) : null);
+const VERBS = { question: 'Answer', plan: 'Approve plan', drafts: 'Send replies', review: 'Read review', changed: 'Read changes' };
+/** A row of Needs you: one thing or one small ask. The verb acts at once only where the row shows all it decides. */
+function needRow(r) {
+    if (r.p) return lessonRow(r.p);
+    const { it, a, asks } = r;
+    const attrs = { 'data-attn': a.reason, 'data-severity': a.severity };
+    const more = asks.slice(1);
+    const button = (o) => ui.button(Object.assign({ size: 'sm' }, o));
+    const last = a.ask === 'failed' && a.run ? button({ label: 'Open ' + K.byUid(a.run).ref.replace(/^.* run /, 'run '), href: K.href(a.run), attrs: { 'data-k': 'open-run', 'data-uid': a.run } })
+        : a.ask === 'finding' ? button({ label: 'File a ticket', act: 'file-ticket', onClick: () => K.act.fileTicket(a.id) })
+        : opens(VERBS[a.ask] || (a.reason === 'needs_reviewer' ? 'Ask a reviewer' : a.verb));
+    const say = [K.rich(a.ask === 'finding' ? `${a.found.title}: ${a.found.detail}` : a.plan?.feedback && a.plan.summary ? `Its feedback plan for ${prRef(a)}: ${a.plan.summary.replace(/^Planned [^:]*: /, '')}` : a.text), more.length ? [/[.?!]$/.test(a.text) ? ' ' : '. ', h('b', { text: 'Also: ' + more.map((x) => (x.plan?.feedback ? 'approve its feedback plan' : x.reason === 'needs_reviewer' ? 'ask a reviewer' : lower(x.verb))).join(', ') + '.' })] : null];
+    if (!it) return row({ uid: 'workspace', to: '#/workspace/worktrees', attrs, dot: 'needs-you', kind: 'repository', ref: a.raw.subject, title: 'The workspace', say, when: fmt.age(a.since), last });
+    return thing(it, { attrs: Object.assign({ 'data-kind': it.kind }, attrs), dot: a.severity === 'failed' ? 'failed' : r.group === 'look' ? 'queued' : 'needs-you', say, when: fmt.age(a.since), whenTitle: 'How long it has waited', last, derived: asks.map(whyDerived).find(Boolean), tip: `canopy's reason: ${asks.map((x) => x.reason).join(', ')}` });
+}
+function lessonRow(p) {
+    const el = row({ uid: 'proposal:' + p.id, to: '#/memory', dot: 'queued', kind: 'lesson', ref: 'proposal ' + p.id, title: p.text, repo: p.repo || 'every one',
+        say: `A worker on ${K.byUid(p.uid).ref} proposes it. Promoted, every later run ${p.repo ? 'in ' + p.repo : ''} reads it. It lapses on ${String(p.raw.expires_at).slice(8, 10)} Oct.`,
+        wall: p.raw.private ? ['from a private ticket', 'The worker had read a private ticket when it wrote this.'] : ['from a public ticket', "The worker had read strangers' text when it wrote this: read it before you promote it."],
+        when: fmt.age(p.at), last: ui.button({ label: 'Promote', act: 'promote', size: 'sm', onClick: () => K.act.promote(p.id) }) });
+    el.dataset.proposal = p.id;
+    return el;
+}
+
+// ---- 5. The shell. Every row of the sidebar always shows: nothing unfolds. -----------------------------------------
+const LISTS = [...Object.values(HOMES), REVIEWS, FIND];
+const tabAt = (tabs, path) => tabs.find(([id, , to]) => path === to || (id === 'runs' && path === '#/workspace/runs'));
+let origin = null;
+// A jump (the rail, the palette, a hand over) comes from no list, so the thing it opens is shown under its own home.
+let jumped = false;
+document.addEventListener('click', (e) => { jumped = !!e.target.closest?.('[data-k="sidebar"] a, [data-k="palette"] a'); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter') jumped = !!e.target.closest?.('[data-k="palette"], .k-rail'); }, true);
+let fresh = new Set();
+/** The entry a page belongs to: its own, else the list the operator came from, else its thing's home. */
+function entryOf(path) {
+    const list = LISTS.find((p) => path === p.href);
+    if (list) return list;
+    if (tabAt(IMPROVE_TABS, path)) return IMPROVE;
+    if (tabAt(TROUBLE_TABS, path)) return TROUBLE;
+    if (path === '#/settings' || path === '#/guide') return null;
+    return undefined;
+}
+const plain = (path) => { try { return decodeURIComponent(path); } catch { return path; } };
+/** The thing a page is about: its own page, or a run of it. */
+const thingOn = (path) => (/^#\/workspace\/runs\/\d/.test(path) ? K.byUid(K.byUid('run:' + path.split('/').at(-1))?.of) : null) || K.items.find((it) => { const at = plain(K.href(it.uid)); return plain(path) === at || plain(path).startsWith(at + '/'); });
+function current() {
+    const { path } = K.where();
+    const own = entryOf(path);
+    return own !== undefined ? own : origin || HOMES[thingOn(path)?.home] || (/reviews\//.test(path) ? REVIEWS : TROUBLE);
+}
+const unread = () => K.reviews.filter((r) => r.raw.news && !r.raw.seen && !(K.session.readReviews || {})[r.id]);
+const justEnded = () => inHome('finished').filter((it) => ageMs(it.since) < DAY && !(K.session.seenEnded || {})[it.uid]);
+function needCounts() {
+    const rows = needRows();
+    return ['broken', 'waiting', 'look'].map((g) => rows.filter((r) => r.group === g).length);
+}
+function sidebar() {
+    const at = current();
+    const [broken, waiting, look] = needCounts();
+    const live = K.runs.filter((r) => r.state === 'working');
+    const fit = innerHeight < 880 ? 3 : 5;
+    const counts = new Map([
+        [HOMES.needs, [{ n: broken, tone: 'failed', title: 'broken' }, { n: waiting, tone: 'blocked', title: 'waiting on you' }, { n: look, tone: 'other', title: 'to look at' }]],
+        [HOMES.canopy, [{ n: live.length, tone: 'other', title: 'running now' }]],
+        [HOMES.finished, [{ n: justEnded().length, tone: 'other', title: 'ended since you last looked here' }]],
+        [REVIEWS, [{ n: unread().length, tone: 'other', title: 'new reviews to read' }]],
+        [FIND, [{ n: 'Ctrl K', tone: 'other', title: 'Jump from anywhere' }]],
+    ]);
+    const entry = (p, nav) => ui.navItem({ label: p.label, href: p.href, icon: p.icon, hint: p.hint, nav: nav || p.label, count: counts.get(p), match: () => at === p });
+    const hand = ui.navItem({ label: 'Hand over', icon: 'plus', nav: 'Hand over', hint: 'Give canopy something to do: n', count: [{ n: 'n', tone: 'other' }], href: '#', match: () => false, onClick: (e) => { e.preventDefault(); handOver(); } });
+    hand.classList.add('b-hand');
+    return [
+        h('div', { class: 'k-brand' }, h('b', { text: 'canopy' }), h('span', { text: 'mock · by intent' })),
+        ui.nav(hand, entry(HOMES.needs), entry(HOMES.canopy), entry(HOMES.others), entry(HOMES.scheduled), entry(HOMES.finished), ui.navSub({}, entry(REVIEWS)), entry(FIND), h('div', { class: 'b-gap' }), entry(IMPROVE), entry(TROUBLE)),
+        h('section', { class: 'k-rail', 'aria-label': 'Running now', 'data-k': 'running-now' },
+            h('div', { class: 'k-rail-head' }, h('span', { class: 'k-label', text: 'Running now' }), h('span', { class: 'k-mono k-muted', style: 'font-size:12px', text: live.length })),
+            live.slice(0, fit).map((r) => h('a', { class: 'k-rail-row', href: K.href(r.uid), 'data-uid': r.uid, 'data-state': r.asks ? 'needs-you' : 'working' },
+                h('span', { class: 'k-rail-top' }, ui.stateDot(r.asks ? 'needs-you' : 'working'), h('b', { text: K.byUid(r.of).ref.replace(/^chore:/, '') }), h('span', { class: r.asks ? 'k-tone-blocked' : null, text: r.asks ? 'asks you' : fmt.age(r.started) })),
+                h('span', { class: 'k-rail-under', text: doing(r) }))),
+            live.length > fit ? h('a', { class: 'k-rail-more', href: HOMES.canopy.href, text: `+${live.length - fit} more` }) : null,
+            live.length ? null : h('p', { class: 'k-muted', style: 'padding:0 10px;font-size:12px', text: 'nothing is running' })),
+        h('div', { class: 'k-side-foot' }, ui.spend({ href: '#/reports/spend' }),
+            h('div', { class: 'k-foot' }, h('span', { class: 'k-mono k-truncate', text: 'canopy ' + D.meta.version }),
+                h('div', { class: 'k-foot-links' }, ui.navItem({ label: 'Guide', href: '#/guide', icon: 'book', nav: 'Guide' }), ui.navItem({ label: 'Settings', href: '#/settings', icon: 'sliders', nav: 'Settings' })))),
+    ];
+}
+const paused = () => D.loop.paused || K.where().query.loop === 'paused';
+function header() {
+    const { path } = K.where();
+    const at = current();
+    const tab = tabAt(IMPROVE_TABS, path) || tabAt(TROUBLE_TABS, path);
+    const it = thingOn(path);
+    const run = /runs\/(\d+)$/.exec(path);
+    const leaf = tab ? tab[1] : it ? it.ref + (run ? ` run ${run[1]}` : '') : run ? 'run ' + run[1] : /reviews\/(\d+)$/.test(path) ? 'review ' + path.split('/').at(-1) : /ticks\/(\d+)$/.test(path) ? 'tick ' + path.split('/').at(-1) : /\/pr\//.test(path) ? decodeURIComponent(path.split('/').at(-1)).replace(/^pr:.*\//, '') : null;
+    return [
+        h('div', { class: 'k-crumbs' }, at ? h('a', { href: at.href }, h('b', { text: at.label })) : h('b', { text: path === '#/settings' ? 'Settings' : 'Guide' }), leaf ? [ui.icon('chevron-right', true), h('span', { text: leaf })] : null),
+        h('div', { class: 'k-head-right' }, h('a', { href: '#/workspace/ticks' }, paused() ? ui.chip('loop paused', 'blocked') : ui.chip(`loop running · tick ${D.tick.tick.id}, ${fmt.age(D.tick.tick.started_at)} ago`, 'running')), ui.chip('mock', 'stopped')),
+    ];
+}
+/** Hand over: one dialog for everything canopy can be given, over whatever page is open. `?new=` names the choice. */
+const GIVE = [
+    ['task', 'In your own words', 'What do you want done? Your own words.', 'A one-off job. canopy runs it once and tells you what it found.'],
+    ['ticket', 'A ticket', "A ticket's key, or what a new one should say", 'canopy works it through to a pull request.'],
+    ['pr', 'A PR to read', 'https://github.com/acme/web/pull/95', 'canopy reviews it and leaves you the draft. It never pushes to it.'],
+    ['epic', 'Something big', 'A goal that spans tickets', 'canopy plans it and asks you before it files a ticket.'],
+    ['exploration', 'A question to keep working on', 'A question to keep thinking about', 'canopy thinks about it once a day and tells you when its view changes. Invented for this study.'],
+];
+/** Leave the dialog for `to`, in place of its own entry in the history: Back never opens it again. */
+function leave(to) {
+    const { path, query } = K.where();
+    delete query.new;
+    const q = new URLSearchParams(query).toString();
+    location.replace(to || path + (q ? '?' + q : ''));
+}
+function dialog() {
+    const typed = document.querySelector('.b-dialog textarea')?.value || '';
+    document.querySelector('.b-overlay')?.remove();
+    const { query } = K.where();
+    if (!query.new) return;
+    const chosen = GIVE.find(([k]) => k === query.new) || GIVE[0];
+    const text = h('textarea', { class: 'k-textarea', 'data-k': 'submit-text', placeholder: chosen[2], 'aria-label': 'What you hand over' });
+    text.value = typed;
+    const note = h('p', { class: 'k-muted', style: 'font-size:12.5px', text: chosen[3] });
+    const repo = h('select', { class: 'k-select', 'data-k': 'submit-repo', 'aria-label': 'Repository' }, h('option', { value: '', text: 'no repository' }), D.meta.repos.map((r) => h('option', { value: r, text: r })));
+    const kinds = h('div', { class: 'k-choice', 'data-k': 'submit-kind', role: 'radiogroup' }, GIVE.map(([kind, label, hold, why]) => h('label', { 'data-kind': kind }, h('input', { type: 'radio', name: 'b-kind', value: kind, checked: kind === chosen[0], onChange: () => { text.placeholder = hold; note.textContent = why; text.focus(); } }), label)));
+    const send = () => {
+        const kind = kinds.querySelector('input:checked').value;
+        const said = text.value.trim();
+        const pr = /([\w.-]+)\/([\w.-]+)(?:\/pull\/|#)(\d+)/.exec(said);
+        if (kind === 'pr' && !pr) return K.toast('Paste a pull request’s link, or owner/repo#number.', 'warn');
+        const known = kind === 'pr' && `pr:${pr[1]}/${pr[2]}#${pr[3]}`;
+        // Something canopy knows already is opened, not made twice.
+        const key = kind === 'ticket' && 'ticket:' + said.toUpperCase();
+        const there = [known, key].find((x) => x && K.byUid(x));
+        jumped = true;
+        if (there) { K.toast(`canopy already has ${K.byUid(there).ref}.`); return leave(K.href(there)); }
+        const uid = K.act.submit({ kind, text: said, repo: repo.value });
+        if (!uid) return;
+        jumped = true;
+        leave(K.href(known || uid));
+        if (known) K.toast(`Handed to canopy: it reads ${pr[2]}#${pr[3]} at the next tick.`);
+    };
+    const box = h('div', { class: 'k-overlay b-overlay', 'data-k': 'hand-over', onMousedown: (e) => { if (e.target === box) leave(); } },
+        h('div', { class: 'k-palette b-dialog', role: 'dialog', 'aria-label': 'Hand over' },
+            h('div', { class: 'k-panel-head' }, h('b', { style: 'font-weight:500', text: 'Hand over to canopy' }), h('div', { class: 'k-actions' }, ui.button({ label: 'Close', size: 'sm', tone: 'ghost', onClick: () => leave() }))),
+            h('div', { class: 'k-panel-body' }, kinds, text, note, h('div', { class: 'k-inline' }, repo, h('div', { class: 'k-grow' }), ui.button({ label: 'Hand over', act: 'submit', tone: 'primary', icon: 'send', onClick: send })))));
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
+    document.body.append(box);
+    text.focus();
+}
+// Capture, so an Escape that closes the palette over the dialog leaves the dialog.
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.querySelector('.b-overlay') && !document.querySelector('[data-k="palette"]')) leave(); }, true);
+document.addEventListener('keydown', (e) => {
+    const kind = { n: '1', t: 'ticket', r: 'pr' }[e.key];
+    if (!kind || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.k-overlay') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    e.preventDefault();
+    handOver(kind);
+});
+
+// ---- 6. The lists. -------------------------------------------------------------------------------------------------
+const pageOf = (name, ...children) => h('div', { class: 'k-page k-page-wide', style: 'max-width:1460px', 'data-k': 'view', 'data-view': name }, children);
+const elsewhere = () => h('div', { class: 'b-foot' }, h('span', {}, 'Not here? ', h('a', { class: 'k-link', href: FIND.href, text: 'Find' }), ' looks in every list.'));
+/** Filters for a list: a facet's options are the values its rows hold, with their counts. Gives [bar, kept rows]. */
+function filtered(rows, query, facets) {
+    const kept = rows.filter((r) => facets.every((f) => !query[f.key] || [].concat(f.of(r)).includes(query[f.key])));
+    // An option counts what choosing it would show, the other filters kept, so no choice gives an empty list.
+    const options = (f) => {
+        const n = new Map();
+        const among = rows.filter((r) => (!f.among || f.among(r)) && facets.every((o) => o === f || !query[o.key] || [].concat(o.of(r)).includes(query[o.key])));
+        for (const r of among) for (const v of [].concat(f.of(r))) if (v) n.set(v, (n.get(v) || 0) + 1);
+        const order = f.names ? Object.keys(f.names) : [...n.keys()].sort();
+        return order.filter((v) => n.has(v) || query[f.key] === v).map((v) => ({ value: v, label: f.names ? f.names[v] : v, count: n.get(v) || 0 }));
+    };
+    return [ui.filterBar({ facets: facets.map((f) => ({ key: f.key, label: f.label, options: options(f) })), value: query }), kept];
+}
+const byKind = { key: 'kind', label: 'Kind', names: KIND, of: (it) => it.kind };
+const byRepo = { key: 'repo', label: 'Repo', of: (it) => it.repos };
+const NONE = 'Nothing here with these filters.';
+const panel = (title, rows, opts = {}) => (rows.length || opts.always ? ui.panel({ title, count: rows.length, flush: true, k: opts.k }, opts.note ? h('div', { class: 'b-note' }, opts.note) : null, ui.list(rows, opts.empty)) : null);
+
+const ASKS = { fix: 'Fix', answer: 'Answer', approve: 'Approve', replies: 'Send replies', review: 'Read a review', lesson: 'Promote', look: 'Look' };
+const askKey = (a) => ({ failed: 'fix', question: 'answer', plan: 'approve', drafts: 'replies', review: 'review' }[a.ask] || (a.reason === 'repo_missing' ? 'fix' : 'look'));
+function needsPage({ query }) {
+    const all = needRows();
+    const [bar, rows] = filtered(all, query, [
+        { key: 'ask', label: 'It asks you to', names: ASKS, of: (r) => (r.p ? ['lesson'] : [...new Set(r.asks.map(askKey))]) },
+        { key: 'repo', label: 'Repo', of: (r) => (r.p ? r.p.repo : r.it ? r.it.repos : null) },
+    ]);
+    const group = (g) => rows.filter((r) => r.group === g).map(needRow);
+    const hidden = D.hidden.map((x) => h('span', {}, `${D.hidden.length} hidden by you: `, h('a', { class: 'k-link', href: K.href('ticket:' + x.ticket_key), text: x.ticket_key }), `, until ${Number(x.until.slice(8, 10))} Oct.`));
+    return pageOf('needs-you',
+        ui.pageHead({ title: HOMES.needs.label, sub: 'What stands still until you act: broken first, then the longest wait. Every row is counted.' }),
+        all.length ? bar : null,
+        rows.length ? [panel('Broken', group('broken')), panel('Waiting on you', group('waiting')), panel('To look at', group('look'))] : ui.panel(null, ui.empty(all.length ? NONE : 'Nothing needs you.')),
+        h('div', { class: 'b-foot' }, hidden, elsewhere().firstChild));
+}
+function canopyPage({ query }) {
+    // Running is every live run, whatever its thing's home, or the panel would lie; such a row says its home.
+    const live = K.runs.filter((r) => r.state === 'working');
+    const rows = [...live.map((r) => ({ it: K.byUid(r.of), run: r, at: 'running' })), ...inHome('canopy').filter((it) => !liveRun(it)).map((it) => ({ it, at: step(it) }))];
+    const [bar, kept] = filtered(rows, query, [{ ...byKind, of: (r) => r.it.kind }, { ...byRepo, of: (r) => r.it.repos }]);
+    const at = (s) => kept.filter((r) => r.at === s);
+    const newest = live[0] || K.runs[0];
+    const stopped = paused();
+    const cap = D.loop.capacity;
+    return pageOf('with-canopy',
+        ui.pageHead({ title: HOMES.canopy.label, sub: `What canopy is doing, and what it does next without you. It last started something ${fmt.age(newest.started)} ago: ${K.byUid(newest.of).ref}.`,
+            actions: ui.button({ label: stopped ? 'Demo: loop running' : 'Demo: loop paused', size: 'sm', tone: 'ghost', attrs: { 'data-k': 'pretend-paused' }, onClick: () => K.setQuery({ loop: stopped ? null : 'paused' }) }) }),
+        stopped ? h('div', { class: 'b-band' }, ui.stateDot('needs-you'), h('span', { text: `The loop is paused. Nothing has started since ${fmt.time(newest.started)}, and nothing below Running will until you resume it.` })) : null,
+        bar,
+        kept.length ? null : ui.panel(null, ui.empty(NONE)),
+        panel('Running', at('running').map(({ it, run }) => thing(it, { dot: run.asks ? 'needs-you' : 'working', say: run.asks ? `asks you while it works: ${run.raw.card.question.ask}` : doing(run), away: it.home !== 'canopy', when: fmt.age(run.started), whenTitle: 'Started', last: h('a', { class: 'k-link', style: 'font-size:12.5px;line-height:20px', href: K.href(run.uid), 'data-k': 'open-run', 'data-uid': run.uid, text: run.ref.replace(/^.* run /, 'run ') }) })), { k: 'running-now' }),
+        panel('Spread out', at('spread').map(({ it }) => thing(it, { last: cost(it) })), { note: 'Its tickets stand in several lists, each where its own next move is.' }),
+        panel(stopped ? 'Held' : 'Next', at('next').map(({ it }) => thing(it, { last: cost(it), say: stopped ? sentence(it).replace(/at the next tick( with a free place)?/, 'once the loop runs') : sentence(it) })), { note: stopped ? 'These would start next if the loop ran.' : `Each starts when a place is free: ${count(cap.workers, 'worker')}, ${count(cap.reviews, 'review')} and ${count(cap.chores, 'chore')} at a time.` }),
+        panel('Standing still', at('still').map(({ it }) => thing(it, { last: cost(it) })), { note: 'The next move is canopy’s, and nothing is moving: untouched for a day, or stopped by you before it ended.' }),
+        elsewhere());
+}
+function othersPage({ query }) {
+    const waits = K.items.filter((it) => it.home === 'others' || (asked(it) && it.home !== 'finished'));
+    const nobody = K.attention.filter((a) => a.reason === 'needs_reviewer').map((a) => K.byUid(a.uid));
+    const holder = (it) => ({ ci_running: 'CI', blocked: 'Another ticket', approved: 'Whoever merges it' }[!asked(it) && it.raw.phase] || 'A reviewer');
+    const [bar, kept] = filtered([...waits, ...nobody], query, [byKind, byRepo]);
+    const prOf = (it) => it.prs[0]?.ref || 'its pull request';
+    const ask = (it) => ui.button({ label: 'I asked someone', act: 'asked', size: 'sm', onClick: () => { K.act.dismiss(it.attention.find((a) => a.reason === 'needs_reviewer').id); K.toast(`${prOf(it)} waits on the reviewer you asked.`); } });
+    return pageOf('with-others',
+        ui.pageHead({ title: HOMES.others.label, sub: 'What waits on somebody else: a reviewer you asked, CI, or another ticket. Longest wait first.' }),
+        waits.length + nobody.length ? bar : null,
+        waits.length ? ['A reviewer', 'CI', 'Another ticket', 'Whoever merges it'].map((who) => panel(who, kept.filter((it) => waits.includes(it) && holder(it) === who).map((it) => thing(it, { say: asked(it) ? `${prOf(it)} waits on the reviewer you asked` : sentence(it), away: it.home !== 'others', when: asked(it) ? 'now' : fmt.age(it.since) }))))
+            : ui.panel(null, ui.empty('Nobody else holds anything up now.')),
+        panel('Nobody asked yet', kept.filter((it) => nobody.includes(it)).map((it) => thing(it, { say: `checks pass on ${prOf(it)} and no reviewer is asked. Ask one, and it waits here.`, away: true, last: ask(it) }))),
+        elsewhere());
+}
+function scheduledPage({ query }) {
+    const due = (it) => Date.parse(it.schedule?.due || D.now);
+    const [bar, kept] = filtered(inHome('scheduled').sort((a, b) => due(a) - due(b)), query, [byKind]);
+    const ranAsk = (it) => K.session.advice.some((a) => a.uid === it.uid && a.text === 'Run it now.');
+    return pageOf('scheduled',
+        ui.pageHead({ title: HOMES.scheduled.label, sub: 'What comes back by itself, soonest first. A run going now is listed in With canopy too.' }), bar,
+        ui.panel({ flush: true }, ui.list(kept.map((it) => {
+            const run = liveRun(it);
+            const small = it.attention[0];
+            return thing(it, {
+                say: [ranAsk(it) ? 'you asked it to run now; it starts at the next tick' : K.rich(sentence(it)), small ? [' ', h('b', { text: small.ask === 'finding' ? `Found: ${small.found.title}.` : 'Its view changed.' })] : null, it.schedule ? h('span', { text: ` · ${it.schedule.text}` }) : null],
+                when: run ? 'now' : it.schedule && !ranAsk(it) ? fmt.until(it.schedule.due).replace(/^in /, '') : 'next tick', whenTitle: run ? 'Running now' : it.schedule ? 'Due in' : null,
+                last: run ? h('span', { class: 'b-opens k-tone-running', text: 'running' }) : it.kind === 'chore' && !ranAsk(it) ? ui.button({ label: 'Run now', act: 'run-now', size: 'sm', onClick: () => K.act.advise(it.uid, 'Run it now.') }) : cost(it),
+            });
+        }), NONE)), elsewhere());
+}
+const ENDED = { merged: 'Merged', answered: 'Answered', read: 'Reviewed', stopped: 'Stopped', failed: 'Failed' };
+function finishedPage({ query }) {
+    const all = inHome('finished').sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
+    const [bar, kept] = filtered(all, query, [{ key: 'ended', label: 'How it ended', names: ENDED, of: ending }, byKind, byRepo]);
+    const span = (from, to) => kept.filter((it) => ageMs(it.since) >= from * DAY && ageMs(it.since) < to * DAY).map((it) => thing(it, { last: cost(it), fresh: fresh.has(it.uid) }));
+    return pageOf('finished',
+        ui.pageHead({ title: HOMES.finished.label, sub: 'What came out of it, newest first. Bold rows ended since you last opened this page.' }), bar,
+        kept.length ? [panel('Last 24 hours', span(0, 1)), panel('Last 30 days', span(1, 30)), panel('Earlier', span(30, 1e5))] : ui.panel(null, ui.empty(NONE)), elsewhere());
+}
+function reviewsPage({ query }) {
+    const news = new Set(unread().map((r) => r.id));
+    const show = (rs) => rs.map((r) => { const el = ui.reviewRow(r); if (news.has(r.id)) el.querySelector('.k-meta').prepend(ui.chip('new', 'stopped')); if (r.draft === 'waiting') el.querySelector('.k-meta').lastChild.remove(); return el; });
+    const queue = K.items.filter((it) => it.kind === 'pr' && it.home === 'canopy');
+    const own = (r) => K.prs.find((p) => p.uid === r.pr)?.loop;
+    const facets = [{ key: 'whose', label: 'Whose PR', names: { others: 'Asked for', loop: 'canopy’s own' }, of: (r) => (own(r) ? 'loop' : 'others') }];
+    const [bar, kept] = filtered(K.reviews, query, facets);
+    return pageOf('reviews',
+        ui.pageHead({ title: 'Reviews', sub: 'What canopy said about pull requests: the ones you asked it to read, and its own.' }), bar,
+        query.whose === 'loop' ? null : panel('Asked for, not read yet', queue.map((it) => thing(it, {}))),
+        panel('Drafts you have not published', show(kept.filter((r) => r.draft === 'waiting'))),
+        panel('The rest', show(kept.filter((r) => r.draft !== 'waiting'))), elsewhere());
+}
+
+/** Find: every thing by kind, list and repository; with words typed, also runs, messages, decisions and sessions. */
+function findPage({ query }) {
+    const results = h('div', { class: 'k-stack' });
+    const input = h('input', { type: 'text', 'data-k': 'find-box', placeholder: 'A title, a key, a pull request, words from a run or a message', 'aria-label': 'Find', autocomplete: 'off', spellcheck: 'false' });
+    input.value = query.q || '';
+    const every = [...K.items.map((it) => ({ it, kind: it.kind, list: it.home, repo: it.repos, hay: `${it.uid} ${it.title} ${it.text} ${sentence(it)} ${it.prs.map((p) => p.ref).join(' ')}` })),
+        ...K.prs.filter((p) => p.loop).map((p) => ({ pr: p, kind: 'pr', list: K.byUid(p.ticket)?.home, repo: [p.repo], hay: `${p.ref} ${p.title}`, second: true })),
+        ...K.reviews.map((r) => ({ review: r, kind: 'review', list: null, repo: [K.prs.find((p) => p.uid === r.pr)?.repo], hay: `review ${r.id} ${r.raw.title || ''} ${r.raw.summary || ''} ${r.pr}`, second: true }))];
+    const first = (r) => !r.second || !!query.kind;
+    const facets = [{ key: 'kind', label: 'Kind', names: { ...KIND, pr: 'pull request' }, of: (r) => r.kind }, { key: 'list', label: 'List', names: Object.fromEntries(Object.entries(HOMES).map(([k, p]) => [k, p.label])), of: (r) => r.list, among: first }, { key: 'repo', label: 'Repo', of: (r) => r.repo, among: first }];
+    let bar = h('div');
+    const head = h('div', {}, bar);
+    const draw = () => {
+        const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const hit = (hay) => words.every((w) => hay.toLowerCase().includes(w));
+        // The filters count what matches the words, so none of them leads to an empty page.
+        const [next, picked] = filtered(every.filter((r) => hit(r.hay)), query, facets);
+        bar.replaceWith(next);
+        bar = next;
+        // A loop's own PR and a review stand under their thing, so they show once their kind is picked or words are typed.
+        const things = picked.filter((r) => !r.second || query.kind || words.length);
+        const rowOf = (r) => (r.review ? ui.reviewRow(r.review) : r.pr ? ui.prRow(r.pr) : thing(r.it, { last: homeChip(r.it) }));
+        const main = things.filter((r) => !r.second || query.kind);
+        const under = things.filter((r) => r.second && !query.kind);
+        const runs = words.length && !query.kind && !query.list && !query.repo ? K.runs.filter((r) => r.family !== 'review' && hit(`${r.ref} ${r.kind} ${r.of} ${r.summary || ''}`)) : [];
+        const said = words.length && !query.kind && !query.list && !query.repo ? K.events.filter((e) => ['question', 'report', 'reply', 'comment', 'note', 'decision', 'tick', 'proposal'].includes(e.type) && hit(e.text)) : [];
+        const sessions = words.length && !query.kind && !query.list && !query.repo ? D.sessions.sessions.filter((s) => hit(`${s.title} ${s.session_id}`)) : [];
+        const some = (title, xs, fn) => (xs.length ? ui.panel({ title, count: xs.length, flush: true }, ui.list(xs.slice(0, 12).map(fn)), xs.length > 12 ? h('div', { class: 'k-empty', text: `${xs.length - 12} more: type another word.` }) : null) : null);
+        results.replaceChildren(...[
+            main.length ? ui.panel({ title: 'Things', count: main.length, flush: true }, ui.list(main.map(rowOf))) : null,
+            some('Pull requests and reviews', under, rowOf), some('Runs', runs, (r) => ui.runRow(r)), some('Messages and decisions', said, (e) => ui.eventRow(e)),
+            some('Your sessions', sessions, (s) => h('a', { class: 'k-row', href: '#/workspace/sessions' }, h('span', { class: 'k-title', text: s.title }), h('span', { class: 'k-cost', text: fmt.usd(s.cost_usd) }), h('span', { class: 'k-age', text: fmt.age(s.updated_at) }))),
+        ].filter(Boolean));
+        if (!results.children.length) results.append(ui.panel(null, ui.empty('Nothing matches.')));
+    };
+    input.addEventListener('input', () => {
+        const next = Object.assign({}, K.where().query, { q: input.value });
+        if (!next.q) delete next.q;
+        const q = new URLSearchParams(next).toString();
+        // Rewritten in place, so typing neither redraws the box nor fills the history.
+        history.replaceState(null, '', location.pathname + location.search + FIND.href + (q ? '?' + q : ''));
+        draw();
+    });
+    draw();
+    queueMicrotask(() => { if (!document.querySelector('.k-overlay')) input.focus({ preventScroll: true }); });
+    return pageOf('find', ui.pageHead({ title: FIND.label, sub: 'Every thing in every list, newest first, with the list it is in. Ctrl K jumps to one from any page.' }), h('label', { class: 'b-find' }, ui.icon('search'), input), head, results);
+}
+/** A kit view under a tab strip: Improve and Troubleshoot are one page each. */
+function tabbed(tabs, id, made, opts = {}) {
+    made.prepend(ui.tabs(tabs.map(([key, label, to]) => ({ id: key, label, href: to, count: key === 'lessons' && K.proposals.length ? K.proposals.length : null })), id));
+    const title = made.querySelector('[data-k="page-title"]');
+    if (title) title.textContent = tabs.find(([key]) => key === id)[1];
+    made.querySelector('.k-pagehead .k-label')?.remove();
+    if (opts.append) made.append(opts.append);
+    return made;
+}
+const improve = (id, made, opts) => tabbed(IMPROVE_TABS, id, made, opts);
+const trouble = (id, made, opts) => tabbed(TROUBLE_TABS, id, made, opts);
+function runsPage({ query }) {
+    const FAMILY = { ticket: 'on tickets', task: 'on tasks', chore: 'on chores', review: 'reviews', epic: 'epic plans' };
+    const [bar] = filtered(K.runs, query, [{ key: 'family', label: 'Runs', names: FAMILY, of: (r) => r.family }, { key: 'state', label: 'State', names: { working: 'running', 'needs-you': 'asking you', done: 'done', failed: 'failed', stopped: 'stopped' }, of: (r) => r.state }]);
+    return trouble('runs', view.runs({ family: query.family, state: query.state }, { before: bar }));
+}
+const hostPage = () => trouble('host', h('div', { class: 'k-page' }, ui.pageHead({ title: 'Host' }), ui.panel(null, ui.empty('canopy has this page: load, memory and disk. The demo data trimmed for this study does not carry it.'))));
+const guidePage = () => h('div', { class: 'k-page' }, ui.pageHead({ title: 'Guide', sub: "A stub: the operator's documentation lives here in canopy." }), ui.panel(null, ui.empty('Not part of this study.')));
+
+/** A thing's page: its asks first, as the kit's cards, with the words and the verbs this model adds. */
+function needCards(uid) {
+    const asks = K.attentionOf(uid);
+    if (!asks.length) return null;
+    return h('div', { 'data-part': 'needs', 'data-k': 'needs' }, h('div', { class: 'k-label', style: 'margin-bottom:8px', text: asks.some(moves) && K.byUid(uid).home === 'needs' ? 'Needs you' : 'For you to look at' }), asks.map((a) => {
+        const card = ui.need(a);
+        const why = a.why || a.joined;
+        if (why) card.querySelector('.k-need-head').append(ui.chip(why, 'invented', { 'data-k': 'derived' }));
+        const settle = (label, said) => {
+            card.querySelector('.k-need-actions [data-act="dismiss"]')?.remove();
+            const at = card.querySelector('.k-need-actions') || card.querySelector('.k-need-body').appendChild(h('div', { class: 'k-need-actions' }));
+            at.append(ui.button({ label, act: 'settle', onClick: () => { K.act.dismiss(a.id); K.toast(said); } }));
+        };
+        if (a.reason === 'needs_reviewer') settle('I asked someone', 'It waits on the reviewer you asked: see With others.');
+        if (a.reason === 'repo_missing') settle('I ran it', `${a.repo} has a clone now, so the task can start.`);
+        if (a.reason === 'task_failed') settle('Leave it failed', 'It is in Finished, as failed. A reply below runs it again instead.');
+        return card;
+    }));
+}
+function itemPage(uid) {
+    const it = K.byUid(uid);
+    if (!it || !it.kind || it.family) return view.item(uid);
+    const parts = it.kind === 'exploration' ? (it.raw.submitted ? ['head', 'thread'] : ['head', needCards, 'children', 'facts']) : ['head', needCards, 'about', 'children', 'thread', 'facts'];
+    const made = view.item(uid, { parts });
+    const chip = homeChip(it);
+    made.querySelector('.k-eyebrow .k-chip[data-tone]:not([data-tone="kind"])').replaceWith(h('a', { href: HOMES[it.home].href, title: `Go to ${HOMES[it.home].label}` }, chip));
+    return made;
+}
+
+// ---- 7. Routes. Old addresses redirect, as models/b-by-intent.md lists them. ----------------------------------------
+const REDIRECT = { '#/': '#/needs-you', '#/attention': '#/needs-you', '#/tickets': '#/find?kind=ticket', '#/tasks': '#/find?kind=task', '#/epics': '#/find?kind=epic', '#/search': '#/find', '#/pull-requests': '#/find?kind=pr', '#/pull-requests/reviews': '#/reviews', '#/pull-requests/drafts': '#/needs-you?ask=replies', '#/chores': '#/scheduled', '#/workspace/runs': '#/workspace', '#/reports/checklist': '#/workspace/checklists', '#/reports/tools': '#/reports/skills' };
+const kitRender = K.render;
+let lastPath = null;
+K.render = function (opts) {
+    let { path, query } = K.where();
+    if (REDIRECT[path]) {
+        const [to, q] = REDIRECT[path].split('?');
+        const rest = new URLSearchParams(Object.assign(Object.fromEntries(new URLSearchParams(q || '')), query)).toString();
+        history.replaceState(null, '', location.pathname + location.search + to + (rest ? '?' + rest : ''));
+        path = to;
+    }
+    derive();
+    const own = entryOf(path);
+    if (own) origin = own;
+    else if (own === undefined && (!origin || (jumped && path !== lastPath))) origin = HOMES[thingOn(path)?.home] || null;
+    jumped = false;
+    const S = K.session;
+    // What the operator has now seen: a finished thing once its page is opened, a review once it is read.
+    if (path === HOMES.finished.href && lastPath !== path) {
+        fresh = new Set(justEnded().map((it) => it.uid));
+        S.seenEnded = Object.assign({}, S.seenEnded, Object.fromEntries([...fresh].map((uid) => [uid, true])));
+    }
+    const read = /^#\/pull-requests\/reviews\/(\d+)$/.exec(path);
+    if (read) S.readReviews = Object.assign({}, S.readReviews, { [read[1]]: true });
+    lastPath = path;
+    kitRender(opts);
+    dialog();
+    const [broken, waiting] = needCounts();
+    if (broken + waiting) document.title = `(${broken + waiting}) ${document.title}`;
+};
+// The kit's palette says a thing's state; here a hit says which list the thing is in.
+new MutationObserver(() => {
+    for (const el of document.querySelectorAll('.k-pal-row[data-type="item"] .k-hint')) {
+        const it = K.byUid(el.parentElement.dataset.uid);
+        const said = it && `${KIND[it.kind]} · ${HOMES[it.home].label}`;
+        if (said && el.textContent !== said) el.textContent = said;
+    }
+}).observe(document.body, { childList: true, subtree: true });
+
+K.frame({ sidebar, header });
+K.router({
+    '#/needs-you': needsPage,
+    '#/with-canopy': canopyPage,
+    '#/with-others': othersPage,
+    '#/scheduled': scheduledPage,
+    '#/finished': finishedPage,
+    '#/reviews': reviewsPage,
+    '#/find': findPage,
+    '#/tickets/:key': ({ key }) => itemPage('ticket:' + key),
+    '#/tasks/explorations/:id': ({ id }) => itemPage('exploration:' + id),
+    '#/tasks/:id': ({ id }) => itemPage('task:' + id),
+    '#/tasks/:id/runs/:run': ({ run }) => view.run('taskrun:' + run),
+    '#/epics/:id': ({ id }) => itemPage('epic:' + id),
+    '#/epics/:id/runs/:run': ({ id, run }) => view.run(`epicrun:${id}:${run}`),
+    '#/chores/:name': ({ name }) => itemPage('chore:' + name),
+    '#/chores/:name/runs/:id': ({ name, id }) => view.run(`chorerun:${name}:${id}`),
+    '#/pull-requests/pr/:uid': ({ uid }) => (K.byUid(uid)?.kind ? itemPage(uid) : view.pr(uid)),
+    '#/pull-requests/reviews/:id': ({ id }) => view.review(id),
+    '#/memory': () => improve('lessons', view.memory()),
+    '#/workspace/checklists': () => improve('checklists', view.checklists(), { append: ui.panel('How workers answered', ui.empty('canopy has this report; the demo data trimmed for this study does not carry it.')) }),
+    '#/reports': () => improve('home', view.reports()),
+    '#/reports/health': () => trouble('health', view.reports('health')),
+    '#/reports/connectors': () => trouble('connectors', view.reports('connectors')),
+    '#/reports/:page': ({ page }) => (IMPROVE_TABS.some(([id]) => id === page) ? improve(page, view.reports(page)) : ui.empty('No such report.')),
+    '#/workspace': runsPage,
+    '#/workspace/runs/:id': ({ id }) => view.run('run:' + id),
+    '#/workspace/ticks': () => trouble('ticks', view.ticks()),
+    '#/workspace/ticks/:id': ({ id }) => view.tick(id),
+    '#/workspace/worktrees': () => trouble('worktrees', view.worktrees()),
+    '#/workspace/sessions': () => trouble('sessions', view.sessions()),
+    '#/system': hostPage,
+    '#/settings': () => view.settings(),
+    '#/guide': guidePage,
+}, (path) => h('div', { class: 'k-page' }, ui.pageHead({ title: 'No such page' }), ui.panel(null, ui.empty(`Nothing lives at ${path}.`))));
+
+// ---- 8. The twelve journeys, counted by the rulings in NOTES.md: Needs you is a concept, as Attention is. -----------
+K.hud({
+    J1: { steps: [{ click: 'a[data-attn="awaiting_reply"][data-uid="ticket:ABC-102"]' }, { type: 'Blue, to match the toolbar.', into: '[data-k="answer-box"]' }, { click: '[data-act="answer"]' }], concepts: ['Needs you', 'ticket', 'question'] },
+    J2: { steps: [{ click: 'a[data-attn="plan_review"][data-uid="ticket:ABC-105"]' }, { click: '[data-act="approve-plan"]' }], concepts: ['Needs you', 'ticket', 'plan'] },
+    J3: { steps: [{ click: '[data-row="ticket:ABC-100"] [data-k="open-run"][data-uid="run:40"]' }], concepts: ['Needs you', 'ticket', 'run'] },
+    J4: { steps: [{ click: 'a[data-attn="drafts_waiting"]' }, { click: '[data-act="send-drafts"]' }], concepts: ['Needs you', 'ticket', 'draft', 'pull request'] },
+    J5: { steps: [{ click: 'a[data-attn="review_waiting"]' }, { click: '[data-act="publish-review"]' }], concepts: ['Needs you', 'pull request', 'review', 'draft'] },
+    J6: { steps: [{ click: '[data-nav="Hand over"]' }, { type: 'Find the slowest test in web and say why it is slow.', into: '[data-k="submit-text"]' }, { click: '[data-act="submit"]' }], concepts: ['Hand over', 'in your own words (the kind)'] },
+    J7: { steps: [{ click: '[data-nav="Finished"]' }, { click: 'a[data-uid="task:5"]' }], concepts: ['Finished', 'task'] },
+    J8: { steps: [{ click: '[data-row="chore:deps"] [data-act="file-ticket"]' }], concepts: ['Needs you', 'chore', 'finding', 'ticket'] },
+    J9: { steps: [{ click: '[data-nav="With canopy"]' }, { click: 'a[data-uid="epic:1"]' }], concepts: ['With canopy', 'epic'] },
+    J10: { steps: [], concepts: ['Running now (the rail)', 'run', 'spend'] },
+    J11: { steps: [{ click: '[data-proposal="5"] [data-act="promote"]' }], concepts: ['Needs you', 'proposal', 'lesson'] },
+    J12: { steps: [{ click: 'a[data-attn="epic_changed"][data-uid="ticket:ABC-107"]' }], concepts: ['Needs you', 'ticket', 'epic', 'plan'] },
+});
+})();
+</script>
+</body>
+</html>
