@@ -232,7 +232,8 @@ def test_done_is_a_claim_that_the_stopping_rule_is_met_with_the_briefs_final_ver
     final = "a round that concludes writes the conclusion into the brief: send the whole brief with `done`"
     met = report("done", rule_met=True, conclusion="It is a.", refutation=held)
     assert refusal(met, SECOND_ROUND) == final
-    assert refusal(met.model_copy(update={"brief": FIRST}), SECOND_ROUND) == final
+    same = "`done` carries a brief that differs from the one in force: put the conclusion at the top of `thinking`"
+    assert refusal(met.model_copy(update={"brief": FIRST}), SECOND_ROUND) == same
     assert refusal(met.model_copy(update={"brief": SURER}), SECOND_ROUND) is None
     # The final version is held to the brief's rules as any revision is.
     dropped = brief("It is a.", leading="a", candidates=[candidate("a")])
