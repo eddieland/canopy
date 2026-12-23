@@ -249,9 +249,10 @@ class Report(_Part):
             if lost := [ref for ref in question.about if ref not in known]:
                 raise ValueError(f"a question is about {lost[0]}, and the brief has no such item")
         if (count := words(self)) > MAX_WORDS:
+            each = ", ".join(f"{name} {n}" for name in type(self).model_fields if (n := words(getattr(self, name))) > 1)
             raise ValueError(
-                f"it is {count} words long, and must be read in ten minutes: cut it to {MAX_WORDS}, dropping the "
-                "items that matter least or moving what explains into `detail`, which does not count",
+                f"it is {count} words long ({each}), and must be read in ten minutes: cut it to {MAX_WORDS}, dropping "
+                "the items that matter least or moving what explains into `detail`, which does not count",
             )
         return self
 
@@ -286,21 +287,17 @@ def items(report: Report) -> Iterator[tuple[str, Item]]:
             yield f"{letter}{number}", item
 
 
-def words(report: Report) -> int:
-    """How many words of `report` are shown before anything is asked of it: all but each `detail`, quotes counted.
+def words(value: object) -> int:
+    """How many words a report, or a part of one, shows before anything is asked: all but `detail`, quotes counted.
 
     Returns:
         The count, without canopy's own few words of layout.
     """
-
-    def count(value: object) -> int:
-        if isinstance(value, BaseModel):
-            return sum(count(getattr(value, name)) for name in type(value).model_fields if name != "detail")
-        if isinstance(value, str):
-            return len(value.split())
-        return sum(count(v) for v in value) if isinstance(value, Sequence) else 0
-
-    return count(report)
+    if isinstance(value, BaseModel):
+        return sum(words(getattr(value, name)) for name in type(value).model_fields if name != "detail")
+    if isinstance(value, str):
+        return len(value.split())
+    return sum(words(v) for v in value) if isinstance(value, Sequence) else 0
 
 
 def check(report: BaseModel, environ: Mapping[str, str]) -> str | None:
