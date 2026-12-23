@@ -229,32 +229,56 @@ def signature(note: str) -> str:
     return note
 
 
-def _changes(conn: sqlite3.Connection, now: datetime, days: int) -> Changes:
-    start, end = spend.window(now, days)
-    since = db.format_time(start)
-    earlier, _ = spend.window_before(since, days * BEFORE)
-    before, after = _span(earlier, start), _span(start, end)
+def compared(
+    conn: sqlite3.Connection,
+    before: Span,
+    after: Span,
+    *,
+    count_new: bool = True,
+) -> Sequence[Figure]:
+    """Read every figure in two windows that meet, and test them all together.
+
+    Args:
+        conn: The journal, in a snapshot.
+        before: The earlier window, which ends where `after` starts.
+        after: The later window.
+        count_new: Whether a failure the days before had none of is counted, by the rule for a new one, rather than
+            tested as one seen before is: right where the days before are many more, not where both sides are as long.
+
+    Returns:
+        Those that moved, the surest first, then those that did not, then those too thin to say.
+    """
     drawn = [
         *_from_runs(conn, before, after),
         *_from_landed(conn, before, after),
         _answer_wait(conn, before, after),
-        *_failures(conn, before, after),
+        *_failures(conn, before, after, count_new=count_new),
     ]
     # A kind or a reason with no run on either side is nothing to compare, such as plans where the policy asks for none.
     drawn = [f for f in drawn if (f.kind is None and f.reason is None) or _seen(f)]
-    judged = _judged(drawn)
     order = list(Verdict)
-    return Changes(
-        days=days,
-        before=before,
-        after=after,
-        figures=sorted(judged, key=lambda f: (order.index(f.verdict), -f.score if f.verdict is Verdict.MOVED else 0)),
+    return sorted(
+        _judged(drawn),
+        key=lambda f: (order.index(f.verdict), -f.score if f.verdict is Verdict.MOVED else 0),
     )
 
 
-def _span(start: datetime, end: datetime) -> Span:
+def span(start: datetime, end: datetime) -> Span:
+    """The window from one local midnight to another.
+
+    Returns:
+        Its days, and the journal times it is read between.
+    """
     first, after = start.astimezone().date(), end.astimezone().date()
     return Span(first, after - timedelta(days=1), db.format_time(start), db.format_time(end))
+
+
+def _changes(conn: sqlite3.Connection, now: datetime, days: int) -> Changes:
+    start, end = spend.window(now, days)
+    since = db.format_time(start)
+    earlier, _ = spend.window_before(since, days * BEFORE)
+    before, after = span(earlier, start), span(start, end)
+    return Changes(days=days, before=before, after=after, figures=compared(conn, before, after))
 
 
 def _seen(figure: Figure) -> bool:
@@ -565,15 +589,17 @@ class _Noted:
 # each new one, counted and not tested: the days before have none of it, and the window has it on at least
 # `SIGNATURE_TICKETS` tickets, since one ticket fails the same way over again.
 # An agent's own words are left out, as the health report's causes leave them: no two of them are alike.
-def _failures(conn: sqlite3.Connection, before: Span, after: Span) -> Iterable[Figure]:
+def _failures(conn: sqlite3.Connection, before: Span, after: Span, *, count_new: bool) -> Iterable[Figure]:
     was, now = _signatures(conn, before), _signatures(conn, after)
     ended = [_ended(conn, span) for span in (before, after)]
     n, m = (sum(side.values()) for side in ended)
     sides = [Side(n=count, of=Behind(count, statuses=ENDED) if count else None, hits=0) for count in (n, m)]
-    for key, earlier in was.items():
-        lately = now.get(key, ())
+    for key in was if count_new else dict.fromkeys((*was, *now)):
+        earlier, lately = was.get(key, ()), now.get(key, ())
         if len(earlier) + len(lately) >= KNOWN_RUNS:
             yield _known_failure(earlier, lately, ended, key[0])
+    if not count_new:
+        return
     none = Figure(metric=Metric.NEW_FAILURE, before=sides[0], after=sides[1], lower_better=True)
     new = {
         key: runs
