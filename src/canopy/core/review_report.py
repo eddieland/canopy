@@ -425,7 +425,11 @@ def _window(
         .order_by("created_at DESC, id DESC")
         .all(conn)
     )
-    plan_prs = records.select(records.FeedbackPlanPr).where_in("plan_id", [p.id for p in plans]).all(conn)
+    plan_prs = (
+        records.select(records.FeedbackPlanPr)
+        .where("plan_id IN (SELECT value FROM json_each(?))", json.dumps([p.id for p in plans]))
+        .all(conn)
+    )
     plan_runs = _plan_runs(conn, plans)
     review_runs = _review_runs(conn, since, until)
     dismissals = _dismissals(conn, since, until)
@@ -445,10 +449,11 @@ def _window(
     for found in gone_ahead.values():
         found.sort(key=lambda a: db.parse_time(a.at))
     answering = [u for u in unplanned if _within(u.run.started_at, since, until)]
+    read = {row.pr_url for row in plan_prs} | {url for u in answering for url in u.prs}
     checks: dict[str, list[records.ObservedCheckRun]] = {}
     for run in (
         records.select(records.ObservedCheckRun)
-        .where_in("pr_url", sorted({row.pr_url for row in plan_prs} | {url for u in answering for url in u.prs}))
+        .where("pr_url IN (SELECT value FROM json_each(?))", json.dumps(sorted(read)))
         .order_by("observed_at, run_id")
         .all(conn)
     ):
@@ -726,7 +731,12 @@ def _unplanned(
     )
     runs = records.fetch_all(conn, _Resume, query)
     leased: dict[int, set[str]] = {}
-    for slot in records.select(records.RunSlot).where_in("run_id", [r.id for r in runs]).all(conn):
+    # Every such run there ever was, which may be many: one parameter, not one each.
+    slots = records.select(records.RunSlot).where(
+        "run_id IN (SELECT value FROM json_each(?))",
+        json.dumps([r.id for r in runs]),
+    )
+    for slot in slots.all(conn):
         if slot.repo is not None:
             leased.setdefault(slot.run_id, set()).add(slot.repo)
     by_ticket: dict[str, list[tracked_prs.TrackedPr]] = {}
