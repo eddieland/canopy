@@ -181,3 +181,7 @@ From the inventory and the history; `INVENTORY.md` has the detail.
 - 05:03 All six prototypes built and checked, 20 to 23 steps, 36 or 37 concepts: **the counts do not separate the
   models.** Three judges now use and rank them; the two best get a second round.
 - `JOURNEYS.md` is written by a script from `journeys/*.json`.
+- 05:08 Three judges used all seven. Rankings, best first: **F, A, today, C, D, E, B** (a busy day); **A, B, F, E, C, D,
+  today** (a newcomer, or back after ten days); **F, D, A, today, C, B, E** (a year on). So F and A get the second round:
+  deepened, attacked by a critic who has not seen them, settled. All three would change today's sidebar, two of them
+  to F; the third would build one list, and calls F's sidebar the safe first step.
