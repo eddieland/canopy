@@ -1445,6 +1445,16 @@ def test_a_pr_that_changes_more_paths_than_its_line_names_is_marked_so(github: t
     assert line["checks"] == {"passed": 0, "failed": 0, "pending": 0}
 
 
+def test_a_path_too_long_to_name_whole_is_cut_and_the_line_marked_so(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.pulls["acme", "api", 7] = Pull(node="PR_7", files=["src/" + "x" * 4000, "src/a.py"])
+    fake.searches["is:pr"] = [PR]
+    code, lines, _ = read(url, {"watch": "is:pr"})
+    assert code == 0
+    assert [len(path) for path in lines[0]["paths"]] == [500, len("src/a.py")]
+    assert lines[0]["paths_complete"] is False
+
+
 def test_a_watched_pr_github_does_not_return_is_left_off_and_the_rest_are_printed(github: tuple[Fake, str]) -> None:
     fake, url = github
     gone = "https://github.com/acme/api/pull/8"
@@ -1552,6 +1562,90 @@ def test_canopy_records_every_line_it_prints(github: tuple[Fake, str], canopy_en
     ]
     branches = records.fetch_all(conn, records.ObservedBranch, sql.select("*").from_("observed_branches"))
     assert sorted((b.repository, b.name) for b in branches) == [("api", "agent/PROJ-1"), ("api", "agent/PROJ-2")]
+
+
+def test_canopy_records_a_watchs_prs_and_drops_one_the_watch_no_longer_returns(
+    github: tuple[Fake, str],
+    canopy_env: CanopyEnv,
+) -> None:
+    fake, url = github
+    other = "https://github.com/acme/api/pull/8"
+    fake.pulls["acme", "api", 7] = Pull(
+        node="PR_7",
+        author="dana",
+        requested=["me", "acme/maps"],
+        reviews=[Review("PRR_1", 1, "bo", "APPROVED", commit=HEAD)],
+        files=["billing/charge.py"],
+        additions=12,
+        contexts=[run("test")],
+    )
+    fake.pulls["acme", "api", 8] = Pull(node="PR_8", draft=True)
+    fake.searches["is:pr"] = [PR, other]
+    conn = canopy_env.journal()
+    canopy_env.append_user('[review.watch]\nquery = "is:pr"\naccounts = ["me"]\n')
+    loaded = config.load(canopy_env.root, canopy_env.user_file)
+
+    def watching() -> observe.Observed:
+        source = config.Source(kind="vcs", cmd="canopy-connect-github")
+        return observe.observe(
+            conn,
+            loaded,
+            InProcess(url),
+            source,
+            observe.Request(watch="is:pr"),
+            log=logs.for_tick(None),
+        )
+
+    found = watching()
+    assert (found.status, found.missed, found.recorded) == (ConnectorRunStatus.OK, None, {"watched": 2})
+    rows = {w.url: w for w in records.select(records.WatchedPr).all(conn)}
+    assert rows.keys() == {PR, other}
+    watched = rows[PR]
+    assert (watched.author, watched.head_sha, watched.additions, watched.checks_passed) == ("dana", HEAD, 12, 1)
+    assert json.loads(watched.requested) == ["me", "acme/maps"]
+    assert json.loads(watched.reviews) == [{"author": "bo", "state": "approved", "commit": HEAD}]
+    assert json.loads(watched.paths) == ["billing/charge.py"]
+    assert not records.exists(conn, sql.select("1").from_("observed_prs")), "a watched PR is not a followed one"
+
+    fake.searches["is:pr"] = [PR]
+    fake.fail["Watched"] = "refuse"
+    found = watching()
+    assert found.status is ConnectorRunStatus.PARTIAL
+    assert found.missed is not None
+    assert "1 watched PR" in found.missed
+    assert [w.url for w in records.select(records.WatchedPr).all(conn)] == [PR], "kept, as it was last read"
+
+    fake.searches["is:pr"] = list[str]()
+    del fake.fail["Watched"]
+    assert watching().status is ConnectorRunStatus.OK
+    assert not records.select(records.WatchedPr).exists(conn)
+
+    fake.fail["Search"] = "refuse"
+    assert watching().missed == "did not read the watch whole"
+
+
+def test_a_watched_prs_file_name_that_holds_a_line_separator_leaves_it_watched(
+    github: tuple[Fake, str],
+    canopy_env: CanopyEnv,
+) -> None:
+    """The reader ends a line with a newline alone, and prints every other character a file's name holds as it is."""
+    fake, url = github
+    odd = "billing/a\N{LINE SEPARATOR}b\N{NEXT LINE}c\N{PARAGRAPH SEPARATOR}.py"
+    fake.pulls["acme", "api", 7] = Pull(node="PR_7", files=[odd])
+    fake.searches["is:pr"] = [PR]
+    canopy_env.append_user('[review.watch]\nquery = "is:pr"\naccounts = ["me"]\n')
+    conn = canopy_env.journal()
+    found = observe.observe(
+        conn,
+        config.load(canopy_env.root, canopy_env.user_file),
+        InProcess(url),
+        config.Source(kind="vcs", cmd="canopy-connect-github"),
+        observe.Request(watch="is:pr"),
+        log=logs.for_tick(None),
+    )
+    assert (found.status, found.recorded) == (ConnectorRunStatus.OK, {"watched": 1})
+    [row] = records.select(records.WatchedPr).all(conn)
+    assert json.loads(row.paths)[0].startswith("billing/a")
 
 
 def test_endpoints_are_github_coms_api_host_or_the_servers_own() -> None:
