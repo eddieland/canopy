@@ -1445,6 +1445,16 @@ def test_a_pr_that_changes_more_paths_than_its_line_names_is_marked_so(github: t
     assert line["checks"] == {"passed": 0, "failed": 0, "pending": 0}
 
 
+def test_a_path_too_long_to_name_whole_is_cut_and_the_line_marked_so(github: tuple[Fake, str]) -> None:
+    fake, url = github
+    fake.pulls["acme", "api", 7] = Pull(node="PR_7", files=["src/" + "x" * 4000, "src/a.py"])
+    fake.searches["is:pr"] = [PR]
+    code, lines, _ = read(url, {"watch": "is:pr"})
+    assert code == 0
+    assert [len(path) for path in lines[0]["paths"]] == [500, len("src/a.py")]
+    assert lines[0]["paths_complete"] is False
+
+
 def test_a_watched_pr_github_does_not_return_is_left_off_and_the_rest_are_printed(github: tuple[Fake, str]) -> None:
     fake, url = github
     gone = "https://github.com/acme/api/pull/8"
