@@ -117,7 +117,7 @@ class Where(result.Where):
 class Given(BaseModel):
     """The brief as its second reader is given it: each thing it says, by the name a verdict is on."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
 
     #: Each sentence of the summary, `S1` the first.
     summary: Mapping[str, str]
