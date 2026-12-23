@@ -33,8 +33,8 @@ instead of continuing.
 | `INVENTORY.md` | every noun the operator meets | done: 141 nouns |
 | `PRIOR_ART.md` | how other tools collapsed or split nouns, with links | done: 11 pages opened, the rest marked (from search) |
 | `demo-data.js` | the mock journal's API at 6a195ec, trimmed | done |
-| `kit.css`, `kit.js`, `KIT.md`, `verify.mjs` | what every prototype shares | an agent is building it |
-| `0-today.html` | the baseline: today's sidebar on the kit | with the kit |
+| `kit.css`, `kit.js`, `KIT.md`, `verify.mjs` | what every prototype shares | done |
+| `0-today.html` | the baseline: today's sidebar on the kit | done: 23 steps, 37 concepts, 11 entries showing, 28 in all |
 | `a-…html` to `e-…html` | one clickable prototype per model | not started |
 | `models/*.md` | each model: definition, where every noun goes, journeys, the case against | not started |
 | `JOURNEYS.md` | ten daily journeys walked through each model, steps and concepts counted | not started |
@@ -75,10 +75,11 @@ Weekly: J11 promote a lesson a worker proposed. J12 find why canopy did not star
 Counting: a step is one click, one key chord, or one typed query. A concept is a noun the operator must already know
 to choose that path.
 
-## What each model's agent delivers
+## What each model's agents deliver
 
-One fresh agent per model, briefed in a paragraph. It reads this file, `KIT.md`, `INVENTORY.md` and `PRIOR_ART.md`,
-then writes two files and nothing else:
+Three fresh agents per model, one after another, each briefed in a paragraph: a designer writes the paper (file 2), a
+critic attacks it, and a builder makes the prototype (file 1) and changes the paper where the critic was right. Files:
+`a-one-work`, `b-by-intent`, `c-timeline`, `d-behind-search`, `e-by-subject`.
 
 1. `<letter>-<name>.html`: the clickable prototype on the kit, copied from `0-today.html` and reshaped. Its
    `paths` hold the shortest honest path for each of the twelve journeys, and `node verify.mjs <file> --shots`
@@ -91,14 +92,14 @@ then writes two files and nothing else:
    - **What changes in truth**: which merges are only presentation, and which would need the journal, the CLI,
      the config or the prompts to change. Name the tables, commands and keys.
    - **Long-term explorations**: where the other session's new noun lives, and what a second new noun would cost.
-   - **Journeys**: the table `verify.mjs` printed, beside the baseline's, and a sentence on each journey that got
-     longer.
+   - **Journeys**: all twelve, step by step, with steps and concepts counted by hand and the ones that got longer than
+     today's called out. The builder replaces the counts with what `verify.mjs` printed.
    - **Renames and redirects**: every old URL, CLI command and config key the model renames, and what keeps the old
      one working.
    - **The case against**, written honestly by the model's own author: the three ways this fails the operator.
 
-A critic, a different agent, then attacks the model and appends **The critic** to that file. The author does not
-answer in the file; the lead weighs both.
+The critic appends **The critic**. The builder appends **Changed after the critic**: what it changed and what it
+did not accept, with why. The lead weighs all three.
 
 ## Evidence every model must face
 
@@ -136,3 +137,9 @@ From the inventory and the history; `INVENTORY.md` has the detail.
 - 04:14 The workflow finished: 19 of 19 agents. Three agents running: the kit, `INVENTORY.md`, `PRIOR_ART.md`.
 - Next: check and commit the two documents, open the draft PR, then one fresh agent per model once the kit passes.
 - 04:20 `INVENTORY.md` and `PRIOR_ART.md` committed; draft PR eddieland/canopy#2817 open, CI green on the first push.
+- 04:21 Workflow for the five paper designs and their critics started (`models/*.md`).
+- 04:27 Kit and baseline done and re-verified. **Today already wins on steps** (23 over twelve journeys): the attention
+  list with its actions inline does that. A model has to win on concepts and on the size of the sidebar.
+- Kit limits to say in the README: ABC-105's attention row and ABC-107's hold are derived, not the mock's own; seven of
+  ten reports are stubs; explorations are invented.
+- Next: when the paper workflow ends, one builder per model (briefs in "What each model's agents deliver").
