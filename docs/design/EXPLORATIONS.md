@@ -112,9 +112,11 @@ writes it (D035), and no round decides whether to speak.
 
 ### Ending
 
-A round may report that the stopping rule is met, with its conclusion, or that it is stuck. Either can only end
-rounds sooner: nothing a round reports starts one, extends the budget, or reopens an exploration. A stop is the
-operator's and final; nothing is deleted, so the versions, the rounds, and what they cost stay to read.
+A round may report that the stopping rule is met, with its conclusion, or that it is stuck. It reports done only
+saying the rule is met, with the brief's final version, so the last version is the conclusion; the operator's advice
+steers a round and never relaxes the rule. Either can only end rounds sooner: nothing a round reports starts one,
+extends the budget, or reopens an exploration. A stop is the operator's and final; nothing is deleted, so the
+versions, the rounds, and what they cost stay to read.
 
 ### Trust model changes
 
