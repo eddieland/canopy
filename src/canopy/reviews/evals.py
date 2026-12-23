@@ -39,10 +39,10 @@ from canopy.core import (
     config,
     definitions,
     finding_match,
-    hostgit,
     personas,
     pools,
     prompts,
+    readers,
     stats,
 )
 from canopy.core import review_result as result
@@ -53,7 +53,7 @@ from canopy.reviews import execute, start
 from canopy.runtime import agents, invocation, stdout
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from canopy.core.config import EvalCase
     from canopy.core.context import Context
@@ -72,7 +72,6 @@ LOCK_FILE: Final = "review-eval.lock"
 SEVERITIES: Final = ("blocking", "major", "minor")
 #: The status of a case no review started for: a guard refused it, or its slot could not be leased.
 REFUSED: Final = "refused"
-_GIT_TIMEOUT_SECONDS: Final = 300
 
 
 class _Digest(BaseModel):
@@ -259,7 +258,7 @@ def run(ctx: Context, setup: Setup, *, reviewing: Callable[[EvalCase], None] | N
         with lock.hold(ctx.state_dir / LOCK_FILE):
             started_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             where = _eval_dir(ctx, started_at)
-            _return_left(ctx, {c.repo for c in setup.cases}, log)
+            readers.return_left(ctx, {c.repo for c in setup.cases}, HOLDER, log)
             scored: list[Scored] = []
             for case in setup.cases:
                 if reviewing is not None:
@@ -557,22 +556,6 @@ def _eval_dir(ctx: Context, started_at: str) -> Path:
     raise EvalError(f"{parent} holds too many evals started at {started_at}")
 
 
-def _return_left(ctx: Context, repos: Iterable[str], log: logs.TickAdapter) -> None:
-    """Return the slots an eval that died left leased as `HOLDER` in `repos`' pools: no eval holds one now."""
-    for repo in sorted(repos):
-        if ctx.workspace.repo(repo) is None:
-            continue
-        pool = ctx.pool(repo)
-        try:
-            for slot in pool.status():
-                if slot.lease_holder == HOLDER and slot.lease_id:
-                    outcome = pool.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
-                    fields = {"slot": str(slot.path), "repo": repo, "returned": outcome.value}
-                    log.warning("review eval slot left leased; returned", extra=fields)
-        except pools.PoolError as e:
-            log.warning("review eval slots not read", extra={"repo": repo, "error": str(e)})
-
-
 def _review(ctx: Context, setup: Setup, case: EvalCase, where: Path, log: logs.TickAdapter) -> Scored:
     """Review `case` in a slot leased for it, keeping its prompt and log in `where`, and score it.
 
@@ -583,9 +566,11 @@ def _review(ctx: Context, setup: Setup, case: EvalCase, where: Path, log: logs.T
         try:
             repo = start.check_repo(ctx, case.repo)
             start.check_room(ctx, [], [])
-            lease = _lease(ctx, repo)
+            lease = readers.lease_free(ctx, repo, HOLDER)
         except start.Refusal as e:
             return Scored(case, REFUSED, f"{e.guard}: {e.reason}")
+        except readers.NoSlot as e:
+            return Scored(case, REFUSED, f"no_slot: {e}")
     cwd = where / case.name
     try:
         outcome, usage = _reviewed(ctx, setup, case, lease, where)
@@ -593,30 +578,9 @@ def _review(ctx: Context, setup: Setup, case: EvalCase, where: Path, log: logs.T
         _drop_base(ctx.runner, lease.path)
         with contextlib.suppress(OSError):
             shutil.rmtree(cwd)
-        try:
-            ctx.pool(repo).return_slot(lease.path, lease_id=lease.lease_id, lease_holder=lease.lease_holder)
-        except pools.PoolError as e:
-            # The next eval returns it.
-            log.error("review eval slot not returned", extra={"slot": str(lease.path), "error": str(e)})  # noqa: TRY400
+        # One that cannot be returned now, the next eval returns.
+        readers.give_back(ctx, repo, lease, log)
     return _scored(case, outcome, usage)
-
-
-def _lease(ctx: Context, repo: str) -> pools.Lease:
-    """Lease a slot of `repo`'s pool as `HOLDER`, only when one is free, so an eval makes no slot the pool lacks.
-
-    Returns:
-        The lease.
-
-    Raises:
-        Refusal: (`no_slot`) none is free, or the pool could not be read or leased from.
-    """
-    pool = ctx.pool(repo)
-    try:
-        if not any(s.status == pools.AVAILABLE for s in pool.status()):
-            raise start.Refusal("no_slot", f"no slot of {repo}'s pool is available")
-        return pool.lease_as(HOLDER)
-    except pools.PoolError as e:
-        raise start.Refusal("no_slot", str(e)) from e
 
 
 def _reviewed(
@@ -633,13 +597,13 @@ def _reviewed(
     """
     slot = lease.path
     try:
-        execute.check_out(ctx.runner, slot, case.sha)
+        readers.check_out(ctx.runner, slot, case.sha)
         _set_base(ctx.runner, slot, case.base)
         cwd = where / case.name
-        execute.reviewer_dir(ctx, cwd, slot)
-        prompt = _render(ctx, setup, case, cwd / start.CHECKOUT_LINK)
+        readers.own_dir(ctx, cwd, slot, "a review")
+        prompt = _render(ctx, setup, case, cwd / readers.CHECKOUT_LINK)
         logs.write_private(where / f"{case.name}.prompt", prompt)
-        process = execute.reviewer(
+        process = readers.reader(
             ctx,
             prompt,
             slot,
@@ -647,6 +611,7 @@ def _reviewed(
             title=f"review eval {case.name}",
             repo=case.repo,
             run=f"review-eval-{case.name}",
+            reports=result.REVIEW.asked(),
         )
         with logs.open_private(where / f"{case.name}.log") as out:
             out.write("--- reviewer stdout ---\n")
@@ -662,10 +627,10 @@ def _reviewed(
             )
             out.write(f"\n--- reviewer stderr ---\n{done.stderr}\n")
             out.write(f"--- reviewer exit {done.returncode}{' (timed out)' if done.timed_out else ''} ---\n")
-    except execute.Unreviewable as e:
+    except readers.Unreadable as e:
         return execute.Outcome(ReviewRunStatus.FAILED, None, str(e)), None
     except (
-        execute.SetupError,
+        readers.SetupError,
         prompts.PromptError,
         definitions.DefinitionsError,
         procs.ProcError,
@@ -709,26 +674,17 @@ def _set_base(runner: procs.Runner, slot: Path, base: str) -> None:
     """Fetch the case's base and name it `origin/BASE_BRANCH` in the checkout, where the reviewer's git tools read it.
 
     Raises:
-        Unreviewable: git could not fetch the base, or name it.
+        Unreadable: git could not fetch the base, or name it.
         SetupError: git could not be run.
     """
-    _git(runner, slot, "fetch", "--quiet", "origin", base)
-    _git(runner, slot, "update-ref", f"refs/remotes/origin/{BASE_BRANCH}", base)
+    readers.git(runner, slot, "fetch", "--quiet", "origin", base)
+    readers.git(runner, slot, "update-ref", f"refs/remotes/origin/{BASE_BRANCH}", base)
 
 
 def _drop_base(runner: procs.Runner, slot: Path) -> None:
     """Delete `origin/BASE_BRANCH` from the checkout, if it is there: a worktree shares its refs with its clone."""
-    with contextlib.suppress(execute.Unreviewable, execute.SetupError):
-        _git(runner, slot, "update-ref", "-d", f"refs/remotes/origin/{BASE_BRANCH}")
-
-
-def _git(runner: procs.Runner, slot: Path, *args: str) -> None:
-    try:
-        done = runner.run(hostgit.argv(*args), cwd=slot, env=hostgit.ENV, timeout=_GIT_TIMEOUT_SECONDS)
-    except procs.ProcError as e:
-        raise execute.SetupError(f"git {args[0]}: {e}") from e
-    if not done.ok:
-        raise execute.Unreviewable(f"git {args[0]} failed: {(done.stderr.strip() or done.stdout.strip())[:500]}")
+    with contextlib.suppress(readers.Unreadable, readers.SetupError):
+        readers.git(runner, slot, "update-ref", "-d", f"refs/remotes/origin/{BASE_BRANCH}")
 
 
 def _scored(case: EvalCase, outcome: execute.Outcome, usage: Usage | None) -> Scored:

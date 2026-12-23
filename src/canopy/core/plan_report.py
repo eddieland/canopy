@@ -373,11 +373,14 @@ def report(
     by_ticket: dict[str, list[records.Plan]] = {}
     for p in every:
         by_ticket.setdefault(p.ticket_key, []).append(p)
+    ran: dict[str, list[_Run]] = {}
+    for r in runs:
+        ran.setdefault(r.ticket_key, []).append(r)
     rows = [
         _row(
             p,
             by_ticket[p.ticket_key],
-            [r for r in runs if r.ticket_key == p.ticket_key],
+            ran.get(p.ticket_key, []),
             reasons,
             said=said.get(p.ticket_key, []),
             replied=replied.get(p.ticket_key, []),

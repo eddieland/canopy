@@ -387,6 +387,11 @@ If code and the design disagree, the design doc wins until a decision entry says
   `make burn-in` (and `make ui-e2e-burn-in` for a Playwright spec) runs the tests a branch changed, or every test with
   `ALL=1`, and the Flaky tests workflow does the same on CI's runners, on demand. Neither runs unasked. A PR that fixes
   a flaky test says it passed the burn-in: one green run cannot tell a fix from a failure made rarer.
+- `tests/soak/` is the soak machine: seeded plans of trouble (dying ticks and workers, outages, red CI, clock jumps)
+  played against the real loop over a fake world, with canopy's promises checked after every tick. CI plays a few short
+  seeds; `make soak` plays many long ones, by hand. A guard added to canopy gets an invariant in
+  `tests/soak/invariants.py` where one can be read from the journal, and a sabotage case in `tests/canopy/test_soak.py`
+  that takes the guard out and shows the machine sees it. A bug it finds is fixed with a test beside the code it was in.
 - Prompts are not unit-tested. `canopy tick --dry-run` writes the overseer's plan to the `decisions` table; that table
   is the evaluation corpus for prompt changes. Do not add prompt "tests" that assert on model output.
   Their sizes are recorded in `.agents/sizes.toml`. The number is a record, not a limit: grow or shrink a prompt as
@@ -395,7 +400,8 @@ If code and the design disagree, the design doc wins until a decision entry says
   estimated tokens.
 - `make bench-loop` prints the loop's latency over the fakes, with a queue as large as a live one: where a tick's time
   goes by step, and how long one event on one ticket waits for its ask and for its run's start, read from the journal.
-  It is for the before and after of a change to that path, the same command on the change's base and on the change;
+  It is for the before and after of a change to that path, the same command on the change's base and on the change,
+  at its default scale: `SCALE=0.01` is a quick look, too noisy to quote.
   `tests/canopy/loop/test_loop_bench.py` says what it models and what it cannot show. It never runs unasked: CI runs
   only a small cycle of it, to keep it working.
 

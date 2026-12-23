@@ -72,6 +72,17 @@ def test_treehouse_dirty_return_needs_force(treehouse_state: Path) -> None:
     assert treehouse("return", "--force", "1")[0] == 0
 
 
+def test_treehouse_takes_the_time_a_lease_is_told_to(treehouse_state: Path) -> None:
+    """`get` sleeps `get_sleep` before it leases, and then leases as it would."""
+    treehouse_state.write_text(json.dumps({"get_sleep": 0.3}))
+
+    began = time.monotonic()
+    code, out = treehouse("get", "--lease", "--json")
+
+    assert time.monotonic() - began >= 0.3
+    assert (code, Path(json.loads(out)["path"]).is_dir()) == (0, True)
+
+
 def test_treehouse_pool_exhausted(treehouse_state: Path) -> None:
     treehouse_state.write_text(json.dumps({"max_trees": 1}))
     assert treehouse("get", "--lease")[0] == 0
@@ -161,6 +172,17 @@ def test_the_github_fake_reads_what_its_state_holds_and_posts_into_it(github_sta
     assert (reply["author"], reply["thread"]) == ("me", COMMENT["thread"])
     [log, *_] = [json.loads(line) for line in (github_state.parent / "github.jsonl").read_text().splitlines()]
     assert log == {"program": "connect", "request": {"prs": [PR]}}
+
+
+def test_the_github_fake_takes_the_time_a_read_is_told_to(github_state: Path) -> None:
+    """The reader sleeps `sleep` before it reads, and then reads what its state holds."""
+    github_state.write_text(json.dumps({"prs": {PR: {}}, "sleep": 0.3}))
+
+    began = time.monotonic()
+    code, lines = github("connect", {"prs": [PR]})
+
+    assert time.monotonic() - began >= 0.3
+    assert (code, [line["kind"] for line in lines]) == (0, ["pr", "end"])
 
 
 @pytest.mark.parametrize(

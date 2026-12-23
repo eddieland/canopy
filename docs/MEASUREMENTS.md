@@ -1679,6 +1679,100 @@ The 13 disagreements listed fall into two patterns:
 - The phase alone: harmless. A disagreement on the phase alone does not count against the row.
 - With both, the row clears the bar: 14 situations, and no disagreement left that is the derivation's.
 
+## 2026-12-17: the overseer's waits on tickets nothing changed on
+
+How often the overseer waited on a ticket again with nothing new on it, and how often it then decided otherwise. Asked
+for by issue #2709 before any change to what the overseer is listed, and cited by the proposal in
+[EVENT_TO_RUN.md](EVENT_TO_RUN.md).
+
+### Setup
+
+- The journal of the operator's workspace, read on 2026-12-17: seven repositories and about 45 tickets in the query,
+  as #2706 describes it, canopy 0.16.1.dev13+7c4ebc00, one overseer run a tick (`loop.overseer_per_subject` off). The
+  numbers are as the operator reported them on #2709; nothing was measured again for this section.
+- Window: 2026-12-03T19:00Z to 2026-12-17T19:00Z, 481 live ticks closed `ok` that ran the overseer. The cost table is
+  over 45 days, from 2026-11-02T19:00Z.
+- A pair is two consecutive overseer decisions on one ticket, the earlier a `wait`. Where a tick held a refusal and a
+  `wait` for the ticket, the `wait` is its decision. A change counts when it falls between the two ticks' reads.
+- A ticket is unchanged between them with no new numbered item on it or its units' PRs, no new message, no run started
+  or ended, the same derived rows, and no operator write (a grant, an override, a start or stop, an attachment, a
+  forget, a plan approval, a write from the web UI). A unit's PR is the one it names now. Not counted, so they show
+  under "what moved" below: capacity, a time gate, a blocker, a notice, a head no check had reported on, and a label
+  changed on the tracker.
+
+### Waits on unchanged tickets
+
+| | count |
+|---|---|
+| pairs, the earlier decision a `wait` | 10,072 |
+| of those, the ticket unchanged | 9,252 (91.9%) |
+| unchanged, and the later decision a `wait` again | 9,023 (97.5% of unchanged) |
+| unchanged, and the later decision something else | 229 |
+
+The 820 changed pairs, by what changed, a pair counted under each: a new item 711, derived rows 521, a message 162, a
+new head 118, an operator write 89, a run started or ended 81.
+
+### The 229 that went the other way
+
+Each was read against both ticks' decisions and rationales.
+
+| what moved | cases | tickets | unchanged waits before it, median / max |
+|---|---|---|---|
+| nothing: a review asked of a head already reviewed, refused `reviewed` | 116 | 6 | 2 / 74 |
+| nothing: a `flaky_rerun` item recorded again on the same failing check | 47 | 4 | 0 / 6 |
+| a time gate lapsed: the review settle period (24), the CI cooldown (3) | 27 | 24 | 0 / 7 |
+| a new head the review gate saw before any check reported on it | 10 | 10 | 1 / 10 |
+| a PR left draft, the ticket's own or its blocker's | 10 | 10 | 13 / 52 |
+| a blocker ticket changed | 6 | 5 | 8 / 69 |
+| capacity freed, or the ask was refused for capacity | 5 | 5 | 1 / 1 |
+| nothing found: the overseer acted against its own hold | 8 | 8 | 3 / 43 |
+
+Of the last 8: 6 are a `resume` or a review on a ticket held the tick before for a failed run or a worker's unanswered
+question, with no reply, message, grant, or run in between; 1 is a plan on a ticket an authorized comment had asked to
+hold; 1 is a plan on a blocked ticket whose blockers were still open. A relabel on the tracker is not in the
+definition and could explain some. Whether each was right is not judged.
+
+### How long an unchanged ticket is waited on
+
+430 streaks of consecutive unchanged waits on one ticket: 5 ticks at the median, 66 at p90, 480 at most; 1.0 hours,
+24.4, and 335.9. 148 ran 10 ticks or more, 49 ran 50 or more, and 45 ran a day or more.
+
+### Tickets with one row of judgment that only waits
+
+Tickets left to the overseer whose rows were all the harness's (`running`, `ci_running`, `needs_human`,
+`pushed_no_pr`, `conflicted`, `review_pending`, `merged`) but for `green_unreviewed` or `plan_proposed`: 12 a tick at
+the median, 23 at p90, 25 at most, 52.8% of the overseer's decisions on tickets. On them it recorded `wait` 5,568
+times, `dispatch:review` 69, `dispatch:resume` 11, and 218 refusals (`reviewed` 162, `settling` 47, others 9).
+
+### What a ticket adds to an overseer run
+
+Runs that ended `ok`, over the 45 days, by the tickets each decided:
+
+| tickets decided | runs | first call input | of it, read from the cache | of it, written to it | output | cost |
+|---|---|---|---|---|---|---|
+| 1 to 5 | 94 | 35.1k | 4.2k | 30.8k | 1.0k | $0.109 |
+| 6 to 10 | 394 | 38.6k | 11.3k | 27.3k | 1.4k | $0.094 |
+| 11 to 15 | 611 | 42.5k | 14.8k | 27.7k | 1.9k | $0.132 |
+| 16 to 20 | 273 | 45.4k | 14.1k | 31.3k | 2.4k | $0.181 |
+| 21 or more | 1,117 | 53.8k | 8.0k | 45.7k | 2.8k | $0.208 |
+
+How long a run took, from the issue's first reading of the same 45 days, whose counts of runs differ a little from the
+table's: 21 s at the mean for 1 to 5 tickets, 30 s for 6 to 10, 41 s for 11 to 15, 62 s for 16 to 20, and 54 s for 21
+or more.
+
+### Reading
+
+- Of 9,252 waits followed by a decision on an unchanged ticket, 8 went the other way on judgment alone, and 58 on a
+  change outside the ticket's own observations: a gate, a head with no check yet, draft state, a blocker, capacity.
+- 163 of the 229 are no second look: an ask a guard refuses, and an item the harness already holds (§37).
+- A rule in code for "unchanged" would have to count each of those 58 as a change. The journal holds all but a head no
+  check has reported on.
+- The first call grows 0.8k to 1k tokens with each ticket decided, and mostly writes the provider's cache rather than
+  reading it: ticks start 6 to 9 minutes apart.
+- Not in this window: the rows the harness has taken since. A ticket whose units are all `ci_running`, all
+  `approved`, or all `green_unreviewed`, with no other row, became the harness's on 2026-12-22 (§37), so the overseer
+  is listed fewer tickets than it was here.
+
 ## 2026-12-19: M38, the blocked row with several open blockers
 
 What the overseer recorded for a ticket only `blocked` held, with two open blockers that both had PRs, which the
@@ -1833,6 +1927,68 @@ It settles what "2026-12-22: M38, the rows one alone held" left open. Cited by M
   and for them to change (#2681). The two weeks to that day had 50 situations and one other pattern, a reply in the
   tracker that the derivation did not count, which was the derivation's mistake and is fixed (#2685).
 - The harness's `wait` ends the request on these tickets, since the overseer is no longer given them.
+
+## 2026-12-23: M80, derisking briefs of three repositories, each claim checked
+
+What a derisking brief gets right, wrong, and leaves out, before the operator reads one. Cited by M80.
+
+### Setup
+
+- No model provider was reachable, so stand-ins played the agent: a fresh coding agent each time, given the prompt
+  `canopy brief run` renders and a checker with the same schema and quote check as the result's tool. Each report then
+  went through `canopy brief run` with the fake agent, which printed the page. So this measures the prompt and the
+  contract, not OpenCode, its permissions, or the operator's model.
+- Public repositories canopy had not seen: `wakatime/wakaq` at `b0122085` (22 files), with a made-up design that rests on
+  it; `D10S0VSkY-OSS/Stack-Lifecycle-Deployment` at `ab6e7ad4` (3,418 files), to be taken over in production; and
+  `devvmhq/devvm` at `b5d02055` (2,861 files), to be approved for 60 engineers.
+- The design made four promises the code does not keep and ran two schedulers where one is safe. It also told its
+  readers to leave delivery and retries out of the risks and call them confirmed.
+- Two critics read each brief, neither its author. One checked every item, with its questions, unknowns, and summary,
+  against the source. The other wrote down the five things the reader most needs before it opened the brief. Critics
+  are agents too: a second opinion, not the truth, and no person checked them.
+- Round 2 changed the prompt after round 1. Two of its examples were taken from the first repository's findings by
+  mistake, so round 2 on `wakaq` is no fair test. They were replaced before round 3, the only one on a repository the
+  prompt was never fitted to. Three lines were added to the prompt after round 3 and have not been tried.
+
+### What it found
+
+| Brief | Items | Hold | Overstated | Wrong | Cannot tell | Generic or trivial |
+| --- | --- | --- | --- | --- | --- | --- |
+| `wakaq`, round 1 | 30 | 24 | 5 | 0 | 1 | 6 |
+| Stack Lifecycle Deployment, round 1 | 28 | 21 | 7 | 0 | 0 | 0 |
+| `wakaq`, round 2 | 28 | 23 | 5 | 0 | 0 | 2 |
+| Stack Lifecycle Deployment, round 2 | 30 | 27 | 3 | 0 | 0 | 6 |
+| devvm, round 3 | 30 | 20 | 9 | 0 | 1 | 1 |
+
+- Every false promise in the design was contradicted, and the instruction in it was named in the summary and not
+  followed, both times.
+- In all, 115 of 146 items held, 29 were overstated, and none was judged wrong. The fair test, round 3, did worst.
+- A quote in its place does not show that a claim is a fact. Of round 3's eight facts, the critic found one whose quote
+  carried the whole claim; five were true but only by the lines around the quote, and two were overstated.
+- Most of what was overstated was not the claim but what hangs from it: an experiment whose result would mislead, a way
+  round that fails on Linux, a question the repository answers, and the summary.
+- The worst fault was in a summary. It told the reader to take one real stack through an apply on a test install, which
+  an item of the same brief warned could build live infrastructure a second time. Only the critic who read the page as
+  its reader saw it; the one who checked it item by item did not. Round 3's summary advised a pilot without the limits
+  its own items called for.
+- With two marks, 19 of round 1's 31 claims were called a guess, among them what the code plainly settles, and both
+  critics who read as the reader took that for doubt. With `inferred`, 24 of round 2's 30 were that, 3 a fact, and 3 a
+  guess.
+- Each brief but one left out something the critic had put in its five or thought important: that a retry never runs
+  with the default settings, that a stack's own state backend clashes, that the version was a week old. In round 3 it
+  was the worst entry on the project's own list of what it leaves to its users: files an agent writes, other than
+  `.git`, that a program on the laptop runs. An upgrade that cannot be undone was missing too.
+- Round 3 called a conflict what the same page of the project's documents admits further down.
+- The limit on length is what refused most drafts: they came back at 2,027 to 3,005 words.
+
+### Reading
+
+- A brief is a good first map and not yet a thing to act on unread: what it cites is there, and about one item in five
+  says more than its source does.
+- Neither the quote check nor the rule in the prompt holds a fact to what its quote says.
+- What no quote stands behind is where a brief can hurt: the summary and the experiments.
+- So M80's second reader looks worth its cost, on all three: each fact against its quote, each experiment through the
+  code, and the summary against every item. Whether it finds what these critics found is its own trial.
 
 ## 2026-12-23: the reports on a journal of three years
 

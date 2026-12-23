@@ -487,3 +487,15 @@ def test_windows_read_together_are_each_as_read_alone(tmp_path: Path, journals: 
     spans += [spend.window(NOW, n) for n in (10, 7, 3)]
     assert ci.windows(conn, spans, no_roles) == [ci.between(conn, *span, no_roles) for span in spans]
     assert ci.windows(conn, [], no_roles) == []
+
+
+def test_the_report_binds_no_parameter_for_each_pr_it_lists(tmp_path: Path, journals: Journals) -> None:
+    """A statement takes only so many parameters, 32,766 as SQLite is built: a long window's PRs may be more."""
+    conn = journals.open(tmp_path / "canopy.db")
+    limit = 40
+    prs = [f"https://github.com/acme/web/pull/{n}" for n in range(limit + 1)]
+    for pr in prs:
+        check_ran(conn, pr, "a1", "unit", F, earlier(NOW, 1))
+    # Before the first read: a statement the connection has prepared already is not held to a later limit.
+    conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+    assert {pr.url for pr in ci.report(conn, NOW, 7, no_roles).pull_requests} == set(prs)

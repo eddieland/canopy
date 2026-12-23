@@ -207,6 +207,9 @@ REQUIRED_EPIC_PLAN: Final = ("GOAL", "REPOSITORIES", "PLAN_OUT")
 #: name the PR, the commit, and the checkout, and carry the draft it revises and the notes, its only instructions.
 REVISER: Final = "reviser.md"
 REQUIRED_REVISER: Final = ("PR_URL", "SHA", "CHECKOUT", "DRAFT", "NOTES")
+#: What writes a derisking brief of a repository at a commit (DESIGN §49).
+BRIEF: Final = "brief.md"
+REQUIRED_BRIEF: Final = ("REPO", "SHA", "CHECKOUT")
 #: A resume for a canopy review's findings must carry them: they are in the journal and nowhere else (D114). An
 #: override written before they existed still serves every other resume.
 REQUIRED_REVIEW: Final = ("REVIEW_FINDINGS",)
@@ -1388,6 +1391,20 @@ def render_reviser(
     standing = (REQUIRED_STANDING,) if config.paths.instructions_read("reviewer") is not None else ()
     required = (*REQUIRED_REVISER, *_persona_required(persona))
     return render(config, REVISER, values, required=required, one_of=standing)
+
+
+def render_brief(config: Config, values: Mapping[str, str | None]) -> str:
+    """Return the prompt of a derisking brief (DESIGN §49) with every `{{NAME}}` replaced from `values`.
+
+    It must carry `REQUIRED_BRIEF`, and what the operator gave the brief to go on: `{{ABOUT}}`, `{{TICKETS}}`, and
+    `{{DOCUMENTS}}`, each only when `values` has some. It takes no persona and no standing instructions: those say how
+    a review is written, and a brief's form is the prompt's own.
+
+    Returns:
+        The rendered prompt.
+    """
+    given = tuple(name for name in ("ABOUT", "TICKETS", "DOCUMENTS") if values.get(name))
+    return render(config, BRIEF, values, required=(*REQUIRED_BRIEF, *given))
 
 
 def render(
