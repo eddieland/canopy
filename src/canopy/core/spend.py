@@ -605,7 +605,7 @@ def month(
     today = now.astimezone().date()
     first = today.replace(day=1)
     following = (first + timedelta(days=32)).replace(day=1)
-    start, end = _midnight(first), _midnight(following)
+    start, end = midnight(first), midnight(following)
     since, until = db.format_time(start), db.format_time(end)
     with db.read_snapshot(conn):
         found = costs(conn, since, until, state_dir=state_dir)
@@ -654,7 +654,7 @@ def window(now: datetime, days: int) -> tuple[datetime, datetime]:
         Its start and its end, each an aware UTC datetime.
     """
     today = now.astimezone().date()
-    return _midnight(today - timedelta(days=days - 1)), _midnight(today + timedelta(days=1))
+    return midnight(today - timedelta(days=days - 1)), midnight(today + timedelta(days=1))
 
 
 def days_between(start: datetime, end: datetime) -> int:
@@ -675,7 +675,7 @@ def window_before(since: str, days: int) -> tuple[datetime, datetime]:
         Its start and its end, each an aware UTC datetime.
     """
     start = db.parse_time(since)
-    return _midnight(start.astimezone().date() - timedelta(days=days)), start
+    return midnight(start.astimezone().date() - timedelta(days=days)), start
 
 
 def day_starts(start: datetime, days: int) -> dict[str, str]:
@@ -686,11 +686,15 @@ def day_starts(start: datetime, days: int) -> dict[str, str]:
     """
     first = start.astimezone().date()
     each = [first + timedelta(days=i) for i in range(days)]
-    return {day.isoformat(): db.format_time(_midnight(day)) for day in each}
+    return {day.isoformat(): db.format_time(midnight(day)) for day in each}
 
 
-# A day's local midnight. A naive time's `astimezone` reads it in this machine's local time, with its own DST rules.
-def _midnight(day: date) -> datetime:
+def midnight(day: date) -> datetime:
+    """When a local day starts, by this machine's clock and its zone's DST rules, which a naive `astimezone` reads.
+
+    Returns:
+        The day's local midnight, an aware UTC datetime.
+    """
     return datetime.combine(day, time()).astimezone().astimezone(UTC)
 
 

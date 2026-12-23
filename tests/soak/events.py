@@ -269,12 +269,9 @@ def tick_dies(world: World, where: DiesAt) -> None:
         world.now.dies_at = where
 
 
-@event(0)
+@event(1)
 def interrupted(world: World) -> None:
-    """The operator aborts this step's tick with a second Ctrl-C just after its main thread started a run.
-
-    Drawn in no plan while finding R1 stands: the tick returns the slot the run it started is at work in.
-    """
+    """The operator aborts this step's tick with a second Ctrl-C just after its main thread started a run."""
     world.now.dies_at = "interrupt"
 
 

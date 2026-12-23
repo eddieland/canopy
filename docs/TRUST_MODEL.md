@@ -76,6 +76,17 @@ Controls:
   agent wrote or a tool read, ticket and PR text among it, read from the runtime's record when the search is made,
   on one line, bounded, nothing hidden in it, its words marked as data beside the text, never markup, rendered as text,
   and put in no prompt. A query is words, each matched as a word, never the index's query syntax.
+- A derisking brief (DESIGN §49, off by default) is written by the reviewer's agent, whose definition is unchanged but
+  for the prompt it answers to: no edit, shell, web, or posting tool (T4, T6), over one checkout canopy made, the
+  tickets the operator named, and copies of documents they attached. Only the operator's shell starts one, refused
+  inside a tick or a run, and only the operator's words in the request are instructions. All it reads is data and can
+  steer what it says: canopy checks that a quote is where the brief says it is, never that the claim is true, and each
+  brief says so. It is printed as plain text with hidden characters named, its only links the ones canopy made from the
+  repository's own URL, kept private in the state directory, and given to no agent but its own second reader. That one
+  (off by default) is the same agent run again with the same permissions, over the same data and the brief, which is
+  data to it too: it changes no word of the brief and can only object or lower a mark, so steering it hides a fault and
+  never adds a claim. What remains is a brief steered to leave something out: it must say what it did not read, and the
+  operator reads it as a lead, not a clearance.
 - Workers can push only to `trust.branch_prefix` branches, with one exception: the head branch of an open PR the
   operator authored and labeled with one of `tracker.labels` (PR-scoped work, ROADMAP M14, D056). Enforced by the
   worker prompt and by repository branch protection, which the operator must configure. canopy `init` prints the
@@ -1516,6 +1527,8 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - A `review.query` that matches other people's PRs, or a review request on one, runs an agent on their code and text
   under your account, though it posts nothing. A reviewer definition of your own that runs commands runs the PR's
   code on your machine.
+- A derisking brief sends the repository, tickets, and documents you name to the reviewer's model provider, as a review
+  does its PR. Check a claim before you act on it: canopy has checked that its quote exists, not that it is right.
 - Point a notification sink only at a place whose audience may read the tickets and PRs it quotes, and keep the
   Slack sink's webhook or token file readable only by you. Give a bot token only the `chat:write` scope, and for a
   `slack` source the one history scope its channel needs, `channels:history` or `groups:history`: the file holds

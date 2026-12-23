@@ -65,6 +65,17 @@ def test_a_run_killed_beside_another_at_work_breaks_nothing(settings: Settings) 
     assert held.ok, str(held)
 
 
+def test_a_tick_interrupted_after_a_spawn_leaves_the_run_its_slot(settings: Settings) -> None:
+    slow = Step((Event("worker", ("slow",)), Event("late"), Event("interrupted")))
+    held = machine.play([Step((FILES, FILES)), slow, Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_a_run_whose_tick_was_killed_after_its_spawn_gets_its_decision(settings: Settings) -> None:
+    held = machine.play([Step((FILES,)), Step((Event("tick_dies", ("spawn",)),)), Step()], settings)
+    assert held.ok, str(held)
+
+
 def test_sandboxed_workers_that_push_break_no_later_fetch(settings: Settings) -> None:
     # What they pushed is in no object directory of the clone's, so no ref of the clone's may name it.
     held = machine.play([Step((FILES, FILES)), Step((Event("sandboxed"),))], settings)
@@ -361,16 +372,6 @@ def test_the_machine_sees_a_guard_taken_out(
 #: A plan that shows each open finding of the soak's, by its name in the log. Fixed, its test passes, which fails it
 #: here: the event or the invariant then joins the rest (`events.py`, `invariants.py`), and the plan the tests above.
 FINDINGS: Final = [
-    pytest.param(
-        "R1",
-        [Step((FILES, FILES)), Step((Event("worker", ("slow",)), Event("late"), Event("interrupted"))), Step()],
-        id="R1: a tick interrupted after a spawn returns the slot of the run it started",
-    ),
-    pytest.param(
-        "R2",
-        [Step((FILES,)), Step((Event("tick_dies", ("spawn",)),)), Step()],
-        id="R2: a run whose tick was killed after its spawn has no decision",
-    ),
     pytest.param(
         "R3",
         [Step((FILES,)), Step((Event("untidy"),)), Step()],

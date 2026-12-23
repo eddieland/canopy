@@ -23,7 +23,17 @@ _COLUMNS: Final = ("items", "acted", "by poll", "not acted", "backfilled", "medi
 #: The answered table's columns after the kind: the items a run answered, and their wait to its start.
 _ANSWER_COLUMNS: Final = ("ran", "median", "p90", "from observed")
 #: The runs table's columns after the kind, aligned as `_COLUMNS` are.
-_RUN_COLUMNS: Final = ("runs", "asked", "ask median", "ask p90", "events", "event median", "event p90", "from observed")
+_RUN_COLUMNS: Final = (
+    "runs",
+    "asked",
+    "tick to ask",
+    "ask median",
+    "ask p90",
+    "events",
+    "event median",
+    "event p90",
+    "from observed",
+)
 #: The seconds in a minute and in an hour.
 _MINUTE, _HOUR = 60, 3600
 #: How the table names each kind of item.
@@ -75,9 +85,10 @@ def cmd_latency(click_ctx: click.Context, *, days: int, by: By | None, as_json: 
     ticket, timed to that run's start. A tick that only waited started none.
 
     Then each kind of run a live tick started: a worker's, a review, a revision, or a chore. Asked counts the runs the
-    overseer asked for, timed from its ask to the run's start; the harness's own record no ask. Events counts the
-    external events whose acting tick started a run of that kind on their ticket, the first it started there, timed
-    from the event's time at its source, and from observed, to that run's start.
+    overseer asked for, timed from its ask to the run's start; the harness's own record no ask. Tick to ask is the
+    median from the start of the tick each was asked in to its ask: the tick's reads, and the overseer up to the ask.
+    Events counts the external events whose acting tick started a run of that kind on their ticket, the first it
+    started there, timed from the event's time at its source, and from observed, to that run's start.
     """
     ctx = open_context(click_ctx)
     found = latency.measure(ctx.conn, datetime.now(UTC), days, by)
@@ -114,6 +125,7 @@ def render(found: Latencies) -> list[str]:
             "A check or status run has no source time: its latency is unknown, and the total's reads the other kinds.",
             "Backfilled: made before canopy read its kind, and first observed by its first read; in no other column.",
             "Asked: the runs the overseer asked for, timed from the ask; the harness's own record no ask.",
+            "Tick to ask: the median from the start of the tick a run was asked in to its ask.",
             "Events: those whose acting tick started a run of the kind on their ticket, timed to its start.",
         ],
     )
@@ -195,6 +207,7 @@ def _run_cells(row: RunLatency) -> tuple[str, ...]:
     return (
         str(row.runs),
         str(row.asked),
+        duration_text(row.tick_ask_median),
         duration_text(row.ask_median),
         duration_text(row.ask_p90),
         str(row.events),
