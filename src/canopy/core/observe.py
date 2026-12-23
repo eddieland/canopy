@@ -776,7 +776,8 @@ def _read(stdout: str, kind: SourceKind, prefix: str) -> _Output:
         The lines, the last `end` line, and what was refused.
     """
     found = _Output()
-    for text in stdout.splitlines():
+    # A newline alone ends a line: `splitlines` would also cut one at a U+2028 in a file name or a comment.
+    for text in stdout.split("\n"):
         if len(text) > MAX_LINE:
             found.refused["unread"] += 1
             found.unread.update(("tickets", "prs", "repositories", "watched"))
