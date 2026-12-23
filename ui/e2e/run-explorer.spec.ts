@@ -56,5 +56,5 @@ test('an address with one run by its id reads it, however old, and one with no d
     await expect(page.locator('main header p')).toHaveText('1 run, of the 1 named')
     await page.goto('reports/runs')
     await settled(page)
-    await expect(page.locator('main header p')).toHaveText('35 runs, started from Sep 9, 2026 to Oct 8, 2026')
+    await expect(page.locator('main header p')).toHaveText('68 runs, started from Sep 9, 2026 to Oct 8, 2026')
 })

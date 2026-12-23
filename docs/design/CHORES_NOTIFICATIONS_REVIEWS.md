@@ -358,10 +358,9 @@ PR's text: rendered as text, never served as a file.
 
 ### Scoring the reviewer
 
-`canopy review eval` scores the reviewer on the operator's cases: PRs at a commit, each with a confirmed bug or known
-clean, each reviewed as a PR's first review. The score gates nothing, and the journal holds nothing of an eval, so none
-reaches a worker, a draft, or attention. A case authorizes a review as `review.query` does, so only the operator runs
-one, never in a tick or a run. Rejected: review runs for an eval, which would count against PRs' limits and make drafts.
+`canopy review eval` scores the reviewer on PRs whose bugs are known and PRs known to be clean, each reviewed as a PR's
+first review (§48). A case authorizes a review as `review.query` does, so only the operator runs one, never in a tick or
+a run, and nothing of an eval reaches a worker, a draft, or attention.
 
 ### Open
 
