@@ -218,7 +218,7 @@ class Stopped:
 
     exploration: records.Exploration
     already: bool
-    #: The round still running, which finishes; None when none runs.
+    #: The round running when it was stopped, which whoever stopped it ends; None when none ran.
     running: records.ExplorationRound | None
 
 

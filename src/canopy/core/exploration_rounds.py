@@ -1,0 +1,490 @@
+"""An exploration's rounds in the journal (DESIGN §47): which is due, what one starts from, and what it leaves.
+
+A round is a chore's run (`chore_runs`, its `chore` named `exploration:<id>`) and an `exploration_rounds` row that
+points at it. This module is every read and write a round needs: what is due (`due`), the round's row and what it
+starts from (`begin`, `standing_of`), and `settle`, which holds what the round's agent reported to the rules once more
+and records, in one transaction, what canopy keeps of it: the files read, the advice answered, the brief's next
+version, how the round ended, and where the exploration stands now. Nothing a round reports is kept unless `settle`
+took it, and where the exploration stands is derived here in code, from typed columns (TRUST_MODEL T1, T3).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Final
+
+from canopy.core import db, exploration_brief, exploration_budget, exploration_result, explorations, records
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
+
+if TYPE_CHECKING:
+    import sqlite3
+
+    from canopy.core.exploration_brief import Brief
+    from canopy.core.exploration_result import Report, Standing
+
+#: How many rounds in a row may bring nothing new before the exploration is stuck.
+FLAT_ROUNDS: Final = 3
+#: How many times the leading idea may return to one it had left before the exploration is stuck.
+FLIP_FLOPS: Final = 2
+#: A round's summary when its run ended with no result and the harness has no more to say.
+NO_RESULT: Final = "the round ended without reporting a result"
+#: The outcomes of a round that brought nothing, whatever it read.
+_NOTHING: Final = (RoundOutcome.REFUSED, RoundOutcome.FAILED)
+#: The run status of a round by how it ended, unless the harness names another, a timeout or a crash.
+_RUN_STATUS: Final = {
+    RoundOutcome.REVISED: ChoreRunStatus.OK,
+    RoundOutcome.UNCHANGED: ChoreRunStatus.OK,
+    RoundOutcome.STUCK: ChoreRunStatus.OK,
+    RoundOutcome.DONE: ChoreRunStatus.OK,
+    RoundOutcome.FAILED: ChoreRunStatus.FAILED,
+    RoundOutcome.REFUSED: ChoreRunStatus.UNKNOWN,
+}
+
+
+class NotStarted(Exception):  # noqa: N818  (an outcome the tick logs, not an error)
+    """No round of the exploration starts now: it is not open, or one of its rounds is running."""
+
+
+def get(conn: sqlite3.Connection, round_id: int) -> records.ExplorationRound | None:
+    """Return round `round_id`, or None if there is none."""
+    return records.select(records.ExplorationRound).where("id = ?", round_id).one(conn)
+
+
+def current(conn: sqlite3.Connection, exploration_id: int) -> tuple[int, Brief]:
+    """Return the newest version of exploration `exploration_id`'s brief, with its number.
+
+    Returns:
+        The version and the brief; 0 and `exploration_brief.EMPTY` while no round has made one.
+    """
+    query = records.select(records.ExplorationBrief).where("exploration_id = ?", exploration_id)
+    newest = query.order_by("version DESC").limit(1).one(conn)
+    found = exploration_brief.parse(newest.brief_json) if newest is not None else None
+    if newest is None or found is None:
+        return (newest.version if newest is not None else 0), exploration_brief.EMPTY
+    return newest.version, found
+
+
+def ruled_out(conn: sqlite3.Connection, exploration_id: int) -> frozenset[str]:
+    """Return the key of every dead end any version of exploration `exploration_id`'s brief held."""
+    query = records.select(records.ExplorationBrief).where("exploration_id = ?", exploration_id)
+    keys: set[str] = set()
+    for row in query.all(conn):
+        found = exploration_brief.parse(row.brief_json)
+        if found is not None:
+            keys.update(end.key for end in found.dead_ends)
+    return frozenset(keys)
+
+
+def reads_of(conn: sqlite3.Connection, exploration_id: int) -> list[records.ExplorationRead]:
+    """Return every file exploration `exploration_id`'s rounds reported reading, the newest first."""
+    query = records.select(records.ExplorationRead).where("exploration_id = ?", exploration_id)
+    return query.order_by("id DESC").all(conn)
+
+
+def hashes_of(found: records.ExplorationRound) -> dict[str, dict[str, str]]:
+    """Return each source's files with their hashes as round `found`'s snapshot holds them, by the source's name."""
+    return {str(s["name"]): dict(s.get("hashes") or {}) for s in json.loads(found.sources_json)}
+
+
+def due(conn: sqlite3.Connection, now: datetime) -> list[records.Exploration]:
+    """Return the explorations a round of is due at `now`, by id (DESIGN §47).
+
+    One that is open, with no round running, and either no round yet, its time between rounds gone since the last
+    one started, or advice of the operator's newer than that round saw.
+
+    Returns:
+        The explorations, lowest id first.
+    """
+    return [e for e in _waiting(conn) if (at := _due_at(conn, e)) is None or at <= now]
+
+
+def next_due(conn: sqlite3.Connection, now: datetime) -> datetime | None:
+    """Return when the next round of an open exploration falls due after `now`, or None when none is ahead."""
+    ahead = [at for e in _waiting(conn) if (at := _due_at(conn, e)) is not None and at > now]
+    return min(ahead, default=None)
+
+
+def running(conn: sqlite3.Connection) -> int:
+    """Return how many rounds run now, over every exploration: those with no outcome yet."""
+    return records.select(records.ExplorationRound).where("outcome IS NULL").count(conn)
+
+
+def begin(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    *,
+    run_id: int,
+    tick_id: int | None,
+    sources_json: str,
+    started_at: str,
+) -> records.ExplorationRound:
+    """Record the next round of exploration `exploration_id`, run by chore run `run_id`, with the duties it owes.
+
+    Its duties are derived here from where the exploration stands: the advice that waits, the idea that leads, and
+    whether the brief must shrink. In one transaction with the checks, so the operator's stop and this cannot both win.
+
+    Returns:
+        The round, running.
+
+    Raises:
+        NotStarted: the exploration is not open, or a round of it is running.
+    """
+    with db.transaction(conn):
+        exploration = explorations.get(conn, exploration_id)
+        if exploration is None or exploration.status is not ExplorationStatus.OPEN:
+            raise NotStarted(f"{explorations.PREFIX}{exploration_id} is not open")
+        if explorations.running_round(conn, exploration_id) is not None:
+            raise NotStarted(f"a round of {explorations.PREFIX}{exploration_id} is running")
+        last = explorations.latest_round(conn, exploration_id)
+        advice = explorations.pending_advice(conn, exploration_id)
+        _, brief = current(conn, exploration_id)
+        [made] = records.insert(
+            records.ExplorationRound,
+            exploration_id=exploration_id,
+            n=(last.n if last is not None else 0) + 1,
+            run_id=run_id,
+            tick_id=tick_id,
+            message_id=max((m.id for m in advice), default=last.message_id if last is not None else None),
+            sources_json=sources_json,
+            duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(),
+            started_at=started_at,
+        ).returned(conn)
+    return made
+
+
+def standing_of(conn: sqlite3.Connection, found: records.ExplorationRound) -> Standing:
+    """Return what the running round `found` starts from, read from what canopy itself recorded (DESIGN §47).
+
+    The brief's newest version, every key ruled out, the round's snapshot, the files earlier rounds read, and the
+    duties its row holds. `settle` holds the round's report to this, never to a file an agent could reach.
+    """
+    duties = json.loads(found.duties_json)
+    _, brief = current(conn, found.exploration_id)
+    earlier = [r for r in reads_of(conn, found.exploration_id) if r.round_id != found.id]
+    return exploration_result.Standing(
+        brief=brief,
+        sources=hashes_of(found),
+        read=frozenset((r.source, r.path) for r in earlier),
+        advice=tuple(int(i) for i in duties.get("answer", ())),
+        refute=duties.get("refute"),
+        prune=bool(duties.get("prune", False)),
+        ruled_out=ruled_out(conn, found.exploration_id),
+    )
+
+
+def settle(
+    conn: sqlite3.Connection,
+    round_id: int,
+    report: Report | None,
+    *,
+    note: str = "",
+    status: ChoreRunStatus | None = None,
+) -> records.ExplorationRound:
+    """Record how round `round_id` ended and what canopy keeps of `report`, in one transaction (DESIGN §47).
+
+    `report` is what its agent reported, None for a run that reported nothing canopy could read. It is held to
+    `exploration_result.refusal` here, whatever the `result` tool held it to: one refused leaves nothing but the
+    reason. One taken leaves its reads, its answers to the operator's advice, and its brief as the next version. Then
+    where the exploration stands is derived, in this order: the operator's stop stays; `done` and `stuck` as reported;
+    `FLAT_ROUNDS` rounds in a row that brought nothing new, or a leading idea that went back and forth, leave it
+    stuck; a budget reached leaves it spent. Last, the round's chore run is closed.
+
+    Args:
+        conn: The journal.
+        round_id: The round.
+        report: What its agent reported; None for none.
+        note: The harness's word on how the run ended, kept as the summary of a round with no report.
+        status: How the run ended when the harness decided it, a timeout or a crash; None to derive it from the round.
+
+    Returns:
+        The round as recorded: unchanged when it was settled already.
+
+    Raises:
+        LookupError: there is no such round.
+    """
+    with db.transaction(conn):
+        found = get(conn, round_id)
+        if found is None:
+            raise LookupError(f"no exploration round {round_id}")
+        if found.outcome is not None:
+            return found
+        if report is None:
+            note = note or NO_RESULT
+        standing = standing_of(conn, found)
+        refused = exploration_result.refusal(report, standing) if report is not None else None
+        taken = report if refused is None else None
+        now = db.now()
+        version: int | None = None
+        if taken is None:
+            outcome = RoundOutcome.FAILED if report is None else RoundOutcome.REFUSED
+        else:
+            outcome = RoundOutcome(taken.status)
+            _keep(conn, found, taken, standing, now)
+            version = _adopt(conn, found, taken, standing, now)
+        summary = (taken.summary or None) if taken is not None else (note if report is None else None)
+        step = taken.step if taken is not None else None
+        records.update(records.ExplorationRound).set(
+            outcome=outcome,
+            step_kind=step.kind if step is not None else None,
+            step_why=step.why if step is not None else None,
+            summary=summary,
+            refused_reason=refused,
+            version=version,
+            ended_at=now,
+            said=_said(outcome, taken),
+        ).where("id = ?", round_id).run(conn)
+        said = f"canopy refused the round's result: {refused}" if refused is not None else note
+        stored: dict[str, object] = {}
+        if taken is not None:
+            stored = {"status": _RUN_STATUS[outcome].value, "summary": taken.summary, "findings": []}
+        if said:
+            stored["harness"] = said
+        closed = status if status is not None else _RUN_STATUS[outcome]
+        db.finish_run(conn, "chore_runs", found.run_id, closed, json.dumps(stored), event=None)
+        # After the run is closed: a flat run of rounds reads the harness's note from it.
+        _stand(conn, found, outcome, adopted=version is not None)
+        settled = get(conn, round_id)
+    return settled if settled is not None else found
+
+
+def dead(conn: sqlite3.Connection) -> list[records.ExplorationRound]:
+    """Return the rounds with no outcome whose chore run is no longer running: their process is gone."""
+    query = records.select(records.ExplorationRound).where(
+        "outcome IS NULL AND EXISTS (SELECT 1 FROM chore_runs c WHERE c.id = exploration_rounds.run_id "
+        "AND c.status != ?)",
+        ChoreRunStatus.RUNNING,
+    )
+    return query.order_by("id").all(conn)
+
+
+def brought_new(conn: sqlite3.Connection, found: records.ExplorationRound) -> bool:
+    """Whether the ended round `found` brought something new (DESIGN §47).
+
+    A round that failed or was refused brought nothing. Any other did when it read a file no round had read as it is
+    now, or made a version of the brief that differs in more than its wording: its leading idea, its confidence, a
+    candidate added or ruled out, evidence added, or a question opened or closed.
+
+    Returns:
+        True when it did.
+    """
+    if found.outcome is None or found.outcome in _NOTHING:
+        return False
+    fresh = records.select(records.ExplorationRead).where("round_id = ? AND repeat = 0", found.id)
+    if fresh.exists(conn):
+        return True
+    if found.version is None:
+        return False
+    changed = exploration_brief.changes(_at(conn, found, found.version - 1), _at(conn, found, found.version))
+    return bool(
+        changed.leading is not None
+        or changed.confidence is not None
+        or changed.added
+        or changed.ruled_out
+        or changed.supports_added
+        or changed.against_added
+        or changed.questions_opened
+        or changed.questions_closed,
+    )
+
+
+def _waiting(conn: sqlite3.Connection) -> list[records.Exploration]:
+    """Return the open explorations with no round running, lowest id first."""
+    query = records.select(records.Exploration).where(
+        "status = ? AND NOT EXISTS (SELECT 1 FROM exploration_rounds r WHERE r.exploration_id = explorations.id "
+        "AND r.outcome IS NULL)",
+        ExplorationStatus.OPEN,
+    )
+    return query.order_by("id").all(conn)
+
+
+def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datetime | None:
+    """Return when the next round of `exploration` is due, or None when one is due whatever the time.
+
+    That is with no round yet, or advice newer than its last round saw; else its time between rounds after that
+    round started.
+    """
+    last = explorations.latest_round(conn, exploration.id)
+    if last is None:
+        return None
+    seen = last.message_id or 0
+    if any(m.id > seen for m in explorations.pending_advice(conn, exploration.id)):
+        return None
+    return db.parse_time(last.started_at) + timedelta(minutes=exploration.every_minutes)
+
+
+def _keep(
+    conn: sqlite3.Connection,
+    found: records.ExplorationRound,
+    report: Report,
+    standing: Standing,
+    now: str,
+) -> None:
+    """Record the files a taken report read, and its answers to the operator's advice."""
+    for read in report.reads:
+        sha = standing.sources[read.source][read.path]
+        before = records.select(records.ExplorationRead).where(
+            "exploration_id = ? AND source = ? AND path = ? AND sha256 = ?",
+            found.exploration_id,
+            read.source,
+            read.path,
+            sha,
+        )
+        records.insert(
+            records.ExplorationRead,
+            exploration_id=found.exploration_id,
+            round_id=found.id,
+            source=read.source,
+            path=read.path,
+            sha256=sha,
+            gist=read.gist,
+            repeat=before.exists(conn),
+            read_at=now,
+        ).run(conn)
+    for answer in report.answers:
+        records.insert(
+            records.ExplorationAnswer,
+            exploration_id=found.exploration_id,
+            round_id=found.id,
+            message_id=answer.advice,
+            answer=answer.answer,
+            answered_at=now,
+        ).run(conn)
+
+
+def _adopt(
+    conn: sqlite3.Connection,
+    found: records.ExplorationRound,
+    report: Report,
+    standing: Standing,
+    now: str,
+) -> int | None:
+    """Record a taken report's brief as the next version, when it carries one that differs from the last.
+
+    Returns:
+        The new version's number, or None when the report made none.
+    """
+    brief = report.brief
+    if brief is None or brief == standing.brief:
+        return None
+    version = explorations.newest_version(conn, found.exploration_id) + 1
+    records.insert(
+        records.ExplorationBrief,
+        exploration_id=found.exploration_id,
+        version=version,
+        round_id=found.id,
+        brief_json=exploration_brief.stored(brief),
+        sha256=exploration_brief.sha256(brief),
+        leading=brief.leading,
+        confidence=brief.confidence,
+        size=exploration_brief.size(brief),
+        created_at=now,
+    ).run(conn)
+    return version
+
+
+def _said(outcome: RoundOutcome, taken: Report | None) -> str | None:
+    """Return what a round that ended `outcome` asked the operator or concluded, its own words; None for any other."""
+    if taken is None:
+        return None
+    if outcome is RoundOutcome.STUCK:
+        return taken.question or None
+    if outcome is RoundOutcome.DONE:
+        return taken.conclusion or None
+    return None
+
+
+def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: RoundOutcome, *, adopted: bool) -> None:
+    """Record where the exploration of round `found` stands after it ended `outcome`, in the module's order.
+
+    The reason is canopy's words whatever the round ended as: what a round asked or concluded stays on its own row
+    (`said`), where it is read as the round's.
+    """
+    exploration_id = found.exploration_id
+    exploration = explorations.get(conn, exploration_id)
+    # The operator's stop stays, and so does a standing the operator's budget gave it while the round ran.
+    if exploration is None or exploration.status is not ExplorationStatus.OPEN:
+        return
+    if outcome is RoundOutcome.DONE:
+        explorations.set_status(
+            conn,
+            exploration_id,
+            ExplorationStatus.DONE,
+            f"round {found.n} reported that it is done",
+        )
+    elif outcome is RoundOutcome.STUCK:
+        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, f"round {found.n} asks you a question")
+    elif (flat := _flat(conn, exploration)) is not None:
+        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, flat)
+    elif adopted and (flip := _flip_flop(conn, exploration_id)) is not None:
+        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, flip)
+    else:
+        over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
+        if over is not None:
+            explorations.set_status(conn, exploration_id, ExplorationStatus.SPENT, over)
+
+
+def _flat(conn: sqlite3.Connection, exploration: records.Exploration) -> str | None:
+    """Say why `exploration` is stuck when its last `FLAT_ROUNDS` rounds brought nothing new, or None.
+
+    Only the rounds started since it last became open count, so the operator's reply buys it that many again.
+
+    Returns:
+        The reason, in canopy's words, or None.
+    """
+    query = records.select(records.ExplorationRound).where(
+        "exploration_id = ? AND outcome IS NOT NULL AND started_at >= ?",
+        exploration.id,
+        exploration.status_at,
+    )
+    last = query.order_by("n DESC").limit(FLAT_ROUNDS).all(conn)
+    if len(last) < FLAT_ROUNDS or any(brought_new(conn, r) for r in last):
+        return None
+    if all(r.outcome in _NOTHING for r in last):
+        newest = last[0]
+        # Canopy's words, never a round's: a refusal's reason, the harness's note, or that the round said it failed.
+        if newest.outcome is RoundOutcome.REFUSED:
+            why = newest.refused_reason
+        else:
+            run = records.select(records.ChoreRun).where("id = ?", newest.run_id).one(conn)
+            harness = json.loads(run.result_json or "{}").get("harness") if run is not None else None
+            why = harness or "the round reported that it failed"
+        return f"{FLAT_ROUNDS} rounds in a row failed or were refused: {why}"
+    return f"{FLAT_ROUNDS} rounds in a row found nothing new"
+
+
+def _flip_flop(conn: sqlite3.Connection, exploration_id: int) -> str | None:
+    """Say why the exploration is stuck when its leading idea went back to one it had left, or None.
+
+    Read over the brief's versions by their `leading` key, a typed column: the newest version returned to a key that
+    led before, and that is the `FLIP_FLOPS`th such return.
+
+    Returns:
+        The reason, in canopy's words, or None.
+    """
+    query = records.select(records.ExplorationBrief).where("exploration_id = ?", exploration_id).order_by("version")
+    led: list[str] = []
+    returns = 0
+    returned = False
+    for row in query.all(conn):
+        returned = False
+        if row.leading is None or (led and led[-1] == row.leading):
+            continue
+        returned = row.leading in led
+        returns += returned
+        led.append(row.leading)
+    if not returned or returns < FLIP_FLOPS:
+        return None
+    return f"the leading idea went back and forth between `{led[-2]}` and `{led[-1]}`"
+
+
+def _at(conn: sqlite3.Connection, found: records.ExplorationRound, version: int) -> Brief:
+    """Return version `version` of the brief of `found`'s exploration; `EMPTY` for 0, or one canopy cannot read."""
+    query = records.select(records.ExplorationBrief).where(
+        "exploration_id = ? AND version = ?",
+        found.exploration_id,
+        version,
+    )
+    row = query.one(conn)
+    parsed = exploration_brief.parse(row.brief_json) if row is not None else None
+    return parsed if parsed is not None else exploration_brief.EMPTY

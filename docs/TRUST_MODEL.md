@@ -372,6 +372,18 @@ Controls:
   the budget; its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
   advise one as the operator, which opens it again within its budget and marks its brief read. An exploration never
   reaches the overseer, so no tracker or PR text reaches one through it.
+  Everything a round reads is data, and its prompt says so: the sources, which hold whatever anyone wrote into the
+  files the operator named; the brief; and what earlier rounds reported. A source can steer a round, and a steered
+  round can write what it likes into the brief, within its rules, where later rounds and the operator read it: the
+  brief is a model's reading of untrusted text, as a chore's findings are, and it outlives the text that steered it,
+  bounded by the brief's size and the operator's stop. What holds that: the round's definition is the chore's (T6),
+  with no edit, shell, subagent, or web tool and MCP writes denied by name, so short of T6's residual a steered round
+  changes only the brief, canopy's record of the round, where the exploration stands, and whether an item for it is
+  on the attention list; the rules are checked in code, so evidence cites a file canopy copied, a dead end is not
+  taken up again under its name, and text that hides characters or looks like a secret is refused; every version is
+  kept, with the round that wrote it and what that round reported reading; and canopy acts on nothing in a brief,
+  since no run, ticket, or message follows from one without the operator's own act. Nothing a round reports opens
+  an exploration, starts a round, raises a budget, or reopens one that ended: its result can only end rounds sooner.
 - Ticket notes (DESIGN §28, ROADMAP M50), with `memory.ticket_notes` at `use`: a worker may write notes its own
   ticket's later `implement` and `resume` runs read as data, the same exposure as its reports in
   `{{PREVIOUS_RUNS}}`, with one new property: a note outlives the tracker comment that steered it, bounded by the
@@ -675,6 +687,19 @@ Controls in code, not prompts:
   `capacity.max_workers`, which counts plan runs with every other run holding a slot; each with the worker's timeout. A
   member's `implement` on a ticket with no branch, whose approved plan a change of its epic's plan reached, is refused
   (`epic_changed`), whatever the overseer asks for, until the operator approves the plan again or asks for a new one.
+- Explorations (DESIGN §47): one round per exploration at a time, started only by a live tick, in code, never by a
+  dry run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private,
+  T7, so no repository's file sets it), within `capacity.max_chores`; each with a timeout in code and
+  `runtime.max_run_cost_usd`. A round starts no sooner than the exploration's time between rounds after the last one
+  started, which has a floor in code, unless the operator advised since; and never once its rounds reach its bound
+  in rounds or their recorded cost its bound in dollars. The bounds are checked when a round would start, so spend
+  passes the dollar bound by at most one round's; a round that reported no cost still counts as a round, so the
+  bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new, a failed
+  or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
+  replies, so a source that makes every round fail costs a few rounds a reply. Before a round canopy copies its
+  sources in code: regular files of UTF-8 text only, never through a link, never a hidden file or one the runtime
+  would read as its config or instructions, each file, each source, and the round bounded in files and bytes, and
+  what is left out counted. The brief is bounded in each part and whole, and a revision past a bound is refused.
 - Attachments (DESIGN §22): only UTF-8 text with no NUL, at most `policy.max_attachments` files on one ticket, task,
   or epic (5 by default), each at most `policy.max_attachment_kib` (512) and all together at most
   `policy.max_attachments_total_kib` (1024), each under a ceiling in code (20 files, 1024 and 4096 KiB), and the
@@ -1090,6 +1115,24 @@ Controls:
   the reports their prompts read allowed: health, spend, decisions, a run's and a chore's page, the config's settings,
   and what each agent is offered for `canopy-introspect`, and memory's listings for `canopy-memory-tickets`. Neither
   has a shell.
+- An exploration's round (DESIGN §47) is a chore's run by the same definition, `canopy-chore`, unchanged, so the
+  chore's line above is its reach: no edit, subagent, shell, or web tool, and MCP write tools denied by name. Its
+  model is the chore's. It starts in a directory of the exploration's own, in the operator-only state directory,
+  which canopy empties before each round and which then holds only canopy's copies of the sources, each under a
+  directory named for its source, so no copied file is where the runtime reads config from, and the shadowing check
+  covers that directory as it does a chore's; no round starts where a git checkout encloses that directory, as no
+  joint run does (T4); the copies are removed when the round ends. Its result tool takes an exploration's report in
+  place of a chore's, chosen by the round's environment, and writes nothing; it is given the chore's history server
+  and not canopy's reports.
+  canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink, and an
+  attention item names the exploration and what canopy counted, never its question or a round's words. A chore the
+  operator lets read canopy's reports reads a round's page as it does any run's. The chore's residual is the round's
+  too, and weighs more here, since a round reads the operator's own files: an MCP read tool the operator's runtime
+  offers, which the definition does not deny, is in a steered round's reach. What it reads can come back in the
+  brief, and what the round read of the sources can leave in a tool's arguments, a search's query or an address, to
+  that tool's server. `runtime.mcp_servers.chore` keeps a server out of every chore's run and every round's, and a
+  sandbox (T4) holds the hosts; a definition of the round's own, closed to every tool but its result, is ROADMAP
+  M78's to settle.
 - Every session's title (DESIGN §13): while the private `sessions.search` is `titles`, the journal keeps the title of
   every session the runtime keeps, as it keeps their spend: private tickets' runs' and the operator's own, in any
   directory, among them. Only the operator reads them: `canopy sessions` refuses inside a tick or a run, the web UI
@@ -1509,6 +1552,9 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   `policy.max_revisions_per_draft` are policy: the repository may only lower them.)
 - Run a chore more often than its `every_minutes`, or more than `capacity.max_chores` chore runs at once, but for a
   try the operator starts from the shell or the web UI (DESIGN §19).
+- Start an exploration's round past its budget, beyond `capacity.max_explorations` rounds at once, or sooner than its
+  time between rounds unless the operator advised since; or open one, take advice for one, reopen one, or raise its
+  budget on any word but the operator's (DESIGN §47).
 - Listen on a wildcard or public address, or serve journal data or take the operator's input without the operator's
   listener secret (T8). The web UI's own files, which hold no data, are served to sign in.
 
@@ -1536,6 +1582,11 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   holds for a `tracker` source's `operators`: those accounts steer a private ticket's worker, as you, by commenting.
 - If you allow a tool in a chore's agent definition, you are responsible for what that tool can do. canopy's controls
   assume chore tools only read.
+- Name as an exploration's sources only files you would have an agent read and quote back to you, and that you would
+  send to your model provider: a round sends what it reads there, as every run does. What those files say can shape
+  the brief; read a brief as a model's reading of them, never as their author's word or yours. Before a round reads
+  notes you would not paste into a search box, keep the servers it has no use for out of it with
+  `runtime.mcp_servers.chore`.
 - If you sandbox runs (T4), set `runtime.sandbox`, or prefix every command docs/SANDBOX.md lists,
   `private_worker_cmd` included, or name the repositories in `runtime.sandbox_repos`, and run its check. Keep each
   template's allowlist and `allowRead` to what the runs need: every host and file there is in a steered worker's

@@ -18,6 +18,7 @@ briefs that keep every rule against themselves: keys of their own, a leading ide
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 from hypothesis import strategies as st
@@ -26,12 +27,18 @@ from canopy.core import conversation, db, exploration_brief, explorations, recor
 from canopy.core.exploration_brief import Brief, Candidate, DeadEnd, Evidence, OpenQuestion
 from canopy.core.exploration_result import Report, Standing
 from canopy.core.vocab import ChoreRunStatus, Confidence, RoundOutcome
-from tests.canopy.helpers import present
+from canopy.explorations import round as exploration_round
+from canopy.explorations import start as exploration_start
+from tests.canopy.helpers import chore_reports, present
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from collections.abc import Set as AbstractSet
+    from datetime import datetime
+    from pathlib import Path
+
+    from canopy.core.context import Context
 
 #: A question an operator might open an exploration of.
 QUESTION: Final = "Why are the nightly builds slow, and what is the cheapest fix?"
@@ -71,6 +78,7 @@ def a_round(
     outcome: RoundOutcome | None = RoundOutcome.UNCHANGED,
     cost_usd: float | None = None,
     summary: str | None = None,
+    said: str | None = None,
 ) -> records.ExplorationRound:
     """The next round of exploration `exploration_id`, ended with `outcome`, or still running when it is None.
 
@@ -96,6 +104,7 @@ def a_round(
         duties_json="{}",
         outcome=outcome,
         summary=summary,
+        said=said,
         started_at=now,
         ended_at=ended,
     ).returned(conn)
@@ -344,3 +353,41 @@ def _keyed[T: (Candidate | DeadEnd, OpenQuestion)](items: Sequence[T]) -> list[T
     for item in items:
         first.setdefault(item.key, item)
     return list(first.values())
+
+
+# Rounds run for real, against a source on disk (`canopy.explorations`).
+
+
+def sourced(root: Path, files: Mapping[str, str], name: str = SOURCE) -> explorations.Source:
+    """A source `name`, a directory under `root` holding `files`, each path with its text, over what is there."""
+    for path, text in files.items():
+        target = root / name / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    return explorations.Source(name, str(root / name))
+
+
+def run_round(
+    ctx: Context,
+    exploration_id: int,
+    reports: Report | Callable[[exploration_start.Prepared], Report | None] | None,
+    *,
+    now: datetime | None = None,
+    note: str = "",
+) -> records.ExplorationRound:
+    """The next round of exploration `exploration_id`, prepared and settled here, with no agent's process between.
+
+    `reports` is what its agent reported, None for a run that reported nothing, or a function of the round as
+    prepared, for a report that depends on what the round was given.
+    """
+    exploration = present(explorations.get(ctx.conn, exploration_id))
+    prepared = exploration_start.prepare(ctx, exploration, tick_id=None, now=now)
+    sent = reports(prepared) if callable(reports) else reports
+    return exploration_round.settle(ctx, prepared.round.id, sent, note=note)
+
+
+@contextmanager
+def round_reports(sent: Report) -> Iterator[None]:
+    """Until the block ends, the fake chore agent a round runs reports `sent` with its `result` tool."""
+    with chore_reports(sent.model_dump(mode="json", exclude_none=True)):
+        yield

@@ -47,6 +47,16 @@ def refusal(places: Iterable[Path], *, version: Version, tracker_server: str | N
     return project_config.naming_tools_message(tracker_server, naming) if naming else None
 
 
+def reads(name: str, *, version: Version) -> bool:
+    """Whether the runtime `version` runs reads a file named `name` as its config or as instructions to its agent.
+
+    Returns:
+        True for such a name, whatever its case: canopy keeps a copy of a file so named out of a directory it makes
+        for an agent to read (DESIGN §47).
+    """
+    return name.lower() in pick(version, one.project_config, two.project_config).READ_NAMES
+
+
 def enclosing_checkout(start: Path) -> Path | None:
     """Return the git checkout the runtime would take as the project of an agent started in `start`, or None.
 
