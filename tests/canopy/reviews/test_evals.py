@@ -186,6 +186,7 @@ def test_a_review_that_ends_any_way_but_done_is_not_scored(scenario: Scenario, c
         printed = scenario.operator("review", "eval")
     assert "| retry | bug | unknown | not scored: the reviewer reported no result |" in printed.out
     assert "Recall on bug cases: 0 of 0, too few" in printed.out
+    assert "Clean cases with a false alarm: 0 of 0, too few" in printed.out
 
 
 def test_a_clean_review_misses_the_bug(scenario: Scenario, commits: tuple[str, str]) -> None:

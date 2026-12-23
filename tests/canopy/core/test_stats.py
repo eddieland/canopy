@@ -1,4 +1,4 @@
-"""Rates as canopy reports them: a count, its interval, or too few (DESIGN §47)."""
+"""Rates as canopy reports them: a count, its interval, or too few (DESIGN §48)."""
 
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ def test_the_interval_is_wilsons(hits: float, of: int, low: float, high: float) 
 
 def test_a_rate_in_words() -> None:
     """Ten cases read as a range, nine as too few, and a case half found as half."""
-    assert str(stats.Rate(7, 10)) == "7 of 10, 40% to 89%"
-    assert str(stats.Rate(6.5, 10)).startswith("6.5 of 10, ")
+    assert str(stats.Rate(7, 10)) == "7 of 10 (95% interval 40% to 89%)"
+    assert str(stats.Rate(6.5, 10)).startswith("6.5 of 10 (")
     assert str(stats.Rate(7, 9)) == "7 of 9, too few to read as a rate"
 
 

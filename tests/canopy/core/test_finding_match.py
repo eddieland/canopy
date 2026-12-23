@@ -1,4 +1,4 @@
-"""Whether a finding's location is on a line someone confirmed, or another finding's (DESIGN §47)."""
+"""Whether a finding's location is on a line someone confirmed (DESIGN §48)."""
 
 from __future__ import annotations
 

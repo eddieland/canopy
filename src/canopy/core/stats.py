@@ -1,7 +1,7 @@
-"""What a count of cases may claim as a rate: the count, its 95% interval, or that there are too few (DESIGN §47).
+"""What a count of cases may claim as a rate: the count, its 95% interval, or that there are too few (DESIGN §48).
 
-Every report of how well an agent did reads its rates here, so "too few" means the same in each. The case is the unit:
-one run several times counts once, as the share of its runs that hit.
+`canopy review eval` reads its rates here, and the trials' report takes its threshold for too few. The case is the unit:
+a caller that runs one several times counts it once, as the share of its runs that hit.
 """
 
 from __future__ import annotations
@@ -49,9 +49,9 @@ class Rate:
         return self.of < TOO_FEW
 
     def __str__(self) -> str:
-        """Return `7 of 10, 40% to 89%`, the range its 95% interval; or its count and that it is too few."""
+        """Return `7 of 10 (95% interval 40% to 89%)`, or its count and that it is too few."""
         count = f"{round(self.hits, 2):g} of {self.of}"
         if self.too_few:
             return f"{count}, too few to read as a rate"
         low, high = self.interval
-        return f"{count}, {low:.0%} to {high:.0%}"
+        return f"{count} (95% interval {low:.0%} to {high:.0%})"

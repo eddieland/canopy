@@ -346,7 +346,7 @@ def lines(done: Eval) -> list[str]:
         "",
         (
             f"With {_with(done.setup)}. A bug is found by a finding within {finding_match.TOLERANCE} lines of a line "
-            "it is on. A range is a rate's 95% interval."
+            "it is on."
         ),
         "",
         "| Case | Kind | Review | Score |",
@@ -502,7 +502,8 @@ def _read_json(rate: stats.Rate) -> dict[str, object]:
     """What may be read from a rate, as JSON beside its count.
 
     Returns:
-        `interval`, its 95% interval's two ends from 0 to 1, and `too_few`, whether to read the rate at all.
+        `interval`, its 95% interval's two ends from 0 to 1, and `too_few`, whether there are too few cases to
+        read it as a rate.
     """
     return {"interval": [round(end, 4) for end in rate.interval], "too_few": rate.too_few}
 

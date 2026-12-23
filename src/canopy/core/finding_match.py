@@ -1,4 +1,4 @@
-"""Whether a review's finding is on a line: the bug an eval's case confirms, or another's finding (DESIGN §47)."""
+"""Whether a review's finding is on a line, such as one an eval's case confirms its bug is on (DESIGN §48)."""
 
 from __future__ import annotations
 
