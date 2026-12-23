@@ -743,9 +743,10 @@ their figures don't open here. It isn't in the nav either: you get to it by doub
 
 The first thing on [Reports](/reports) is the panel that has already read the rest for you. It takes the last 7, 14,
 or 30 days, sets them against the four times as many days before, and says what is different, in sentences: `Tickets
-resumed for CI rose to 67% in 30 days, from 17% in the 120 before`. The surest come first, six at most until
-you press `show all`. Each says whether that is **better** or **worse**, or just **changed** where it's yours to say,
-as with what a ticket costs, and what a reply sends back.
+resumed for CI rose to 67% in 30 days, from 17% in the 120 before`. The surest come first, six at most until you press
+`show all`. Each says whether that is **better** or **worse**, or just **changed** where it's yours to say, as with
+what a ticket costs, what a reply sends back, and the share of runs that were resumes, which rises by itself in a week
+you start fewer tickets.
 
 The counts beside a sentence open [the runs behind them](#the-runs-behind-a-figure), for either side. Where more than
 500 runs would have to be named one by one, it opens the latest 500, and says so. **More on** opens the report with

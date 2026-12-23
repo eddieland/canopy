@@ -373,7 +373,9 @@ def _from_runs(conn: sqlite3.Connection, before: Span, after: Span) -> Iterable[
         kinds = WORKER_KINDS if kind is None else (kind,)
         sides = [_failed(side, kinds) for side in runs]
         yield _share(Metric.FAILED, *sides, lower_better=True, kind=kind)
-    yield _share(Metric.RESUMED, *[_resumed(side) for side in runs], lower_better=True)
+    # Neither way is better: the implements come from the days' new tickets and the resumes from earlier ones, so fewer
+    # new tickets alone raise it. Whether tickets needed more resumes is `RESUMED_FOR`'s and `ONE_RUN`'s to say.
+    yield _share(Metric.RESUMED, *[_resumed(side) for side in runs], lower_better=None)
 
 
 def _ticket_runs(conn: sqlite3.Connection, span: Span) -> list[_TicketRuns]:

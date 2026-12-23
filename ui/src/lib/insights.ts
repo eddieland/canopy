@@ -14,7 +14,6 @@ import { costText } from '@/lib/cost-total'
 import { counted } from '@/lib/descriptions'
 import type { EvidenceSearch } from '@/lib/evidence'
 import type { ReportWindow } from '@/lib/report-window'
-import { THIN_BELOW } from '@/lib/samples'
 import { shareText } from '@/lib/spend'
 
 /** The windows the panel offers, those the server takes (`WINDOWS` in `canopy.serve.insights`). */
@@ -201,14 +200,17 @@ export function insightSentence(insight: Insight, report: Pick<InsightsReport, '
         return `A new failure, ${insight.after.hits ?? 0} times ${now} and never ${before}`
     }
     if (insight.metric === 'known_failure') {
-        const [was, is] = [insight.before.hits ?? 0, insight.after.hits ?? 0]
-        return is === 0
-            ? `A failure seen before did not come ${now}, after ${counted(was, 'time')} ${before}`
-            : `A failure seen before came ${counted(is, 'time')} ${now}, and ${was} ${before}`
+        const [was, is] = [insight.before, insight.after]
+        return `A failure seen before ended ${ofRuns(is)} runs ${now}, from ${ofRuns(was)} ${before}`
     }
     const to = valueText(insight, 'after') ?? ''
     const from = valueText(insight, 'before') ?? ''
     return `${moved(insight)} ${to} ${now}, from ${from} ${before}`
+}
+
+// How many of a side's runs a figure counts, of how many: `60 of 4,000`.
+function ofRuns({ hits, n }: InsightSide): string {
+    return `${(hits ?? 0).toLocaleString('en-US')} of ${n.toLocaleString('en-US')}`
 }
 
 // What moved and which way, up to its new figure.
@@ -271,7 +273,7 @@ export function quietText(report: InsightsReport): string {
     const thin = ofVerdict(report, 'thin').length
     if (thin * 2 > figures) {
         const longer = report.days < 30 ? ' A longer window may have enough.' : ''
-        return `Too few to say: ${thin} of ${figures} figures have under ${THIN_BELOW} samples on one side.${longer}`
+        return `Too few to say: ${thin} of ${figures} figures have too few samples to compare.${longer}`
     }
     return 'Nothing moved by more than chance would move it.'
 }
