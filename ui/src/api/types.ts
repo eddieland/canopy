@@ -708,3 +708,15 @@ export type ReportRun = Schemas['ReportRun']
 export type ReportRuns = Schemas['ReportRuns']
 /** What the run explorer asks of the server: its filters, each list comma-separated, and which page of the match. */
 export type ReportRunsQuery = NonNullable<paths['/api/reports/runs']['get']['parameters']['query']>
+/** What changed: the last days' figures against the days before. */
+export type InsightsReport = Schemas['InsightsReport']
+/** One figure in both windows, and what may be said of the difference. */
+export type Insight = Schemas['Insight']
+/** A figure in one of the two windows. */
+export type InsightSide = Schemas['InsightSide']
+/** The runs behind a figure of What changed. */
+export type InsightRuns = Schemas['InsightRuns']
+/** A window of whole local days, both ends included. */
+export type InsightSpan = Schemas['InsightSpan']
+/** The days a read of what changed may ask for: the last week, fortnight, or month. */
+export type InsightDays = 7 | 14 | 30

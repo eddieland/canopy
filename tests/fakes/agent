@@ -24,9 +24,20 @@ Prints a few lines of chatter, then a final line, then exits. Configured through
                         config names (OPENCODE_CONFIG_CONTENT), as OpenCode starts it: its command, in its cwd, with
                         the agent's whole environment. Stands in for an overseer calling `canopy_decide`, or a chore
                         `canopy_chore_history`. Default none. A call no server named answers fails as OpenCode's would.
+    FAKE_AGENT_LISTED   a JSON object from a ticket key to a list of [tool, arguments] pairs: after TOOLS' calls, it
+                        makes those of each ticket its prompt lists, in the object's order, and of no other. The
+                        tickets its prompt lists are those of the `tickets` list in each fenced JSON block of it, as
+                        the overseer's state block lists the tickets left to it. Stands in for an overseer that decides
+                        every ticket it is shown, whichever those turn out to be. Default none.
     FAKE_AGENT_THEN_TOOLS
-                        the same, called after the commands, so after a held run's gate (tests/canopy/scenario_helpers):
-                        stands in for a worker that calls `canopy_run_messages` once the operator sent it one.
+                        the same as TOOLS, called after the commands, so after a held run's gate
+                        (tests/canopy/scenario_helpers): stands in for a worker that calls `canopy_run_messages` once
+                        the operator sent it one.
+    FAKE_AGENT_THINKS   seconds into the run before which it makes no tool call, as a model reads its prompt before it
+                        acts. Default 0.
+    FAKE_AGENT_PACE     seconds from the start of one tool call to the start of the next, at the soonest, as a model
+                        takes between its calls: with THINKS, a call is made at a chosen moment of the run, which goes
+                        on after it. Default 0. The call that reports the result waits for neither.
     FAKE_AGENT_LOG      if set, a JSON object of "argv", "stdin", "cwd", "env", "tools", and "commands", on one line,
                         is appended to this file per run. `stdin` is what was piped to it, None from a terminal or
                         /dev/null, as `opencode run` takes a piped prompt. `env` holds the CANOPY_* and OPENCODE_*
@@ -46,8 +57,9 @@ name, with when the call started and ended, and two model calls as `step_finish`
 Otherwise it prints its text as plain lines.
 
 A run started with `--agent canopy-worker` reads FAKE_WORKER_RESULT, FAKE_WORKER_RESENT, FAKE_WORKER_SAYS,
-FAKE_WORKER_EXIT, FAKE_WORKER_SLEEP, FAKE_WORKER_COMMANDS, FAKE_WORKER_THEN_TOOLS, FAKE_WORKER_SESSION,
-FAKE_WORKER_STEP_COST, and FAKE_WORKER_ERRORS first,
+FAKE_WORKER_EXIT, FAKE_WORKER_SLEEP, FAKE_WORKER_COMMANDS, FAKE_WORKER_TOOLS, FAKE_WORKER_LISTED,
+FAKE_WORKER_THEN_TOOLS, FAKE_WORKER_THINKS, FAKE_WORKER_PACE, FAKE_WORKER_SESSION, FAKE_WORKER_STEP_COST, and
+FAKE_WORKER_ERRORS first,
 falling back to the FAKE_AGENT_* ones, so one test can script an overseer and the workers it dispatches.
 `--agent canopy-overseer` reads FAKE_OVERSEER_* the same way, `--agent canopy-planner` FAKE_PLANNER_*, and
 `--agent canopy-worker-private` FAKE_WORKER_PRIVATE_*.
@@ -67,10 +79,12 @@ import os
 import subprocess  # noqa: TID251  (stands in for an agent runtime, which runs commands and local MCP servers)
 import sys
 import time
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
+#: When the run started, on the monotonic clock: THINKS counts from it.
+STARTED: Final = time.monotonic()
 DEFAULT_RESULT: Final = {"status": "done", "summary": "fake agent: nothing to do"}
 STEP_TOKENS: Final = {"input": 1000, "output": 200, "reasoning": 30, "cache": {"read": 4000, "write": 500}}
 #: How long the agent waits for a local MCP server to answer.
@@ -136,12 +150,52 @@ def result_tool(argv: list[str]) -> str | None:
     return next((f"{server}_result" for server in ("canopy_run", "canopy_chore") if server in servers), None)
 
 
-def call_tools(argv: list[str], name: str = "TOOLS", made: list[list[Any]] | None = None) -> list[dict[str, object]]:
+def listed_calls(argv: list[str]) -> list[list[Any]]:
+    """The calls FAKE_<ROLE>_LISTED scripts for the tickets this run's prompt lists, in the script's order."""
+    script: dict[str, list[list[Any]]] = json.loads(setting(argv, "LISTED", "{}"))
+    if not script:
+        return []
+    listed = listed_tickets(piped() or argv[-1])
+    return [call for key, calls in script.items() if key in listed for call in calls]
+
+
+def listed_tickets(prompt: str) -> set[str]:
+    """The key of each ticket in the `tickets` list of a fenced JSON block of `prompt`, as a state block lists them."""
+    found: set[str] = set()
+    for fenced in prompt.split("```json\n")[1:]:
+        block = as_object(fenced.split("\n```", 1)[0])
+        tickets = block.get("tickets") if block is not None else None
+        if isinstance(tickets, list):
+            found |= {t["key"] for t in tickets if isinstance(t, dict) and isinstance(t.get("key"), str)}
+    return found
+
+
+def pacer(argv: list[str]) -> Callable[[], None]:
+    """What waits until this run may start its next tool call: THINKS into the run, and PACE after the last one."""
+    pace = float(setting(argv, "PACE", "0"))
+    soonest = [STARTED + float(setting(argv, "THINKS", "0"))]
+
+    def wait() -> None:
+        time.sleep(max(0.0, soonest[0] - time.monotonic()))
+        soonest[0] = time.monotonic() + pace
+
+    return wait
+
+
+def call_tools(
+    argv: list[str],
+    name: str = "TOOLS",
+    made: list[list[Any]] | None = None,
+    wait: Callable[[], None] | None = None,
+) -> list[dict[str, object]]:
     """Call each tool the script's `name` setting names, or each of `made`, through the server the inline config names.
 
-    One session for each run of calls to the same server, as OpenCode keeps one open for the whole run.
+    TOOLS' calls are followed by LISTED's. Each call starts once `wait` returns, at once if None. One session for each
+    run of calls to the same server, as OpenCode keeps one open for the whole run.
     """
     calls: list[list[Any]] = made if made is not None else json.loads(setting(argv, name, "[]"))
+    if made is None and name == "TOOLS":
+        calls = [*calls, *listed_calls(argv)]
     servers = inline_servers()
 
     def owner(call: Sequence[Any]) -> str | None:
@@ -152,10 +206,14 @@ def call_tools(argv: list[str], name: str = "TOOLS", made: list[list[Any]] | Non
     for server, run in itertools.groupby(calls, key=owner):
         group = list(run)
         if server is None:
-            now = int(time.time() * 1000)
-            answers = [(f"no MCP server serves {tool}", True, now, now) for tool, _ in group]
+            answers = []
+            for tool, _ in group:
+                if wait is not None:
+                    wait()
+                now = int(time.time() * 1000)
+                answers.append((f"no MCP server serves {tool}", True, now, now))
         else:
-            answers = served(servers[server], [[tool.removeprefix(f"{server}_"), args] for tool, args in group])
+            answers = served(servers[server], [[tool.removeprefix(f"{server}_"), args] for tool, args in group], wait)
         for (tool, arguments), (text, error, start, end) in zip(group, answers, strict=True):
             done.append({"name": tool, "arguments": arguments, "text": text, "error": error})
             if events(argv):
@@ -165,11 +223,16 @@ def call_tools(argv: list[str], name: str = "TOOLS", made: list[list[Any]] | Non
     return done
 
 
-def served(entry: Mapping[str, Any], calls: Collection[list[Any]]) -> list[tuple[str, bool, int, int]]:
+def served(
+    entry: Mapping[str, Any],
+    calls: Collection[list[Any]],
+    wait: Callable[[], None] | None = None,
+) -> list[tuple[str, bool, int, int]]:
     """Open a session with the local server `entry` names, call each of `calls` in it, and close it.
 
-    It gives back each call's text, whether it was a tool error, and when it started and ended, in milliseconds since
-    the epoch, as OpenCode prints them. A server that does not answer fails every call left.
+    Each call starts once `wait` returns, at once if None. It gives back each call's text, whether it was a tool
+    error, and when it started and ended, in milliseconds since the epoch, as OpenCode prints them. A server that does
+    not answer fails every call left.
     """
     proc = subprocess.Popen(  # noqa: S603  (the command canopy's inline config names)
         entry["command"],
@@ -199,6 +262,8 @@ def served(entry: Mapping[str, Any], calls: Collection[list[Any]]) -> list[tuple
         if ask(0, "initialize", hello) is not None:
             stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
             for n, (name, arguments) in enumerate(calls, 1):
+                if wait is not None:
+                    wait()
                 start = int(time.time() * 1000)
                 answer = ask(n, "tools/call", {"name": name, "arguments": arguments})
                 end = int(time.time() * 1000)
@@ -277,9 +342,10 @@ def main(argv: list[str]) -> int:
         if says:
             say(argv, says)
         step(argv, 1)
-        tools = call_tools(argv)
+        wait = pacer(argv)
+        tools = call_tools(argv, wait=wait)
         commands = run_commands(argv)
-        tools += call_tools(argv, "THEN_TOOLS")
+        tools += call_tools(argv, "THEN_TOOLS", wait=wait)
 
     log = os.environ.get("FAKE_AGENT_LOG")
     if log:
