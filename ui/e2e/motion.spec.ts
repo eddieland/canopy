@@ -36,7 +36,8 @@ test('the nav highlight slides to the item a navigation lands on', async ({ page
     await covers(highlight, nav.getByRole('link', { name: 'Spend' }))
     await expect(highlight).toHaveClass(/\bbg-section-reports\/24\b/u)
 
-    await page.getByRole('link', { name: 'Tickets' }).click()
+    await nav.getByRole('link', { name: /^Work(?!space|trees)/u }).click()
+    await nav.getByRole('link', { name: 'Tickets' }).click()
     await page.getByTestId('tickets').getByRole('link', { name: 'ABC-102', exact: true }).click()
     await covers(highlight, nav.getByRole('link', { name: 'Tickets' }))
 })

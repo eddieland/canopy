@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Final
+
+from canopy.briefs import result, second
 
 #: What the brief's one fact quotes, and the file it is in.
 QUOTE: Final = "RETRIES = 3"
@@ -64,3 +67,23 @@ def report(**changes: object) -> dict[str, Any]:
         "unread": "The deploy scripts, which are in another repository.",
         **changes,
     }
+
+
+def reading(brief: Mapping[str, Any] | None = None, **changes: Mapping[str, object]) -> dict[str, Any]:
+    """A done second reading of `brief`, by default `report()`: everything holds, but for `changes`, by item."""
+    given = second.given(result.Report.model_validate(brief or report()))
+    verdicts = [
+        {
+            "item": ref,
+            "verdict": "holds",
+            **({"basis": given.items[ref]["basis"]} if "basis" in given.items.get(ref, {}) else {}),
+            **changes.get(ref, {}),
+        }
+        for ref in given.named()
+    ]
+    return {"status": "done", "verdicts": verdicts}
+
+
+def objection(at: str = "app.py:1", quote: str = QUOTE, kind: str = "code") -> dict[str, Any]:
+    """What a second reader says of something that says too much."""
+    return {"verdict": "overstated", "why": "Only a timeout is tried again.", "sources": [source(at, quote, kind)]}
