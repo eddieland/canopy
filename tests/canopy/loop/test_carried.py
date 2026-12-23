@@ -5,7 +5,9 @@ What the overseer was shown of each ticket it waited on is kept as a digest, whi
 
 from __future__ import annotations
 
+import contextlib
 import json
+import time
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 from unittest import mock
@@ -13,8 +15,9 @@ from unittest import mock
 import pytest
 
 from canopy.core import db, records
-from canopy.core.vocab import Decider, ResumeReason, RunKind, TickStatus
-from canopy.loop import carried, pacing
+from canopy.core.vocab import Decider, ResumeReason, RunKind, RunStatus, TickStatus
+from canopy.loop import carried, pacing, upkeep
+from canopy.runs import dispatch
 from tests.canopy.helpers import (
     DRAFTS_PR,
     KEY,
@@ -30,13 +33,14 @@ from tests.canopy.scenario_helpers import (
     BLOCKER_BRANCH,
     BLOCKER_PR,
     dispatches,
+    fails,
     github_shows,
     with_a_blocker,
     with_a_pr,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from canopy.loop import tick
@@ -149,6 +153,72 @@ def test_a_ticket_whose_pr_no_check_has_reported_on_has_no_digest(scenario: Scen
     with_a_pr(scenario, approve=False)
     github_shows(github_state, checks=[], mergeable="conflicting")
     scenario.tick(*waits(KEY))
+    assert kept(scenario) == {}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_ticket_whose_closed_blockers_pr_has_not_merged_has_no_digest_when_nothing_stacks(
+    scenario: Scenario,
+    connector_state: Path,
+    github_state: Path,
+) -> None:
+    """Under `policy.stacking` `never` the merge is what ends its wait, and the block shows no PR of a closed ticket."""
+    scenario.configures(policy={"stacking": "never"})
+    with_a_blocker(scenario)
+    tracker_shows(connector_state, blockers=[BLOCKER], closed=[BLOCKER])
+    blocker_shows(github_state, "fed4321")
+    scenario.seen(KEY)
+    scenario.tick(*waits(KEY, BLOCKER))
+    assert KEY not in kept(scenario)
+    blocker_shows(github_state, "fed4321", state="merged")
+    scenario.tick(*waits(KEY, BLOCKER))
+    assert KEY in kept(scenario)
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_ticket_whose_blocker_is_closed_has_a_digest_whatever_its_pr_when_tickets_stack(
+    scenario: Scenario,
+    connector_state: Path,
+    github_state: Path,
+) -> None:
+    with_a_blocker(scenario)
+    tracker_shows(connector_state, blockers=[BLOCKER], closed=[BLOCKER])
+    blocker_shows(github_state, "fed4321")
+    scenario.seen(KEY)
+    scenario.tick(*waits(KEY, BLOCKER))
+    assert KEY in kept(scenario)
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_wait_beside_a_run_that_took_the_last_worker_and_ended_within_the_tick_is_not_kept(
+    scenario: Scenario,
+) -> None:
+    scenario.configures(capacity={"max_workers": 1})
+    scenario.seen(KEY, OTHER)
+    with its_runs_end_first(scenario):
+        ticked = scenario.tick(dispatches(OTHER), *waits(KEY), worker=fails())
+    assert [run.status for run in ticked.runs] == [RunStatus.FAILED]
+    assert kept(scenario) == {}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_wait_beside_a_run_that_ended_within_the_tick_and_left_a_worker_free_is_kept(scenario: Scenario) -> None:
+    scenario.configures(capacity={"max_workers": 2})
+    scenario.seen(KEY, OTHER)
+    with its_runs_end_first(scenario):
+        scenario.tick(dispatches(OTHER), *waits(KEY), worker=fails())
+    assert kept(scenario).keys() == {KEY}
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_wait_beside_an_ask_for_the_last_worker_that_never_started_is_not_kept(scenario: Scenario) -> None:
+    """The ask held the worker while the overseer ran, until its start was refused."""
+    scenario.configures(capacity={"max_workers": 1})
+    scenario.seen(KEY, OTHER)
+    refusal = dispatch.Refusal("no_slot", "the pool has none")
+    with mock.patch.object(dispatch, "start", autospec=True, side_effect=refusal):
+        ticked = scenario.tick(dispatches(OTHER), *waits(KEY))
+    assert "refused:no_slot" in ticked.actions
     assert kept(scenario) == {}
 
 
@@ -271,6 +341,33 @@ def test_the_last_worker_let_go_lists_every_ticket(scenario: Scenario) -> None:
 
 
 @pytest.mark.usefixtures("git_pool")
+def test_a_last_worker_taken_and_let_go_within_a_tick_lists_the_ticket_that_waited_for_it(scenario: Scenario) -> None:
+    scenario.configures(capacity={"max_workers": 1})
+    scenario.seen(KEY, OTHER)
+    with its_runs_end_first(scenario):
+        scenario.tick(dispatches(OTHER), *waits(KEY), worker=fails())
+    assert KEY not in carries(scenario.tick(*waits(KEY, OTHER), woken_by="run"))
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_the_merge_of_a_closed_blockers_pr_lists_the_ticket_it_unblocks_when_nothing_stacks(
+    scenario: Scenario,
+    connector_state: Path,
+    github_state: Path,
+) -> None:
+    scenario.configures(policy={"stacking": "never"})
+    with_a_blocker(scenario)
+    tracker_shows(connector_state, blockers=[BLOCKER], closed=[BLOCKER])
+    blocker_shows(github_state, "fed4321")
+    scenario.seen(KEY)
+    for _ in range(3):
+        scenario.tick(*waits(KEY, BLOCKER))
+    blocker_shows(github_state, "fed4321", state="merged")
+    scenario.tick(*waits(KEY, BLOCKER), woken_by="poll")
+    assert KEY in listed(scenario)
+
+
+@pytest.mark.usefixtures("git_pool")
 def test_a_ticket_that_blocks_an_open_one_is_never_carried(
     scenario: Scenario,
     connector_state: Path,
@@ -357,6 +454,20 @@ def carries(ticked: Ticked) -> dict[str, str]:
     }
 
 
+@contextlib.contextmanager
+def its_runs_end_first(scenario: Scenario) -> Iterator[None]:
+    """Each tick within has the runs it started end before it closes, as those of a worker that fails at once may."""
+
+    def ended(*_: object) -> None:
+        deadline = time.monotonic() + 30
+        while db.busy_workers(scenario.conn):
+            assert time.monotonic() < deadline, "the tick's run did not end"
+            time.sleep(0.02)
+
+    with mock.patch.object(upkeep, "run", autospec=True, side_effect=ended):
+        yield
+
+
 def kept(scenario: Scenario) -> dict[str, records.OverseerWait]:
     """What is kept of each ticket the overseer waited on, by key."""
     return {r.ticket_key: r for r in records.select(records.OverseerWait).all(scenario.conn)}
@@ -373,15 +484,26 @@ def settled(scenario: Scenario, *keys: str) -> str:
     raise AssertionError(f"{keys[0]}'s digest never settled")
 
 
-def tracker_shows(state: Path, *, title: str = "Fix", comment: str | None = None, blockers: Sequence[str] = ()) -> None:
-    """The tracker holds KEY open and labeled, with `comment` by an authorized replier and `blockers` open."""
+def tracker_shows(
+    state: Path,
+    *,
+    title: str = "Fix",
+    comment: str | None = None,
+    blockers: Sequence[str] = (),
+    closed: Sequence[str] = (),
+) -> None:
+    """The tracker holds KEY open and labeled, with `comment` by an authorized replier and `blockers`.
+
+    Each is open but those `closed`.
+    """
     labels = [{"name": LABEL}]
     ticket = {"kind": "ticket", "key": KEY, "title": title, "state": "open", "labels": labels, "blockers": [*blockers]}
     said = {"kind": "comment", "ticket": KEY, "id": "1", "author": "acc-1", "time": "2026-10-20T10:00Z"}
     lines = [ticket, *([{**said, "body": comment}] if comment is not None else [])]
+    lines += [{**ticket, "key": key, "state": "closed", "blockers": []} for key in closed]
     state.write_text(json.dumps({TRACKER_SOURCE: {"lines": lines}}))
 
 
-def blocker_shows(state: Path, head: str) -> None:
-    """The fake GitHub holds BLOCKER_PR open at `head`, its check red."""
-    state.write_text(json.dumps({"prs": {BLOCKER_PR: {"pr": {"head_sha": head}, "checks": [RED]}}}))
+def blocker_shows(github: Path, head: str, *, state: str = "open") -> None:
+    """The fake GitHub holds BLOCKER_PR at `head`, `state`, its check red."""
+    github.write_text(json.dumps({"prs": {BLOCKER_PR: {"pr": {"head_sha": head, "state": state}, "checks": [RED]}}}))

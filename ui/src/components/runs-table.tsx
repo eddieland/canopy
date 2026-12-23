@@ -494,10 +494,22 @@ function namesModel(run: Run): boolean {
  * knowing, not waiting on the operator, so no status color (`sameModel` takes `X@variant` asked and `X` served alike).
  * Until its session is read, the model canopy asked for, else `model unread`, why in its tip, and `model none` once a
  * read named none, the word in muted sans as no id; a run with no session to read names no model.
+ * `headed`, in a column named for the model, leaves the word `model` to the column's head.
  */
-function RunModel({ run, names, className }: { run: Run; names: ModelNames; className?: string }) {
+export function RunModel({
+    run,
+    names,
+    headed = false,
+    className,
+}: {
+    run: Pick<Run, 'model' | 'models'>
+    names: ModelNames
+    headed?: boolean
+    className?: string
+}) {
     const routers = useRouters()
     const name = (id: string) => names.get(id) ?? id
+    const word = headed ? '' : 'model '
     const asked = run.model
     const served = run.models?.status === 'found' ? run.models.models : []
     if (served.length === 0) {
@@ -519,7 +531,8 @@ function RunModel({ run, names, className }: { run: Run; names: ModelNames; clas
         return (
             <Tip fact={`none: ${why}`} mono>
                 <span className={cn('text-muted-foreground', className)} data-testid="run-model">
-                    model <span className="font-sans">{unread ? UNREAD : 'none'}</span>
+                    {word}
+                    <span className="font-sans">{unread ? UNREAD : 'none'}</span>
                 </span>
             </Tip>
         )
@@ -546,7 +559,8 @@ function RunModel({ run, names, className }: { run: Run; names: ModelNames; clas
                     </>
                 ) : (
                     <>
-                        model {name(first?.model ?? '')}
+                        {word}
+                        {name(first?.model ?? '')}
                         {rest.length > 0 && (
                             <span className={cn(asked !== null && 'text-foreground')}> +{rest.length}</span>
                         )}
