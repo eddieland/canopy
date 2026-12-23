@@ -309,10 +309,11 @@ def windows(conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
         return []
     first, last = min(since for since, _ in bounds), max(until for _, until in bounds)
     with db.read_snapshot(conn):
-        namings = tracked_prs.read(conn, last)
+        namings = tracked_prs.read_from(conn, first, last, _observed(conn, first, last))
         fixes = _fix_runs(conn, first, last)
         kicks = records.select(records.FlakyKick).where("kicked_at < ?", last).order_by("kicked_at, run_id").all(conn)
         kick_runs = _runs(conn, {k.run_id for k in kicks if k.kicked_at >= first})
+        # A window reads only the PRs it lists of these: those its runs named, or with a check run observed in it.
         named = [namings.tracked("", until) for _, until in bounds]
         # The PRs a window's run named: the last run before its end that named one started in it.
         tracked = [
@@ -545,6 +546,18 @@ class _PrRuns:
 # How the page counts a check run, as `_VERDICTS` holds it.
 def _verdict(conclusion: CheckConclusion) -> Verdict:
     return _VERDICTS[conclusion]
+
+
+# The PRs with a check run observed in `[since, until)`.
+def _observed(conn: sqlite3.Connection, since: str, until: str) -> list[str]:
+    query = (
+        sql.select("pr_url")
+        .unique()
+        .with_("every_run AS ({})", _EVERY_RUN)
+        .from_("every_run")
+        .where("observed_at >= ? AND observed_at < ?", since, until)
+    )
+    return records.fetch_values(conn, str, query)
 
 
 # Each `resume` for `ci` that started in the window, and each retired `fix-ci`, which counts as one (DESIGN §8), the
