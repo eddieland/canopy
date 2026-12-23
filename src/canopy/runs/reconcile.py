@@ -82,8 +82,9 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
         ours_by_repo = {name: ours for name, ours, _ in found}
         shadow(ctx.runner, ws, log, {n: slots for n, _, slots in found}, lambda name: ours_by_repo[name].status())
     found += _other_pools(ctx, log)
-    returned = _finish_closed_runs(ctx, log)
-    returned |= _close_dead_runs(ctx, log) | _close_dead_task_runs(ctx, log) | _close_dead_epic_runs(ctx, log)
+    returned = _close_dead_runs(ctx, log) | _close_dead_task_runs(ctx, log) | _close_dead_epic_runs(ctx, log)
+    # After them: a slot that can never be returned raises here every tick, and must not keep a dead run open.
+    returned |= _finish_closed_runs(ctx, log)
     running = db.running_runs(ctx.conn, "runs")
     running_slots = db.all_run_slots(ctx.conn, [r.id for r in running])
     held = {s.lease_id for slots in running_slots.values() for s in slots}
@@ -242,7 +243,7 @@ def _finish(
     """Finish closing `run`, which leased `slots`: let go of what it still holds, then remove its lifelock's file.
 
     A slot is touched only while the run's own lease holds it: one no longer under it was tidied before it went back,
-    and may be another run's now. A run that cannot be finished is logged and left whole for the next tick.
+    and may be another run's now. A run whose pool or files cannot be read is logged and left whole for the next tick.
 
     Returns:
         The lease ids dealt with: returned, kept, or left for the next tick.

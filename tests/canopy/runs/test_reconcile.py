@@ -12,11 +12,11 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import chore_runs, config, db, dead_runs, definitions, review_runs
+from canopy.core import chore_runs, config, db, dead_runs, definitions, pools, review_runs, treehouse
 from canopy.core.vocab import RunStatus, StartStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention
-from canopy.runs import reconcile, task_starts, tidy
+from canopy.runs import epic_runs, reconcile, task_starts, tidy
 from tests.canopy.helpers import (
     DEAD_PID,
     READ_PR,
@@ -332,6 +332,48 @@ def test_a_task_or_plan_run_whose_close_was_cut_short_is_finished(
     assert not objects.exists()
     assert not procs.lifelock(log_path).exists()
     assert {s["status"] for s in pool(treehouse_state)} == {"available"}
+
+
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_closed_run_whose_slot_cannot_be_returned_keeps_no_dead_run_open(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+) -> None:
+    epic_planning(canopy_env)
+    [closed] = db.running_runs(conn, "epic_runs")
+    os.close(lock.take(procs.lifelock(Path(closed.log_path))))
+    stuck = {s.lease_id for s in epic_runs.slots_of(conn, closed.id)}
+    real_return = treehouse.return_slot
+
+    def fails_for_it(
+        runner: procs.Runner,
+        path: Path,
+        *,
+        lease_id: str,
+        lease_holder: str,
+        pool: treehouse.Pool,
+    ) -> pools.ReturnOutcome:
+        if lease_id in stuck:
+            raise treehouse.TreehouseError("index.lock exists")
+        return real_return(runner, path, lease_id=lease_id, lease_holder=lease_holder, pool=pool)
+
+    ctx = inline_context(canopy_env)
+    with (
+        mock.patch.object(tidy, "tidy", autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, "epic_runs") == []
+
+    live_task(canopy_env)
+    [dead] = db.running_runs(conn, "task_runs")
+    os.close(lock.take(procs.lifelock(Path(dead.log_path))))
+    with (
+        mock.patch.object(treehouse, "return_slot", autospec=True, side_effect=fails_for_it),
+        pytest.raises(pools.PoolError),
+    ):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, "task_runs") == []
 
 
 def test_stale_canopy_lease_is_returned_and_others_are_not(

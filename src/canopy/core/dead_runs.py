@@ -69,7 +69,8 @@ def unfinished(conn: sqlite3.Connection, table: RunTable, lifelocks: Iterable[Pa
     """Return `table`'s closed runs whose lifelock's file, one of `lifelocks`, is still there though nothing holds it.
 
     Whatever closes a run removes that file last, so the process that closed this one died first, and what else the run
-    held may be left too. A run whose own process still holds the lock is not among them, nor is a running run.
+    held may be left too; or it is a `stop --now` still closing it, which holds no lock. A run whose own process still
+    holds the lock is not among them, nor is a running run.
 
     Returns:
         The runs, oldest first.
