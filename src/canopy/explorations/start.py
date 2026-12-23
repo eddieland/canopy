@@ -32,6 +32,7 @@ from canopy.core.memory_text import visible
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
 from canopy.explorations import sources
 from canopy.infra import lock, logs, procs
+from canopy.runtime import project_config
 
 if TYPE_CHECKING:
     import sqlite3
@@ -90,8 +91,9 @@ def start_due(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Started
     """Start a round of each exploration that is due, as far as the guards allow (DESIGN §47).
 
     Serialized with dispatches and chore runs by the dispatch lock, so two cannot both pass a capacity check. An
-    exploration whose budget is used up is left `spent` and starts nothing; one no source of which can be read is
-    left `stuck`. A round the capacity holds waits for a later tick, and records nothing.
+    exploration whose budget is used up is left `spent` and starts nothing; one no source of which can be read or
+    copied, or whose desk a git checkout encloses, is left `stuck`. A round the capacity holds waits for a later tick,
+    and records nothing. One exploration's failure, whatever it is, never keeps the others' rounds from starting.
 
     Returns:
         The rounds started, in the order of their explorations' ids.
@@ -116,10 +118,13 @@ def start_due(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Started
                 continue
             try:
                 ready = prepare(ctx, exploration, tick_id=tick_id)
+                launched = _launch(ctx, ready, log)
             except NotStarted as e:
                 log.warning("exploration's round not started", extra={**fields, "reason": str(e)})
                 continue
-            launched = _launch(ctx, ready, log)
+            except Exception:
+                log.exception("exploration's round not started", extra=fields)
+                continue
             if launched is not None:
                 started.append(launched)
     return started
@@ -148,16 +153,26 @@ def prepare(
         The round, ready for `canopy _explore`.
 
     Raises:
-        NotStarted: no source of it holds a file canopy copies, which leaves it `stuck`; it is no longer open, or a
-            round of it runs; or the prompt could not be rendered or written, which closes the round `failed`.
+        NotStarted: a git checkout encloses its desk, its sources could not be copied, or none of them holds a file
+            canopy copies, each of which leaves it `stuck`; it is no longer open, or a round of it runs; or the prompt
+            could not be rendered or written, which closes the round `failed`.
     """
     desk = sources.desk_of(ctx.state_dir, exploration.id)
-    snapshot = sources.snapshot(exploration, desk, version=ctx.config.runtime.version)
+    # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
+    checkout = project_config.enclosing_checkout(desk)
+    if checkout is not None:
+        refused = project_config.enclosed_message(desk, checkout, "an exploration's round")
+        raise NotStarted(_stuck(ctx, exploration, refused))
+    try:
+        snapshot = sources.snapshot(exploration, desk, version=ctx.config.runtime.version)
+    except OSError as e:
+        sources.clear(desk)
+        # The error's own text, never its file's name: a name in a source is whatever anyone called a file.
+        why = e.strerror or type(e).__name__
+        raise NotStarted(_stuck(ctx, exploration, f"its sources could not be copied: {why}")) from None
     if not snapshot.readable:
         sources.clear(desk)
-        reason = f"no source could be read: {snapshot.problems()}"
-        explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.STUCK, reason)
-        raise NotStarted(reason)
+        raise NotStarted(_stuck(ctx, exploration, f"no source could be read: {snapshot.problems()}"))
     model = agent_models.of_template(ctx.config.runtime.models, ctx.config.runtime.chore_cmd)
     started_at = db.format_time(now) if now is not None else db.now()
     try:
@@ -308,6 +323,16 @@ def _sources(
             },
         )
     return shown
+
+
+def _stuck(ctx: Context, exploration: records.Exploration, reason: str) -> str:
+    """Leave `exploration` stuck for `reason`, canopy's words, until the operator replies.
+
+    Returns:
+        The reason, as given.
+    """
+    explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.STUCK, reason)
+    return reason
 
 
 def _held(ctx: Context) -> str | None:

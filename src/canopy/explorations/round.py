@@ -143,8 +143,8 @@ def stop_running(ctx: Context, exploration_id: int) -> records.ExplorationRound 
     """End the running round of exploration `exploration_id` now, as the operator's stop asks (DESIGN §47).
 
     Its processes are killed as a task's are at a stop: its `_explore` first, so it starts no agent after this, then
-    the agent its run names now. The round is then settled `failed`, its run closed `crashed`, a chore run having no
-    `stopped`, and its copies of the sources removed.
+    the agent its run names now, read again for one recorded meanwhile. The round is then settled `failed`, its run
+    closed `crashed`, a chore run having no `stopped`, and its copies of the sources removed.
 
     Returns:
         The round as settled, or None when none was running.
@@ -154,8 +154,14 @@ def stop_running(ctx: Context, exploration_id: int) -> records.ExplorationRound 
     if found is None or run is None:
         return None
     _kill(run.pid)
-    now = chore_runs.get_chore_run(ctx.conn, run.id)
-    _kill((now if now is not None else run).agent_pid)
+    killed: int | None = None
+    # Read twice: an `_explore` killed just as it started its agent may record that agent after the first read.
+    for _ in range(2):
+        now = chore_runs.get_chore_run(ctx.conn, run.id)
+        agent = (now if now is not None else run).agent_pid
+        if agent != killed:
+            _kill(agent)
+            killed = agent
     settled = settle(ctx, found.id, None, note=STOPPED, status=ChoreRunStatus.CRASHED)
     procs.drop_lifelock(Path(run.log_path))
     return settled
@@ -207,7 +213,8 @@ def _work(
         when the harness decided it, a timeout.
 
     Raises:
-        SetupError: runtime config at the desk or above it shadows one of canopy's agents.
+        SetupError: runtime config at the desk or above it shadows one of canopy's agents, or a git checkout encloses
+            the desk.
     """
     run_id = run.id
     log_path = Path(run.log_path)
@@ -220,6 +227,10 @@ def _work(
     refused = project_config.refusal((here, *here.parents), version=runtime.version)
     if refused is not None:
         raise SetupError(refused)
+    # `start.prepare` refuses this first and leaves the exploration stuck; here it holds whoever started the round.
+    checkout = project_config.enclosing_checkout(desk)
+    if checkout is not None:
+        raise SetupError(project_config.enclosed_message(desk, checkout, "an exploration's round"))
     snapshot = definitions.ensure(ctx.state_dir, ctx.config)
     rendered = render_command(runtime.chore_cmd, prompt, snapshot, f"{explorations.PREFIX}{found.exploration_id}")
     argv = sandboxing.wrap(runtime, (), "chore", rendered.argv, snapshot)

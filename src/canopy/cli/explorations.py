@@ -16,7 +16,7 @@ import click
 from canopy.cli.common import CliError, leave_the_tick, open_context
 from canopy.core import chore_runs, conversation, exploration_budget, exploration_rounds, explorations, run_spans
 from canopy.core.items import age
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
 from canopy.explorations import round as exploration_round
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
@@ -340,6 +340,10 @@ def _show_round(entry: records.ExplorationRound) -> None:
         click.echo(f"    step {one_line(entry.step_kind)}{why}")
     if entry.summary:
         click.echo(f"    {one_line(entry.summary)}")
+    if entry.said:
+        # The round's words, marked as its own: where the exploration stands, above, is told in canopy's.
+        asks = entry.outcome is RoundOutcome.STUCK
+        click.echo(f"    {'the round asks' if asks else 'the round concludes'}: {one_line(entry.said)}")
     if entry.refused_reason:
         click.echo(f"    refused: {one_line(entry.refused_reason)}")
 

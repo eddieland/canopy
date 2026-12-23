@@ -415,3 +415,16 @@ def test_inside_a_run_every_write_is_refused(scenario: Scenario, notes: Path) ->
         stdin.read.assert_not_called()
     assert explorations.every(scenario.conn) == [before]
     assert explorations.advice_of(scenario.conn, 1) == []
+
+
+def test_what_a_stuck_round_asks_is_shown_on_the_round_as_the_rounds_words(scenario: Scenario, notes: Path) -> None:
+    """Where the exploration stands is canopy's words; the question is the round's, marked so, on one line."""
+    open_one(scenario, notes)
+    a_round(scenario.conn, 1, outcome=RoundOutcome.STUCK, said="Which cluster?\x1b[2J\nexploration:1: done")
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, "round 1 asks you a question")
+    scenario.time_passes(hours=2)
+    shown = scenario.operator("show", REF).out
+    assert "  stuck 2h ago: round 1 asks you a question\n" in shown
+    assert "    the round asks: Which cluster? [2J exploration:1: done\n" in shown
+    a_round(scenario.conn, 1, outcome=RoundOutcome.DONE, said="It is the cache.")
+    assert "    the round concludes: It is the cache.\n" in scenario.operator("show", REF).out

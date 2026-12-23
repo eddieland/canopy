@@ -1,5 +1,6 @@
 """Starting an exploration's round (DESIGN §47): what is due, the guards in code, and the round's prompt."""
 
+import errno
 from collections.abc import Collection, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,8 +14,9 @@ from canopy.core import chore_runs, exploration_rounds, explorations, records
 from canopy.core.context import Context
 from canopy.core.exploration_brief import Brief
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
-from canopy.explorations import start
+from canopy.explorations import sources, start
 from canopy.infra import logs, procs
+from canopy.runtime.implementation import Version
 from tests.canopy.exploration_helpers import (
     QUESTION,
     a_round,
@@ -180,3 +182,50 @@ def test_the_exploration_prompt(ctx: Context, tmp_path: Path, markdown_snapshot:
     prepared = start.prepare(ctx, exploration, tick_id=None)
     assert prepared.prompt_path.read_text(encoding="utf-8") == prepared.prompt
     assert prepared.prompt.replace(source.path, "/srv/docs") == markdown_snapshot
+
+
+def test_a_desk_inside_a_git_checkout_leaves_it_stuck_and_copies_nothing(
+    scenario: Scenario,
+    tmp_path: Path,
+    spawned: list[list[str]],
+) -> None:
+    """The runtime would take the checkout as the round's project, so no round starts there, as no joint run does."""
+    ctx = allowed(scenario)
+    exploration = explored(ctx, tmp_path)
+    (ctx.state_dir.parent / ".git").mkdir()
+    assert start_due(ctx) == []
+    assert spawned == []
+    now = present(explorations.get(ctx.conn, exploration.id))
+    assert now.status is ExplorationStatus.STUCK
+    assert present(now.status_reason).startswith("canopy does not start an exploration's round here: ")
+    assert explorations.rounds_of(ctx.conn, exploration.id) == []
+    assert not sources.desk_of(ctx.state_dir, exploration.id).exists()
+
+
+def test_sources_that_cannot_be_copied_leave_it_stuck_and_the_others_still_start(
+    scenario: Scenario,
+    tmp_path: Path,
+    spawned: Collection[list[str]],
+) -> None:
+    """A failed copy is told in the error's own words, never a file's name, and holds up no other exploration."""
+    ctx = allowed(scenario, rounds=3, chores=3)
+    full, broken, fine = (explored(ctx, tmp_path, name) for name in ("one", "two", "three"))
+    real = sources.snapshot
+
+    def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) -> sources.Snapshot:
+        if exploration.id == full.id:
+            raise OSError(errno.ENOSPC, "No space left on device", "/a/file/named/by/anyone")
+        if exploration.id == broken.id:
+            raise RuntimeError("unexpected")
+        return real(exploration, desk, version=version)
+
+    with mock.patch.object(sources, "snapshot", autospec=True, side_effect=snapshot):
+        started = start_due(ctx)
+    assert [s.exploration_id for s in started] == [fine.id]
+    assert len(spawned) == 1
+    now = present(explorations.get(ctx.conn, full.id))
+    assert (now.status, now.status_reason) == (
+        ExplorationStatus.STUCK,
+        "its sources could not be copied: No space left on device",
+    )
+    assert present(explorations.get(ctx.conn, broken.id)).status is ExplorationStatus.OPEN

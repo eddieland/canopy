@@ -79,6 +79,9 @@ class ExplorationRound(Row):
     version: int | None
     started_at: str
     ended_at: str | None
+    #: What it asked the operator, when it ended `stuck`, or concluded, when it ended `done`, as it reported it: the
+    #: round's words, never canopy's. None for any other round.
+    said: str | None = None
 
 
 @dataclass(frozen=True)
