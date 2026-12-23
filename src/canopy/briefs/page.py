@@ -1,0 +1,201 @@
+"""A brief as the operator reads it (DESIGN §49): the whole in ten minutes, one item in depth when they ask.
+
+Every word but canopy's own headings is the agent's or its sources', so untrusted: it is plain text with each character
+that hides text named, and the only addresses set apart as links are those canopy made from the repository's URL.
+"""
+
+from __future__ import annotations
+
+import textwrap
+from collections import Counter
+from collections.abc import Iterable
+from typing import Final
+
+from canopy.briefs import result, sources
+from canopy.briefs.kept import Brief, Mark, Quote
+from canopy.core.memory_text import visible
+from canopy.core.workspace import github_lines_url
+
+#: Words a minute, slow for prose, for a page about something its reader does not know (`result.MAX_WORDS`).
+_WORDS_A_MINUTE: Final = 200
+_WIDTH: Final = 100
+_INDENT: Final = "      "
+
+
+def page(brief: Brief) -> list[str]:
+    """The whole brief, but what each item says in depth.
+
+    Returns:
+        Its lines, without line ends: what it was written from, the summary, each section, and an address for each
+        source that has one.
+    """
+    head = [f"Brief {brief.number}: {brief.repo} at {brief.commit[:12]} ({brief.branch}), {brief.started_at[:10]}"]
+    head.extend(_wrap(f"About: {brief.about}") if brief.about else [])
+    head.extend([f"Tickets: {', '.join(brief.tickets)}"] if brief.tickets else [])
+    head.extend([f"Documents: {', '.join(map(visible, brief.documents))}"] if brief.documents else [])
+    report = brief.report
+    if report is None or report.status != "done":
+        said = [
+            *(["", *_wrap(report.summary)] if report is not None else []),
+            *(["", brief.note] if brief.note else []),
+        ]
+        return [*head, "", f"No brief: its run ended {brief.status}.", *said]
+    marks = brief.marks()
+    lines = [*head, "", *_wrap(report.summary), "", *_wrap(_standing(brief, marks.values()))]
+    named = dict(result.items(report))
+    for letter, title in _SECTIONS:
+        found = [(ref, item) for ref, item in named.items() if ref.startswith(letter)]
+        if found:
+            lines.extend(("", title))
+            for ref, item in found:
+                lines.extend(_item(brief, ref, item, marks.get(ref)))
+    lines.extend(("", "QUESTIONS FOR THE OWNERS"))
+    for number, question in enumerate(report.questions, 1):
+        about = f" ({', '.join(question.about)})" if question.about else ""
+        lines.extend(_wrap(f"{question.whom}: {question.text}{about}", first=f"  Q{number}  ", rest=_INDENT))
+    lines.extend(("", "NOT READ", *_wrap(report.unread, first="  ", rest="  ")))
+    links = _links(brief)
+    return [*lines, "", "SOURCES", *links] if links else lines
+
+
+def item(brief: Brief, ref: str) -> list[str] | None:
+    """One item in depth: all the brief says of it, every quote whole, and what canopy found of each.
+
+    Returns:
+        Its lines, or None when the brief has no item of that name.
+    """
+    found = dict(result.items(brief.report)).get(ref) if brief.report is not None else None
+    if found is None:
+        return None
+    lines = _item(brief, ref, found, brief.marks().get(ref), quotes=False)
+    if isinstance(found, result.Claim):
+        for source, quote in _quotes(brief, ref):
+            lines.extend(("", f"  {source.kind} {visible(source.at)}: {_said(quote)}"))
+            lines.extend(_wrap(f'"{source.quote}"', first="    ", rest="    "))
+            lines.extend([f"    {url}"] if (url := _url(brief, source)) else [])
+    if found.detail:
+        lines.append("")
+        for paragraph in found.detail.split("\n"):
+            lines.extend(_wrap(paragraph, first="  ", rest="  ") if paragraph.strip() else [""])
+    return lines
+
+
+#: Each section's letter and heading, in the order the page shows them.
+_SECTIONS: Final = (
+    ("W", "HOW IT WORKS"),
+    ("D", "WHO AND WHAT IT DEPENDS ON"),
+    ("A", "RISKIEST ASSUMPTIONS, WORST FIRST"),
+    ("U", "WHAT IS NOT KNOWN"),
+    ("L", "WHAT COULD GO WRONG AT LAUNCH"),
+)
+
+
+def _standing(brief: Brief, marks: Iterable[Mark]) -> str:
+    """How far the page is to be believed, and how long it takes to read.
+
+    Returns:
+        One paragraph.
+    """
+    counts = Counter(marks)
+    said = ", ".join(f"{counts[mark]} marked {mark.value}" for mark in Mark if counts[mark])
+    minutes = max(1, round(result.words(brief.report) / _WORDS_A_MINUTE)) if brief.report is not None else 1
+    return (
+        f"About {minutes} minute{'s' * (minutes != 1)} to read. Claims: {said}. For each fact, canopy found the words "
+        "quoted where the brief says they are; that they bear the claim out is the agent's word."
+    )
+
+
+def _item(brief: Brief, ref: str, item: result.Item, mark: Mark | None, *, quotes: bool = True) -> list[str]:
+    """An item's lines on the page: the claim and its mark, what follows from it, and with `quotes`, its first quote.
+
+    Returns:
+        The lines.
+    """
+    marked = f" [{mark.value}]" if mark is not None else ""
+    name = f"{item.name}: " if isinstance(item, result.Dependency) else ""
+    lines = _wrap(f"{name}{item.text}{marked}", first=f"  {ref}  ", rest=_INDENT)
+
+    def add(label: str, text: str) -> None:
+        lines.extend(_wrap(f"{label}: {text}", first=_INDENT, rest=_INDENT + "  "))
+
+    if isinstance(item, result.Claim) and item.because:
+        add("Because", item.because)
+    if quotes and isinstance(item, result.Claim):
+        for source, quote in _quotes(brief, ref)[:1]:
+            missing = f" ({_said(quote)})" if quote.check is not sources.Check.FOUND else ""
+            add(source.at, f'"{source.quote}"{missing}')
+    if isinstance(item, result.Assumption):
+        add("If wrong", item.if_wrong)
+    if isinstance(item, result.LaunchRisk):
+        add("You would see", item.notice)
+    if isinstance(item, result.Unknown):
+        add("Looked in", item.looked)
+    if isinstance(item, result.Assumption | result.LaunchRisk | result.Unknown):
+        add(f"To settle it ({item.experiment.effort})", f"{item.experiment.do} {item.experiment.settles}")
+    return lines
+
+
+def _said(quote: Quote) -> str:
+    match quote.check:
+        case sources.Check.FOUND:
+            return "quote found there"
+        case sources.Check.MISSING:
+            return f"quote not found: {quote.why}"
+        case sources.Check.UNCHECKED:
+            return "canopy cannot read it to check"
+
+
+def _quotes(brief: Brief, ref: str) -> list[tuple[result.Source, Quote]]:
+    """The sources `ref` cites, each with what canopy found of its quote.
+
+    Returns:
+        The pairs, the deciding source first.
+    """
+    if brief.report is None:
+        return []
+    pairs = zip(result.cited(brief.report), brief.quotes, strict=False)
+    return [(source, quote) for (cites, source), quote in pairs if cites == ref]
+
+
+def _links(brief: Brief) -> list[str]:
+    """Each address the page's quotes are at, after the items that cite it.
+
+    Returns:
+        A line per address, in the order the page first cites them.
+    """
+    cites: dict[str, list[str]] = {}
+    for ref in brief.marks():
+        for source, _ in _quotes(brief, ref):
+            if url := _url(brief, source):
+                refs = cites.setdefault(url, [])
+                if ref not in refs:
+                    refs.append(ref)
+    return [f"  {', '.join(refs)}  {url}" for url, refs in cites.items()]
+
+
+def _url(brief: Brief, source: result.Source) -> str:
+    """The page that shows a line of the repository, when its host is one canopy knows the pages of (D115).
+
+    Returns:
+        The address, or "" for a source that has none.
+    """
+    lines = sources.lines_of(source.at) if source.kind == "code" else None
+    if lines is None:
+        return ""
+    return github_lines_url(brief.url, brief.commit, lines.path, lines.first, lines.last)
+
+
+def _wrap(text: str, *, first: str = "", rest: str = "") -> list[str]:
+    """`text`, untrusted, as lines no wider than the page, a long word such as an address left whole.
+
+    Returns:
+        The lines, the first after `first` and the others after `rest`.
+    """
+    return textwrap.wrap(
+        visible(" ".join(text.split())),
+        _WIDTH,
+        initial_indent=first,
+        subsequent_indent=rest,
+        break_long_words=False,
+        break_on_hyphens=False,
+    ) or [first.rstrip()]

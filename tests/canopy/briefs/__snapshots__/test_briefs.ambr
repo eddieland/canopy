@@ -1,0 +1,79 @@
+# serializer version: 1
+# name: test_a_brief_as_the_operator_reads_it
+  '''
+  Brief 3: api at aaaaaaaaaaaa (main), 2026-01-02
+  About: I own this from Monday.
+  Tickets: PROJ-1
+  Documents: design.md
+  
+  A small importer. What would sink it is an import that runs twice.
+  
+  About 1 minute to read. Claims: 1 marked fact, 3 marked guess. For each fact, canopy found the words
+  quoted where the brief says they are; that they bear the claim out is the agent's word.
+  
+  HOW IT WORKS
+    W1  It tries each call three times. [fact]
+        app.py:1: "RETRIES = 3"
+  
+  WHO AND WHAT IT DEPENDS ON
+    D1  The rates service: Rates come from it. [guess]
+        Because: Its name.
+  
+  RISKIEST ASSUMPTIONS, WORST FIRST
+    A1  An import can run twice. [guess]
+        Because: Nothing keys a row.
+        If wrong: Rows are doubled.
+        To settle it (10 minutes): Run the import twice on a copy. Same rows: fine. Twice as many: it
+          is not.
+  
+  WHAT IS NOT KNOWN
+    U1  Who is told when it fails?
+        Looked in: The README.
+        To settle it (10 minutes): Run the import twice on a copy. Same rows: fine. Twice as many: it
+          is not.
+  
+  WHAT COULD GO WRONG AT LAUNCH
+    L1  The first import is slow. [guess]
+        Because: It has no batches.
+        You would see: Nothing would show it.
+        To settle it (10 minutes): Run the import twice on a copy. Same rows: fine. Twice as many: it
+          is not.
+  
+  QUESTIONS FOR THE OWNERS
+    Q1  The importer's owner: May an import run twice? (A1)
+  
+  NOT READ
+    The deploy scripts, which are in another repository.
+  
+  SOURCES
+    W1  https://github.com/acme/api/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/app.py#L1
+  '''
+# ---
+# name: test_an_item_in_depth
+  '''
+    W1  It tries each call three times. [fact]
+  
+    code app.py:1: quote found there
+      "RETRIES = 3"
+      https://github.com/acme/api/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/app.py#L1
+  
+  ===
+  
+    A1  An import can run twice. [guess]
+        Because: Nothing keys a row.
+        If wrong: Rows are doubled.
+        To settle it (10 minutes): Run the import twice on a copy. Same rows: fine. Twice as many: it
+          is not.
+  
+    Looked at every insert.
+  
+    None has a key.
+  
+  ===
+  
+    U1  Who is told when it fails?
+        Looked in: The README.
+        To settle it (10 minutes): Run the import twice on a copy. Same rows: fine. Twice as many: it
+          is not.
+  '''
+# ---

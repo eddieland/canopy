@@ -4,7 +4,7 @@
 "agents/canopy-chore.md" = 5352
 "agents/canopy-overseer.md" = 5423
 "agents/canopy-planner.md" = 6681
-"agents/canopy-reviewer.md" = 6783
+"agents/canopy-reviewer.md" = 6887
 "agents/canopy-worker-private.md" = 9898
 "agents/canopy-worker.md" = 9007
 "personas/canopy.md" = 1048
@@ -12,6 +12,7 @@
 "personas/explainer.md" = 1106
 "personas/minimalist.md" = 2877
 "personas/skeptic.md" = 1292
+"prompts/brief.md" = 8192
 "prompts/epic-plan.md" = 12953
 "prompts/overseer.md" = 60715
 "prompts/reviewer.md" = 12900
