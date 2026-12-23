@@ -32,7 +32,7 @@ _MOST_NAMED: Final = 8
 #: The sources a conflict cites at least: where something is said, and what shows otherwise.
 _SIDES: Final = 2
 #: An item as another names it: its section's letter, then its place there from 1.
-_ITEM_RE: Final = re.compile(r"[CWDAUL][1-9]")
+_ITEM_RE: Final = re.compile(r"[WCDAUL][1-9]")
 
 type Basis = Literal["fact", "inferred", "guess"]
 
@@ -86,7 +86,7 @@ class Claim(_Part):
         description="The claim, in one or two plain sentences of at most 320 characters.",
     )
     basis: Basis = Field(
-        description="`fact` only when the words quoted in `sources` say it themselves; `inferred` when they do not, "
+        description="`fact` when the words quoted in `sources` say it themselves; `inferred` when they do not, "
         "but it follows from the lines cited, so that someone who opens them would agree; `guess` for the rest, "
         "however sure you are.",
     )
@@ -118,7 +118,7 @@ class Claim(_Part):
 
 
 class Conflict(Claim):
-    """Something a document, a ticket, or the README says and the code, or another source, does not bear out."""
+    """Something a document, a ticket, or a comment says and the code, or another source, does not bear out."""
 
     so: Annotated[StrictStr, one_line, Field(min_length=1, max_length=240)] = Field(
         description="What follows for the reader: what breaks if they believe the document, or what to correct in it. "
@@ -186,7 +186,7 @@ class Question(_Part):
     )
     about: Annotated[Sequence[Annotated[StrictStr, AfterValidator(_item)]], Field(max_length=4)] = Field(
         default=(),
-        description="The items its answer bears on, by section letter and place: C conflicts, W how it works, "
+        description="The items its answer bears on, by section letter and place: W how it works, C conflicts, "
         "D depends on, A assumptions, U unknowns, L launch; `A1` is the first assumption.",
     )
 
@@ -195,22 +195,22 @@ class Report(_Part):
     """What the agent reports with its `result` call (DESIGN §49): the whole brief."""
 
     status: Literal["done", "failed"] = Field(
-        description="`done` with the brief; `failed` when you could not read enough to write one, with why in "
-        "`summary`.",
+        description=f"`done` with the brief, at most {MAX_WORDS:,} words with every field but `detail` counted; "
+        "`failed` when you could not read enough to write one, with why in `summary`.",
     )
     summary: Annotated[StrictStr, one_line, Field(min_length=1, max_length=700)] = Field(
         description="The brief in three or four sentences, for someone who reads nothing else: the answer to what the "
         "operator asked, what must be true for it to go well, and what to do first. At most 700 characters.",
     )
-    conflicts: Annotated[Sequence[Conflict], Field(max_length=4)] = Field(
-        default=(),
-        description="Where a document, a ticket, or the README says one thing and the code does another, what matters "
-        "most first: at most 4. Its `sources` are where it is said, then what shows otherwise.",
-    )
     works: Annotated[Sequence[Claim], Field(max_length=5)] = Field(
         default=(),
         description="How it works, as far as the rest of the brief needs it, in the order that explains it to a "
         "newcomer: at most 5.",
+    )
+    conflicts: Annotated[Sequence[Conflict], Field(max_length=4)] = Field(
+        default=(),
+        description="Where a document, a ticket, or a comment says one thing and the code does another, what matters "
+        "most first: at most 4. Its `sources` are where it is said, then what shows otherwise.",
     )
     depends: Annotated[Sequence[Dependency], Field(max_length=6)] = Field(
         default=(),
@@ -275,8 +275,8 @@ def items(report: Report) -> Iterator[tuple[str, Item]]:
         The name and the item, section by section.
     """
     sections: Sequence[tuple[str, Sequence[Item]]] = (
-        ("C", report.conflicts),
         ("W", report.works),
+        ("C", report.conflicts),
         ("D", report.depends),
         ("A", report.assumptions),
         ("U", report.unknowns),
