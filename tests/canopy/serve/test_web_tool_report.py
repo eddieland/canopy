@@ -151,6 +151,6 @@ def test_the_tools_report_reads_the_mocks_day_of_offers_and_calls(backend: Backe
     ]
     assert (found["runs"], found["unanswered"], found["unasked"]) == (32, 1, 10)
     month = c.get("/api/reports/tools", params={"days": 30}).json()
-    assert (month["days"], month["runs"]) == (30, 97)
+    assert (month["days"], month["runs"]) == (30, 86)
     assert c.get("/api/reports/tools", params={"days": 0}).status_code == 422
     assert c.get("/api/reports/tools", params={"days": spend.MAX_DAYS + 1}).status_code == 422

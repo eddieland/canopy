@@ -4,13 +4,13 @@ import { ArrowDown, ArrowUp, CircleAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { reportInsightsQuery } from '@/api/queries'
-import type { Insight, InsightRuns, InsightSide, InsightSpan, InsightsReport } from '@/api/types'
+import type { Insight, InsightRuns, InsightSpan, InsightsReport } from '@/api/types'
 import { Disclosure } from '@/components/disclosure'
 import { Evidence } from '@/components/evidence'
 import { Panel, PanelHeader, PanelLoading } from '@/components/panel'
 import { ReportTable } from '@/components/report-table'
 import type { ReportColumn } from '@/components/report-table'
-import { Hinted } from '@/components/tip'
+import { Clipped, Hinted } from '@/components/tip'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { WindowToggle } from '@/components/window-toggle'
 import { counted } from '@/lib/descriptions'
@@ -133,7 +133,9 @@ function Changes({ report }: { report: InsightsReport }) {
                     />
                     <p className="max-w-prose text-xs text-muted-foreground">
                         A figure moved when the difference passes a test that holds all of these together to 1 chance in
-                        20 of a false alarm, and is at least 3 points of a share or a fifth of a median. It says what is
+                        20 of a false alarm, and is at least 3 points of a share, a fifth of a median, or twice as many
+                        of a failure seen before. A new failure is counted, not tested, so it is outside that 1 in 20:
+                        it came on at least 3 tickets, and never in at least as many runs before. It says what is
                         different, not why.
                     </p>
                 </CollapsibleContent>
@@ -187,7 +189,18 @@ function checkedColumns(report: InsightsReport): ReportColumn<Insight>[] {
             key: 'name',
             kind: 'name',
             label: 'figure',
-            cell: (insight) => <Hinted hint={figureHint(insight)}>{figureName(insight)}</Hinted>,
+            cell: (insight) => (
+                <>
+                    <Hinted hint={figureHint(insight)}>{figureName(insight)}</Hinted>
+                    {insight.note !== null && (
+                        <Clipped
+                            text={`${insight.status}: ${insight.note}`}
+                            mono
+                            className="block max-w-80 font-mono text-xs text-muted-foreground"
+                        />
+                    )}
+                </>
+            ),
         },
         ...sideColumns(report, true),
         {
@@ -209,17 +222,17 @@ const VERDICTS: Record<Insight['verdict'], string> = {
 
 // The two sides' columns, the days before first, as they came; `valued` with each one's figure before its count.
 function sideColumns(report: InsightsReport, valued: boolean): ReportColumn<Insight>[] {
-    const sides: [string, string, (insight: Insight) => InsightSide, InsightSpan][] = [
-        ['before', `${spanDays(report.before)} days before`, (insight) => insight.before, report.before],
-        ['after', `last ${counted(report.days, 'day')}`, (insight) => insight.after, report.after],
+    const sides: ['before' | 'after', string, InsightSpan][] = [
+        ['before', `${spanDays(report.before)} days before`, report.before],
+        ['after', `last ${counted(report.days, 'day')}`, report.after],
     ]
-    return sides.map(([key, label, side, span]) => ({
+    return sides.map(([key, label, span]) => ({
         key,
         kind: 'figure',
         label,
         hint: `What it was read from, ${span.first} to ${span.last}. Click a count for the runs behind it`,
         muted: key === 'before',
-        cell: (insight) => <Samples insight={insight} side={side(insight)} span={span} valued={valued} />,
+        cell: (insight) => <Samples insight={insight} side={key} span={span} valued={valued} />,
     }))
 }
 
@@ -245,17 +258,18 @@ function MoveIcon({ insight: { metric, before, after } }: { insight: Insight }) 
 /** One side's samples, each count a link to the runs behind it: `21 of 60 runs`, or `19 tickets` for a median's. */
 function Samples({
     insight,
-    side,
+    side: key,
     span,
     valued,
 }: {
     insight: Insight
-    side: InsightSide
+    side: 'before' | 'after'
     span: InsightSpan
     valued: boolean
 }) {
     const noun = sampleNoun(insight)
-    const value = valueText(insight, side)
+    const side = key === 'before' ? insight.before : insight.after
+    const value = valueText(insight, key)
     return (
         <span className="inline-flex items-baseline justify-end gap-2">
             {valued && value !== undefined && <span className="text-foreground">{value}</span>}

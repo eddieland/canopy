@@ -390,12 +390,12 @@ def test_a_tickets_spend_by_model_is_its_own_runs_beside_the_workspaces(backend:
     # Its workers' and reviews' runs alone, each beside the workspace's runs of its kind on its model.
     assert [(m["kind"], m["model"], m["unread"], m["runs"], m["workspace_runs"]) for m in found["models"]] == [
         ("workers", "anthropic/claude-opus-4-1", False, 1, 1),
-        ("workers", "anthropic/claude-sonnet-4-5", False, 1, 50),
+        ("workers", "anthropic/claude-sonnet-4-5", False, 1, 39),
         ("workers", None, True, 1, 5),
         ("workers", None, False, 2, 10),
         ("reviews", "openai/gpt-5", False, 2, 4),
     ]
-    assert (found["models"][1]["cost_usd"], found["models"][1]["workspace_cost_usd"]) == (0.66, pytest.approx(26.49))
+    assert (found["models"][1]["cost_usd"], found["models"][1]["workspace_cost_usd"]) == (0.66, pytest.approx(22.13))
     # Every other figure is the workspace's still, and the workspace's own rows have nothing beside them.
     assert (found["totals"], found["tickets"]) == (workspace["totals"], workspace["tickets"])
     assert {m["workspace_runs"] for m in workspace["models"]} == {None}

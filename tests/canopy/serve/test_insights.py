@@ -3,7 +3,7 @@
 import json
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from unittest import mock
@@ -59,9 +59,12 @@ def landed(
     key: str,
     cost: float,
     hours: float,
-    resumes: int = 0,
+    resumes: Sequence[ResumeReason] = (),
 ) -> list[int]:
-    """A ticket marked done `hours` after its first run started, its `cost` its runs' together: return its runs."""
+    """A ticket marked done `hours` after its first run started, at `cost` in all, resumed for each of `resumes`.
+
+    Returns its runs.
+    """
     first = db.parse_time(started)
     runs = [
         worker_ran(
@@ -69,9 +72,10 @@ def landed(
             RunKind.RESUME if n else RunKind.IMPLEMENT,
             db.format_time(first + timedelta(minutes=n)),
             key=key,
-            cost=cost / (resumes + 1),
+            cost=cost / (len(resumes) + 1),
+            reasons=[resumes[n - 1]] if n else [],
         )
-        for n in range(resumes + 1)
+        for n in range(len(resumes) + 1)
     ]
     done = db.format_time(first + timedelta(hours=hours))
     records.update(records.Ticket).set(done=1).where("key = ?", key).run(conn)
@@ -131,36 +135,63 @@ def test_a_window_holds_the_runs_that_started_from_its_first_midnight_and_the_da
 
 
 def test_a_share_that_moved_is_said_with_its_runs_and_which_way_is_better(conn: sqlite3.Connection) -> None:
-    """40 tickets a run each, none for CI, then 20 of which half were: found, a move for the worse."""
+    """40 tickets a run each, none failed, then 20 of which half did: found, a move for the worse."""
     for n in range(40):
         worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n % 28, 1), key=f"A-{n}")
     for n in range(20):
-        worker_ran(
-            conn,
-            RunKind.RESUME if n < 10 else RunKind.IMPLEMENT,
-            at(n % 6),
-            key=f"B-{n}",
-            reasons=[ResumeReason.CI] if n < 10 else [],
-        )
+        status = RunStatus.CRASHED if n < 10 else RunStatus.DONE
+        worker_ran(conn, RunKind.IMPLEMENT, at(n % 6), key=f"B-{n}", status=status)
     found = insights.changes(conn, NOW, WEEK)
-    ci = figure(found, Metric.RESUMED, reason=ResumeReason.CI)
-    assert (ci.before.hits, ci.before.n, ci.after.hits, ci.after.n) == (0, 40, 10, 20)
-    assert (ci.before.value, ci.after.value, ci.verdict, ci.good) == (0, 0.5, Verdict.MOVED, False)
-    counted = present(ci.after.counted)
-    assert (counted.total, counted.ids, counted.reason) == (10, None, ResumeReason.CI)
-    assert ci.before.counted is None
-    # Nothing failed, so nothing is said of failures.
-    assert figure(found, Metric.FAILED).verdict is Verdict.STEADY
-    assert figure(found, Metric.FAILED).good is None
+    ended = figure(found, Metric.FAILED)
+    assert (ended.before.hits, ended.before.n, ended.after.hits, ended.after.n) == (0, 40, 10, 20)
+    assert (ended.before.value, ended.after.value, ended.verdict, ended.good) == (0, 0.5, Verdict.MOVED, False)
+    counted = present(ended.after.counted)
+    assert (counted.total, counted.ids, counted.statuses) == (10, None, insights.FAILED)
+    assert ended.before.counted is None
+    # Nothing was resumed, so nothing is said of resumes.
+    assert figure(found, Metric.RESUMED).verdict is Verdict.STEADY
+    assert figure(found, Metric.RESUMED).good is None
+
+
+def test_more_resumes_for_one_reason_are_not_fewer_for_another(conn: sqlite3.Connection) -> None:
+    """A review sends every ticket back once, before and after, while CI goes from half of them to each one, twice.
+
+    As a share of runs the review's would fall from 40% to a quarter, by arithmetic alone.
+    """
+    ci, review = ResumeReason.CI, ResumeReason.REVIEW
+    before = [
+        landed(conn, at(-20, n / 9), key=f"A-{n}", cost=1, hours=5, resumes=[review, *[ci] * (n % 2)])
+        for n in range(80)
+    ]
+    after = [landed(conn, at(1, n / 9), key=f"B-{n}", cost=1, hours=5, resumes=[ci, review, ci]) for n in range(40)]
+    found = insights.changes(conn, NOW, WEEK)
+    reviewed, checked = (figure(found, Metric.RESUMED_FOR, reason=why) for why in (review, ci))
+    assert (reviewed.before.value, reviewed.after.value, reviewed.verdict) == (1, 1, Verdict.STEADY)
+    assert (checked.before.value, checked.after.value, checked.verdict) == (0.5, 1, Verdict.MOVED)
+    assert checked.good is False
+    # Two resumes for CI are one ticket, which the link opens by the first of them.
+    assert present(checked.after.counted).ids == [runs[1] for runs in after]
+    assert present(reviewed.after.counted).ids == [runs[2] for runs in after]
+    assert present(checked.before.counted).ids == [runs[2] for runs in before[1::2]]
+    assert present(checked.after.of).ids == [runs[0] for runs in after]
 
 
 def test_a_reply_s_resumes_moving_is_neither_better_nor_worse(conn: sqlite3.Connection) -> None:
     for n in range(40):
-        worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n % 28, 1), key=f"A-{n}")
+        landed(conn, at(-20, n / 9), key=f"A-{n}", cost=1, hours=5)
     for n in range(20):
-        worker_ran(conn, RunKind.RESUME, at(n % 6), key=f"B-{n}", reasons=[ResumeReason.REPLY])
-    reply = figure(insights.changes(conn, NOW, WEEK), Metric.RESUMED, reason=ResumeReason.REPLY)
+        landed(conn, at(1, n / 9), key=f"B-{n}", cost=1, hours=5, resumes=[ResumeReason.REPLY])
+    reply = figure(insights.changes(conn, NOW, WEEK), Metric.RESUMED_FOR, reason=ResumeReason.REPLY)
     assert (reply.verdict, reply.good) == (Verdict.MOVED, None)
+
+
+def test_a_retired_fix_ci_run_is_a_resume_for_ci(conn: sqlite3.Connection) -> None:
+    [first, second] = landed(conn, at(1), key="A-1", cost=1, hours=5, resumes=[ResumeReason.CONFLICT])
+    records.update(records.Run).set(kind=RunKind.FIX_CI).where("id = ?", second).run(conn)
+    found = insights.changes(conn, NOW, WEEK)
+    for why in (ResumeReason.CI, ResumeReason.CONFLICT):
+        side = figure(found, Metric.RESUMED_FOR, reason=why).after
+        assert (present(side.counted).ids, present(side.of).ids) == ([second], [first])
 
 
 @pytest.mark.parametrize(("runs", "verdict"), [(9, Verdict.THIN), (10, Verdict.MOVED)])
@@ -197,7 +228,14 @@ def test_one_ticket_s_bad_week_is_not_the_workspace_s(conn: sqlite3.Connection) 
 def test_what_a_landed_ticket_took_is_its_median_by_when_it_landed(conn: sqlite3.Connection) -> None:
     """Twelve tickets at $4 in 50 hours, some resumed, then ten at $1 in 5, each in one run; cost has no better way."""
     before = [
-        landed(conn, at(-20, n), key=f"A-{n}", cost=4 + n / 10, hours=50 + n, resumes=1 if n < 9 else 0)
+        landed(
+            conn,
+            at(-20, n),
+            key=f"A-{n}",
+            cost=4 + n / 10,
+            hours=50 + n,
+            resumes=[ResumeReason.CI] if n < 9 else [],
+        )
         for n in range(12)
     ]
     after = [landed(conn, at(1, n), key=f"B-{n}", cost=1 + n / 10, hours=5 + n) for n in range(10)]
@@ -244,21 +282,84 @@ def test_a_question_waits_until_the_operator_s_next_message_in_the_window_that_c
     assert present(wait.after.of).ids == [run]
 
 
-def test_a_failure_seen_three_times_and_never_in_the_days_before_is_new(conn: sqlite3.Connection) -> None:
-    """Alike but for what each was on; one also seen before, or seen twice, or in an agent's own words, is not new."""
+def test_a_failure_seen_on_three_tickets_and_never_in_the_days_before_is_new(conn: sqlite3.Connection) -> None:
+    """Alike but for what each was on; one also seen before, or on two tickets, however often, is not new."""
+    for n in range(40):
+        worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n % 28), key=f"A-{n}")
     for n in range(20):
-        worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n), key=f"A-{n}")
         worker_ran(conn, RunKind.IMPLEMENT, at(n % 6, 1), key=f"B-{n}")
     failed(conn, at(-3), "the lock was held by pid 41", key="A-1")
     for n in range(3):
         failed(conn, at(n), f"the lock was held by pid {n}", key=f"B-{n}")
-    for n in range(2):
-        failed(conn, at(n), "out of memory", key=f"B-{n}")
+    for n in range(6):
+        failed(conn, at(n), "out of memory", key=f"B-{n % 2}")
     new = [failed(conn, at(n, 2), f"push of agent/B-{n} refused: check {n} failed", key=f"B-{n}") for n in range(3)]
     [only] = [f for f in insights.changes(conn, NOW, WEEK).figures if f.metric is Metric.NEW_FAILURE]
     assert (only.verdict, only.good, only.status, only.before.hits) == (Verdict.MOVED, False, RunStatus.FAILED, 0)
     assert only.note == "push of agent/B-2 refused: check 2 failed"
-    assert (only.after.hits, only.after.n, present(only.after.counted).ids) == (3, 28, new)
+    assert (only.after.hits, only.after.n, present(only.after.counted).ids) == (3, 32, new)
+
+
+@pytest.mark.parametrize(("before", "verdict"), [(29, Verdict.THIN), (30, Verdict.MOVED)])
+def test_a_failure_is_new_only_against_as_many_runs_as_it_came_in(
+    conn: sqlite3.Connection,
+    before: int,
+    verdict: Verdict,
+) -> None:
+    """A young workspace, busier now than before: that 29 runs never failed so says little of the 30 since."""
+    for n in range(before):
+        worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n % 28), key=f"A-{n}")
+    for n in range(27):
+        worker_ran(conn, RunKind.IMPLEMENT, at(n % 6), key=f"B-{n}")
+    for n in range(3):
+        failed(conn, at(n), "out of memory", key=f"C-{n}")
+    new = figure(insights.changes(conn, NOW, WEEK), Metric.NEW_FAILURE)
+    assert (new.before.n, new.after.n, new.verdict) == (before, 30, verdict)
+    assert new.after.hits == (3 if verdict is Verdict.MOVED else 0)
+
+
+def test_a_failure_seen_before_is_said_when_it_comes_far_more_often(conn: sqlite3.Connection) -> None:
+    """One that began the day before the window is no new failure, and still no news to miss: 1 of 81 runs, then 12."""
+    for n in range(80):
+        worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n % 28), key=f"A-{n}")
+    first = failed(conn, at(-1), "the push was refused", key="A-80")
+    for n in range(20):
+        worker_ran(conn, RunKind.IMPLEMENT, at(n % 6), key=f"B-{n}")
+    again = [failed(conn, at(n % 6, 1), "the push was refused", key=f"C-{n}") for n in range(12)]
+    known = figure(insights.changes(conn, NOW, WEEK), Metric.KNOWN_FAILURE)
+    assert (known.verdict, known.good, known.note) == (Verdict.MOVED, False, "the push was refused")
+    assert (known.before.hits, known.before.n, known.after.hits, known.after.n) == (1, 81, 12, 32)
+    assert (present(known.before.counted).ids, present(known.after.counted).ids) == ([first], again)
+    # All on one ticket, it is that ticket's trouble.
+    for run_id in again:
+        records.update(records.Run).set(ticket_key="C-0").where("id = ?", run_id).run(conn)
+    assert figure(insights.changes(conn, NOW, WEEK), Metric.KNOWN_FAILURE).verdict is Verdict.STEADY
+
+
+def test_a_failure_that_stopped_moved_for_the_better(conn: sqlite3.Connection) -> None:
+    """Chosen to test by how often it came on both sides, so one that no longer comes is read as well."""
+    for n in range(60):
+        failed(conn, at(-1 - n % 28), "out of memory", key=f"A-{n}")
+        worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n % 28), key=f"B-{n}")
+    for n in range(30):
+        worker_ran(conn, RunKind.IMPLEMENT, at(n % 6), key=f"C-{n}")
+    known = figure(insights.changes(conn, NOW, WEEK), Metric.KNOWN_FAILURE)
+    assert (known.verdict, known.good, known.note) == (Verdict.MOVED, True, "out of memory")
+    assert (known.before.hits, known.after.hits, known.after.counted) == (60, 0, None)
+
+
+def test_a_failure_as_common_as_before_is_steady(conn: sqlite3.Connection) -> None:
+    """The share it takes of the runs that ended has to double, or halve, however sure the difference is."""
+    for n in range(4000):
+        worker_ran(conn, RunKind.IMPLEMENT, at(-1 - n % 28), key=f"A-{n}")
+    for n in range(1000):
+        worker_ran(conn, RunKind.IMPLEMENT, at(n % 6), key=f"B-{n}")
+    for n in range(800):
+        failed(conn, at(-1 - n % 28), "out of memory", key=f"C-{n}")
+    for n in range(300):
+        failed(conn, at(n % 6), "out of memory", key=f"D-{n}")
+    known = figure(insights.changes(conn, NOW, WEEK), Metric.KNOWN_FAILURE)
+    assert (known.p < 0.001, known.enough, known.verdict) == (True, False, Verdict.STEADY)
 
 
 @pytest.mark.parametrize(
@@ -312,7 +413,7 @@ def test_every_read_is_bounded_by_its_window_or_a_key(conn: sqlite3.Connection) 
     assert len(reads) >= 10
     for query in reads:
         plan = [str(step[3]) for step in conn.execute(f"EXPLAIN QUERY PLAN {query}")]
-        scans = [step for step in plan if step.startswith("SCAN") and "json_each" not in step]
+        scans = [step for step in plan if step.startswith("SCAN") and "VIRTUAL TABLE" not in step]
         assert not scans, (query, plan)
         if re.search(r"FROM runs\b", query) and "started_at >=" in query:
             assert any("runs_spent (started_at>" in step for step in plan), (query, plan)

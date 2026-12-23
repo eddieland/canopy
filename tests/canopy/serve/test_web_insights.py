@@ -35,16 +35,19 @@ def test_the_mock_s_month_moved_for_the_better_the_worse_and_neither(backend: Ba
     )
     moved = [f for f in month["figures"] if f["verdict"] == "moved"]
     assert [(f["metric"], f["reason"], f["good"]) for f in moved] == [
+        ("answer_wait", None, True),
         ("cost_to_land", None, None),
         ("time_to_land", None, False),
-        ("answer_wait", None, True),
-        ("resumed", "ci", False),
+        ("resumed_for", "ci", False),
         ("new_failure", None, False),
     ]
     assert [f["score"] for f in moved] == sorted((f["score"] for f in moved), reverse=True)
     assert "pre-receive hook declined" in moved[-1]["note"]
     assert {f["verdict"] for f in month["figures"]} == {"moved", "steady", "thin"}
-    assert {(f["good"], f["note"]) for f in month["figures"] if f["verdict"] != "moved"} == {(None, None)}
+    still = [f for f in month["figures"] if f["verdict"] != "moved"]
+    assert {f["good"] for f in still} == {None}
+    # The failures seen before are told apart by their notes, moved or not.
+    assert [f["note"] for f in still if f["note"]] == ["the worker ran past its 60 minutes and was stopped"]
 
 
 def test_a_fortnight_is_quiet_and_a_week_too_thin(backend: Backend) -> None:
@@ -75,10 +78,10 @@ def test_each_figure_opens_exactly_the_runs_it_counted(backend: Backend, days: i
                     search = {"from": report[name]["first"], "to": report[name]["last"]}
                     search |= {"kind": ",".join(behind["kinds"])} if behind["kinds"] else {}
                     search |= {"status": ",".join(behind["statuses"])} if behind["statuses"] else {}
-                    search |= {"reason": behind["reason"]} if behind["reason"] else {}
                 runs = c.get("/api/reports/runs", params=search).json()
                 assert runs["total"] == behind["total"], (figure["metric"], figure["kind"], figure["reason"], name)
-                # A median's runs are its tickets', or its questions': as many or more. Every other count is of runs.
+                # A median's runs are its tickets', or its questions': as many or more. Every other count is of runs, or
+                # of tickets by one run each.
                 assert behind["total"] >= count if side["hits"] is None else behind["total"] == count
                 opened += 1
     assert opened > 20

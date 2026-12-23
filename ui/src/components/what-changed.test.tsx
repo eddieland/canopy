@@ -17,7 +17,7 @@ const KINDS = ['implement', 'resume', 'plan', 'feedback-plan', 'split', 'fix-ci'
 
 // A kind's failed share, up from 1 of 100 runs to 8 of 20, each count with the runs behind it.
 function failed(kind: Insight['kind'], over: Partial<Insight> = {}): Insight {
-    const runs = { ids: null, kinds: kind === null ? [] : [kind], statuses: [], reason: null }
+    const runs = { ids: null, kinds: kind === null ? [] : [kind], statuses: [] }
     return {
         metric: 'failed',
         verdict: 'moved',
@@ -120,7 +120,7 @@ describe('What changed', () => {
     })
 
     it('links the latest of more runs than a link holds beside a plain count, never as if they were all', async () => {
-        const some = { total: 900, ids: [7, 8], kinds: [], statuses: [], reason: null }
+        const some = { total: 900, ids: [7, 8], kinds: [], statuses: [] }
         const side = { n: 60, value: 2, hits: null, counted: null, of: some }
         await renderPanel(
             report([failed(null, { metric: 'cost_to_land', before: side, after: { ...side, value: 4 } })]),

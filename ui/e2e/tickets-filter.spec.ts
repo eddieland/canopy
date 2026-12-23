@@ -33,7 +33,7 @@ test('a filter by where a ticket stands keeps the tickets standing there, in the
 
     // Each ticket the months before the mock's day landed or closed (canopy/serve/mock/history.py, and insights.py).
     await filters.getByRole('link', { name: 'done' }).click()
-    await expect(page.getByTestId('tickets-count')).toHaveText(/^51 of \d+$/u)
+    await expect(page.getByTestId('tickets-count')).toHaveText(/^38 of \d+$/u)
 
     await filters.getByRole('link', { name: 'all' }).click()
     await expect(page).toHaveURL(/\/tickets$/u)
