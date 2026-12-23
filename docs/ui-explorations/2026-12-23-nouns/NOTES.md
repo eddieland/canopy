@@ -12,9 +12,12 @@ research/exploration task than anything else."
 Research and design only: nothing here changes the product. One open PR, docs only, under
 `docs/ui-explorations/2026-12-23-nouns/`. The operator is asleep: take the sensible default and record it in the PR.
 
-Later, from the operator: the 07:00 UTC stop is lifted. Commit the inventory and research first, then give each model
-and prototype to its own fresh subagent with a short brief, keep state in this file, and when done list follow-ups
-instead of continuing.
+Later, from the operator: commit the inventory and research first, then give each model and prototype to its own fresh
+subagent with a short brief, keep state in this file, and when done list follow-ups instead of continuing.
+
+**Stop time, from the operator, replacing the earlier word:** after 06:45 UTC on 2026-12-23 no new work or agents; push
+what there is, leave the PR in a clear state, and finish with a short summary by 07:15 UTC. Check `date -u` between
+steps. Most valuable piece first.
 
 ## Rules every agent here follows
 
@@ -83,6 +86,7 @@ Rulings, so every model is counted with one ruler (the critics caught four desig
 - J7 may not use task:5's row on Attention: it is there only because canopy failed to record a ticket. The ordinary
   one-off that ends well raises nothing.
 - J10 is 0 steps where a running list and today's spend are both on screen, even if the list ends in `+N more`.
+- A path never relies on which item a page happens to open with: J3 is two steps in a list beside its detail.
 - Steps do not show a page change. Today's Attention settles most asks beside the list (`ui/src/routes/attention.tsx`),
   so a model says separately whether an ask leaves the list.
 
@@ -148,14 +152,14 @@ From the inventory and the history; `INVENTORY.md` has the detail.
   prior-art researchers.
 - 04:14 The workflow finished: 19 of 19 agents. Three agents running: the kit, `INVENTORY.md`, `PRIOR_ART.md`.
 - Next: check and commit the two documents, open the draft PR, then one fresh agent per model once the kit passes.
-- 04:20 `INVENTORY.md` and `PRIOR_ART.md` committed; draft PR eddieland/canopy#2817 open, CI green on the first push.
-- 04:21 Workflow for the five paper designs and their critics started (`models/*.md`).
-- 04:27 Kit and baseline done and re-verified. **Today already wins on steps** (23 over twelve journeys): the attention
+- 04:18 `INVENTORY.md` and `PRIOR_ART.md` committed; draft PR eddieland/canopy#2817 open, CI green on the first push.
+- 04:20 Workflow for the five paper designs and their critics started (`models/*.md`).
+- 04:26 Kit and baseline done and re-verified. **Today already wins on steps** (23 over twelve journeys): the attention
   list with its actions inline does that. A model has to win on concepts and on the size of the sidebar.
 - Kit limits to say in the README: ABC-105's attention row and ABC-107's hold are derived, not the mock's own; seven of
   ten reports are stubs; explorations are invented.
 - Next: when the paper workflow ends, one builder per model (briefs in "What each model's agents deliver").
-- 04:38 Five designs and five critics done. **Every critic said borrow in parts, not as the sidebar.** Parts that
+- 04:33 Five designs and five critics done. **Every critic said borrow in parts, not as the sidebar.** Parts that
   survived: A's one page and one list for tickets and tasks, the walls as words on every row, and a new noun that costs
   a kind and no row; B's verbs on rows, answer sentences, and *Standing still* (open work nobody is moving); C's news
   with quiet folds, *Coming up*, and one Loop page; D's one search over every noun and page, and "nothing that waits on
@@ -163,3 +167,12 @@ From the inventory and the history; `INVENTORY.md` has the detail.
 - So a sixth model, **F**, is made from those parts, criticised and built like the rest. It is the likely
   recommendation.
 - Next: two kit additions (a list beside its detail, asks as links inside a row), then five builders, then F.
+- 04:36 Kit additions in (`K.ui.split`, asks inside a row); baseline unchanged at 23 and 37. Five builders started.
+- 04:41 F's paper is in (`models/f-small-sidebar.md`): six rows, chores opening under Work, no tabs, because tabs in
+  place of rows were tried on 24 October and undone on 30 October (#1746). It saves no steps and says so. Its two
+  critics (operator, maintainer), then its builder and checker, run as one workflow.
+- After both workflows: read every "Changed after the critic", then write `JOURNEYS.md`, `index.html`, `README.md`.
+- Product findings for the follow-up list, not fixed here: a public ticket's question never reaches Attention though
+  `PRODUCT.md` and `REQUIREMENTS.md` say so; epic runs take a worker's place but show in neither Runs nor Working, and
+  `core/spend.py` may not count them; a task in a repository with no clone waits without saying why.
+- 04:43 Stop time is back (above). Order of value: F and its README recommendation, the comparison page, then polish.

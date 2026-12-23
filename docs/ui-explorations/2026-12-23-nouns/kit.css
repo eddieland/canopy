@@ -204,8 +204,30 @@ a.k-row:hover, .k-row[data-hover]:hover { background: var(--surface-raised); }
 .k-row .k-verb { width: 104px; flex: none; display: flex; }
 .k-row[data-indent='1'] { padding-left: 38px; }
 .k-row[data-indent='2'] { padding-left: 62px; }
+/* A row whose open asks are links of their own under it: a div, so no link nests in another. */
+.k-row.k-row-asks { display: block; padding: 0; }
+.k-row-main { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 14px 3px; font-size: 13.5px; min-width: 0; }
+.k-row-main[data-indent='1'] { padding-left: 38px; }
+a.k-row-main:hover, a.k-ask:hover { background: var(--surface-raised); }
+.k-asks { display: flex; flex-direction: column; padding: 0 8px 6px 28px; }
+.k-ask { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 5px; font-size: 12.5px; color: var(--muted-foreground); min-width: 0; }
+.k-ask .k-truncate { flex: 1 1 auto; }
 .k-group-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px 6px; border-bottom: 1px solid var(--border); background: color-mix(in oklab, var(--surface-raised) 40%, transparent); }
 .k-group-head .k-count { font-family: var(--mono); font-size: 11px; color: var(--muted-foreground); }
+
+/* A list beside the detail of its chosen row. The list stays put and scrolls in itself; the page scrolls the detail. */
+.k-split { display: grid; grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.k-split-list { position: sticky; top: 16px; display: flex; flex-direction: column; max-height: max(320px, calc(100vh - 178px)); }
+.k-split-scroll { overflow-y: auto; min-height: 0; border-radius: 0 0 var(--radius) var(--radius); }
+.k-split-detail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.k-split-list .k-row { padding-left: 12px; padding-right: 12px; }
+.k-split-list .k-row[aria-current='true'] { background: color-mix(in oklab, var(--accent) 14%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.k-split-list .k-row.k-row-two { display: grid; grid-template-columns: 10px max-content minmax(0, 1fr) max-content; gap: 5px 8px; align-items: center; }
+.k-split-list .k-row-two .k-dot { margin-top: 0; }
+.k-split-list .k-row-two .k-verb, .k-split-list .k-row-two .k-ref, .k-split-list .k-row-two .k-age { width: auto; }
+.k-split-list .k-row-two .k-two { grid-column: 2 / -1; grid-row: 2; }
+.k-split-list .k-row-two .k-age { grid-column: 4; grid-row: 1; }
+.k-split-list .k-row-two .k-line2 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 /* Small rows: an event, a decision, a run line inside a thread. */
 .k-ev { display: flex; align-items: baseline; gap: 10px; padding: 5px 14px; font-size: 12.5px; color: var(--muted-foreground); min-width: 0; border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent); }
@@ -222,7 +244,7 @@ a.k-ev:hover { background: var(--surface-raised); color: var(--foreground); }
 /* ---- The detail page: a head, a main column, a facts column. ---- */
 .k-detail-head { display: flex; flex-direction: column; gap: 8px; }
 .k-detail-head .k-eyebrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted-foreground); }
-.k-detail-head h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.3; max-width: 90ch; text-wrap: pretty; }
+.k-detail-head h1, .k-detail-head h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.3; max-width: 90ch; text-wrap: pretty; }
 .k-detail { display: grid; grid-template-columns: minmax(0, 1fr) 328px; gap: 20px; align-items: start; }
 .k-detail > .k-detail-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .k-detail > .k-detail-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -386,5 +408,7 @@ a.k-line:hover { color: var(--foreground); }
 }
 @media (max-width: 1100px) {
   .k-detail { grid-template-columns: minmax(0, 1fr); }
+  .k-split { grid-template-columns: minmax(0, 1fr); }
+  .k-split-list { position: static; max-height: 340px; }
   .k-row .k-meta { display: none; }
 }

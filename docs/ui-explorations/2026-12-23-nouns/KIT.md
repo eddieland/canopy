@@ -57,6 +57,15 @@ Memory proposals are not attention rows, as in canopy today: a model that wants 
 - `K.ui.nav(...items)`, `.navGroup(title, ...items)`, `.navSub({hidden}, ...items)`.
 - `K.ui.navItem({label, href, icon, count, countTone, hint, nav, match, exact, dense, open})`: sets `data-nav`.
 - `K.ui.row(item, {kind, cost, parent, note, indent, meta, href})`: an item's row (or a run's); sets `data-uid`.
+- `K.ui.row(item, {asks: true, askHref})`: the same, with each open ask of the item as a link of its own under it
+  (verb and one line), carrying `data-attn` and `data-uid`. It goes where `askHref(a)` says, or to the item. The
+  row is then a `div` holding the links, so none nests in another; an item with no open ask keeps the plain row.
+- `K.ui.split({rows, selected, detail, param, title, count, empty, first})`: a list beside the detail of its chosen
+  row, as today's Attention has it. `rows` is `[{id, row: (href) => Element}]`, with `{head, count}` entries for
+  group heads; `selected` is normally `query.at`; `detail(id)` gives the pane's nodes. The choice lives in the
+  hash's query (`?at=<id>`), so a row is a link and Back works. When the chosen row leaves after an action, the
+  row that took its place is chosen and the link rewritten in place. The list stays put and scrolls in itself.
+  `0-today.html`'s Attention page is the example; `K.part.head(uid, {pane: true})` heads a pane.
 - `K.ui.attentionRow(a)`: sets `data-attn` (the reason) and `data-uid`. `K.ui.need(a)`: the card with its action.
 - `K.ui.runRow(run)`, `.eventRow(e)`, `.decisionRow(d)`, `.reviewRow(r)`, `.prRow(pr)`, `.proposalRow(p)`.
 - `K.ui.chip(text, tone)`, `.stateDot(state)`, `.stateChip(state)`, `.kindChip(kind)`, `.invented()`.
@@ -84,6 +93,8 @@ Memory proposals are not attention rows, as in canopy today: a model that wants 
   `K.ui.spend()`, `K.view.runs()` and `K.view.reports()` carry them. J12 needs a `[data-k="decision"]` row with
   `data-subject="ABC-107"`: the item's thread, `K.view.ticks()` and `K.ui.decisionRow` carry it.
 - Palette results carry `data-uid` or `data-page`; tabs `data-tab`; filter buttons `data-filter="key:value"`.
+- A split is `[data-k="split"]`, its list `[data-k="split-list"]` (the chosen row has `aria-current="true"`), its
+  pane `[data-k="split-detail"]`. Its rows keep their own hooks, so a path clicks them as it would on a plain list.
 
 ## Journey paths
 
@@ -102,7 +113,10 @@ J3: { steps: [{ key: 'Control+k' }, { type: 'run 40', into: '[data-k="palette-in
 The counting rule, from NOTES.md: a step is one click, one key chord, or one typed query, so typing an answer is one
 step and sending it another. A concept is a noun the operator must already know to take the path: the page they go
 to, the kind of thing they pick, the word on the button. Count honestly: a path through search still needs the
-operator to know what to type. A journey the home page already answers has no steps (`steps: []`).
+operator to know what to type. A journey the home page already answers has no steps (`steps: []`). The Rulings in
+NOTES.md bind every model: the page or list a path goes through is a concept whatever its name, so is the kind
+chosen in a form, and J7 may not go through task:5's row in an inbox. A step does not show whether the page
+changed, so a model's paper says separately which asks are settled beside the list, as a split does.
 
 The HUD (bottom right, hidden with `?shot=1`) lists the journeys. Picking one resets the demo and counts your own
 steps; it turns green when `K.journeys[i].done(K)` holds; Show me plays the declared path.

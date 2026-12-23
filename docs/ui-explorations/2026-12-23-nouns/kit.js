@@ -857,18 +857,24 @@ ui.filterBar = function ({ facets, value = {}, onChange }) {
 };
 ui.searchButton = (label) => h('button', { class: 'k-search-btn', type: 'button', 'data-k': 'search', onClick: () => K.palette.open() }, ui.icon('search'), h('span', { text: label || 'Search or jump to…' }), h('kbd', { text: 'Ctrl K' }));
 
-/** A list row for an item (or a run: see `runRow`). Links through the model's href, and carries `data-uid`. */
+/**
+ * A list row for an item (or a run: see `runRow`). Links through the model's href, and carries `data-uid`.
+ * With `opts.asks`, each open ask of the item is a link of its own under the row's line, its verb and one line,
+ * carrying `data-attn` and `data-uid`; it goes where `opts.askHref(a)` says, or to the item. The row is then a
+ * `div` holding the item's link and the asks' links, so no link nests in another.
+ */
 ui.row = function (it, opts = {}) {
     if (it.family) return ui.runRow(it, opts);
-    const first = it.attention[0];
+    const asks = opts.asks ? it.attention : [];
+    const first = asks.length ? null : it.attention[0];
     const meta = opts.meta ? opts.meta(it) : [
-        first ? ui.chip(first.verb.toLowerCase(), SEV_TONE[first.severity]) : ui.stateChip(it.state),
-        it.attention.length > 1 ? h('span', { class: 'k-mono', text: '+' + (it.attention.length - 1) }) : null,
+        first ? ui.chip(first.verb.toLowerCase(), SEV_TONE[first.severity]) : asks.length ? null : ui.stateChip(it.state),
+        !asks.length && it.attention.length > 1 ? h('span', { class: 'k-mono', text: '+' + (it.attention.length - 1) }) : null,
         it.parent && opts.parent !== false ? ui.chip(it.parent, 'stopped') : null,
         it.schedule && it.state === 'queued' ? h('span', { class: 'k-mono', text: fmt.until(it.schedule.due) }) : null,
         it.repos.length ? h('span', { text: it.repos.join(' ') }) : null,
     ];
-    return h('a', { class: 'k-row', href: opts.href || K.href(it.uid), 'data-uid': it.uid, 'data-kind': it.kind, 'data-state': it.state, 'data-indent': opts.indent },
+    const main = h('a', { class: asks.length ? 'k-row-main' : 'k-row', href: opts.href || K.href(it.uid), 'data-uid': it.uid, 'data-kind': it.kind, 'data-state': it.state, 'data-indent': opts.indent },
         ui.stateDot(it.state),
         opts.kind === false ? null : h('span', { class: 'k-kind' }, ui.kindChip(it.kind)),
         h('span', { class: 'k-ref', text: it.ref }),
@@ -876,6 +882,10 @@ ui.row = function (it, opts = {}) {
         h('span', { class: 'k-meta' }, meta),
         opts.cost ? h('span', { class: 'k-cost', text: fmt.usd(it.cost) }) : null,
         h('span', { class: 'k-age', text: fmt.age(it.since) }));
+    if (!asks.length) return main;
+    return h('div', { class: 'k-row k-row-asks', 'data-item': it.uid, 'data-kind': it.kind, 'data-state': it.state }, main,
+        h('div', { class: 'k-asks' }, asks.map((a) => h('a', { class: 'k-ask', href: (opts.askHref && opts.askHref(a)) || K.href(it.uid), 'data-attn': a.reason, 'data-uid': it.uid, 'data-severity': a.severity },
+            ui.chip(a.verb, SEV_TONE[a.severity]), h('span', { class: 'k-truncate' }, rich(firstLine(a.text, 160))), h('span', { class: 'k-age', text: fmt.age(a.since) })))));
 };
 /** A row for one attention entry: its verb, whose it is, what it says. Carries `data-attn` (its reason) and `data-uid`. */
 ui.attentionRow = function (a, opts = {}) {
@@ -889,6 +899,54 @@ ui.attentionRow = function (a, opts = {}) {
             h('span', { class: 'k-line1' }, h('span', { class: 'k-truncate' }, it ? rich(it.title) : 'The workspace'), opts.kind === false || !it ? null : ui.kindChip(it.kind), a.invented ? ui.invented() : null),
             h('span', { class: 'k-line2' }, rich(a.text))),
         h('span', { class: 'k-age', text: fmt.age(a.since) }));
+};
+const splitMem = {};
+/**
+ * A list beside the detail of its chosen row, as today's Attention page has it: the open row's ask is settled with
+ * the list still in view, and when the chosen row leaves, the row that took its place is chosen.
+ *
+ * `rows` is `[{id, row}]`, `row` a function of the row's link giving its Element (an `<a>` gets the link set), with
+ * `{head, count}` entries between them for group heads. `selected` is the id the hash names, normally `query.at`;
+ * with none, `first` or the first row is chosen. `detail(id)` gives the nodes of the right-hand pane. The choice
+ * lives in the hash's query under `param`, so a row is a link and Back goes to the row before.
+ */
+ui.split = function ({ rows, selected, detail, param = 'at', title, count, empty, first }) {
+    const { path, query } = where();
+    const entries = [rows].flat(Infinity).filter(Boolean);
+    const ids = entries.filter((r) => r.id != null).map((r) => String(r.id));
+    if (!ids.length) return ui.panel(null, ui.empty(empty || 'Nothing here.'));
+    const mem = (splitMem[`${path}?${param}`] ||= { id: null, index: 0, scroll: 0, shown: null });
+    const wanted = selected == null || selected === '' ? null : String(selected);
+    const left = mem.id != null && !ids.includes(mem.id) && (wanted == null || wanted === mem.id);
+    const chosen = wanted && ids.includes(wanted) ? wanted : left ? ids[Math.min(mem.index, ids.length - 1)] : first != null && ids.includes(String(first)) ? String(first) : ids[0];
+    const hrefOf = (id) => `${path}?${new URLSearchParams(Object.assign({}, query, { [param]: id }))}`;
+    // The link names what is shown: a choice that moved on rewrites it in place, so Back goes to the row before.
+    if (wanted && wanted !== chosen) history.replaceState(null, '', location.pathname + location.search + hrefOf(chosen));
+    const moved = mem.shown !== chosen;
+    Object.assign(mem, { id: chosen, index: ids.indexOf(chosen), shown: chosen });
+    const list = h('div', { class: 'k-list' }, entries.map((r) => {
+        if (r.id == null) return h('div', { class: 'k-group-head' }, h('span', { class: 'k-label', text: r.head }), r.count != null ? h('span', { class: 'k-count', text: r.count }) : null);
+        const id = String(r.id);
+        const el = typeof r.row === 'function' ? r.row(hrefOf(id)) : r.row;
+        if (el.tagName === 'A') el.setAttribute('href', hrefOf(id));
+        el.setAttribute('data-split', id);
+        if (id === chosen) el.setAttribute('aria-current', 'true');
+        return el;
+    }));
+    const scroller = h('div', { class: 'k-split-scroll', onScroll: () => (mem.scroll = scroller.scrollTop) }, list);
+    // Once the page is in: the list where the operator left it, the chosen row in view, a new choice at its top.
+    queueMicrotask(() => {
+        if (!scroller.isConnected) return;
+        scroller.scrollTop = mem.scroll;
+        const row = scroller.querySelector('[aria-current="true"]');
+        if (row && row.offsetTop < scroller.scrollTop) scroller.scrollTop = row.offsetTop;
+        else if (row && row.offsetTop + row.offsetHeight > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = row.offsetTop + row.offsetHeight - scroller.clientHeight;
+        if (moved && frame) frame.main.scrollTop = 0;
+    });
+    return h('div', { class: 'k-split', 'data-k': 'split' },
+        h('section', { class: 'k-panel k-panel-flush k-split-list', 'data-k': 'split-list' },
+            title ? h('div', { class: 'k-panel-head' }, h('span', { class: 'k-label', text: title }), count != null ? h('span', { class: 'k-count', text: count }) : null) : null, scroller),
+        h('div', { class: 'k-split-detail', 'data-k': 'split-detail', 'data-selected': chosen }, detail(chosen)));
 };
 /** A row for a run of any kind: what it is, whose it is, what it said. Carries `data-uid`. */
 ui.runRow = function (run, opts = {}) {
@@ -964,7 +1022,7 @@ const lookup = (uid) => {
     const it = K.byUid(uid);
     return it && it.kind && !it.family ? it : null;
 };
-part.head = function (uid) {
+part.head = function (uid, opts = {}) {
     const it = lookup(uid);
     if (!it) return null;
     const parent = it.parent ? K.byUid(it.parent) : null;
@@ -972,8 +1030,10 @@ part.head = function (uid) {
         h('div', { class: 'k-eyebrow' }, ui.kindChip(it.kind), h('span', { class: 'k-mono', text: it.ref }), ui.stateChip(it.state),
             it.repos.length ? h('span', { text: it.repos.join(' · ') }) : null, it.private ? ui.chip('private', 'stopped') : null,
             parent ? h('a', { class: 'k-link', href: K.href(parent.uid), 'data-uid': parent.uid, 'data-k': 'parent', text: `in ${parent.ref}: ${firstLine(parent.title, 60)}` }) : null,
-            it.invented ? ui.invented() : null),
-        h('h1', { 'data-k': 'page-title' }, rich(it.title)));
+            it.invented ? ui.invented() : null,
+            opts.pane ? h('a', { class: 'k-link', style: 'margin-left:auto', href: K.href(uid), 'data-k': 'open-item', 'data-uid': uid, text: `Open ${it.ref}` }) : null),
+        // In a pane beside a list the page has its title already: the item's is a heading under it, and links on.
+        opts.pane ? h('h2', {}, rich(it.title)) : h('h1', { 'data-k': 'page-title' }, rich(it.title)));
 };
 
 /** One attention entry as a card with its action inline. Carries `data-k="need"`, `data-attn` and `data-uid`. */

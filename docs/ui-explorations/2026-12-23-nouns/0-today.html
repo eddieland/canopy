@@ -111,14 +111,27 @@ function header() {
 const kind = (k) => K.items.filter((it) => it.kind === k);
 const open = (it) => it.intent !== 'done';
 const pageOf = (...children) => h('div', { class: 'k-page' }, children);
-function attentionPage() {
+// Today's Attention: the list beside the chosen item, whose ask is settled with the list still in view.
+function attentionPage({ query }) {
     const groups = [['failed', 'Broken'], ['waiting', 'Waiting on you'], ['other', 'Other']];
+    const rows = groups.flatMap(([severity, label]) => {
+        const of = K.attention.filter((a) => a.severity === severity);
+        return of.length ? [{ head: label, count: of.length }, ...of.map((a) => ({ id: a.id, row: (to) => ui.attentionRow(a, { href: to, kind: false }) }))] : [];
+    });
     return pageOf(
         ui.pageHead({ title: 'Attention', sub: 'What needs you, most severe first. An item leaves when its cause is gone, not when you look at it.' }),
-        ui.panel({ flush: true }, K.attention.length ? h('div', { class: 'k-list' }, groups.map(([severity, label]) => {
-            const rows = K.attention.filter((a) => a.severity === severity);
-            return rows.length ? [h('div', { class: 'k-group-head' }, h('span', { class: 'k-label', text: label }), h('span', { class: 'k-count', text: rows.length })), rows.map((a) => ui.attentionRow(a))] : null;
-        })) : ui.empty('Nothing needs you.')));
+        ui.split({ rows, selected: query.at, detail: attentionDetail, title: 'Attention', count: K.attention.length, empty: 'Nothing needs you.' }));
+}
+/** The chosen item: whose it is, what it asks with its action, what else its item asks, and its thread. */
+function attentionDetail(id) {
+    const a = K.attention.find((x) => x.id === id);
+    const others = a.uid ? K.attentionOf(a.uid).filter((x) => x.id !== a.id) : [];
+    return [
+        a.uid ? K.part.head(a.uid, { pane: true }) : h('div', { class: 'k-detail-head' }, h('h2', { text: 'The workspace' })),
+        ui.need(a),
+        others.length ? ui.panel({ title: 'Also waiting here', count: others.length, flush: true }, ui.list(others.map((x) => ui.attentionRow(x, { href: '#/attention?at=' + encodeURIComponent(x.id), kind: false })))) : null,
+        a.uid ? K.part.thread(a.uid) : null,
+    ];
 }
 /** A noun's list page: a head, a form when the noun takes one, tabs for open and done, and its rows. */
 function listPage({ title, sub, items, at, query, form, tabs, rows }) {
