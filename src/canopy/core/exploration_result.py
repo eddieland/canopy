@@ -473,8 +473,10 @@ def _done_refusal(report: Report, standing: Standing) -> str | None:
         )
     if not report.conclusion:
         return "`done` gives the answer in `conclusion`"
-    if report.brief is None or report.brief == standing.brief:
+    if report.brief is None:
         return "a round that concludes writes the conclusion into the brief: send the whole brief with `done`"
+    if report.brief == standing.brief:
+        return "`done` carries a brief that differs from the one in force: put the conclusion at the top of `thinking`"
     return None
 
 
