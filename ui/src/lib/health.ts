@@ -14,6 +14,8 @@ import type {
 import type { DayBar, DayChartSeries } from '@/lib/chart'
 import type { Clock } from '@/lib/clock'
 import { counted } from '@/lib/descriptions'
+import { isRunKind, isRunStatus } from '@/lib/evidence'
+import type { EvidenceSearch } from '@/lib/evidence'
 import { pickWindow, windowName } from '@/lib/report-window'
 import type { ReportWindow } from '@/lib/report-window'
 import { hoursText } from '@/lib/reports'
@@ -142,6 +144,8 @@ export interface OutcomeStatus {
 
 /** One sort of a kind's runs, a row of the outcomes tree: its runs, what they cost, and how they ended. */
 export interface OutcomeSort {
+    /** The kind of run it is a sort of. */
+    kind: SpendKind
     /** The sort, as `HealthOutcome.what`. */
     what: string
     /** Its ended runs. */
@@ -180,7 +184,7 @@ export function outcomeTree(outcomes: readonly HealthOutcome[]): OutcomeKind[] {
         }
         let sort = kind.sorts.find((s) => s.what === o.what)
         if (sort === undefined) {
-            sort = { what: o.what, runs: 0, costUsd: null, statuses: [] }
+            sort = { kind: o.kind, what: o.what, runs: 0, costUsd: null, statuses: [] }
             kind.sorts.push(sort)
         }
         sort.statuses.push({ status: o.status, failed: o.failed, runs: o.runs })
@@ -194,6 +198,29 @@ export function outcomeTree(outcomes: readonly HealthOutcome[]): OutcomeKind[] {
         sort.statuses.sort((a, b) => b.runs - a.runs)
     }
     return kinds
+}
+
+/**
+ * The runs behind a figure of the outcomes table, for its link: `line`'s, a kind's or a sort's, that ended in a status
+ * `counts` takes, over the days the report read. Undefined where the run explorer holds no such run: another kind's
+ * than a worker's or a plan's, or none counted.
+ */
+export function outcomeEvidence(
+    days: readonly Pick<HealthDay, 'day'>[],
+    line: OutcomeKind | OutcomeSort,
+    counts: (status: OutcomeStatus) => boolean = () => true,
+): EvidenceSearch | undefined {
+    if (line.kind !== 'workers' && line.kind !== 'plans') {
+        return undefined
+    }
+    const sorts = 'sorts' in line ? line.sorts : [line]
+    const statuses = new Set(sorts.flatMap((sort) => sort.statuses.filter(counts).map((ended) => ended.status)))
+    return {
+        from: days[0]?.day,
+        to: days.at(-1)?.day,
+        kind: sorts.map((sort) => sort.what).filter((word) => isRunKind(word)),
+        status: [...statuses].filter((word) => isRunStatus(word)),
+    }
 }
 
 /** One band of a sort's runs by their length's share of its timeout, as the durations bar draws it. */

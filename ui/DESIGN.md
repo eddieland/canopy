@@ -622,6 +622,13 @@ whole either side.
   failure rate; never rising spend). A kind that spent nothing is no tile of a dash but a muted line under the grid, so
   the tiles hold what was spent. A figure still being read holds its place. A `Counter` stays a page's count of the
   present, with its state's color.
+- **What changed** (`WhatChanged`, `src/components/what-changed.tsx`) heads the Reports page: at most six figures that
+  moved, each one sentence in `text-foreground` after its arrow and one word for which way that is, `better`, `worse`,
+  or `changed` where the page takes no side, as for spend. Only `worse`, and a `new` failure, is in `status-failed`;
+  better gets no color of its own, as on a readout tile. The two sides' counts are links to the runs behind them. When
+  nothing moved it is one line, and when too little could be told it says that instead: never an empty table, nor a
+  move the server did not test, but for a `new` failure, which is a count and is said to be one. Every figure it read is
+  folded under it, so its quiet can be checked.
 - **A bar in a cell** (`CellBar`, `src/components/cell-bar.tsx`) draws a column's figure as a share of its largest,
   where comparing the rows is the point: the figure in a cell of its own, which the table sizes to the column's widest
   so the bars start at one edge and no figure wraps, whatever the journal holds, then a rounded bar in the next cell,

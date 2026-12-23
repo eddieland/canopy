@@ -885,7 +885,9 @@ def _wait(
     message or a run ending runs the next tick sooner. `TICK_NOW_KEY` among `keys()`, or `asked()` saying the web UI
     asked for a tick, ends it at once, with no floor: the operator asked for this tick, as they could with
     `canopy tick`. While the loop is paused, the wait does not end at its deadline but holds until the pause is lifted;
-    `PAUSE_KEY` pauses and resumes. `each_step` runs first at every step, as a reload does.
+    `PAUSE_KEY` pauses and resumes. `each_step`, a reload and between ticks a poll, runs at every step but the one that
+    finds the wait's time come: the tick reads the sources itself, or takes the newest poll's read, so a poll started
+    then would only hold it up.
 
     Returns:
         What ended the wait early, if anything did.
@@ -895,7 +897,6 @@ def _wait(
     was = pause.paused(ctx.conn)
     with Live(console=console, transient=True, auto_refresh=False) as live:
         while not stop.requested:
-            each_step()
             pressed = keys() if keys is not None else ""
             _toggle_pause(ctx, pressed, log)
             if loop_view.TICK_NOW_KEY in pressed.lower():
@@ -907,12 +908,15 @@ def _wait(
             if (held is None) != (was is None) and not console.is_terminal:
                 loop_view.record_pause(console, held)
             was = held
-            remaining = deadline - clock()
-            if remaining <= 0 and held is None:
+            if held is None and clock() >= deadline:
                 break
+            each_step()
             if woken is None and (woken := wake()) is not None:
                 deadline = min(deadline, max(earliest, clock()))
                 continue
+            remaining = deadline - clock()
+            if remaining <= 0 and held is None:
+                continue  # the step took what was left of the wait
             shown = (
                 loop_view.held(held, keys=keys is not None)
                 if held
