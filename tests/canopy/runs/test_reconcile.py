@@ -16,7 +16,7 @@ from canopy.core import chore_runs, config, db, dead_runs, definitions, review_r
 from canopy.core.vocab import RunStatus, StartStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention
-from canopy.runs import reconcile, task_starts
+from canopy.runs import reconcile, task_starts, tidy
 from tests.canopy.helpers import (
     DEAD_PID,
     READ_PR,
@@ -235,7 +235,12 @@ def live_task(env: CanopyEnv) -> int:
 def live_chore(env: CanopyEnv) -> int:
     """Record a chore run claimed by this process, so it reads as live: return its id."""
     conn = env.journal()
-    run_id = chore_runs.insert_chore_run(conn, tick_id=None, chore="tidy", logs_dir=env.state_dir / "chores")
+    run_id = chore_runs.insert_chore_run(
+        conn,
+        tick_id=None,
+        chore="tidy",
+        logs_dir=env.state_dir / "chore-runs" / "tidy",
+    )
     assert db.claim_run(conn, "chore_runs", run_id, os.getpid())
     return run_id
 
@@ -267,6 +272,66 @@ def test_a_live_run_of_any_kind_keeps_old_definitions_snapshots(
         db.finish_run(conn, table, run_id, dead_runs.CRASHED[table], "{}")
         assert main(["tick", "--dry-run"]) == 0
         assert not old.exists()
+
+
+@pytest.mark.parametrize(
+    ("table", "start"),
+    [
+        ("review_runs", live_review),
+        ("task_runs", live_task),
+        ("epic_runs", epic_planning),
+        ("chore_runs", live_chore),
+    ],
+)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_lifelock_left_by_a_process_that_died_closing_its_run_is_removed_once_nothing_holds_it(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    run_id = start(canopy_env)
+    [row] = db.running_runs(conn, table)
+    path = procs.lifelock(Path(row.log_path))
+    held = lock.take(path)
+    db.finish_run(conn, table, run_id, dead_runs.CRASHED[table], "{}")
+    with overseer_does():
+        # Its process closed the row and has more to do before it exits.
+        assert main(["tick", "--dry-run"]) == 0
+        assert path.exists()
+
+        os.close(held)
+        assert main(["tick", "--dry-run"]) == 0
+        assert not path.exists()
+
+
+@pytest.mark.parametrize(("table", "start"), [("task_runs", live_task), ("epic_runs", epic_planning)])
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_task_or_plan_run_whose_close_was_cut_short_is_finished(
+    canopy_env: CanopyEnv,
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    start(canopy_env)
+    [row] = db.running_runs(conn, table)
+    log_path = Path(row.log_path)
+    os.close(lock.take(procs.lifelock(log_path)))
+    objects = log_path.with_suffix(".objects")
+    tidy.make_objects(objects)
+    ctx = inline_context(canopy_env)
+    with (
+        mock.patch.object(tidy, "tidy", autospec=True, side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, table) == []
+
+    reconcile.run(ctx, logs.for_tick(None))
+    assert not objects.exists()
+    assert not procs.lifelock(log_path).exists()
+    assert {s["status"] for s in pool(treehouse_state)} == {"available"}
 
 
 def test_stale_canopy_lease_is_returned_and_others_are_not(

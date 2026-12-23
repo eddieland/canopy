@@ -1,5 +1,8 @@
 """What every kind of run's reconcile shares (DESIGN §6 step 3): runs whose own process is gone, found and ended.
 
+A run closed by a process that died before it let go of all the run held is found too, by its lifelock's file, the
+last thing a close removes.
+
 A run's own process is `_run`, `_chore`, `_review`, or `_task`, and it is alive while it holds its lifelock (DESIGN
 §6). The agent it starts leads its own process group, so it can outlive that process; it is killed before the run is
 closed and whatever it held goes back. Each kind's reconcile then closes the run its own way: a worker run with its
@@ -8,18 +11,18 @@ messages and slots, a review or a task's run with its slot, a chore with nothing
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, overload
 
-from canopy.core import db
+from canopy.core import db, records
 from canopy.core.vocab import AnyRunStatus, ChoreRunStatus, ReviewRunStatus, RunStatus
-from canopy.infra import procs
+from canopy.infra import lock, procs
 
 if TYPE_CHECKING:
     import sqlite3
 
-    from canopy.core import records
     from canopy.core.db import AnyRun, Event, RunTable, ShownRun
     from canopy.infra import logs
 
@@ -31,6 +34,14 @@ CRASHED: Final[Mapping[RunTable, AnyRunStatus]] = {
     "task_runs": RunStatus.CRASHED,
     "epic_runs": RunStatus.CRASHED,
 }
+
+
+@dataclass(frozen=True)
+class Unfinished(records.View):
+    """A closed run whose close was cut short: its id, and its log's path, which what it left lies beside."""
+
+    id: int
+    log_path: str
 
 
 @overload
@@ -52,6 +63,22 @@ def find(conn: sqlite3.Connection, table: RunTable) -> Sequence[AnyRun]:
         The rows, as `db.running_runs` reads them.
     """
     return [r for r in db.running_runs(conn, table) if not procs.running(Path(r.log_path), r.pid)]
+
+
+def unfinished(conn: sqlite3.Connection, table: RunTable, lifelocks: Iterable[Path]) -> list[Unfinished]:
+    """Return `table`'s closed runs whose lifelock's file, one of `lifelocks`, is still there though nothing holds it.
+
+    Whatever closes a run removes that file last, so the process that closed this one died first, and what else the run
+    held may be left too. A run whose own process still holds the lock is not among them, nor is a running run.
+
+    Returns:
+        The runs, oldest first.
+    """
+    left = [str(path.with_suffix(".log")) for path in lifelocks if not lock.held(path)]
+    if not left:
+        return []
+    closed = records.view(Unfinished).from_(table).where("status != ?", RunStatus.RUNNING)
+    return closed.where_in("log_path", left).order_by("id").all(conn)
 
 
 def kill_agent(table: RunTable, row: AnyRun, log: logs.TickAdapter, fields: Mapping[str, object]) -> None:
