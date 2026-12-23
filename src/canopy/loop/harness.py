@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Final, TypedDict
 from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, records
 from canopy.core.vocab import Decider, Phase, PrState, TicketState
 from canopy.loop import attention
+from canopy.reviews import review_requests
 
 if TYPE_CHECKING:
     import sqlite3
@@ -94,15 +95,20 @@ SEVERAL_BLOCKERS: Final = Row("wait", "more than one open blocker, so none to st
 NOT_STACKING: Final = Row("wait", "policy.stacking is never, so it waits for its blocker to land")
 
 #: The rows of a unit's PR the harness decides, each on a ticket every unit of which holds that row and no other, with
-#: none of its own: the tickets the measurement counts a row over as held alone. A ticket with a unit that holds
-#: another row, or none, stays the overseer's, and so does one with a stacked PR, which its blocker's merge gives work
-#: no row says (§10, `retarget`), and one that blocks another open ticket, which the overseer stacks on it only where
-#: it is listed. `ci_running`: enabled on MEASUREMENTS "2026-12-22: M38, the rows one alone held": 44 situations,
-#: every disagreement about the phase alone. `approved`: on the same measurement, 33 situations, its one other
-#: disagreement ruled the overseer's mistake; the harness raises its `ready_to_merge` whoever decides it.
+#: none of its own: the tickets the measurement counts a row over as held alone. A ticket with a unit that holds another
+#: row, or none, stays the overseer's, and so does one with a stacked PR, which its blocker's merge gives work no row
+#: says (§10, `retarget`), and one that blocks another open ticket, which the overseer stacks on it only where it is
+#: listed. So does one whose PR the operator asked to have reviewed (§21). `ci_running`: enabled on MEASUREMENTS
+#: "2026-12-22: M38, the rows one alone held": 44 situations, every disagreement about the phase alone. `approved`: on
+#: the same measurement, 33 situations, its one other disagreement ruled the overseer's mistake; the harness raises its
+#: `ready_to_merge` whoever decides it. `green_unreviewed`: on MEASUREMENTS "2026-12-22: M38, the green row's
+#: disagreements", 26 situations, every one but the phase's a review asked of a head already reviewed, ruled the
+#: overseer's mistake. A head owed canopy's review holds `review_pending` too, so it stays the overseer's; the harness
+#: raises `needs_reviewer` itself.
 UNIT_ROWS: Final[Mapping[Phase, Row]] = {
     Phase.CI_RUNNING: Row("wait", "its PR's checks are still running"),
     Phase.APPROVED: Row("wait", "a person approved its PR, which waits to be merged"),
+    Phase.GREEN_UNREVIEWED: Row("wait", "its PR passes its checks and waits for a person to approve it"),
 }
 
 
@@ -271,13 +277,14 @@ def _of_units(ctx: Context, key: str, units: Sequence[Derived]) -> Decision | No
 
     Returns:
         The decision of the one row of `UNIT_ROWS` every unit holds, or None when the ticket is left to the overseer:
-        its units hold different rows, more than one, or none, one is stale, or one's PR is stacked.
+        its units hold different rows, more than one, or none, one is stale, or one's PR is stacked, or is one the
+        operator asked to have reviewed.
     """
     held = {tuple(u.phases) for u in units}
     if len(held) != 1 or any(u.stale is not None for u in units):
         return None
     [phases] = held
-    if len(phases) != 1 or phases[0] not in UNIT_ROWS or _stacked(ctx, key):
+    if len(phases) != 1 or phases[0] not in UNIT_ROWS or _stacked(ctx, key) or _asked(ctx.conn, key):
         return None
     phase = phases[0]
     row = UNIT_ROWS[phase]
@@ -305,6 +312,16 @@ def _stacked(ctx: Context, key: str) -> bool:
     prs = records.select(records.ObservedPr).where_in("url", urls).all(ctx.conn) if urls else []
     prefix = ctx.config.trust.branch_prefix
     return any(pr.base_ref is None or pr.base_ref.startswith(prefix) for pr in prs)
+
+
+def _asked(conn: sqlite3.Connection, key: str) -> bool:
+    """Whether the operator's request for a review of one of ticket `key`'s PRs is open, which the overseer answers.
+
+    Returns:
+        True for one asked before the PR was the ticket's: a request on one of the loop's own PRs is refused (§21).
+    """
+    urls = [u.pr_url for u in db.units(conn, key) if u.pr_url is not None]
+    return any(review_requests.open_request(conn, url) is not None for url in urls)
 
 
 def _closed(conn: sqlite3.Connection, key: str, subjects: Sequence[Derived]) -> Decision | None:

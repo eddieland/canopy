@@ -22,6 +22,7 @@ from tests.canopy.helpers import (
     READ_PR,
     InlineRunner,
     ancestors,
+    check_fails,
     chore_reports,
     chore_runs,
     in_tick,
@@ -107,7 +108,11 @@ def test_an_ask_with_no_slot_to_lease_yet_starts_once_the_overseers_run_has_ende
 
 
 @pytest.mark.usefixtures("git_pool")
-def test_what_is_left_to_the_overseers_end_starts_then_in_order_with_the_harnesss(scenario: Scenario) -> None:
+def test_what_is_left_to_the_overseers_end_starts_then_in_order_with_the_harnesss(
+    scenario: Scenario,
+    github_state: Path,
+) -> None:
+    check_fails(github_state)
     scenario.run(dispatches("PROJ-2"), worker=pushes(prs={"repo": READ_PR}))
     due_chore(scenario, MINE)
     asks = [dispatches(), dispatches("PROJ-2", RunKind.RESUME, reasons=[ResumeReason.CONFLICT])]

@@ -22,6 +22,7 @@ from tests.canopy.helpers import (
     READ_PR,
     WORKER_DONE,
     agent_runs,
+    check_fails,
     commit_and_push,
     epic_planning,
     in_tick,
@@ -369,15 +370,17 @@ def test_live_tick_takes_a_ticket_to_a_pushed_branch(
     canopy_env: CanopyEnv,
     git_pool: GitPool,
     treehouse_state: Path,
+    github_state: Path,
     agent_log: Path,
     conn: sqlite3.Connection,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """M2 acceptance, against the fakes: label to pushed branch, slot returned, a correct `runs` row."""
+    check_fails(github_state)
     tracker_holds(conn)
     with (
         overseer_does(dispatches(slug="add-login")),
-        # A PR the `vcs` source reads, so the next tick lists the ticket to the overseer (DESIGN §39).
+        # A PR the `vcs` source reads, its check failed, so the next tick lists the ticket to the overseer (DESIGN §39).
         worker_does(
             *commit_and_push("agent/PROJ-1-add-login"),
             result=json.dumps(json.loads(WORKER_DONE) | {"prs": {"repo": READ_PR}}),

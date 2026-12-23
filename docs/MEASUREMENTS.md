@@ -1808,3 +1808,28 @@ M45.
   That is inferred from the times: no line named the process.
 - For the 16, the likeliest process is another `treehouse status`, which runs git in each slot in turn, as the web
   UI's worktrees page has it do every 10 s. For the 15, nothing in the journal says.
+
+## 2026-12-22: M38, the green row's disagreements
+
+What the overseer did on `green_unreviewed` where the row disagreed with it, over the tickets only that row held for.
+It settles what "2026-12-22: M38, the rows one alone held" left open. Cited by M38.
+
+### Setup
+
+- `canopy agreement --days 3 --json` on 2026-12-22 at 19:01Z: from 2026-12-20T05:00Z, 95 ticks and 3,195 decisions,
+  canopy 0.17.1.dev3 through 0.18.0, OpenCode 2.6.1, a workspace of seven repositories. The numbers are as the
+  operator's agent reported them on #388.
+
+### What it found
+
+- 2,181 decisions over 26 situations: 1,711 agree, 48 disagree about the phase alone, and 422 are real.
+- All 422, on 6 tickets, are one pattern: the overseer asked for a canopy review of a head canopy had already reviewed,
+  the `reviewed` guard refused it, and it recorded nothing else that tick.
+- In 37 more ticks on those tickets the same request was refused and the overseer also recorded the row's `wait`.
+
+### Reading
+
+- `green_unreviewed` clears the bar. The pattern was ruled the overseer's mistake on 2026-12-16, at the operator's ask
+  and for them to change (#2681). The two weeks to that day had 50 situations and one other pattern, a reply in the
+  tracker that the derivation did not count, which was the derivation's mistake and is fixed (#2685).
+- The harness's `wait` ends the request on these tickets, since the overseer is no longer given them.
