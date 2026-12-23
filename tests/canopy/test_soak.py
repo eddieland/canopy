@@ -20,7 +20,7 @@ from canopy.core import conversation, db, dead_runs, recorded_runs
 from canopy.core.context import Context
 from canopy.infra import procs
 from canopy.loop import phases
-from canopy.runs import dispatch, policy, tidy
+from canopy.runs import dispatch, policy, reconcile, tidy
 from tests.soak import machine, plan
 from tests.soak.events import Event, Step
 from tests.soak.world import World, opened
@@ -156,6 +156,11 @@ def _slots_thought_unheld() -> AbstractContextManager[Any]:
     return mock.patch.object(db, "all_run_slots", autospec=True, return_value={})
 
 
+def _stale_leases_kept() -> AbstractContextManager[Any]:
+    # What is still leased, it says, is nothing: the tick goes on, and the slot is lost to the pool.
+    return mock.patch.object(reconcile, "_return_stale", autospec=True, return_value=[])
+
+
 def _slots_not_tidied() -> AbstractContextManager[Any]:
     return mock.patch.object(tidy, "tidy", autospec=True, return_value=True)
 
@@ -252,6 +257,12 @@ SABOTAGED: Final = [
         [Step((FILES,)), Step((Event("worker", ("slow",)),)), Step()],
         "a_run_at_work_holds_its_slots",
         id="a slot returned under its run",
+    ),
+    pytest.param(
+        _stale_leases_kept,
+        [Step((FILES,)), Step((Event("tick_dies", ("leased",)),)), Step()],
+        "no_slot_is_leaked",
+        id="a lease no run holds",
     ),
     pytest.param(
         _slots_not_tidied,

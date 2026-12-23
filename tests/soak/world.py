@@ -122,17 +122,23 @@ class Settings:
 
 
 @dataclass
+class Runs:
+    """What the next runs do, all those one tick starts: set by events, and spent once a tick has started any."""
+
+    #: What their workers do.
+    fate: Fate = "pushes"
+    #: The stage each is killed at, when their fate is `dies`.
+    dies_at: Stage = "working"
+    #: Whether their workers' commits go to their run's own object directory, as a sandbox has them.
+    sandboxed: bool = False
+    #: Whether their workers leave their slots so canopy cannot tidy them (`UNTIDY`).
+    untidy: bool = False
+
+
+@dataclass
 class Now:
     """What one step's events set, for that step alone (`events.py`)."""
 
-    #: What the workers of the runs its tick starts do.
-    fate: Fate = "pushes"
-    #: The stage each of those runs is killed at, when their fate is `dies`.
-    run_dies_at: Stage = "working"
-    #: Whether those workers' commits go to their run's own object directory, as a sandbox has them.
-    sandboxed: bool = False
-    #: Whether those workers leave their slots so canopy cannot tidy them (`UNTIDY`).
-    untidy: bool = False
     #: How the overseer plays its tick, if the tick runs one.
     overseer: Overseer = "sane"
     #: Whether its tick starts no run its overseer asks for until the overseer's run has ended.
@@ -182,6 +188,10 @@ class World:
     on_watch: bool = False
     #: What this step's events set, for this step alone.
     now: Now = field(default_factory=Now)
+    #: What the events so far have set for the next runs.
+    coming: Runs = field(default_factory=Runs)
+    #: Which of `deaths.ENDING` the next tick to end a dead run is killed at; None for none.
+    ending: DiesAt | None = None
     _conn: sqlite3.Connection | None = None
     _logged: int = 0
     _watch: spawns._Watch | None = None
@@ -253,7 +263,7 @@ class World:
             if self.now.disk_low:
                 usage = shutil.disk_usage(self.state_dir)._replace(free=1024)
                 stack.enter_context(mock.patch.object(shutil, "disk_usage", return_value=usage))
-            stack.enter_context(deaths.dying(self, self.now.dies_at))
+            stack.enter_context(deaths.dying(self, self.now.dies_at or self.ending))
             out = io.StringIO()
             stack.enter_context(contextlib.redirect_stdout(out))
             stack.enter_context(contextlib.redirect_stderr(out))
@@ -315,7 +325,7 @@ class World:
         title = next((a.removeprefix("--title=") for a in argv if a.startswith("--title=")), "")
         key = title.split()[0] if title.split() else "PROJ-0"
         number = key.rpartition("-")[2]
-        match self.now.fate:
+        match self.coming.fate:
             case "fails":
                 script = fails()
             case "asks":
@@ -329,9 +339,9 @@ class World:
                 script = pushes(prs={REPO: url}).for_ticket(key)
         settings = dict(script.settings)
         commands: list[list[str]] = json.loads(settings.get("COMMANDS", "[]"))
-        if self.now.sandboxed:
+        if self.coming.sandboxed:
             commands = [["sh", "-c", SANDBOXED, "sh", *command] for command in commands]
-        if self.now.untidy:
+        if self.coming.untidy:
             commands.append(["sh", "-c", UNTIDY])
         settings["COMMANDS"] = json.dumps(commands)
         prefix = "FAKE_WORKER_PRIVATE_" if "private" in argv[argv.index("--agent") + 1] else "FAKE_WORKER_"
@@ -367,6 +377,7 @@ class World:
     def _run_detached(self) -> str:
         """Run, hold, or kill each detached run that is due. Returns what became of them, for the story."""
         told: list[str] = []
+        started = False
         for proc in [p for p in self.runner.children.values() if p.alive]:
             what = " ".join(canopy_args(proc.args))
             if proc.pid in self.slow:
@@ -374,12 +385,15 @@ class World:
                     told.append(f"{what} {self._goes_on(proc)}")
                 continue
             told.append(f"{what} {self._plays_out(proc)}")
+            started = True
+        if started:
+            self.coming = Runs()
         self._note_untidied()
         return f"; {', '.join(told)}" if told else ""
 
     def _plays_out(self, proc: Proc) -> str:
         """What becomes of the detached run `proc`, just started, as this step has it. Returns it, for the story."""
-        fate = self.now.fate
+        fate = self.coming.fate
         match fate:
             case "crashes":
                 self.runner.kill(proc)
@@ -393,7 +407,7 @@ class World:
                     self.slow[proc.pid] = self.steps + 3
                     became = "held at work"
             case "dies":
-                at = self.now.run_dies_at
+                at = self.coming.dies_at
                 became = f"ended and was never {at}"
                 if self._reaches(proc, at):
                     self.kill(proc)
@@ -430,9 +444,9 @@ class World:
         """Let the held run `proc` go on to its end. Returns how it ended, for the story."""
         del self.slow[proc.pid]
         if proc.stopped is None:
-            kept, self.now.fate = self.now.fate, "pushes"
+            kept, self.coming = self.coming, Runs()
             code = self.runner.execute(proc)
-            self.now.fate = kept
+            self.coming = kept
             return f"starts at last, and exits {code}"
         code = detached.goes_on(proc, self.clock)
         self.agents = {pid: run for pid, run in self.agents.items() if run != int(proc.log_path.stem)}

@@ -22,8 +22,9 @@ from tests.soak.inline import Died
 if TYPE_CHECKING:
     from tests.soak.world import World
 
-#: Where it dies, by name: at a step of `tick.Step`, but `unspawned` for the step `spawn`; `spawn`, just after it
-#: started its first detached run; `asked`, once `canopy stop --now` has recorded the ask; or at one of `ENDING`.
+#: Where it dies, by name: at a step of `tick.Step`, but `unspawned` for the step `spawn`; `leased`, with a run's slots
+#: leased and no row for it; `spawn`, just after it started its first detached run; `asked`, once `canopy stop --now`
+#: has recorded the ask; or at one of `ENDING`.
 #: `interrupt` is no death: the second Ctrl-C, which raises KeyboardInterrupt in the tick's main thread, just after that
 #: thread started a run.
 type DiesAt = str
@@ -33,7 +34,7 @@ ENDING: Final = ("closing", "closed", "tidied")
 #: Where a tick may die.
 TICK: Final[Sequence[DiesAt]] = (
     *("gc", "reconcile", "connectors", "state", "overseer", "unspawned", "upkeep"),
-    *("spawn", "spawn"),
+    *("leased", "spawn", "spawn"),
     *ENDING,
 )
 #: Where a `canopy stop --now` may; most live.
@@ -53,6 +54,8 @@ def dying(world: World, where: DiesAt | None) -> Generator[None]:
             nonlocal version
             version = _version(world)
             world.runner.dead = why
+            if where == world.ending:
+                world.ending = None
             # A transaction's rollback too, which its connection's close makes.
             for name in ("execute", "execute_many"):
                 killed.enter_context(mock.patch.object(sql, name, autospec=True, side_effect=Died(why)))
@@ -100,9 +103,6 @@ def _at(world: World, where: DiesAt, die: Callable[[str], NoReturn]) -> Abstract
         if not world.on_watch:
             raise KeyboardInterrupt
 
-    def asked(*_: object, **__: object) -> None:
-        die("once it had recorded the ask")
-
     def stepped(step: tick.Step) -> None:
         if where == ("unspawned" if step is tick.Step.SPAWN else str(step)):
             die(f"at {step}")
@@ -112,16 +112,22 @@ def _at(world: World, where: DiesAt, die: Callable[[str], NoReturn]) -> Abstract
     match where:
         case "spawn" | "interrupt":
             return around(world.runner, "spawn", after=spawned)
+        case "leased":
+            return around(db, "insert_run", before=_dies(die, "with slots leased, before the run's row"))
         case "asked":
-            return around(db, "ask_stop", after=asked)
+            return around(db, "ask_stop", after=_dies(die, "once it had recorded the ask"))
         case _:
             return around(tick, "_step", before=stepped)
 
 
-def _as_it_ends_a_run(world: World, where: DiesAt, die: Callable[[str], NoReturn]) -> AbstractContextManager[Any]:
-    def closing(*_: object, **__: object) -> None:
-        die("before it closed the run")
+def _dies(die: Callable[[str], NoReturn], why: str) -> Callable[..., None]:
+    def called(*_: object, **__: object) -> None:
+        die(why)
 
+    return called
+
+
+def _as_it_ends_a_run(world: World, where: DiesAt, die: Callable[[str], NoReturn]) -> AbstractContextManager[Any]:
     def closed(log_path: Path) -> None:
         world.cut.add(int(log_path.stem))
         die("once the run was closed")
@@ -132,7 +138,7 @@ def _as_it_ends_a_run(world: World, where: DiesAt, die: Callable[[str], NoReturn
 
     match where:
         case "closing":
-            return around(conversation, "close_run", before=closing)
+            return around(conversation, "close_run", before=_dies(die, "before it closed the run"))
         case "closed":
             return around(procs, "drop_lifelock", before=closed)
         case _:

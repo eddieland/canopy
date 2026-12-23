@@ -193,30 +193,30 @@ def abandons(world: World, index: int) -> None:
 
 @event(10, one_of("fails", "asks", "silent", "times_out", "crashes", "slow", "slow", "slow", "waits"))
 def worker(world: World, fate: Fate) -> None:
-    """The runs this step's tick starts have workers that do `fate`."""
-    world.now.fate = fate
+    """The next runs to start have workers that do `fate`."""
+    world.coming.fate = fate
 
 
 @event(4, one_of(*STAGES))
 def run_dies(world: World, stage: Stage) -> None:
-    """The runs this step's tick starts are killed at `stage` of their own work, an agent at work outliving its run."""
-    world.now.fate = "dies"
-    world.now.run_dies_at = stage
+    """The next runs to start are killed at `stage` of their own work, an agent at work outliving its run."""
+    world.coming.fate = "dies"
+    world.coming.dies_at = stage
 
 
 @event(3)
 def sandboxed(world: World) -> None:
-    """The workers of the runs this step's tick starts commit into their run's own object directory."""
-    world.now.sandboxed = world.sandboxed = True
+    """The workers of the next runs to start commit into their run's own object directory."""
+    world.coming.sandboxed = world.sandboxed = True
 
 
 @event(0)
 def untidy(world: World) -> None:
-    """The workers of the runs this step's tick starts leave their slots so canopy cannot tidy them.
+    """The workers of the next runs to start leave their slots so canopy cannot tidy them.
 
     Drawn in no plan while finding R3 stands: the next tick returns such a slot.
     """
-    world.now.untidy = True
+    world.coming.untidy = True
 
 
 @event(5, one_of("greedy", "greedy", "idle", "fails", "silent"))
@@ -262,8 +262,11 @@ def disk_low(world: World) -> None:
 
 @event(4, one_of(*deaths.TICK))
 def tick_dies(world: World, where: DiesAt) -> None:
-    """This step's tick is killed `where`: see `deaths.DiesAt`."""
-    world.now.dies_at = where
+    """This step's tick is killed `where` (`deaths.DiesAt`); for one of `ENDING`, the next to end a dead run is."""
+    if where in deaths.ENDING:
+        world.ending = where
+    else:
+        world.now.dies_at = where
 
 
 @event(0)
