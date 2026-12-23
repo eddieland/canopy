@@ -95,11 +95,11 @@ describe('a sentence', () => {
         expect(said(insight({ metric: 'new_failure' }, { n: 60, hits: 0 }, { n: 12, hits: 3 }))).toBe(
             'A new failure, 3 times in 7 days and never in the 28 before',
         )
-        expect(said(insight({ metric: 'known_failure' }, { n: 60, hits: 4 }, { n: 12, hits: 30 }))).toBe(
-            'A failure seen before came 30 times in 7 days, and 4 in the 28 before',
+        expect(said(insight({ metric: 'known_failure' }, { n: 4000, hits: 60 }, { n: 150, hits: 14 }))).toBe(
+            'A failure seen before ended 14 of 150 runs in 7 days, from 60 of 4,000 in the 28 before',
         )
         expect(said(insight({ metric: 'known_failure' }, { n: 60, hits: 30 }, { n: 12, hits: 0 }))).toBe(
-            'A failure seen before did not come in 7 days, after 30 times in the 28 before',
+            'A failure seen before ended 0 of 12 runs in 7 days, from 30 of 60 in the 28 before',
         )
     })
 
@@ -147,9 +147,9 @@ describe('the line and the quiet', () => {
     it('says nothing moved only where enough of it could be told', () => {
         expect(quietText(report([steady, thin]))).toBe('Nothing moved by more than chance would move it.')
         expect(quietText(report([steady, thin, thin]))).toBe(
-            'Too few to say: 2 of 3 figures have under 10 samples on one side. A longer window may have enough.',
+            'Too few to say: 2 of 3 figures have too few samples to compare. A longer window may have enough.',
         )
-        expect(quietText(report([thin], 30))).toBe('Too few to say: 1 of 1 figures have under 10 samples on one side.')
+        expect(quietText(report([thin], 30))).toBe('Too few to say: 1 of 1 figures have too few samples to compare.')
     })
 })
 

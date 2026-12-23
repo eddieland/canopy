@@ -176,6 +176,19 @@ def test_more_resumes_for_one_reason_are_not_fewer_for_another(conn: sqlite3.Con
     assert present(checked.after.of).ids == [runs[0] for runs in after]
 
 
+def test_fewer_new_tickets_of_the_same_life_are_never_better_or_worse(conn: sqlite3.Connection) -> None:
+    """Every ticket is resumed three times, one to three weeks on: starting fewer leaves the week mostly resumes."""
+    tickets = [(-49 + n // 6, n) for n in range(6 * 49)] + [(n // 2, 1000 + n) for n in range(2 * 7)]
+    for day, n in tickets:
+        for later in (0, 7, 14, 21):
+            if day + later < 7:
+                kind, why = (RunKind.RESUME, [ResumeReason.REVIEW]) if later else (RunKind.IMPLEMENT, [])
+                worker_ran(conn, kind, at(day + later), key=f"A-{n}", reasons=why)
+    resumed = figure(insights.changes(conn, NOW, WEEK), Metric.RESUMED)
+    assert (resumed.before.value, resumed.after.value) == (0.75, pytest.approx(0.9))
+    assert (resumed.verdict, resumed.good) == (Verdict.MOVED, None)
+
+
 def test_a_reply_s_resumes_moving_is_neither_better_nor_worse(conn: sqlite3.Connection) -> None:
     for n in range(40):
         landed(conn, at(-20, n / 9), key=f"A-{n}", cost=1, hours=5)
@@ -412,8 +425,11 @@ def test_every_read_is_bounded_by_its_window_or_a_key(conn: sqlite3.Connection) 
     reads = [q for q in asked if q.startswith(("SELECT", "WITH"))]
     assert len(reads) >= 10
     for query in reads:
+        # What the read was handed as a list of its own, by its name or the one the query gives it.
+        names = ["json_each", *re.findall(r"json_each\(.*?\) (\w+)", query)]
+        given = {f"SCAN {name} VIRTUAL TABLE INDEX 1:" for name in names}
         plan = [str(step[3]) for step in conn.execute(f"EXPLAIN QUERY PLAN {query}")]
-        scans = [step for step in plan if step.startswith("SCAN") and "VIRTUAL TABLE" not in step]
+        scans = [step for step in plan if step.startswith("SCAN") and step not in given]
         assert not scans, (query, plan)
         if re.search(r"FROM runs\b", query) and "started_at >=" in query:
             assert any("runs_spent (started_at>" in step for step in plan), (query, plan)
