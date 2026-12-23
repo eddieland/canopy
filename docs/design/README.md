@@ -137,6 +137,9 @@ not go in the middle of the sequence.
 - [The comment on a done ticket](DONE_COMMENTS.md): the one comment canopy posts of its own, on a public ticket it
   marks done.
   - [46. The comment on a done ticket](DONE_COMMENTS.md#46-the-comment-on-a-done-ticket)
+- [Whether a change helped](EVALS.md): the cases, runs, statistics, and budget that say whether a new model, prompt, or
+  persona made an agent better.
+  - [48. Whether a change helped](EVALS.md#48-whether-a-change-helped)
 - [Derisking briefs](BRIEFS.md): ten minutes' reading on a project the operator does not know, written by an agent
   that can only read, each claim held to its source.
   - [49. Derisking briefs](BRIEFS.md#49-derisking-briefs)

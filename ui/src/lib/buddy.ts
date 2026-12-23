@@ -304,6 +304,13 @@ export const TIPS = {
         'Hot take: grep is a personality. Some agents have it. Some just read the whole file.',
         'Haiku: offered every run / schema riding every call / never once picked up',
     ],
+    '/reports/runs': [
+        "It looks like you're checking the math. I checked it too. I ran out of leaves at five.",
+        'Unhelpful tip: if a number looks wrong, stand further away from it.',
+        'Dear diary, clicked a three. There were three runs in it. I do not know what I expected.',
+        'Hot take: a figure you can open is a figure that has to behave.',
+        'Haiku: remove one filter / then remove another one / now it is all runs',
+    ],
     '/workspace/ticks/': [
         "It looks like you're counting ticks. I counted one, then lost my place.",
         'Unhelpful tip: every tick has an id. I have an id too. It is Sprig.',
