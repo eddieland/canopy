@@ -336,10 +336,16 @@ export async function replyExploration(id: number, body: string, submission: str
     )
 }
 
-/** `canopy exploration brief exploration:N`'s mark: the operator has read the newest version of its brief. */
-export async function readExploration(id: number): Promise<ExplorationMarked> {
+/**
+ * `canopy exploration brief exploration:N`'s mark: the operator has read `version` of its brief, the newest the page
+ * showed them. Refused `stale` when a round has made a newer one since, so a mark never hides a change of view.
+ */
+export async function readExploration(id: number, version: number): Promise<ExplorationMarked> {
     return unwrap(
-        await api.POST('/api/explorations/{exploration_id}/read', { params: { path: { exploration_id: id } } }),
+        await api.POST('/api/explorations/{exploration_id}/read', {
+            params: { path: { exploration_id: id } },
+            body: { version },
+        }),
     )
 }
 
@@ -350,7 +356,7 @@ export async function stopExploration(id: number): Promise<ExplorationStopped> {
     )
 }
 
-/** After a write to an exploration: read it and the explorations list again now, since no stream event carries one. */
+/** After a write to an exploration: read it and the explorations list again now, not at the next tick's event. */
 export async function refreshExploration(client: QueryClient, id: number): Promise<void> {
     await Promise.all([
         client.invalidateQueries({ queryKey: keys.exploration(id) }),

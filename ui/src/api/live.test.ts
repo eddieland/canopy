@@ -292,6 +292,21 @@ describe('applyStreamEvent', () => {
         expect(client.getQueryState(keys.ticket('ABC-102'))?.isInvalidated).toBe(true)
     })
 
+    it('marks the explorations and an open one stale on a tick, and keeps an earlier version of a brief', () => {
+        const client = new QueryClient()
+        client.setQueryData(keys.explorations, { enabled: true, explorations: [] })
+        client.setQueryData(keys.exploration(1), { digest: { since: 5, version: 6, lines: [] } })
+        client.setQueryData(keys.explorationBrief(1, 2), { version: 2 })
+
+        applyStreamEvent(client, { type: 'tick.updated', tick: null, acknowledged: null })
+
+        // A tick starts a round and sees one end, so a new version shows before an older one is marked read.
+        expect(client.getQueryState(keys.explorations)?.isInvalidated).toBe(true)
+        expect(client.getQueryState(keys.exploration(1))?.isInvalidated).toBe(true)
+        // A version never changes once made.
+        expect(client.getQueryState(keys.explorationBrief(1, 2))?.isInvalidated).toBe(false)
+    })
+
     it("keeps what only a run's page carries, and reads its page again once the run ends", () => {
         const client = new QueryClient()
         const [first] = mockRuns

@@ -10,11 +10,11 @@ one or changes its budget: an opening names paths on the operator's machine, so 
 
 from __future__ import annotations
 
-from typing import Annotated, Final
+from typing import TYPE_CHECKING, Annotated, Final
 
 from fastapi import APIRouter, HTTPException, Path
 
-from canopy.core import conversation, exploration_budget, explorations
+from canopy.core import conversation, db, exploration_budget, explorations
 from canopy.core.vocab import ExplorationStatus
 from canopy.infra import logs
 from canopy.serve import exploration_views
@@ -26,9 +26,13 @@ from canopy.serve.schema.exploration import (
     ExplorationDetail,
     ExplorationList,
     ExplorationMarked,
+    ExplorationRead,
     ExplorationReplied,
     ExplorationStopped,
 )
+
+if TYPE_CHECKING:
+    import sqlite3
 
 TAG: Final = "explorations"
 router = APIRouter(tags=[TAG])
@@ -117,14 +121,16 @@ def reply(exploration_id: ExplorationId, body: ReplyRequest, backend: BackendDep
     summary="Mark an exploration's brief read",
     responses=REFUSED,
 )
-def read(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationMarked:
-    """`canopy exploration brief exploration:N`'s mark: the operator has read the newest version of its brief.
+def read(exploration_id: ExplorationId, body: ExplorationRead, backend: BackendDep) -> ExplorationMarked:
+    """`canopy exploration brief exploration:N`'s mark: the operator has read the version of its brief the page showed.
 
-    What canopy says is new is what changed since that version. Refused `unknown` for one canopy has no record of.
+    What canopy says is new is what changed since that version. Refused `stale` when a round made a newer version
+    since the page read it, so a mark never hides a change of view the operator was not shown (TRUST_MODEL T1), and
+    `unknown` for one canopy has no record of.
     """
     with backend.open() as ctx:
         try:
-            version = explorations.mark_read(ctx.conn, exploration_id)
+            version = _mark_shown(ctx.conn, exploration_id, body.version)
         except conversation.Refused as r:
             raise RefusedError(r) from None
     _log.info("exploration read", extra={"exploration": exploration_id, "version": version, "channel": WEB})
@@ -149,3 +155,25 @@ def stop(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationStopp
         already=stopped.already,
         running_round=stopped.running.n if stopped.running is not None else None,
     )
+
+
+def _mark_shown(conn: sqlite3.Connection, exploration_id: int, shown: int) -> int:
+    """Mark exploration `exploration_id`'s brief read, if its newest version is `shown`, the one the page showed.
+
+    Returns:
+        The version now read.
+
+    Raises:
+        Refused: `stale` when a round made a newer version since, and whatever `explorations.mark_read` refuses.
+    """
+    # One transaction, so no round's version lands between the check and the mark.
+    with db.transaction(conn):
+        conversation.check_operator()
+        newest = explorations.newest_version(conn, exploration_id)
+        if newest != shown and explorations.get(conn, exploration_id) is not None:
+            raise conversation.Refused(
+                "stale",
+                f"exploration:{exploration_id}'s brief is at version {newest}, not the version {shown} this page "
+                "showed; read what changed, then mark it",
+            )
+        return explorations.mark_read(conn, exploration_id)

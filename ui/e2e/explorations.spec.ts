@@ -22,6 +22,7 @@ test('the list opens an exploration, whose advice waits for an answer and whose 
     // The root server's journal never changes: each write is answered here, and the page's next read carries it.
     let advised: string | null = null
     let read = false
+    let marked: unknown = null
     await page.route('**/api/explorations/1', async (route) => {
         const detail = (await (await route.fetch()).json()) as Detail
         if (advised !== null) {
@@ -45,6 +46,7 @@ test('the list opens an exploration, whose advice waits for an answer and whose 
     })
     await page.route('**/api/explorations/1/read', async (route) => {
         read = true
+        marked = route.request().postDataJSON()
         await route.fulfill({ json: { version: 6 } })
     })
 
@@ -69,6 +71,8 @@ test('the list opens an exploration, whose advice waits for an answer and whose 
 
     await news.getByRole('button', { name: 'Mark as read' }).click()
     await expect(news.getByRole('status')).toHaveText("Version 6 of exploration:1's brief is marked read.")
+    // The mark names the version the page showed, so the server refuses one of a version it did not.
+    expect(marked).toEqual({ version: 6 })
     await expect(news.getByRole('button', { name: 'Mark as read' })).toHaveCount(0)
     await expect(news.getByRole('listitem')).toHaveCount(0)
 

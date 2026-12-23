@@ -70,7 +70,7 @@ def test_marking_an_exploration_read_clears_what_is_new(ctx: Context) -> None:
     before = c.get(f"/api/explorations/{found.id}").json()
     assert (before["exploration"]["unread"], before["digest"]["since"], before["digest"]["version"]) == (True, 0, 1)
     assert before["digest"]["lines"] == ["Rounds since: 1"]
-    marked = c.post(f"/api/explorations/{found.id}/read", headers=headers)
+    marked = c.post(f"/api/explorations/{found.id}/read", json={"version": 1}, headers=headers)
     assert marked.json() == {"version": 1}
     row = present(explorations.get(ctx.conn, found.id))
     assert (row.seen_version, row.seen_at is not None) == (1, True)
@@ -78,7 +78,24 @@ def test_marking_an_exploration_read_clears_what_is_new(ctx: Context) -> None:
     assert (after["exploration"]["unread"], after["digest"]) == (False, {"since": 1, "version": 1, "lines": []})
     # One with no brief yet has nothing to mark.
     empty = opened(ctx.conn)
-    assert c.post(f"/api/explorations/{empty.id}/read", headers=headers).json() == {"version": 0}
+    assert c.post(f"/api/explorations/{empty.id}/read", json={"version": 0}, headers=headers).json() == {"version": 0}
+
+
+def test_a_mark_of_a_version_the_page_did_not_show_is_refused_and_marks_nothing(ctx: Context) -> None:
+    found = opened(ctx.conn)
+    a_version(ctx.conn, a_round(ctx.conn, found.id, outcome=RoundOutcome.REVISED), leading="cold-cache")
+    c, headers = signed_in_client(ctx)
+    shown = c.get(f"/api/explorations/{found.id}").json()["digest"]["version"]
+    # A round adopts a newer version while the page stays open on the one it read.
+    a_version(ctx.conn, a_round(ctx.conn, found.id, outcome=RoundOutcome.REVISED), leading="cold-cache")
+    said = refused(c.post(f"/api/explorations/{found.id}/read", json={"version": shown}, headers=headers))
+    assert said.startswith("stale: exploration:1's brief is at version 2, not the version 1")
+    # The change of view the operator never saw stays new.
+    assert present(explorations.get(ctx.conn, found.id)).seen_version == 0
+    assert c.get(f"/api/explorations/{found.id}").json()["digest"]["version"] == 2
+    # A mark that names no version is no mark.
+    assert c.post(f"/api/explorations/{found.id}/read", headers=headers).status_code == 422
+    assert c.post(f"/api/explorations/{found.id}/read", json={"version": 2}, headers=headers).json() == {"version": 2}
 
 
 def test_a_stop_ends_its_rounds_and_its_advice_and_leaves_it_to_read(ctx: Context) -> None:
@@ -105,10 +122,12 @@ def test_every_exploration_write_is_refused_inside_a_run_and_inside_a_tick(ctx: 
     base = f"/api/explorations/{found.id}"
     with in_run(7):
         assert refused(c.post(f"{base}/replies", json=ADVICE, headers=headers)).startswith("inside_run")
-        assert refused(c.post(f"{base}/read", headers=headers)).startswith("inside_run")
+        assert refused(c.post(f"{base}/read", json={"version": 1}, headers=headers)).startswith("inside_run")
+        # A stale mark is refused as an agent's before it is refused as stale.
+        assert refused(c.post(f"{base}/read", json={"version": 9}, headers=headers)).startswith("inside_run")
         assert refused(c.post(f"{base}/stop", headers=headers)).startswith("inside_run")
     with in_tick(ctx.conn):
-        assert refused(c.post(f"{base}/read", headers=headers)).startswith("inside_run")
+        assert refused(c.post(f"{base}/read", json={"version": 1}, headers=headers)).startswith("inside_run")
     row = present(explorations.get(ctx.conn, found.id))
     # An agent that could mark one read would hide a change of view; none did, and nothing else was written.
     assert (row.status, row.seen_version) == (ExplorationStatus.OPEN, 0)
@@ -118,7 +137,8 @@ def test_every_exploration_write_is_refused_inside_a_run_and_inside_a_tick(ctx: 
 def test_a_write_to_an_exploration_canopy_has_not_is_refused(ctx: Context) -> None:
     c, headers = signed_in_client(ctx)
     assert refused(c.post("/api/explorations/4/replies", json=ADVICE, headers=headers)).startswith("unknown")
-    assert refused(c.post("/api/explorations/4/read", headers=headers)).startswith("unknown")
+    assert refused(c.post("/api/explorations/4/read", json={"version": 0}, headers=headers)).startswith("unknown")
+    assert refused(c.post("/api/explorations/4/read", json={"version": 3}, headers=headers)).startswith("unknown")
     assert refused(c.post("/api/explorations/4/stop", headers=headers)).startswith("unknown")
 
 

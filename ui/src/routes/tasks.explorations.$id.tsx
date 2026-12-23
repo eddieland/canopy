@@ -9,10 +9,10 @@ import {
     ExplorationAdvicePanel,
     ExplorationBriefPanel,
     ExplorationNews,
+    ExplorationReason,
     ExplorationRounds,
     ExplorationSources,
 } from '@/components/exploration'
-import { Notice } from '@/components/notice'
 import { Empty, PageHeader, Panel, PanelHeader, PanelLoading } from '@/components/panel'
 import { EXPLORATION_LOOK, budgetText } from '@/lib/explorations'
 import { explorationRef } from '@/lib/refs'
@@ -24,10 +24,10 @@ const HELP =
     'advice with each answer, its rounds, and its sources.'
 
 /**
- * One exploration (DESIGN §47), top to bottom: the question and where it stands, with why and what it used of its
- * budget; what is new since the operator last read its brief, with Mark as read; the brief, and its earlier versions
- * folded beneath; the operator's advice, each with its answer, the form that adds advice, and Stop; its rounds; and
- * its sources.
+ * One exploration (DESIGN §47), top to bottom: where it stands and what it used of its budget; the question, and why
+ * it stands so, on a line of its own, since a round may have written it; what is new since the operator last read its
+ * brief, with Mark as read; the brief, and its earlier versions folded beneath; the operator's advice, each with its
+ * answer, the form that adds advice, and Stop; its rounds; and its sources.
  */
 export const Route = createFileRoute('/tasks/explorations/$id')({
     component: ExplorationPage,
@@ -39,16 +39,12 @@ function ExplorationPage() {
     const number = /^[1-9]\d*$/u.test(id) ? Number(id) : undefined
     const query = useQuery({ ...explorationQuery(number ?? 0), enabled: number !== undefined })
     const { data, error } = query
-    if (number === undefined || (error instanceof ApiError && (error.status === 404 || error.status === 409))) {
+    if (number === undefined || (error instanceof ApiError && error.status === 404)) {
         return (
             <>
                 <PageHeader title={explorationRef(id)} />
                 <Panel>
-                    {error instanceof ApiError && error.status === 409 ? (
-                        <Notice error={error} className="p-3" />
-                    ) : (
-                        <Empty size="panel">{`canopy has no ${explorationRef(id)}`}</Empty>
-                    )}
+                    <Empty size="panel">{`canopy has no ${explorationRef(id)}`}</Empty>
                 </Panel>
             </>
         )
@@ -76,7 +72,6 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
         <>
             <PageHeader title={explorationRef(exploration.id)} subject={exploration.question} help={HELP}>
                 <span className={RUN_TEXT[look.state]}>{look.word}</span>
-                {detail.status_reason !== null && `: ${detail.status_reason}`}
                 {exploration.running && ' · a round is running'}
                 {` · ${budgetText(exploration)} · a round every ${detail.cadence} · opened `}
                 <Age at={exploration.opened_at} variant="ago" />
@@ -89,6 +84,7 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                         {detail.until !== null && (
                             <p className="whitespace-pre-wrap text-muted-foreground">{detail.until}</p>
                         )}
+                        <ExplorationReason detail={detail} />
                         {!enabled && exploration.standing === 'open' && (
                             <p className="text-xs text-status-blocked">
                                 capacity.max_explorations is 0, so no round of it starts until you raise it.

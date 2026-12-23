@@ -99,10 +99,16 @@ def exploration_brief_at(ctx: Context, exploration_id: int, version: int) -> Exp
         version,
     )
     found = query.one(ctx.conn)
-    return _brief(found) if found is not None else None
+    # A stored version that no longer reads as a brief is none, as `canopy exploration brief --version` says of it:
+    # never an empty brief under its number.
+    if found is None or exploration_brief.parse(found.brief_json) is None:
+        return None
+    return _brief(found)
 
 
 def _summary(conn: sqlite3.Connection, found: records.Exploration) -> ExplorationSummary:
+    # Four small reads and one brief parsed for each exploration, so the list's cost grows with how many the operator
+    # opened by hand, a handful: read them in grouped queries here if that ever stops being so.
     used = exploration_budget.spent(conn, found.id)
     query = records.select(records.ExplorationBrief).where("exploration_id = ?", found.id)
     newest = query.order_by("version DESC").limit(1).one(conn)
@@ -146,6 +152,8 @@ def _brief(row: records.ExplorationBrief) -> ExplorationBrief:
 
 
 def _version(row: records.ExplorationBrief, numbers: Mapping[int, int]) -> ExplorationVersion:
+    # The leading idea's title is in the brief alone, so each version's is parsed for it: at most a budget's rounds
+    # (explorations.MAX_ROUNDS) of briefs no longer than exploration_brief.MAX_BRIEF_CHARS each.
     return ExplorationVersion(
         version=row.version,
         round=numbers.get(row.round_id),

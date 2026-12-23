@@ -45,13 +45,16 @@ brief has a version you haven't read. Where one stands is one of five words:
 Top to bottom, the page is the order you'd want on a Monday morning.
 
 **The question**, in your words, with the stopping rule if you gave one. The line under the title says where it
-stands and why, what it has used, and how often a round is due.
+stands, what it has used, and how often a round is due. Why it stands so sits under the question, on a line of its
+own: when a round asked you something or said it was done, those words are the round's, a model's, not canopy's.
 
 **New since you last read** appears only when something is. It lists what the brief changed since the version you
 last read: a new leading idea, a change of confidence, candidates added or ruled out, evidence added, questions opened
-and closed, then how many rounds ran. canopy builds those lines by comparing two versions, so they're counted, not
-summarized by a model. **Mark as read** clears them. Giving advice marks it read too, on the theory that you read
-the thing before you argued with it.
+and closed, advice answered, then how many rounds ran. canopy builds those lines by comparing two versions, so they're
+counted, not summarized by a model. **Mark as read** clears them, for the version the page shows: if a round made a
+newer one while the page sat open, canopy refuses the mark and shows what that one changed instead. The page reads
+again at each tick, so that is rare. Giving advice marks it read too, on the theory that you read the thing before
+you argued with it.
 
 **The brief** is what the exploration thinks now: the answer as it stands, each candidate with the evidence for and
 against it, the open questions, and the dead ends. canopy renders it from a structure it checked, and it holds every

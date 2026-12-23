@@ -12,24 +12,31 @@ import {
     ExplorationAdvicePanel,
     ExplorationNews,
     ExplorationOpening,
+    ExplorationReason,
     ExplorationRounds,
     ExplorationSources,
 } from './exploration'
 
-// Every write the page sends, and what the server stand-in answers each path's last segment with.
+// Every request the page sends, each write's body, and what the server stand-in answers each path's last segment with.
 let sent: string[] = []
+let bodies: unknown[] = []
 let answers: Record<string, Response> = {}
 
 const server: Middleware = {
-    onRequest({ request }) {
+    async onRequest({ request }) {
         const path = new URL(request.url).pathname
         sent.push(`${request.method} ${path}`)
+        const text = await request.clone().text()
+        if (text !== '') {
+            bodies.push(JSON.parse(text))
+        }
         return answers[path.split('/').at(-1) ?? ''] ?? Response.json({}, { status: 404 })
     },
 }
 
 beforeEach(() => {
     sent = []
+    bodies = []
     answers = {}
     api.use(server)
 })
@@ -63,6 +70,26 @@ describe('ExplorationNews', () => {
             "Version 2 of exploration:1's brief is marked read.",
         )
         expect(sent).toEqual(['POST /api/explorations/1/read'])
+        // The version the page showed, so the server refuses a mark of one it did not.
+        expect(bodies).toEqual([{ version: 2 }])
+    })
+
+    it('says a newer version arrived when the mark is refused stale, and marks nothing', async () => {
+        const reason = "exploration:1's brief is at version 3, not the version 2 this page showed"
+        answers = { read: Response.json({ detail: { guard: 'stale', reason } }, { status: 409 }) }
+        show(<ExplorationNews detail={detail()} />)
+        fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }))
+        expect((await screen.findByRole('alert')).textContent).toContain('at version 3')
+        expect(screen.queryByRole('status')).toBeNull()
+        // What was new stays listed, with the mark, for the version the next read brings.
+        expect(screen.getAllByRole('listitem')).toHaveLength(mockExploration.digest.lines.length)
+        expect(screen.getByRole('button', { name: 'Mark as read' })).toBeTruthy()
+    })
+
+    it('lists two lines that say the same', () => {
+        const lines = ['Candidates added: Cold cache', 'Candidates added: Cold cache']
+        show(<ExplorationNews detail={detail({ digest: { since: 1, version: 2, lines } })} />)
+        expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(lines)
     })
 
     it('shows nothing while nothing is new', () => {
@@ -84,6 +111,28 @@ describe('ExplorationNews', () => {
     })
 })
 
+describe('ExplorationReason', () => {
+    it('says why a stuck one waits on a line of its own, as text', () => {
+        const asked = 'nothing · stopped by you · 500 of 500 rounds'
+        show(
+            <ExplorationReason
+                detail={detail({
+                    exploration: { ...mockExploration.exploration, standing: 'stuck' },
+                    status_reason: asked,
+                })}
+            />,
+        )
+        const line = screen.getByTestId('exploration-reason')
+        expect(line.textContent).toBe(`Why it is stuck, from canopy or its last round: ${asked}`)
+        expect(line.className).toContain('text-status-blocked')
+    })
+
+    it('shows nothing for one with no reason', () => {
+        show(<ExplorationReason detail={detail()} />)
+        expect(screen.queryByTestId('exploration-reason')).toBeNull()
+    })
+})
+
 describe('ExplorationAdvicePanel', () => {
     it('shows each piece of advice with its answer beneath, or that none has come yet', () => {
         show(<ExplorationAdvicePanel detail={detail()} enabled />)
@@ -98,6 +147,17 @@ describe('ExplorationAdvicePanel', () => {
         expect(screen.getByRole('form', { name: 'Advice' })).toBeTruthy()
         expect(screen.getByRole('button', { name: /Send advice/u })).toBeTruthy()
         expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+    })
+
+    it('names no channel for advice that recorded none', () => {
+        const [first] = mockExploration.advice
+        if (!first) {
+            throw new Error('fixtures are empty')
+        }
+        show(<ExplorationAdvicePanel detail={detail({ advice: [{ ...first, channel: '' }] })} enabled />)
+        const said = within(screen.getByTestId(`advice-${String(first.message_id)}`))
+        expect(said.getByText('you')).toBeTruthy()
+        expect(said.queryByText(/via/u)).toBeNull()
     })
 
     it('takes no advice once stopped, and says so', () => {

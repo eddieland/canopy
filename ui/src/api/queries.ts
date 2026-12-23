@@ -677,8 +677,8 @@ export function epicPlansQuery(id: number) {
 }
 
 /**
- * Every exploration the operator opened, the newest first, and whether a round may start. No stream event carries one:
- * a write on its page reads it again, and so does coming back to the tab.
+ * Every exploration the operator opened, the newest first, and whether a round may start. No stream event names one:
+ * a write on its page reads it again, and so does each `tick.updated`, since a tick starts a round and sees one end.
  */
 export const explorationsQuery = queryOptions({
     queryKey: keys.explorations,

@@ -36,14 +36,20 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
     const client = useQueryClient()
     const { id } = detail.exploration
     const [said, setSaid] = useState<string | null>(null)
+    const { digest } = detail
     const mark = useMutation({
-        mutationFn: () => readExploration(id),
+        // The version this page showed, never whichever is newest by now: a newer one is refused, not marked unseen.
+        mutationFn: () => readExploration(id, digest.version),
         onSuccess: (marked) => {
             setSaid(explorationReadText(id, marked))
             void refreshExploration(client, id)
         },
+        // A refusal says a newer version arrived: read it, so what it changed shows under the refusal.
+        onError: () => {
+            setSaid(null)
+            void refreshExploration(client, id)
+        },
     })
-    const { digest } = detail
     const fresh = digest.lines.length > 0
     if (!fresh && said === null && mark.error === null) {
         return null
@@ -61,8 +67,9 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
             </PanelHeader>
             {fresh && (
                 <ul className="flex list-disc flex-col gap-1 py-3 pr-3 pl-8 text-sm">
-                    {digest.lines.map((line) => (
-                        <li key={line}>{line}</li>
+                    {digest.lines.map((line, place) => (
+                        // Two lines can say the same, and the list is whole on every read: its place tells them apart.
+                        <li key={`${String(place)}:${line}`}>{line}</li>
                     ))}
                 </ul>
             )}
@@ -78,6 +85,29 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
                 <Notice error={mark.error}>{said}</Notice>
             </div>
         </Panel>
+    )
+}
+
+/**
+ * Why an exploration stands as it does, on a line of its own under its question: canopy's words, or what its last
+ * round reported, a stuck one's question to the operator or a done one's conclusion. That is a model's text, so it is
+ * shown as text and labelled, never run into the facts canopy states of it. Nothing while it has no reason.
+ */
+export function ExplorationReason({ detail }: { detail: ExplorationDetail }) {
+    const { standing } = detail.exploration
+    if (detail.status_reason === null) {
+        return null
+    }
+    // One that waits on the operator wears the color of what is blocked: its reason is what they answer.
+    const waits = standing === 'stuck' || standing === 'spent'
+    return (
+        <p
+            className={cn('text-xs', waits ? 'text-status-blocked' : 'text-muted-foreground')}
+            data-testid="exploration-reason"
+        >
+            {`Why it is ${standing}, from canopy or its last round: `}
+            <span className="whitespace-pre-wrap">{detail.status_reason}</span>
+        </p>
     )
 }
 
@@ -209,7 +239,7 @@ function Advice({ advice }: { advice: ExplorationAdvice }) {
     return (
         <li className="flex flex-col gap-2 px-3 py-2 text-sm" data-testid={`advice-${String(advice.message_id)}`}>
             <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-                <span>{`you, via ${advice.channel}`}</span>
+                <span>{advice.channel === '' ? 'you' : `you, via ${advice.channel}`}</span>
                 <Age at={advice.at} variant="ago" />
             </div>
             <p className="whitespace-pre-wrap">{advice.text}</p>

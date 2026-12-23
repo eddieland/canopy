@@ -141,6 +141,8 @@ def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_cha
     assert (advice["answer"]["text"], advice["answer"]["round"]) == ("The cache  is cold.", 1)
     # A version whose stored text is no brief reads as an empty one, never an error.
     assert shown["brief"]["markdown"].startswith("## What we think now\n\nNothing yet.")
+    # Asked for by its number, it is no version, as `canopy exploration brief --version` says of it.
+    assert c.get(f"/api/explorations/{found.id}/versions/1").status_code == 404
     # The source's snapshot is whatever the round kept; one that kept none says nothing of the copy.
     assert shown["sources"] == [
         {"name": "notes", "path": "/srv/notes", "files": None, "left_out": None, "problem": None},

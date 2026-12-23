@@ -192,6 +192,15 @@ export function applyStreamEvent(client: QueryClient, event: StreamEvent): void 
             // A PR's phase, decisions, and reviews move with the ticks too, and the spend page's idle ticks.
             void client.invalidateQueries({ queryKey: keys.pullRequests, refetchType: 'active' })
             void client.invalidateQueries({ queryKey: ['spend', 'breakdown'], refetchType: 'active' })
+            // A tick starts an exploration's round and sees one end, and no event names an exploration: the list and
+            // an open page read again, so a new version of a brief shows before the operator marks an older one read.
+            // An earlier version's text, under the page's key, never goes stale, so it is not read again.
+            void client.invalidateQueries({ queryKey: keys.explorations, refetchType: 'active' })
+            void client.invalidateQueries({
+                queryKey: ['exploration'],
+                refetchType: 'active',
+                predicate: (query) => query.queryKey.length === 2,
+            })
             break
         }
         case 'loop.updated': {

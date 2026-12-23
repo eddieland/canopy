@@ -48,7 +48,7 @@ class ExplorationSummary(Model):
     running: bool
     """Whether a round of it runs now."""
     rounds: int
-    """How many rounds it has run."""
+    """How many rounds it has started, a running one included."""
     max_rounds: int
     """The most rounds its budget allows."""
     cost_usd: float
@@ -183,7 +183,7 @@ class ExplorationAdvice(Model):
     at: datetime
     """When the operator sent it."""
     channel: str
-    """The channel it came through: `cli` or `web`."""
+    """The channel it came through, such as `cli` or `web`; empty when none was recorded."""
     text: str
     """The operator's words."""
     answer: ExplorationAnswer | None = None
@@ -202,7 +202,11 @@ class ExplorationDetail(Model):
     cadence: str
     """How often a round is due, as `--every` takes it: `1d`."""
     status_reason: str | None = None
-    """Why it stands as it does, in canopy's words; None while it is open, and once the operator stopped it."""
+    """Why it stands as it does; None while it is open, and once the operator stopped it.
+
+    Canopy's words, or what its last round reported, a stuck one's question or a done one's conclusion: a model's
+    text, untrusted, which the page shows as text on a line of its own.
+    """
     sources: list[ExplorationSource]
     """The sources the operator named, in the order they gave them."""
     brief: ExplorationBrief | None = None
@@ -230,6 +234,13 @@ class ExplorationReplied(Model):
     """A round still running, by its number, which started without the advice: the round after it reads it."""
     spent: bool = False
     """Whether the exploration's budget is spent, so the advice waits until the operator gives it more."""
+
+
+class ExplorationRead(Model):
+    """The mark that the operator has read an exploration's brief, with the version the page showed them."""
+
+    version: Annotated[int, Field(ge=0, le=1_000_000)]
+    """The newest version the page showed, as its digest names it: a mark of any other is refused `stale`."""
 
 
 class ExplorationMarked(Model):
