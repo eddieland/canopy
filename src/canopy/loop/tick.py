@@ -520,7 +520,9 @@ def _locked(ctx: Context, *, dry_run: bool, woken_by: WokenBy | None) -> Outcome
     abandoned = db.abandon_unfinished_ticks(ctx.conn)
     overseer_runs.close_abandoned(ctx.conn)
     run_metrics.abandoned(ctx.conn, abandoned)
-    # A run a dead tick recorded and did not start is never started: this tick decides again (DESIGN §40).
+    # A run a dead tick started before it could record the decision is recorded now; one it recorded and did not start
+    # is never started: this tick decides again (DESIGN §40).
+    spawns.settle(ctx)
     unstarted = recorded_runs.close_unstarted(ctx.conn)
     # The settings and the tick that names them are kept together: a tick that fails to start keeps neither.
     with db.transaction(ctx.conn):

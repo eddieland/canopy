@@ -118,9 +118,18 @@ def spawn_chore(ctx: Context, recorded: records.RecordedRun) -> None:
         recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED)
         _chore_refused(ctx, tick_id, name, r)
         return
+    chore_started(ctx, recorded, started)
+
+
+def chore_started(ctx: Context, recorded: records.RecordedRun, started: chore_start.Started) -> None:
+    """Close `recorded` as the chore run `started`, and record its decision, both or neither (DESIGN §40)."""
+    request = ChoreRun.model_validate(recorded_runs.request_of(recorded))
+    tick_id, name, context = recorded.tick_id, request.name, request.context
     on_context = f"; context={context}" if context else ""
     rationale = truncate(f"chore run {started.run_id}{on_context}")
-    db.record_decision(ctx.conn, tick_id, None, chore_start.DISPATCH_ACTION, rationale, chore=name)
+    with db.transaction(ctx.conn):
+        recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
+        db.record_decision(ctx.conn, tick_id, None, chore_start.DISPATCH_ACTION, rationale, chore=name)
     logs.for_tick(tick_id).info(
         "chore run started",
         extra={"chore": name, "chore_run_id": started.run_id, "pid": started.pid, "recorded_run_id": recorded.id},

@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import os
+import signal
+import sqlite3
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 from unittest import mock
 
 import pytest
 
-from canopy.core import db, pools, records, sql, treehouse
-from canopy.core.vocab import Decider, RecordedStatus, ResumeReason, RunKind, TickStatus
-from canopy.infra import procs
+from canopy.core import conversation, db, pools, records, sql, treehouse
+from canopy.core.vocab import Decider, RecordedStatus, ResumeReason, RunKind, RunStatus, TickStatus
+from canopy.infra import logs, procs
 from canopy.loop import claims, harness_dispatches, spawns
 from canopy.runs import dispatch, policy
 from tests.canopy.helpers import (
@@ -25,6 +28,8 @@ from tests.canopy.helpers import (
     check_fails,
     chore_reports,
     chore_runs,
+    context,
+    decisions,
     in_tick,
     journal_counts,
     overseer_calls,
@@ -34,11 +39,10 @@ from tests.canopy.helpers import (
     wait_for_run,
     waits,
 )
-from tests.canopy.review_helpers import CLEAN, head, reviewer_reports
-from tests.canopy.scenario_helpers import chores_ended, dispatches, due_chore, pushes, reviews
+from tests.canopy.review_helpers import CLEAN, PR, head, reviewer_reports
+from tests.canopy.scenario_helpers import asks, chores_ended, dispatches, due_chore, pushes, reviews, revises
 
 if TYPE_CHECKING:
-    import sqlite3
     from collections.abc import Iterator
 
     from tests.canopy.scenario_helpers import Scenario
@@ -46,6 +50,27 @@ if TYPE_CHECKING:
 
 #: A chore with no `when`, which the harness runs (DESIGN §37), and one with a `when`, which the overseer decides.
 MINE, THEIRS = "deps", "build-health"
+#: Starts the runs a tick recorded, as `tick_starts` does, in a process of its own that a SIGKILL ends at the point its
+#: second argument names: before the run's process is spawned, just after, or as the run's decision is recorded.
+DIES_STARTING: Final = """
+import os, signal, sys
+from unittest import mock
+from canopy.core import db
+from canopy.infra import procs
+from tests.canopy.helpers import tick_starts
+
+tick_id, point = int(sys.argv[1]), sys.argv[2]
+spawn = procs.SubprocessRunner.spawn
+
+def dies(*args, **kwargs):
+    if point == "after_spawn":
+        spawn(*args, **kwargs)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+owner, name = (db, "record_decision") if point == "at_decision" else (procs.SubprocessRunner, "spawn")
+with mock.patch.object(owner, name, autospec=True, side_effect=dies):
+    tick_starts(tick_id=tick_id)
+"""
 
 
 @pytest.mark.usefixtures("git_pool")
@@ -231,6 +256,70 @@ def test_a_run_a_dead_tick_recorded_is_closed_unstarted_by_the_next_and_counts_t
     assert policy.attempts(scenario.conn)[policy.unit(KEY, "repo")][RunKind.IMPLEMENT] == 1
 
 
+@pytest.mark.usefixtures("git_pool")
+@pytest.mark.parametrize("point", ["after_spawn", "at_decision"])
+def test_a_run_a_dead_tick_started_has_its_decision_and_cursors_recorded_by_the_next(
+    scenario: Scenario,
+    point: str,
+) -> None:
+    answer = answered(scenario)
+    with pushes(), in_tick(scenario.conn) as dead:
+        dispatch_reply(answer)
+        dies_starting(dead, point)
+        # The run outlives the tick that started it, and answers the operator.
+        assert wait_for_run(scenario.conn, 2).status is RunStatus.DONE
+    scenario.tick(*waits(KEY))
+    assert present(db.get_tick(scenario.conn, dead)).status == TickStatus.ABANDONED
+    [dispatched] = db.decisions_for_tick(scenario.conn, dead)
+    assert (dispatched.ticket_key, dispatched.action, dispatched.decider) == (
+        KEY,
+        "dispatch:resume",
+        Decider.OVERSEER,
+    )
+    assert dispatched.rationale.startswith("run 2: agent/PROJ-1-work in repo at ")
+    assert f"; label {LABEL}; for reply" in dispatched.rationale
+    [recorded] = recorded_of(scenario.conn, dead)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.STARTED, 2)
+    # The operator's answer is handled, so no later tick starts a second run for it.
+    assert present(db.get_ticket(scenario.conn, KEY)).last_message_id == answer
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_run_a_dead_tick_never_spawned_leaves_what_it_was_for_new(scenario: Scenario) -> None:
+    answer = answered(scenario)
+    with in_tick(scenario.conn) as dead:
+        dispatch_reply(answer)
+        dies_starting(dead, "before_spawn")
+    scenario.tick(*waits(KEY))
+    assert present(db.get_run(scenario.conn, 2)).status == RunStatus.CRASHED
+    assert db.decisions_for_tick(scenario.conn, dead) == []
+    [recorded] = recorded_of(scenario.conn, dead)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.UNSTARTED, None)
+    assert present(db.get_ticket(scenario.conn, KEY)).last_message_id is None
+
+
+def test_a_review_and_a_chore_a_dead_tick_started_have_their_decisions_recorded_by_the_next(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    due_chore(scenario, THEIRS, when="Weekdays only.")
+    sha = head(git_pool)
+    dead: list[int] = []
+    with reviewer_reports(CLEAN), chore_reports({"status": "ok", "summary": "fine", "findings": []}):
+        for move in (reviews(sha, ticket=KEY), chore_runs(THEIRS)):
+            with in_tick(scenario.conn) as tick_id:
+                assert not overseer_calls(move).error
+                dies_starting(tick_id, "after_spawn")
+            dead.append(tick_id)
+        chores_ended(scenario.conn)
+        reviews_ended(scenario.conn)
+        scenario.tick(*waits(KEY))
+    review, chore = (db.decisions_for_tick(scenario.conn, tick_id) for tick_id in dead)
+    assert [(d.pr, d.action, d.rationale.split(":")[0]) for d in review] == [(PR, "dispatch:review", "review run 1")]
+    assert [(d.chore, d.action, d.rationale) for d in chore] == [(THEIRS, "dispatch:chore", "chore run 1")]
+
+
 def test_a_run_its_tick_did_not_start_is_closed_unstarted_as_the_tick_closes(scenario: Scenario) -> None:
     with (
         mock.patch.object(spawns, "POLL_SECONDS", 3600),
@@ -251,6 +340,76 @@ def test_a_dry_run_records_no_run_and_watches_for_none(scenario: Scenario) -> No
     assert ticked.actions[-1] == "dispatch:implement"
     assert scenario.conn.execute("SELECT count(*) FROM recorded_runs").fetchone()[0] == 0
     watch.assert_not_called()
+
+
+def test_a_revision_a_dead_tick_started_has_its_decision_recorded_by_the_next(
+    reviewed: int,
+    scenario: Scenario,
+) -> None:
+    scenario.operator("reply", f"review:{reviewed}", "Say it more gently.")
+    with reviewer_reports(CLEAN), in_tick(scenario.conn) as dead:
+        assert not overseer_calls(revises(reviewed)).error
+        dies_starting(dead, "after_spawn")
+        reviews_ended(scenario.conn)
+    scenario.tick(*waits(KEY))
+    [(action, rationale)] = decisions(scenario.conn, dead)
+    assert action == "dispatch:review"
+    assert rationale.startswith(f"revision run {reviewed + 1} of review run {reviewed}'s draft in ")
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_run_whose_decision_could_not_be_recorded_as_it_started_is_not_refused(scenario: Scenario) -> None:
+    record = db.record_decision
+    failed: list[str] = []
+
+    def first_locked(conn: sqlite3.Connection, tick_id: int, key: str | None, action: str, *args: str) -> int:
+        if action == "dispatch:implement" and not failed:
+            failed.append(action)
+            raise sqlite3.OperationalError("database is locked")
+        return record(conn, tick_id, key, action, *args)
+
+    with pushes(), scenario.ticking() as tick_id:
+        scenario.overseer(dispatches())
+        with mock.patch.object(db, "record_decision", autospec=True, side_effect=first_locked):
+            spawns.make(context(scenario.env), tick_id, logs.for_tick(tick_id))
+        assert wait_for_run(scenario.conn, 1).status is RunStatus.DONE
+    assert failed == ["dispatch:implement"]
+    assert [d.action for d in db.decisions_for_tick(scenario.conn, tick_id)] == ["dispatch:implement"]
+    [recorded] = recorded_of(scenario.conn, tick_id)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.STARTED, 1)
+
+
+def answered(scenario: Scenario) -> int:
+    """KEY's first run asks the operator, who answers: the answer's id, which a `resume` for `reply` handles."""
+    scenario.run(worker=asks())
+    scenario.operator("reply", KEY, "Use the new name.")
+    [answer] = conversation.operator_messages_after(scenario.conn, KEY, 0)
+    tracker_holds(scenario.conn)
+    return answer.id
+
+
+def dispatch_reply(answer: int) -> None:
+    """The overseer asks for the `resume` that handles message `answer`."""
+    move = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.REPLY], cursors={"message": str(answer)})
+    said = overseer_calls(move)
+    assert not said.error, said.text
+
+
+def dies_starting(tick_id: int, point: str) -> None:
+    """Start what tick `tick_id` recorded in a process that dies at `point`, as `DIES_STARTING` names it."""
+    root = Path(__file__).parents[3]
+    path = os.pathsep.join(p for p in (str(root), os.environ.get("PYTHONPATH")) if p)
+    argv = [sys.executable, "-c", DIES_STARTING, str(tick_id), point]
+    died = procs.SubprocessRunner().run(argv, env={"PYTHONPATH": path})
+    assert died.returncode == -signal.SIGKILL, died.stderr
+
+
+def reviews_ended(conn: sqlite3.Connection) -> None:
+    """Wait for every review run to end, so none outlives the test."""
+    deadline = time.monotonic() + 30
+    while records.select(records.ReviewRun).where("status = 'running'").exists(conn):
+        assert time.monotonic() < deadline, "a review run did not end"
+        time.sleep(0.05)
 
 
 def recorded_of(conn: sqlite3.Connection, tick_id: int) -> list[records.RecordedRun]:

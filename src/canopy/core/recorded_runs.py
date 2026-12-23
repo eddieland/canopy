@@ -6,6 +6,10 @@ it, it counts as running in every guard's count: it is its ticket's one run, and
 running one does (`holding`). It leases no slot. The tick spawns it as it is recorded, while the overseer's run goes on,
 or once that run has ended, under its guards again; one it did not spawn is closed `unstarted` as the tick closes, or
 as the next tick starts when this one died, and counts toward no limit then, since only a run that started does.
+
+It names the run it starts as from just before that run's process is spawned (`starting`), and is closed `started` with
+the run's decision and its cursors, in one transaction. So a tick that dies between the two leaves a run named by a
+recorded one still open (`unsettled`), whose record the next tick finishes (`loop.spawns.settle`).
 """
 
 from __future__ import annotations
@@ -64,10 +68,12 @@ def record(
 def holding(conn: sqlite3.Connection, *, but: int | None = None) -> list[records.RecordedRun]:
     """The recorded runs not yet spawned or closed, which count as running, but `but`, the one being spawned.
 
+    One that names the run it starts as is counted as that run instead, so no guard counts both.
+
     Returns:
         Them, oldest first.
     """
-    query = sql.select("*").from_("recorded_runs").where("status = ?", RecordedStatus.RECORDED)
+    query = sql.select("*").from_("recorded_runs").where("status = ? AND run_id IS NULL", RecordedStatus.RECORDED)
     if but is not None:
         query = query.where("id != ?", but)
     return records.fetch_all(conn, records.RecordedRun, query.order_by("id"))
@@ -88,8 +94,22 @@ def of_tick(conn: sqlite3.Connection, tick_id: int) -> list[records.RecordedRun]
     Returns:
         Them, in the order they were asked for.
     """
-    query = sql.select("*").from_("recorded_runs").where("tick_id = ? AND status = ?", tick_id, RecordedStatus.RECORDED)
+    query = (
+        sql.select("*")
+        .from_("recorded_runs")
+        .where("tick_id = ? AND status = ? AND run_id IS NULL", tick_id, RecordedStatus.RECORDED)
+    )
     return records.fetch_all(conn, records.RecordedRun, query.order_by("id"))
+
+
+def unsettled(conn: sqlite3.Connection) -> list[records.RecordedRun]:
+    """The recorded runs that name the run they were starting as, and were not closed: their tick died starting them.
+
+    Returns:
+        Them, oldest first.
+    """
+    waiting = records.select(records.RecordedRun).where("status = ?", RecordedStatus.RECORDED)
+    return waiting.where("run_id IS NOT NULL").order_by("id").all(conn)
 
 
 def asked_in(conn: sqlite3.Connection, tick_id: int) -> list[records.RecordedRun]:
@@ -132,14 +152,15 @@ def close(conn: sqlite3.Connection, recorded_id: int, status: RecordedStatus, *,
     return update.run(conn).rowcount == 1
 
 
-def started(conn: sqlite3.Connection, spawning: int | None, run_id: int) -> None:
-    """Close recorded run `spawning`, if any, as started as run `run_id`.
+def starting(conn: sqlite3.Connection, spawning: int | None, run_id: int) -> None:
+    """Record that recorded run `spawning`, if any, starts as run `run_id`, just before that run's process is spawned.
 
     Its spawn calls this under the dispatch lock it took for the guards, so no guard counts both it and its run: an ask
     can come while the tick starts what was asked before it (DESIGN §40).
     """
     if spawning is not None:
-        close(conn, spawning, RecordedStatus.STARTED, run_id=run_id)
+        names = records.update(records.RecordedRun).set(run_id=run_id)
+        names.where("id = ? AND status = ?", spawning, RecordedStatus.RECORDED).run(conn)
 
 
 def close_unstarted(conn: sqlite3.Connection, *, tick_id: int | None = None) -> int:
@@ -152,7 +173,7 @@ def close_unstarted(conn: sqlite3.Connection, *, tick_id: int | None = None) -> 
     """
     update = (
         records.update(records.RecordedRun)
-        .set(status=RecordedStatus.UNSTARTED, closed_at=db.now())
+        .set(status=RecordedStatus.UNSTARTED, run_id=None, closed_at=db.now())
         .where("status = ?", RecordedStatus.RECORDED)
     )
     if tick_id is not None:
