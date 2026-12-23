@@ -24,16 +24,29 @@ Every time in the table is read from the journal, as `canopy latency` reads them
 `overseer_runs`, `recorded_runs` (the ask), `runs` (the spawn), `item_numbers` (the observation), and `decisions`. The
 tickets the overseer was left are those its state block listed, in the prompt canopy keeps beside the tick's
 transcript. The one time the journal cannot hold is when a source's event happened: the benchmark notes it as it
-changes the fake's state.
+changes the fake's state. A tick that took a poll's read ran no source, and the journal holds no time between its
+reconcile and its derivation, so its steps before the overseer are one figure.
 
-What it cannot show is in the table's last lines (`LIMITS`): above all, canopy's own work does not scale, so at a
-small scale it weighs more against the fakes' waits than it does live. The same queue at two scales tells the two
-apart: what a number grows by is the model's time, and what is left is canopy's own. That work is also as slow as the
-machine is busy, so the table prints the machine's load, and the tick at rest is the control between two runs.
+Where the model parts from the issues' queue, besides its scale:
+
+- The overseer's run is fitted to one that asks, 53 s to the ask and 70 s in all with 26 tickets. The tick at rest's
+  overseer runs as long, less one ticket, where #2706's mean over every run was 50 s and #2709's 54 s for 21 tickets
+  or more.
+- The loop polls every `POLL_MINUTES`, which leaves a read of 56 s room, and spaces its ticks `GAP_MINUTES`, where the
+  issues' workspace had 1 and 3. The event happens once that gap has passed, so what a gap of three minutes adds live,
+  the event's wait for a tick's turn, is not in these numbers.
+
+What it cannot show is in the table's last lines (`LIMITS`): above all, canopy's own work does not scale, so the
+smaller the scale, the more it weighs against the fakes' waits, and it is where the noise between two runs is. At the
+default, 0.1, the model's waits are most of an event's path, as they are live, and a before and an after are quoted
+there; `SCALE=0.01` is a quick look, a few times faster, in which a change to the model's time is lost in that noise.
+The same queue at two scales tells the two apart: what a number grows by is the model's time, and what is left is
+canopy's own. That work is also as slow as the machine is busy, so the table prints the machine's load, and the tick at
+rest is the control between two runs.
 
 Opt-in with `CANOPY_BENCH_LOOP=1`, since it measures and asserts nothing; `make bench-loop` sets it, and takes
-`RUNS` (3), `REPOS` (7), `TICKETS` (45), `PRS` (90), `SCALE` (0.01), and `EVENT` (`check`). The test beside it runs one
-cycle of each event over a small queue, so the benchmark cannot rot.
+`RUNS` (3), `REPOS` (7), `TICKETS` (45), `PRS` (90), `SCALE` (0.1), and `EVENT` (`check`). The tests beside it run one
+cycle of each event over a small queue and read the parameters as the command gives them, so the benchmark cannot rot.
 """
 
 from __future__ import annotations
@@ -116,8 +129,8 @@ GIVE_UP_SECONDS: Final = 120.0
 LIMITS: Final = (
     (
         "canopy's own work (git, the journal, the state block, starting each process) is real time and does not scale: "
-        "at a small scale it weighs more against the fakes' waits than it does live. SCALE=0.1 is nearer the live "
-        "proportions, and the same queue at two scales tells the two apart"
+        "the smaller the scale, the more it weighs against the fakes' waits, and the more of a difference is noise. "
+        "Quote a before and an after at SCALE=0.1, the default; the same queue at two scales tells the two apart"
     ),
     (
         "these are times by the clock on this machine, and whatever else runs on it lengthens them all: take a before "
@@ -150,6 +163,7 @@ TICK_ROWS: Final[Sequence[tuple[str, Callable[[Tick], float | None]]]] = (
     ("  vcs", lambda t: t.vcs),
     ("sources, side by side", lambda t: t.sources),
     ("derive, harness, state block", lambda t: t.to_overseer),
+    ("start to the overseer, in all", lambda t: t.before_overseer),
     ("overseer", lambda t: t.overseer),
     ("spawn and upkeep", lambda t: t.after_overseer),
     ("the tick", lambda t: t.whole),
@@ -164,6 +178,7 @@ EVENT_ROWS: Final[Sequence[tuple[str, Callable[[Cycle], float | None]]]] = (
     ("event to ask", lambda c: c.asked),
     ("ask to spawn", lambda c: c.spawned - c.asked),
     ("event to spawn", lambda c: c.spawned),
+    ("decisions before the ask", lambda c: c.before_ask),
 )
 
 
@@ -175,7 +190,7 @@ class Shape:
     tickets: int = 45
     prs: int = 90
     #: What a second of the model takes, in real seconds.
-    scale: float = 0.01
+    scale: float = 0.1
     event: Event = "check"
 
     def real(self, seconds: float) -> float:
@@ -191,15 +206,19 @@ class Shape:
 class Tick:
     """Where one tick's time went, in milliseconds, and what it decided."""
 
-    #: From its start to its first source's, or to its read of the journal when it took a poll's read: gc, reconcile.
-    to_sources: float
+    #: From its start to its first source's: gc, reconcile. None in a tick that ran no source, having taken a poll's
+    #: read: the journal holds no time between its reconcile and its derivation, so `before_overseer` is all it has.
+    to_sources: float | None
     #: Each source's own run; None in a tick that took a poll's read of it.
     tracker: float | None
     vcs: float | None
-    #: From the first source's start to the last one's end; 0 in a tick that ran none.
-    sources: float
+    #: From the first source's start to the last one's end; None in a tick that ran none.
+    sources: float | None
     #: From there to the overseer's start: the derivation, the harness, the state block, and the checks before a run.
-    to_overseer: float
+    #: None in a tick that ran no source.
+    to_overseer: float | None
+    #: From its start to the overseer's: the three above, where the tick has them.
+    before_overseer: float
     overseer: float
     #: From the overseer's end to the tick's: the spawns left, upkeep.
     after_overseer: float
@@ -222,6 +241,8 @@ class Cycle:
     ticked: float
     asked: float
     spawned: float
+    #: The decisions the acting tick's overseer made before it asked; None when the harness started the run itself.
+    before_ask: int | None
     #: The kind of run that answered it.
     answer: RunKind
 
@@ -268,23 +289,40 @@ def test_a_cycle_over_a_small_queue_is_measured(bench: Bench, event: Event) -> N
     assert 0 <= (cycle.observed or 0) <= cycle.asked <= cycle.spawned
     assert cycle.ticked <= cycle.asked
     for tick in (cycle.rest, cycle.acting):
-        steps = tick.to_sources + tick.sources + tick.to_overseer + tick.overseer + tick.after_overseer
-        assert steps == pytest.approx(tick.whole, abs=1)
+        # Each step is read from two times of the journal: one read from the wrong row comes out below zero.
+        steps = (tick.to_sources, tick.sources, tick.to_overseer, tick.before_overseer, tick.overseer)
+        assert all(step is None or step >= 0 for step in (*steps, tick.after_overseer, tick.tracker, tick.vcs))
+        # A tick has the steps before its overseer one by one where it ran a source, and not one of them where not.
+        ran = tick.tracker is not None or tick.vcs is not None
+        assert [step is not None for step in steps[:3]] == [ran] * 3
         assert 0 <= tick.left <= shape.tickets
         # The fake overseer records one decision for each ticket it is listed: a count that parts from the other is
         # one the benchmark misread.
         assert tick.overseer_decisions == tick.left
         assert tick.overseer_decisions + tick.harness_decisions > 0
-        waits = OVERSEER_THINKS_SECONDS + max(tick.left - 1, 0) * OVERSEER_PACE_SECONDS + OVERSEER_TAIL_SECONDS
-        assert tick.overseer >= shape.real(waits) * 1000
-    # Each fake takes at least as long as the model tells it: the tick at rest reads both sources itself.
+    # The tick at rest reads both sources itself.
     assert cycle.rest.tracker is not None
     assert cycle.rest.vcs is not None
-    assert cycle.rest.tracker >= shape.real(TRACKER_SECONDS) * 1000
+    # The one wait of the model's that is long against a process's start, even at this scale: that it shows says the
+    # model's times reach the fakes. What each fake does with the time it is told, `tests/test_fakes.py` holds.
     assert cycle.rest.vcs >= shape.real(VCS_SECONDS) * 1000
-    assert cycle.spawned - cycle.asked >= shape.real(LEASE_SECONDS) * 1000
+    # The overseer asks after most of its other decisions, not first: nothing but their order shows it at this scale.
+    assert cycle.before_ask is None or cycle.before_ask > 0
     printed = table(shape, [cycle])
     assert all(label in printed for label, _ in (*TICK_ROWS, *EVENT_ROWS))
+
+
+def test_the_parameters_are_read_as_the_command_gives_them() -> None:
+    """`make bench-loop RUNS=5 SCALE=0.01 EVENT=run` runs five cycles of that shape, and the rest of the default one."""
+    given = {SWITCH: "1", "CANOPY_BENCH_RUNS": "5", "CANOPY_BENCH_SCALE": "0.01", "CANOPY_BENCH_EVENT": "run"}
+
+    assert parameters(given) == (5, Shape(scale=0.01, event="run"))
+    assert parameters(given | {"CANOPY_BENCH_REPOS": "2", "CANOPY_BENCH_TICKETS": "8", "CANOPY_BENCH_PRS": "12"}) == (
+        5,
+        Shape(repos=2, tickets=8, prs=12, scale=0.01, event="run"),
+    )
+    # A variable make leaves empty is one not given.
+    assert parameters({SWITCH: "1", "CANOPY_BENCH_SCALE": ""}) == (3, Shape())
 
 
 @pytest.mark.skipif(not GIVEN.get(SWITCH), reason=f"the loop's latency benchmark: opt in with {SWITCH}=1")
@@ -356,7 +394,7 @@ def table(shape: Shape, cycles: Sequence[Cycle], load: tuple[float, float] | Non
     Args:
         shape: The queue and the event of every cycle.
         cycles: What each cycle measured.
-        load: The machine's load average over a minute as the cycles began and as they ended, to print with them.
+        load: The machine's load average over the minute before the cycles began and over their last, to print.
 
     Returns:
         The lines to print.
@@ -384,8 +422,9 @@ def table(shape: Shape, cycles: Sequence[Cycle], load: tuple[float, float] | Non
     ]
     if load is not None:
         machine = (
-            f"the machine: {os.cpu_count()} cores, its load {load[0]:.1f} as this began and {load[1]:.1f} as it ended; "
-            "the benchmark alone makes it about 1.5, and past that every time here is longer for what else ran"
+            f"the machine: {os.cpu_count()} cores, its load {load[0]:.1f} over the minute before this began and "
+            f"{load[1]:.1f} over its last; the benchmark alone makes that about 1.5, and past it every time here is "
+            "longer for what else ran"
         )
         lines.append(machine)
     lines += ["", f"{'one tick, by step':<34}{'at rest':>10}{'acting':>10}"]
@@ -404,7 +443,11 @@ def table(shape: Shape, cycles: Sequence[Cycle], load: tuple[float, float] | Non
         "",
         "At rest: the loop's first tick, which reads the sources itself, its overseer waiting on every ticket.",
     ]
-    lines += ["Acting: the tick that asked for the event's run; a source it shows no time for, it took from a poll."]
+    acting = (
+        "Acting: the tick that asked for the event's run. Where it took a poll's read it ran no source, and the "
+        "journal holds no time between its reconcile and its derivation: its steps before the overseer are one figure."
+    )
+    lines += [acting]
     lines += ["What this cannot show:", *(f"- {limit}" for limit in LIMITS)]
     return "\n".join(lines)
 
@@ -631,16 +674,18 @@ def _happens(queue: _Queue, ending: int | None, stack: contextlib.ExitStack) -> 
         (queue.gates / f"{ending}.open").touch()
         return db.now()
     state = json.loads(queue.bench.github.read_text())
-    at = db.now()
     if queue.shape.event == "check":
         state["prs"][queue.pr]["checks"] = [_check("failure", run_id=2)]
     else:
-        asked = {"item": "review", "id": 1, "author": REVIEWER, "state": "changes_requested", "time": at, "body": "no"}
-        state["prs"][queue.pr]["reviews"] = [asked]
+        wrote = db.now()
+        asked = {"item": "review", "id": 1, "author": REVIEWER, "state": "changes_requested", "time": wrote}
+        state["prs"][queue.pr]["reviews"] = [asked | {"body": "no"}]
         newest = max(item.number for item in records.select(records.ItemNumber).all(queue.conn))
         stack.enter_context(_overseer(queue, review=newest + 1))
     replaced = queue.bench.github.with_suffix(".new")
     replaced.write_text(json.dumps(state))
+    # The event happens as the fake's state is replaced: what made it ready is none of its wait.
+    at = db.now()
     replaced.replace(queue.bench.github)
     return at
 
@@ -697,6 +742,8 @@ def _read(queue: _Queue, watch: _Watch, ending: int | None) -> Cycle:
         .all(conn)
     )
     asked = asks[0].recorded_at if asks else decided[0].created_at
+    # By their times, not their order in the journal: a dispatch's own decision is recorded as its run starts.
+    theirs = [d.created_at for d in db.decisions_for_tick(conn, run.tick_id) if d.decider is Decider.OVERSEER]
     seen = records.select(records.ItemNumber).where("subject = ? AND numbered_at >= ?", queue.pr, event).all(conn)
     return Cycle(
         rest=_tick(queue, rest.id),
@@ -705,6 +752,7 @@ def _read(queue: _Queue, watch: _Watch, ending: int | None) -> Cycle:
         ticked=since(present(db.get_tick(conn, run.tick_id)).started_at),
         asked=since(asked),
         spawned=since(run.started_at),
+        before_ask=sum(made < asked for made in theirs) if asks else None,
         answer=run.kind,
     )
 
@@ -717,10 +765,10 @@ def _tick(queue: _Queue, tick_id: int) -> Tick:
     sources = records.select(records.ConnectorRun).where("tick_id = ?", tick_id).all(conn)
     overseers = records.select(records.OverseerRun).where("tick_id = ?", tick_id).order_by("id").all(conn)
     whole = since(present(tick.ended_at))
-    # A tick that took a poll's read ran no source: its read of the journal is where its own work goes on from.
-    read = since(present(tick.read_at))
-    first = min((since(s.started_at) for s in sources), default=read)
-    last = max((since(s.ended_at) for s in sources), default=read)
+    # A tick that took a poll's read ran no source. The one time its row holds before its overseer's, its read of the
+    # journal, is written after its derivation, so nothing parts its reconcile from what follows.
+    first = min((since(s.started_at) for s in sources), default=None)
+    last = max((since(s.ended_at) for s in sources), default=None)
     # A tick with no overseer's run is the harness's alone: what follows its sources is all before its end.
     began = since(overseers[0].started_at) if overseers else whole
     ended = since(present(overseers[-1].ended_at)) if overseers else whole
@@ -731,8 +779,9 @@ def _tick(queue: _Queue, tick_id: int) -> Tick:
         to_sources=first,
         tracker=took.get("tracker"),
         vcs=took.get("vcs"),
-        sources=last - first,
-        to_overseer=began - last,
+        sources=None if first is None or last is None else last - first,
+        to_overseer=None if last is None else began - last,
+        before_overseer=began,
         overseer=ended - began,
         after_overseer=whole - ended,
         whole=whole,

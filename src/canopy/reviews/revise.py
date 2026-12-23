@@ -18,7 +18,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from canopy.core import agent_models, db, personas, prompts, recorded_runs, review_drafts, review_revisions, review_runs
+from canopy.core import (
+    agent_models,
+    db,
+    personas,
+    prompts,
+    readers,
+    recorded_runs,
+    review_drafts,
+    review_revisions,
+    review_runs,
+)
 from canopy.core.conversation import printable
 from canopy.core.vocab import RecordedKind, ReviewDraftStatus
 from canopy.infra import lock
@@ -262,7 +272,7 @@ def _prompt(ctx: Context, run_id: int, target: Target, persona: personas.Persona
     values = {
         "PR_URL": review.pr_url,
         "SHA": review.sha,
-        "CHECKOUT": str(start.run_dir(ctx, run_id) / start.CHECKOUT_LINK),
+        "CHECKOUT": str(start.run_dir(ctx, run_id) / readers.CHECKOUT_LINK),
         "REVIEW_RUN": str(review.id),
         "ATTEMPT": str(target.attempt),
         "MAX_ATTEMPTS": str(target.limit),

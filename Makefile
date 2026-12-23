@@ -4,6 +4,7 @@
 .PHONY: sandbox-canary linters lint-ruff-format lint-ruff lint-brash lint-pyrefly lint-rumdl lint-ec lint-shellcheck
 .PHONY: lint-actionlint lint-zizmor lint-tsc
 .PHONY: hooks screenshots test-plugin pool-contract treehouse prompt-sizes burn-in burn-in-py burn-in-ui ui-e2e-burn-in
+.PHONY: soak
 
 ##@ General
 
@@ -104,10 +105,12 @@ prompt-sizes: ## Print each bundled prompt, agent definition, and skill's size i
 	uv run python tests/canopy/test_prompt_sizes.py
 
 # Not part of check: it measures, and asserts nothing. `canopy loop` over the fakes, each told to take as long as issues
-# #2706, #2709, and #2710 measured, times SCALE (default 0.01). RUNS cycles (default 3) over REPOS repositories, TICKETS
+# #2706, #2709, and #2710 measured, times SCALE (default 0.1). RUNS cycles (default 3) over REPOS repositories, TICKETS
 # tickets, and PRS open PRs (default 7, 45, 90), each to one EVENT on one ticket: check (default), comment, or run.
 # tests/canopy/loop/test_loop_bench.py says what each row is read from and what the table cannot show; its other tests
-# run a small cycle of each event in CI. Compare a change by running it on the change's base, then on the change.
+# run a small cycle of each event in CI. Compare a change by running it on the change's base, then on the change, at
+# the default scale, which takes a few minutes: SCALE=0.01 is a quick look, where canopy's own work, which no scale
+# shortens, and the noise in it outweigh the fakes' waits.
 BENCH_LOOP_PARAMETERS := RUNS REPOS TICKETS PRS SCALE EVENT
 .PHONY: bench-loop
 bench-loop: ## Print the loop's latency over the fakes: a tick by step, an event to its run (RUNS, SCALE, EVENT, ...)
@@ -149,6 +152,14 @@ ui-e2e-burn-in: ui/node_modules ## Build ui/ and run the Playwright spec files c
 	$(need-base)
 	@$(if $(ALL),,if git diff --quiet $(BASE) -- ui/e2e; then echo "No Playwright test changed."; exit 0; fi;) \
 	npm --prefix ui run test:e2e -- $(if $(ALL),,--only-changed=$(BASE) --pass-with-no-tests) --repeat-each=$(REPEAT)
+
+# The real loop against a fake world (tests/soak). A seed that breaks a promise is printed: `make soak SEED=7` plays it
+# alone and shrinks it to the steps that matter.
+FIRST ?= 0
+SEEDS ?= 20
+STEPS ?= 150
+soak: ## Play SEEDS seeds of STEPS simulated ticks from FIRST, or SEED alone, and check canopy's promises after each
+	uv run python -m tests.soak --steps $(STEPS) $(if $(SEED),--seed $(SEED),--first $(FIRST) --seeds $(SEEDS))
 
 ##@ Web UI (ui/; needs Node 22.12+, D079)
 
