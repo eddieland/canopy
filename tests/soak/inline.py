@@ -193,7 +193,7 @@ class InlineRunner:
             with (
                 mock.patch.dict(os.environ, proc.environ, clear=True),
                 contextlib.chdir(proc.cwd),
-                mock.patch.object(os, "getpid", return_value=proc.pid),
+                mock.patch.object(os, "getpid", autospec=True, return_value=proc.pid),
                 contextlib.redirect_stdout(out),
                 contextlib.redirect_stderr(out),
             ):

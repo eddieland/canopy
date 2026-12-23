@@ -5,7 +5,7 @@ it holds canopy to, in `docs/design`, `docs/TRUST_MODEL.md`, `docs/DECISIONS.md`
 all. An invariant reads the journal and the fakes' state; it never runs canopy.
 
 `always` invariants hold between any two steps. A `settled` one holds only once the world has been left alone for a
-few quiet steps (`machine.settle`): it is how "nothing is stuck forever" is asked.
+few quiet steps (`machine.SETTLING`): it is how "nothing is stuck forever" is asked.
 
 One with a `finding` is a promise canopy breaks today, as the finding of that name in the soak's log says: it is asked
 only by the test that shows the finding (`play`'s `findings`), until the fix makes it one of the rest.

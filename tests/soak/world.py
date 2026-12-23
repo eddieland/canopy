@@ -45,7 +45,17 @@ from tests.canopy.helpers import (
     worker_does,
 )
 from tests.canopy.scenario_helpers import asks, dispatches, fails, pushes
-from tests.conftest import HERMETIC_GIT, SHARED_TOML, CanopyEnv, GitPool, Journals, git, pool_state, user_toml
+from tests.conftest import (
+    HERMETIC_GIT,
+    RECORDED_ENV_PREFIXES,
+    SHARED_TOML,
+    CanopyEnv,
+    GitPool,
+    Journals,
+    git,
+    pool_state,
+    user_toml,
+)
 from tests.soak import deaths, detached, events
 from tests.soak.clock import Clock
 from tests.soak.events import REPLIER, Step
@@ -658,7 +668,9 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
     clock = Clock()
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.dict(os.environ, variables))
-        os.environ.pop("CANOPY_TICK_ID", None)
+        # As the tests' own fixture does: `make soak` may itself run in a canopy worker, whose variables name its run.
+        for name in [k for k in os.environ if k.startswith(RECORDED_ENV_PREFIXES)]:
+            os.environ.pop(name)
         stack.enter_context(contextlib.chdir(root))
         titled_workers(env)
         titled_overseer(env)

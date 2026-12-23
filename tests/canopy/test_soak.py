@@ -5,6 +5,7 @@ code it was in.
 """
 
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -87,6 +88,13 @@ def test_a_plan_is_the_same_each_time_it_is_played(settings: Settings) -> None:
     assert plan.loads(plan.dumps(drawn)) == drawn
     first, second = (machine.play(drawn, settings, settle=False) for _ in range(2))
     assert first.story == second.story
+
+
+def test_the_world_ignores_the_canopy_run_it_is_played_in(settings: Settings) -> None:
+    """A canopy worker may run `make soak`, and its own variables name its run and its workspace."""
+    with mock.patch.dict(os.environ, {"CANOPY_RUN_ID": "7"}):
+        played = machine.play([Step((Event("files"),)), *[Step()] * 3], settings)
+    assert played.ok, played
 
 
 def test_a_ticket_goes_from_filed_to_merged(settings: Settings) -> None:

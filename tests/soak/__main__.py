@@ -73,6 +73,7 @@ def _seed(n: int, steps: int) -> Played:
 def _one(played: Played, *, shrink: bool, out: Path | None, name: str) -> None:
     click.echo(str(played))
     if played.ok:
+        click.echo(f"The world is at {played.kept}")
         return
     if shrink:
         shrinker = Shrinker(on_smaller=lambda plan: click.echo(f"  shrunk to {len(plan)} steps", err=True))
