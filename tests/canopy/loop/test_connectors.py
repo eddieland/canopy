@@ -372,6 +372,19 @@ def test_a_watched_line_naming_another_pr_than_its_url_is_refused(
     assert "1 watched PR" in (runs(scenario)[-1].missed or "")
 
 
+def test_a_watched_prs_odd_file_name_leaves_the_read_whole(scenario: Scenario, watched: Path) -> None:
+    """A stranger names a file as they like: a read refused over it would be partial for as long as the PR is open."""
+    scenario.configures("private", review={"watch": {"query": "is:pr is:open", "accounts": ["me"]}})
+    odd = ["billing/a\N{NO-BREAK SPACE}b\n.py", "docs/" + "x" * 2000]
+    plays(watched, github=watching("https://github.com/acme/api/pull/9", paths=odd))
+    scenario.tick(*waits(*KEYS))
+    assert runs(scenario)[-1].status is ConnectorRunStatus.OK
+    [row] = records.select(records.WatchedPr).all(scenario.conn)
+    named = json.loads(row.paths)
+    assert named[0] == "billing/a\N{REPLACEMENT CHARACTER}b\N{REPLACEMENT CHARACTER}.py"
+    assert (len(named[1]), row.paths_complete) == (observe.MAX_PATH, False), "a path cut is a path not all named"
+
+
 def test_what_a_watched_prs_author_names_reaches_no_agent(
     scenario: Scenario,
     watched: Path,

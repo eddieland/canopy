@@ -18,6 +18,9 @@ from canopy_github import Client, GitHubError, Ref, Reply, error_types, items, l
 BATCH: Final = 50
 #: The most paths a PR's line names; one that changes more is marked so, its first `MAX_PATHS` named.
 MAX_PATHS: Final = 100
+#: The longest path a line names whole: a longer one is cut there, and the line marked as one whose paths are not all
+#: named, so no PR's paths make a line too long to read.
+MAX_PATH: Final = 500
 #: The most review requests and reviewers a PR's line names; a PR with more is not read whole.
 MAX_PEOPLE: Final = 100
 #: How a completed check ends red, as canopy reads one (DESIGN §30): the rest pass, but one GitHub left `stale`.
@@ -176,8 +179,9 @@ def _line(client: Client, ref: Ref, pr: Mapping[str, object]) -> Mapping[str, ob
         "additions": _count(pr.get("additions")),
         "deletions": _count(pr.get("deletions")),
         "files": _count(pr.get("changedFiles")),
-        "paths": paths[:MAX_PATHS],
-        "paths_complete": obj(files.get("pageInfo"), "pageInfo").get("hasNextPage") is not True,
+        "paths": [path[:MAX_PATH] for path in paths[:MAX_PATHS]],
+        "paths_complete": obj(files.get("pageInfo"), "pageInfo").get("hasNextPage") is not True
+        and all(len(path) <= MAX_PATH for path in paths),
         "checks": _checks(client, pr),
     }
 
