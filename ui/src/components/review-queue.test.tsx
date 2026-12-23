@@ -141,6 +141,24 @@ describe('ReviewQueuePanel', () => {
         expect(dana.querySelector('img, b, script')).toBeNull()
     })
 
+    it('says a request waits beside a review that ended without a result', async () => {
+        answer = { ...QUEUE, entries: [queued(DANA, { review_id: 7, review_status: 'failed', requested: true })] }
+        await renderRouted(<ReviewQueuePanel />)
+        const dana = await screen.findByTestId(`queued-${DANA}`)
+        expect(within(dana).getByText('review asked')).toBeTruthy()
+        expect(within(dana).queryByRole('button', { name: /Review/u })).toBeNull()
+    })
+
+    it('links a PR canopy only watches to the PR itself, and one it reviewed to its page', async () => {
+        await renderRouted(<ReviewQueuePanel />)
+        const dana = await screen.findByTestId(`queued-${DANA}`)
+        expect(within(dana).getByRole('link', { name: 'acme/api#31' }).getAttribute('href')).toBe(DANA)
+        const carol = screen.getByTestId(`queued-${CAROL}`)
+        expect(within(carol).getByRole('link', { name: 'acme/api#14' }).getAttribute('href')).toContain(
+            '/pull-requests/pr',
+        )
+    })
+
     it('says why a failed read failed, and reads again', async () => {
         failing = true
         await renderRouted(<ReviewQueuePanel />, {

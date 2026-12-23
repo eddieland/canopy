@@ -5,6 +5,7 @@ import { refreshReviewRequests, requestReview } from '@/api/mutations'
 import { personasQuery, reviewQueueQuery } from '@/api/queries'
 import type { QueuedPr, ReviewQueue } from '@/api/types'
 import { Age } from '@/components/age'
+import { LinkOutIcon } from '@/components/link-out-icon'
 import { Notice } from '@/components/notice'
 import { Empty, Panel, PanelHeader, PanelLoading } from '@/components/panel'
 import { PullRequestLink } from '@/components/pull-request-link'
@@ -12,7 +13,9 @@ import { ReviewLink } from '@/components/review-link'
 import { Chip } from '@/components/status'
 import { Tip } from '@/components/tip'
 import { Button } from '@/components/ui/button'
+import { pullRequestLabel } from '@/lib/pull-request-label'
 import { usablePersonas, useReviewPersonas } from '@/lib/review-personas'
+import { cn } from '@/lib/utils'
 
 /**
  * The review queue (DESIGN §21, ROADMAP M77): the PRs `[review.watch]` returned, ranked by the harness from facts, a
@@ -72,7 +75,7 @@ function QueueRow({ entry, rank }: { entry: QueuedPr; rank: number }) {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="flex max-w-full min-w-0 items-center gap-3">
                     <span className="w-5 shrink-0 readout text-xs text-muted-foreground">{rank}</span>
-                    <PullRequestLink url={entry.url} />
+                    <QueuedLink entry={entry} />
                     {entry.author !== null && (
                         <Tip fact="The PR's author, as canopy last read the PR">
                             <span className="truncate font-mono text-xs text-muted-foreground">{entry.author}</span>
@@ -97,6 +100,30 @@ function QueueRow({ entry, rank }: { entry: QueuedPr; rank: number }) {
 }
 
 /**
+ * The PR's name: into its page in canopy once canopy has reviewed its head or was asked to, and out to the PR before
+ * that, since canopy keeps no page for a PR it only watches.
+ */
+function QueuedLink({ entry }: { entry: QueuedPr }) {
+    if (entry.review_id !== null || entry.requested) {
+        return <PullRequestLink url={entry.url} />
+    }
+    return (
+        <a
+            href={entry.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className={cn(
+                'inline-flex min-w-0 items-center gap-1 font-mono text-xs text-accent',
+                'underline-offset-4 hover:underline',
+            )}
+        >
+            <span className="truncate">{pullRequestLabel(entry.url)}</span>
+            <LinkOutIcon href={entry.url} />
+        </a>
+    )
+}
+
+/**
  * canopy's review of the PR's head, the request waiting on a tick, or **Review**, which asks for one. A review that
  * ended without a result keeps its link beside **Review**, so the queue can ask again.
  */
@@ -107,18 +134,22 @@ function Reviewed({ entry }: { entry: QueuedPr }) {
             <span className="flex flex-wrap items-center justify-end gap-1.5 text-xs text-muted-foreground">
                 <ReviewLink id={entry.review_id} />
                 {reviewSaid(entry)}
-                {ended && !entry.requested && <AskReview url={entry.url} />}
+                {ended && (entry.requested ? <Asked /> : <AskReview url={entry.url} />)}
             </span>
         )
     }
     if (entry.requested) {
-        return (
-            <Tip fact="Waiting on the next tick to start its review">
-                <span className="text-xs text-muted-foreground">review asked</span>
-            </Tip>
-        )
+        return <Asked />
     }
     return <AskReview url={entry.url} />
+}
+
+function Asked() {
+    return (
+        <Tip fact="Waiting on the next tick to start its review">
+            <span className="text-xs text-muted-foreground">review asked</span>
+        </Tip>
+    )
 }
 
 /** How canopy's review of the head stands: `reviewing`, its verdict and impact, or how it ended without one. */
