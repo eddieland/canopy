@@ -31,6 +31,7 @@ from canopy.core import (
     plans,
     pools,
     prompts,
+    readers,
     recorded_runs,
     records,
     review_runs,
@@ -49,7 +50,6 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
 
 REVIEWS_DIR: Final = "reviews"
-CHECKOUT_LINK: Final = "checkout"
 DISPATCH_ACTION: Final = "dispatch:review"
 HOLDER_KEY: Final = "review:"
 #: Why a review runs (DESIGN §21): one of the loop's own PRs, named by its ticket, a PR with the operator's open review
@@ -608,7 +608,7 @@ def _prompt(
         cfg,
         pr=request.pr,
         sha=request.sha,
-        checkout=run_dir(ctx, run_id) / CHECKOUT_LINK,
+        checkout=run_dir(ctx, run_id) / readers.CHECKOUT_LINK,
         base=run.base_branch or lease.base_branch,
         run=str(run_id),
         ticket=request.ticket,
