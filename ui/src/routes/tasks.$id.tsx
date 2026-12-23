@@ -19,6 +19,7 @@ import { taskRef } from '@/lib/refs'
 import { RUN_TEXT } from '@/lib/run-state'
 import { TASK_LOOK, taskTitle } from '@/lib/tasks'
 import { cn } from '@/lib/utils'
+import { useOpensFailure } from '@/lib/work'
 
 // What every task's page shows, on its title's hover: its description is where the task stands.
 const HELP =
@@ -74,6 +75,7 @@ function Task({ detail }: { detail: TaskDetail }) {
     const { task, runs, tickets } = detail
     const look = TASK_LOOK[task.standing]
     const runsOrder = useListOrder('task-runs')
+    useOpensFailure(task)
     return (
         <>
             <PageHeader title={taskRef(task.id)} subject={taskTitle(task.text)} help={HELP}>
