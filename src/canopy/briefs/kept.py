@@ -2,7 +2,7 @@
 
 `brief.json` holds the brief, what canopy found of each quote, and what it was written from: a repository at a commit,
 the operator's words, the tickets they named, and the documents they attached, which are beside it with the run's
-prompt and log. Nothing of a brief is in the journal, and no agent canopy starts is given one.
+prompt and log. Nothing of a brief is in the journal, and no agent is given one but its second reader.
 """
 
 from __future__ import annotations

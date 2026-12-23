@@ -105,7 +105,6 @@ def order(
                 ctx.workspace.root,
                 chosen,
                 version=ctx.config.runtime.version,
-                conn=ctx.conn,
             )
         except agent_models.ModelError as e:
             raise BriefError(f"{e.guard}: {e.reason}") from e

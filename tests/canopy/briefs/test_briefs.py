@@ -18,7 +18,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from canopy.briefs import kept, page, result
 from canopy.briefs.kept import Mark
-from canopy.core import conversation, prompts
+from canopy.core import conversation, model_limits, prompts
 from canopy.core.context import Context
 from tests.canopy.brief_helpers import QUOTE, conflict, objection, reading, report, source
 from tests.canopy.helpers import Script, agent_runs, pool_statuses, scripted, told
@@ -116,6 +116,19 @@ def test_a_brief_is_written_from_the_head_and_kept_out_of_the_journal(
     tables = ("runs", "review_runs", "decisions", "ticks", "notify_events")
     assert [scenario.conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables] == [0] * 5  # noqa: S608
     assert scenario.attention() == []
+
+
+def test_a_brief_on_a_chosen_model_keeps_nothing_of_the_models_listed(
+    scenario: Scenario,
+    commit: str,
+    opencode_state: Path,
+) -> None:
+    del commit
+    opencode_state.write_text(json.dumps({"models": ["acme/one"], "limits": {"acme/one": {"context": 8000}}}))
+    scenario.configures(runtime={"models": {"reviewer": "acme/one"}})
+    with reviewer_reports(report()):
+        scenario.operator("brief", "run")
+    assert model_limits.of_models(scenario.conn, ["acme/one"]) == {}
 
 
 def test_a_brief_whose_quote_is_not_there_is_no_brief(scenario: Scenario, commit: str) -> None:
