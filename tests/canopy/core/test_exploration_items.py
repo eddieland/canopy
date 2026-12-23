@@ -3,7 +3,7 @@
 import sqlite3
 from typing import Final
 
-from canopy.core import exploration_items, exploration_versions, explorations
+from canopy.core import db, exploration_items, exploration_versions, explorations, records
 from canopy.core.exploration_items import CHANGED, ENDED, STUCK, Standing
 from canopy.core.items import Item
 from canopy.core.vocab import Confidence, ExplorationStatus, RoundOutcome
@@ -115,6 +115,48 @@ def test_a_view_that_came_back_to_the_one_read_raises_nothing(conn: sqlite3.Conn
     assert reasons(conn) == []
 
 
+def test_a_changed_view_is_as_old_as_the_change_whatever_rounds_follow(scenario: Scenario) -> None:
+    """A round that only adds evidence leaves the item's age alone: it is new to nobody again."""
+    conn = scenario.conn
+    opened(conn)
+    adopted(conn, 1, CACHE)
+    [first] = exploration_items.items(conn)
+    scenario.time_passes(minutes=5)
+    [waited] = exploration_items.items(conn)
+    assert waited.since < first.since
+    adopted(conn, 1, CACHE.model_copy(update={"candidates": (candidate("cache", supports=[evidence()]),)}))
+    [item] = exploration_items.items(conn)
+    assert item.since == waited.since
+    assert "by version 2, and you have read none" in item.detail
+
+
+def test_a_view_that_left_the_one_read_again_is_as_old_as_its_leaving(scenario: Scenario) -> None:
+    """Back to the view they read, then away from it: the item opens when it left the second time."""
+    conn = scenario.conn
+    opened(conn)
+    adopted(conn, 1, CACHE)
+    explorations.mark_read(conn, 1)
+    sure = CACHE.model_copy(update={"confidence": Confidence.HIGH})
+    adopted(conn, 1, sure)
+    adopted(conn, 1, CACHE)
+    scenario.time_passes(minutes=5)
+    adopted(conn, 1, sure)
+    newest = exploration_versions.versions(conn, 1)[-1]
+    [item] = exploration_items.items(conn)
+    assert (newest.version, item.since) == (4, newest.created_at)
+
+
+def test_a_newest_version_that_is_no_brief_raises_nothing(conn: sqlite3.Connection) -> None:
+    """What cannot be read says nothing of the view: canopy does not say that no idea leads."""
+    opened(conn)
+    adopted(conn, 1, CACHE)
+    explorations.mark_read(conn, 1)
+    adopted(conn, 1, CACHE.model_copy(update={"confidence": Confidence.HIGH}))
+    assert reasons(conn) == [(REF, CHANGED)]
+    records.update(records.ExplorationBrief).set(brief_json="{").where("version = 2").run(conn)
+    assert reasons(conn) == []
+
+
 def test_a_stuck_exploration_raises_an_item_until_the_operator_advises_it(conn: sqlite3.Connection) -> None:
     opened(conn)
     a_round(conn, 1)
@@ -176,6 +218,38 @@ def test_an_exploration_whose_budget_is_spent_raises_an_item_until_the_operator_
         f"`canopy exploration budget {REF}` gives it more"
     )
     explorations.mark_read(conn, 1)
+    assert reasons(conn) == []
+
+
+def test_advice_that_leaves_an_exploration_spent_does_not_read_how_it_ended(conn: sqlite3.Connection) -> None:
+    """Stuck with its budget used, then advised: it is spent with their word waiting, and says so until read."""
+    opened(conn, max_rounds=1)
+    adopted(conn, 1, CACHE)
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    advised(conn, 1, "Look at the cache first.")
+    found = explorations.get(conn, 1)
+    assert found is not None
+    assert (found.status, found.seen_version, found.seen_at) == (ExplorationStatus.SPENT, 1, None)
+    assert reasons(conn) == [(REF, ENDED)]
+    explorations.mark_read(conn, 1)
+    assert reasons(conn) == []
+
+
+def test_a_budget_that_leaves_a_read_exploration_spent_says_nothing_again(scenario: Scenario) -> None:
+    """Spent under another bound is spent since when it was: only what holds it is named anew."""
+    conn = scenario.conn
+    opened(conn, max_rounds=1, max_cost_usd=1.0)
+    a_round(conn, 1, cost_usd=2.0)
+    explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
+    explorations.mark_read(conn, 1)
+    before = explorations.get(conn, 1)
+    scenario.time_passes(minutes=5)
+    budgeted = explorations.set_budget(conn, 1, max_rounds=5)
+    assert budgeted.spent == "its rounds cost $2.00 of the $1.00 its budget allows"
+    after = budgeted.exploration
+    assert (after.status, after.status_reason) == (ExplorationStatus.SPENT, budgeted.spent)
+    assert before is not None
+    assert db.parse_time(after.status_at) < db.parse_time(before.status_at)
     assert reasons(conn) == []
 
 

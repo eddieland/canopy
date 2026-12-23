@@ -23,6 +23,9 @@ from canopy.core.vocab import ExplorationStatus
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Sequence
+
+    from canopy.core.exploration_brief import Brief
 
 #: Its brief leads with another idea, or is more or less sure of it, than the version the operator last read.
 CHANGED: Final = "exploration_changed"
@@ -55,9 +58,9 @@ def items(conn: sqlite3.Connection) -> list[Item]:
     """Return the attention items the explorations raise now, the oldest exploration's first (DESIGN §47).
 
     `exploration_changed` for an open one whose brief's view differs between the version the operator last read, the
-    empty brief when they read none, and the newest: open since that version was kept. `exploration_stuck` for a stuck
-    one, since it was found so. `exploration_ended` for one that concluded or spent its budget, until the operator
-    reads it. A stopped one raises nothing.
+    empty brief when they read none, and the newest: open since the view came to differ so. `exploration_stuck` for a
+    stuck one, since it was found so. `exploration_ended` for one that concluded or spent its budget, until the
+    operator reads it. A stopped one raises nothing.
 
     Returns:
         The items, each keyed `exploration:<id>`; at most one for an exploration.
@@ -110,27 +113,51 @@ def _changed(conn: sqlite3.Connection, exploration: records.Exploration) -> Item
     """Build the `exploration_changed` item of an open exploration.
 
     A version newer than the one read that only adds evidence, rewords, or prunes raises nothing: the view is the
-    leading idea and how sure the brief is of it, read from the brief's structure.
+    leading idea and how sure the brief is of it, read from the brief's structure. Nor does a newest version whose
+    stored text is no brief, which says nothing of the view.
 
     Returns:
         The item, or None while its view is the one the operator read.
     """
-    versions = records.select(records.ExplorationBrief).where("exploration_id = ?", exploration.id)
-    newest = versions.order_by("version DESC").limit(1).one(conn)
-    if newest is None or newest.version <= exploration.seen_version:
+    after = records.select(records.ExplorationBrief).where(
+        "exploration_id = ? AND version > ?",
+        exploration.id,
+        exploration.seen_version,
+    )
+    unread = after.order_by("version DESC").all(conn)
+    now = exploration_brief.parse(unread[0].brief_json) if unread else None
+    if now is None:
         return None
     read = exploration_versions.at(conn, exploration.id, exploration.seen_version) or EMPTY
-    now = exploration_brief.parse(newest.brief_json) or EMPTY
     changed = exploration_brief.changes(read, now)
     if not changed.view_changed:
         return None
     ref = _ref(exploration)
     last = f"version {exploration.seen_version}" if exploration.seen_version else "none"
     detail = (
-        f"{ref}'s brief changed its view by version {newest.version}, and you have read {last}: "
+        f"{ref}'s brief changed its view by version {unread[0].version}, and you have read {last}: "
         f"{_view(changed)}. Read it with `canopy exploration brief {ref}`"
     )
-    return Item(ref, CHANGED, detail, newest.created_at)
+    return Item(ref, CHANGED, detail, _since(read, unread))
+
+
+def _since(read: Brief, unread: Sequence[records.ExplorationBrief]) -> str:
+    """Say since when the view has differed from `read`, the brief the operator last read.
+
+    `unread` is the versions after it, the newest first, and the newest's view differs. The time is that of the
+    oldest version from which every one up to the newest differs so, not the newest's: a later round that only adds
+    evidence leaves the item as old as it is, and new to nobody again.
+
+    Returns:
+        When that version was kept.
+    """
+    since = unread[0].created_at
+    for version in unread[1:]:
+        held = exploration_brief.parse(version.brief_json)
+        if held is None or not exploration_brief.changes(read, held).view_changed:
+            break
+        since = version.created_at
+    return since
 
 
 def _view(changed: exploration_brief.Changes) -> str:
