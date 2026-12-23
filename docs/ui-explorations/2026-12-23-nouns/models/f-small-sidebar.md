@@ -3,8 +3,8 @@
 ## The idea
 
 Tickets, tasks and epics become one list called **Work**, with what waits on you first, the kind on every row, and each
-kind counted at its head; chores show there as a line each, and keep their page under it. Nine sidebar rows become six,
-and every other page keeps its name, its place and its address. It borrows one record with kinds from
+kind counted at its head; the chores are one line there, and keep their page under it. Nine sidebar rows become six, and
+every other page keeps its name, its place and its address. It borrows one record with kinds from
 [Linear](https://linear.app/enablement/guide/coming-from-jira.md) (from search), and one quiet entry for what recurs
 from [Claude Code](https://code.claude.com/docs/en/routines.md).
 
@@ -17,7 +17,7 @@ Exact labels, in order. An indented row shows only while its section is open, as
 | Label | Route | The question it answers | Its number | In the demo |
 |---|---|---|---|---|
 | **Attention** (home) | `/attention` | What needs me, worst first? | open items: broken, waiting on you, other | 1, 8, 4 |
-| **Work** | `/work` | Where is the thing I handed over, and what came of it? | none | |
+| **Work** | `/work` | Where is the thing I handed over, and what came of it? | failed and not opened yet; standing still for a week | 1, 4 |
 | — Chores | `/chores` | Are my watchers healthy, and when does each look next? | none | |
 | **Pull requests** | `/pull-requests` | Whose move is each PR? | canopy's reviews with a result you have not opened | 1 (`review:2`) |
 | — Reviews | `/pull-requests/reviews` | What did canopy find? Once M77 ships: which do I read first? | none, its section has it | |
@@ -35,9 +35,12 @@ plan and an invented exploration's change, and counts only the 3 drafts that hol
 **The size, against today:** 6 rows at rest against 9; 16 at most, with Reports open, against 19; 24 in all, folded ones
 counted, against 26. As the kit counts, with Guide and Settings: 8 showing against 11, and 26 in all against 28.
 
-**What a number means.** Attention's is what needs you. Another row has one only for something waiting that Attention
-leaves out on purpose: a review not yet read, and a proposal, which Attention holds back until its ticket is done.
-Drafts repeats Attention, but counts a hidden ticket's too. Work has none: what waits in it belongs on Attention.
+**What a number means.** Attention's is what needs you. Another row has one only for something that Attention leaves
+out: a review not yet read, a proposal, a failed task nobody opened, and work standing still, which leaves out anything
+with an entry on Attention, whatever its severity. Work's red 1 goes when you open the task; its gray 4 goes only when
+the work moves. Drafts repeats Attention, but counts a hidden ticket's too. What waits on you in Work is on Attention,
+so it is not counted again. The demo breaks that for four feedback plans, which the harness raises and the mock's
+Attention lacks: Work lists them, marked `derived`.
 
 ### The hard calls
 
@@ -45,13 +48,13 @@ Drafts repeats Attention, but counts a hidden ticket's too. Work has none: what 
   fold rows: they removed them and left a link in the parent page's text. What brought the pages back (#1746, from a
   preview the operator approved) was folding: rows that open under their section. So all four rows first open under
   Work. The three lists retire only once Work's head shows every kind with its count, always, with nothing to open:
-  `all 48 · tickets 37 · tasks 7 · epics 4 · chores 2 ›`.
+  `all 48 · tickets 37 · tasks 7 · epics 4`, and the chores' line over it.
 - **Epics needs the operator's word, and a date.** #2125 settled "a section of its own after Tasks rather than a tab
   under one of them". M76 keeps epics only if the operator starts a second "unprompted", and a row taken away in the
   same month would make a "no" unreadable. So its row stays, under Work, until that trial ends.
 - **Chores stay out of the list, but not out of sight.** Everything in the list ends; a chore never does, has no row in
-  the journal, and may not write. A quiet chore raises nothing on Attention, so Work shows a line for each: its last
-  result, its findings, its next look. Past four, it shows those with a finding or a failure first, then `+N more`.
+  the journal, and may not write. So Work has one line for them all: the chores with a failure or a finding by name, at
+  most three, the rest as a count, and `All chores`. Their page gives each its last result and its next look.
 - **Workspace keeps its name.** An earlier draft called it Loop. The operator asked for "a Workspace page in the
   sidebar" (#1820, 30 October), and Sessions lists theirs too, not only the loop's. If the two meanings of "workspace"
   still bother them, that is a question of its own.
@@ -62,33 +65,62 @@ Drafts repeats Attention, but counts a hidden ticket's too. Work has none: what 
 
 ### Work
 
-One page: the form, the chores, the list.
+One page: the form, a line; the chores, a line; the list. Its first row starts 297px down at 1720x1000 and at 1280x800.
+In the first round it was some 530px.
 
-- **The list opens as three groups.** *Waiting on you*, in Attention's order, broken first (8). *Open, and not waiting
-  on you*, newest activity first (14). *Ended*, the newest five, then `All 26 ended`. An epic's activity is the newest
-  of its own and its tickets', so it does not sink while they move. Today's Tasks page also puts what waits first.
-- **Filters**, in the address: `?kind=`, today's `?show=` (open, waiting on you, working, blocked, done), `?repo=`,
-  `?q=`, and `?view=board` for tickets alone. Typing filters the chores too: `build health` finds one.
-- **The form** is today's three behind a choice, `a task` chosen at first; on `?kind=ticket` it is `a ticket`. Under it
-  stands what the choice may do. It never picks a kind for you, and never lets a key pass as a job: `ABC-109` alone
-  says "That is a ticket's key, not a job in your words" and offers `Start ABC-109 as a ticket`; a key canopy already
-  works offers `Open ABC-105`; words under `a ticket` do not submit. `Plan it first` and the tracker project stay.
+- **The list opens as five groups**, each shown only when it holds something:
+  1. *Failed, and not opened yet* (1): a task's failure raises nothing on Attention, so it stands first until you open
+     it. Failed is what today's Tasks page colors so (`TASK_LOOK`): `failed`, `unknown`, `unpushed`, `crashed`,
+     `timeout`. Opening its page clears the number and moves the row under its *Ended* date.
+  2. *Waiting on you* (12), in Attention's order: what an Attention entry asks, or a plan the ticket's own summary says
+     waits (`plan_waits`, `feedback_plan`). The head says how that fits Attention's 15: "with 9 of the 15 asks on
+     Attention; its other 6: 1 review, 1 chore finding, 4 notes. 4 plans here are derived".
+  3. *Standing still* (4), the longest first; past eight, a link to them all.
+  4. *Also open* (8, two of them invented), newest activity first. An epic's activity is the newest of its own and its
+     tickets'. A PR that waits for a person to approve or merge it is here, with what Attention says of it.
+  5. *Ended today*, *Ended last week*, *Ended in August*: the newest five under their date heads, then `All 27 ended`.
+     With words or `tickets` chosen it is the newest twenty, and with another kind all of them.
+- **Standing still, in one sentence:** open, not waiting on you, not on Attention at all, with no run at work, and
+  `active_at` more than seven days ago. The tickets list and the attention list have all of it today. Each row says what
+  its phase last waited for. `review_pending` is canopy's own review, not run yet (`docs/design/LOOP.md`), so ABC-130
+  says "Waited for canopy to review mobile#61". All four in the demo are the loop's move, and none a coworker's: a PR
+  that waits for a person has the phase `green_unreviewed` or `approved`, and Attention has it.
+- **Filters**, in the address: `?kind=`, today's `?show=` with `still` and `failed` added, `?repo=`, `?q=`, and
+  `?view=board` for tickets alone. The kinds are buttons, always with their counts; the state and the repository are
+  pickers with counts, so the filters stay on one line. `none known yet` is a repository choice, so it hides nothing
+  unseen. Typing finds what a row shows, its state too: `crashed`, `CI red`. It finds a chore as well.
+- **The form** is one line until it has the focus. Then it opens over the list, so no row moves under the mouse. It is
+  today's three behind a choice, `a task` chosen at first; on `?kind=ticket` it is `a ticket`. Under it stands what the
+  choice may do. It never picks a kind for you, and text of nothing but keys, addresses and PR numbers does not pass as
+  a job. `ABC-109`, or a tracker address with the key in it, offers `Start ABC-109 as a ticket`; a key canopy already
+  works offers `Open ABC-105`; a PR's address, with `https://` or without, or `web#412`, offers `Ask for a review`, or
+  `Open web#88` where canopy knows it. `#88`, two keys, and any other address are refused. One other word is enough to
+  let it through: "fix web#88" is a job. `Plan it first` and the tracker project stay.
 
-**The walls, in words.** The head says the rule once: "A ticket's worker and a task's may push a branch, and a ticket's
-also writes on its ticket; a row says where it differs. Every agent here reads other people's text, as data." A row
-says only its exception, never cut, and an ended row says nothing: 10 of the 22 open rows say something.
+**The walls, in words.** An open row says its kind and what its agent may do as one gray word: `ticket · pushes`,
+`task · pushes`, `epic · plans`, `exploration · reads`. Where it differs, the row says how: 6 of the 24 open rows do. An
+ended row says its kind alone. The item's own page says it as a sentence under the title: "Its worker may push to its
+own branch, `agent/ABC-104-retry-queue`, and writes nothing on the ticket. Other people's words, in the tracker and on
+PRs, reach it as data, never as orders."
 
-| State | Reference | Kind | Title, and beside it the last thing said | Out | Where it differs |
+What waits on you leads with what to do, and everything else with where it stands:
+
+| Lead | Reference | Kind | Title, and beside it the last thing said | Out | Where it differs |
 |---|---|---|---|---|---|
-| CI red | `ABC-100` | ticket | Fix the flaky checkout test · Fix: Run 40 (fix-ci) failed… | in `epic:1` | |
-| plan proposed | `ABC-105` | ticket | Schedule report exports · Approve plan: … | | pushes after you approve |
-| CI red, running | `ABC-104` | ticket | (untitled) · reading the CI workflow | in `epic:1` | writes nothing on the ticket |
-| awaiting reply | `task:4` | task | Rename the `billing_v1` feature flag to… | | files tickets in ABC |
-| approved | `epic:1` | epic | Move billing to the v2 API everywhere it… | 2 of 4 filed | plans only |
-| done | `task:5` | task | Find out why the Android build takes… · its report's first line | | |
-| open (invented) | `exploration:1` | exploration | Could checkout move to server components? | brief v6, `new` | reads only · daily |
+| Read why | `task:2` | task | Bump the iOS deployment target to 16 · CocoaPods 1.11 on this machine cannot… | | |
+| Fix | `ABC-100` | ticket · pushes | Fix the flaky checkout test · Run 40 (fix-ci) failed… | in `epic:1` | |
+| Approve plan | `ABC-105` | ticket | Schedule report exports · A plan waits on your approval… | | pushes after you approve |
+| Send drafts +1 | `ABC-099` | ticket · pushes | Debounce search input · 3 drafted replies wait on you… | `web#88` | |
+| Answer | `task:4` | task · pushes | Rename the `billing_v1` feature flag to… · its question | | files tickets in ABC |
+| Approve plan | `ABC-134` | ticket · pushes | Cache product images… · Its feedback plan: no review item, and… | `mobile#65`, `derived` | |
+| review pending | `ABC-130` | ticket · pushes | Retry failed push… · Waited for canopy to review mobile#61 | `mobile#61` | |
+| CI red, running | `ABC-104` | ticket · pushes | (untitled) · reading the CI workflow | in `epic:1` | writes nothing on the ticket |
+| open (invented) | `exploration:1` | exploration · reads | Could checkout move to server components? | brief v6 · daily, `new` | |
+| merged | `ABC-085` | ticket | Drop the legacy cart · Removed the v1 cart and its feature flag… | `web#73` | |
 
-Repository and age close the row. With too little room, the last thing said goes first.
+Repository and age close the row. A long title is cut to leave the last thing said its place; at 1280 the repository
+goes too, and the walls are shorter: `after approval`, `ticket: no writes`, `files in ABC`. An ended ticket's result is
+what the run that did the work said, not the last one that answered a review.
 
 ### What stops it growing back
 
@@ -123,7 +155,7 @@ Numbers are `INVENTORY.md`'s. "Unchanged" means the page, the address and the pl
 | Nouns | Fate | Where |
 |---|---|---|
 | 2 Ticket, 7 Task, 8 Epic, 25 Exploration (planned) | folded into Work | a kind in one list; each keeps its own page and address |
-| 110 Chore | page, a row under Work, and a line on Work | `/chores`, `/chores/NAME`, and the Chores panel over the list |
+| 110 Chore | page, a row under Work, and part of a line on Work | `/chores`, `/chores/NAME`, and the Chores line over the list |
 | 1 Reference, 3 Public or private, 6 Phase, 10 Epic member, 24 Repository, 33 Run state, 70 Seen mark, 92 Counts | chip, column or number | a Work row, and the lists that show them today; repository is also a filter; the numbers are in the table above |
 | 50 and 51 Pull request, canopy's own and someone else's | page, unchanged | Pull requests; canopy's own is also on its ticket's Work row |
 | 52 Review, 55 Review request, 56 Review queue (planned), 60 Draft reply | page, unchanged | Pull requests › Reviews, with its form and key `r`, where M77 plans the queue; Drafts |
@@ -136,7 +168,7 @@ Numbers are `INVENTORY.md`'s. "Unchanged" means the page, the address and the pl
 | 26 Run, 36 Session, 40 Tick, 46 Worktree, 100 Checklist, 101 Checklist item | page, unchanged | Workspace › Runs, Sessions, Ticks, Worktrees, Checklists; the latest tick also in the header |
 | 131 Workspace | page, unchanged | Workspace, though the CLI and the glossary use the word for your directory |
 | 43 Loop, daemon and pause, 48 Host, 93 Loop-down band, 86 Notice to workers, 91 Working list, 136 Search, 137 Jump palette, 141 Guide and glossary | frame, unchanged | the header, its bands and the rail, on every page; the host at `/system`; Working's `+N more` opens `/work?kind=task` where it opened `/tasks` |
-| 112 Note to a chore, 113 Chore try, 114 Schedule, 115 Finding limit, 116 Example chore and drift, 117 Chore summary, 118 Chore step and gate (planned) | inside its parent | the chore's page; the last summary is also its line on Work |
+| 112 Note to a chore, 113 Chore try, 114 Schedule, 115 Finding limit, 116 Example chore and drift, 117 Chore summary, 118 Chore step and gate (planned) | inside its parent | the chore's page; the last summary is also its row on Chores |
 | 95 Memory, 96 Ticket note, 97 Proposal, 98 Lesson, 99 Lesson history | page, unchanged | Memory |
 | 119 Report, 120 Monthly report, 121 Spend, 125 Health report, 126 CI report, 128 Plans report, 129 Trial, 107 Tool, 47 Connector | page, unchanged | Reports and its pages; spend also in the rail |
 | 124 Checklist report, 127 Reviews report, 106 Skill | page, new label | Reports › Checklist answers, Reviewers, Skills used; the skills themselves in Settings |
@@ -146,20 +178,24 @@ Numbers are `INVENTORY.md`'s. "Unchanged" means the page, the address and the pl
 
 ## What changes in truth
 
-**All of it is presentation.** No table, migration, command, config key, prompt, event or reference changes, and no
-guard: the form posts to today's three endpoints. The API gains fields it can already compute: `active_at` on a task's
-and an epic's summary (step 1), and `repos`, `prs` and `epic` on a ticket's (step 3), which has none of them today. Not
-fixed here, nor made worse: a public ticket's question is not on Attention, and an epic's run is in neither Working nor
-Runs. Each is a small PR of its own.
+**All but one mark is presentation.** No table, migration, command, config key, prompt, event or reference changes, and
+no guard: the form posts to today's three endpoints. The API gains fields it can already compute: `active_at` on a
+task's and an epic's summary (step 1), and `repos`, `prs`, `epic` and the last thing said on a ticket's (step 3), which
+has none of them today. The mark is that you opened a failed task: the journal keeps one for reviews alone. The browser
+can hold it at first, and a second browser would then ask again; a column on the task's run is the lasting place, and a
+migration. Not fixed here, nor made worse: a public ticket's question is not on Attention, and an epic's run is in
+neither Working nor Runs. Each is a small PR of its own.
 
 ## Long-term explorations
 
-An exploration is work you hand over that ends, so it is a kind in Work: `reads only · daily` tells it from a task, and
-a `new` chip beside `brief v6` marks a version not yet read. What it has to say comes through Attention. No sidebar row.
+An exploration is work you hand over that ends, so it is a kind in Work: `exploration · reads` tells it from a task, and
+a `new` chip beside `brief v6 · daily` marks a version not yet read. What it has to say comes through Attention. No
+sidebar row.
 
 **Settle this with that session now**: #2815 puts its page "under Tasks" and lists the place as open. The nav has two
 levels, so once Tasks is a row under Work, nothing can open under Tasks. Until step 1 ships, the list is a tab on the
-Tasks page; after it, a kind at `/work?kind=exploration`. Its pages can keep `/tasks/explorations/N` either way.
+Tasks page; after it, a kind at `/work?kind=exploration`, where a guessed `/explorations` leads too. Its pages can keep
+`/tasks/explorations/N` either way.
 
 A second new noun costs a value of `?kind=`, its walls, a line in the form and a page of its own. One that never ends
 costs a row under Work, which has one and may have five. M80's derisking briefs, if they get a page, are work that ends
@@ -177,9 +213,9 @@ From Attention, as `verify.mjs` counted them on the prototype. Today is `journey
 | J4 | ABC-099's drafts item; Send all | 2 / 2 | Attention, ticket, draft, pull request: 4 / 4 |
 | J5 | api#14's item; Publish | 2 / 2 | Attention, pull request, review, draft: 4 / 4 |
 | J6 | Work; type the job, with `a task` already chosen; Submit | 3 / 3 | Work, task: 2 / 2 |
-| J7 | Work; `task:5`, second under Ended, a scroll down | 2 / 2 | Work, task: 2 / 2 |
+| J7 | Work; `task:5`, second under Ended today, a scroll down | 2 / 2 | Work, task: 2 / 2 |
 | J8 | chore:deps's item; File a ticket | 2 / 2 | Attention, chore, finding, ticket: 4 / 4 |
-| J9 | Work; `epic:1`, second of the open ones | 2 / 2 | Work, epic: 2 / 2 |
+| J9 | Work; `epic:1`, second under Also open, a scroll down | 2 / 2 | Work, epic: 2 / 2 |
 | J10 | none: Working and Spent | 0 / 0 | running, run, spend: 3 / 3 |
 | J11 | Memory; Promote | 2 / 2 | Memory, proposal, lesson: 3 / 3 |
 | J12 | ABC-107's item says epic:1's plan changed | 1 / 1 | Attention, ticket, epic, plan: 4 / 4 |
@@ -188,13 +224,18 @@ From Attention, as `verify.mjs` counted them on the prototype. Today is `journey
 **F saves no step and no concept.** Nine of the twelve never touch what it changes, and an ask is settled beside the
 list as today. The first step costs one of each: J6 goes through Tasks under Work, so 24 and 38.
 
-**A week later it is 24 against 23.** Once five newer things have ended, `task:5` is Work, `tasks`, the row: 3. J9 stays
-at 2 while the epic's tickets move. Forgetting the kind is not a saving either: once the row has sunk it is 3 steps
-here, and 3 today by search, which already reads a task's text.
+**A week later it is 24 against 23.** The groups above put `epic:1` and `task:5` lower than the first round did, 1048
+and 1369px down at 1720x1000, so J7 and J9 keep their two steps and gain a scroll. Once five newer things of any kind
+have ended, `task:5` is Work, `tasks`, the row: 3, where today's Tasks page takes 2. Newer tasks add no step, since a
+kind other than `tickets` shows all that ended. J9 stays at 2 while the epic's tickets move. So retiring the Tasks list
+is not free: last week's one-off costs a click more, every time. Forgetting the kind is not a saving either: once the
+row has sunk it is 3 steps here, and 3 today by search, which already reads a task's text.
 
-**Off the list of twelve.** "How did build-health do over the weekend?" is Work, and there it is: 1 step against 2
-today. The Chores page itself is 2 clicks from another section, and was 1; so is a list of tasks or epics alone. To
-start a ticket: Work, its key, `Start ABC-109 as a ticket`, 3 as today, or `t` from anywhere, unchanged.
+**Off the list of twelve.** "How did build-health do over the weekend?" is Work, `All chores`, and its row says it: 2
+steps, as today, where the first round's panel took 1. Had it failed or found something, Work's line would name it: 1.
+The Chores page itself is 2 clicks from another section, and was 1; so is a list of tasks or epics alone. To start a
+ticket: Work, its key, `Start ABC-109 as a ticket`, 3 as today, or `t` from anywhere, unchanged. "What has gone quiet?"
+is the 4 beside Work, and one click; today no page counts it.
 
 ## Renames and redirects
 
@@ -220,9 +261,20 @@ On a day with forty open items F changes nothing on Attention, which is where su
 ## The first step
 
 **One PR, `feat(ui): one Work list, over tickets, tasks, epics and chores`.** The nav lists six sections. Work opens
-`/work`, a page of its own: the merged list with state, reference, kind, title and age, its three groups, the kinds with
-their counts, `?kind=`, `?show=` and `?q=`, and the chores panel. Tickets, Tasks, Epics and Chores open under it, each
-still today's page with today's form. No address moves and nothing redirects.
+`/work`, a page of its own: the merged list, its five groups, the kinds with their counts, `?kind=`, `?show=` and `?q=`,
+and the chores' line. A row has its lead, reference, kind with what it may do, title and age; the last thing said only
+where today's summaries hold it: an ask, what a still one waited for, and a task's result. Tickets, Tasks, Epics and
+Chores open under it, each still today's page with today's form. No address moves and nothing redirects.
+
+**Two rules it must get right.** A ticket waits on you when Attention says so or its summary has `plan_waits` or
+`feedback_plan`, and both fields are there today. A task has failed when `TASK_LOOK` colors it so, which is five
+standings and not only `failed`; the page reads that table and keeps no list of its own.
+
+**It has no repository filter, on purpose.** A ticket's summary has no repository. Joining the PR list to it in the
+browser names one for 9 of the demo's 16 open tickets, so a filter would drop 7 without a word. A `repos` field read
+from the ticket's units, limits and running worktrees names 12, and costs one query and one schema field; the other 4
+have none until a run starts. That is step 3, with `none known yet` as a choice. If the operator filters by repository
+every day, bring that field into this PR; nothing else in it changes.
 
 A route of its own is what makes the fold work at all: a Work row pointing at `/tickets` would light up together with
 the Tickets row under it. And folding alone would show the same four names one click later, so nothing would be learned
@@ -232,16 +284,20 @@ about the list, which is the idea.
 |---|---|
 | `ui/src/lib/sections.ts`, `ui/src/hooks/use-section.ts` | Work is a section and the four are not; a map from path to section, so a ticket's page is still in one: its highlight, its color and its trail read it. Work wears Tickets' color, and the aurora loses three steps |
 | `ui/src/components/shell/nav.tsx`, `nav.test.tsx` | six items, Work's four pages. The strip of icons in a narrow window shows the same six |
-| `ui/src/routes/work.index.tsx`, `ui/src/lib/work.ts`, their tests | the page; the merge, the order and the groups |
+| `ui/src/routes/work.index.tsx`, `ui/src/lib/work.ts`, their tests | the page; the merge, the order, the groups, the one sentence that is Standing still; the failed standings, from `TASK_LOOK` in `ui/src/lib/tasks.ts`; which failures you opened, kept in the browser |
 | `src/canopy/serve/schema/task.py`, `epic.py`, and their readers | `active_at`; an epic's is the newest of its own and its members' |
 | `ui/src/lib/guide.ts`, `ui/src/guide/overview.md`, `ui/DESIGN.md` | `guideTarget` takes a page under a section, or the guide's links to the four go dead; "What gets a nav row" |
 | `ui/e2e/`: `rail`, `navigation`, `motion`, `buddy` | six rows; `motion` clicks Tickets where it is folded, and `buddy`'s window was tuned to nine |
 
-**It helps at once:** the four names are out of the rail unless you are in one of them, and one page holds all you
-handed over. **It costs** a step to hand over a task, until step 2. **It is undone** by reverting one commit.
+**It helps at once:** the four names are out of the rail unless you are in one of them, one page holds all you handed
+over, and work that stopped moving, or failed with nobody looking, has a number. **It costs** a step to hand over a
+task, until step 2. **It is undone** by reverting one commit.
 
 **Before it, step 0: the palette finds every noun.** ⌘K lists tickets alone today, and the search leaves epics out. It
-moves no row and does not answer the ask, but it is the guard against "I could not find it", so it ships first.
+moves no row and does not answer the ask, but it is the guard against "I could not find it", so it ships first. It
+should take what people paste too: a PR's address finds the PR, and a key or a PR canopy does not know offers what the
+form does, to start the ticket or ask for a review. The prototype does not show that: the kit's palette finds `web#88`,
+and nothing for its address, `ABC-109` or `web#412`.
 
 **After a week the operator answers three questions**, since canopy counts no visits:
 
@@ -256,10 +312,10 @@ The PR says that it undoes #2125, and asks.
 
 | # | PR | Redirects or renames | A place to stay? |
 |---|---|---|---|
-| 0 | The palette finds tasks, epics, chores, PRs and pages; the search reads epics | none | yes, whatever is decided |
+| 0 | The palette finds tasks, epics, chores, PRs and pages, and takes a pasted key or address; the search reads epics | none | yes, whatever is decided |
 | 1 | The first step | none | **Yes**, for good, if the four rows are still used |
-| 2 | One form on `/work`, the three behind a choice, with the key check. J6 is 3 again | none | yes |
-| 3 | Rows say more: `repos`, `prs` and `epic` on a ticket's summary, so `?repo=` misses nothing; the last thing said; the walls | none | yes |
+| 2 | One form on `/work`, a line until focused, the three behind a choice, with the checks for a key and an address. J6 is 3 again | none | yes |
+| 3 | Rows say more: `repos`, `prs` and `epic` on a ticket's summary, so `?repo=` misses nothing; the last thing said, and an ended ticket's result; the walls as a sentence on each item's page | none | yes |
 | 4 | The three lists retire, once question 1 says Work, and Epics' row once M76's trial has ended | three redirects; the guide's links; `MORE_AT`, the palette's "+N more on the tickets page", and links in `all-clear`, `ticket-board` and `workspace.runs.index`; the stored `tickets` order; the board; the ticket's Work panel | **Yes: this is F** |
 | 5 | Explorations as a kind | their list redirects | with that session's pages, any time after 1 |
 | — | The three reports with a twin's name | labels, in the UI and the guide | alone, at any time |
@@ -273,13 +329,17 @@ exist.
 | Model | Borrowed | Refused, and why |
 |---|---|---|
 | A | one list for tickets and tasks; the walls as words; a new noun costs a kind | Work as the home page and the inbox; one page template and `/work/REF`: 29 redirects for no step |
-| B | the last thing said on a row; one place to hand work over; what repeats, seen where the rest is | homes that move with state: nothing has a fixed place |
-| C | facts in the same columns on every row | the stream as the front door: eight of 16 open tickets have been silent for a week and make no event |
+| B | the last thing said on a row; Standing still; ended work under date heads, with its result; one place to hand work over; what repeats, seen where the rest is | homes that move with state: nothing has a fixed place |
+| C | facts in the same columns on every row; a week as what counts as silent | the stream as the front door: eight of 16 open tickets have been silent for a week and make no event |
 | D | search over every noun, as step 0; nothing that waits on you lives only behind it | hiding the nouns: the next one ships unseen |
 | E | an epic's tickets named with it; an address never names a place | the tree, longer than today's sidebar |
 
-**Good whichever model wins, and in none of F's steps:** a link from a failed item to its run, which makes J3 one step
-(B); open work nobody is moving, such as ABC-150 since May (B); a page for each repository (E).
+**Good whichever model wins, and in none of F's steps:**
+
+- Attention: filters with counts (D), two lines a row, and an item's several asks as one (A).
+- Pull requests grouped by whose move it is, with a repository filter (C), and a number there that counts what waits.
+- A link from a failed item to its run, which makes J3 one step (B); a page for each repository (E).
+- One count of what is running, in the rail and on Runs: they say 6 and 5.
 
 ## The critic
 
@@ -386,3 +446,63 @@ rules: 24 and 38. The claims about the code were checked in it before anything m
 **Weak still.** The kinds are no easier to tell apart when you hand work over. `task:5` is a scroll down on its first
 day and a filter away in a week. In the prototype the kit's own pages stay as they are: `task:5`'s own page says `needs
 you` where Work says `done`, and run 37 links a PR the demo journal lacks, as in the baseline.
+
+## The second round
+
+Three judges used all seven prototypes. The one with a busy day put F first (8 of 10), the newcomer third (7), and the
+one a year on first (7.5). They praised Attention left alone, one list for finished work, and the form's plain words.
+They asked for eight things of the list and the form, and the lead ruled on nine; the sections above the critic's are
+true again.
+
+**Changed.**
+
+- **The page starts with the work.** The form is a line that opens over the list, the chores are a line, the
+  head's paragraph is gone. The first row is at 297px at 1720x1000, from some 530.
+- **Standing still**, second after what waits, on one rule from `active_at`; and Work has numbers in the sidebar, so it
+  is seen from Attention. ABC-150, still since May, is the first. The critic below halved it.
+- **A failed task stands first, in red, until its page is opened.** `task:2` lay under Ended.
+- **Waiting rows lead with the verb**, `+1` when there is a second ask, and the head explains its count beside
+  Attention's 15.
+- **Ended rows show the result, under date heads.** A ticket's is what its implementing run said.
+- **Trust is a word on each open row and a sentence on each page**, and no paragraph on Work. 17 of the 24 open rows say
+  `pushes`, once each; the `plans only` and `reads only` notes became that word.
+- **A bare PR address is never a task**, nor is any bare address; in the first step's forms too. A lone key is refused
+  as a task by Work's form only, from step 2.
+- **The first step has no repository filter**, and says what one costs. The chip for chores is gone, the Chores page
+  puts findings first, and `/explorations` redirects.
+
+**Refused, and why.**
+
+- *A line on Attention for what stands still.* The number on Work's row is in sight there already, and Attention keeps
+  to what needs you.
+- *Leaving out what waits for a reviewer.* Refused first, on a misreading of `review_pending`, and now done: what waits
+  for a person is on Attention, and so not in Standing still. The journal knows when a review of a PR was first asked
+  for (`review_requested_at`), not of whom, and a ticket's summary has neither.
+- *No repository chosen in the form.* It would make handing over a task 4 steps. The choice stands beside Submit.
+- *Attention's filters, Pull requests by whose move, the running count.* Good for any model; listed above, not built.
+
+**Checked.** `verify.mjs`: 12 of 12, 23 steps, 37 concepts, 8 entries showing and 26 in all, no console errors. The
+first step, walked the same way: 24 and 38. With every ticket, task, epic, chore and ask doubled, the first row stays at
+297px and no row overflows at 1720 or 1280, but 24 waiting rows fill the first screen, and Standing still starts under
+it.
+
+**Weak still.** Monday's question went from 1 step to 2 when the chore is quiet. J7 and J9 are a scroll lower. `Waited
+for` is read from the phase, not from a record of a wait. And the kinds are no easier to choose between when you hand
+work over.
+
+### The second round's critic
+
+It found nine things, all checked and all true. The worst was that the main new claim was wrong.
+
+- **Fixed: Standing still.** Four of its eight rows waited on the operator, with a feedback plan to approve; they are in
+  Waiting on you now, and the ticket's page asks. What Attention lists, at any severity, is left out of the number.
+  `review_pending` is named as canopy's own move, and the board no longer puts it in others' hands.
+- **Fixed: failed tasks.** All five failed standings count, `crashed` among them; `failed` is a filter, and typing it
+  finds the row after it has been opened.
+- **Fixed: last week's one-off** is 3 steps and not 4. The form takes an address without its scheme and a tracker's
+  address, and refuses `#88` and a list of keys. At 1280 the filters are one line and the asks have more room.
+- **Not built:** a pasted key or address in the palette, since the kit owns it. Step 0 lists it.
+- **Stands: J7 costs a click more than today** once the task has sunk, 3 against 2.
+- **Stands: at 1280x800 the twelve waiting rows fill the first screen**, and Standing still starts just under it. The 4
+  in the sidebar has to carry it there.
+- **Stands: a failed task opened by accident** loses its red number for good. No control marks it unread.

@@ -11,45 +11,76 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="kit.css">
 <style>
-/* Work: a list wide enough for the walls, beside the page of the chosen piece. */
-.a-work { max-width: none; gap: 14px; padding-top: 18px; padding-bottom: 32px; }
+/* Work: one line for the title and the box, one for the cut, then the list beside the page of the chosen piece. */
+.a-work { max-width: none; gap: 10px; padding-top: 12px; padding-bottom: 20px; }
 .a-work .k-split { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
-.a-work .k-split-list { max-height: max(360px, calc(100vh - 232px)); container-type: inline-size; }
+.a-work .k-split-list { max-height: max(420px, calc(100vh - 162px)); container-type: inline-size; }
+.a-work .k-split-scroll { flex: 1 1 auto; }
 
-/* The box that hands canopy something: a labelled line, so it does not read as the list's filter. */
-.a-hand { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.a-hand-line { display: flex; align-items: center; gap: 12px; }
-.a-hand-line .k-label { flex: none; }
-.a-hand-line .k-input { flex: 1 1 auto; min-width: 0; }
-.a-hand-more { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; font-size: 12.5px; color: var(--muted-foreground); }
+/* The box that hands canopy something. What it says about your words floats over the list, so nothing below moves. */
+.a-hand { position: relative; display: flex; align-items: center; gap: 14px; }
+.a-hand h1 { flex: none; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.a-hand .k-input { flex: 1 1 auto; min-width: 0; height: 34px; padding-top: 0; padding-bottom: 0; }
+.a-hand-more { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; right: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 12px; font-size: 12.5px; color: var(--muted-foreground); background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 10px 28px rgb(0 0 0 / 0.45); }
 .a-hand-more[hidden], .a-hand-more [hidden] { display: none; }
 .a-hand-more .k-choice label { height: 26px; font-size: 12.5px; }
 .a-hand-more .k-choice label:has(:focus-visible) { outline: 2px solid var(--ring); }
 .a-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 
-/* A piece of work: its line, its walls in columns that line up down the list, then each ask as its own link. */
-.a-main { display: block; padding: 7px 12px 6px; }
+/* The cut: what is live or what has ended, then kind and repository. Words, not boxes, until one is on. */
+.a-cut { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; min-height: 26px; font-size: 13px; color: var(--muted-foreground); }
+.a-views { display: flex; gap: 2px; }
+.a-views a { padding: 3px 9px; border-radius: 6px; }
+.a-views a:hover { color: var(--foreground); }
+.a-views a[aria-current='true'] { color: var(--foreground); background: var(--surface-raised); }
+.a-views .k-count { margin-left: 5px; font-family: var(--mono); font-size: 11px; }
+.a-cut .k-filter { gap: 4px 16px; }
+.a-cut .k-filter-group { gap: 0; }
+.a-cut .k-filter button, .a-asks-by .k-filter button { height: 24px; padding: 0 7px; border-color: transparent; background: transparent; }
+.a-cut .k-filter button[aria-pressed='true'], .a-asks-by .k-filter button[aria-pressed='true'] { background: var(--surface-raised); border-color: color-mix(in oklab, var(--accent) 60%, var(--border)); }
+.a-cut .k-select { height: 24px; padding: 0 4px; font-size: 12.5px; }
+.a-legend { margin-left: auto; font-size: 12px; white-space: nowrap; }
+.a-cut .a-find { width: 210px; height: 24px; padding: 0 8px; font-size: 12.5px; }
+
+/* A piece of work: its line, then each ask as its own link. */
+.a-main { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 12px; }
 .a-main:hover { background: var(--surface-raised); }
-.a-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.a-line1 .k-title { flex: 1 1 auto; }
-.a-line1 .k-ref { width: 134px; color: var(--foreground); }
-.a-state { flex: none; max-width: 46%; font-size: 12.5px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.a-walls { display: grid; grid-template-columns: 134px 148px 88px minmax(0, 1fr) 48px; gap: 0 8px; margin: 2px 0 0 16px; font-size: 12px; color: var(--muted-foreground); }
-.a-walls > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.a-walls > :last-child { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.a-walls .a-strong { color: var(--foreground); }
+.a-main:not(:last-child) { padding-bottom: 1px; }
+.a-main .k-title { flex: 1 1000 auto; min-width: 32%; } /* gives way first, but keeps a third of the row */
+.a-main .a-where { flex-shrink: 40; }
+.a-main .k-ref { width: 134px; color: var(--foreground); }
+.a-meta { flex: 0 0.2 auto; min-width: 0; max-width: 46%; font-size: 12px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a-main .a-trust { flex: none; font-size: 12px; color: color-mix(in oklab, var(--foreground) 82%, var(--muted-foreground)); }
 .a-short { display: none; }
-.k-asks.a-asks { padding: 0 6px 6px 22px; }
+.k-row:not([data-group='needs']) .a-long { display: none; }
+.k-row:not([data-group='needs']) .a-short { display: inline; } /* beside the state words, the short ones */
+.k-split-list .k-row.k-row-asks { padding: 0; }
+.k-asks.a-asks { padding: 0 6px 4px 22px; }
+.a-asks .k-ask { padding: 2px 6px; }
 .k-ask .a-verb { width: 134px; flex: none; display: flex; }
 .k-ask[data-on='true'] { background: color-mix(in oklab, var(--accent) 16%, transparent); color: var(--foreground); }
+.a-result { display: block; padding: 0 12px 5px 170px; font-size: 12.5px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a-new .k-title { font-weight: 600; }
 @container (max-width: 620px) {
-  .a-line1 .k-ref { width: auto; max-width: 136px; }
+  .a-main .k-ref { width: auto; max-width: 136px; }
   .k-ask .a-verb { width: 92px; }
-  .a-walls { grid-template-columns: 146px 88px minmax(0, 1fr) 44px; }
-  .a-walls > .a-in { display: none; }
-  .a-long { display: none; }
+  .a-long, .a-where { display: none; }
   .a-short { display: inline; }
+  .a-result { padding-left: 28px; }
 }
+
+/* What ended, at the whole width until a piece is chosen: what came of it is a column. */
+.a-ended .a-main { display: grid; grid-template-columns: 8px 126px minmax(0, 5fr) minmax(0, 8fr) 96px 62px 52px 40px; gap: 0 12px; padding: 7px 14px; }
+.a-ended .a-main > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a-ended .a-main > .k-dot { overflow: visible; }
+.a-ended .a-main > .k-ref { width: auto; max-width: none; }
+.a-ended .a-main > .a-came { font-size: 13px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.a-ended .a-titled { display: flex; gap: 8px; }
+.a-ended .a-titled > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.a-ended .a-trust { font-weight: 400; }
+.a-ended .a-dim { font-size: 12px; color: var(--muted-foreground); }
+.a-ended .a-num { text-align: right; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+@media (max-width: 1500px) { .a-ended .a-main { grid-template-columns: 8px 118px minmax(0, 5fr) minmax(0, 7fr) 62px 40px; } .a-ended .a-repo, .a-ended .a-cost { display: none; } }
 
 /* The kit's parts in a pane narrower than a page: long chips wrap, and a row's chips take a line of their own. */
 .a-work .k-split-detail .k-eyebrow { flex-wrap: nowrap; }
@@ -66,27 +97,40 @@
 .a-work .k-split-detail .k-ev .k-ev-time { width: 44px; }
 .a-work .k-split-detail .k-ev .k-ev-ref { width: 64px; }
 
-/* A group's head is a link that folds it, and says what is in it while folded. Folded ones stay in sight, under the
-   part of the list that scrolls. */
+/* A group's head is a link that folds it. Under the part that scrolls stand what is new to read, what has stalled, and
+   one line that counts the rest: always in sight. */
 .a-feet { flex: none; border-top: 1px solid var(--border); }
-.a-feet > :last-child { border-bottom: 0; border-radius: 0 0 var(--radius) var(--radius); }
 .a-work .k-split-scroll:not(:last-child) { border-radius: 0; }
 a.a-head { cursor: pointer; }
-a.a-head:hover { background: var(--surface-raised); }
-.a-head { min-height: 34px; padding: 6px 12px; min-width: 0; }
-.a-head .k-label, .a-head .k-count, .a-head .k-icon { flex: none; }
+a.a-head:hover, .a-line a:hover { background: var(--surface-raised); }
+.a-head { min-height: 32px; padding: 4px 12px; min-width: 0; }
+.a-head .k-label, .a-head .k-count, .a-head .k-icon, .a-head .k-chip { flex: none; }
 .a-head[data-open='true'] .k-icon { transform: rotate(90deg); }
-.a-head .a-inside { flex: 1 1 auto; font-family: var(--mono); font-size: 11.5px; color: var(--muted-foreground); }
-.a-more { justify-content: center; font-size: 12.5px; color: var(--accent); }
+.a-head .a-inside { flex: 1 1 auto; font-size: 12px; color: var(--muted-foreground); }
+.a-head .k-link { flex: none; margin-left: auto; font-size: 12px; }
+.a-asks-by { margin-left: auto; }
+.a-asks-by .k-filter button { font-size: 12px; padding: 0 5px; }
+.a-asks-by .k-filter-group { gap: 0; }
+.a-feet .k-row { border-bottom: 0; }
+.a-feet > .a-head:not(:first-child) { border-top: 1px solid var(--border); }
+.a-line { display: flex; border-top: 1px solid var(--border); background: color-mix(in oklab, var(--surface-raised) 40%, transparent); border-radius: 0 0 var(--radius) var(--radius); }
+.a-line a { flex: 0 1 auto; display: flex; gap: 6px; align-items: center; padding: 7px 12px; font-size: 12.5px; white-space: nowrap; color: var(--muted-foreground); }
+.a-line a[aria-expanded='true'] { color: var(--foreground); }
+.a-line .k-count { font-family: var(--mono); font-size: 11px; }
+.a-line a:last-child { margin-left: auto; }
+/* A short window: what is new keeps its result and gives up its title. */
+@media (max-height: 860px) {
+  .a-feet .k-row { display: flex; }
+  .a-feet .a-main { flex: none; padding-top: 3px; padding-bottom: 3px; }
+  .a-feet .a-main > .k-ref { min-width: 76px; }
+  .a-feet .a-main > :not(.k-dot, .k-ref, .a-trust) { display: none; }
+  .a-feet .a-result { flex: 1 1 auto; min-width: 0; padding: 3px 12px 3px 0; line-height: 22px; }
+}
 
 @media (max-width: 1360px) { .k-page > .k-panel .k-row-two .k-meta { max-width: 46%; } }
-@media (max-width: 1500px) { .a-work .k-split-list { max-height: max(360px, calc(100vh - 262px)); } }
 
 .a-sentence { font-size: 13px; color: var(--muted-foreground); max-width: 88ch; }
 .a-note { padding: 0 14px 12px; font-size: 12.5px; color: var(--muted-foreground); }
-.a-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
-.a-filters .k-filter { gap: 6px 14px; }
-.a-filters .k-filter button { padding: 0 7px; }
 </style>
 </head>
 <body>
@@ -134,6 +178,8 @@ K.configure({
     pages: [
         ...SECTIONS.map(([to, label, , hint]) => ({ label, href: to, hint, keywords: label === 'Work' ? 'attention needs you inbox' : '' })),
         ...KINDS.map(([kind]) => ({ label: `Work: ${K.word(kind, 2)}`, href: `#/work?kind=${kind}`, hint: 'the list, filtered' })),
+        { label: 'Work: finished', href: '#/work?show=finished', hint: 'what ended, and what came of it', keywords: 'done ended archive results merged' },
+        { label: 'Work: stalled', href: '#/work?open=stalled', hint: 'nothing has moved for a week', keywords: 'silent stuck idle' },
         { label: 'Work: pull requests', href: '#/work?has=pr', hint: 'every piece with a PR' },
         { label: 'Work: drafts', href: '#/work?asks=drafts', hint: 'replies waiting to be sent' },
         ...LOOP_TABS.map(([id, label, hint]) => ({ label: `Loop: ${label}`, href: '#/loop/' + id, hint, keywords: 'workspace' + (id === 'machine' ? ' connectors sources system' : '') })),
@@ -146,73 +192,160 @@ K.configure({
 });
 
 // ---- 2. A piece of work: its group, its state in words, and its walls. ---------------------------------------------
-const GROUPS = [['needs', 'Needs you'], ['working', 'Working'], ['else', 'On something else'], ['back', 'Comes back'], ['ended', 'Ended']];
+const GROUPS = [['needs', 'Needs you'], ['new', 'New to read'], ['stalled', 'Stalled'], ['working', 'Working'], ['queued', 'Queued or waiting'], ['scheduled', 'Scheduled']];
+const DAY = 864e5;
+const ageMs = (it) => K.now - Date.parse(it.since);
 const liveRun = (it) => it.runs.find((r) => r.state === 'working');
+/** Whether it has ended: also when canopy left a note on it, as it does on a task whose ticket it failed to record. */
+const ended = (it) => it.intent === 'done' || (it.kind === 'task' && it.raw.standing === 'done' && it.attention.length > 0);
 /** Its state for the dot and the chip. The kit calls an approved epic working; here that word needs a run at work. */
-const shownState = (it) => (it.attention.some((a) => a.severity === 'failed') ? 'failed' : it.state === 'working' && !liveRun(it) ? 'waiting' : it.state);
-// Opening a review's piece reads it, as the `seen` table has it: kept for the session, since the demo data is never changed.
-const readNow = new Set(JSON.parse(sessionStorage.getItem('a-one-work:read') || '[]'));
+const shownState = (it) => (it.attention.some((a) => a.severity === 'failed') ? 'failed' : it.attention.some((a) => a.severity === 'waiting') || planWaits(it) ? 'needs-you' : ended(it) ? (it.intent === 'done' ? it.state : 'done') : it.attention.length ? 'queued' : it.state === 'working' && !liveRun(it) ? 'waiting' : it.state);
+
+// What you have not opened since it ended. The mock keeps a read mark for reviews alone, so here anything else that
+// ended in the last 24 hours counts as unread until you open it, except what you stopped yourself.
+const READ = 'a-one-work:read';
+const FAILED = 'model:failed:'; // the id of the ask this model adds for a failed task, before the task's uid
+const readNow = new Set(JSON.parse(sessionStorage.getItem(READ) || '[]'));
 const isNew = (r) => r.raw.news && !r.raw.seen && !readNow.has(r.pr);
-const unread = (it) => it.kind === 'pr' && K.reviews.some((r) => r.pr === it.uid && isNew(r));
+const unread = (it) => ended(it) && !readNow.has(it.uid) && !K.session.resolved[FAILED + it.uid] && (it.kind === 'pr' ? K.reviews.some((r) => r.pr === it.uid && isNew(r)) : it.state !== 'stopped' && ageMs(it) < DAY);
+/** The piece that is open, and the group it was in when you opened it: reading it does not take its row away. */
+let held = null;
 function markRead(uid) {
-    const pr = uid?.startsWith('review:') ? K.reviews.find((r) => r.uid === uid)?.pr : uid;
-    if (!pr?.startsWith('pr:') || readNow.has(pr)) return;
-    readNow.add(pr);
-    sessionStorage.setItem('a-one-work:read', JSON.stringify([...readNow]));
+    const of = uid?.startsWith('review:') ? K.reviews.find((r) => r.uid === uid)?.pr : uid;
+    const it = of && !of.startsWith('loop:') ? K.byUid(of) : null;
+    if (held && held.id !== of) held = null;
+    if (!it?.kind || it.family || it.loop || !it.attention || !unread(it)) return;
+    if (!it.attention.length) held = { id: of, group: groupOf(it) };
+    readNow.add(of);
+    sessionStorage.setItem(READ, JSON.stringify([...readNow]));
 }
-/** The one group a piece is in: the first that fits. */
+/** The one group a piece is in: the first that fits. An open ask comes first, whether the piece has ended or not. */
 function groupOf(it) {
     if (it.attention.length) return 'needs';
+    if (held?.id === it.uid) return held.group;
     if (liveRun(it)) return 'working';
-    if (it.intent === 'done') return 'ended';
-    return it.schedule ? 'back' : 'else';
+    if (ended(it)) return unread(it) ? 'new' : 'finished';
+    if (it.schedule) return 'scheduled';
+    return ageMs(it) > 7 * DAY && !/this session/.test(it.phase || '') ? 'stalled' : 'queued';
 }
 /** The asks that belong to no piece of work, such as a repository with no clone: rows of Needs you all the same. */
 const loose = () => K.attention.filter((a) => !a.uid);
-/** What needs you, in the order Attention has: broken, then longest waiting, then what only asks for a look. */
-function needing() {
-    const seen = new Map();
-    for (const a of K.attention) {
-        const id = a.uid || 'loop:' + a.id;
-        if (!seen.has(id)) seen.set(id, a.uid ? { id, it: K.byUid(a.uid) } : { id, ask: a });
+// The order `grouped()` gives in src/canopy/core/items.py, for the asks of a piece (`_within`) and for the pieces (`_among`).
+const sev = (a) => (a.finding ? 3 : { failed: 0, waiting: 1 }[a.severity] ?? 2);
+const HOLDS_NOTHING = new Set(['drafts_waiting', 'review_unsettled', 'review_waiting']);
+const PARKED = new Set(['needs_reviewer', 'ready_to_merge', 'ticket_changed']);
+const byKey = (key) => (x, y) => { const [a, b] = [key(x), key(y)]; const i = a.findIndex((v, n) => v !== b[n]); return i < 0 ? 0 : a[i] < b[i] ? -1 : 1; };
+const within = byKey((a) => [sev(a), HOLDS_NOTHING.has(a.reason), PARKED.has(a.reason), Date.parse(a.since), a.reason]);
+const asksOf = (row) => (row.ask ? [row.ask] : row.it.attention);
+const rank = (row) => Math.min(2, ...asksOf(row).map(sev));
+/** Whether the latest commit canopy reviewed of its PR has a `high` review. None has in the demo. */
+const high = (it) => { const mine = K.reviews.filter((r) => it && (r.pr === it.uid || r.of === it.uid)); return mine.some((r) => r.raw.sha === mine[0].raw.sha && r.raw.impact === 'high'); };
+const among = byKey((row) => { const worst = Math.min(...asksOf(row).map(sev)); return [worst, !high(row.it), Math.min(...asksOf(row).filter((a) => sev(a) === worst).map((a) => Date.parse(a.since))), row.id]; });
+/** What needs you: every piece with an open ask, and the asks that belong to no piece. */
+const needing = () => [...K.items.filter((it) => it.attention.length).map((it) => ({ id: it.uid, it })), ...loose().map((ask) => ({ id: 'loop:' + ask.id, ask }))].sort(among);
+/**
+ * What this model adds to the kit's list each time it is rebuilt: a failed task is an ask like the others, gone once
+ * you run it again or dismiss it; and a word to a stalled ticket wakes the loop, so it waits for the next tick.
+ */
+function adopt() {
+    for (const it of K.items) {
+        const said = K.session.advice.filter((a) => a.uid === it.uid).at(-1);
+        if (it.kind === 'task' && it.state === 'failed') {
+            const id = FAILED + it.uid;
+            if (said) Object.assign(it, { state: 'queued', intent: 'moving', phase: 'run again (this session)', since: said.at });
+            else if (!K.session.resolved[id] && !it.attention.length) {
+                const a = { id, uid: it.uid, reason: 'task_failed', severity: 'failed', ask: 'failed', verb: 'Fix', since: it.since, finding: false, blocking: true, raw: { subject: it.ref }, run: it.runs[0]?.uid, text: 'Failed: ' + outcome(it), model: true };
+                it.attention = [a];
+                K.attention.push(a);
+            }
+        } else if (said && it.kind === 'ticket' && groupOf(it) === 'stalled') Object.assign(it, { phase: `${/feedback plan/.test(said.text) ? 'plan approved' : 'human_replied'} (this session)`, since: said.at });
+        it.attention.sort(within);
     }
-    return [...seen.values()];
+    K.attentionOf = (uid) => K.byUid(uid)?.attention || [];
 }
+const kitRender = K.render;
+K.render = (opts) => { adopt(); kitRender(opts); };
+/** The same, in the order it had when you came to the page: a row does not move while you work down the list. */
+let order = null;
+function steady(rows) {
+    const by = new Map(rows.map((r) => [r.id, r]));
+    const kept = (order || []).filter((id) => by.has(id));
+    rows.forEach((r, i) => {
+        if (kept.includes(r.id)) return;
+        kept.splice(i ? kept.indexOf(rows[i - 1].id) + 1 : 0, 0, r.id);
+    });
+    order = kept;
+    return kept.map((id) => by.get(id));
+}
+const GRANTED = 'a-one-work:granted';
+const granted = new Set(JSON.parse(sessionStorage.getItem(GRANTED) || '[]'));
+const kitReset = K.act.reset;
+K.act.reset = (quiet) => { readNow.clear(); granted.clear(); sessionStorage.removeItem(READ); sessionStorage.removeItem(GRANTED); held = order = null; kitReset(quiet); };
+
 const PHASE_WORDS = {
-    ci_running: 'on CI', ci_red: 'on the loop: CI is red', review_pending: 'on a reviewer', green_unreviewed: 'on a reviewer', untrusted_review: 'on a reviewer',
-    changes_requested: 'on the loop: changes asked for', review_findings: 'on the loop: review findings', conflicted: 'on the loop: conflicts', pushed_no_pr: 'on the loop: pushed, no PR yet', approved: 'on a merge',
+    ci_running: 'on CI', ci_red: 'on canopy: CI is red', review_pending: 'on a reviewer', green_unreviewed: 'on a reviewer', untrusted_review: 'on a reviewer',
+    changes_requested: 'on canopy: changes asked for', review_findings: 'on canopy: review findings', conflicted: 'on canopy: conflicts', pushed_no_pr: 'on canopy: pushed, no PR yet', approved: 'on a merge',
 };
+const how = (it) => (it.state === 'failed' ? 'failed' : it.state === 'stopped' ? (it.kind === 'ticket' ? 'closed' : 'stopped') : { ticket: it.phase, pr: 'reviewed', exploration: 'concluded' }[it.kind] || 'reported');
+/** What came of a piece that ended, in a line: its result, never only a word for how it ended. */
+function outcome(it) {
+    const raw = it.raw;
+    if (it.kind === 'ticket') {
+        const said = it.runs.find((r) => r.family === 'ticket' && r.kind !== 'plan' && r.summary)?.summary;
+        return raw.phase === 'merged' ? `${it.prs.map((p) => p.ref).join(', ')} merged. ${said || ''}`.trim() : 'Closed on the tracker, with nothing merged.';
+    }
+    if (it.kind === 'task') {
+        const run = raw.runs_list?.at(-1);
+        const report = (raw.messages || []).filter((m) => m.kind === 'report').at(-1)?.body;
+        return raw.standing === 'stopped' ? 'You stopped it.' : (report || run?.summary || 'It reported nothing.').split('\n').filter(Boolean).slice(0, 3).join(' ');
+    }
+    if (it.kind === 'pr') {
+        const mine = K.reviews.filter((r) => r.pr === it.uid);
+        const r = mine.find((x) => x.draft === 'published') || mine[0];
+        return r ? `${r.raw.summary || r.raw.note || 'No result.'}${r.draft === 'published' ? ' Review published.' : ''}` : 'No review.';
+    }
+    if (it.kind === 'epic') return `You stopped it${raw.plan ? '' : ' before it had a plan'}.`;
+    return raw.brief?.thinking || 'It wrote no brief.';
+}
+/** A feedback plan the journal says waits on you. The demo's list holds no ask for it, so the row says it instead. */
+const planWaits = (it) => (it.kind === 'ticket' && !it.attention.length && !/this session/.test(it.phase || '') ? it.raw.feedback_plan : null);
 function stateWords(it) {
     const live = liveRun(it);
     if (live) return 'working ' + fmt.dur(live.started);
     const g = groupOf(it);
+    if (g === 'new' || g === 'finished') return how(it);
     if (it.kind === 'pr') {
         const mine = K.reviews.filter((r) => r.pr === it.uid).map((r) => r.raw);
         const worst = mine.find((r) => r.worst) || mine[0];
         return !worst ? 'review asked for, on the next tick' : worst.findings ? `${mine.length > 1 ? mine.length + ' reviews, ' : ''}worst ${worst.worst}` : worst.verdict || 'no result';
     }
     if (g === 'needs') return '';
-    if (g === 'ended') return it.state === 'failed' ? 'failed' : it.state === 'stopped' ? (it.kind === 'ticket' ? 'closed' : 'stopped') : it.kind === 'ticket' ? it.phase : it.kind === 'exploration' ? 'concluded' : 'reported';
-    if (g === 'back') return 'resting';
-    if (/this session/.test(it.phase || '')) return /approved/.test(it.phase) ? 'on the next tick: plan approved' : /replied|answered/.test(it.phase) ? 'on the next tick: you answered' : 'on the next tick';
+    if (g === 'scheduled') return it.schedule.due ? `next ${fmt.until(it.schedule.due)}` : 'resting';
+    if (it.kind === 'ticket' && it.raw.start === 'stopped') return `on you: you stopped it${it.prs[0] ? `, ${it.prs[0].ref} open` : ''}`;
+    if (/this session/.test(it.phase || '')) return /approved/.test(it.phase) ? 'on the next tick: plan approved' : /run again/.test(it.phase) ? 'on the next tick: to run again' : /replied|answered/.test(it.phase) ? 'on the next tick: you answered' : 'on the next tick';
     if (it.kind === 'epic') return it.raw.entries ? `on its parts: ${it.raw.entries_with_members} of ${it.raw.entries} filed` : 'on the next tick';
     if (it.kind === 'task') {
         const missing = loose().find((a) => a.reason === 'repo_missing' && it.repos.includes(a.raw.repo));
         return missing ? `on ${missing.raw.repo}, which has no clone` : 'on room: one task at a time';
     }
-    return PHASE_WORDS[it.phase] || 'on the next tick';
+    return planWaits(it) ? `on you: feedback plan ${planWaits(it).id} not approved` : PHASE_WORDS[it.phase] || 'on the next tick';
 }
-/** The walls, as words: whose words instruct it, whether it can push, and whether it comes back. */
-function walls(it) {
-    const next = it.schedule?.due ? fmt.until(it.schedule.due) : null;
-    const every = it.kind === 'exploration' ? 'daily' : it.schedule?.text.split(',')[0];
-    return {
-        words: it.kind === 'ticket' ? `tracker's words, ${it.private ? 'private' : 'public'}` : 'your words',
-        writes: { ticket: 'can push', task: 'can push', epic: 'its parts push' }[it.kind] || 'never pushes',
-        back: it.schedule ? { long: `comes back ${every}` + (next ? `, next ${next}` : ''), short: next ? `back ${next}` : 'comes back' } : null,
-    };
+/**
+ * Whose words instruct it and whether it can push, where that differs from what most rows are: a public ticket, whose
+ * words are the tracker's and whose worker can push. `short`, for a narrow list, is whether it can push.
+ */
+function trust(it) {
+    const [short, long] = {
+        ticket: it.private ? ['private, can push', 'private, can push'] : [],
+        task: ['can push', 'your words, can push'],
+        epic: ['its tickets push', 'your words, its tickets push'],
+        chore: ['never pushes', "reads strangers' text, never pushes"],
+        pr: ['never pushes', "a coworker's code, never pushes"],
+        exploration: ['never pushes', 'your question, never pushes'],
+    }[it.kind];
+    return short ? h('span', { class: 'a-trust', title: long, 'data-k': 'trust' }, h('span', { class: 'a-long', text: long }), h('span', { class: 'a-short', text: short })) : null;
 }
-/** The same walls as a sentence, on the piece's page. Every kind reads strangers' words, so it is said here and not on rows. */
+/** The same in full, on every piece's page, a public ticket's too. Every kind reads strangers' words, so that is said here. */
 function wallsSentence(it) {
     const branch = it.raw.branch;
     const say = {
@@ -230,26 +363,36 @@ function wallsSentence(it) {
 // ---- 3. The shell: four rows, two in the foot, and nothing that unfolds. ------------------------------------------
 function sidebar() {
     const rows = needing();
-    const worst = (row) => (row.it ? row.it.attention : [row.ask]).map((a) => a.severity);
-    const broken = rows.filter((r) => worst(r).includes('failed')).length;
-    const waiting = rows.filter((r) => !worst(r).includes('failed') && worst(r).includes('waiting')).length;
-    const split = `${broken} broken, ${waiting} waiting on you, ${rows.length - broken - waiting} to look at`;
+    const n = [0, 1, 2].map((r) => rows.filter((row) => rank(row) === r).length);
+    n[2] += K.items.filter((it) => !it.attention.length && unread(it)).length;
+    const split = `${n[0]} broken, ${n[1]} waiting on you, ${n[2]} to read or look at`;
     const counts = {
-        '#/work': [{ n: rows.length, tone: broken ? 'failed' : waiting ? 'blocked' : 'other', title: split }],
+        '#/work': [{ n: n[0], tone: 'failed', title: 'broken' }, { n: n[1], tone: 'blocked', title: 'waiting on you' }, { n: n[2], tone: 'other', title: 'to read or look at' }],
         '#/memory': [{ n: K.proposals.length, tone: 'blocked', title: 'proposed lessons waiting for your yes or no' }],
     };
     return [
         h('div', { class: 'k-brand' }, h('b', { text: 'canopy' }), h('span', { text: 'mock · model A' })),
         ui.nav(SECTIONS.map(([to, label, icon, hint]) => ui.navItem({ label, href: to, icon, hint: to === '#/work' ? `${hint}: ${split}` : hint, count: counts[to] }))),
-        ui.working({ limit: 3, more: '#/loop/runs' }),
+        rail(),
         h('div', { class: 'k-side-foot' },
             ui.spend({ href: '#/reports/spend' }),
             h('div', { class: 'k-foot' }, h('span', { class: 'k-mono k-truncate', text: 'canopy ' + D.meta.version }),
                 h('div', { class: 'k-foot-links' }, ui.navItem({ label: 'Guide', href: '#/guide', icon: 'book' }), ui.navItem({ label: 'Settings', href: '#/settings', icon: 'sliders' })))),
     ];
 }
+/** The kit's list of runs, with only the ones at work: a run that ended with a question is in Needs you. */
+function rail(limit = 6) {
+    const el = ui.working({ limit: 1e4 });
+    const rows = [...el.querySelectorAll('.k-rail-row')];
+    const live = rows.filter((row) => K.byUid(row.dataset.uid)?.state === 'working');
+    rows.forEach((row) => !live.slice(0, limit).includes(row) && row.remove());
+    el.querySelector('.k-rail-head .k-mono').textContent = live.length;
+    if (live.length > limit) el.append(h('a', { class: 'k-rail-more', href: '#/loop/runs', text: `+${live.length - limit} more` }));
+    return el;
+}
 function header() {
     const { path } = K.where();
+    if (path !== '#/work') { order = held = null; unfolded = []; } // the list is sorted anew when you come back to it
     const [, root, leaf, , run] = path.split('/');
     const section = SECTIONS.find(([to]) => to === '#/' + root);
     const named = { loop: LOOP_TABS, memory: MEMORY_TABS, reports: REPORTS }[root]?.find(([id]) => id === leaf)?.[1];
@@ -273,28 +416,35 @@ function workHref(changes) {
 }
 
 // What is typed in the box outlives a redraw, as when a row is chosen half way through.
-const typed = { text: '', as: 'task', repo: '', plan: false };
-/** How canopy reads what is in the box: a thing it knows, a ticket's key, a PR, or your words. */
+const typed = { text: '', as: 'task', repo: '', plan: false, sure: null };
+/** The projects canopy has seen a ticket of: only a key of one of these is read as a ticket without asking. */
+const PROJECTS = new Set([...D.tickets.map((t) => t.key.split('-')[0]), ...[...D.tasks, ...D.epics].map((x) => x.project)].filter(Boolean));
+const PR_URL = String.raw`(?:https?:\/\/)?github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)`;
+/** How canopy reads what is in the box: a thing it knows, a ticket's key or a PR when that is all of it, or your words. */
 function readBox() {
     const said = typed.text.trim();
     if (!said) return null;
     const known = K.items.find((it) => it.ref.toLowerCase() === said.toLowerCase());
-    const pr = /github\.com\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)/.exec(said) || /^([\w.-]+)#(\d+)$/.exec(said);
+    const pr = new RegExp(`^${PR_URL}(?:[/?#]\\S*)?$`).exec(said) || /^([\w.-]+)#(\d+)$/.exec(said);
     const knownPr = pr && K.prs.find((p) => p.ref === `${pr[1]}#${pr[2]}`);
     if (known || knownPr) return { button: 'Open', open: (known || knownPr).uid, say: `canopy knows ${(known || knownPr).ref}. Open shows it; nothing starts.` };
     if (pr) return { button: 'Ask for a review', say: `A coworker's PR, ${pr[1]}#${pr[2]}, as a review. It never pushes, and nothing is published until you do it.`, stub: true };
-    if (/^[a-z]+-\d+$/i.test(said)) return { button: 'Start privately', kind: 'ticket', say: `A ticket canopy has not worked. It starts privately and stays so: only you will see its conversation.` };
-    const where = typed.repo ? ` in ${typed.repo}` : '';
+    const project = /^([a-z][a-z0-9]*)-\d+$/i.exec(said)?.[1].toUpperCase();
+    if (project && !PROJECTS.has(project) && typed.sure !== said) return { words: true, unsure: true, button: 'Start', say: `canopy has seen no ${project} ticket. Say whether this is a ticket's key or your own words: nothing starts until you do.` };
+    if (project && (PROJECTS.has(project) || typed.as === 'ticket')) return { button: 'Start privately', kind: 'ticket', say: `A ticket canopy has not worked. It starts privately and stays so: only you will see its conversation.` };
+    const named = [...said.matchAll(new RegExp(PR_URL, 'g'))].map((m) => `${m[1]}#${m[2]}`);
+    const where = (typed.repo ? ` in ${typed.repo}` : '') + (named.length ? ` that names ${named.join(' and ')}` : '');
+    const as = typed.as === 'ticket' ? 'task' : typed.as;
     return {
-        words: true, kind: typed.as, button: 'Start',
-        say: { task: `Your words, as a task${where}. It can push a branch of its own${typed.plan ? ', once you approve its plan' : ''}.`, epic: `Your words, as an epic${where}. A planner splits it into tickets, and you approve the plan first.`, exploration: `Your question, as an exploration${where}: a round a day, and it never pushes. Invented for this study.` }[typed.as],
+        words: true, kind: as, button: 'Start',
+        say: { task: `Your words, as a task${where}. It can push a branch of its own${typed.plan ? ', once you approve its plan' : ''}.`, epic: `Your words, as an epic${where}. A planner splits it into tickets, and you approve the plan first.`, exploration: `Your question, as an exploration${where}: a round a day, and it never pushes. Invented for this study.` }[as],
     };
 }
 function handBox() {
     const button = ui.button({ label: 'Start', act: 'submit', onClick: () => send() });
-    const input = h('input', { class: 'k-input', type: 'text', 'data-k': 'submit-text', placeholder: "Say what you want done, or paste a ticket's key or a PR's address", 'aria-label': 'What you want done', autocomplete: 'off' });
+    const input = h('input', { class: 'k-input', type: 'text', 'data-k': 'submit-text', placeholder: "Hand canopy something: say what you want done, or paste a ticket's key or a PR's address", 'aria-label': 'What you want done', autocomplete: 'off' });
     const say = h('span', { 'data-k': 'read-as' });
-    const as = h('div', { class: 'k-choice', role: 'radiogroup', 'aria-label': 'Hand it over as', 'data-k': 'submit-kind' }, ['task', 'epic', 'exploration'].map((k) => h('label', { 'data-kind': k }, h('input', { type: 'radio', name: 'a-as', value: k, checked: typed.as === k, onChange: () => { typed.as = k; draw(); } }), k)));
+    const as = h('div', { class: 'k-choice', role: 'radiogroup', 'aria-label': 'Hand it over as', 'data-k': 'submit-kind' }, ['ticket', 'task', 'epic', 'exploration'].map((k) => h('label', { 'data-kind': k }, h('input', { type: 'radio', name: 'a-as', value: k, onChange: () => { typed.as = k; typed.sure = typed.text.trim(); draw(); } }), k)));
     const repo = h('select', { class: 'k-select', 'data-k': 'submit-repo', 'aria-label': 'Repository', onChange: () => { typed.repo = repo.value; draw(); } }, h('option', { value: '', text: 'any repository' }), D.meta.repos.map((r) => h('option', { value: r, text: r, selected: typed.repo === r })));
     const planBox = h('input', { type: 'checkbox', checked: typed.plan, onChange: () => { typed.plan = planBox.checked; draw(); } });
     const plan = h('label', { class: 'a-check' }, planBox, 'Plan it first');
@@ -302,34 +452,44 @@ function handBox() {
     input.value = typed.text;
     function draw() {
         const r = readBox();
-        more.hidden = !r;
+        more.hidden = !root.contains(document.activeElement);
         button.dataset.tone = r ? 'primary' : '';
         button.replaceChildren(r ? r.button : 'Start');
-        as.hidden = repo.hidden = !r?.words;
-        plan.hidden = !r?.words || typed.as !== 'task';
-        say.textContent = r ? r.say : '';
+        const asked = r && (r.unsure || typed.sure === typed.text.trim() && typed.as === 'ticket');
+        as.hidden = !r?.words && !asked;
+        as.querySelector('[data-kind="ticket"]').hidden = !asked;
+        as.querySelectorAll('input').forEach((i) => (i.checked = !r?.unsure && i.value === (r?.kind || typed.as)));
+        repo.hidden = !r?.words || r.unsure;
+        plan.hidden = r?.kind !== 'task';
+        say.textContent = r ? r.say : "Your words start a task, or an epic or an exploration if you say so. A ticket's key starts that ticket. A PR's address asks for a review, which never pushes. A chore is set in your config.";
     }
     function send() {
         const r = readBox();
         if (!r) { input.focus(); return K.toast('Say what you want done first.', 'warn'); }
         if (r.stub) return K.toast('The demo holds no such PR, so it cannot draw its review.', 'warn');
-        const said = typed.text.trim() + (r.words && typed.as === 'task' && typed.plan ? '\n\nPlan it first, and wait for my approval.' : '');
+        if (r.unsure) return K.toast("Say first whether that is a ticket's key or your own words.", 'warn');
+        if (r.open) { location.hash = K.href(r.open); return; } // the box keeps what you typed
+        const said = typed.text.trim() + (r.kind === 'task' && typed.plan ? '\n\nPlan it first, and wait for my approval.' : '');
         const repoName = typed.repo;
-        Object.assign(typed, { text: '', as: 'task', repo: '', plan: false });
-        if (r.open) { location.hash = K.href(r.open); return; }
+        Object.assign(typed, { text: '', as: 'task', repo: '', plan: false, sure: null });
         // The new piece is chosen in the list, in the group that now holds it.
         const uid = K.act.submit({ kind: r.kind, text: said, repo: repoName });
         location.hash = '#/work?at=' + encodeURIComponent(uid);
     }
     input.addEventListener('input', () => { typed.text = input.value; draw(); });
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+    const root = h('div', { class: 'a-hand', 'data-k': 'submit', onFocusin: () => draw(), onFocusout: (e) => { if (!root.contains(e.relatedTarget)) more.hidden = true; } }, h('h1', { 'data-k': 'page-title', text: 'Work' }), input, button, more);
+    // A click on the words inside it is not a way out of it.
+    more.addEventListener('mousedown', (e) => { if (!e.target.closest('input, select')) e.preventDefault(); });
     draw();
-    return h('div', { class: 'a-hand', 'data-k': 'submit' }, h('div', { class: 'a-hand-line' }, h('span', { class: 'k-label', text: 'Hand canopy' }), input, button), more);
+    return root;
 }
 
-const ASKS = [['fix', 'failed'], ['answer', 'question'], ['plan', 'plan'], ['drafts', 'drafts'], ['review', 'review'], ['finding', 'finding'], ['look', 'note', 'changed']];
+const ASKS = [['fix', 'failed'], ['answer', 'question'], ['plan', 'plan'], ['drafts', 'drafts'], ['review', 'review'], ['look', 'finding', 'note', 'changed']];
 const asksFor = (a, name) => (ASKS.find(([n]) => n === name) || []).slice(1).includes(a.ask);
-const FILTERS = ['kind', 'repo', 'asks', 'in', 'has'];
+const FILTERS = ['kind', 'repo', 'asks', 'in', 'has', 'q'];
+/** Whether a row holds every word of `text`: in its reference, title, words, asks, or what came of it. */
+const holds = ({ it, ask }, text) => { const hay = (it ? [it.ref, it.title, it.text, ...it.attention.map((a) => a.text), ended(it) ? outcome(it) : ''] : [ask.text]).join(' ').toLowerCase(); return text.toLowerCase().split(/\s+/).every((w) => hay.includes(w)); };
 /** Whether a row, a piece or an ask that belongs to none, passes the filters in the address. */
 function passes(row, q) {
     const { it, ask } = row;
@@ -338,126 +498,226 @@ function passes(row, q) {
     if (q.asks && !(it ? it.attention : [ask]).some((a) => asksFor(a, q.asks))) return false;
     if (q.in && it?.parent !== q.in) return false;
     if (q.has === 'pr' && !(it && it.prs.length)) return false;
+    if (q.q && !holds(row, q.q)) return false;
     return true;
 }
-function filters(q) {
-    const open = K.items.filter((it) => groupOf(it) !== 'ended');
-    const extra = [q.in ? ['in', `part of ${q.in}`] : null, q.has ? ['has', 'has a PR'] : null].filter(Boolean);
-    return h('div', { class: 'a-filters' },
-        ui.filterBar({ value: q, facets: [
-            { key: 'kind', label: 'Kind', options: KINDS.map(([k]) => ({ value: k, label: k, count: open.filter((it) => kindOf(it) === k).length })) },
-            { key: 'repo', label: 'Repo', options: D.meta.repos.map((r) => ({ value: r, label: r })) },
-            { key: 'asks', label: 'Asks for', options: ASKS.map(([name]) => ({ value: name, label: name, count: K.attention.filter((a) => asksFor(a, name)).length })) },
-        ] }),
-        extra.map(([key, label]) => h('div', { class: 'k-filter' }, h('button', { type: 'button', 'aria-pressed': 'true', 'data-filter': `${key}:${q[key]}`, onClick: () => K.setQuery({ [key]: null }) }, label + ' ×'))));
+/** The cut: what is live or what has ended, then its kinds and its repository. What it asks for is on Needs you's head. */
+function cut(q) {
+    const done = q.show === 'finished';
+    const mine = K.items.filter((it) => (done ? ended(it) : groupOf(it) !== 'finished'));
+    const extra = [q.in ? ['in', `part of ${q.in}`] : null, q.has ? ['has', 'has a PR'] : null, q.asks && done ? ['asks', q.asks] : null, q.q && !done ? ['q', `“${q.q}”`] : null].filter(Boolean);
+    const keep = { at: null, ask: null, open: null };
+    const repo = h('select', { class: 'k-select', 'data-k': 'filter-repo', 'aria-label': 'Repository', onChange: () => K.setQuery({ repo: repo.value || null }) }, h('option', { value: '', text: 'every repository' }), D.meta.repos.map((r) => h('option', { value: r, text: r, selected: q.repo === r })));
+    return h('div', { class: 'a-cut', 'data-k': 'cut' },
+        h('div', { class: 'a-views' }, h('a', { href: workHref({ ...keep, show: null }), 'data-k': 'show-now', 'aria-current': done ? null : 'true', text: 'Now' }),
+            h('a', { href: workHref({ ...keep, asks: null, show: 'finished' }), 'data-k': 'show-finished', 'aria-current': done ? 'true' : null }, 'Finished', h('span', { class: 'k-count', text: K.items.filter(ended).length }))),
+        ui.filterBar({ value: q, facets: [{ key: 'kind', options: KINDS.map(([k]) => ({ value: k, label: K.word(k === 'review' ? 'pr' : k, 2), count: mine.filter((it) => kindOf(it) === k).length })) }] }),
+        repo,
+        extra.map(([key, label]) => h('div', { class: 'k-filter' }, h('button', { type: 'button', 'aria-pressed': 'true', 'data-filter': `${key}:${q[key]}`, onClick: () => K.setQuery({ [key]: null }) }, label + ' ×'))),
+        FILTERS.some((k) => q[k]) ? h('a', { class: 'k-link', href: workHref({ ...keep, ...Object.fromEntries(FILTERS.map((k) => [k, null])) }), 'data-k': 'clear-filters', text: 'Clear' }) : null,
+        done ? findBox(q) : null,
+        h('span', { class: 'a-legend', 'data-k': 'legend', title: "A public ticket follows the tracker's words, which a stranger may have written.", text: 'No word: a public ticket, can push' }));
+}
+/** Finished, cut by words in a title or a result. The address follows as you type, so a row's link keeps it. */
+function findBox(q) {
+    const input = h('input', { class: 'k-input a-find', type: 'search', 'data-k': 'find', placeholder: 'Find in titles and results', 'aria-label': 'Find in titles and results', autocomplete: 'off' });
+    input.value = q.q || '';
+    input.addEventListener('input', () => {
+        const caret = input.selectionStart;
+        history.replaceState(null, '', location.pathname + location.search + workHref({ q: input.value }));
+        K.render({ keep: true });
+        const now = document.querySelector('[data-k="find"]');
+        now.focus();
+        now.setSelectionRange(caret, caret);
+    });
+    return input;
 }
 
 /** One ask, a link of its own: its verb, what it says, how long it has waited. It opens the piece at that ask. */
 const askLine = (a, id, chosenAsk) => h('a', { class: 'k-ask', href: workHref({ at: id, ask: a.id }), 'data-attn': a.reason, 'data-uid': a.uid || 'workspace', 'data-severity': a.severity, 'data-on': chosenAsk === a.id ? 'true' : null },
     h('span', { class: 'a-verb' }, ui.chip(a.verb, { failed: 'failed', waiting: 'blocked' }[a.severity] || 'stopped')), h('span', { class: 'k-truncate' }, K.rich(a.text)), h('span', { class: 'k-age', text: fmt.age(a.since) }));
-/** A piece's row: its line, its walls in columns, then its asks. */
+const where = (it) => it.kind === 'epic' || it.kind === 'pr' ? '' : [it.prs.length ? it.prs.map((p) => p.ref).join(' ') : it.repos.join(' '), it.parent ? 'in ' + it.parent : it.raw.filed ? 'from ' + it.raw.filed.from : null].filter(Boolean).join(' · ');
+const invented = (it) => (it.invented ? ui.chip('invented', 'invented', { title: 'invented for this study' }) : null);
+/** A piece's row: one line, and its asks or its result under it. How long it has waited is beside each ask. */
 function pieceRow(it, q) {
-    const w = walls(it);
-    const pr = it.kind !== 'pr' && it.prs.length === 1 ? it.prs[0].ref : it.prs.length > 1 ? `${it.prs.length} PRs` : null;
-    const state = stateWords(it);
-    const where = [it.repos.join(' '), it.parent ? 'in ' + it.parent : null].filter(Boolean).join(' · ');
-    return h('div', { class: 'k-row k-row-asks', 'data-item': it.uid, 'data-kind': it.kind },
+    const g = groupOf(it);
+    const asks = it.attention.length > 0;
+    const came = g === 'new' || (ended(it) && it.state !== 'failed' && asks); // what ended with an ask open still says what came of it
+    const state = g === 'needs' && it.kind !== 'pr' ? '' : stateWords(it);
+    return h('div', { class: 'k-row k-row-asks' + (g === 'new' && unread(it) ? ' a-new' : ''), 'data-item': it.uid, 'data-kind': it.kind, 'data-group': g },
         h('a', { class: 'a-main', href: workHref({ at: it.uid, ask: null }), 'data-uid': it.uid, 'data-kind': it.kind, 'data-state': it.state },
-            h('span', { class: 'a-line1' }, ui.stateDot(shownState(it)), h('span', { class: 'k-ref', text: it.ref }), h('span', { class: 'k-title' }, K.rich(it.title)),
-                it.invented ? ui.chip('invented', 'invented', { title: 'invented for this study' }) : null, unread(it) ? ui.chip('new', 'accent', { title: 'A review you have not read' }) : null, pr ? h('span', { class: 'a-state k-mono', text: pr }) : null,
-                state ? h('span', { class: 'a-state', 'data-k': 'state-words', text: state }) : null, h('span', { class: 'k-age', text: fmt.age(it.since) })),
-            h('span', { class: 'a-walls' }, h('span', { class: 'a-in', title: it.parent ? 'part of ' + it.parent : null, text: it.parent ? 'in ' + it.parent : it.raw.filed ? 'from ' + it.raw.filed.from : '' }), h('span', { text: w.words }), h('span', { class: w.writes === 'can push' ? 'a-strong' : null, text: w.writes }),
-                h('span', { title: w.back ? it.schedule.text : where }, w.back ? [h('span', { class: 'a-long', text: w.back.long }), h('span', { class: 'a-short', text: w.back.short })] : it.repos.join(' ')), h('span', { text: it.cost ? fmt.usd(it.cost) : '' }))),
-        it.attention.length ? h('div', { class: 'k-asks a-asks' }, it.attention.map((a) => askLine(a, it.uid, q.at === it.uid ? q.ask : null))) : null);
+            ui.stateDot(shownState(it)), h('span', { class: 'k-ref', text: it.ref }), h('span', { class: 'k-title' }, K.rich(it.title)), invented(it),
+            trust(it), state ? h('span', { class: 'a-meta', 'data-k': 'state-words', title: state, text: state }) : null,
+            where(it) ? h('span', { class: 'a-meta a-where', title: where(it), text: where(it) }) : null, g === 'needs' ? null : h('span', { class: 'k-age', text: fmt.age(it.since) })),
+        came ? h('a', { class: 'a-result', href: workHref({ at: it.uid, ask: null }), title: outcome(it), tabindex: '-1' }, K.rich(outcome(it))) : null,
+        asks ? h('div', { class: 'k-asks a-asks' }, it.attention.map((a) => askLine(a, it.uid, q.at === it.uid ? q.ask : null))) : null);
 }
 /** An ask about no piece of work: canopy itself has the trouble, and the row says so. */
 const looseRow = (a, id, q) => h('div', { class: 'k-row k-row-asks', 'data-item': id },
-    h('a', { class: 'a-main', href: workHref({ at: id, ask: null }), 'data-uid': 'workspace' }, h('span', { class: 'a-line1' }, ui.stateDot('queued'), h('span', { class: 'k-ref', text: 'canopy' }), h('span', { class: 'k-title', text: a.reason === 'repo_missing' ? `${a.raw.repo} has no clone` : a.text }), h('span', { class: 'a-state', text: 'no piece of work' }), h('span', { class: 'k-age', text: fmt.age(a.since) }))),
+    h('a', { class: 'a-main', href: workHref({ at: id, ask: null }), 'data-uid': 'workspace' }, ui.stateDot('queued'), h('span', { class: 'k-ref', text: 'canopy' }), h('span', { class: 'k-title', text: a.reason === 'repo_missing' ? `${a.raw.repo} has no clone` : a.text }), h('span', { class: 'a-meta', text: 'no piece of work' })),
     h('div', { class: 'k-asks a-asks' }, askLine(a, id, q.at === id ? q.ask : null)));
 
 const lastAt = { id: null, index: -1 };
-let jumpTo = null; // the group just unfolded, brought into view once the list is drawn
+let unfolded = []; // the groups the address had open at the last draw: one it adds is brought into view
+const NEW_SHOWN = 3;
 function workPage({ query: q }) {
-    markRead(q.at);
-    const filtered = FILTERS.some((k) => q[k]);
-    const rowsOf = Object.fromEntries(GROUPS.map(([g]) => [g, g === 'needs' ? needing() : K.items.filter((it) => groupOf(it) === g).map((it) => ({ id: it.uid, it }))]));
-    rowsOf.back.sort((a, b) => Date.parse(a.it.schedule.due || 0) - Date.parse(b.it.schedule.due || 0));
-    rowsOf.ended.sort((a, b) => unread(b.it) - unread(a.it));
-    for (const g of Object.keys(rowsOf)) rowsOf[g] = rowsOf[g].filter((r) => passes(r, q));
+    if (q.show === 'ended') q.show = 'finished';
+    const page = (...rest) => h('div', { class: 'k-page a-work', 'data-k': 'work' }, handBox(), cut(q), rest);
+    if (q.show === 'finished') { unfolded = []; return page(finished(q)); }
 
     // Settling the last ask of the chosen piece moves it out of Needs you: the one that took its place is chosen.
-    const ids = rowsOf.needs.map((r) => r.id);
+    let needs = steady(needing()).filter((r) => passes(r, q));
     let at = q.at || null;
-    if (at && at === lastAt.id && lastAt.index >= 0 && !ids.includes(at) && ids.length) {
-        at = ids[Math.min(lastAt.index, ids.length - 1)];
+    const gone = at && at === lastAt.id && lastAt.index >= 0 && !needs.some((r) => r.id === at) && needs.length;
+    if (gone) {
+        at = needs[Math.min(lastAt.index, needs.length - 1)].id;
         history.replaceState(null, '', location.pathname + location.search + workHref({ at, ask: null }));
         q = K.where().query;
     }
-    Object.assign(lastAt, { id: at, index: ids.indexOf(at) });
+    markRead(at);
+    needs = steady(needing()).filter((r) => passes(r, q));
+    Object.assign(lastAt, { id: at, index: needs.findIndex((r) => r.id === at) });
+
+    const filtered = FILTERS.some((k) => q[k]);
+    const inGroup = (g) => K.items.filter((it) => groupOf(it) === g).map((it) => ({ id: it.uid, it })).filter((r) => passes(r, q));
+    const rowsOf = Object.fromEntries(GROUPS.map(([g]) => [g, g === 'needs' ? needs : inGroup(g)]));
+    rowsOf.scheduled.sort((a, b) => Date.parse(a.it.schedule.due || 0) - Date.parse(b.it.schedule.due || 0));
+    // The ones that wait on you first, then on canopy: those are the ones somebody here can move.
+    const turn = (r) => ['on you', 'on canopy'].findIndex((w) => stateWords(r.it).startsWith(w)) + 1 || 3;
+    rowsOf.stalled.sort((a, b) => turn(a) - turn(b));
 
     // Only Needs you is open, unless the address opens more, a filter is on, or the chosen piece is inside.
-    const opened = new Set(['needs', ...(q.open || '').split('.').filter(Boolean)]);
+    const asked = (q.open || '').split('.').filter(Boolean);
+    const opened = new Set(['needs', 'new', ...asked]);
+    const jumpTo = asked.find((g) => !unfolded.includes(g));
+    unfolded = asked;
     if (filtered) GROUPS.forEach(([g]) => opened.add(g));
     if (at) GROUPS.forEach(([g]) => rowsOf[g].some((r) => r.id === at) && opened.add(g));
     if (!GROUPS.some(([g]) => opened.has(g) && rowsOf[g].length)) opened.add(GROUPS.find(([g]) => rowsOf[g].length)?.[0]);
 
     const heads = [];
     const entries = [];
-    const feet = [];
     for (const [g, label] of GROUPS) {
-        const rows = rowsOf[g];
-        if (!rows.length && (filtered || g !== 'needs')) continue;
-        const all = g !== 'ended' || q.show === 'ended' || rows.length <= 9;
-        const shown = all ? rows : rows.filter((r, i) => i < 8 || r.id === at);
-        const head = groupHead({ g, label, rows, open: opened.has(g), filtered, q });
-        if (!opened.has(g)) { feet.push(head); continue; }
-        heads.push(head);
-        entries.push({ head: label }, ...shown.map((r) => ({ id: r.id, row: () => (r.it ? pieceRow(r.it, q) : looseRow(r.ask, r.id, q)) })));
-        if (shown.length && !all) { heads.push(h('a', { class: 'k-group-head a-more', href: workHref({ show: 'ended', open: [...opened].filter((x) => x && x !== 'needs').join('.') }), 'data-k': 'show-all', text: `Show all ${rows.length}` })); entries.push({ head: 'more' }); }
+        const all = rowsOf[g];
+        if (!opened.has(g) || (!all.length && (filtered || g !== 'needs'))) continue;
+        const rows = g === 'new' ? all.filter((r, i) => i < NEW_SHOWN || r.id === at) : all;
+        heads.push(groupHead({ g, label, rows: all, filtered, q }));
+        entries.push({ head: label }, ...rows.map((r) => ({ id: r.id, row: () => (r.it ? pieceRow(r.it, q) : looseRow(r.ask, r.id, q)) })));
     }
-    const split = ui.split({ rows: entries, selected: at || entries.find((e) => e.id)?.id, detail: (id) => pane(id, q.ask), empty: 'No piece of work passes these filters.' });
+    const split = ui.split({ rows: entries, selected: (entries.find((e) => e.id && e.id === at) || (!at && rowsOf[asked.at(-1)]?.[0]) || entries.find((e) => e.id))?.id, detail: (id) => pane(id, q.ask), empty: 'Nothing here passes these filters. Finished may hold more.' });
+    const list = split.querySelector('[data-k="split-list"]');
+    if (!list) return page(split);
     // The kit's group heads are plain text: put this model's links in their place, in order.
-    split.querySelectorAll('[data-k="split-list"] .k-group-head').forEach((el, i) => el.replaceWith(heads[i]));
-    if (feet.length) split.querySelector('[data-k="split-list"]')?.append(h('div', { class: 'a-feet' }, feet));
+    list.querySelectorAll('.k-group-head').forEach((el, i) => el.replaceWith(heads[i]));
+    // What is new to read stands under the part that scrolls, with what has stalled and the count of the rest.
+    const fresh = [...list.querySelectorAll('[data-group="new"]')];
+    list.append(h('div', { class: 'a-feet', 'data-k': 'feet' }, fresh, filtered ? null : stalledFoot(rowsOf.stalled, opened.has('stalled'), q), restLine(rowsOf, opened, filtered, q)));
     if (jumpTo) {
-        const head = split.querySelector(`[data-k="split-list"] [data-group="${jumpTo}"][data-open="true"]`);
+        const head = list.querySelector(`.k-split-scroll [data-head="${jumpTo}"]`);
         queueMicrotask(() => { if (head?.isConnected) head.closest('.k-split-scroll').scrollTop = head.offsetTop; });
-        jumpTo = null;
     }
-    return h('div', { class: 'k-page a-work', 'data-k': 'work' },
-        h('div', { class: 'k-inline' }, h('h1', { 'data-k': 'page-title', style: 'font-size:20px;font-weight:600;letter-spacing:-0.025em', text: 'Work' }), h('span', { class: 'k-muted', style: 'font-size:13px', text: "Everything you handed canopy, and everything it asks you. Any of it may read strangers' words once it runs." }),
-            filtered ? h('a', { class: 'k-link', style: 'margin-left:auto;font-size:13px', href: '#/work', 'data-k': 'clear-filters', text: 'Clear the filters' }) : null),
-        handBox(), filters(q),
-        q.kind === 'review' ? h('p', { class: 'a-sentence' }, 'One piece for each PR you asked canopy to review. ', h('a', { class: 'k-link', href: '#/loop/runs?kind=review', text: `All ${K.reviews.length} reviews, the loop's own included` })) : null,
-        split);
+    return page(q.kind === 'review' ? h('p', { class: 'a-sentence' }, 'One piece for each PR you asked canopy to review. ', h('a', { class: 'k-link', href: '#/loop/runs?kind=review', text: `All ${K.reviews.length} reviews, the loop's own included` })) : null, split);
 }
-/** A group's head: folds and unfolds it, says what is inside while it is folded, and which of its kin sit elsewhere. */
-function groupHead({ g, label, rows, open, filtered, q }) {
-    const inNeeds = K.items.filter((it) => it.attention.length && (g === 'working' ? liveRun(it) : g === 'back' ? it.schedule : false)).map((it) => it.ref + ', in Needs you');
-    const up = g === 'back' ? K.items.filter((it) => it.schedule && groupOf(it) === 'working').map((it) => it.ref + ', working') : [];
-    const kin = filtered ? [] : [...inNeeds, ...up];
-    const fresh = g === 'ended' ? rows.filter((r) => unread(r.it)).length : 0;
-    const inside = [open ? null : rows.slice(0, 6).map((r) => r.it.ref).join('  ') + (rows.length > 6 ? `  and ${rows.length - 6} more` : ''), kin.length ? `also ${kin.join('; ')}` : null].filter(Boolean).join('  ·  ');
-    const body = [h('span', { class: 'k-label', text: label }), h('span', { class: 'k-count', text: rows.length }), fresh ? ui.chip(`${fresh} new to read`, 'accent') : null, g === 'needs' && !rows.length ? h('span', { class: 'k-muted', style: 'font-size:12.5px', text: 'Nothing needs you.' }) : null, h('span', { class: 'a-inside k-truncate', title: inside, text: inside })];
-    if (g === 'needs' || filtered) return h('div', { class: 'k-group-head a-head', 'data-group': g }, body);
-    const chosenInside = rows.some((r) => r.id === q.at);
+/** The address that folds or unfolds a group, dropping the choice of a piece inside one that folds. */
+function foldHref(g, open, rows, q) {
     const next = (q.open || '').split('.').filter((x) => x && x !== g).concat(open ? [] : [g]).join('.');
-    return h('a', { class: 'k-group-head a-head', href: workHref({ open: next, show: g === 'ended' ? null : q.show, ...(open && chosenInside ? { at: null, ask: null } : {}) }), 'data-group': g, 'data-open': String(open), 'aria-expanded': String(open), onClick: () => (jumpTo = open ? null : g) }, ui.icon('chevron-right', true), body);
+    return workHref({ open: next, ...(open && rows.some((r) => r.id === q.at) ? { at: null, ask: null } : {}) });
+}
+/** A group's head in the list. Needs you's cuts by what is asked; the others fold, and name their kin that sit elsewhere. */
+function groupHead({ g, label, rows, filtered, q }) {
+    const count = [h('span', { class: 'k-label', text: label }), h('span', { class: 'k-count', text: rows.length })];
+    if (g === 'needs') {
+        const asked = ASKS.map(([name]) => ({ value: name, label: name, count: K.attention.filter((a) => asksFor(a, name) && passes(a.uid ? { it: K.byUid(a.uid) } : { ask: a }, { ...q, asks: null }) && (!a.uid || groupOf(K.byUid(a.uid)) === 'needs')).length })).filter((o) => o.count || q.asks === o.value);
+        return h('div', { class: 'k-group-head a-head', 'data-group': g, 'data-head': g }, count, rows.length ? null : h('span', { class: 'k-muted', style: 'font-size:12.5px', text: filtered ? '' : 'Nothing needs you.' }), asked.length ? h('div', { class: 'a-asks-by' }, ui.filterBar({ value: q, facets: [{ key: 'asks', options: asked }] })) : null);
+    }
+    if (g === 'new') return h('div', { class: 'k-group-head a-head', 'data-group': g, 'data-head': g, title: 'Ended in the last 24 hours and not opened since. The demo keeps a read mark for reviews alone, so for the rest this is the model’s.' }, count, rows.length > NEW_SHOWN ? h('a', { class: 'k-link', href: workHref({ show: 'finished', at: null, ask: null, open: null }), text: `${rows.length - NEW_SHOWN} more in Finished` }) : null);
+    const kin = filtered ? [] : K.items.filter((it) => groupOf(it) !== g && (g === 'working' ? liveRun(it) : g === 'scheduled' ? it.schedule && !ended(it) : false)).map((it) => `${it.ref}, ${groupOf(it) === 'needs' ? 'in Needs you' : 'working'}`);
+    const inside = kin.length ? 'also ' + kin.join('; ') : '';
+    const body = [ui.icon('chevron-right', true), count, h('span', { class: 'a-inside k-truncate', title: inside, text: inside })];
+    return filtered ? h('div', { class: 'k-group-head a-head', 'data-group': g, 'data-head': g }, body.slice(1)) : h('a', { class: 'k-group-head a-head', href: foldHref(g, true, rows, q), 'data-group': g, 'data-head': g, 'data-open': 'true', 'aria-expanded': 'true' }, body);
+}
+/** What nobody has moved for a week, and whose turn it is: a line of its own, always in sight. */
+function stalledFoot(rows, open, q) {
+    if (!rows.length) return null;
+    const turns = new Map();
+    for (const r of rows) {
+        const said = /^on ([^:]+)/.exec(stateWords(r.it))?.[1];
+        const who = !said || said === 'the next tick' ? 'canopy' : said;
+        turns.set(who, (turns.get(who) || 0) + 1);
+    }
+    return h('a', { class: 'k-group-head a-head', href: foldHref('stalled', open, rows, q), 'data-k': 'stalled', 'data-open': String(open), 'aria-expanded': String(open) },
+        ui.icon('chevron-right', true), h('span', { class: 'k-label', text: 'Stalled' }), ui.chip(rows.length, 'blocked'), h('span', { class: 'a-inside k-truncate', text: `nothing moved for a week: ${[...turns].map(([who, n]) => `${n} on ${who}`).join(', ')}` }));
+}
+/** The groups that ask nothing of you, as one line of counts; the last leads to what has ended. */
+function restLine(rowsOf, opened, filtered, q) {
+    const over = K.items.filter((it) => ended(it) && passes({ it }, { ...q, asks: null })).length;
+    return h('div', { class: 'a-line', 'data-k': 'rest' },
+        filtered ? null : GROUPS.slice(3).filter(([g]) => rowsOf[g].length).map(([g, label]) => h('a', { href: foldHref(g, opened.has(g), rowsOf[g], q), 'data-fold': g, 'aria-expanded': String(opened.has(g)) }, label, h('span', { class: 'k-count', text: rowsOf[g].length }))),
+        h('a', { href: workHref({ show: 'finished', asks: null, at: null, ask: null, open: null }), 'data-k': 'to-finished' }, 'Finished', h('span', { class: 'k-count', text: over }), ui.icon('chevron-right', true)));
+}
+
+const SPANS = [['Today', DAY], ['The past week', 7 * DAY], ['The past month', 30 * DAY], ['Earlier', Infinity]];
+/** What ended, newest first, with what came of each. The whole width until a piece is chosen, then beside its page. */
+function finished(q) {
+    markRead(q.at);
+    const rows = K.items.filter((it) => ended(it) && passes({ it }, q)).sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
+    if (!rows.length) return ui.panel(null, ui.empty('Nothing that ended passes these filters.'));
+    const spanOf = (it) => SPANS.find(([, most]) => ageMs(it) < most)[0];
+    const groups = SPANS.map(([label]) => [label, rows.filter((it) => spanOf(it) === label)]).filter(([, of]) => of.length);
+    if (q.at) {
+        const split = ui.split({ rows: groups.flatMap(([label, of]) => [{ head: label, count: of.length }, ...of.map((it) => ({ id: it.uid, row: () => endedRow(it, true) }))]), selected: q.at, detail: (id) => pane(id, q.ask) });
+        split.querySelector('.k-group-head').append(h('a', { class: 'k-link', style: 'margin-left:auto;font-size:12px', href: workHref({ at: null, ask: null }), 'data-k': 'full-width', text: 'Whole width' }));
+        return split;
+    }
+    return h('section', { class: 'k-panel k-panel-flush a-ended', 'data-k': 'finished' }, h('div', { class: 'k-list' }, groups.map(([label, of]) => [h('div', { class: 'k-group-head' }, h('span', { class: 'k-label', text: label }), h('span', { class: 'k-count', text: of.length })), of.map((it) => endedRow(it))])));
+}
+function endedRow(it, narrow) {
+    const attrs = { class: 'a-main', href: workHref({ at: it.uid, ask: null }), 'data-uid': it.uid, 'data-kind': it.kind, 'data-state': it.state };
+    const title = [unread(it) ? [ui.chip('new', 'accent'), ' '] : null, K.rich(it.title), it.invented ? [' ', invented(it)] : null];
+    const dot = ui.stateDot(shownState(it));
+    const ref = h('span', { class: 'k-ref', text: it.ref });
+    const box = { class: 'k-row k-row-asks' + (unread(it) ? ' a-new' : ''), 'data-item': it.uid };
+    if (narrow) return h('div', box, h('a', attrs, dot, ref, h('span', { class: 'k-title' }, title), trust(it), h('span', { class: 'a-meta', text: how(it) }), h('span', { class: 'k-age', text: fmt.age(it.since) })), h('a', { class: 'a-result', href: attrs.href, tabindex: '-1', title: outcome(it) }, K.rich(outcome(it))));
+    return h('div', box, h('a', attrs, dot, ref, h('span', { class: 'k-title a-titled' }, h('span', {}, title), trust(it)), h('span', { class: 'a-came', title: outcome(it) }, K.rich(outcome(it))), h('span', { class: 'a-dim a-repo', title: where(it), text: where(it) }), h('span', { class: 'a-dim', text: how(it) }), h('span', { class: 'a-num a-cost', text: it.cost ? fmt.usd(it.cost) : '' }), h('span', { class: 'a-num', text: fmt.age(it.since) })));
 }
 
 // ---- 5. One page for one piece, whole at its address and beside the list. -----------------------------------------
 /** Its open asks, each with its control; the one you came for is first. */
 function needs(uid, ask) {
     const open = K.attentionOf(uid).slice().sort((a, b) => (b.id === ask) - (a.id === ask));
-    return open.length ? h('div', { 'data-k': 'needs' }, open.map(ui.need)) : null;
+    return open.length ? h('div', { 'data-k': 'needs' }, open.map(needCard)) : null;
+}
+/** The kit's card, and for a failed task, whose ask is this model's own, the two ways out of it. */
+function needCard(a) {
+    const card = ui.need(a);
+    if (!a.model) return card;
+    card.querySelector('.k-need-head').append(ui.chip("the study's own: canopy raises nothing for a failed task", 'invented'));
+    card.querySelector('.k-need-actions').prepend(ui.button({ label: 'Run again', act: 'run-again', tone: 'primary', onClick: () => K.act.advise(a.uid, 'Run it again.') }), ui.button({ label: 'Dismiss', act: 'dismiss', onClick: () => K.act.dismiss(a.id) }));
+    return card;
+}
+/** Why a stalled ticket has not moved, as far as the journal says, and the one thing that would move it. */
+function stuck(it) {
+    const plan = planWaits(it);
+    const ran = it.runs[0];
+    const pr = it.prs[0]?.ref;
+    const spent = (it.raw.limits || []).find((l) => l.runs >= l.limit + l.granted);
+    const more = spent && granted.has(it.uid);
+    const seen = K.decisions.some((x) => x.uid === it.uid) ? '' : ` No tick recorded a decision about it; the last, tick ${D.tick.tick.id}, was ${fmt.age(D.tick.tick.started_at)} ago.`;
+    const act = (label, onClick, name) => ui.button({ label, act: name, tone: 'primary', size: 'sm', onClick });
+    const [say, control] = plan ? [`Run ${ran.raw.id} wrote feedback plan ${plan.id} for ${pr}, and canopy changes nothing there until you approve it.`, act('Approve the plan', () => K.act.advise(it.uid, `Address every item of feedback plan ${plan.id}, as it proposes.`), 'approve-feedback')]
+        : spent ? [`It has had ${spent.runs} of ${spent.limit + spent.granted + (more ? 1 : 0)} ${spent.kind} runs in ${spent.repo}${more ? ', so canopy may answer the reviewer once more.' : ', so if the reviewer asks for a change, canopy may not start one.'}`, more ? null : act(`Allow one more ${spent.kind}`, () => { granted.add(it.uid); sessionStorage.setItem(GRANTED, JSON.stringify([...granted])); K.render({ keep: true }); K.toast(`${it.ref} may have one more ${spent.kind}.`); }, 'grant')]
+        : /^on canopy/.test(stateWords(it)) ? [`${ran ? `Its last run, ${ran.raw.id}, ended ${fmt.age(ran.ended)} ago.` : 'The journal has no run of it.'}${seen} So the journal does not say why.`, act('Ask canopy to go on', () => K.act.advise(it.uid, 'Go on with this, or say what holds it.'), 'nudge')]
+        : [`canopy has nothing to do until somebody reviews ${pr}.`, it.prs[0] ? ui.button({ label: 'Open ' + pr, size: 'sm', href: K.href(it.prs[0].uid) }) : null];
+    return [h('p', { text: say + (/^on canopy/.test(stateWords(it)) ? '' : seen) }), plan ? h('p', { class: 'k-muted', style: 'font-size:12.5px', text: "canopy lists such a plan as an ask each tick. The demo's list leaves this one out, so it is here and not in Needs you." }) : null, control ? h('div', { class: 'k-need-actions', 'data-k': 'unstick' }, control) : null];
 }
 /** Why it is where it is: the newest decision or hold, or what it waits on when nobody decided anything. */
 function why(uid) {
     const it = K.byUid(uid);
     const d = K.decisions.find((x) => x.uid === uid);
-    const words = ['else', 'back'].includes(groupOf(it)) ? stateWords(it) : null;
-    if (!d && !words) return null;
-    return ui.panel({ title: 'Why it is where it is', flush: !!d, k: 'why' }, d ? h('div', { class: 'k-list' }, ui.decisionRow(d)) : h('p', { text: words === 'resting' ? `Resting between two runs. ${it.schedule.text.replace(/^./, (c) => c.toUpperCase())}; next ${fmt.until(it.schedule.due)}.` : `It waits ${words}.` }));
+    const g = groupOf(it);
+    const say = g === 'stalled' ? `Nothing has moved for ${fmt.age(it.since)}. It waits ${stateWords(it)}.` : g === 'queued' ? `It waits ${stateWords(it)}.` : g === 'scheduled' ? `Resting between two runs. ${it.schedule.text.replace(/^./, (c) => c.toUpperCase())}${it.schedule.due ? `; next ${fmt.until(it.schedule.due)}` : ''}.` : null;
+    if (!d && !say) return null;
+    return ui.panel({ title: 'Why it is where it is', flush: !!d, k: 'why' }, say ? h('p', { style: d ? 'padding:10px 14px' : null, text: say }) : null, g === 'stalled' ? (d ? h('div', { style: 'padding:0 14px 10px' }, stuck(it)) : stuck(it)) : null, d ? h('div', { class: 'k-list' }, ui.decisionRow(d)) : null);
 }
 const SEND = {
     ticket: 'Send wakes the loop: the next tick reads it.', task: 'Send runs this task again with your words.', epic: 'Send goes to its planner, which revises the plan.', chore: 'Send leaves a standing note, read on every run.',
@@ -481,16 +741,17 @@ function nextUp(uid) {
 /** What came out of it. The kit draws an exploration from its brief, which one handed over just now does not have yet. */
 const cameOut = (uid) => {
     const it = K.byUid(uid);
+    if (it.kind === 'ticket' && ended(it)) return ui.panel({ title: 'What came of it', k: 'outcome' }, h('p', {}, K.rich(outcome(it))));
     return it.kind === 'exploration' && !it.raw.brief ? ui.panel({ title: 'The brief', k: 'brief' }, ui.empty('No brief yet: its first round writes one.')) : part.children(uid);
 };
 const partsOf = (it, ask) => {
-    const top = [(uid) => wallsSentence(K.byUid(uid)), (uid) => needs(uid, ask), why, cameOut];
+    const top = [(uid) => wallsSentence(K.byUid(uid)), (uid) => needs(uid, ask), why, it.state === 'failed' && it.attention.length ? null : cameOut].filter(Boolean);
     return it.kind === 'exploration' ? top : [...top, 'about', conversation];
 };
 /** The kit's state chip, put right where this model's word for the state differs. */
 function stated(el, it) {
-    const own = it.state === 'working' && !liveRun(it) ? ui.stateChip('waiting') : it.schedule && it.state === 'queued' ? (it.attention.length ? ui.stateChip('needs-you') : ui.chip('resting', 'stopped')) : null;
-    if (own) el.querySelectorAll('.k-detail-head .k-eyebrow > .k-chip, [data-part="facts"] .k-chip').forEach((c) => c.textContent === it.state && c.replaceWith(own.cloneNode(true)));
+    const own = planWaits(it) ? ui.stateChip('needs-you') : ended(it) && it.state === 'needs-you' ? ui.stateChip('done') : it.state === 'working' && !liveRun(it) ? ui.stateChip('waiting') : it.schedule && it.state === 'queued' ? (it.attention.length ? ui.stateChip('needs-you') : ui.chip('resting', 'stopped')) : null;
+    if (own) el.querySelectorAll('.k-detail-head .k-eyebrow > .k-chip, [data-part="facts"] .k-chip').forEach((c) => c.textContent === ui.stateChip(it.state).textContent && c.replaceWith(own.cloneNode(true)));
     return el;
 }
 /** The page of one piece at its own address. */
@@ -512,7 +773,7 @@ function pane(id, ask) {
     if (id.startsWith('loop:')) {
         const a = K.attention.find((x) => 'loop:' + x.id === id);
         return [h('div', { class: 'k-detail-head' }, h('div', { class: 'k-eyebrow' }, ui.chip('canopy', 'kind'), h('span', { text: 'about no piece of work' }), h('a', { class: 'k-link', style: 'margin-left:auto', href: '#/loop/machine', text: 'Open the machine' })), h('h2', { text: a.reason === 'repo_missing' ? `${a.raw.repo} has no clone` : a.text })),
-            ui.need(a), a.raw.repo ? ui.panel({ title: `What waits on ${a.raw.repo}`, flush: true }, ui.list(K.items.filter((it) => it.kind === 'task' && groupOf(it) === 'else' && it.repos.includes(a.raw.repo)).map((it) => ui.row(it, { href: workHref({ at: it.uid, ask: null }) })), 'Nothing in the list.')) : null];
+            ui.need(a), a.raw.repo ? ui.panel({ title: `What waits on ${a.raw.repo}`, flush: true }, ui.list(K.items.filter((it) => it.kind === 'task' && groupOf(it) === 'queued' && it.repos.includes(a.raw.repo)).map((it) => ui.row(it, { href: workHref({ at: it.uid, ask: null }) })), 'Nothing in the list.')) : null];
     }
     const it = K.byUid(id);
     return stated(h('div', { class: 'k-stack', 'data-k': 'view', 'data-view': 'item', 'data-uid': id }, part.head(id, { pane: true }), partsOf(it, ask).map((p) => (typeof p === 'function' ? p(id) : part[p](id)))), it);
@@ -567,8 +828,14 @@ function guidePage() {
     const rows = [['ticket', 'ABC-102', "the tracker's", 'can push', 'no'], ['task', 'task:4', 'yours', 'can push', 'no'], ['epic', 'epic:1', 'yours', 'its parts push', 'no'], ['chore', 'chore:deps', 'yours', 'never pushes', 'on its schedule'], ['review', 'api#14', 'yours', 'never pushes', 'no'], ['exploration (invented)', 'exploration:2', 'yours', 'never pushes', 'a round a day, until it concludes']];
     return pageOf(ui.pageHead({ title: 'Guide', sub: "A stub: the operator's documentation lives here in canopy. This much of it the model needs." }),
         ui.panel({ title: 'The kinds of work, and what each may do while you sleep', flush: true }, h('table', { class: 'k-table' }, h('thead', {}, h('tr', {}, ['Kind', 'Written as', 'Whose words', 'Pushes code', 'Comes back'].map((t) => h('th', { text: t })))), h('tbody', {}, rows.map((r) => h('tr', {}, r.map((c, i) => h('td', { class: i === 1 ? 'k-mono' : null, text: c }))))))),
-        ui.panel('And the rest', h('p', { text: 'An ask is one thing a piece of work wants from you. A run is one agent at work on a piece, and lives inside it. Every kind reads words that strangers wrote once it runs, so what differs is whose words it follows and whether it can push.' })));
+        ui.panel('And the rest', h('p', { text: "On the list, a row says whether it can push, and in a wide list whose words it follows, unless it is a public ticket, which can push and follows the tracker's. Its page always says both." }), h('p', { text: 'An ask is one thing a piece of work wants from you. A run is one agent at work on a piece, and lives inside it. Every kind reads words that strangers wrote once it runs, so what differs is whose words it follows and whether it can push.' })));
 }
+
+// The palette finds a finished piece by its result too: "flavor" finds task:5. The kit reads an item's text, so the
+// result is put after it while the palette is open.
+const { open: openPalette, close: closePalette } = K.palette;
+K.palette.open = () => { if (!K.palette.el) for (const it of K.items) if (ended(it)) { it.own = it.text; it.text += ' ' + outcome(it); } openPalette(); };
+K.palette.close = () => { for (const it of K.items) if (it.own != null) { it.text = it.own; delete it.own; } closePalette(); };
 
 // ---- 7. Routes, today's addresses among them. ---------------------------------------------------------------------
 const go = (to) => (params) => { const next = typeof to === 'function' ? to(params) : to; queueMicrotask(() => location.replace(next)); return pageOf(ui.empty('Moved to Work.')); };
@@ -589,7 +856,8 @@ K.router({
     '#/reports/:page': ({ page }) => reportsPage(page),
     '#/settings': () => view.settings(),
     '#/guide': guidePage,
-    '#/attention': go(({ query }) => { const a = K.attention.find((x) => x.id === query.item); return a ? '#/work?at=' + encodeURIComponent(a.uid || 'loop:' + a.id) : '#/work'; }), '#/tickets': go('#/work?kind=ticket'), '#/tasks': go('#/work?kind=task'), '#/epics': go('#/work?kind=epic'), '#/chores': go('#/work?kind=chore'),
+    '#/attention': go(({ query }) => { const a = K.attention.find((x) => x.id === query.item); return a ? '#/work?at=' + encodeURIComponent(a.uid || 'loop:' + a.id) : '#/work'; }), '#/tickets': go(({ query }) => '#/work?' + new URLSearchParams({ kind: 'ticket', ...(query.show === 'done' ? { show: 'finished' } : {}), ...(query.q ? { q: query.q } : {}) })), '#/tasks': go('#/work?kind=task'), '#/epics': go('#/work?kind=epic'), '#/chores': go('#/work?kind=chore'),
+    '#/explorations': go('#/work?kind=exploration'), '#/tasks/explorations': go('#/work?kind=exploration'),
     '#/tickets/:key': go(({ key }) => '#/work/' + K.enc(key)), '#/tasks/:id': go(({ id }) => '#/work/task:' + id), '#/epics/:id': go(({ id }) => '#/work/epic:' + id), '#/chores/:name': go(({ name }) => '#/work/chore:' + K.enc(name)),
     '#/tickets/:key/plan': go(({ key }) => `#/work/${K.enc(key)}/plan`), '#/epics/:id/plan': go(({ id }) => `#/work/epic:${id}/plan`),
     '#/tasks/:id/runs/:run': go(({ id, run }) => `#/work/task:${id}/runs/${run}`), '#/epics/:id/runs/:run': go(({ id, run }) => `#/work/epic:${id}/runs/${run}`), '#/chores/:name/runs/:run': go(({ name, run }) => `#/work/chore:${K.enc(name)}/runs/${run}`),
@@ -606,8 +874,8 @@ K.hud({
     J4: { steps: [{ click: 'a[data-attn="drafts_waiting"]' }, { click: '[data-act="send-drafts"]' }], concepts: ['Work', 'ticket', 'draft', 'pull request'] },
     J5: { steps: [{ click: 'a[data-attn="review_waiting"]' }, { click: '[data-act="publish-review"]' }], concepts: ['Work', 'pull request', 'review', 'draft'] },
     J6: { steps: [{ type: 'Find the slowest test in web and say why it is slow.', into: '[data-k="submit-text"]' }, { click: '[data-act="submit"]' }], concepts: ['Work', 'task'] },
-    // By its kind, as an ordinary one-off that has ended is found: not by the ask task:5 happens to have.
-    J7: { steps: [{ click: '[data-filter="kind:task"]' }, { click: 'a.a-main[data-uid="task:5"]' }], concepts: ['Work', 'task'] },
+    // Through Finished, where any one-off that has ended stays: not by its row in New to read, which goes once it is read.
+    J7: { steps: [{ click: '[data-k="show-finished"]' }, { click: '.a-ended a.a-main[data-uid="task:5"]' }], concepts: ['Finished', 'task'] },
     J8: { steps: [{ click: 'a[data-attn="lodash-advisory"]' }, { click: '[data-act="file-ticket"]' }], concepts: ['Work', 'chore', 'finding', 'ticket'] },
     J9: { steps: [{ click: '[data-filter="kind:epic"]' }, { click: 'a.a-main[data-uid="epic:1"]' }], concepts: ['Work', 'epic'] },
     J10: { steps: [], concepts: ['Working (the rail)', 'run', 'spend'] },
