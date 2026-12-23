@@ -1720,6 +1720,15 @@ class Serve(Section):
 type StandingAgent = Literal["worker", "overseer", "reviewer", "chore"]
 
 
+class Brief(Section):
+    """The `[brief]` table: derisking briefs, which `canopy brief run` writes when the operator asks (DESIGN §49)."""
+
+    #: Whether `canopy brief run` starts one. Private: it runs an agent on the operator's account.
+    enabled: Annotated[StrictBool, Scope.PRIVATE] = False
+    #: How long the agent that writes one may take.
+    timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+
+
 class Paths(Section):
     """The `[paths]` table."""
 
@@ -2280,6 +2289,7 @@ class Config(Section):
     runtime: Runtime
     loop: Loop
     review: Review
+    brief: Brief
     paths: Paths
     notify: Notify
     serve: Serve
@@ -2364,6 +2374,7 @@ SECTIONS: Final[dict[str, type[Section]]] = {
     "runtime": Runtime,
     "loop": Loop,
     "review": Review,
+    "brief": Brief,
     "paths": Paths,
     "notify": Notify,
     "serve": Serve,

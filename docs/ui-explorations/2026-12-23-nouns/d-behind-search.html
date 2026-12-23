@@ -1,0 +1,989 @@
+<!doctype html>
+<!-- Model D, nouns behind search: no noun is merged or renamed. The sidebar holds Attention, what you kept here, what
+     you had open last, and what is working; every other page is reached from one search field. Read
+     models/d-behind-search.md first, KIT.md for the kit. Lines are not wrapped. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D · Nouns behind search</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* The sidebar: three blocks. The top never moves, the middle scrolls in itself, Working is the foot and grows upward. */
+.k-side { overflow: hidden; }
+.k-side > .d-mid { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }
+.d-brand { display: flex; align-items: center; gap: 8px; height: var(--head); padding: 0 8px 0 18px; }
+.d-brand b { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }
+.d-brand .k-mono { font-size: 11px; color: var(--muted-foreground); }
+.d-brand .d-new { margin-left: auto; height: 26px; padding: 0 9px 0 7px; gap: 5px; font-size: 12.5px; font-weight: 500; color: var(--foreground); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 6px; }
+.d-brand .d-new .k-icon { width: 13px; height: 13px; }
+.d-field { position: relative; margin: 0 8px 6px; }
+.d-field .k-icon { position: absolute; left: 10px; top: 9px; width: 14px; height: 14px; color: var(--muted-foreground); pointer-events: none; }
+.d-field input { width: 100%; height: 32px; padding: 0 54px 0 31px; border-radius: 6px; border: 1px solid var(--border); background: var(--background); font-size: 13px; }
+.d-field input::placeholder { color: var(--muted-foreground); }
+.d-field input:focus { outline: 2px solid var(--ring); outline-offset: 0; }
+.d-field kbd { position: absolute; right: 7px; top: 8px; pointer-events: none; }
+.d-top { padding: 0 8px; }
+.d-head { display: flex; align-items: center; gap: 6px; height: 30px; padding: 6px 10px 0; }
+.d-head button { margin-left: auto; padding: 0 4px; border: 0; background: transparent; font-size: 11.5px; color: var(--muted-foreground); cursor: pointer; border-radius: 3px; }
+.d-head button:hover { color: var(--foreground); background: var(--surface-raised); }
+.d-side-row { position: relative; display: flex; align-items: center; }
+.d-side-row .k-nav-item { flex: 1 1 auto; min-width: 0; gap: 8px; }
+.d-side-row .k-nav-item > .k-icon { width: 14px; height: 14px; }
+.d-side-row .k-nav-item > .k-dot { margin: 0 3px; }
+.d-side-row .d-r { flex: none; font-family: var(--mono); font-size: 11px; color: var(--muted-foreground); font-weight: 400; }
+.d-side-row .k-nav-label .k-mono { font-size: 12px; }
+.d-side-row .k-nav-label small { font-size: 12px; color: var(--muted-foreground); font-weight: 400; }
+.d-tool { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted-foreground); cursor: pointer; font-size: 12px; }
+.d-tool:hover { color: var(--foreground); background: var(--surface-raised); }
+.d-tool:disabled { opacity: 0.3; cursor: default; }
+.d-quiet { padding: 3px 10px; font-size: 12px; color: var(--muted-foreground); }
+.d-foot { border-top: 1px solid var(--border); padding: 4px 8px 0; }
+.d-foot .d-head { padding-top: 0; }
+.d-foot .d-head a:hover { color: var(--foreground); text-decoration: underline; }
+.d-foot .d-head .d-cost { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--muted-foreground); }
+
+/* The header's right end holds what the sidebar's foot held. */
+.d-links { display: flex; gap: 12px; font-size: 13px; color: var(--muted-foreground); }
+.d-links a:hover, .k-crumbs a:hover { color: var(--foreground); }
+.d-links a[aria-current] { color: var(--foreground); }
+.k-crumbs .k-truncate { max-width: 38ch; }
+.d-keep { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; margin-left: 4px; border: 1px solid var(--border); border-radius: 5px; background: transparent; font-size: 12px; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
+.d-keep:hover { color: var(--foreground); background: var(--surface-raised); }
+.d-star[aria-pressed='true'] .k-icon, .d-keep[aria-pressed='true'] .k-icon { fill: currentColor; color: var(--foreground); }
+
+/* A line: one row and the star beside it, which shows on hover, on focus, and while the thing is kept. */
+.d-line { position: relative; display: flex; align-items: stretch; border-bottom: 1px solid var(--border); min-width: 0; }
+.k-list > .d-line:last-child { border-bottom: 0; }
+.d-line > a { flex: 1 1 auto; border-bottom: 0; }
+.d-line:hover { background: var(--surface-raised); }
+.d-star { flex: none; width: 34px; border: 0; background: transparent; color: var(--muted-foreground); cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: 0; }
+.d-star:hover { color: var(--foreground); }
+.d-line:hover .d-star, .d-star:focus-visible, .d-star[aria-pressed='true'], .d-dir-row:hover .d-star { opacity: 1; }
+.d-star .k-icon { width: 14px; height: 14px; }
+a.d-row { display: grid; grid-template-columns: 8px var(--cols); align-items: center; gap: 12px; min-height: 36px; padding: 5px 0 5px 14px; font-size: 13.5px; min-width: 0; }
+.d-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-row > .d-c { font-size: 12.5px; color: var(--muted-foreground); }
+.d-row > .d-ref, .d-row > .d-m { font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); }
+.d-row > .d-num { text-align: right; font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.d-row small { margin-left: 8px; font-size: 12.5px; color: var(--muted-foreground); }
+.d-row .k-chip { vertical-align: middle; }
+@media (max-width: 1500px) { a.d-row { grid-template-columns: 8px var(--cols-s); gap: 10px; } .d-row > .d-wide { display: none; } }
+.k-split-list { max-height: max(320px, calc(100vh - 222px)); }
+
+/* Search: results under the field, over the page. Rows keep one height, so nothing moves as the choice does. */
+.d-panel { position: fixed; left: 8px; top: 84px; z-index: 50; width: min(1160px, calc(100vw - 16px)); max-height: calc(100vh - 100px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 24px 64px rgb(0 0 0 / 0.6); overflow: hidden; }
+.d-results { overflow-y: auto; padding: 6px; min-height: 0; }
+.d-group { padding: 9px 10px 4px; }
+.d-res-line { display: flex; border-radius: 6px; }
+.d-res-line[data-on='true'] { background: var(--surface-raised); }
+.d-res-line[data-on='true'] .d-star { opacity: 1; }
+a.d-res { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: 14px 78px 104px minmax(0, 1fr) 150px 116px 36px; gap: 10px; align-items: center; min-height: 34px; padding: 3px 0 3px 10px; font-size: 13.5px; cursor: pointer; }
+a.d-res[data-type='page'], a.d-res[data-type='command'] { grid-template-columns: 14px 78px minmax(200px, max-content) minmax(0, 1fr); }
+a.d-res[data-indent] { padding-left: 34px; grid-template-columns: 14px 78px 80px minmax(0, 1fr) 150px 116px 36px; }
+.d-res > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-res > .k-icon { width: 14px; height: 14px; color: var(--muted-foreground); }
+.d-res > .k-dot { margin-left: 3px; }
+.d-res .d-k, .d-res .d-w, .d-res .d-s { font-size: 12px; color: var(--muted-foreground); }
+.d-res .d-k, .d-res .d-ref, .d-res .d-age { font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); }
+.d-res .d-age { text-align: right; }
+.d-res .d-of { margin-left: 8px; font-size: 12.5px; color: var(--muted-foreground); }
+.d-res .d-ask { color: var(--foreground); }
+.d-panel-foot { display: flex; align-items: center; gap: 14px; min-height: 33px; padding: 5px 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted-foreground); }
+.d-panel-foot .d-facts { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-dir { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 12px; align-items: start; }
+.d-dir-col { min-width: 0; }
+.d-dir-row { display: flex; border-radius: 6px; min-width: 0; }
+.d-dir-row:hover, .d-dir-row[data-on='true'] { background: var(--surface-raised); }
+.d-dir-row a { flex: 1 1 auto; min-width: 0; padding: 4px 0 5px 10px; }
+.d-dir-row .d-t { display: flex; align-items: baseline; gap: 7px; font-size: 13.5px; }
+.d-dir-row .d-t .k-mono { font-size: 11.5px; }
+.d-dir-row .d-h { font-size: 12px; line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-dir-row .d-star { width: 28px; }
+.d-recents { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 10px 8px; }
+.d-recents a { display: flex; align-items: center; gap: 7px; max-width: 260px; height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; font-size: 12.5px; }
+.d-recents a:hover, .d-recents a[data-on='true'] { background: var(--surface-raised); }
+
+/* New: each kind in a line of its own, so the choice says what it means. */
+.d-kinds { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.d-kinds label { display: grid; grid-template-columns: 16px 110px minmax(0, 1fr); gap: 10px; align-items: center; min-height: 34px; padding: 5px 12px; font-size: 13.5px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.d-kinds label:last-child { border-bottom: 0; }
+.d-kinds label:has(input:checked) { background: var(--surface-raised); }
+.d-kinds label span:last-child { font-size: 12.5px; color: var(--muted-foreground); }
+.d-kinds input { accent-color: var(--accent); margin: 0; }
+</style>
+</head>
+<body>
+<script src="demo-data.js"></script>
+<script src="kit.js"></script>
+<script>
+(() => {
+'use strict';
+const { h, ui, view, fmt } = K;
+const D = window.DEMO;
+const REPOS = D.meta.repos;
+const kindOf = (k) => K.items.filter((it) => it.kind === k);
+const isOpen = (it) => it.intent !== 'done';
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+const cut = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+
+// ---- 1. Every page canopy has, with the words people use for it. This one table is the directory and the search. ---
+// Today's URLs, all kept. `of` is the section a page sits under, `col` its column in the directory, `words` its other
+// names: the nouns of INVENTORY.md that live there. A word may name several pages; search then shows every one first.
+const page = (href, label, col, icon, hint, words, of) => ({ href, label, col, icon, hint, of, words: words.split(',').map((w) => w.trim()).filter(Boolean) });
+const PAGES = [
+    page('#/attention', 'Attention', 'Work', 'inbox', 'What needs you, most severe first', 'attention item, attention list, attention reason, inbox, needs me, needs you, waiting, waiting on me, held finding, dismissal, hidden, hidden ticket, needs-human, home, grant'),
+    page('#/tickets', 'Tickets', 'Work', 'messages', 'Every ticket canopy has worked', 'ticket, public ticket, phase, unit, split, pieces, follow-up, follow-up ticket, desk, forget, attachment, artifact, artifact comment, tracker ticket, tracker comment, conversation, reply, message, plan, attempt limit'),
+    page('#/tasks', 'Tasks', 'Work', 'sprout', 'One-off work in your own words', 'task, one-off, one off, job'),
+    page('#/epics', 'Epics', 'Work', 'waypoints', 'Goals that span tickets', 'epic, goal, entry, epic entry, member, epic member, tracker epic, epic plan, board, close-out, epic close-out, plan'),
+    page('#/explorations', 'Explorations', 'Work', 'telescope', 'Questions canopy keeps thinking about', 'exploration, long-term exploration, brief, round, candidate, dead end'),
+    page('#/chores', 'Chores', 'Work', 'calendar-clock', 'What canopy looks at again and again', 'chore, schedule, scheduled, cron, routine, finding, chore finding, finding limit, note, note to a chore, chore try, example chore, drift, chore summary, chore step'),
+    page('#/pull-requests', 'Pull requests', 'Work', 'pr', "canopy's own, and ones it reviewed", 'pr, prs, pull request, ci check, check, gate, thread, review thread, feedback, feedback plan, review replies'),
+    page('#/pull-requests/reviews', 'Reviews', 'Work', 'eye', "canopy's reviews of PRs, newest first", 'review, code review, finding, review finding, verdict, impact, revision, review request, review queue, seen mark, draft', 'Pull requests'),
+    page('#/pull-requests/drafts', 'Drafts', 'Work', 'send', 'Replies left for you to send', 'draft, draft reply, drafted replies, unsent, review draft', 'Pull requests'),
+    page('#/memory', 'Memory', 'Work', 'brain', 'What workers remember', 'lesson, proposal, note, ticket note, lesson history, learned, rule'),
+    page('#/workspace', 'Workspace', 'The loop', 'activity', 'What the loop does in the workspace', 'loop, daemon'),
+    page('#/workspace/runs', 'Runs', 'The loop', 'play', 'Every run of every kind', 'run, worker run, task run, chore run, epic run, review run, run kind, run state, progress, transcript, log, what a run changed, diff, worker', 'Workspace'),
+    page('#/workspace/ticks', 'Ticks', 'The loop', 'repeat', 'What the overseer decided', 'tick, overseer, decision, refusal, refused, why', 'Workspace'),
+    page('#/workspace/worktrees', 'Worktrees', 'The loop', 'git-branch', 'Each pool, and what holds it', 'worktree, slot, pool, checkout', 'Workspace'),
+    page('#/workspace/checklists', 'Checklists', 'The loop', 'list-todo', 'What a worker answers to push', 'checklist, checklist item', 'Workspace'),
+    page('#/workspace/sessions', 'Sessions', 'The loop', 'terminal', 'Every session kept, yours too', 'session, agent runtime', 'Workspace'),
+    page('#/system', 'System', 'The loop', 'layers', 'Disk, memory and processes', 'host, disk, machine, processes, cpu, memory'),
+    page('#/reports', 'Reports', 'Reports', 'chart', 'Cost and work done, by month', 'report, monthly report, month'),
+    page('#/reports/spend', 'Spend', 'Reports', 'chart', 'What runs cost, and the budget', 'cost, costs, money, budget, price, dollars, bill, router, router page, today', 'Reports'),
+    page('#/reports/checklist', 'Checklist', 'Reports', 'chart', 'How each item was answered', 'checklist report, answers', 'Reports'),
+    page('#/reports/health', 'Health', 'Reports', 'chart', 'How runs ended; what was refused', 'health report, failures, failed runs, refusal', 'Reports'),
+    page('#/reports/ci', 'CI', 'Reports', 'chart', 'Which checks fail or are flaky', 'ci report, ci check, flaky, flaky check, check', 'Reports'),
+    page('#/reports/connectors', 'Connectors', 'Reports', 'chart', 'How reading each source went', 'connector, source, tracker, jira, github', 'Reports'),
+    page('#/reports/reviews', 'Reviews', 'Reports', 'chart', 'Who reviews, and how soon', "review, reviews report, who reviews, coworker's review, reviewer's scores, scores", 'Reports'),
+    page('#/reports/plans', 'Plans', 'Reports', 'chart', 'How plans were approved', 'plan, plans report, planner', 'Reports'),
+    page('#/reports/trials', 'Trials', 'Reports', 'chart', "A model trial's arms against its control", 'trial, model trial', 'Reports'),
+    page('#/reports/skills', 'Skills', 'Reports', 'chart', 'Which skills agents load', 'skill, agent role', 'Reports'),
+    page('#/reports/tools', 'Tools', 'Reports', 'chart', 'Which tools agents call', 'tool, mcp, agent role', 'Reports'),
+    page('#/settings', 'Settings', 'Setup', 'sliders', 'How this page looks, personas, sign-in', 'preferences, theme, config, persona, sign-in, sign out, trusted people, queue label, model, agent role, notice to workers, notice'),
+    page('#/settings/limits', 'Loop settings', 'Setup', 'sliders', 'What may run at once, and for how long', 'limits, capacity, timeout, housekeeping, attempt limit, model', 'Settings'),
+    page('#/settings/instructions', 'Instructions', 'Setup', 'sliders', "Your text in every prompt of a role", 'standing instructions, instruction, prompt', 'Settings'),
+    page('#/settings/skills', 'Skills', 'Setup', 'sliders', 'Every skill the runtime found, and its text', 'skill', 'Settings'),
+    page('#/guide', 'Guide', 'Setup', 'book', 'What each part and word means', 'help, docs, documentation, glossary, manual'),
+];
+const COLUMNS = ['Work', 'The loop', 'Reports', 'Setup'];
+// Views of a page that a word asks for: found by search, not lines of the directory. A repository's name makes more.
+const VIEWS = [
+    page('#/attention?ask=question', 'Questions waiting on you', null, 'inbox', 'Attention, only the questions', 'question, progress question', 'Attention'),
+    page('#/attention?ask=plan', 'Plans waiting on you', null, 'inbox', 'Attention, only the plans', 'plan, plan review, approval', 'Attention'),
+    page('#/attention?ask=finding', 'Findings waiting on you', null, 'inbox', 'Attention, only what chores found', 'finding, chore finding', 'Attention'),
+    page('#/tickets?private=private', 'Private tickets', null, 'messages', 'Tickets whose conversation stays in canopy', 'private, private ticket', 'Tickets'),
+    page('#/workspace/runs?state=working', 'Working now', null, 'play', 'Runs, only the ones at work', 'working, working list, running, running now', 'Runs'),
+];
+// Words with no page in canopy, today or here: search answers with the guide's page, or the command to run.
+const GUIDE = [
+    ['notifications', 'Notifications', 'Slack and the desktop; set in the config', 'notification, sink, event, digest, slack, slack reply, desktop'],
+    ['doctor', 'Doctor', 'Run `canopy doctor` to check the install', 'canopy doctor, install'],
+    ['sandbox', 'Sandbox', 'Run `canopy sandbox check` to see what agents are walled off from', 'canopy sandbox'],
+    ['telemetry', 'Telemetry', "canopy's traces and metrics, sent to your own tools", 'traces, metrics, opentelemetry'],
+    ['config-files', 'Config files', 'Every key, and which file wins; `canopy config show` prints it', 'workspace map, prompt override, config key, config'],
+    ['running-the-loop', 'Running the loop', 'Starting, stopping and measuring it from the terminal', 'canopy skill, cli, command line, agreement, latency, done comment, code outline'],
+].map(([slug, label, hint, words]) => page('#/guide/' + slug, label, null, 'book', hint, words, 'Guide'));
+const pageAt = (path) => PAGES.find((p) => p.href === path) || GUIDE.find((p) => p.href === path) || null;
+
+// Where each uid links: today's own URLs. `uidAt` reads one back, for the pins, the recents and the trail.
+function href(uid) {
+    const [kind, ...rest] = uid.split(':');
+    const id = rest.join(':');
+    switch (kind) {
+        case 'ticket': return '#/tickets/' + id;
+        case 'task': return '#/tasks/' + id;
+        case 'epic': return '#/epics/' + id;
+        case 'chore': return '#/chores/' + id;
+        case 'exploration': return '#/explorations/' + id;
+        case 'pr': return '#/pull-requests/pr/' + K.enc(uid);
+        case 'review': return '#/pull-requests/reviews/' + id;
+        case 'tick': return '#/workspace/ticks/' + id;
+        case 'run': return '#/workspace/runs/' + id;
+        case 'taskrun': return `#/tasks/${K.byUid(uid).of.slice(5)}/runs/${id}`;
+        case 'chorerun': return `#/chores/${rest[0]}/runs/${rest[1]}`;
+        case 'epicrun': return `#/epics/${rest[0]}/runs/${rest[1]}`;
+        default: return null;
+    }
+}
+const THING_PATHS = [
+    [/^#\/tickets\/([^/]+)$/, (m) => 'ticket:' + m[1]], [/^#\/tasks\/(\d+)$/, (m) => 'task:' + m[1]], [/^#\/tasks\/\d+\/runs\/(\d+)$/, (m) => 'taskrun:' + m[1]],
+    [/^#\/epics\/(\d+)$/, (m) => 'epic:' + m[1]], [/^#\/epics\/(\d+)\/runs\/(\d+)$/, (m) => `epicrun:${m[1]}:${m[2]}`], [/^#\/chores\/([^/]+)$/, (m) => 'chore:' + m[1]],
+    [/^#\/chores\/([^/]+)\/runs\/(\d+)$/, (m) => `chorerun:${m[1]}:${m[2]}`], [/^#\/explorations\/(\d+)$/, (m) => 'exploration:' + m[1]], [/^#\/pull-requests\/pr\/(.+)$/, (m) => m[1]],
+    [/^#\/pull-requests\/reviews\/(\d+)$/, (m) => 'review:' + m[1]], [/^#\/workspace\/ticks\/(\d+)$/, (m) => 'tick:' + m[1]], [/^#\/workspace\/runs\/(\d+)$/, (m) => 'run:' + m[1]],
+];
+function uidAt(path) {
+    for (const [re, uid] of THING_PATHS) {
+        const m = re.exec(path);
+        if (m) return uid(m.map((x) => (x ? decodeURIComponent(x) : x)));
+    }
+    return null;
+}
+
+// ---- 2. What this browser keeps for you: the rows kept here, the recents, and what you opened. ---------------------
+const STORE = 'canopy-nouns-study-d:' + location.pathname;
+const NINE = ['#/tickets', '#/tasks', '#/epics', '#/pull-requests', '#/workspace', '#/chores', '#/reports', '#/memory'];
+const RECENT_SLOTS = 5;
+// `kept` is the operator's own, in their order; canopy seeds two and never touches it after. `fresh` is the pages new
+// since they last said so. `recent` is slots of `{path, n}`: a thing keeps its slot, and a new one takes the oldest's.
+const blank = () => ({ kept: ['#/tickets', '#/pull-requests'], fresh: ['#/explorations'], recent: [], n: 0, opened: [], letters: true, paused: false, nothing: 0, fromDirectory: 0 });
+let mine = blank();
+try { mine = Object.assign(blank(), JSON.parse(localStorage.getItem(STORE) || '{}')); } catch { /* storage refused: it lives in memory */ }
+function save() { try { localStorage.setItem(STORE, JSON.stringify(mine)); } catch { /* the same */ } }
+/** Draw again after a change to the sidebar, leaving what is half typed or chosen on the page as it was. */
+function redraw() {
+    save();
+    const fields = () => [...document.querySelectorAll('[data-k="main"] :is(textarea, select, input)')];
+    const held = fields().map((el) => [el.value, el.checked]);
+    K.render({ keep: true });
+    const now = fields();
+    if (now.length === held.length) now.forEach((el, i) => { if (el.type === 'radio') el.checked = held[i][1]; else if (el.type !== 'checkbox') el.value = held[i][0]; });
+}
+// Resetting the demo resets this too, so every journey starts from the same sidebar.
+const resetKit = K.act.reset;
+K.act.reset = (quiet) => { mine = blank(); editing = false; save(); resetKit(quiet); };
+let editing = false;
+
+const isKept = (to) => mine.kept.includes(to);
+function toggleKept(to) {
+    if (isKept(to)) mine.kept = mine.kept.filter((x) => x !== to);
+    else mine.kept.push(to);
+    mine.fresh = mine.fresh.filter((x) => x !== to);
+    redraw();
+}
+function moveKept(to, by) {
+    const i = mine.kept.indexOf(to);
+    mine.kept.splice(i, 1);
+    mine.kept.splice(i + by, 0, to);
+    redraw();
+}
+function keepNine() {
+    for (const to of NINE) if (!isKept(to)) mine.kept.push(to);
+    mine.kept = [...NINE, ...mine.kept.filter((x) => !NINE.includes(x))];
+    redraw();
+    K.toast("Today's nine sections are in the sidebar, in today's order.");
+}
+const unopened = () => K.reviews.filter((r) => r.raw.news && !r.raw.seen && !mine.opened.includes(r.id));
+/** What waits on the operator on a page, where Attention does not carry it: proposals, and reviews not opened. */
+function waitingOn(to) {
+    if (to === '#/memory') return { n: K.proposals.length, tone: 'blocked', title: 'proposals waiting on you' };
+    if (to === '#/pull-requests' || to === '#/pull-requests/reviews') return { n: unopened().length, tone: 'other', title: 'reviews you have not opened' };
+    return null;
+}
+/** The rows canopy adds under the operator's own: a page something waits on, while it waits, then a new page. */
+function addedRows() {
+    const waiting = ['#/memory', '#/pull-requests/reviews'].filter((to) => waitingOn(to).n && !isKept(to) && !(to === '#/pull-requests/reviews' && isKept('#/pull-requests')));
+    return [...waiting, ...mine.fresh.filter((to) => !isKept(to) && !waiting.includes(to))];
+}
+/**
+ * Note the page now open, unless a row above holds it. A thing already listed keeps its slot, and the sixth takes the
+ * slot opened longest ago, so no other row moves. What is kept leaves the recents: one row a thing.
+ */
+let lastPath = null;
+function visit(path, above) {
+    mine.recent = mine.recent.filter((r) => !above.includes(r.path));
+    const index = mine.recent.findIndex((r) => r.path === path);
+    const skip = above.includes(path) || above.includes(location.hash) || ['#/attention', '#/search', '#/new'].includes(path) || !resolve(path);
+    if (!skip && (path !== lastPath || index < 0)) {
+        const entry = { path, n: ++mine.n };
+        if (index >= 0) mine.recent[index] = entry;
+        else if (mine.recent.length < RECENT_SLOTS) mine.recent.push(entry);
+        else mine.recent[mine.recent.indexOf(mine.recent.reduce((a, b) => (a.n < b.n ? a : b)))] = entry;
+    }
+    lastPath = path;
+    save();
+}
+
+// ---- 3. What a link is: its name, its mark, and whose words it holds. ------------------------------------------------
+const FILTER_WORD = { 'needs-you': 'needs you', yes: 'on' };
+/** A page, a filtered page or a thing, from its link: what a kept row, a recent and the trail say of it. */
+function resolve(to) {
+    const [path, qs = ''] = to.split('?');
+    const p = pageAt(path);
+    if (p) {
+        const filters = [...new URLSearchParams(qs)].filter(([k]) => k !== 'at' && k !== 'q').map(([, v]) => FILTER_WORD[v] || v);
+        return { page: p, label: p.label + (filters.length ? ': ' + filters.join(', ') : ''), icon: p.icon, of: p.of, count: filters.length ? null : waitingOn(path) };
+    }
+    const uid = uidAt(path);
+    if (!uid) return null;
+    if (uid.startsWith('tick:')) return D.ticks.some((t) => 'tick:' + t.id === uid) ? { uid, ref: uid.replace(':', ' '), label: 'what it decided', state: 'done' } : null;
+    const x = K.byUid(uid);
+    if (!x) return null;
+    if (x.family) return { uid, ref: x.ref.replace(/^.* run /, 'run '), label: x.review ? `of ${K.byUid(x.review.pr).ref}` : `${x.kind}, ${K.byUid(x.of).ref}`, state: x.asks ? 'needs-you' : x.state, wall: wall(x.of) };
+    if (!x.kind) return { uid, ref: x.ref, label: x.title || 'pull request', state: x.ticket ? K.byUid(x.ticket).state : 'queued', wall: 'public' };
+    return { uid, ref: x.kind === 'pr' ? refOf(x) : x.ref, label: x.title, state: x.state, wall: wall(uid) };
+}
+const refOf = (it) => (it.kind === 'pr' && it.ref.startsWith('pr:') ? it.ref.replace(/^pr:[^/]+\//, '') : it.ref);
+/** One word for the sidebar: whether coworkers read what is written there. Nothing for what only the operator sees. */
+function wall(uid) {
+    const it = K.byUid(uid);
+    if (it?.kind === 'ticket') return it.private ? 'private' : 'public';
+    return uid.startsWith('pr:') ? 'public' : null;
+}
+/** The walls on every search result: private or not, and whose words these are. */
+function walls(uid) {
+    const it = K.byUid(uid);
+    if (it?.kind === 'ticket') return it.private ? "private · others' words" : "others' words";
+    if (uid.startsWith('pr:') || it?.kind === 'chore') return "others' words";
+    return it?.kind ? 'your words' : '';
+}
+/** Whose words a line quoted from inside a thing holds, by what it is; the privacy is the thing's own. */
+function whose(uid, kind, actor) {
+    const by = { run: "a worker's words", finding: "canopy's words", brief: "canopy's words", decision: "canopy's words", comment: "others' words" }[kind] || { operator: 'your words', worker: "a worker's words" }[actor] || "canopy's words";
+    return (K.byUid(uid)?.private ? 'private · ' : '') + by;
+}
+/** The chosen result's facts, in the panel's foot: whose words, whether canopy may push, and when it ends. */
+function factsLine(uid) {
+    const it = K.byUid(uid);
+    if (!it) return '';
+    if (it.family) return [factsLine(it.of)].join('');
+    if (!it.kind) return "canopy's own pull request, with others' words in its threads · canopy may push to it · ends when it merges";
+    return {
+        ticket: `others' words, from the tracker · canopy may push to its branch · ends when its PR merges · ${it.private ? 'private: its conversation stays in canopy' : 'public: its conversation is on the tracker'}`,
+        task: 'your own words · canopy may push a branch for it · ends with a report',
+        epic: 'your own words · its tickets do the pushing · ends when every entry is built',
+        chore: "reads others' words, so it may never write · never ends · set in your private config",
+        pr: "others' words · canopy may not push to it · ends when you publish the review, or leave it",
+        exploration: 'your own words · pushes nothing · ends by its rounds or its budget · invented for this study',
+    }[it.kind];
+}
+
+// ---- 4. Search: one ranking, the same for the same words whatever you kept or opened. --------------------------------
+// The order: an exact reference; pages, then commands, by name or by another word; things by title, a parent ahead of
+// its members; text inside things; and always last, New. A command that acts asks before it runs.
+const say = (text, done) => () => { mine.paused = done; redraw(); K.toast(text); };
+const commands = () => [
+    { label: 'Start a ticket', hint: 'Opens New, set to a ticket', href: '#/new?kind=ticket', words: ['t', 'new ticket', 'start', 'start and stop'] },
+    { label: 'Submit a task', hint: 'Opens New, set to a task', href: '#/new?kind=task', words: ['new task', 'hand over', 'submit'] },
+    { label: 'Submit an epic', hint: 'Opens New, set to an epic', href: '#/new?kind=epic', words: ['new epic'] },
+    { label: 'Start an exploration', hint: 'Opens New, set to an exploration', href: '#/new?kind=exploration', words: ['new exploration'] },
+    { label: 'Review a PR', hint: "Opens New, for a PR's URL", href: '#/new?kind=pr', words: ['r', 'review request', 'ask for a review'] },
+    mine.paused ? { label: 'Resume the loop', hint: 'canopy starts runs again', ask: 'start runs again', run: say('The loop is running again. The demo runs none.', false), words: ['unpause', 'pause'] }
+        : { label: 'Pause the loop', hint: 'Runs at work finish; none starts', ask: 'pause the loop', run: say('The loop is paused: runs at work finish, none starts.', true), words: ['hold', 'stop', 'stop the loop'] },
+    { label: 'Tick now', hint: 'Looks at everything again at once', ask: 'tick now', run: () => K.toast('Asked for a tick. The demo runs none.'), words: ['run a tick', 'tick'] },
+    { label: "Keep today's nine sections", hint: "Puts today's sidebar back", ask: "put today's sections in the sidebar", run: keepNine, words: ['pin', 'sidebar', 'nine sections', 'old sidebar'] },
+];
+const norm = (s) => String(s || '').toLowerCase().replace(/[`’]/g, (c) => (c === '’' ? "'" : '')).replace(/\s+/g, ' ').trim();
+const wordsOf = (s) => norm(s).split(/[^a-z0-9]+/).filter(Boolean);
+/** Whether every token starts a word of `hay`, or sits inside it once it is three letters long. */
+const holds = (tokens, hay, words = wordsOf(hay)) => tokens.every((t) => (t.length >= 3 && norm(hay).includes(t)) || words.some((w) => w.startsWith(t)));
+/** How well words name a page or a command: its whole name or another word for it, the start of one, or its hint. */
+function nameScore(q, p) {
+    const names = [norm(p.label), ...p.words.map(norm)];
+    if (names.includes(q) || names.includes(q.replace(/s$/, '')) || names.includes(q + 's')) return 100;
+    if (norm(p.label).startsWith(q)) return 80;
+    if (wordsOf(p.label).some((w) => w.startsWith(q))) return 70;
+    if (q.length >= 3 && names.some((n) => n.startsWith(q))) return 60;
+    const tokens = q.split(' ');
+    return tokens.length > 1 && holds(tokens, `${p.label} ${p.of || ''}`) ? 65 : 0;
+}
+const pageRow = (p) => ({ type: 'page', key: 'page:' + p.href, href: p.href, page: p.of ? `${p.of} / ${p.label}` : p.label, icon: p.icon, kind: p.of === 'Guide' ? 'guide' : p.of === 'Reports' ? 'report' : 'page', title: p.label, of: p.of, hint: p.hint, facts: p.hint });
+function thingRow(uid, extra) {
+    const x = K.byUid(uid);
+    const first = x.attention?.[0];
+    if (x.family) return { type: 'thing', key: uid, uid, href: K.href(uid), state: x.asks ? 'needs-you' : x.state, kind: x.family === 'review' ? 'review' : 'run', ref: x.ref.replace(/^.* run /, 'run '), title: `${x.kind === 'review' ? '' : x.kind + ' of '}${K.byUid(x.of).ref || ''}${x.summary ? ': ' + x.summary.split('\n')[0] : ''}`, wall: whose(x.of, 'run'), stand: x.asks ? 'asks you' : K.stateWord(x.state), age: x.ended || x.started, facts: factsLine(uid), ...extra };
+    if (!x.kind) return { type: 'thing', key: uid, uid, href: K.href(uid), state: x.ticket ? K.byUid(x.ticket).state : 'queued', kind: 'PR', ref: x.ref, title: x.title || x.ref, wall: walls(uid), stand: x.phase || '', age: x.since, facts: factsLine(uid), ...extra };
+    return { type: 'thing', key: uid, uid, href: K.href(uid), state: x.state, kind: x.kind === 'pr' ? 'PR' : x.kind, ref: refOf(x), title: x.title, invented: x.invented, wall: walls(uid), stand: first ? first.verb.toLowerCase() : x.kind === 'chore' || x.kind === 'exploration' ? K.stateWord(x.state) : (x.phase || '').replace(/ \(.*/, ''), tone: first && first.blocking ? first.severity : null, age: x.since, facts: factsLine(uid), ...extra };
+}
+const tickRow = (t) => ({ type: 'thing', key: 'tick:' + t.id, uid: 'tick:' + t.id, href: K.href('tick:' + t.id), state: 'done', kind: 'tick', ref: 'tick ' + t.id, title: `woken by ${t.woken_by}, ${plural(t.decisions, 'decision')}`, wall: '', stand: t.idle ? 'idle' : t.status, age: t.started_at, facts: 'What the overseer read, what it decided for each ticket, and why' });
+/** The thing a reference names, in every form canopy prints one: `ABC-102`, `run:40`, `task:4#4`, `api#14`, a PR's URL. */
+function exact(q) {
+    const url = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(q);
+    const pr = K.prs.find((p) => norm(p.ref) === q || (url && norm(p.url) === url[0]));
+    if (pr) return thingRow(pr.uid);
+    if (url) return { type: 'command', key: 'review-url', href: '#/new?kind=pr&text=' + encodeURIComponent(url[0]), icon: 'eye', kind: 'command', title: `Review ${url[2]}#${url[3]}`, hint: 'canopy has not seen this PR: opens New, filled in', facts: 'Opens a form; nothing is asked for until you submit it' };
+    const spaced = q.replace(/^(run|review|tick|task|epic|chore|exploration) (\S+)$/, '$1:$2');
+    const tick = D.ticks.find((t) => 'tick:' + t.id === spaced);
+    if (tick) return tickRow(tick);
+    const it = K.items.find((x) => norm(x.uid) === spaced || norm(x.ref) === spaced);
+    if (it) return thingRow(it.uid);
+    const run = K.runs.find((r) => norm(r.uid) === spaced || norm(r.ref) === q || (/#\d+$/.test(q) && norm(`${r.of}#${r.uid.split(':').at(-1)}`) === q));
+    return run ? thingRow(run.uid) : null;
+}
+/** Everything somebody wrote inside a thing: `[uid, kind, text, at, actor]`, newest first. */
+function said() {
+    const out = [];
+    for (const e of K.events) if (e.msg) out.push([e.uid, e.actor === 'tracker' ? 'comment' : 'message', e.text, e.at, e.actor]);
+    for (const r of K.runs) if (r.summary || r.raw.card?.summary) out.push([r.uid, 'run', r.summary || r.raw.card.summary, r.ended || r.started]);
+    for (const r of K.reviews) for (const f of r.raw.findings_list || []) out.push([r.uid, 'finding', `${f.title}. ${f.detail || ''}`, r.raw.ended_at]);
+    for (const a of K.attention) if (a.found) out.push([a.uid, 'finding', `${a.found.title}. ${a.found.detail || ''}`, a.since]);
+    for (const d of K.decisions) out.push([d.uid, 'decision', `${d.action}: ${d.rationale}`, d.at]);
+    for (const it of K.items) {
+        if (it.text) out.push([it.uid, it.kind, it.text, it.since, 'operator']);
+        if (it.raw.brief) out.push([it.uid, 'brief', it.raw.brief.thinking + ' ' + it.raw.brief.candidates.map((c) => c.claim).join(' '), it.raw.brief.at]);
+    }
+    for (const l of [...K.proposals, ...K.lessons]) out.push(['page:#/memory', K.proposals.includes(l) ? 'proposal' : 'lesson', l.text, l.at]);
+    return out.sort((a, b) => Date.parse(b[3] || 0) - Date.parse(a[3] || 0));
+}
+function excerpt(text, tokens) {
+    const flat = K.short(text).replace(/\s+/g, ' ');
+    const at = Math.max(0, Math.min(...tokens.map((t) => flat.toLowerCase().indexOf(t)).filter((i) => i >= 0), flat.length));
+    const from = at > 40 ? flat.indexOf(' ', at - 40) + 1 : 0;
+    return (from ? '…' : '') + cut(flat.slice(from), 170);
+}
+/** The groups of results for some words, at most `limit` rows and then New. */
+function search(raw, limit = 12) {
+    const q = norm(raw);
+    const tokens = q.split(' ').filter(Boolean);
+    const groups = [];
+    const shown = new Set();
+    const put = (head, rows, max = limit) => {
+        const left = limit - groups.reduce((n, g) => n + g.rows.length, 0);
+        const kept = rows.filter((r) => !shown.has(r.key)).slice(0, Math.max(0, Math.min(max, left)));
+        kept.forEach((r) => shown.add(r.key));
+        if (kept.length) groups.push({ head, rows: kept });
+    };
+    const hit = exact(q);
+    if (hit) {
+        const of = hit.uid && K.byUid(hit.uid)?.family ? K.byUid(hit.uid).of : null;
+        put('Exactly that', [hit, of ? thingRow(of) : null].filter(Boolean));
+    }
+    const scored = (xs) => xs.map((p) => [nameScore(q, p), p]).filter(([s]) => s).sort((a, b) => b[0] - a[0]);
+    // A repository's name asks for the lists of its work.
+    const inRepo = REPOS.includes(q) ? ['tickets', 'tasks', 'epics', 'pull-requests', 'pull-requests/reviews', 'workspace/runs'].map((x) => pageAt('#/' + x)).map((p) => ({ ...p, href: `${p.href}?repo=${q}`, label: `${p.label}: ${q}`, hint: `${p.label}, only the ones in ${q}` })) : [];
+    const pages = scored([...PAGES, ...VIEWS, ...GUIDE]);
+    const whole = pages.filter(([s]) => s === 100);
+    const cmds = scored(commands()).map(([s, c]) => [s, { type: 'command', key: 'do:' + c.label, page: c.label, icon: 'terminal', kind: 'command', title: c.label, hint: c.hint, href: c.href, run: c.run, ask: c.ask, facts: c.run ? 'Asks once more before it runs' : 'Opens a form; nothing starts until you submit it' }]);
+    const putPages = () => {
+        if (whole.length) put(whole.length > 1 ? `“${raw.trim()}” is the word for ${whole.length} pages` : 'Pages', whole.map(([, p]) => pageRow(p)));
+        else put('Pages', [...inRepo, ...pages.map(([, p]) => p)].map(pageRow), 6);
+    };
+    // One letter that is a command's own, as `t` and `r` are, puts the command first.
+    const commandFirst = cmds[0]?.[0] === 100 && !whole.length;
+    if (commandFirst) put('Commands', cmds.map(([, c]) => c), 3);
+    putPages();
+    put('Commands', cmds.map(([, c]) => c), 3);
+
+    // Things by title: the best match first, then what waits on you, then the newest; a parent leads its members.
+    const things = new Map();
+    for (const it of K.items) {
+        const title = norm(it.title);
+        const named = `${it.title} ${refOf(it)}`;
+        if (!tokens.some((t) => holds([t], named)) || !holds(tokens, `${named} ${it.kind === 'pr' ? 'pull request pr' : it.kind} ${it.repos.join(' ')}`)) continue;
+        things.set(it.uid, { it, score: (norm(refOf(it)).startsWith(q) ? 60 : title.startsWith(q) ? 50 : title.includes(q) ? 40 : holds(tokens, it.title) ? 30 : 20) });
+    }
+    for (const p of K.prs) if (p.loop && p.ticket && !things.has(p.ticket) && p.title && holds(tokens, `${p.title} ${p.ref}`)) things.set(p.uid, { it: { uid: p.uid, since: p.since, attention: [] }, score: 20 });
+    const order = (a, b) => b.score - a.score || Number(b.it.attention.some((x) => x.blocking)) - Number(a.it.attention.some((x) => x.blocking)) || Date.parse(b.it.since || 0) - Date.parse(a.it.since || 0);
+    const members = (uid) => [...things.values()].filter((x) => x.it.parent === uid).sort(order);
+    const tops = [...things.values()].filter((x) => !things.has(x.it.parent)).map((x) => ({ ...x, score: Math.max(x.score, ...members(x.it.uid).map((m) => m.score)) })).sort(order);
+    const rows = tops.flatMap((x) => [thingRow(x.it.uid), ...members(x.it.uid).map((m) => thingRow(m.it.uid, { indent: 1 }))]);
+    // Inside things: one row a subject, the newest words that match, and none for a subject already listed by title.
+    const inside = [];
+    const listed = new Set(things.keys());
+    if (q.length >= 3) for (const [uid, kind, text, when, actor] of said()) {
+        if (!uid || !tokens.every((t) => norm(text).includes(t))) continue;
+        if (uid.startsWith('page:')) {
+            inside.push({ ...pageRow(pageAt('#/memory')), type: 'thing', key: uid + text, page: null, state: kind === 'proposal' ? 'needs-you' : 'done', kind, ref: 'Memory', title: excerpt(text, tokens), wall: "a worker's words", stand: kind === 'proposal' ? 'waits on you' : 'in use', age: when, facts: 'Opens Memory' });
+            continue;
+        }
+        const x = K.byUid(uid);
+        const subject = x.family ? x.of : uid;
+        if (listed.has(subject)) continue;
+        listed.add(subject);
+        inside.push(thingRow(uid, { kind, title: excerpt(text, tokens), wall: whose(subject, kind, actor), age: when, ...(x.family ? { ref: refOf(K.byUid(subject)), stand: x.ref.replace(/^.* run /, 'run ') } : {}) }));
+    }
+    put('Things', rows, inside.length ? limit - 3 : limit);
+    put('Said inside things', inside);
+    const found = groups.reduce((n, g) => n + g.rows.length, 0);
+    groups.push({ head: found ? null : 'Nothing by those words', last: true, rows: [{ type: 'command', key: 'new', page: 'New', icon: 'plus', kind: 'command', title: 'New…', hint: `hand canopy “${cut(raw.trim(), 60)}”: you pick a ticket, a task or an epic there`, href: '#/new?text=' + encodeURIComponent(raw.trim()), facts: 'Opens a form with your words in it; nothing starts until you submit it' }] });
+    return { groups, found };
+}
+
+// ---- 5. The field, its panel, and the directory. ---------------------------------------------------------------------
+const star = (to, label) => h('button', { class: 'd-star', type: 'button', 'data-act': 'keep', 'data-keep': to, 'aria-pressed': String(isKept(to)), title: isKept(to) ? 'Drop it from the sidebar' : 'Keep here: a row in the sidebar', 'aria-label': `${isKept(to) ? 'Drop' : 'Keep'} ${label || ''}`, onClick: (e) => { e.preventDefault(); e.stopPropagation(); toggleKept(to); if (panel.el) panel.draw(); } }, ui.icon('star'));
+const field = h('input', { type: 'text', 'data-k': 'palette-input', placeholder: 'Search, or just type', 'aria-label': 'Search every page and thing', autocomplete: 'off', spellcheck: 'false', maxlength: 200 });
+const fieldBox = h('div', { class: 'd-field' }, ui.icon('search'), field, h('kbd', { class: 'k-kbd', text: 'Ctrl K' }));
+const panel = K.palette;
+let rowsNow = [];
+let at = -1;
+let armed = null;
+
+/** Every page, in four columns, each with one line on what it holds; `pick` says a page was opened from here. */
+function directory(pick) {
+    const entry = (p) => {
+        const n = waitingOn(p.href);
+        return { href: p.href, el: h('div', { class: 'd-dir-row' }, h('a', { href: p.href, title: p.hint, 'data-page': p.of ? `${p.of} / ${p.label}` : p.label, onClick: pick },
+            h('div', { class: 'd-t' }, h('span', { text: p.label }), n && n.n ? h('span', { class: 'k-mono k-tone-' + n.tone, title: n.title, text: n.n }) : null, mine.fresh.includes(p.href) ? ui.chip('new') : null, p.of && p.of !== 'Reports' ? h('span', { class: 'k-muted', style: 'font-size:12px', text: p.of }) : null),
+            h('div', { class: 'd-h', text: p.hint })), star(p.href, p.label)) };
+    };
+    const entries = [];
+    const el = h('div', { class: 'd-dir', 'data-k': 'directory' }, COLUMNS.map((c) => h('div', { class: 'd-dir-col' }, h('div', { class: 'd-group k-label', text: c }), PAGES.filter((p) => p.col === c).map((p) => { const e = entry(p); entries.push(e); return e.el; }),
+        c === 'Setup' ? [h('div', { class: 'd-group k-label', style: 'padding-top:16px', text: 'Commands' }), commands().map((cmd) => h('div', { class: 'd-dir-row' }, h('a', { href: cmd.href, tabindex: cmd.href ? null : '0', 'data-page': cmd.label, onClick: (e) => { if (cmd.href) return; e.preventDefault(); open(); field.value = cmd.label; type(); } }, h('div', { class: 'd-t', text: cmd.label }), h('div', { class: 'd-h', text: cmd.hint }))))] : null)));
+    return { el, entries };
+}
+/** The things opened last, newest first: here and in the sidebar, and never in the ranking of a search. */
+const latest = () => mine.recent.slice().sort((a, b) => b.n - a.n).map((r) => [r.path, resolve(r.path)]).filter(([, r]) => r);
+const mark = (r) => (r.icon ? ui.icon(r.icon) : ui.stateDot(r.state));
+
+function resultLine(r, i, pick) {
+    const cells = r.type === 'thing' ? [ui.stateDot(r.state), h('span', { class: 'd-k', text: r.kind }), h('span', { class: 'd-ref', text: r.ref }), h('span', {}, K.rich(r.title), r.invented ? [' ', ui.invented()] : null), h('span', { class: 'd-w', text: r.wall }), h('span', { class: 'd-s' + (r.tone ? ' k-tone-' + (r.tone === 'failed' ? 'failed' : 'blocked') : ''), text: r.stand }), h('span', { class: 'd-age', text: fmt.age(r.age) })]
+        : [ui.icon(r.icon), h('span', { class: 'd-k', text: r.kind }), h('span', {}, r.title, r.of ? h('span', { class: 'd-of', text: r.of }) : null), h('span', { class: 'd-s' }, K.rich(r.hint))];
+    return h('div', { class: 'd-res-line', 'data-i': i, 'data-on': String(i === at) },
+        h('a', { class: 'd-res', role: 'option', href: r.href, tabindex: r.href ? null : '0', 'data-type': r.type, 'data-uid': r.uid, 'data-page': r.page, 'data-indent': r.indent, 'aria-selected': String(i === at), onClick: (e) => { e.preventDefault(); pick(r, i); } }, cells),
+        r.type === 'command' ? null : star(r.href, r.title));
+}
+/** The results as nodes; `rows` collects them in order, for the arrow keys. */
+function resultGroups(found, rows, pick) {
+    return found.groups.map((g) => [g.head ? h('div', { class: 'd-group k-label', text: g.head }) : null, g.rows.map((r) => { rows.push(r); return resultLine(r, rows.length - 1, pick); })]);
+}
+function go(r, i) {
+    if (r.run && armed !== r.key) {
+        // A command that acts asks first, so a word typed by mistake never pauses the loop.
+        armed = r.key;
+        at = i;
+        const line = panel.el.querySelector(`[data-i="${i}"] .d-s`);
+        line.replaceChildren(h('b', { class: 'd-ask', text: `Enter again to ${r.ask}` }));
+        return choose(i);
+    }
+    close();
+    if (r.run) r.run();
+    else if (location.hash !== r.href) location.hash = r.href;
+}
+function choose(i) {
+    at = i;
+    panel.el.querySelectorAll('[data-on]').forEach((el) => {
+        const on = Number(el.dataset.i) === i;
+        el.dataset.on = String(on);
+        el.querySelector('[role="option"]')?.setAttribute('aria-selected', String(on));
+        if (on) el.scrollIntoView({ block: 'nearest' });
+    });
+    panel.el.querySelector('.d-facts').textContent = rowsNow[i]?.facts || '';
+}
+const nothingTyped = () => !norm(field.value);
+panel.draw = function () {
+    const list = h('div', { class: 'd-results', role: 'listbox', 'data-k': 'results' });
+    rowsNow = [];
+    if (nothingTyped()) {
+        at = -1;
+        const opened = () => { mine.fromDirectory += 1; save(); };
+        const recent = latest();
+        const dir = directory(opened);
+        const chips = recent.map(([to, r]) => { rowsNow.push({ href: to, facts: r.label }); return h('a', { href: to, 'data-on': 'false', 'data-i': rowsNow.length - 1, 'data-recent': to }, mark(r), h('span', { class: 'k-truncate' }, r.ref ? h('span', { class: 'k-mono', text: r.ref + '  ' }) : null, r.label.replace(/`/g, ''))); });
+        dir.entries.forEach((e) => { rowsNow.push({ href: e.href, facts: pageAt(e.href).hint }); e.el.dataset.i = rowsNow.length - 1; e.el.dataset.on = 'false'; });
+        list.append(...(chips.length ? [h('div', { class: 'd-group k-label', text: 'Opened last' }), h('div', { class: 'd-recents' }, chips)] : []), dir.el);
+    } else {
+        at = 0;
+        const found = search(field.value);
+        panel.found = found.found;
+        list.append(...resultGroups(found, rowsNow, go).flat(Infinity).filter(Boolean));
+        list.addEventListener('mousemove', (e) => { const line = e.target.closest('[data-i]'); if (line && Number(line.dataset.i) !== at) choose(Number(line.dataset.i)); });
+    }
+    armed = null;
+    const key = (k, does) => h('span', {}, h('span', { class: 'k-kbd', text: k }), ' ' + does);
+    const scroll = panel.el.querySelector('.d-results')?.scrollTop || 0;
+    panel.el.replaceChildren(list, h('div', { class: 'd-panel-foot' }, h('span', { class: 'd-facts', text: rowsNow[at]?.facts || (nothingTyped() ? `Every page canopy has: ${PAGES.length}. The star keeps one in the sidebar.` : '') }),
+        nothingTyped() ? null : h('a', { class: 'k-link', href: '#/search?q=' + encodeURIComponent(field.value.trim()), 'data-page': 'All results', text: 'All results' }), key('↑↓', 'move'), key('Enter', 'open'), key('Esc', 'close')));
+    if (nothingTyped()) list.scrollTop = scroll;
+};
+function open() {
+    if (!panel.el) {
+        panel.el = h('div', { class: 'd-panel', 'data-k': 'palette', role: 'dialog', 'aria-label': 'Search' });
+        document.body.append(panel.el);
+        panel.draw();
+    }
+    if (document.activeElement !== field) field.focus();
+}
+function close() {
+    if (!panel.el) return;
+    if (!nothingTyped() && !panel.found) { mine.nothing += 1; save(); }
+    panel.el.remove();
+    panel.el = null;
+    field.value = '';
+    field.blur();
+}
+function type() { if (panel.el) panel.draw(); else open(); }
+panel.open = open;
+panel.close = close;
+field.addEventListener('focus', open);
+field.addEventListener('input', type);
+field.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (rowsNow.length) choose((at + (e.key === 'ArrowDown' ? 1 : at < 0 ? 0 : -1) + rowsNow.length) % rowsNow.length);
+    } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (rowsNow[at]) go(rowsNow[at], at);
+    }
+});
+document.addEventListener('mousedown', (e) => { if (panel.el && !panel.el.contains(e.target) && !fieldBox.contains(e.target)) close(); });
+window.addEventListener('hashchange', close);
+// With no field focused, a letter or a digit starts a search: the key itself lands in the field once it has the focus.
+document.addEventListener('keydown', (e) => {
+    const el = e.target;
+    const inField = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable;
+    if (mine.letters && !inField && !e.ctrlKey && !e.metaKey && !e.altKey && /^[a-z0-9]$/i.test(e.key)) field.focus();
+});
+
+// ---- 6. The shell. The order is what keeps rows still: what you kept is above anything that changes by itself. -------
+function sideRow(to, r, { lit, tools, right, nav } = {}) {
+    return h('div', { class: 'd-side-row' },
+        h('a', { class: 'k-nav-item k-nav-dense', href: to, title: r.uid ? `${r.ref}: ${r.label}` : r.page?.hint, 'data-nav': nav || (r.uid || (r.of ? `${r.of} / ${r.label}` : r.label)), 'aria-current': lit ? 'page' : null },
+            mark(r), h('span', { class: 'k-nav-label' }, r.ref ? [h('span', { class: 'k-mono', text: r.ref }), ' ', h('small', { text: r.label.replace(/`/g, '') })] : r.label, r.of && !r.ref ? [' ', h('small', { text: '· ' + r.of })] : null),
+            right, r.wall ? h('span', { class: 'd-r', text: r.wall }) : null,
+            r.count?.n ? h('span', { class: 'k-nav-count' }, h('span', { class: 'k-tone-' + r.count.tone, title: r.count.title, text: r.count.n })) : null),
+        tools);
+}
+const tool = (label, glyph, act, onClick, disabled) => h('button', { class: 'd-tool', type: 'button', title: label, 'aria-label': label, 'data-act': act, disabled, onClick }, glyph);
+function sidebar() {
+    const { path } = K.where();
+    const hash = location.hash;
+    const bySeverity = (s) => K.attention.filter((a) => a.severity === s).length;
+    const added = addedRows();
+    const above = [...mine.kept, ...added];
+    visit(path, above);
+    // One row is lit: the filtered page kept as such, else the page's own row, else its place under Recent.
+    const lit = above.includes(hash) ? hash : above.includes(path) ? path : null;
+    const kept = mine.kept.map((to, i) => [to, resolve(to), i]).filter(([, r]) => r);
+    const recent = mine.recent.map((r) => [r.path, resolve(r.path)]).filter(([, r]) => r);
+    const scroll = document.querySelector('.d-mid')?.scrollTop || 0;
+    const mid = h('div', { class: 'd-mid' },
+        h('div', { class: 'd-head' }, h('span', { class: 'k-label', text: 'Kept here' }), h('button', { type: 'button', 'data-act': 'edit-kept', onClick: () => { editing = !editing; redraw(); }, text: editing ? 'Done' : 'Edit' })),
+        h('div', { 'data-k': 'kept' }, kept.length ? kept.map(([to, r, i]) => sideRow(to, r, { lit: lit === to, tools: editing ? [tool('Move up', '↑', 'up', () => moveKept(to, -1), i === 0), tool('Move down', '↓', 'down', () => moveKept(to, 1), i === mine.kept.length - 1), tool('Drop from the sidebar', '×', 'drop', () => toggleKept(to))] : null })) : h('div', { class: 'd-quiet', text: 'Nothing. A star keeps a page here.' })),
+        h('div', { 'data-k': 'added' }, added.map((to) => mine.fresh.includes(to) ? sideRow(to, resolve(to), { lit: lit === to, right: ui.chip('new'), tools: tool('Drop it: it stays in search', '×', 'drop-new', () => { mine.fresh = mine.fresh.filter((x) => x !== to); redraw(); }) }) : sideRow(to, resolve(to), { lit: lit === to }))),
+        h('div', { class: 'd-head' }, h('span', { class: 'k-label', text: 'Recent' })),
+        h('div', { 'data-k': 'recent' }, recent.length ? recent.map(([to, r]) => sideRow(to, r, { lit: !lit && to === path })) : h('div', { class: 'd-quiet', text: 'What you open shows here.' })));
+    queueMicrotask(() => { mid.scrollTop = scroll; });
+    return [
+        h('div', { class: 'd-brand' }, h('b', { text: 'canopy' }), h('span', { class: 'k-mono', text: 'mock' }), h('a', { class: 'k-nav-item d-new', href: '#/new', 'data-nav': 'New', title: 'Hand canopy a ticket, a task or an epic', 'aria-current': path === '#/new' ? 'page' : null }, ui.icon('plus'), 'New…')),
+        fieldBox,
+        h('div', { class: 'd-top' }, ui.navItem({ label: 'Attention', href: '#/attention', icon: 'inbox', hint: 'What needs you, most severe first', count: [{ n: bySeverity('failed'), tone: 'failed', title: 'broken' }, { n: bySeverity('waiting'), tone: 'blocked', title: 'waiting on you' }, { n: bySeverity('other'), tone: 'other', title: 'other' }] })),
+        mid, working(path),
+    ];
+}
+/** Runs of every kind at work, an epic's planner too, oldest first. A run that ended to ask is on Attention instead. */
+function working(path) {
+    const live = K.runs.filter((r) => r.state === 'working').reverse();
+    return h('section', { class: 'd-foot', 'data-k': 'running-now', 'aria-label': 'Working' },
+        h('div', { class: 'd-head' }, h('a', { class: 'k-label', href: '#/workspace/runs?state=working', 'data-nav': 'Working', title: 'Every run at work', text: 'Working' }), h('span', { class: 'k-mono k-muted', style: 'font-size:12px', text: live.length }), h('a', { class: 'd-cost', href: '#/reports/spend', 'data-k': 'spend-today', title: 'Spent in the last 24 hours', text: `${fmt.usd(D.spend.day.cost_usd)} in 24h` })),
+        live.slice(0, 6).map((r) => h('div', { class: 'd-side-row' }, h('a', { class: 'k-nav-item k-nav-dense', href: K.href(r.uid), 'data-uid': r.uid, title: `${K.byUid(r.of).title}: ${r.kind}` }, ui.stateDot(r.state), h('span', { class: 'k-nav-label' }, h('span', { class: 'k-mono', text: K.byUid(r.of).ref }), ' ', h('small', { text: r.kind === 'epic-plan' ? 'planning' : ['chore', 'task'].includes(r.kind) ? '' : r.kind })), wall(r.of) ? h('span', { class: 'd-r', text: wall(r.of) }) : null, h('span', { class: 'd-r', text: fmt.age(r.started) })))),
+        live.length > 6 ? h('a', { class: 'k-rail-more', href: '#/workspace/runs?state=working', text: `+${live.length - 6} more` }) : live.length ? null : h('div', { class: 'd-quiet', text: 'Nothing is working now.' }));
+}
+const SECTION_OF = { ticket: '#/tickets', task: '#/tasks', epic: '#/epics', chore: '#/chores', exploration: '#/explorations', pr: '#/pull-requests' };
+/** Where the page sits: its section, the page under it, the thing. */
+function trail(path) {
+    const p = pageAt(path);
+    const up = (x) => (x?.of ? [...up(PAGES.find((y) => y.label === x.of && !y.of)), [x.label, x.href]] : x ? [[x.label, x.href]] : []);
+    if (p) return up(p);
+    const uid = uidAt(path);
+    const x = uid && resolve(path);
+    if (!x) return [[{ '#/search': 'Search', '#/new': 'New' }[path] || 'No such page', path]];
+    const run = K.byUid(uid);
+    if (uid.startsWith('tick:')) return [...up(pageAt('#/workspace/ticks')), [x.ref, path]];
+    if (run.family === 'review') return [...up(pageAt('#/pull-requests/reviews')), [x.ref, path]];
+    if (run.family === 'ticket') return [...up(pageAt('#/workspace/runs')), [x.ref, path]];
+    if (run.family) return [...up(pageAt(SECTION_OF[run.family])), [K.byUid(run.of).ref, K.href(run.of)], [x.ref, path]];
+    return [...up(pageAt(SECTION_OF[run.kind] || '#/pull-requests')), [x.ref, path]];
+}
+function header() {
+    const { path, query } = K.where();
+    const steps = trail(path);
+    const filters = Object.entries(query).filter(([k]) => k !== 'at' && k !== 'q' && k !== 'text' && k !== 'kind');
+    const here = path + (filters.length ? '?' + new URLSearchParams(filters) : '');
+    const keepable = path !== '#/attention' ? resolve(here) : filters.length ? resolve(here) : null;
+    const to = (label, x) => h('a', { href: x, 'aria-current': path === x || path.startsWith(x + '/') ? 'true' : null, 'data-k': 'head-link', text: label });
+    return [
+        h('div', { class: 'k-crumbs' }, steps.map(([label, x], i) => [i ? ui.icon('chevron-right', true) : null, i === steps.length - 1 ? h('b', { class: 'k-truncate', text: label }) : h('a', { href: x, text: label })]),
+            keepable ? h('button', { class: 'd-keep', type: 'button', 'data-act': 'keep-page', 'aria-pressed': String(isKept(here)), title: isKept(here) ? 'Drop it from the sidebar' : filters.length ? 'A row in the sidebar for this page, filtered as it is' : 'A row in the sidebar for this page', onClick: () => toggleKept(here) }, ui.icon('star', true), isKept(here) ? 'Kept here' : 'Keep here') : null),
+        h('div', { class: 'k-head-right' },
+            mine.paused ? ui.chip('loop paused', 'blocked') : ui.chip('loop running', 'running'), h('a', { class: 'k-chip', 'data-tone': 'stopped', href: K.href('tick:' + D.tick.tick.id), title: 'The latest tick', text: `tick ${D.tick.tick.id}, ${fmt.age(D.tick.tick.started_at)} ago` }),
+            h('div', { class: 'd-links' }, to('System', '#/system'), to('Guide', '#/guide'), to('Settings', '#/settings')), h('span', { class: 'k-mono k-muted', style: 'font-size:11px', title: 'canopy ' + D.meta.version, text: D.meta.version.split('.dev')[0] })),
+    ];
+}
+
+// ---- 7. The list pages: one per noun, as today, sharing one row. -----------------------------------------------------
+const pageOf = (...children) => h('div', { class: 'k-page' }, children);
+const cell = (content, cls = 'd-c') => h('span', { class: cls }, content);
+/** A list's row: dot, reference, title, the page's own cells, age, star. `cols` is the grid, `colsS` a narrow window's. */
+const line = ({ href: to, uid, state, ref, title, note, invented, cells, age, attrs }) => h('div', { class: 'd-line' },
+    h('a', Object.assign({ class: 'd-row', href: to, 'data-uid': uid, 'data-state': state }, attrs), ui.stateDot(state), h('span', { class: 'd-ref', text: ref, title: ref }), h('span', { title: typeof title === 'string' ? title : null }, K.rich(title), invented ? [' ', ui.invented()] : null, note ? h('small', {}, K.rich(note)) : null), cells, h('span', { class: 'd-num', text: fmt.age(age) })),
+    star(to, ref));
+const table = (cols, colsS, rows, empty, head) => ui.panel(Object.assign({ flush: true }, head), h('div', { style: `--cols:${cols};--cols-s:${colsS}` }, ui.list(rows, empty || 'Nothing here with these filters.')));
+const askChip = (it) => (it.attention.length ? ui.chip(it.attention[0].verb.toLowerCase() + (it.attention.length > 1 ? ` +${it.attention.length - 1}` : ''), { failed: 'failed', waiting: 'blocked', other: 'stopped' }[it.attention[0].severity]) : null);
+const newButton = (kind, label) => ui.button({ label, icon: 'plus', href: '#/new?kind=' + kind });
+/**
+ * Rows cut by tabs and filters, all in the hash's query. A facet is `{key, label, of}`, `of` giving a row's values;
+ * each option counts the rows the other filters leave. `show` names the tabs as a filter instead.
+ */
+function cutBy(items, query, facets, tabs, show) {
+    const tab = tabs ? (tabs.find((t) => t.id === query.show) || tabs[0]) : null;
+    const inTab = tab ? items.filter(tab.keep) : items;
+    const passes = (it, but) => facets.every((f) => f.key === but || !query[f.key] || [].concat(f.of(it)).includes(query[f.key]));
+    const bar = facets.map((f) => {
+        const pool = inTab.filter((it) => passes(it, f.key));
+        const values = [...new Set([...inTab.flatMap((it) => f.of(it)), query[f.key]])].filter(Boolean).sort((a, b) => (f.order ? f.order.indexOf(a) - f.order.indexOf(b) : String(a).localeCompare(b)));
+        return { key: f.key, label: f.label, options: values.map((v) => ({ value: v, label: f.word?.[v] || v, count: pool.filter((it) => [].concat(f.of(it)).includes(v)).length })) };
+    }).filter((f) => f.options.length);
+    // On a page whose section has tabs already, open and done are a filter, so there is one strip of tabs.
+    if (show) bar.unshift({ key: 'show', label: show, options: tabs.map((t) => ({ value: t.id, label: t.label, count: items.filter((it) => t.keep(it) && passes(it)).length })) });
+    const { path } = K.where();
+    const keepQuery = (show) => { const q = new URLSearchParams(Object.entries(query).filter(([k]) => k !== 'show' && k !== 'at')); if (show) q.set('show', show); return path + (q.size ? '?' + q : ''); };
+    return {
+        rows: inTab.filter((it) => passes(it)),
+        tabs: tabs && !show ? ui.tabs(tabs.map((t, i) => ({ id: t.id, label: t.label, href: keepQuery(i ? t.id : null), count: items.filter((it) => t.keep(it) && passes(it)).length })), tab.id) : null,
+        bar: bar.length ? ui.filterBar({ facets: bar, value: show ? { ...query, show: tab.id } : query, onChange: (next) => K.setQuery({ ...next, at: null, show: show && next.show === tabs[0].id ? null : next.show }) }) : null,
+    };
+}
+const STATE_WORDS = { 'needs-you': 'needs you' };
+const byRepo = { key: 'repo', label: 'Repository', of: (it) => it.repos || [] };
+const byState = { key: 'state', label: 'State', of: (it) => [it.state], order: K.states, word: STATE_WORDS };
+const OPEN_DONE = [{ id: 'open', label: 'Open', keep: isOpen }, { id: 'done', label: 'Done', keep: (it) => !isOpen(it) }];
+/** The pages of a section as tabs, so moving between two is one click, as it is in today's sidebar. */
+function sectionTabs(section, current) {
+    const home = PAGES.find((p) => p.label === section && !p.of);
+    const first = { Reports: 'By month', Workspace: 'Overview', Settings: 'General', 'Pull requests': 'Pull requests' }[section];
+    return ui.tabs([{ id: home.href, label: first, href: home.href }, ...PAGES.filter((p) => p.of === section).map((p) => ({ id: p.href, label: p.label, href: p.href, count: waitingOn(p.href)?.n || null }))], current);
+}
+/** A finished view of the kit with its section's tabs under its head. */
+function tabbed(el, section, current) {
+    el.firstElementChild.after(sectionTabs(section, current));
+    return el;
+}
+
+const ASKS = { question: 'questions', plan: 'plans', drafts: 'drafts', review: 'reviews', finding: 'chore findings', failed: 'broken', changed: 'changed', note: 'other' };
+function attentionPage({ query }) {
+    if (!K.attention.length) return pageOf(ui.pageHead({ title: 'Nothing needs you', sub: 'Every page canopy has, for a quiet day. The star keeps one in the sidebar.' }), ui.panel(null, directory(null).el));
+    const { rows: shown, bar } = cutBy(K.attention, query, [{ key: 'ask', label: 'Only', of: (a) => [a.ask], order: Object.keys(ASKS), word: ASKS }]);
+    const rows = [['failed', 'Broken'], ['waiting', 'Waiting on you'], ['other', 'Other']].flatMap(([severity, label]) => {
+        const of = shown.filter((a) => a.severity === severity);
+        return of.length ? [{ head: label, count: of.length }, ...of.map((a) => ({ id: a.id, row: (to) => ui.attentionRow(a, { href: to, kind: false }) }))] : [];
+    });
+    return pageOf(
+        ui.pageHead({ title: 'Attention', sub: 'What needs you, most severe first. An item leaves when its cause is gone, not when you look at it.' }),
+        h('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px' }, bar, D.hidden.length ? h('div', { class: 'k-muted', style: 'font-size:12.5px', 'data-k': 'hidden' }, `${D.hidden.length} hidden: `, D.hidden.map((x, i) => [i ? '; ' : '', h('a', { class: 'k-link', href: K.href('ticket:' + x.ticket_key), text: x.ticket_key }), `, back ${fmt.until(x.until)}`])) : null),
+        ui.split({ rows, selected: query.at, detail: attentionDetail, title: 'Attention', count: shown.length, empty: 'None of these waits on you.' }));
+}
+function attentionDetail(id) {
+    const a = K.attention.find((x) => x.id === id);
+    const others = a.uid ? K.attentionOf(a.uid).filter((x) => x.id !== a.id) : [];
+    return [
+        a.uid ? K.part.head(a.uid, { pane: true }) : h('div', { class: 'k-detail-head' }, h('h2', { text: 'The workspace' })),
+        ui.need(a),
+        others.length ? ui.panel({ title: 'Also waiting here', count: others.length, flush: true }, ui.list(others.map((x) => ui.attentionRow(x, { href: '#/attention?at=' + encodeURIComponent(x.id), kind: false })))) : null,
+        a.uid ? K.part.thread(a.uid) : null,
+    ];
+}
+function ticketsPage({ query }) {
+    const cut = cutBy(kindOf('ticket'), query, [byState, byRepo, { key: 'private', label: 'Conversation', of: (it) => [it.private ? 'private' : 'public'] }, { key: 'epic', label: 'Epic', of: (it) => (it.parent ? [it.parent] : []) }], OPEN_DONE);
+    const live = (it) => it.runs.find((r) => r.state === 'working');
+    return pageOf(ui.pageHead({ title: 'Tickets', sub: 'Every ticket canopy has worked.', actions: newButton('ticket', 'Start a ticket') }), cut.tabs, cut.bar,
+        table('72px minmax(0,1fr) 130px 148px 56px 52px 92px 52px 52px 34px', '72px minmax(0,1fr) 126px 140px 50px 48px 48px 34px', cut.rows.map((it) => line({ href: K.href(it.uid), uid: it.uid, state: it.state, ref: it.ref, title: it.title, invented: it.invented, age: it.since,
+            cells: [cell(askChip(it)), cell((it.phase || '').replace(/ \(.*/, ''), 'd-m'), cell(it.private ? 'private' : 'public'), cell(it.parent || '', 'd-m'), cell(it.prs.map((p) => p.ref).join(' '), 'd-m d-wide'), cell(live(it) ? live(it).ref : '', 'd-m d-wide'), cell(it.cost ? fmt.usd(it.cost) : '', 'd-num')] }))));
+}
+function tasksPage({ query }) {
+    const cut = cutBy(kindOf('task'), query, [byState, byRepo], OPEN_DONE);
+    const last = (it) => (it.raw.messages || []).filter((m) => m.kind === 'report').at(-1)?.body || it.runs[0]?.summary || '';
+    const left = (it) => [...it.prs.map((p) => p.ref), ...(it.raw.tickets || []).map((t) => t.key)].join(' ');
+    return pageOf(ui.pageHead({ title: 'Tasks', sub: 'One-off work you handed canopy in your own words, about no ticket.', actions: newButton('task', 'Submit a task') }), cut.tabs, cut.bar,
+        table('72px minmax(0,1fr) 130px 120px 60px 164px 52px 34px', '72px minmax(0,1fr) 96px 118px 48px 48px 34px', cut.rows.map((it) => line({ href: K.href(it.uid), uid: it.uid, state: it.state, ref: it.ref, title: it.title, note: last(it).split('\n')[0], invented: it.invented, age: it.since,
+            cells: [cell(askChip(it)), cell((it.phase || '').replace(/ \(.*/, ''), 'd-m'), cell(it.repos.join(' ')), cell(left(it), 'd-m d-wide'), cell(it.cost ? fmt.usd(it.cost) : '', 'd-num')] }))));
+}
+function epicsPage({ query }) {
+    const cut = cutBy(kindOf('epic'), query, [byState, byRepo], OPEN_DONE);
+    return pageOf(ui.pageHead({ title: 'Epics', sub: 'Goals that span tickets: where each plan stands, and how many of its entries have a ticket.', actions: newButton('epic', 'Submit an epic') }), cut.tabs, cut.bar,
+        table('60px minmax(0,1fr) 130px 90px 160px 80px 110px 52px 34px', '56px minmax(0,1fr) 104px 70px 136px 48px 34px', cut.rows.map((it) => line({ href: K.href(it.uid), uid: it.uid, state: it.state, ref: it.ref, title: it.title, invented: it.invented, age: it.since,
+            cells: [cell(askChip(it)), cell((it.phase || '').replace(/ \(.*/, ''), 'd-m'), cell(it.raw.entries != null ? `${it.raw.entries_with_members} of ${it.raw.entries} have a ticket` : 'no plan yet'), cell(it.children.length ? plural(it.children.length, 'ticket') : '', 'd-c d-wide'), cell(it.repos.join(' '), 'd-c d-wide'), cell(it.cost ? fmt.usd(it.cost) : '', 'd-num')] }))));
+}
+function explorationsPage({ query }) {
+    const cut = cutBy(kindOf('exploration'), query, [byState], OPEN_DONE);
+    return pageOf(ui.pageHead({ title: 'Explorations', sub: 'Questions canopy keeps thinking about, a round a day. All of these are invented for this study: the noun is not built yet.', actions: newButton('exploration', 'Start an exploration') }), cut.tabs, cut.bar,
+        table('100px minmax(0,1fr) 64px 120px 140px 116px 52px 34px', '96px minmax(0,1fr) 52px 104px 126px 104px 34px', cut.rows.map((it) => { const b = it.raw.brief; return line({ href: K.href(it.uid), uid: it.uid, state: it.state, ref: it.ref, title: it.title, age: it.since,
+            cells: [cell(askChip(it)), cell(b ? `round ${it.raw.rounds.at(-1)[0]} of ${it.raw.max_rounds}` : 'no round yet'), cell(b ? `${b.confidence} confidence` : ''), cell(it.schedule?.due ? `next ${fmt.until(it.schedule.due)}` : ''), cell(it.cost ? fmt.usd(it.cost) : '', 'd-num d-wide')] }); })));
+}
+function choresPage({ query }) {
+    const cut = cutBy(kindOf('chore'), query, [byState]);
+    const found = (it) => it.attention.filter((a) => a.finding).length;
+    return pageOf(ui.pageHead({ title: 'Chores', sub: 'What canopy looks at again and again. A chore is a table in your private config, so none is added here.' }), cut.bar,
+        table('140px minmax(0,1fr) 64px 210px 90px 72px 52px 34px', '134px minmax(0,1fr) 52px 196px 84px 68px 48px 34px', cut.rows.map((it) => line({ href: K.href(it.uid), uid: it.uid, state: it.state, ref: it.ref, title: it.title, note: it.runs.find((r) => r.summary)?.summary, age: it.since,
+            cells: [cell(askChip(it)), cell(it.schedule.text.replace('Mon Tue Wed Thu Fri', 'weekdays').replace(/(\d\d):00-(\d\d):00/, '$1-$2')), cell(it.state === 'working' ? 'running now' : fmt.until(it.schedule.due)), cell(found(it) ? plural(found(it), 'finding') : 'none open'), cell(fmt.usd(it.cost), 'd-num')] }))));
+}
+const authorOf = (p) => K.reviews.find((r) => r.pr === p.uid)?.raw.author || D.reviewRequests.find((r) => r.pr_url === p.url)?.author || 'someone else';
+function pullRequestsPage({ query }) {
+    const known = new Set(K.prs.map((p) => p.uid));
+    // Every PR canopy knows, and one asked for in this session, which the kit has as an item alone.
+    const all = [...kindOf('pr').filter((it) => !known.has(it.uid)).map((it) => ({ uid: it.uid, ref: refOf(it), title: it.title, loop: false, repo: it.repos[0], since: it.since, state: it.state, it })),
+        ...K.prs.filter((p) => p.raw).map((p) => ({ ...p, it: p.loop ? null : K.byUid(p.uid), state: p.loop ? (p.ticket ? K.byUid(p.ticket).state : 'queued') : K.byUid(p.uid).state }))]
+        .sort((a, b) => Date.parse(b.since) - Date.parse(a.since));
+    const shut = (p) => p.phase === 'merged' || (!p.loop && p.state === 'done');
+    const cut = cutBy(all, query, [{ key: 'whose', label: 'Whose', of: (p) => [p.loop ? 'canopy' : 'others'], word: { canopy: "canopy's own", others: "someone else's" } }, { key: 'repo', label: 'Repository', of: (p) => [p.repo] }, { key: 'phase', label: 'Phase', of: (p) => (p.phase ? [p.phase] : []) }], [{ id: 'open', label: 'Open', keep: (p) => !shut(p) }, { id: 'done', label: 'Merged or reviewed', keep: shut }], 'Show');
+    const reviews = (p) => K.reviews.filter((r) => r.pr === p.uid);
+    const verdict = (p) => { const r = reviews(p)[0]; return !r ? (p.loop ? '' : 'not reviewed yet') : r.raw.findings ? `${plural(r.raw.findings, 'finding')}, ${r.raw.worst}` : r.raw.verdict || 'review failed'; };
+    const waits = (p) => { const n = reviews(p).filter((r) => r.draft === 'waiting').length + K.attention.filter((a) => a.drafts && a.drafts.pr_url === p.url).reduce((m, a) => m + a.drafts.drafts.filter((d) => d.text).length, 0); return n ? ui.chip(`${plural(n, 'draft')} wait${n === 1 ? 's' : ''}`, 'blocked') : ''; };
+    return pageOf(ui.pageHead({ title: 'Pull requests', sub: "Every PR canopy knows: its own, and the ones it reviewed for you.", actions: newButton('pr', 'Review a PR') }), sectionTabs('Pull requests', '#/pull-requests'), cut.bar,
+        table('84px minmax(0,1fr) 88px 140px 72px 140px 104px 34px', '72px minmax(0,1fr) 86px 134px 128px 100px 34px', cut.rows.map((p) => line({ href: K.href(p.uid), uid: p.uid, state: p.state, ref: p.ref, title: p.title || p.it?.title || p.ref, age: p.since,
+            cells: [cell(p.loop ? "canopy's" : p.it?.raw.submitted ? 'not read yet' : authorOf(p)), cell(p.phase || '', 'd-m'), cell(p.ticket ? K.byUid(p.ticket).ref : '', 'd-m d-wide'), cell(verdict(p)), cell(waits(p))] }))));
+}
+function reviewsPage({ query }) {
+    const cut = cutBy(K.reviews.map((r) => ({ ...r, repos: [K.byUid(r.pr).repo || K.byUid(r.pr).repos?.[0]] })), query, [{ key: 'verdict', label: 'Verdict', of: (r) => [r.raw.verdict || 'none'] }, { key: 'persona', label: 'Persona', of: (r) => (r.raw.persona ? [r.raw.persona] : []) }, { key: 'draft', label: 'Draft', of: (r) => (r.draft ? [r.draft] : []) }, byRepo]);
+    const fresh = new Set(unopened().map((r) => r.id));
+    return pageOf(ui.pageHead({ title: 'Reviews', sub: "canopy's reviews of PRs, newest first. Who reviews canopy's own, and how soon, is Reviews under Reports.", actions: newButton('pr', 'Review a PR') }), sectionTabs('Pull requests', '#/pull-requests/reviews'), cut.bar,
+        table('78px minmax(0,1fr) 64px 150px 80px 120px 34px', '78px minmax(0,1fr) 60px 140px 74px 116px 34px', cut.rows.map((r) => line({ href: K.href(r.uid), uid: r.uid, state: r.raw.state === 'failed' ? 'failed' : 'done', ref: 'review:' + r.id, title: r.raw.title || K.byUid(r.pr).title || K.short(r.raw.pr_url), note: r.raw.summary || r.raw.note, age: r.raw.ended_at || r.raw.started_at,
+            cells: [cell(K.short(r.raw.pr_url), 'd-m'), cell(r.raw.findings ? `${plural(r.raw.findings, 'finding')}, ${r.raw.worst}` : r.raw.verdict || 'no result'), cell(r.raw.persona || ''), cell(r.draft === 'waiting' ? ui.chip('draft waits', 'blocked') : fresh.has(r.id) ? ui.chip('not opened') : r.draft || '')] }))));
+}
+const FAMILY = { ticket: 'ticket', task: 'task', chore: 'chore', review: 'review', epic: 'epic' };
+function runsPage({ query }) {
+    const all = K.runs.map((r) => ({ ...r, repos: K.byUid(r.of)?.repos || [], stands: r.state }));
+    const cut = cutBy(all, query, [{ key: 'state', label: 'State', of: (r) => [r.stands], order: K.states, word: STATE_WORDS }, { key: 'family', label: 'Run of', of: (r) => [r.family], word: FAMILY }, byRepo]);
+    const cols = ['64px minmax(0,1fr) 136px 110px 90px 52px 34px', '64px minmax(0,1fr) 134px 100px 84px 48px 34px'];
+    const row = (r) => { const of = K.byUid(r.of); return line({ href: K.href(r.uid), uid: r.uid, state: r.asks ? 'needs-you' : r.stands, ref: r.ref.replace(/^.* run /, 'run '), title: r.asks ? r.raw.card.question.ask : r.state === 'working' ? r.raw.card?.now || r.raw.activity?.did || 'nothing reported yet' : K.short(r.summary || 'no summary').split('\n')[0], age: r.ended || r.started, cells: [cell(of.kind === 'pr' ? refOf(of) : of.ref, 'd-m'), cell(r.kind), cell(r.asks ? 'asks you' : r.stands === 'working' ? 'for ' + fmt.dur(r.started) : K.stateWord(r.stands), 'd-c' + (r.stands === 'failed' ? ' k-tone-failed' : r.asks || r.stands === 'needs-you' ? ' k-tone-blocked' : '')), cell(r.cost == null ? '' : fmt.usd(r.cost), 'd-num')] }); };
+    const block = (title, rows, k, empty) => (rows.length || empty ? table(...cols, rows.map(row), empty, { title, count: rows.length, k }) : null);
+    const asked = !query.state;
+    return h('div', { class: 'k-page', 'data-k': 'view', 'data-view': 'runs' }, ui.pageHead({ title: 'Runs', sub: 'Every run of every kind: on tickets, tasks, chores and reviews, and the ones that plan an epic.' }), sectionTabs('Workspace', '#/workspace/runs'), cut.bar,
+        block('Working now', cut.rows.filter((r) => r.stands === 'working'), 'running-now', asked || query.state === 'working' ? 'Nothing is working now.' : null),
+        block('Ended with a question for you', cut.rows.filter((r) => r.stands === 'needs-you')),
+        block('Ended', cut.rows.filter((r) => !['working', 'needs-you'].includes(r.stands))));
+}
+function workspacePage() {
+    const live = K.runs.filter((r) => r.state === 'working');
+    return pageOf(ui.pageHead({ title: 'Workspace', sub: "What the loop does in the workspace: its runs, the overseer's ticks, each repository's worktrees and checklist." }), sectionTabs('Workspace', '#/workspace'),
+        ui.panel({ title: 'Its pages', flush: true }, ui.list(PAGES.filter((p) => p.of === 'Workspace').map((p) => h('div', { class: 'd-line' }, h('a', { class: 'k-row', href: p.href }, h('span', { class: 'k-ref', text: p.label }), h('span', { class: 'k-title k-muted', text: p.hint })), star(p.href, p.label))))),
+        ui.panel({ title: 'Working now', count: live.length, flush: true, k: 'running-now' }, ui.list(live.map((r) => ui.runRow(r)), 'Nothing is working now.')));
+}
+const stub = (title, sub, body) => pageOf(ui.pageHead({ title, sub }), ui.panel(null, ui.empty(body)));
+function systemPage() {
+    const live = K.runs.filter((r) => r.state === 'working');
+    return pageOf(ui.pageHead({ title: 'System', sub: "The machine canopy runs on. The demo journal carries no disk or memory figures, so this page is mostly a stub." }),
+        ui.panel('What the demo knows', h('dl', { class: 'k-facts' }, [['Workspace', D.meta.workspace_root], ['canopy', D.meta.version], ['Agents', `${live.length} at work`]].map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]))));
+}
+function settingsPage() {
+    const el = tabbed(view.settings(), 'Settings', '#/settings');
+    const box = h('input', { type: 'checkbox', checked: mine.letters, 'data-act': 'letters', style: 'accent-color:var(--accent)', onChange: () => { mine.letters = box.checked; redraw(); } });
+    el.children[1].after(ui.panel('Search and the sidebar',
+        h('label', { class: 'k-inline', style: 'cursor:pointer' }, box, 'Typing a letter with no field focused starts a search'),
+        h('div', { class: 'k-inline' }, ui.button({ label: "Keep today's nine sections", act: 'keep-nine', onClick: keepNine }), h('span', { class: 'k-muted', text: "Puts today's sidebar back, in today's order. Needing it means this model has failed." })),
+        h('p', { class: 'k-muted', style: 'font-size:12.5px' }, `Counted in this browser alone, for two weeks: ${plural(mine.nothing, 'search', 'searches')} that found nothing, ${plural(mine.fromDirectory, 'page')} opened from the directory.`)));
+    return el;
+}
+function limitsPage() {
+    const c = D.loop.capacity;
+    return pageOf(ui.pageHead({ title: 'Loop settings', sub: 'What may run at once. The demo changes none of it.' }), sectionTabs('Settings', '#/settings/limits'),
+        ui.panel('Capacity', h('dl', { class: 'k-facts' }, [['Workers', `${c.workers} at a time`], ['Reviews', `${c.reviews} at a time`], ['Chores', `${c.chores} at a time`], ['Loop', mine.paused ? 'paused' : 'running'], ['Ticket notes', D.loop.memory.ticket_notes.band], ['Lessons', D.loop.memory.lessons.band]].map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]))));
+}
+const settingsStub = (title, sub, body, at_) => { const el = stub(title, sub, body); el.firstElementChild.after(sectionTabs('Settings', at_)); return el; };
+function settingsSkills() {
+    const el = view.reports('skills');
+    el.firstElementChild.replaceWith(ui.pageHead({ title: 'Skills', sub: 'Every skill the runtime found. Which ones agents load is Skills under Reports.' }));
+    return tabbed(el, 'Settings', '#/settings/skills');
+}
+/** The one form that hands canopy something new: every kind it takes in a line of its own. */
+const KINDS = [
+    ['task', 'Task', 'One-off work in your own words, about no ticket. It ends with a report.'],
+    ['ticket', 'Ticket', "Work your tracker holds, or should: a key, or what a new one should say. It ends in a merged PR."],
+    ['epic', 'Epic', 'A goal too big for one ticket. canopy plans it as several, and you approve the plan.'],
+    ['exploration', 'Exploration', 'A question to keep thinking about, a round a day. Invented for this study.'],
+    ['pr', 'Review of a PR', "A coworker's pull request, by its URL. canopy reads it and drafts a review for you."],
+];
+function newPage({ query }) {
+    const text = h('textarea', { class: 'k-textarea', style: 'min-height:150px', 'data-k': 'submit-text', 'aria-label': 'What you want', placeholder: "Your own words, as many lines as you like; or a ticket's key; or a PR's URL." });
+    text.value = query.text || '';
+    const chosen = KINDS.some(([k]) => k === query.kind) ? query.kind : 'task';
+    const kinds = h('div', { class: 'd-kinds', role: 'radiogroup', 'aria-label': 'What it is' }, KINDS.map(([k, label, what]) => h('label', { 'data-kind': k }, h('input', { type: 'radio', name: 'd-kind', value: k, checked: k === chosen }), h('span', { text: label }), h('span', { text: what }))));
+    const repo = h('select', { class: 'k-select', 'data-k': 'submit-repo', 'aria-label': 'Repository' }, h('option', { value: '', text: 'no repository' }), REPOS.map((r) => h('option', { value: r, text: r })));
+    const send = () => {
+        const kind = kinds.querySelector('input:checked').value;
+        const uid = kind === 'pr' ? askReview(text.value) : K.act.submit({ kind, text: text.value, repo: repo.value });
+        if (uid) location.hash = K.href(uid);
+    };
+    // The cursor starts in the box: with no field focused, the first letter of a brief would start a search instead.
+    queueMicrotask(() => { if (!panel.el) text.focus(); });
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
+    return pageOf(ui.pageHead({ title: 'New', sub: 'Say what you want, then what it is. A chore is not here: it is a table in your private config.' }),
+        ui.panel({ k: 'submit' }, text, kinds, h('div', { class: 'k-inline' }, repo, ui.button({ label: 'Submit', act: 'submit', tone: 'primary', icon: 'send', onClick: send }))));
+}
+/** Ask for a review: the kit submits no PR, so the item is added to its session here, and its note redraws the page. */
+function askReview(text) {
+    const m = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(text);
+    if (!m) return K.toast("Paste the pull request's URL first.", 'warn');
+    const uid = `pr:${m[1]}/${m[2]}#${m[3]}`;
+    if (K.byUid(uid)) return uid;
+    K.session.submitted.push({ uid, kind: 'pr', text: `Review ${m[2]}#${m[3]}, asked for just now`, repo: m[2], at: new Date(K.now + 1000 * ++K.session.seq).toISOString() });
+    K.act.advise(uid, 'Please review this pull request.');
+    K.toast(`Asked for a review of ${m[2]}#${m[3]}. It starts at the next tick.`);
+    return uid;
+}
+/** `/search`: the same field, with every result on a page of its own; with no words, the directory. */
+function searchPage({ query }) {
+    if (!norm(query.q)) return pageOf(ui.pageHead({ title: 'Every page', sub: 'All of canopy, a line each. The star keeps one in the sidebar.' }), ui.panel(null, directory(null).el));
+    const found = search(query.q, 80);
+    at = -1;
+    return pageOf(ui.pageHead({ title: `“${query.q}”`, sub: `${plural(found.found, 'result')}: pages and commands first, then things by title, then what was said inside them.` }),
+        h('section', { class: 'k-panel', style: 'padding:6px', 'data-k': 'results' }, resultGroups(found, [], (r) => { if (r.run) { open(); field.value = r.title; type(); } else location.hash = r.href; })));
+}
+/** An exploration's page. One asked for in this session has no brief yet, which the kit's own page needs. */
+function explorationPage(id) {
+    const it = K.byUid('exploration:' + id);
+    return it && !it.raw.brief ? view.item(it.uid, { parts: ['head', 'about', 'thread'] }) : view.item('exploration:' + id);
+}
+/** Opening a review is what marks it seen, so the number beside Pull requests falls. */
+function reviewPage(id) {
+    if (unopened().some((r) => String(r.id) === id)) { mine.opened.push(Number(id)); save(); }
+    return view.review(id);
+}
+
+// ---- 8. Routes: today's, and /explorations, /new and /search. --------------------------------------------------------
+K.configure({ name: 'D · Nouns behind search', home: '#/attention', href });
+K.frame({ sidebar, header });
+K.router({
+    '#/attention': attentionPage,
+    '#/search': searchPage,
+    '#/new': newPage,
+    '#/tickets': ticketsPage,
+    '#/tickets/:key': ({ key }) => view.item('ticket:' + key),
+    '#/tasks': tasksPage,
+    '#/tasks/:id': ({ id }) => view.item('task:' + id),
+    '#/tasks/:id/runs/:run': ({ run }) => view.run('taskrun:' + run),
+    '#/epics': epicsPage,
+    '#/epics/:id': ({ id }) => view.item('epic:' + id),
+    '#/epics/:id/runs/:run': ({ id, run }) => view.run(`epicrun:${id}:${run}`),
+    '#/explorations': explorationsPage,
+    '#/explorations/:id': ({ id }) => explorationPage(id),
+    '#/chores': choresPage,
+    '#/chores/:name': ({ name }) => view.item('chore:' + name),
+    '#/chores/:name/runs/:id': ({ name, id }) => view.run(`chorerun:${name}:${id}`),
+    '#/pull-requests': pullRequestsPage,
+    '#/pull-requests/pr/:uid': ({ uid }) => (K.prs.some((p) => p.uid === uid) ? view.pr(uid) : view.item(uid)),
+    '#/pull-requests/reviews': reviewsPage,
+    '#/pull-requests/reviews/:id': ({ id }) => reviewPage(id),
+    '#/pull-requests/drafts': () => tabbed(view.drafts(), 'Pull requests', '#/pull-requests/drafts'),
+    '#/memory': () => view.memory(),
+    '#/workspace': workspacePage,
+    '#/workspace/runs': runsPage,
+    '#/workspace/runs/:id': ({ id }) => view.run('run:' + id),
+    '#/workspace/ticks': () => tabbed(view.ticks(), 'Workspace', '#/workspace/ticks'),
+    '#/workspace/ticks/:id': ({ id }) => view.tick(id),
+    '#/workspace/worktrees': () => tabbed(view.worktrees(), 'Workspace', '#/workspace/worktrees'),
+    '#/workspace/checklists': () => tabbed(view.checklists(), 'Workspace', '#/workspace/checklists'),
+    '#/workspace/sessions': () => tabbed(view.sessions(), 'Workspace', '#/workspace/sessions'),
+    '#/system': systemPage,
+    '#/reports': () => tabbed(view.reports(), 'Reports', '#/reports'),
+    '#/reports/:page': ({ page: p }) => tabbed(view.reports(p), 'Reports', '#/reports/' + p),
+    '#/settings': settingsPage,
+    '#/settings/limits': limitsPage,
+    '#/settings/instructions': () => settingsStub('Instructions', 'Your text, added to every prompt of a role.', 'Not part of this study.', '#/settings/instructions'),
+    '#/settings/skills': settingsSkills,
+    '#/guide': () => stub('Guide', "The operator's documentation, a page for each part, and the glossary.", 'Not part of this study.'),
+    '#/guide/:page': ({ page: slug }) => { const g = pageAt('#/guide/' + slug); return stub(g?.label || 'Guide', g?.hint, "The guide's own page is not part of this study."); },
+}, (path) => stub('No such page', null, `Nothing lives at ${path}.`));
+
+// ---- 9. The twelve journeys, from Attention with nothing typed. Typing with no field focused is one step. ------------
+const FIELD = '[data-k="palette-input"]';
+K.hud({
+    J1: { steps: [{ click: 'a[data-attn="awaiting_reply"][data-uid="ticket:ABC-102"]' }, { type: 'Blue, to match the toolbar.', into: '[data-k="answer-box"]' }, { click: '[data-act="answer"]' }], concepts: ['Attention', 'ticket', 'question'] },
+    J2: { steps: [{ click: 'a[data-attn="plan_review"][data-uid="ticket:ABC-105"]' }, { click: '[data-act="approve-plan"]' }], concepts: ['Attention', 'ticket', 'plan'] },
+    J3: { steps: [{ click: 'a[data-attn="worker_failed"][data-uid="ticket:ABC-100"]' }, { click: '[data-k="open-run"][data-uid="run:40"]' }], concepts: ['Attention', 'ticket', 'run'] },
+    J4: { steps: [{ click: 'a[data-attn="drafts_waiting"]' }, { click: '[data-act="send-drafts"]' }], concepts: ['Attention', 'ticket', 'draft', 'pull request'] },
+    J5: { steps: [{ click: 'a[data-attn="review_waiting"]' }, { click: '[data-act="publish-review"]' }], concepts: ['Attention', 'pull request', 'review', 'draft'] },
+    J6: { steps: [{ click: '[data-nav="New"]' }, { type: 'Find the slowest test in web and say why it is slow.', into: '[data-k="submit-text"]' }, { click: '[data-act="submit"]' }], concepts: ['New', 'task'] },
+    J7: { steps: [{ type: 'android', into: FIELD }, { key: 'Enter' }], concepts: ['search'] },
+    J8: { steps: [{ click: 'a[data-attn="lodash-advisory"]' }, { click: '[data-act="file-ticket"]' }], concepts: ['Attention', 'chore', 'finding', 'ticket'] },
+    J9: { steps: [{ type: 'billing v2', into: FIELD }, { key: 'Enter' }], concepts: ['search', 'epic'] },
+    J10: { steps: [], concepts: ['Working (the sidebar)', 'run', 'spend'] },
+    J11: { steps: [{ click: '[data-nav="Memory"]' }, { click: '[data-proposal="5"] [data-act="promote"]' }], concepts: ['Memory', 'proposal', 'lesson'] },
+    J12: { steps: [{ click: 'a[data-attn="epic_changed"][data-uid="ticket:ABC-107"]' }], concepts: ['Attention', 'ticket', 'epic', 'plan'] },
+});
+})();
+</script>
+</body>
+</html>
