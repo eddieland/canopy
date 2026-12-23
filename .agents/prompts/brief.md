@@ -42,14 +42,14 @@ handler you read whole does nothing more. Everything else is a `guess`, however 
 code or a tool usually does, that something is never done or handled nowhere, what depends on a setting you cannot see,
 and why somebody chose something. For both, say in `because` how you got there. Do not mark down what the quote does
 say: a version a build file requires is a fact. When a claim is part one and part another, split it or mark the whole by
-its weakest part. A document or a comment is a fact only of what it says: write "the README says it retries", not "it
-retries", unless the code you quote retries.
+its weakest part. A document or a comment is a fact only of what it says: write "the README says uploads are encrypted",
+not "uploads are encrypted", unless the code you quote encrypts them.
 
 **Quotes.** Copy the words exactly from the line you name; canopy looks for each one and refuses the brief when it is
 not there. Quote the line that decides the claim, not the one that introduces it, and enough of it to name what the
 claim is about. Check the line number by reading the file, never from memory. Before you call a claim a fact, read a few
 lines around the quote for a condition, a flag, or a caller that makes it untrue in practice. Look above all for what is
-left unset, and what the default then does: a retry that runs only after a timeout nobody set never runs.
+left unset, and what the default then does: a check behind a flag that is off by default checks nothing.
 
 **How it works** is what the reader needs to follow the rest, and explains each term the rest uses. **Depends** is what
 they may not know. Do not tell them their own plan back, nor what would be as true of most projects.
@@ -59,11 +59,11 @@ design the operator gave you. Hold every promise such a design makes about the c
 both sides.
 
 **Assumptions** are what must hold for this to work and that nobody has shown to hold. Say what is assumed and what
-speaks against it, never the hope alone, which a hurried reader takes for good news: "the plan counts on a charge
-surviving its worker; the code takes it off the queue first", not "a charge survives its worker". Each names the file,
-the dependency, the setting, or the ticket it is about, and what it costs when it is wrong. Drop any that would be as
-true of another project: "the tests may miss cases" and "requirements may change" tell the reader nothing. Put first the
-one that would cost most and is least known. Three that matter are better than four.
+speaks against it, never the hope alone, which a hurried reader takes for good news: "the plan counts on the export
+finishing before the import starts; nothing orders the two", not "the export finishes first". Each names the file, the
+dependency, the setting, or the ticket it is about, and what it costs when it is wrong. Drop any that would be as true
+of another project: "the tests may miss cases" and "requirements may change" tell the reader nothing. Put first the one
+that would cost most and is least known. Three that matter are better than four.
 
 **Launch** is what could go wrong when this ships or soon after, how anyone would notice, and what could not be undone.
 It is not the assumptions again.
