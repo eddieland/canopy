@@ -22,6 +22,7 @@ import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
 from pydantic import (
@@ -587,8 +588,6 @@ def spawn_dispatch(ctx: Context, recorded: records.RecordedRun, *, slot_later: b
     tick_id = recorded.tick_id
     key, kind, repos, reasons = request.key, request.kind, request.repos, request.reasons
     cursor_pairs: list[tuple[str, str]] = list(request.cursors.items())
-    unit_cursors = [name for name, _ in cursor_pairs if name in db.UNIT_CURSORS]
-    log = logs.for_tick(tick_id)
     try:
         review = _review_findings(ctx.conn, key, kind, repos, request.review_run)
         # The claims again too: an observation fresh at the ask may have aged past its bound since (DESIGN §35, §40).
@@ -622,25 +621,67 @@ def spawn_dispatch(ctx: Context, recorded: records.RecordedRun, *, slot_later: b
         )
     except dispatch.Refusal as r:
         if slot_later and r.guard == recorded_runs.NO_SLOT:
-            log.info("no slot for a recorded run yet", extra={"recorded_run_id": recorded.id, "reason": r.reason})
+            logs.for_tick(tick_id).info(
+                "no slot for a recorded run yet",
+                extra={"recorded_run_id": recorded.id, "reason": r.reason},
+            )
             return
         recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.REFUSED)
         _dispatch_refused(ctx, tick_id, key, kind, r)
         return
+    _dispatch_started(ctx, recorded, started, _authorized(started.label, starts=started.starts))
+
+
+def settle_dispatch(ctx: Context, recorded: records.RecordedRun, run: records.Run) -> None:
+    """Record the decision of `run`, which `recorded` started as, and move its cursors, for the tick that died first.
+
+    The rationale says what the journal still holds of what authorized the run: the queue label the overseer named, if
+    it named one.
+    """
+    slots = tuple(
+        db.RunSlot(
+            repo=s.repo or "",
+            slot_path=Path(s.slot_path),
+            lease_id=s.lease_id,
+            lease_holder=s.lease_holder,
+            base_branch=s.base_branch or "",
+            pool=s.pool,
+        )
+        for s in db.run_slots(ctx.conn, run.id)
+    )
+    desk = dispatch.desk_path(ctx, run.ticket_key) if dispatch.in_desk(run.kind, slots) else None
+    started = dispatch.Started(run.id, run.branch, slots, run.pid or 0, "", desk)
+    label = Dispatch.model_validate(recorded_runs.request_of(recorded)).label
+    public = f"label {label}" if label else "a queue label"
+    _dispatch_started(ctx, recorded, started, "private: its start record" if run.private else public)
+
+
+def _dispatch_started(
+    ctx: Context,
+    recorded: records.RecordedRun,
+    started: dispatch.Started,
+    authorized: str,
+) -> None:
+    """Close `recorded` as `started`, move its cursors, and record its decision, all or none (DESIGN §40)."""
+    request = Dispatch.model_validate(recorded_runs.request_of(recorded))
+    tick_id, key, kind = recorded.tick_id, request.key, request.kind
     # Cursors advance only now, so what a refused dispatch was meant to handle is still new next tick.
-    ticket_cursors = {name: value for name, value in cursor_pairs if name in db.TICKET_CURSORS}
-    db.set_ticket(ctx.conn, key, ctx.repo, cursors=ticket_cursors)
-    if unit_cursors:
-        cursors = {name: value for name, value in cursor_pairs if name in db.UNIT_CURSORS}
-        db.set_unit(ctx.conn, key, ctx.repo, started.repos[0], cursors=cursors)
+    ticket_cursors: dict[str, str] = {
+        name: value for name, value in request.cursors.items() if name in db.TICKET_CURSORS
+    }
+    unit_cursors: dict[str, str] = {name: value for name, value in request.cursors.items() if name in db.UNIT_CURSORS}
     # `base` passed the guards, so it is the branch this run is stacked on.
     work = _work(key, kind, started.branch, request.base, started.repos)
     requested = f"; review run {request.review_run}" if request.review_run is not None else ""
-    requested += f"; {_for(reasons)}" if reasons else ""
-    authorized = _authorized(started.label, starts=started.starts)
+    requested += f"; {_for(request.reasons)}" if request.reasons else ""
     rationale = f"run {started.run_id}: {work}{_where(started)}; {authorized}{requested}"
-    db.record_decision(ctx.conn, tick_id, key, f"dispatch:{kind}", rationale)
-    log.info(
+    with db.transaction(ctx.conn):
+        recorded_runs.close(ctx.conn, recorded.id, RecordedStatus.STARTED, run_id=started.run_id)
+        db.set_ticket(ctx.conn, key, ctx.repo, cursors=ticket_cursors)
+        if unit_cursors:
+            db.set_unit(ctx.conn, key, ctx.repo, started.repos[0], cursors=unit_cursors)
+        db.record_decision(ctx.conn, tick_id, key, f"dispatch:{kind}", rationale)
+    logs.for_tick(tick_id).info(
         "dispatched",
         extra={
             "ticket": key,
@@ -994,9 +1035,9 @@ def ticket_set(ctx: Context, request: TicketSets) -> Outcome[TicketsUpdated]:
     Raises:
         Refused: CANOPY_TICK_ID names no running tick, or a setting is refused: its `repo` is not a repository in this
             workspace, it is about a ticket the journal has no record of, it sets a unit's phase or cursor with no
-            `repo` and the ticket has no one unit, it is inside a tick the harness decided the ticket in, or a cursor
-            names no item observed or passes one the state block left out, each of which is recorded. Nothing else in
-            the call is then recorded.
+            `repo` and the ticket has no one unit, it is inside a tick the harness decided the ticket in, it marks done
+            a ticket whose run said work remains, or a cursor names no item observed or passes one the state block left
+            out, each of which is recorded. Nothing else in the call is then recorded.
     """
     current = running_tick(ctx)
     several = len(request.tickets) > 1
@@ -1054,6 +1095,10 @@ def _check_setting(ctx: Context, current: records.Tick, setting: TicketSet) -> _
     if unit is None and (unit_cursor is not None or unit_phase is not None):
         unit = _only_unit(ctx, key, f"a {unit_cursor} cursor" if unit_cursor else f"the {unit_phase} phase")
     _refuse_decided(ctx, current.id, key, "ticket-set")
+    # This call is what marks a ticket done (§7's `merged` row), so the guard on `decide`'s `done` holds here too.
+    if setting.done and (remains := _work_remains(ctx, current.id, [key])):
+        recorded = "the refusal was recorded, and nothing else in this setting"
+        raise Refused(f"ticket-set refused ({WORK_REMAINS}): {'; '.join(remains)}; {recorded}")
     reasons = {number: vocab.PassReason(reason) for number, reason in setting.passed.items()}
     passed = _check_cursors(ctx, current.id, key, unit, cursors, passed=reasons) if cursors else []
     return _Checked(setting, unit, unit_phase, passed)

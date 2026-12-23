@@ -767,6 +767,30 @@
         'title': 'Artifacts',
         'type': 'object',
       }),
+      'brief': dict({
+        'additionalProperties': False,
+        'description': 'The `[brief]` table: derisking briefs, which `canopy brief run` writes when the operator asks (DESIGN §49).',
+        'properties': dict({
+          'enabled': dict({
+            'default': False,
+            'title': 'Enabled',
+            'type': 'boolean',
+          }),
+          'second_reader': dict({
+            'default': False,
+            'title': 'Second Reader',
+            'type': 'boolean',
+          }),
+          'timeout_minutes': dict({
+            'default': 45,
+            'minimum': 1,
+            'title': 'Timeout Minutes',
+            'type': 'integer',
+          }),
+        }),
+        'title': 'Brief',
+        'type': 'object',
+      }),
       'capacity': dict({
         'additionalProperties': False,
         'description': 'The `[capacity]` table.',
@@ -1941,6 +1965,21 @@
             'default': '',
             'title': 'Ticket Url',
             'type': 'string',
+          }),
+          'write_tools': dict({
+            'anyOf': list([
+              dict({
+                'items': dict({
+                  'type': 'string',
+                }),
+                'type': 'array',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Write Tools',
           }),
         }),
         'title': 'Tracker',

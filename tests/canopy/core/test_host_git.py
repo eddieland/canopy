@@ -6,6 +6,7 @@ The pool here is what treehouse makes: slots that are worktrees of one primary c
 import ast
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -188,6 +189,43 @@ def test_commondir_is_never_followed_and_is_put_back(worktree_pool: tuple[Path, 
     assert git("status", "--porcelain", cwd=slots[0]) == ""
 
 
+def test_a_gone_worktree_s_git_directory_is_found_by_a_relative_link(worktree_pool: tuple[Path, list[Path]]) -> None:
+    """Git writes one with `worktree.useRelativePaths`, and nothing resolves a `..` through a directory that is gone."""
+    _, slots = worktree_pool
+    own = present(hostgit.own_git_dir(slots[0], present(hostgit.read_link(slots[0]))))
+    link = f"gitdir: {os.path.relpath(own, slots[0])}\n".encode()
+    shutil.rmtree(slots[0])
+    hostgit.forget_gone(slots[0], link)
+    assert not own.exists()
+
+
+def test_a_relative_link_is_followed_through_a_symlinked_pool(
+    worktree_pool: tuple[Path, list[Path]],
+    tmp_path: Path,
+) -> None:
+    """As git follows it: a pool's directory may be a symlink to another volume, where a `..` leads elsewhere."""
+    _, slots = worktree_pool
+    own = present(hostgit.own_git_dir(slots[0], present(hostgit.read_link(slots[0]))))
+    pools = tmp_path / "linked" / "deep" / "pools"
+    pools.parent.mkdir(parents=True)
+    pools.symlink_to(slots[0].parent)
+    link = f"gitdir: {os.path.relpath(own.resolve(), slots[0].resolve())}\n".encode()
+    slot = pools / slots[0].name
+    assert present(hostgit.own_git_dir(slot, link)).samefile(own)
+    assert hostgit.named_by_git_dir(slot, link) == slot
+
+
+@pytest.mark.parametrize("content", [b"/a\0b/.git\n", b"/" + b"x" * 5000 + b"/.git\n"], ids=["nul", "too-long"])
+def test_a_git_directory_that_names_no_readable_path_is_not_the_worktree_s(
+    worktree_pool: tuple[Path, list[Path]],
+    content: bytes,
+) -> None:
+    _, slots = worktree_pool
+    link = present(hostgit.read_link(slots[0]))
+    (present(hostgit.own_git_dir(slots[0], link)) / hostgit.GITDIR).write_bytes(content)
+    assert hostgit.named_by_git_dir(slots[0], link) != slots[0]
+
+
 def test_a_clone_has_no_git_directory_named_by_a_link(git_pool: GitPool) -> None:
     assert hostgit.own_git_dir(git_pool.slots[0], b"") is None
     assert not hostgit.commondir_moved(git_pool.slots[0], b"")
@@ -252,3 +290,13 @@ def test_every_git_the_harness_runs_goes_through_hostgit() -> None:
         if isinstance(node, ast.Constant) and node.value == "git"
     ]
     assert found == []
+
+
+def test_a_nul_a_worker_wrote_names_no_directory(worktree_pool: tuple[Path, list[Path]]) -> None:
+    """Every read of the pool looks at these files, so one that raised would stop each tick."""
+    _, slots = worktree_pool
+    link = present(hostgit.read_link(slots[0]))
+    own = present(hostgit.own_git_dir(slots[0], link))
+    assert hostgit.own_git_dir(slots[0], b"gitdir: /a\0b/c\n") is None
+    (own / hostgit.COMMONDIR).write_bytes(b"/a\0b\n")
+    assert hostgit.commondir_moved(slots[0], link)

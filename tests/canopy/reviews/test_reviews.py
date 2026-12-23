@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -681,6 +682,25 @@ def test_reconcile_leaves_a_running_reviews_slot_alone(
     assert pool_statuses(treehouse_state) == ["available", "available"]
 
 
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), sqlite3.OperationalError("database is locked")])
+def test_a_review_whose_process_started_keeps_its_slot_whatever_is_raised_after(
+    reviewing: CanopyEnv,
+    git_pool: GitPool,
+    treehouse_state: Path,
+    error: BaseException,
+) -> None:
+    """A second Ctrl-C, or a journal that fails, just after the spawn: the live review's slot is still leased to it."""
+    conn = reviewing.journal()
+    with in_tick(conn):
+        runner = InlineRunner()
+        assert not overseer_calls(reviews(head(git_pool)), runner=runner).error
+        with mock.patch.object(db, "claim_run", autospec=True, side_effect=error), pytest.raises(type(error)):
+            tick_starts(runner)
+    assert runner.spawned == [(sys.executable, "-m", "canopy", "_review", "1")]
+    assert present(review_runs.get_review_run(conn, 1)).status == "running"
+    assert pool_statuses(treehouse_state) == ["leased", "available"]
+
+
 def test_the_state_block_shows_reviewed_prs(reviewing: CanopyEnv, scenario: Scenario, git_pool: GitPool) -> None:
     scenario.review(reviews(head(git_pool), ticket="PROJ-1"), reviewer=reviewer_reports(FINDINGS))
     scenario.tick(*waits("PROJ-1"), dry_run=True)
@@ -719,14 +739,16 @@ def test_the_state_block_says_a_reviewed_head_is_owed_no_review_until_a_new_head
 ) -> None:
     """The overseer asked again, tick after tick, for a head it knew was reviewed (#2448): the block says it is."""
     sha = head(git_pool)
-    github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": sha}}}}))
+    # The PR conflicts with its base: one that is only green and reviewed is the harness's, and no overseer sees it.
+    conflicts = {"mergeable": "conflicting"}
+    github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": sha} | conflicts}}}))
     scenario.review(reviews(sha, ticket="PROJ-1"), reviewer=reviewer_reports(CLEAN))
     scenario.tick(*waits("PROJ-1"), dry_run=True)
     [pr] = scenario.state()["reviews"]["prs"]
     assert (pr["latest"]["sha"], pr["latest"]["verdict"], pr["head_reviewed"]) == (sha, "clean", True)
     assert [a for a, _ in scenario.refuses(reviews(sha, ticket="PROJ-1"))] == ["refused:reviewed"]
     # A push is a new head, owed its review again.
-    github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": "b" * 40}}}}))
+    github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": "b" * 40} | conflicts}}}))
     scenario.tick(*waits("PROJ-1"), dry_run=True)
     [pr] = scenario.state()["reviews"]["prs"]
     assert (pr["latest"]["sha"], pr["head_reviewed"]) == (sha, False)

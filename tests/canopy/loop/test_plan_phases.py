@@ -6,6 +6,7 @@ sinks a plan waits, without its text.
 """
 
 import json
+from pathlib import Path
 from typing import Final
 
 from canopy.core import db, plans
@@ -18,6 +19,7 @@ from tests.canopy.helpers import (
     LABEL,
     QUESTION,
     READ_PR,
+    check_fails,
     minute,
     planner_does,
     present,
@@ -59,7 +61,12 @@ def test_a_ticket_plans_do_not_touch_has_no_plan_in_the_state_block(scenario: Sc
     assert "plan" not in scenario.ticket_state()
 
 
-def test_a_ticket_with_a_branch_has_no_plan_in_the_state_block(scenario: Scenario, git_pool: GitPool) -> None:
+def test_a_ticket_with_a_branch_has_no_plan_in_the_state_block(
+    scenario: Scenario,
+    git_pool: GitPool,
+    github_state: Path,
+) -> None:
+    check_fails(github_state)
     # Started before plans were wanted: a started ticket is never planned, so its plan decides nothing.
     scenario.run(dispatches(), worker=pushes(prs={"repo": READ_PR}))
     scenario.configures("workspace", policy={"plan": "approve"})

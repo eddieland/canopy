@@ -348,6 +348,14 @@ def test_workers_deny_dangerous_mcp_tools(agent: str, tool: str) -> None:
     assert not _allowed(_rules(agent), tool)
 
 
+@pytest.mark.parametrize("tool", ["atlassian_executeWrite", "atlassian_executeDestructive"])
+@pytest.mark.parametrize("agent", runtime_definitions.agent_names())
+def test_no_agent_may_write_or_delete_through_atlassians_execute_tools(agent: str, tool: str) -> None:
+    # Each takes the operation in an argument, so no pattern on a write's own name sees it. As shipped, since an agent's
+    # rules for the tracker's server are not rendered for an Atlassian server beside another tracker.
+    assert not _allowed(_rules(agent), tool)
+
+
 @pytest.mark.parametrize("tool", ["github_create_issue", "atlassian_createJiraIssue"])
 def test_the_public_worker_may_create_follow_up_tickets(tool: str) -> None:
     # A public worker files follow-ups in its ticket's project (DESIGN §18, TRUST_MODEL T6). The private worker's
@@ -383,6 +391,68 @@ def test_the_private_worker_may_create_follow_ups_and_write_nothing_else_to_the_
     bundled = (resources.agents_dir() / f"{agents.PRIVATE_WORKER}.md").read_text()
     rendered = opencode_definitions.render_private(bundled, config.DEFAULT_TRACKER_TOOLS[provider])
     assert _allowed(_rules_in(rendered), tool) is allowed
+
+
+#: Tools of Atlassian's server that its `?tools=all` address lists by name and no pattern of the worker's sees.
+ATLASSIAN_UNNAMED_WRITES: Final = (
+    "manageJiraSprint",
+    "manageJiraProjectVersion",
+    "convertJiraIssueHierarchy",
+    "copyConfluenceContent",
+    "removeConfluenceContentPermissions",
+    "enableConfluencePublicLink",
+    "someWriteToolNoPatternNames",
+)
+
+
+def _worker_rules(canopy_env: CanopyEnv) -> list[tuple[str, str]]:
+    files = definitions.sources(config.load(canopy_env.root, canopy_env.user_file))
+    return _rules_in(files[f"agents/{agents.WORKER}.md"].decode())
+
+
+def test_the_public_worker_may_call_only_the_tools_named_for_it_on_jiras_server(canopy_env: CanopyEnv) -> None:
+    # Its reads, and the writes its prompt asks for (TRUST_MODEL T6, #2805); any other tool of the server fails closed.
+    rules = _worker_rules(canopy_env)
+    jira = config.DEFAULT_TRACKER_TOOLS["jira"]
+    assert jira.writes is not None
+    for tool in (*jira.allowed, *jira.writes):
+        assert _allowed(rules, f"atlassian_{tool}"), tool
+    for tool in (*ATLASSIAN_UNNAMED_WRITES, "transitionJiraIssue", "executeRead", "executeWrite"):
+        assert not _allowed(rules, f"atlassian_{tool}"), tool
+    # GitHub's server, which its PRs go through, is another's and stays as it was.
+    assert _allowed(rules, "github_create_pull_request")
+
+
+def test_the_operators_write_tools_replace_the_public_workers_defaults(canopy_env: CanopyEnv) -> None:
+    canopy_env.write_private('[tracker]\nwrite_tools = ["editJiraIssue"]\n')
+    rules = _worker_rules(canopy_env)
+    assert _allowed(rules, "atlassian_editJiraIssue")
+    assert _allowed(rules, "atlassian_getJiraIssue")
+    assert not _allowed(rules, "atlassian_createJiraIssue")
+    assert not _allowed(rules, "atlassian_addOrEditJiraIssueComment")
+
+
+def test_a_server_whose_writes_nobody_named_leaves_the_public_worker_its_patterns(canopy_env: CanopyEnv) -> None:
+    # Denied whole, the worker could neither comment nor label, under names canopy does not know.
+    canopy_env.write_private('[tracker]\nmcp_server = "tracker"\nread_tools = ["get_issue"]\n')
+    rules = _worker_rules(canopy_env)
+    assert _allowed(rules, "tracker_add_comment")
+    assert not _allowed(rules, "tracker_delete_issue")
+    canopy_env.write_private(
+        '[tracker]\nmcp_server = "tracker"\nread_tools = ["get_issue"]\nwrite_tools = ["add_comment"]\n',
+    )
+    rules = _worker_rules(canopy_env)
+    assert _allowed(rules, "tracker_add_comment")
+    assert _allowed(rules, "tracker_get_issue")
+    assert not _allowed(rules, "tracker_edit_issue")
+
+
+def test_on_a_github_tracker_the_public_worker_keeps_the_servers_pr_tools(canopy_env: CanopyEnv) -> None:
+    _set_provider(canopy_env, "github")
+    canopy_env.write_private('[tracker]\nwrite_tools = ["issue_write"]\n')
+    rules = _worker_rules(canopy_env)
+    for tool in ("issue_write", "create_pull_request", "update_pull_request", "pull_request_read"):
+        assert _allowed(rules, f"github_{tool}"), tool
 
 
 def test_the_planner_gets_no_create_tool() -> None:
@@ -463,6 +533,8 @@ def test_workers_may_search_their_memory_and_run_no_other_canopy_command(agent: 
         "atlassian_getJiraIssue",
         "atlassian_editJiraIssue",
         "atlassian_addCommentToJiraIssue",
+        "atlassian_addOrEditJiraIssueComment",
+        "atlassian_addGraphContext",
     ],
 )
 def test_the_worker_keeps_the_ticket_tools_it_works_with(tool: str) -> None:

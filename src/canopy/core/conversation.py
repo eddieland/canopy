@@ -21,6 +21,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, NotRequired, TypedDict
@@ -84,7 +85,9 @@ MIRROR_ACTION: Final = "mirror"
 COMMENT_ID_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}")
 MAX_AUTHOR: Final = 200
 MAX_TIME: Final = 64
-#: How much of a ticket's conversation a private worker's prompt carries: its latest messages, oldest first.
+#: How much of a conversation a worker's prompt carries: its latest messages, oldest first, and every message with
+#: authority that is new to the ticket's runs, the operator's or an authorized author's, however many those are
+#: (`_bounded`).
 PROMPT_MESSAGES: Final = 20
 PROMPT_CHARS: Final = 30_000
 #: How many of a ticket's latest runs a public worker's prompt reports (`prompt_previous_runs`).
@@ -1397,13 +1400,14 @@ def prompt_operator_messages(
     *,
     authorized: Sequence[records.Message],
 ) -> str | None:
-    """Return a public worker's `{{OPERATOR_MESSAGES}}`: the operator's latest replies, oldest first, bounded.
+    """Return a public worker's `{{OPERATOR_MESSAGES}}`: the operator's replies, oldest first, bounded.
 
     A public ticket's worker hears the operator here rather than on the ticket (DESIGN §22, D089), and, of
     `authorized`, the comments on the ticket's artifacts that are authority (`artifact_authority`, §38), each marked
     so. The questions workers reported come with them, so a reply to message N names something the worker can read
-    (D093); the rest of the conversation is on the tracker. Messages from before the operator forgot the ticket's work
-    are left out.
+    (D093); the rest of the conversation is on the tracker. The bound drops none of the operator's or the authorized
+    that are new since the ticket's message cursor, which the run's start moves past them. Messages from before the
+    operator forgot the ticket's work are left out.
 
     Returns:
         The messages; None, which leaves the prompt's section out, when there are none.
@@ -1416,12 +1420,12 @@ def prompt_operator_messages(
         records.select(records.Message)
         .where("subject_kind = ? AND subject_id = ? AND id > ?", TICKET, key, forgotten)
         .where("source = 'operator' OR kind = 'question'")
-        .order_by("id DESC")
-        .limit(PROMPT_MESSAGES)
         .all(conn)
     )
-    latest = sorted({**{m.id: m for m in rows}, **comments}.values(), key=lambda m: m.id)[-PROMPT_MESSAGES:]
-    return _bounded([_prompt_message(m, authority=m.id in comments) for m in latest])
+    messages = sorted({**{m.id: m for m in rows}, **comments}.values(), key=lambda m: m.id)
+    cursor = _message_cursor(conn, key)
+    new = {m.id for m in operator_messages_after(conn, key, cursor)} | {i for i in comments if i > cursor}
+    return _bounded(messages, new=new, authority=comments.keys())
 
 
 def prompt_conversation(conn: sqlite3.Connection, key: str) -> str | None:
@@ -1430,6 +1434,8 @@ def prompt_conversation(conn: sqlite3.Connection, key: str) -> str | None:
     Messages from before the operator forgot the ticket's work are left out: they are about work that is gone. So is a
     an old triage's report: model text written from the ticket, which no other run hears (M55).
     So are canopy's notes: they say what the loop did, which the worker knows, and quote the overseer's reasons.
+    The bound drops none of the operator's messages new since the ticket's message cursor, which the run's start moves
+    past them, however many comments and reports came after.
 
     Returns:
         The messages; None, which leaves the prompt's section out, when there are none.
@@ -1439,11 +1445,10 @@ def prompt_conversation(conn: sqlite3.Connection, key: str) -> str | None:
         .where("subject_kind = ? AND subject_id = ? AND id > ?", TICKET, key, db.forgotten_message_id(conn, key))
         .where("source != ?", CANOPY)
         .where("run_id IS NULL OR run_id NOT IN (SELECT id FROM runs WHERE kind = ?)", RunKind.NEEDS_PLAN)
-        .order_by("id DESC")
-        .limit(PROMPT_MESSAGES)
+        .order_by("id")
         .all(conn)
     )
-    return _bounded([_prompt_message(m) for m in reversed(rows)])
+    return _bounded(rows, new={m.id for m in operator_messages_after(conn, key, _message_cursor(conn, key))})
 
 
 def prompt_previous_runs(conn: sqlite3.Connection, key: str) -> str | None:
@@ -1480,7 +1485,8 @@ def prompt_task_conversation(conn: sqlite3.Connection, task_id: int, up_to: int 
     """Return a task prompt's `{{CONVERSATION}}`: its messages up to message `up_to`, oldest first, bounded (§36).
 
     They are its earlier runs' reports and questions, data, and the operator's replies, instructions; the task's own
-    text is the prompt's `{{TASK}}`.
+    text is the prompt's `{{TASK}}`. The bound drops no reply that no earlier run reported on: this run takes them all,
+    so one left out would start no other.
 
     Returns:
         The messages; None, which leaves the prompt's section out, when there are none, as for a task's first run.
@@ -1490,11 +1496,26 @@ def prompt_task_conversation(conn: sqlite3.Connection, task_id: int, up_to: int 
     rows = (
         records.select(records.Message)
         .where("subject_kind = ? AND subject_id = ? AND id <= ?", TASK, str(task_id), up_to)
-        .order_by("id DESC")
-        .limit(PROMPT_MESSAGES)
+        .order_by("id")
         .all(conn)
     )
-    return _bounded([_prompt_message(m) for m in reversed(rows)])
+    return _bounded(rows, new=_unreported_replies(conn, task_id))
+
+
+def _unreported_replies(conn: sqlite3.Connection, task_id: int) -> set[int]:
+    # The operator's messages to a task past the newest its last run that ended with a report was given, but for those
+    # that a run fetched as it worked and then reported on.
+    reported = records.select(records.TaskRun).where("task_id = ?", task_id)
+    reported = reported.where("status IN (?, ?)", RunStatus.DONE, RunStatus.BLOCKED).order_by("id DESC").limit(1)
+    last = reported.one(conn)
+    replies = (
+        records.select(records.Message)
+        .where("subject_kind = ? AND subject_id = ? AND source = 'operator'", TASK, str(task_id))
+        .where("id > ?", (last.message_id or 0) if last is not None else 0)
+        .where("id NOT IN ({})", run_inbox.HEARD)
+        .all(conn)
+    )
+    return {m.id for m in replies}
 
 
 def chore_notes(conn: sqlite3.Connection, name: str) -> list[ChoreNote]:
@@ -1502,21 +1523,39 @@ def chore_notes(conn: sqlite3.Connection, name: str) -> list[ChoreNote]:
     return [{"id": m.id, "at": m.at, "note": printable(m.body)} for m in db.messages_of(conn, CHORE, name, CHORE_NOTES)]
 
 
-def _bounded(blocks: Sequence[str]) -> str | None:
-    # The newest blocks that fit in PROMPT_CHARS, oldest first, with a note of how many older ones were left out.
-    total = 0
-    kept: list[str] = []
-    for block in reversed(blocks):
+def _message_cursor(conn: sqlite3.Connection, key: str) -> int:
+    # The newest message of a ticket that its message cursor or a forget has passed; a run's start moves the cursor only
+    # after its prompt is rendered, so what is past this is what the run must hear.
+    ticket = db.get_ticket(conn, key)
+    return 0 if ticket is None else max(ticket.last_message_id or 0, ticket.forgotten_message_id or 0)
+
+
+def _bounded(
+    messages: Sequence[records.Message],
+    *,
+    new: AbstractSet[int] = frozenset(),
+    authority: AbstractSet[int] = frozenset(),
+) -> str | None:
+    # Of `messages`, oldest first: every one in `new`, which no later prompt is sure to carry, whatever its size, each
+    # with the message it answers, which it may make no sense without, and the newest message; then the newest others
+    # while all of them fit in PROMPT_MESSAGES and PROMPT_CHARS. They stay oldest first, under a note of how many were
+    # left out, which may be from between those kept.
+    always = new | {m.answers for m in messages if m.id in new} | {m.id for m in messages[-1:]}
+    kept = {m.id: _prompt_message(m, authority=m.id in authority) for m in messages if m.id in always}
+    total = sum(len(block) for block in kept.values())
+    for m in reversed(messages):
+        if m.id in kept:
+            continue
+        block = _prompt_message(m, authority=m.id in authority)
         total += len(block)
-        if total > PROMPT_CHARS:
+        if len(kept) >= PROMPT_MESSAGES or total > PROMPT_CHARS:
             break
-        kept.append(block)
-    kept.reverse()
+        kept[m.id] = block
     if not kept:
         return None
-    left_out = len(blocks) - len(kept)
-    note = [f"[{left_out} older messages are left out.]"] if left_out else []
-    return "\n\n".join([*note, *kept])
+    left_out = len(messages) - len(kept)
+    note = [f"[{left_out} other messages are left out.]"] if left_out else []
+    return "\n\n".join([*note, *(kept[i] for i in sorted(kept))])
 
 
 def _prompt_message(m: records.Message, *, authority: bool = False) -> str:

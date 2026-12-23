@@ -28,12 +28,23 @@ import shutil
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr, ValidationError
 
-from canopy.core import agent_env, agent_models, config, definitions, hostgit, personas, pools, prompts
+from canopy.core import (
+    agent_env,
+    agent_models,
+    config,
+    definitions,
+    finding_match,
+    personas,
+    pools,
+    prompts,
+    readers,
+    stats,
+)
 from canopy.core import review_result as result
 from canopy.core.vocab import ReviewRunStatus
 from canopy.infra import lock, logs, procs, resources
@@ -42,16 +53,13 @@ from canopy.reviews import execute, start
 from canopy.runtime import agents, invocation, stdout
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from canopy.core.config import EvalCase
     from canopy.core.context import Context
     from canopy.runtime.agents import Model
     from canopy.runtime.report import Usage
 
-#: How many lines from a confirmed line a finding's location may be and still find the bug: a reviewer often names the
-#: line a defect starts on, or the call that reaches it, a line or two from the one the fix changed.
-TOLERANCE: Final = 3
 #: The lease holder of an eval's slot: not a `canopy:` holder, so a tick's reconcile does not return it as a dead run's.
 HOLDER: Final = "canopy-eval"
 #: The remote-tracking branch an eval's checkout names the case's base by, which `{{BASE}}` names to the reviewer.
@@ -64,7 +72,6 @@ LOCK_FILE: Final = "review-eval.lock"
 SEVERITIES: Final = ("blocking", "major", "minor")
 #: The status of a case no review started for: a guard refused it, or its slot could not be leased.
 REFUSED: Final = "refused"
-_GIT_TIMEOUT_SECONDS: Final = 300
 
 
 class _Digest(BaseModel):
@@ -153,19 +160,19 @@ class Eval:
     saved: Path
 
     @property
-    def recall(self) -> tuple[int, int]:
-        """The bug cases scored whose bug was found, and the bug cases scored."""
+    def recall(self) -> stats.Rate:
+        """The bug cases whose bug was found, of the bug cases scored."""
         bugs = [s for s in self.scored if s.scored and s.case.kind == "bug"]
-        return sum(s.found is not None for s in bugs), len(bugs)
+        return stats.Rate(sum(s.found is not None for s in bugs), len(bugs))
 
     @property
-    def false_alarms(self) -> tuple[int, int, Counter[str]]:
-        """The clean cases scored with any finding, the clean cases scored, and their findings by severity."""
+    def false_alarms(self) -> tuple[stats.Rate, Counter[str]]:
+        """The clean cases with any finding, of the clean cases scored, and their findings by severity."""
         clean = [s for s in self.scored if s.scored and s.case.kind == "clean"]
         by_severity: Counter[str] = Counter()
         for s in clean:
             by_severity.update(s.findings)
-        return sum(any(s.findings.values()) for s in clean), len(clean), by_severity
+        return stats.Rate(sum(any(s.findings.values()) for s in clean), len(clean)), by_severity
 
     def as_json(self) -> dict[str, object]:
         """Return the eval as one JSON object, as it is saved.
@@ -173,14 +180,19 @@ class Eval:
         Returns:
             What it ran with, its recall and false alarms, and each case's score.
         """
-        found, bugs = self.recall
-        alarmed, clean, by_severity = self.false_alarms
+        recall = self.recall
+        alarmed, by_severity = self.false_alarms
         costs = [s.cost_usd for s in self.scored if s.cost_usd is not None]
         return {
             "started_at": self.started_at,
             **setup_json(self.setup),
-            "recall": {"found": found, "of": bugs},
-            "false_alarms": {"cases": alarmed, "of": clean, **{s: by_severity[s] for s in SEVERITIES}},
+            "recall": {"found": recall.hits, "of": recall.of, **_read_json(recall)},
+            "false_alarms": {
+                "cases": alarmed.hits,
+                "of": alarmed.of,
+                **{s: by_severity[s] for s in SEVERITIES},
+                **_read_json(alarmed),
+            },
             "cost_usd": round(sum(costs), 4) if costs else None,
             "cases": [
                 {
@@ -246,7 +258,7 @@ def run(ctx: Context, setup: Setup, *, reviewing: Callable[[EvalCase], None] | N
         with lock.hold(ctx.state_dir / LOCK_FILE):
             started_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             where = _eval_dir(ctx, started_at)
-            _return_left(ctx, {c.repo for c in setup.cases}, log)
+            readers.return_left(ctx, {c.repo for c in setup.cases}, HOLDER, log)
             scored: list[Scored] = []
             for case in setup.cases:
                 if reviewing is not None:
@@ -274,7 +286,7 @@ def setup_json(setup: Setup) -> dict[str, object]:
         "prompt": {"path": str(setup.prompt), "digest": setup.prompt_digest, "yours": setup.yours},
         "persona": {"name": setup.persona.name, "digest": setup.persona.digest},
         "model": setup.model,
-        "tolerance": TOLERANCE,
+        "tolerance": finding_match.TOLERANCE,
     }
 
 
@@ -324,21 +336,24 @@ def lines(done: Eval) -> list[str]:
     Returns:
         A heading, what it ran with, a table of each case's score, and its recall, false alarms, and cost.
     """
-    found, bugs = done.recall
-    alarmed, clean, by_severity = done.false_alarms
+    alarmed, by_severity = done.false_alarms
     costs = [s.cost_usd for s in done.scored if s.cost_usd is not None]
     cost = f" Cost ${sum(costs):.2f}." if costs else ""
     severities = ", ".join(f"{by_severity[s]} {s}" for s in SEVERITIES)
     return [
         f"## {done.started_at[:10]}: canopy review eval",
         "",
-        f"With {_with(done.setup)}. A bug is found by a finding within {TOLERANCE} lines of a line it is on.",
+        (
+            f"With {_with(done.setup)}. A bug is found by a finding within {finding_match.TOLERANCE} lines of a line "
+            "it is on."
+        ),
         "",
         "| Case | Kind | Review | Score |",
         "| --- | --- | --- | --- |",
         *(f"| {s.case.name} | {s.case.kind} | {s.status} | {_cell(_score_text(s))} |" for s in done.scored),
         "",
-        f"Recall: {found} of {bugs} bug cases. False alarms: {alarmed} of {clean} clean cases, {severities}.{cost}",
+        f"Recall on bug cases: {done.recall}.",
+        f"Clean cases with a false alarm: {alarmed}; {severities}.{cost}",
     ]
 
 
@@ -482,6 +497,16 @@ def _with(setup: Setup) -> str:
     )
 
 
+def _read_json(rate: stats.Rate) -> dict[str, object]:
+    """What may be read from a rate, as JSON beside its count.
+
+    Returns:
+        `interval`, its 95% interval's two ends from 0 to 1, and `too_few`, whether there are too few cases to
+        read it as a rate.
+    """
+    return {"interval": [round(end, 4) for end in rate.interval], "too_few": rate.too_few}
+
+
 def _score_text(s: Scored) -> str:
     """One case's score in words.
 
@@ -531,22 +556,6 @@ def _eval_dir(ctx: Context, started_at: str) -> Path:
     raise EvalError(f"{parent} holds too many evals started at {started_at}")
 
 
-def _return_left(ctx: Context, repos: Iterable[str], log: logs.TickAdapter) -> None:
-    """Return the slots an eval that died left leased as `HOLDER` in `repos`' pools: no eval holds one now."""
-    for repo in sorted(repos):
-        if ctx.workspace.repo(repo) is None:
-            continue
-        pool = ctx.pool(repo)
-        try:
-            for slot in pool.status():
-                if slot.lease_holder == HOLDER and slot.lease_id:
-                    outcome = pool.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
-                    fields = {"slot": str(slot.path), "repo": repo, "returned": outcome.value}
-                    log.warning("review eval slot left leased; returned", extra=fields)
-        except pools.PoolError as e:
-            log.warning("review eval slots not read", extra={"repo": repo, "error": str(e)})
-
-
 def _review(ctx: Context, setup: Setup, case: EvalCase, where: Path, log: logs.TickAdapter) -> Scored:
     """Review `case` in a slot leased for it, keeping its prompt and log in `where`, and score it.
 
@@ -557,9 +566,11 @@ def _review(ctx: Context, setup: Setup, case: EvalCase, where: Path, log: logs.T
         try:
             repo = start.check_repo(ctx, case.repo)
             start.check_room(ctx, [], [])
-            lease = _lease(ctx, repo)
+            lease = readers.lease_free(ctx, repo, HOLDER)
         except start.Refusal as e:
             return Scored(case, REFUSED, f"{e.guard}: {e.reason}")
+        except readers.NoSlot as e:
+            return Scored(case, REFUSED, f"no_slot: {e}")
     cwd = where / case.name
     try:
         outcome, usage = _reviewed(ctx, setup, case, lease, where)
@@ -567,30 +578,9 @@ def _review(ctx: Context, setup: Setup, case: EvalCase, where: Path, log: logs.T
         _drop_base(ctx.runner, lease.path)
         with contextlib.suppress(OSError):
             shutil.rmtree(cwd)
-        try:
-            ctx.pool(repo).return_slot(lease.path, lease_id=lease.lease_id, lease_holder=lease.lease_holder)
-        except pools.PoolError as e:
-            # The next eval returns it.
-            log.error("review eval slot not returned", extra={"slot": str(lease.path), "error": str(e)})  # noqa: TRY400
+        # One that cannot be returned now, the next eval returns.
+        readers.give_back(ctx, repo, lease, log)
     return _scored(case, outcome, usage)
-
-
-def _lease(ctx: Context, repo: str) -> pools.Lease:
-    """Lease a slot of `repo`'s pool as `HOLDER`, only when one is free, so an eval makes no slot the pool lacks.
-
-    Returns:
-        The lease.
-
-    Raises:
-        Refusal: (`no_slot`) none is free, or the pool could not be read or leased from.
-    """
-    pool = ctx.pool(repo)
-    try:
-        if not any(s.status == pools.AVAILABLE for s in pool.status()):
-            raise start.Refusal("no_slot", f"no slot of {repo}'s pool is available")
-        return pool.lease_as(HOLDER)
-    except pools.PoolError as e:
-        raise start.Refusal("no_slot", str(e)) from e
 
 
 def _reviewed(
@@ -607,13 +597,13 @@ def _reviewed(
     """
     slot = lease.path
     try:
-        execute.check_out(ctx.runner, slot, case.sha)
+        readers.check_out(ctx.runner, slot, case.sha)
         _set_base(ctx.runner, slot, case.base)
         cwd = where / case.name
-        execute.reviewer_dir(ctx, cwd, slot)
-        prompt = _render(ctx, setup, case, cwd / start.CHECKOUT_LINK)
+        readers.own_dir(ctx, cwd, slot, "a review")
+        prompt = _render(ctx, setup, case, cwd / readers.CHECKOUT_LINK)
         logs.write_private(where / f"{case.name}.prompt", prompt)
-        process = execute.reviewer(
+        process = readers.reader(
             ctx,
             prompt,
             slot,
@@ -621,6 +611,7 @@ def _reviewed(
             title=f"review eval {case.name}",
             repo=case.repo,
             run=f"review-eval-{case.name}",
+            reports=result.REVIEW.asked(),
         )
         with logs.open_private(where / f"{case.name}.log") as out:
             out.write("--- reviewer stdout ---\n")
@@ -636,10 +627,10 @@ def _reviewed(
             )
             out.write(f"\n--- reviewer stderr ---\n{done.stderr}\n")
             out.write(f"--- reviewer exit {done.returncode}{' (timed out)' if done.timed_out else ''} ---\n")
-    except execute.Unreviewable as e:
+    except readers.Unreadable as e:
         return execute.Outcome(ReviewRunStatus.FAILED, None, str(e)), None
     except (
-        execute.SetupError,
+        readers.SetupError,
         prompts.PromptError,
         definitions.DefinitionsError,
         procs.ProcError,
@@ -683,26 +674,17 @@ def _set_base(runner: procs.Runner, slot: Path, base: str) -> None:
     """Fetch the case's base and name it `origin/BASE_BRANCH` in the checkout, where the reviewer's git tools read it.
 
     Raises:
-        Unreviewable: git could not fetch the base, or name it.
+        Unreadable: git could not fetch the base, or name it.
         SetupError: git could not be run.
     """
-    _git(runner, slot, "fetch", "--quiet", "origin", base)
-    _git(runner, slot, "update-ref", f"refs/remotes/origin/{BASE_BRANCH}", base)
+    readers.git(runner, slot, "fetch", "--quiet", "origin", base)
+    readers.git(runner, slot, "update-ref", f"refs/remotes/origin/{BASE_BRANCH}", base)
 
 
 def _drop_base(runner: procs.Runner, slot: Path) -> None:
     """Delete `origin/BASE_BRANCH` from the checkout, if it is there: a worktree shares its refs with its clone."""
-    with contextlib.suppress(execute.Unreviewable, execute.SetupError):
-        _git(runner, slot, "update-ref", "-d", f"refs/remotes/origin/{BASE_BRANCH}")
-
-
-def _git(runner: procs.Runner, slot: Path, *args: str) -> None:
-    try:
-        done = runner.run(hostgit.argv(*args), cwd=slot, env=hostgit.ENV, timeout=_GIT_TIMEOUT_SECONDS)
-    except procs.ProcError as e:
-        raise execute.SetupError(f"git {args[0]}: {e}") from e
-    if not done.ok:
-        raise execute.Unreviewable(f"git {args[0]} failed: {(done.stderr.strip() or done.stdout.strip())[:500]}")
+    with contextlib.suppress(readers.Unreadable, readers.SetupError):
+        readers.git(runner, slot, "update-ref", "-d", f"refs/remotes/origin/{BASE_BRANCH}")
 
 
 def _scored(case: EvalCase, outcome: execute.Outcome, usage: Usage | None) -> Scored:
@@ -718,34 +700,7 @@ def _scored(case: EvalCase, outcome: execute.Outcome, usage: Usage | None) -> Sc
     findings = Counter[str](f.severity for f in reported)
     hit = None
     if case.kind == "bug":
-        spots = [_spot(line) for line in case.lines]
-        hit = next(((f.location, f.severity) for f in reported if _on(_spot(f.location), spots)), None)
+        bug = [finding_match.spot(line) for line in case.lines]
+        on_it = (f for f in reported if finding_match.near(finding_match.spot(f.location), bug))
+        hit = next(((f.location, f.severity) for f in on_it), None)
     return Scored(case, outcome.status, outcome.note, hit, dict(findings), cost)
-
-
-def _spot(location: str) -> tuple[str, int, int] | None:
-    """Where `location` names: its path, made plain, and its first and last line; None for no line, or no path.
-
-    Returns:
-        The path, the first line, and the last.
-    """
-    found = config.EVAL_LINE_RE.match(location.strip())
-    if found is None:
-        return None
-    first = int(found["first"])
-    last = int(found["last"]) if found["last"] is not None else first
-    return str(PurePosixPath(os.path.normpath(found["path"]))), first, max(first, last)
-
-
-def _on(spot: tuple[str, int, int] | None, confirmed: Iterable[tuple[str, int, int] | None]) -> bool:
-    """Whether `spot` is in the same file as one of `confirmed`, within `TOLERANCE` lines of it.
-
-    Returns:
-        True when it overlaps one, widened by the tolerance on each side.
-    """
-    if spot is None:
-        return False
-    path, first, last = spot
-    return any(
-        c is not None and c[0] == path and first - TOLERANCE <= c[2] and c[1] <= last + TOLERANCE for c in confirmed
-    )

@@ -28,7 +28,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Final, Literal, assert_never, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, assert_never, cast
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -268,7 +268,9 @@ def recorded(
         case SourceKind.TRACKER:
             whole = Whole(tickets=named.tickets)
         case SourceKind.VCS:
-            whole = Whole(prs=named.prs, repositories=named.repositories, watched=named.watched)
+            # A `watched` line is a watch's answer: a run that asked for none records none.
+            watched = named.watched if request.watch is not None else frozenset[str]()
+            whole = Whole(prs=named.prs, repositories=named.repositories, watched=watched)
         case SourceKind.ARTIFACTS | SourceKind.SLACK:
             # A feed is read past a cursor (`artifact_feed`), and replies are messages (`slack_replies`): neither has a
             # subject read whole.
@@ -283,7 +285,8 @@ def recorded(
         read,
         whole,
         operators=frozenset(source.operators),
-        watch=None if watch is None else frozenset(watch),
+        # With `review.watch` gone from the config, nothing is watched, whatever the run was asked: what it left goes.
+        watch=frozenset() if config.review.watch is None else None if watch is None else frozenset(watch),
     )
     query = list(read.end.query) if request.query is not None and read.end.query is not None else None
     review = (
@@ -687,6 +690,13 @@ class _Watched(_Line):
     paths_complete: bool = True
     checks: _Checks = _Checks()
 
+    @model_validator(mode="after")
+    def _names_its_url(self) -> Self:
+        # The queue shows the repository and number as the PR's, and links the URL: one line names one PR.
+        if not self.url.removesuffix("/").endswith(f"/{self.repository}/pull/{self.number}"):
+            raise ValueError("repository and number must be the url's")
+        return self
+
     @property
     def of(self) -> str:
         return self.url
@@ -819,8 +829,8 @@ def _record(
     """Replace what the journal holds of each subject read whole with what the run read of it, in one transaction.
 
     `operators` are the source's: the tracker accounts whose comments on a private ticket are the operator's messages.
-    `watch` is what the review watch returned, when the run read it to its end: a watched PR it no longer returns
-    leaves the journal, so none stays open unread.
+    `watch` is what the review watch returned, when the run read it to its end, or empty when the config names none: a
+    watched PR not in it leaves the journal, so none stays open unread.
     A comment or review whose text `connect.ignore_comments` names is recorded marked ignored (`heeded`), and a
     tracker comment recorded ignored that it no longer names is taken up (`_release`).
 
@@ -832,7 +842,7 @@ def _record(
     ignored = 0
     now = db.now()
     with db.transaction(conn):
-        before = _held(conn, whole)
+        before = _held(conn, whole, watch)
         heads: dict[str, records.ObservedPr] = {}
         states: dict[tuple[str, str], records.ObservedCheck] = {}
         if kind is SourceKind.TRACKER:
@@ -855,7 +865,7 @@ def _record(
                 ignored += isinstance(line, _Comment | _Review) and _ignores(config, line)
         if kind is SourceKind.TRACKER:
             _release(conn, config, now, operators=operators)
-        changed = _changed(before, _held(conn, whole))
+        changed = _changed(before, _held(conn, whole, watch))
     # A comment is recorded once, when first read, so each one recorded is news.
     if recorded["comment"]:
         changed["comment"] = recorded["comment"]
@@ -894,8 +904,10 @@ def _read_whole(line: _Observation, whole: Whole) -> bool:
 type _Held = dict[tuple[object, ...], records.Row]
 
 
-def _held(conn: sqlite3.Connection, whole: Whole) -> _Held:
+def _held(conn: sqlite3.Connection, whole: Whole, watch: AbstractSet[str] | None) -> _Held:
     """What the journal holds of the subjects in `whole`, the rows a read of them replaces.
+
+    With `watch`, what the review watch returned, that is every watched PR: one not in it is deleted.
 
     Returns:
         Each row by its line's kind and its key, its `observed_at` blanked: a read that found it as it was writes
@@ -916,9 +928,20 @@ def _held(conn: sqlite3.Connection, whole: Whole) -> _Held:
     if repositories:
         for b in records.select(records.ObservedBranch).where_in("repository", repositories).all(conn):
             found["branch", b.repository, b.name] = replace(b, observed_at="")
-    for w in records.select(records.WatchedPr).all(conn):
-        found["watched", w.url] = replace(w, observed_at="")
+    found |= {("watched", w.url): replace(w, observed_at="") for w in _held_watched(conn, whole, watch)}
     return found
+
+
+def _held_watched(
+    conn: sqlite3.Connection,
+    whole: Whole,
+    watch: AbstractSet[str] | None,
+) -> Sequence[records.WatchedPr]:
+    # None are read for a run that asked for no watch, and recorded none.
+    rows = records.select(records.WatchedPr)
+    if watch is None:
+        return rows.where_in("url", sorted(whole.watched)).all(conn) if whole.watched else ()
+    return rows.all(conn)
 
 
 def _changed(before: _Held, after: _Held) -> dict[str, int]:

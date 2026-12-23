@@ -73,6 +73,10 @@ permission:
   "*branch*": deny
   "*fork*": deny
   "*copilot*": deny
+  # Atlassian's server runs any write or delete it does not list through these two, the operation in an argument that no
+  # pattern above can see.
+  "*_executeWrite": deny
+  "*_executeDestructive": deny
   # canopy's own tools, the overseer's, the reviewer's and planner's git tools, and the reports this agent does not
   # read, are not its (DESIGN §27): denied by pattern, before its exceptions below.
   "canopy_*": deny

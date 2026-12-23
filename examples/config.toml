@@ -24,6 +24,13 @@ labels = ["agent-ready-yourname"]
 # denied.
 # mcp_server = "atlassian"
 # read_tools = ["getJiraIssue", "searchJiraIssuesUsingJql", "listJiraIssueComments"]
+# The tools of that server a public worker may write with, beside the read tools; every other one is denied. The rule
+# is canopy's own and beats your OpenCode config's for `canopy-worker`, so name here what you want it to have. Unset,
+# the default for "jira" with the server "atlassian" is its tools that create, edit, comment on, and link a ticket.
+# With a server of another name there is no default: until you name its tools here, no rule but the worker's own
+# patterns on write tools' names holds it.
+# Not for a GitHub tracker, whose server workers open PRs through.
+# write_tools = ["createJiraIssue", "editJiraIssue", "addOrEditJiraIssueComment", "createJiraIssueLink"]
 
 [capacity]
 max_workers = 2
@@ -172,7 +179,8 @@ interval_minutes = 15
 # After each tick that found nothing new, the wait doubles, up to this. It ends sooner when a run ends, the CI
 # cooldown or a chore's due time comes, or you reply. Set it to interval_minutes to wait the same after every tick.
 # idle_max_minutes = 120
-# No tick starts sooner than this after the last one ended, whatever wakes the loop, unless you press t at its terminal.
+# No tick starts sooner than this after the last one started, whatever wakes the loop, unless you press t at its
+# terminal. After a tick that took longer, a reply of yours or a run that ended meanwhile starts the next at once.
 # min_gap_minutes = 1
 # No tick runs the overseer, so none starts work, while the disk holding .canopy/ or the workspace has less free than
 # this, in MiB; you are told through the attention list. 0 turns the check off.
@@ -398,6 +406,15 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # paths = ["services/tiles/"]               # yours to review whoever was asked
 # risky_paths = ["billing/"]                # risky to you, beside high_impact_paths and CI's workflows
 # large_lines = 400                         # lines changed at which a PR counts as large
+
+# Optional: derisking briefs. `canopy brief run` has the reviewer's agent, which writes nothing anywhere, read a
+# repository, the tickets and the documents you name, and write ten minutes' reading on how it works, what it rests on,
+# and what would settle its risks, each claim marked a fact or a guess with its source. Off by default; nothing in the
+# loop starts one.
+# [brief]
+# enabled = true
+# timeout_minutes = 45
+# second_reader = true   # another agent checks each brief before you see it, for as many minutes again
 
 # Optional: an artifact store workers publish pages to for people to comment on (DESIGN §38), Louvre or canopy's local
 # one, `canopy-artifacts serve`, each an MCP server your runtime config names. Every agent's definition denies the

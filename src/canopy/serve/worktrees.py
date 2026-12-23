@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, records
 from canopy.core.pools import AVAILABLE, HOLDER_PREFIX, QUARANTINED, SYNC_HOLDER, PoolError, Slot
-from canopy.runs import checkouts, tasks
+from canopy.runs import checkouts, ended_slots, tasks
 from canopy.serve import views
 from canopy.serve.schema.worktree import Pool, Process, ReviewHold, TaskHold, Worktree, WorktreeState
 
@@ -45,6 +45,11 @@ _NO_CLONE: Final = "no clone; run `canopy workspace sync`"
 _STALE: Final = (
     "no running run holds this lease; the next tick's reconcile returns it, or `canopy workspace release {repo} "
     "{name}` now"
+)
+#: A slot canopy could not tidy when its run ended (DESIGN §8 step 6): it is kept, and each tick tries again.
+_UNTIDIED: Final = (
+    "its run has ended, but canopy could not tidy it, so it stays leased for you: canopy.log says why. Put that right, "
+    "and the next tick returns it, or `canopy workspace release {repo} {name}` does now"
 )
 _SYNC: Final = "held while `canopy workspace sync` makes this pool's slots"
 #: The operator's own checkout of a ticket's branch (DESIGN §18): only they close it.
@@ -102,6 +107,7 @@ def pools(backend: Backend, ctx: Context) -> list[Pool]:
                 root=root,
                 repo=repo.name,
                 task=for_tasks.get(s.lease_id),
+                untidied=ended_slots.untidied(ctx, s.lease_id),
             )
             for s in slots
         ]
@@ -117,11 +123,12 @@ def worktree(
     root: Path,
     repo: str,
     task: records.TaskRun | None = None,
+    untidied: bool = False,
 ) -> Worktree:
     """One slot of `repo`'s pool, with the running run or review that holds its lease, if the journal has one.
 
     Its path is shown from workspace `root` when under it. `task` is the running task's run that holds it, if one does
-    (DESIGN §36).
+    (DESIGN §36), and `untidied` whether canopy could not tidy the slot when the run that leased it ended.
 
     Returns:
         The worktree, `working` while a run, review, or task holds it, with a note when its lease is canopy's but no
@@ -139,7 +146,7 @@ def worktree(
     elif leased and (key := checkouts.key_of(slot.lease_holder)) is not None:
         note = _DESK.format(key=key)
     elif leased and slot.lease_holder.startswith(HOLDER_PREFIX):
-        note = _STALE.format(repo=repo, name=slot.name)
+        note = (_UNTIDIED if untidied else _STALE).format(repo=repo, name=slot.name)
     elif state == "dirty":
         note = _DIRTY
     return Worktree(
