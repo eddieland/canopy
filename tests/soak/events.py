@@ -210,13 +210,16 @@ def sandboxed(world: World) -> None:
     world.coming.sandboxed = world.sandboxed = True
 
 
-@event(0)
+@event(1)
 def untidy(world: World) -> None:
-    """The workers of the next runs to start leave their slots so canopy cannot tidy them.
-
-    Drawn in no plan while finding R3 stands: the next tick returns such a slot.
-    """
+    """The workers of the next runs to start leave their slots so canopy cannot tidy them."""
     world.coming.untidy = True
+
+
+@event(1)
+def puts_right(world: World) -> None:
+    """The operator puts every slot canopy kept right, so the next tick can tidy and return it."""
+    world.put_slots_right()
 
 
 @event(5, one_of("greedy", "greedy", "idle", "fails", "silent"))
@@ -327,6 +330,7 @@ def restarts(world: World, index: int) -> None:
 
 @event(0)
 def calms(world: World) -> None:
-    """The loop is resumed, and a ticket is filed that nothing is wrong with, however many there are."""
+    """The loop is resumed, the kept slots put right, and a ticket filed that nothing is wrong with, over any limit."""
     world.operator("resume")
+    world.put_slots_right()
     world.last_filed = world.file_ticket(over=True)

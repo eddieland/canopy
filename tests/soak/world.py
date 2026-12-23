@@ -192,9 +192,9 @@ class World:
     slow: dict[int, int] = field(default_factory=dict)
     #: The run of each worker's agent at work now, by the agent's pid. An agent outlives a killed `_run`.
     agents: dict[int, int] = field(default_factory=dict)
-    #: The runs whose end was cut short once their rows were closed: what they left may still be there.
+    #: The runs whose end was cut short once their rows were closed: what they left goes with the next tick.
     cut: set[int] = field(default_factory=set)
-    #: The lease of each slot a run left so it cannot be tidied, by the slot's path: the operator's to look at.
+    #: The lease of each slot a run left so it cannot be tidied, by the slot's path, until the operator puts it right.
     untidied: dict[str, str] = field(default_factory=dict)
     #: Whether a worker's git has ever written to its run's own object directory.
     sandboxed: bool = False
@@ -452,6 +452,12 @@ class World:
                 query = "SELECT lease_id FROM run_slots WHERE slot_path = ? ORDER BY run_id DESC LIMIT 1"
                 [lease_id] = self.conn.execute(query, (str(slot),)).fetchone()
                 self.untidied[str(slot)] = lease_id
+
+    def put_slots_right(self) -> None:
+        """Take away what keeps canopy from tidying each slot noted as left so."""
+        for slot in self.untidied:
+            (Path(slot) / ".git" / "index.lock").unlink()
+        self.untidied.clear()
 
     def _reaches(self, proc: Proc, stage: Stage) -> bool:
         """Run `proc` up to `stage` and hold it there. Returns whether it got there, its agent at work if so."""

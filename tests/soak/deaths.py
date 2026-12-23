@@ -9,12 +9,10 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NoReturn
 from unittest import mock
 
 from canopy.core import conversation, db, sql
-from canopy.infra import procs
 from canopy.loop import tick
 from canopy.runs import tidy
 from tests.soak.inline import Died
@@ -128,8 +126,8 @@ def _dies(die: Callable[[str], NoReturn], why: str) -> Callable[..., None]:
 
 
 def _as_it_ends_a_run(world: World, where: DiesAt, die: Callable[[str], NoReturn]) -> AbstractContextManager[Any]:
-    def closed(log_path: Path) -> None:
-        world.cut.add(int(log_path.stem))
+    def closed(_conn: object, _config: object, run: db.ShownRun, *_: object, **__: object) -> None:
+        world.cut.add(run.id)
         die("once the run was closed")
 
     def tidied(*_: object, fields: Mapping[str, object], **__: object) -> None:
@@ -140,7 +138,7 @@ def _as_it_ends_a_run(world: World, where: DiesAt, die: Callable[[str], NoReturn
         case "closing":
             return around(conversation, "close_run", before=_dies(die, "before it closed the run"))
         case "closed":
-            return around(procs, "drop_lifelock", before=closed)
+            return around(conversation, "close_run", after=closed)
         case _:
             return around(tidy, "tidy", after=tidied)
 

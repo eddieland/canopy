@@ -22,7 +22,7 @@ from canopy.core import conversation, db, dead_runs, recorded_runs
 from canopy.core.context import Context
 from canopy.infra import procs
 from canopy.loop import phases, tick
-from canopy.runs import dispatch, policy, reconcile, tidy
+from canopy.runs import dispatch, ended_slots, policy, reconcile, tidy
 from canopy.runtime.implementation import Version
 from tests.soak import machine, plan
 from tests.soak.events import Event, Step
@@ -73,6 +73,23 @@ def test_a_tick_interrupted_after_a_spawn_leaves_the_run_its_slot(settings: Sett
 
 def test_a_run_whose_tick_was_killed_after_its_spawn_gets_its_decision(settings: Settings) -> None:
     held = machine.play([Step((FILES,)), Step((Event("tick_dies", ("spawn",)),)), Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_a_slot_that_cannot_be_tidied_is_kept_and_raised_until_the_operator_puts_it_right(settings: Settings) -> None:
+    steps = [Step((FILES,)), Step((Event("untidy"),)), Step(), Step(), Step((Event("puts_right"),)), Step()]
+    held = machine.play(steps, settings)
+    assert held.ok, str(held)
+
+
+def test_a_run_whose_end_is_cut_short_once_its_row_is_closed_is_cleaned_up_after(settings: Settings) -> None:
+    steps = [
+        Step((FILES,)),
+        Step((Event("sandboxed"), Event("run_dies", ("pushed",)))),
+        Step((Event("tick_dies", ("closed",)),)),
+        Step((Event("overseer", ("idle",)),)),
+    ]
+    held = machine.play(steps, settings, settle=False)
     assert held.ok, str(held)
 
 
@@ -226,7 +243,32 @@ def _slots_thought_unheld() -> AbstractContextManager[Any]:
 
 def _stale_leases_kept() -> AbstractContextManager[Any]:
     # What is still leased, it says, is nothing: the tick goes on, and the slot is lost to the pool.
-    return mock.patch.object(reconcile, "_return_stale", autospec=True, return_value=[])
+    return mock.patch.object(reconcile, "_return_stale", autospec=True, return_value=([], []))
+
+
+def _kept_slots_returned() -> AbstractContextManager[Any]:
+    # As before a tick tidied the slot of an ended run: it returned it as it lay.
+    return mock.patch.object(ended_slots, "find", autospec=True, return_value=None)
+
+
+def _kept_slots_not_raised() -> AbstractContextManager[Any]:
+    return mock.patch.object(tick, "_record_pool_items", autospec=True, return_value=None)
+
+
+def _closed_twice() -> AbstractContextManager[Any]:
+    real = conversation.close_run
+
+    def close(conn: sqlite3.Connection, conf: object, run: db.ShownRun, *args: Any, **kwargs: Any) -> object:  # noqa: ANN401
+        # As one that lets a second close write over the first's end.
+        if run.id > 1:
+            conn.execute("UPDATE runs SET ended_at = ended_at || '+' WHERE id = 1")
+        return real(conn, conf, run, *args, **kwargs)  # type: ignore[arg-type]
+
+    return mock.patch.object(conversation, "close_run", autospec=True, side_effect=close)
+
+
+def _cut_ends_left() -> AbstractContextManager[Any]:
+    return mock.patch.object(reconcile, "_finish_closed_runs", autospec=True, return_value=None)
 
 
 def _slots_not_tidied() -> AbstractContextManager[Any]:
@@ -317,6 +359,12 @@ SABOTAGED: Final = [
         id="a report for each ended run",
     ),
     pytest.param(
+        _closed_twice,
+        [Step((FILES,)), Step(), Step((FILES,)), Step()],
+        "a_run_reports_once_as_it_ends",
+        id="a closed run keeps its end",
+    ),
+    pytest.param(
         _stop_forgotten,
         [Step((FILES,)), Step((Event("worker", ("slow",)),)), Step((Event("ends", (0, "closing")),))],
         "a_run_the_operator_ended_is_no_crash",
@@ -352,6 +400,24 @@ SABOTAGED: Final = [
         "no_slot_goes_back_on_lost_objects",
         id="a slot left on its run's own objects",
     ),
+    pytest.param(
+        _kept_slots_returned,
+        [Step((FILES,)), Step((Event("untidy"),)), Step()],
+        "an_untidied_slot_is_kept",
+        id="a slot kept for the operator",
+    ),
+    pytest.param(
+        _kept_slots_not_raised,
+        [Step((FILES,)), Step((Event("untidy"),)), Step()],
+        "a_kept_slot_is_raised",
+        id="a kept slot the operator hears of",
+    ),
+    pytest.param(
+        _cut_ends_left,
+        [Step((FILES,)), Step((Event("run_dies", ("pushed",)),)), Step((Event("tick_dies", ("closed",)),)), Step()],
+        "a_closed_run_leaves_no_files",
+        id="a close cut short",
+    ),
 ]
 
 
@@ -367,34 +433,6 @@ def test_the_machine_sees_a_guard_taken_out(
     with sabotage():
         broken = machine.play(steps, settings)
     assert caught_by in {v.invariant for v in broken.violations}, str(broken)
-
-
-#: A plan that shows each open finding of the soak's, by its name in the log. Fixed, its test passes, which fails it
-#: here: the event or the invariant then joins the rest (`events.py`, `invariants.py`), and the plan the tests above.
-FINDINGS: Final = [
-    pytest.param(
-        "R3",
-        [Step((FILES,)), Step((Event("untidy"),)), Step()],
-        id="R3: a slot kept for the operator is returned by the next tick",
-    ),
-    pytest.param(
-        "R4",
-        [
-            Step((FILES,)),
-            Step((Event("sandboxed"), Event("run_dies", ("pushed",)))),
-            Step((Event("tick_dies", ("closed",)),)),
-            Step((Event("overseer", ("idle",)),)),
-        ],
-        id="R4: a run whose end is cut short once its row is closed is never cleaned up after",
-    ),
-]
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="an open finding")
-@pytest.mark.parametrize(("finding", "steps"), FINDINGS)
-def test_an_open_finding(finding: str, steps: list[Step], settings: Settings) -> None:
-    held = machine.play(steps, settings, settle=False, findings={finding})
-    assert held.ok, str(held)
 
 
 def test_a_failure_shrinks_to_the_steps_that_make_it(settings: Settings) -> None:
