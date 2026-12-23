@@ -52,8 +52,9 @@ def cmd_brief_run(
 
     An agent that can only read does it, in the foreground, in a free slot of the repository's pool: it reads the code
     and its history, the tickets you name, and the documents you attach. canopy looks for every quote where the brief
-    says it is. It posts nothing and records nothing in the journal; the brief is kept in .canopy/briefs/. Off until
-    `enabled = true` under [brief] in your private config.
+    says it is. With `second_reader = true`, a second agent then checks every part of the brief, and what it objects to
+    is shown beside it. It posts nothing and records nothing in the journal; the brief is kept in .canopy/briefs/. Off
+    until `enabled = true`. Both keys are under [brief] in your private config.
     """
     _check_operator("run")
     ctx = open_context(click_ctx)
@@ -62,7 +63,8 @@ def cmd_brief_run(
         if dry_run:
             click.echo("\n".join(visible(line) for line in briefs.planned(ctx, wanted)))
             return 0
-        click.echo(f"reading {wanted.repo.name}, for up to {ctx.config.brief.timeout_minutes} minutes", err=True)
+        minutes = ctx.config.brief.timeout_minutes * (2 if ctx.config.brief.second_reader else 1)
+        click.echo(f"reading {wanted.repo.name}, for up to {minutes} minutes", err=True)
         brief = briefs.run(ctx, wanted)
     except briefs.BriefError as e:
         raise CliError(f"brief refused: {e}") from None
