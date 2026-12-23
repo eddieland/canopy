@@ -37,7 +37,7 @@ change.
 | Identity | `PROJ-1`, `repo#N` | the same | `task:N` | `epic:N` | `chore:NAME` | a PR's URL, then `review:ID` | `repo#N` or URL | `exploration:N` |
 | Where the record lives | the tracker; `tickets` is canopy's copy | the tracker, and `starts` | journal, `tasks` | journal, `epics` and ten tables | private config, `[chores.NAME]`; no row | journal, `review_requests` | GitHub; canopy keeps its URL | journal, `explorations` |
 | Whose words instruct it | others', read as data; a label lets it run | others', as data; yours by reply | yours | yours, and a tracker epic's as data | yours, in a prompt file | yours, as notes | nobody's: it is output, or a subject | yours |
-| Reads strangers' words | yes | yes | no | yes, its source and tickets | yes, on purpose | yes, the PR | carries them | yes, its sources |
+| Reads strangers' words | yes | yes | yes, as data, once it runs; none can start or steer it | yes, its source and tickets | yes, on purpose | yes, the PR | carries them | yes, its sources |
 | Who starts a run | the overseer, or the harness | the same, after `canopy start` | the harness, at once; the overseer never sees its text | your submit or reply | the overseer if it has a `when`, else the harness; or you | the harness, on your request | its ticket's runs | you open it; the harness runs rounds |
 | Ends or recurs | ends when its PRs merge | the same | ends; a reply runs it again | ends with its tickets | recurs until removed from config | ends in one review | merges or closes | recurs, then ends: stuck, done, spent, stopped |
 | Worktree and pushes | yes | yes | yes, its own branch | planner reads; its tickets push | never | reads; never pushes | is what was pushed | never |

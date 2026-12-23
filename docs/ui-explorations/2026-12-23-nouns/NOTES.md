@@ -75,6 +75,17 @@ Weekly: J11 promote a lesson a worker proposed. J12 find why canopy did not star
 Counting: a step is one click, one key chord, or one typed query. A concept is a noun the operator must already know
 to choose that path.
 
+Rulings, so every model is counted with one ruler (the critics caught four designs that were not):
+
+- The page or list a path goes through is a concept whatever its name: "Needs you" and "Attention" each count one.
+- The kind chosen in a form is a concept.
+- J2 does not add a step for reading the plan, in any model.
+- J7 may not use task:5's row on Attention: it is there only because canopy failed to record a ticket. The ordinary
+  one-off that ends well raises nothing.
+- J10 is 0 steps where a running list and today's spend are both on screen, even if the list ends in `+N more`.
+- Steps do not show a page change. Today's Attention settles most asks beside the list (`ui/src/routes/attention.tsx`),
+  so a model says separately whether an ask leaves the list.
+
 ## What each model's agents deliver
 
 Three fresh agents per model, one after another, each briefed in a paragraph: a designer writes the paper (file 2), a
@@ -112,7 +123,8 @@ From the inventory and the history; `INVENTORY.md` has the detail.
 - The CLI and the journal already have one noun: a reference (`KEY`, `task:N`, `epic:N`, `chore:NAME`, `run:ID`,
   `review:ID`) under shared verbs (D075). Only the sidebar splits the work by kind.
 - Attention is a view, not a table (D020), and already merges kinds: one `plan_review` covers three sorts of plan.
-- Real walls: tracker text is a stranger's data and a task's text is the operator's own instruction; a chore reads
+- Real walls: tracker text is a stranger's data and a task's text is the operator's own instruction, though a task's
+  worker still reads tickets, comments and CI output once it runs (`.agents/prompts/task.md`); a chore reads
   strangers' text and so may never write; a chore is private config, not a row; a loop PR may be pushed to and anyone
   else's may not; a worker's memory crosses tickets only when the operator promotes it.
 - Epics had run no real work as of 2026-12-18, yet hold the fourth place in the sidebar.
@@ -143,3 +155,11 @@ From the inventory and the history; `INVENTORY.md` has the detail.
 - Kit limits to say in the README: ABC-105's attention row and ABC-107's hold are derived, not the mock's own; seven of
   ten reports are stubs; explorations are invented.
 - Next: when the paper workflow ends, one builder per model (briefs in "What each model's agents deliver").
+- 04:38 Five designs and five critics done. **Every critic said borrow in parts, not as the sidebar.** Parts that
+  survived: A's one page and one list for tickets and tasks, the walls as words on every row, and a new noun that costs
+  a kind and no row; B's verbs on rows, answer sentences, and *Standing still* (open work nobody is moving); C's news
+  with quiet folds, *Coming up*, and one Loop page; D's one search over every noun and page, and "nothing that waits on
+  you may live only behind search"; E's repository page, and an epic's work listed under it.
+- So a sixth model, **F**, is made from those parts, criticised and built like the rest. It is the likely
+  recommendation.
+- Next: two kit additions (a list beside its detail, asks as links inside a row), then five builders, then F.
