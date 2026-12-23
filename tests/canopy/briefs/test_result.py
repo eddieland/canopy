@@ -18,11 +18,11 @@ def _read(**changes: object) -> Report:
 
 def test_a_briefs_items_are_named_by_section_and_place() -> None:
     brief = _read(conflicts=[conflict()])
-    assert [ref for ref, _ in result.items(brief)] == ["C1", "W1", "D1", "A1", "U1", "L1"]
+    assert [ref for ref, _ in result.items(brief)] == ["W1", "C1", "D1", "A1", "U1", "L1"]
     assert [(ref, cited.at) for ref, cited in result.cited(brief)] == [
+        ("W1", "app.py:1"),
         ("C1", "design.md:2"),
         ("C1", "app.py:1"),
-        ("W1", "app.py:1"),
     ]
 
 
