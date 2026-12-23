@@ -2,9 +2,17 @@ import { QueryClient } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { draft, mockAttention, mockCapacity, mockReviews, unsentDrafts } from '@/api/mocks'
+import { draft, mockAttention, mockCapacity, mockReviews, mockTasks, mockTickets, unsentDrafts } from '@/api/mocks'
 import { keys } from '@/api/queries'
-import type { AttentionItem, LoopState, MemoryState, ReviewSummary, UnsentDrafts } from '@/api/types'
+import type {
+    AttentionItem,
+    LoopState,
+    MemoryState,
+    ReviewSummary,
+    TaskSummary,
+    TicketSummary,
+    UnsentDrafts,
+} from '@/api/types'
 import { setFindingsHidden } from '@/lib/attention-findings'
 import { renderRouted } from '@/test-utils'
 
@@ -29,7 +37,16 @@ function ended(id: number, fields: Partial<ReviewSummary>): ReviewSummary {
 
 const TIER: MemoryState['lessons'] = { mode: 'record', words: 'recording', band: 'Recording only.' }
 
-function renderNav({ at = '/attention', items, compact = false, waiting, reviews, drafts }: Partial<NavSetup> = {}) {
+function renderNav({
+    at = '/attention',
+    items,
+    compact = false,
+    waiting,
+    reviews,
+    drafts,
+    tasks = [],
+    tickets = [],
+}: Partial<NavSetup> = {}) {
     const client = new QueryClient()
     // Nothing is fetched: the attention list, the loop's state, and the reviews are what the test seeds, as the stream
     // would send.
@@ -37,6 +54,13 @@ function renderNav({ at = '/attention', items, compact = false, waiting, reviews
     client.setQueryDefaults(keys.loop, { enabled: false })
     client.setQueryDefaults(keys.reviews, { enabled: false })
     client.setQueryDefaults(keys.unsentDrafts, { enabled: false })
+    client.setQueryDefaults(keys.tickets, { enabled: false })
+    client.setQueryDefaults(keys.tasks, { enabled: false })
+    client.setQueryDefaults(keys.epics, { enabled: false })
+    client.setQueryDefaults(keys.hiddenTickets, { enabled: false })
+    client.setQueryData(keys.tasks, tasks)
+    client.setQueryData(keys.tickets, tickets)
+    client.setQueryData(keys.epics, [])
     if (drafts !== undefined) {
         client.setQueryData(keys.unsentDrafts, drafts)
     }
@@ -69,6 +93,9 @@ interface NavSetup {
     reviews: ReviewSummary[] | undefined
     // The drafts that wait on the operator; not arrived when undefined.
     drafts: UnsentDrafts[] | undefined
+    // The tasks and the tickets the Work count reads; none unless the test says.
+    tasks: TaskSummary[]
+    tickets: TicketSummary[]
 }
 
 // The Reports section's links with its pages open: the section, then each report.
@@ -87,8 +114,11 @@ const REPORTS = [
     'Changes',
 ] as const
 
+// The Work section's links with its pages open.
+const WORK = ['Work', 'Tickets', 'Tasks', 'Epics', 'Chores'] as const
+
 // The nav's sections, in its order, with no pages open under any.
-const SECTIONS = ['Attention', 'Tickets', 'Tasks', 'Epics', 'Pull requests', 'Workspace', 'Chores', 'Reports', 'Memory']
+const SECTIONS = ['Attention', 'Work', 'Pull requests', 'Workspace', 'Reports', 'Memory']
 
 // The nav's links with the pages under one section open: the section, then its pages.
 function opening([section, ...pages]: readonly string[]): string[] {
@@ -111,9 +141,7 @@ function current(): string[] {
 
 describe('Nav', () => {
     it.each([
-        ['a ticket', '/tickets/ABC-102', 'Tickets'],
         ['a PR', '/pull-requests/pr?url=x', 'Pull requests'],
-        ['a chore', '/chores/deps', 'Chores'],
         ['the workspace overview', '/workspace', 'Workspace'],
         ['the memory page', '/memory', 'Memory'],
     ] as const)("keeps its section current on %s's page", async (_, at, section) => {
@@ -121,12 +149,13 @@ describe('Nav', () => {
         expect(current()).toEqual([section])
     })
 
-    it('keeps the pages under a section folded while another is shown, so it lists its nine sections', async () => {
-        await renderNav({ at: '/tickets/ABC-102', items: [] })
+    it('keeps the pages under a section folded while another is shown, so it lists its six sections', async () => {
+        await renderNav({ at: '/attention', items: [] })
         expect(listed()).toEqual(SECTIONS)
     })
 
     it.each([
+        ['Work', '/work?kind=task', WORK, 'Work'],
         ['Workspace', '/workspace', ['Workspace', 'Runs', 'Ticks', 'Worktrees', 'Checklists', 'Sessions'], 'Workspace'],
         ['Pull requests', '/pull-requests', ['Pull requests', 'Reviews', 'Drafts'], 'Pull requests'],
         ['Reports', '/reports?month=2026-08', REPORTS, 'Reports'],
@@ -150,6 +179,10 @@ describe('Nav', () => {
             '/workspace/sessions?canopy=true',
             ['Workspace', 'Runs', 'Ticks', 'Worktrees', 'Checklists', 'Sessions'],
         ],
+        ['Tickets', '/tickets?show=open', WORK],
+        ['Tasks', '/tasks', WORK],
+        ['Epics', '/epics', WORK],
+        ['Chores', '/chores', WORK],
         ['Reviews', '/pull-requests/reviews', ['Pull requests', 'Reviews', 'Drafts']],
         ['Spend', '/reports/spend?days=30', REPORTS],
         ['Checklist', '/reports/checklist?days=14', REPORTS],
@@ -169,6 +202,10 @@ describe('Nav', () => {
     })
 
     it.each([
+        ['a ticket', '/tickets/ABC-102', 'Tickets'],
+        ['a task', '/tasks/4', 'Tasks'],
+        ['an epic', '/epics/1/plan', 'Epics'],
+        ['a chore', '/chores/deps', 'Chores'],
         ['a run', '/workspace/runs/41', 'Runs'],
         ['a tick', '/workspace/ticks/12', 'Ticks'],
         ['a review', '/pull-requests/reviews/4', 'Reviews'],
@@ -263,6 +300,17 @@ describe('Nav', () => {
         expect(screen.getByTestId('nav-reviews-count').className).toContain('text-status-blocked')
     })
 
+    it('counts beside Work what Attention does not list: failures not opened, and tickets standing still', async () => {
+        const failed = { ...(mockTasks[0] as TaskSummary), standing: 'failed', latest: null } as const
+        const still = { ...(mockTickets[0] as TicketSummary), key: 'ABC-9', done: false, running_run: null }
+        await renderNav({
+            items: [],
+            tasks: [{ ...failed, submitted_at: new Date().toISOString() }],
+            tickets: [{ ...still, awaiting: null, plan_waits: false, active_at: '2026-01-01T00:00:00Z' }],
+        })
+        expect(screen.getByRole('link', { name: 'Work 1 failed, not opened yet, 1 standing still' })).toBeDefined()
+    })
+
     it('counts the drafts that wait beside Drafts, under Pull requests, and none when none waits', async () => {
         const drafts = [unsentDrafts({ drafts: [draft(), draft({ number: 2 })] })]
         const { unmount } = await renderNav({ at: '/pull-requests', items: [], drafts })
@@ -280,7 +328,9 @@ describe('Nav', () => {
 
     it('names each icon in a compact nav, and gives Attention its total, said in words', async () => {
         await renderNav({ at: '/tickets/ABC-102', items: ITEMS, compact: true, waiting: 2 })
-        expect(current()).toEqual(['Tickets'])
+        // Tickets has no icon of its own there: its page marks Work, the section it is under.
+        expect(listed()).toHaveLength(SECTIONS.length)
+        expect(current()).toEqual(['Work'])
         expect(screen.getByRole('link', { name: 'Attention 1 broken, 1 waiting on you, 1 other' })).toBeDefined()
         expect(screen.getAllByText(/^\d$/u).map((count) => count.textContent)).toEqual(['3', '2'])
         expect(screen.getByRole('link', { name: 'Memory 2 proposals waiting on you' }).title).toBe(

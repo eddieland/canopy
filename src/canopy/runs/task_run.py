@@ -317,12 +317,7 @@ def release(ctx: Context, run: records.TaskRun, link: bytes | None, log: logs.Ti
     """
     fields = {"task_run_id": run.id, "slot": run.slot_path, "lease_id": run.lease_id, "repo": run.repo}
     slot = Path(run.slot_path)
-    try:
-        # Never followed: a link in its place is removed, not what it names.
-        (slot / tasks.REPORT).unlink(missing_ok=True)
-    except OSError as e:
-        # A directory a worker made in its place: it is no report canopy wrote, and the next copy refuses it.
-        log.warning("task's report not removed from its slot", extra={**fields, "error": str(e)})
+    drop_report(run, log)
     cards.remove_answers(starts.answers_dir(Path(run.log_path)))
     objects = starts.objects_dir(Path(run.log_path))
     if not tidy.tidy(ctx.runner, slot, link=link, base=run.base_branch, objects=objects, log=log, fields=fields):
@@ -345,6 +340,17 @@ def release(ctx: Context, run: records.TaskRun, link: bytes | None, log: logs.Ti
     return False
 
 
+def drop_report(run: records.TaskRun, log: logs.TickAdapter) -> None:
+    """Remove the report from run `run`'s slot, once it is kept, so no later run finds it there."""
+    try:
+        # Never followed: a link in its place is removed, not what it names.
+        (Path(run.slot_path) / tasks.REPORT).unlink(missing_ok=True)
+    except OSError as e:
+        # A directory a worker made in its place: it is no report canopy wrote, and the next copy refuses it.
+        fields = {"task_run_id": run.id, "slot": run.slot_path, "error": str(e)}
+        log.warning("task's report not removed from its slot", extra=fields)
+
+
 def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log: logs.TickAdapter) -> bool | None:
     """Close task run `run` without its `_task`, as `end` says, and return its slot.
 
@@ -358,10 +364,11 @@ def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log
     if not tasks.close_run(ctx.conn, ctx.config, run.id, status, json.dumps({"harness": note}), head=None):
         # Its own `_task` closed it first, and returned its slot.
         return None
-    procs.drop_lifelock(Path(run.log_path))
     # A report the worker wrote is kept however its run ended; why one was not is in the log alone.
     keep_report(ctx, run, log)
     returned = release(ctx, run, run.git_link, log)
+    # Last, so reconcile finds a run whose close was cut short here.
+    procs.drop_lifelock(Path(run.log_path))
     log.warning("task run closed without its `_task`", extra={**fields, "status": status, "note": note})
     return returned
 

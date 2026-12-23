@@ -142,6 +142,7 @@ const SOURCES: readonly { title: string; pages: readonly (readonly [string, stri
  */
 export const PAGE_GUIDES = {
     '/attention': 'attention',
+    '/work': 'overview#work',
     '/tickets/': 'tickets',
     '/tickets/$key': 'tickets#a-tickets-page',
     '/tickets/$key_/plan': 'plans',

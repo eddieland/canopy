@@ -569,6 +569,22 @@ def test_stop_now_says_a_slot_it_could_not_tidy_was_not_returned(
     assert "leased" in pool_statuses(treehouse_state)
 
 
+def test_reconcile_keeps_a_plan_run_s_slot_until_it_can_be_tidied(inline: Context, treehouse_state: Path) -> None:
+    assert operator("epic", "submit", GOAL) == 0
+    [started] = start(inline)
+    run = present(epic_runs.get_run(inline.conn, started.run_id))
+    objects = epic_runs.objects_dir(Path(run.log_path))
+    tidy.make_objects(objects)
+    with mock.patch.object(tidy, "tidy", autospec=True, return_value=False):
+        assert operator("stop", "epic:1", "--now") == 0
+        reconcile.run(inline, logs.for_tick(None))
+        assert "leased" in pool_statuses(treehouse_state)
+        assert objects.is_dir()
+    reconcile.run(inline, logs.for_tick(None))
+    assert set(pool_statuses(treehouse_state)) == {"available"}
+    assert not objects.exists()
+
+
 def test_a_stop_after_the_tick_read_the_epic_due_starts_nothing(inline: Context, treehouse_state: Path) -> None:
     """A stop that commits between the tick's read and its insert wins: no run, and the slot it leased goes back."""
     assert operator("epic", "submit", GOAL) == 0

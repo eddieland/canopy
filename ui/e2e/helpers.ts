@@ -25,6 +25,7 @@ export const ROUTES = [
     'workspace/worktrees',
     'workspace/checklists',
     'workspace/sessions',
+    'work',
     'tickets',
     'tickets?view=board',
     'tickets/ABC-101',

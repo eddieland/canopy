@@ -646,7 +646,8 @@ def _landed(conn: sqlite3.Connection, landed: Mapping[str, str]) -> list[Landed]
         prs.setdefault(key, set()).update(url for run in found for url in run.prs)
     urls = sorted({url for found in prs.values() for url in found})
     reviews = pr_feedback.feedback(conn, urls)
-    observed = {p.url: p for p in records.select(records.ObservedPr).where_in("url", urls).all(conn)}
+    of_prs = records.select(records.ObservedPr).where("url IN (SELECT value FROM json_each(?))", json.dumps(urls))
+    observed = {p.url: p for p in of_prs.all(conn)}
     return [
         _ticket(
             key,

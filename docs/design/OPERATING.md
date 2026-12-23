@@ -642,7 +642,7 @@ ticket labeled again has those that still hold listed again.
 
 Reasons are the phase table's attention rows (§7), the run reasons below, `attempt_limit`, and those the sections that
 raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`, `notice_rerun`, and `work_remains`
-(§8), `repo_missing`,
+(§8), `slot_kept` (§8 step 6), `repo_missing`,
 `auto_maintenance_on`, `multi_repo`, and `follow_up_unrecorded` (§18), `chore_failed` and chore findings (§19),
 `review_failed`, `review_limit`, `review_rebuttal`, and `review_late` (§21), `awaiting_reply` (§22, §25),
 `flaky_rerun` (§23), `plan_review`, `plan_changed`, `ticket_changed`, and `archive_unpushed` (§25), `memory_proposal`,
@@ -719,7 +719,7 @@ open item is never notified twice, and an item that returns after going away is 
   records the status; the ticket goes to attention (§14). A run that prints nothing for `runtime.stall_minutes`, when
   set, is ended as a timeout, its note naming the silence rather than the timeout; one whose spend passes
   `runtime.max_run_cost_usd` likewise, its note naming what it spent.
-- Stale lease without a run: returned in reconcile.
+- Stale lease without a run: returned in reconcile, tidied first; one that cannot be is kept (§8 step 6).
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer
   does not run, and the item of that name stays until a tick ends otherwise (§6 step 5).
