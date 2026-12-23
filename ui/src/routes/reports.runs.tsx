@@ -39,7 +39,8 @@ import { shareText } from '@/lib/spend'
 const HELP =
     "The very runs a report's figure counted: a figure that opens lands here with the filters it was counted by, so " +
     'the count is the same. Worker and plan runs, newest first. Remove a filter to widen the set, or press a status ' +
-    "or a kind to narrow it. A tick's, a chore's, a review's, and a task's runs are not among them"
+    "or a kind to narrow it. With no days named, it reads the last 30. A tick's, a chore's, a review's, and a task's " +
+    'runs are not among them'
 
 const RUNS_HINT = 'Every worker and plan run that passes the filters, on every page'
 const FAILED_HINT =
@@ -78,7 +79,7 @@ function RunsPage() {
             <PageHeader
                 title="Run explorer"
                 help={HELP}
-                links={!failed && <ReadoutTiles tiles={runsTiles(data)} testId="evidence" />}
+                links={!failed && <ReadoutTiles tiles={runsTiles(search, data)} testId="evidence" />}
             >
                 {data === undefined
                     ? query.isPending
@@ -101,15 +102,18 @@ function RunsPage() {
     )
 }
 
-/** The match's headline figures, each held in its place while it is read. */
-function runsTiles(found: ReportRuns | undefined): ReadoutTile[] {
+/**
+ * The match's headline figures, each held in its place while it is read. Runs filtered by how they ended have no
+ * failure rate: it would be the filter's, 100% of the failed ones and 0% of the done.
+ */
+function runsTiles(search: EvidenceSearch, found: ReportRuns | undefined): ReadoutTile[] {
     const failed = found?.by_kind.reduce((sum, kind) => sum + kind.failed, 0)
     const running = found?.by_status.find((status) => status.status === 'running')?.runs ?? 0
     const ended = found === undefined ? 0 : found.total - running
-    return [
+    const tiles: (ReadoutTile | false)[] = [
         { key: 'total', label: 'runs', hint: RUNS_HINT, value: found?.total },
         { key: 'failed', label: 'failed', hint: FAILED_HINT, value: failed },
-        {
+        search.status === undefined && {
             key: 'rate',
             label: 'failure rate',
             hint: RATE_HINT,
@@ -125,6 +129,7 @@ function runsTiles(found: ReportRuns | undefined): ReadoutTile[] {
             value: found === undefined ? undefined : <Cost usd={found.cost_usd} />,
         },
     ]
+    return tiles.filter((tile) => tile !== false)
 }
 
 /**
