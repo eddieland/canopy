@@ -65,11 +65,19 @@ type Overseer = Literal["sane", "greedy", "idle", "fails", "silent"]
 #: Leaves a slot as a sandboxed worker killed inside a git command would: an object in the run's own directory, and the
 #: index's lock, so the git that would move the slot off those objects fails.
 UNTIDY: Final = 'touch "$CANOPY_GIT_OBJECTS/left" "$(git rev-parse --absolute-git-dir)/index.lock"'
-#: Runs a git command as a sandbox has a worker's git run: what it writes goes to the run's own object directory.
-SANDBOXED: Final = (
-    'GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --absolute-git-dir)/objects" '
-    'GIT_OBJECT_DIRECTORY="$CANOPY_GIT_OBJECTS" exec "$@"'
-)
+#: Runs a git command as a sandbox has a worker's git run: what it writes goes to the run's own object directory. The
+#: clone's shared refs are read-only there, so they stay as they were, and a push moves no tracking ref.
+SANDBOXED: Final = """
+export GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --absolute-git-dir)/objects"
+export GIT_OBJECT_DIRECTORY="$CANOPY_GIT_OBJECTS"
+shared=refs/remotes/origin/agent
+had=$(git for-each-ref --format='update %(refname) %(objectname)' $shared)
+"$@"
+code=$?
+git for-each-ref --format='delete %(refname)' $shared | git update-ref --stdin
+[ -z "$had" ] || echo "$had" | git update-ref --stdin
+exit $code
+"""
 
 
 @dataclass

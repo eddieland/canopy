@@ -79,6 +79,10 @@ def start(runner: InlineRunner, proc: Proc, stage: Stage, clock: Clock) -> bool:
     if pid == 0:
         os.close(said)
         os.close(goes)
+        # A real child is exec'd, and so holds no lifelock but its own.
+        for other in runner.children.values():
+            if other is not proc:
+                other.release()
         _run(runner, proc, stage, clock, says=says, go=go)
     os.close(says)
     os.close(go)

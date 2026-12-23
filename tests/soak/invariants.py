@@ -218,7 +218,13 @@ def no_cursor_moves_alone(world: World) -> Iterator[str]:
     last = world.ticks[-1] if world.ticks else None
     for key, name, was, now in world.moved:
         tick_id = last.tick_id if last is not None else None
-        started = rows(world, "SELECT 1 FROM runs WHERE tick_id = ? AND ticket_key = ?", tick_id, key)
+        # Its own run, or one of a tick killed since the last that got to its end, whose record it finished (§40).
+        query = """
+            SELECT 1 FROM runs r JOIN ticks t ON t.id = r.tick_id WHERE r.ticket_key = ? AND (t.id = ? OR
+            t.status = 'abandoned' AND t.id > (SELECT coalesce(max(o.id), 0) FROM ticks o
+                WHERE o.id < ? AND o.status NOT IN ('abandoned', 'running')))
+        """
+        started = rows(world, query, key, tick_id, tick_id)
         moves = "SELECT 1 FROM decisions WHERE tick_id = ? AND ticket_key = ? AND action = ?"
         if not started and not rows(world, moves, tick_id, key, harness.CURSOR_ACTION):
             yield f"{key}'s {name} cursor went from {was} to {now} in tick {tick_id}, which started no run of it"

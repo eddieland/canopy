@@ -57,6 +57,19 @@ def test_a_tick_that_died_as_the_loop_was_paused_breaks_nothing(settings: Settin
     assert held.ok, str(held)
 
 
+def test_a_run_killed_beside_another_at_work_breaks_nothing(settings: Settings) -> None:
+    # The first run's process was forked as the second's lifelock was held here: it may not keep it held.
+    slow = Step((Event("worker", ("slow",)),))
+    held = machine.play([Step((FILES, FILES)), slow, Step((Event("kills", (1,)),)), Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_sandboxed_workers_that_push_break_no_later_fetch(settings: Settings) -> None:
+    # What they pushed is in no object directory of the clone's, so no ref of the clone's may name it.
+    held = machine.play([Step((FILES, FILES)), Step((Event("sandboxed"),))], settings)
+    assert held.ok, str(held)
+
+
 def test_the_command_line_starts() -> None:
     """In a process of its own: here every module of canopy is imported already, whatever the machine imports first."""
     ran = procs.SubprocessRunner().run(
