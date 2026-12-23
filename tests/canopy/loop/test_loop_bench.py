@@ -385,7 +385,7 @@ def table(shape: Shape, cycles: Sequence[Cycle], load: tuple[float, float] | Non
     if load is not None:
         machine = (
             f"the machine: {os.cpu_count()} cores, its load {load[0]:.1f} as this began and {load[1]:.1f} as it ended; "
-            "much above 1, something else was running, and every time here is longer for it"
+            "the benchmark alone makes it about 1.5, and past that every time here is longer for what else ran"
         )
         lines.append(machine)
     lines += ["", f"{'one tick, by step':<34}{'at rest':>10}{'acting':>10}"]
