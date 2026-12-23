@@ -876,6 +876,22 @@ def test_stop_now_says_a_slot_it_could_not_tidy_was_not_returned(
     assert "leased" in pool_statuses(treehouse_state)
 
 
+def test_reconcile_keeps_a_task_s_slot_until_it_can_be_tidied(inline: Context, treehouse_state: Path) -> None:
+    submit()
+    [started] = start(inline)
+    run = present(tasks.get_run(inline.conn, started.run_id))
+    objects = task_starts.objects_dir(Path(run.log_path))
+    tidy.make_objects(objects)
+    with mock.patch.object(tidy, "tidy", autospec=True, return_value=False):
+        assert operator("stop", "task:1", "--now") == 0
+        reconcile.run(inline, logs.for_tick(None))
+        assert "leased" in pool_statuses(treehouse_state)
+        assert objects.is_dir()
+    reconcile.run(inline, logs.for_tick(None))
+    assert set(pool_statuses(treehouse_state)) == {"available"}
+    assert not objects.exists()
+
+
 def test_a_stop_inside_a_run_is_refused(capsys: pytest.CaptureFixture[str], inline: Context) -> None:
     submit()
     with in_run(7):

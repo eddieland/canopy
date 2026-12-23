@@ -1724,8 +1724,10 @@ class Brief(Section):
 
     #: Whether `canopy brief run` starts one. Private: it runs an agent on the operator's account.
     enabled: Annotated[StrictBool, Scope.PRIVATE] = False
-    #: How long the agent that writes one may take.
+    #: How long the agent that writes one may take, and as long again for a second reader.
     timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+    #: Whether a second agent, which did not write it, checks each brief before it is shown.
+    second_reader: Annotated[StrictBool, Scope.PRIVATE] = False
 
 
 class Paths(Section):

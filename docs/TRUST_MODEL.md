@@ -82,9 +82,11 @@ Controls:
   inside a tick or a run, and only the operator's words in the request are instructions. All it reads is data and can
   steer what it says: canopy checks that a quote is where the brief says it is, never that the claim is true, and each
   brief says so. It is printed as plain text with hidden characters named, its only links the ones canopy made from the
-  repository's own URL, kept private in the state directory, and put in no agent's prompt. What remains is a brief
-  steered to leave something out: it must say what it did not read, and the operator reads it as a lead, not a
-  clearance.
+  repository's own URL, kept private in the state directory, and given to no agent but its own second reader. That one
+  (off by default) is the same agent run again with the same permissions, over the same data and the brief, which is
+  data to it too: it changes no word of the brief and can only object or lower a mark, so steering it hides a fault and
+  never adds a claim. What remains is a brief steered to leave something out: it must say what it did not read, and the
+  operator reads it as a lead, not a clearance.
 - Workers can push only to `trust.branch_prefix` branches, with one exception: the head branch of an open PR the
   operator authored and labeled with one of `tracker.labels` (PR-scoped work, ROADMAP M14, D056). Enforced by the
   worker prompt and by repository branch protection, which the operator must configure. canopy `init` prints the

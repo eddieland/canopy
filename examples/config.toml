@@ -401,6 +401,7 @@ cmd = "canopy-connect-jira --site acme.atlassian.net"
 # [brief]
 # enabled = true
 # timeout_minutes = 45
+# second_reader = true   # another agent checks each brief before you see it, for as many minutes again
 
 # Optional: an artifact store workers publish pages to for people to comment on (DESIGN §38), Louvre or canopy's local
 # one, `canopy-artifacts serve`, each an MCP server your runtime config names. Every agent's definition denies the

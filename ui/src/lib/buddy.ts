@@ -60,6 +60,14 @@ export const TIPS = {
         'Haiku: needs you, needs you too / the list scrolls on like a stream / I am just a clip',
         'Unhelpful tip: nothing needs you if you never look. That is how I handle my own inbox.',
     ],
+    '/work': [
+        "It looks like you're looking for something you handed over. Good news: there is one list now.",
+        'Fun fact: a ticket standing still burns no tokens. Our greenest feature.',
+        'Hot take: a ticket, a task, and an epic walk into a list. The list sorts them by whose move it is.',
+        'Unhelpful tip: work you never hand over never stands still.',
+        'Dear diary, opened a failed task today. The red number went away. The task did not.',
+        'Riddle: what is yours, waits on you, and gets older every time you look? Row one.',
+    ],
     '/tickets/': [
         'It looks like you\'re starting a ticket. Would you like me to write "fix it" in the title?',
         'Fun fact: "should be quick" is the longest phrase in any ticket.',

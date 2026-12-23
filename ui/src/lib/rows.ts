@@ -190,6 +190,17 @@ export const ROW_COLUMNS = {
         ['age', AGE, 3],
     ],
     /**
+     * A piece of work in the Work page's list: what to do about it or where it stands, its reference, what it is and
+     * may do, its name, and since when. The last thing said of it goes under its name.
+     */
+    work: [
+        ['state', fit(10, 8), 3],
+        ['key', fit(6)],
+        ['kind', fit(11), 1],
+        ['title', FREE],
+        ['age', AGE, 2],
+    ],
+    /**
      * A task: where it stands (`waiting on you`, its latest run's status, `queued`, or `stopped`), its id, its
      * repository, the first line of its text, and when it was submitted. Its latest run's summary goes under its text.
      */

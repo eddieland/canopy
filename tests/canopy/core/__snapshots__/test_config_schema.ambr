@@ -688,6 +688,11 @@
             'title': 'Enabled',
             'type': 'boolean',
           }),
+          'second_reader': dict({
+            'default': False,
+            'title': 'Second Reader',
+            'type': 'boolean',
+          }),
           'timeout_minutes': dict({
             'default': 45,
             'minimum': 1,
