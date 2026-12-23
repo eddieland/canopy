@@ -28,10 +28,11 @@ from typing import TYPE_CHECKING, Any, Final, Literal, override
 from unittest import mock
 
 from canopy.cli.main import main
-from canopy.core import context, db
-from canopy.core.vocab import ResumeReason, RunKind, RunStatus
+from canopy.core import context, db, pause
+from canopy.core.vocab import ResumeReason, RunKind
 from canopy.infra import logs, procs
 from canopy.loop import spawns, tick
+from canopy.runtime.implementation import Version
 from tests.canopy.helpers import (
     LABEL,
     TICK_DONE,
@@ -111,6 +112,7 @@ class Settings:
     max_tickets: int = 12
     #: Config tables merged into the user file, as `scenario.configures` merges them.
     config: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
+    runtime: Version = Version.TWO
 
 
 @dataclass
@@ -150,10 +152,10 @@ class World:
     ticks: list[Ticked] = field(default_factory=list)
     #: Detached runs held at work, by pid, and the step each goes on at.
     slow: dict[int, int] = field(default_factory=dict)
-    #: The slot paths the world itself leased or dirtied, which no tick may touch.
-    foreign: dict[str, str] = field(default_factory=dict)
     #: What this step's events set, for this step alone.
     now: Now = field(default_factory=Now)
+    #: The ticket filed once everything is well again, which the loop must then take up (`events.calms`).
+    last_filed: str | None = None
     _conn: sqlite3.Connection | None = None
     _logged: int = 0
     _watch: spawns._Watch | None = None
@@ -185,8 +187,11 @@ class World:
 
     # A step
 
-    def play(self, step: Step) -> Ticked:
+    def play(self, step: Step, between: Callable[[], None] = lambda: None) -> Ticked:
         """Play one step: its events, a tick, the runs the tick left, and the time it takes.
+
+        `between` is called once the tick has ended and before the runs it started do, which is when as many run at
+        once as ever will: a check made only after them would miss two that ran side by side.
 
         Returns:
             What the tick came to.
@@ -197,6 +202,7 @@ class World:
         self._publish()
         ticked = self._tick()
         self.ticks.append(ticked)
+        between()
         ran = self._run_detached()
         self._adopt()
         self.story.append(f"{self.steps}. {step} -> tick {ticked.tick_id} {ticked.status}{ran}")
@@ -209,6 +215,9 @@ class World:
 
     def _tick(self) -> Ticked:
         began = time.monotonic()
+        if pause.paused(self.conn) is not None:
+            # As `canopy loop` does between its ticks; `canopy tick` alone would run one all the same.
+            return Ticked(None, "none", "paused", None, 0.0)
         before = self._last_tick()
         died: str | None = None
         self._watch = None
@@ -403,10 +412,16 @@ class World:
 
     # What the events change
 
-    def file_ticket(self) -> None:
-        """File a new ticket, open and labeled for canopy, unless the tracker holds as many as the settings allow."""
-        if len(self.tickets) < self.settings.max_tickets:
-            self.tickets.append(Ticket(f"PROJ-{len(self.tickets) + 1}"))
+    def file_ticket(self, *, over: bool = False) -> str | None:
+        """File a new ticket, open and labeled for canopy, unless the tracker holds as many as the settings allow.
+
+        Returns:
+            Its key, or None when it was not filed, which `over` the limit it is all the same.
+        """
+        if not over and len(self.tickets) >= self.settings.max_tickets:
+            return None
+        self.tickets.append(Ticket(f"PROJ-{len(self.tickets) + 1}"))
+        return self.tickets[-1].key
 
     def ticket(self, index: int) -> Ticket | None:
         """The ticket `index` names, counted round, or None when none is filed."""
@@ -416,11 +431,6 @@ class World:
         """The open PR of the ticket `index` names, or None."""
         ticket = self.ticket(index)
         return ticket.pr if ticket is not None and ticket.pr is not None and ticket.pr.state == "open" else None
-
-    def agent_runs(self) -> list[dict[str, Any]]:
-        """Each agent run so far, as the fake logged it: its argv, and each tool it called with what came back."""
-        log = self.tmp / "agent.log"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
     def raised(self) -> list[dict[str, Any]]:
         """Each line canopy logged with a traceback since this was last asked: what it raised, and went on from."""
@@ -502,9 +512,17 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
     home.mkdir()
     journals = Journals()
     config_dir = home / ".config"
-    env = CanopyEnv(root, repo, home, config_dir / "canopy" / "config.toml", root / "canopy-workspace.toml", journals)
+    env = CanopyEnv(
+        root,
+        repo,
+        home,
+        config_dir / "canopy" / "config.toml",
+        root / "canopy-workspace.toml",
+        journals,
+        runtime=settings.runtime,
+    )
     env.write_shared(SHARED_TOML)
-    env.write_user(user_toml())
+    env.write_user(user_toml(settings.runtime))
     env.state_dir.mkdir(mode=0o700)
     variables = {
         "HOME": str(home),
@@ -585,14 +603,3 @@ def _seed_pool(env: CanopyEnv, tmp: Path, slots: int) -> GitPool:
     listed = [{"name": str(i), "path": str(p), "status": "available"} for i, p in enumerate(made, 1)]
     (tmp / "treehouse.json").write_text(pool_state(env.repo, listed, max_trees=slots))
     return GitPool(origin, tuple(made))
-
-
-def running(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """The worker runs the journal holds as running, oldest first."""
-    query = "SELECT * FROM runs WHERE status = ? ORDER BY id"
-    found: list[sqlite3.Row] = conn.execute(query, (RunStatus.RUNNING,)).fetchall()
-    return found
-
-
-#: What a hook that plays an agent's run gives back: the fake's settings, or how the run ends at once.
-type Plays = Callable[[Sequence[str], str | None], Mapping[str, str] | procs.Result]

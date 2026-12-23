@@ -18,14 +18,33 @@ from tests.soak.events import KINDS, Event, Step
 MINUTES: Final = (1, 2, 5, 5, 10, 10, 10, 15, 30, 30, 60, 240, 720, 2880)
 
 
+#: The weights of a plan with much going on at once: tickets to work, workers and overseers that misbehave, and few of
+#: the events that keep a tick from doing anything.
+ROUGH: Final[Mapping[str, float]] = {
+    "files": 16,
+    "worker": 26,
+    "overseer": 26,
+    "comments": 14,
+    "ci": 20,
+    "tick_dies": 6,
+    "pauses": 0.3,
+    "disk_low": 0.3,
+    "down": 1,
+}
+
+
 @dataclass(frozen=True)
 class Profile:
-    """How a plan is drawn: how busy each step is, and which kinds of event it may hold."""
+    """How a plan is drawn: how busy each step is, and which kinds of event it may hold.
+
+    The defaults are rough on purpose: a plan in which little goes on at once meets no guard, and holds with the guard
+    taken out of canopy too.
+    """
 
     #: The chance a step holds an event at all, and then another, and another.
-    busy: float = 0.55
+    busy: float = 0.92
     #: The weight of each kind, by name, where it differs from `KINDS`'; 0 leaves a kind out.
-    weights: Mapping[str, float] = field(default_factory=dict)
+    weights: Mapping[str, float] = field(default_factory=lambda: ROUGH)
 
 
 def draw(seed: int, steps: int, profile: Profile | None = None) -> list[Step]:

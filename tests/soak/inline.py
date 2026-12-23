@@ -39,9 +39,11 @@ INLINE: Final = frozenset({"connector", "canopy-connect-github", "canopy-post-gi
 
 
 class Died(BaseException):
-    """A simulated process was killed where it stood: nothing it had left to do happens, not even its `finally`s' work.
+    """A simulated process was killed where it stood.
 
-    A `BaseException`, so no `except Exception` of canopy's catches it, as none catches a SIGKILL.
+    A `BaseException`, so no `except Exception` of canopy's catches it, as none catches a SIGKILL. Unlike a SIGKILL,
+    it runs each `finally` and `except BaseException` on its way out: a tick killed after a spawn returns the run's
+    lease, and a worker's run killed at work closes its own row. So recovery from a kill half-way is not shown here.
     """
 
 

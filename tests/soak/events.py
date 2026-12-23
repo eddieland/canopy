@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
+from canopy.loop import tick
+
 if TYPE_CHECKING:
     from tests.soak.world import DiesAt, Fate, Overseer, World
 
@@ -226,9 +228,10 @@ def disk_low(world: World) -> None:
     world.now.disk_low = True
 
 
-@event(3, one_of("gc", "reconcile", "observe", "state", "overseer", "spawn", "spawn"))
+@event(3, one_of("gc", "reconcile", "connectors", "state", "overseer", "spawn", "spawn"))
 def tick_dies(world: World, where: DiesAt) -> None:
     """This step's tick is killed `where`: at a step of `tick.Step` by name, or `spawn`."""
+    assert where in set(tick.Step), f"no step of a tick is named {where}"
     world.now.dies_at = where
 
 
@@ -265,3 +268,13 @@ def restarts(world: World, index: int) -> None:
     """The operator starts a ticket again."""
     if ticket := world.ticket(index):
         world.operator("start", ticket.key)
+
+
+# Not drawn: what the world does to see that the loop still works once a plan is over (`machine.SETTLING`).
+
+
+@event(0)
+def calms(world: World) -> None:
+    """The loop is resumed, and a ticket is filed that nothing is wrong with, however many there are."""
+    world.operator("resume")
+    world.last_filed = world.file_ticket(over=True)
