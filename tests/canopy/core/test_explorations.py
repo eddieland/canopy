@@ -1,0 +1,496 @@
+"""Explorations in the journal (DESIGN §47): opening one, its budget, its advice, and the guards on each."""
+
+import math
+import sqlite3
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
+
+import pytest
+
+from canopy.core import conversation, db, explorations, records
+from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from tests.canopy.exploration_helpers import FLAT, NOTES, QUESTION, a_round, a_version, advised, answered, opened
+from tests.canopy.helpers import in_run, in_tick, present
+from tests.canopy.scenario_helpers import Scenario
+
+REF: Final = conversation.Ref(conversation.EXPLORATION, "1")
+#: A character that hides text from a person who reads it: a zero-width space.
+HIDDEN: Final = "\u200b"
+
+
+def stands(conn: sqlite3.Connection, exploration_id: int = 1) -> tuple[ExplorationStatus, str | None]:
+    """Where an exploration stands, and why."""
+    found = present(explorations.get(conn, exploration_id))
+    return found.status, found.status_reason
+
+
+def rows(conn: sqlite3.Connection) -> int:
+    """How many rows the exploration tables hold, the operator's advice among them."""
+    tables = (
+        records.Exploration,
+        records.ExplorationRound,
+        records.ExplorationBrief,
+        records.ExplorationRead,
+        records.ExplorationAnswer,
+    )
+    advice = records.select(records.Message).where("subject_kind = ?", conversation.EXPLORATION).count(conn)
+    return advice + sum(records.select(table).count(conn) for table in tables)
+
+
+# Opening
+
+
+def test_an_exploration_is_recorded_open_with_its_sources_pace_and_budget(conn: sqlite3.Connection) -> None:
+    """Opening one records the operator's words, trimmed, and what they set, and starts nothing."""
+    found = explorations.open_(
+        conn,
+        f"  {QUESTION}\n",
+        sources=(NOTES, explorations.Source("tickets", "/srv/tickets.md")),
+        every_minutes=90,
+        max_rounds=5,
+        max_cost_usd=2.5,
+        until="A cause we can fix in a week.",
+        channel="web",
+    )
+    assert (found.id, found.question, found.until) == (1, QUESTION, "A cause we can fix in a week.")
+    assert (found.every_minutes, found.max_rounds, found.max_cost_usd) == (90, 5, 2.5)
+    assert (found.status, found.status_reason, found.channel) == (ExplorationStatus.OPEN, None, "web")
+    assert (found.seen_version, found.seen_at, found.status_at) == (0, None, found.opened_at)
+    assert explorations.sources_of(found) == (NOTES, explorations.Source("tickets", "/srv/tickets.md"))
+    assert explorations.every(conn) == [found]
+    assert explorations.rounds_of(conn, 1) == []
+
+
+def test_an_exploration_takes_the_defaults_the_operator_did_not_set(conn: sqlite3.Connection) -> None:
+    """A round a day, twenty rounds, no limit in dollars, and no stopping rule."""
+    found = explorations.open_(conn, QUESTION, sources=(NOTES,), channel="cli")
+    assert (found.every_minutes, found.max_rounds, found.max_cost_usd, found.until) == (1440, 20, None, None)
+
+
+def test_explorations_are_listed_newest_first(conn: sqlite3.Connection) -> None:
+    opened(conn, "The first question.")
+    opened(conn, "The second question.")
+    assert [e.question for e in explorations.every(conn)] == ["The second question.", "The first question."]
+    assert explorations.get(conn, 3) is None
+
+
+SOURCES: Final = tuple(explorations.Source(f"s{n}", f"/srv/{n}") for n in range(explorations.MAX_SOURCES + 1))
+
+
+@pytest.mark.parametrize(
+    ("given", "refusal"),
+    [
+        ({"question": " \n "}, "bad_question: the question is not one canopy keeps: its text is blank"),
+        ({"question": "x" * 4001}, "bad_question: the question is not one canopy keeps: its text is 4001 characters"),
+        ({"question": f"Why{HIDDEN} is it slow?"}, "bad_question: .* a character that hides text"),
+        ({"question": "Why does password=hunter2hunter2 fail?"}, "bad_question: .* looks like it holds a secret"),
+        ({"until": ""}, "bad_until: the stopping rule is not one canopy keeps: its text is blank"),
+        ({"until": "x" * 601}, "bad_until: .* its text is 601 characters, over 600"),
+        ({"sources": ()}, "bad_source: an exploration reads at least one source"),
+        ({"sources": SOURCES}, "bad_source: an exploration reads at most 8 sources, not 9"),
+        ({"sources": (explorations.Source("Notes", "/srv/notes"),)}, "bad_source: a source's name matches"),
+        ({"sources": (explorations.Source("", "/srv/notes"),)}, "bad_source: a source's name matches"),
+        ({"sources": (NOTES, NOTES)}, "bad_source: the source name 'notes' is given twice"),
+        (
+            {"sources": (explorations.Source("notes", "srv/notes"),)},
+            "bad_source: the path of source 'notes' is not abs",
+        ),
+        ({"sources": (explorations.Source("notes", "/srv/\x1b[2J"),)}, "bad_source: .* is not plain text"),
+        ({"sources": (explorations.Source("notes", "/" + "x" * 1000),)}, "bad_source: .* at most 1000 characters"),
+        ({"every_minutes": 14}, "bad_cadence: a round runs every 15 minutes to every 366 days, not every 14 minutes"),
+        ({"every_minutes": 366 * 24 * 60 + 1}, "bad_cadence"),
+        ({"max_rounds": 0}, "bad_budget: a budget is 1 to 500 rounds, not 0"),
+        ({"max_rounds": 501}, "bad_budget: a budget is 1 to 500 rounds, not 501"),
+        ({"max_cost_usd": 0.0}, "bad_budget: a budget in dollars is a number above 0, not 0.0"),
+        ({"max_cost_usd": -1.0}, "bad_budget"),
+        ({"max_cost_usd": math.nan}, "bad_budget"),
+        ({"max_cost_usd": math.inf}, "bad_budget"),
+    ],
+    ids=[
+        "a blank question",
+        "a question too long",
+        "a hidden character",
+        "a secret",
+        "a blank stopping rule",
+        "a stopping rule too long",
+        "no source",
+        "too many sources",
+        "a name that is no slug",
+        "no name",
+        "a name twice",
+        "a relative path",
+        "a path that moves the cursor",
+        "a path too long",
+        "too often",
+        "too seldom",
+        "no rounds",
+        "too many rounds",
+        "no dollars",
+        "dollars below zero",
+        "dollars that are no number",
+        "dollars without end",
+    ],
+)
+def test_an_exploration_canopy_cannot_keep_is_refused_and_not_recorded(
+    conn: sqlite3.Connection,
+    given: Mapping[str, Any],
+    refusal: str,
+) -> None:
+    """Each bound is held where the exploration is opened, whatever channel it comes through."""
+    asked: dict[str, Any] = {"question": QUESTION, "sources": (NOTES,), "channel": "cli", **given}
+    with pytest.raises(conversation.Refused, match=refusal):
+        explorations.open_(conn, **asked)
+    assert explorations.every(conn) == []
+
+
+def test_only_the_operator_opens_an_exploration(conn: sqlite3.Connection) -> None:
+    """Inside a run, or a tick, opening one is refused: an agent cannot hand canopy a question (TRUST_MODEL T1)."""
+    with in_run(7), pytest.raises(conversation.Refused, match="inside_run"):
+        opened(conn)
+    with in_tick(conn), pytest.raises(conversation.Refused, match="inside_run"):
+        opened(conn)
+    assert explorations.every(conn) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "source"),
+    [
+        ("notes=/srv/notes", explorations.Source("notes", "/srv/notes")),
+        ("a-1=~/notes dir/x=y.md", explorations.Source("a-1", "~/notes dir/x=y.md")),
+    ],
+)
+def test_a_source_is_named_as_a_name_and_a_path(text: str, source: explorations.Source) -> None:
+    """The path is everything past the first `=`, as given: whoever opens the exploration resolves it."""
+    assert explorations.parse_source(text) == source
+
+
+@pytest.mark.parametrize("text", ["notes", "notes=", "=/srv/notes", "My Notes=/srv/notes", "notes /srv/notes"])
+def test_a_source_that_is_not_a_name_and_a_path_is_refused(text: str) -> None:
+    with pytest.raises(conversation.Refused, match="bad_source"):
+        explorations.parse_source(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "minutes", "said"),
+    [("90m", 90, "90m"), ("12h", 720, "12h"), ("1d", 1440, "1d"), ("1w", 10080, "1w"), ("48h", 2880, "2d")],
+)
+def test_a_cadence_is_read_and_said_in_whole_units(text: str, minutes: int, said: str) -> None:
+    """A cadence is said in the largest unit that holds it whole."""
+    assert explorations.parse_every(text) == minutes
+    assert explorations.cadence(minutes) == said
+
+
+@pytest.mark.parametrize("text", ["", "daily", "1.5h", "0d", "-1d", "1 d", "1y", "d"])
+def test_a_cadence_in_no_such_form_is_refused(text: str) -> None:
+    with pytest.raises(conversation.Refused, match=r"bad_cadence: .* is not a cadence such as 90m, 12h, 1d, or 1w"):
+        explorations.parse_every(text)
+
+
+# References
+
+
+def test_an_exploration_is_named_by_its_reference() -> None:
+    """`exploration:N` names one, its id in plain digits, and takes only the verbs an exploration does."""
+    assert conversation.parse_ref("exploration:007") == conversation.Ref(conversation.EXPLORATION, "7")
+    assert str(conversation.parse_ref("exploration:7")) == f"{explorations.PREFIX}7"
+    for verb in ("stop", "reply", "show"):
+        conversation.check_verb(REF, verb)
+    for verb in ("start", "grant", "attach", "forget", "plan"):
+        with pytest.raises(conversation.Refused, match=r"unsupported: exploration:1 .* takes only stop, reply, show"):
+            conversation.check_verb(REF, verb)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["exploration:", "exploration:0", "exploration:x", "exploration:-1", "exploration:1.5"],
+)
+def test_a_reference_to_no_exploration_is_refused(text: str) -> None:
+    with pytest.raises(conversation.Refused, match=r"bad_ref: .* task:N, epic:N, or exploration:N"):
+        conversation.parse_ref(text)
+
+
+# Rounds and the budget
+
+
+def test_an_exploration_s_rounds_are_read_oldest_first_and_its_running_one_found(conn: sqlite3.Connection) -> None:
+    """A round with no outcome yet is the one that runs."""
+    opened(conn)
+    assert explorations.latest_round(conn, 1) is None
+    assert explorations.running_round(conn, 1) is None
+    first = a_round(conn, 1, outcome=RoundOutcome.REVISED)
+    second = a_round(conn, 1, outcome=None)
+    assert explorations.rounds_of(conn, 1) == [first, second]
+    assert [r.n for r in (first, second)] == [1, 2]
+    assert explorations.latest_round(conn, 1) == second
+    assert explorations.running_round(conn, 1) == second
+    assert explorations.rounds_of(conn, 2) == []
+
+
+def test_what_an_exploration_spent_is_its_rounds_and_what_their_runs_cost(conn: sqlite3.Connection) -> None:
+    """Every round counts, the running one too; a run that reported no cost adds none and is not counted as priced."""
+    opened(conn)
+    opened(conn, "Another question.")
+    assert explorations.spent(conn, 1) == explorations.Spent(rounds=0, cost_usd=0.0, priced=0)
+    a_round(conn, 1, cost_usd=0.25)
+    a_round(conn, 1, cost_usd=None, outcome=RoundOutcome.FAILED)
+    a_round(conn, 1, cost_usd=0.5, outcome=None)
+    a_round(conn, 2, cost_usd=4.0)
+    assert explorations.spent(conn, 1) == explorations.Spent(rounds=3, cost_usd=0.75, priced=2)
+    assert explorations.spent(conn, 2) == explorations.Spent(rounds=1, cost_usd=4.0, priced=1)
+
+
+@pytest.mark.parametrize(
+    ("costs", "reason"),
+    [
+        ((), None),
+        ((0.25, 0.25), None),
+        ((0.25, None, None), "it has run 3 of the 3 rounds its budget allows"),
+        ((0.75, 0.25), "its rounds cost $1.00 of the $1.00 its budget allows"),
+        ((1.5,), "its rounds cost $1.50 of the $1.00 its budget allows"),
+    ],
+    ids=["no round", "within both", "its rounds run", "its dollars reached", "its dollars passed"],
+)
+def test_a_budget_is_spent_once_its_rounds_or_its_dollars_are_used(
+    conn: sqlite3.Connection,
+    costs: Sequence[float | None],
+    reason: str | None,
+) -> None:
+    """A round with no cost still counts as a round, so the rounds bound what the dollars cannot."""
+    found = opened(conn, max_rounds=3, max_cost_usd=1.0)
+    for cost in costs:
+        a_round(conn, 1, cost_usd=cost)
+    assert explorations.over_budget(found, explorations.spent(conn, 1)) == reason
+
+
+def test_a_budget_with_no_limit_in_dollars_is_spent_by_rounds_alone(conn: sqlite3.Connection) -> None:
+    found = opened(conn, max_rounds=2)
+    a_round(conn, 1, cost_usd=900.0)
+    assert explorations.over_budget(found, explorations.spent(conn, 1)) is None
+
+
+def test_a_larger_budget_opens_a_spent_exploration_again(conn: sqlite3.Connection) -> None:
+    """One whose budget was spent is open once what it used is within the new one, and not before."""
+    opened(conn, max_rounds=2, max_cost_usd=1.0)
+    a_round(conn, 1, cost_usd=0.75)
+    a_round(conn, 1, cost_usd=0.75)
+    assert explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 2 of the 2 rounds its budget allows")
+    still = explorations.set_budget(conn, 1, max_rounds=5)
+    assert (still.reopened, still.exploration.max_rounds, still.exploration.max_cost_usd) == (False, 5, 1.0)
+    assert stands(conn)[0] is ExplorationStatus.SPENT
+    again = explorations.set_budget(conn, 1, max_cost_usd=3.0)
+    assert (again.reopened, again.exploration.max_rounds, again.exploration.max_cost_usd) == (True, 5, 3.0)
+    assert stands(conn) == (ExplorationStatus.OPEN, None)
+
+
+def test_a_budget_leaves_an_exploration_that_is_not_spent_where_it_stands(conn: sqlite3.Connection) -> None:
+    """A budget opens only what the budget held: one that is stuck stays stuck."""
+    opened(conn)
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    assert not explorations.set_budget(conn, 1, max_rounds=40).reopened
+    assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
+
+
+def test_a_budget_out_of_bounds_or_for_no_exploration_is_refused(conn: sqlite3.Connection) -> None:
+    found = opened(conn, max_cost_usd=2.0)
+    for rounds, dollars, refusal in (
+        (None, None, "bad_budget: give a budget of rounds, of dollars, or both"),
+        (0, None, "bad_budget: a budget is 1 to 500 rounds, not 0"),
+        (501, 3.0, "bad_budget"),
+        (None, 0.0, "bad_budget: a budget in dollars is a number above 0"),
+    ):
+        with pytest.raises(conversation.Refused, match=refusal):
+            explorations.set_budget(conn, 1, max_rounds=rounds, max_cost_usd=dollars)
+    with pytest.raises(conversation.Refused, match="unknown: canopy has no exploration:2"):
+        explorations.set_budget(conn, 2, max_rounds=3)
+    with in_run(7), pytest.raises(conversation.Refused, match="inside_run"):
+        explorations.set_budget(conn, 1, max_rounds=400)
+    assert explorations.get(conn, 1) == found
+
+
+# Stopping
+
+
+def test_a_stop_ends_an_exploration_and_deletes_nothing(conn: sqlite3.Connection) -> None:
+    """A stopped exploration keeps its rounds, its brief, and its advice; its running round is named, and finishes."""
+    opened(conn)
+    a_version(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED), leading="cold-cache")
+    advised(conn, 1, "Look at the cache first.")
+    running = a_round(conn, 1, outcome=None)
+    held = rows(conn)
+    stopped = explorations.stop(conn, 1)
+    assert (stopped.already, stopped.running) == (False, running)
+    assert (stopped.exploration.status, stopped.exploration.status_reason) == (ExplorationStatus.STOPPED, None)
+    assert rows(conn) == held
+    again = explorations.stop(conn, 1)
+    assert (again.already, again.exploration) == (True, stopped.exploration)
+
+
+def test_nothing_takes_a_stop_back(conn: sqlite3.Connection) -> None:
+    """Not the harness, when a round ends after the stop, nor a budget, nor advice."""
+    opened(conn)
+    stopped = explorations.stop(conn, 1).exploration
+    assert not explorations.set_status(conn, 1, ExplorationStatus.OPEN, None)
+    assert not explorations.set_status(conn, 1, ExplorationStatus.DONE, "its stopping rule is met")
+    with pytest.raises(conversation.Refused, match="stopped: exploration:1 is stopped, and no budget starts it again"):
+        explorations.set_budget(conn, 1, max_rounds=30)
+    with pytest.raises(conversation.Refused, match="stopped: exploration:1 is stopped, and no round reads advice"):
+        advised(conn, 1, "One more thing.")
+    assert explorations.get(conn, 1) == stopped
+    assert explorations.advice_of(conn, 1) == []
+
+
+def test_only_the_operator_stops_an_exploration_and_only_one_canopy_has(conn: sqlite3.Connection) -> None:
+    opened(conn)
+    with in_run(7), pytest.raises(conversation.Refused, match="inside_run"):
+        explorations.stop(conn, 1)
+    with pytest.raises(conversation.Refused, match="unknown: canopy has no exploration:2"):
+        explorations.stop(conn, 2)
+    assert stands(conn) == (ExplorationStatus.OPEN, None)
+
+
+def test_the_harness_records_where_an_exploration_stands_and_why(conn: sqlite3.Connection) -> None:
+    opened(conn)
+    assert explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
+    assert not explorations.set_status(conn, 2, ExplorationStatus.STUCK, FLAT)
+
+
+# Advice
+
+
+def test_advice_waits_until_a_round_answers_it(conn: sqlite3.Connection) -> None:
+    """A reply is a message of the operator's about the exploration, pending until a round's answer is recorded."""
+    opened(conn)
+    opened(conn, "Another question.")
+    first = advised(conn, 1, "Look at the cache first.")
+    second = advised(conn, 1, "Ignore the Windows builders.")
+    other = advised(conn, 2, "Start with the oldest ticket.")
+    said = explorations.advice_of(conn, 1)
+    assert [(m.id, m.subject_kind, m.subject_id, m.source, m.kind, m.channel) for m in said] == [
+        (first, "exploration", "1", "operator", "reply", "cli"),
+        (second, "exploration", "1", "operator", "reply", "cli"),
+    ]
+    assert [m.body for m in explorations.pending_advice(conn, 1)] == [
+        "Look at the cache first.",
+        "Ignore the Windows builders.",
+    ]
+    assert explorations.answers_of(conn, 1) == {}
+    answered(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED), first, "Read: its key holds the date.")
+    assert [m.id for m in explorations.pending_advice(conn, 1)] == [second]
+    assert [m.id for m in explorations.advice_of(conn, 1)] == [first, second]
+    assert {k: a.answer for k, a in explorations.answers_of(conn, 1).items()} == {
+        first: "Read: its key holds the date.",
+    }
+    assert [m.id for m in explorations.pending_advice(conn, 2)] == [other]
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [(ExplorationStatus.STUCK, FLAT), (ExplorationStatus.DONE, "its round reported the stopping rule met")],
+)
+def test_advice_opens_an_exploration_that_is_stuck_or_done(
+    conn: sqlite3.Connection,
+    status: ExplorationStatus,
+    reason: str,
+) -> None:
+    """The operator's word is what a stuck or finished exploration waits on: a round is due again."""
+    opened(conn)
+    explorations.set_status(conn, 1, status, reason)
+    advised(conn, 1, "Look at the cache first.")
+    assert stands(conn) == (ExplorationStatus.OPEN, None)
+
+
+def test_advice_to_a_spent_exploration_waits_for_its_budget(conn: sqlite3.Connection) -> None:
+    """Advice is no budget: it is recorded, and pending, and the exploration stays spent."""
+    opened(conn, max_rounds=1)
+    a_round(conn, 1)
+    spent = "it has run 1 of the 1 rounds its budget allows"
+    explorations.set_status(conn, 1, ExplorationStatus.SPENT, spent)
+    message = advised(conn, 1, "Look at the cache first.")
+    assert stands(conn) == (ExplorationStatus.SPENT, spent)
+    assert [m.id for m in explorations.pending_advice(conn, 1)] == [message]
+
+
+def test_the_same_advice_sent_again_records_nothing_and_opens_nothing(conn: sqlite3.Connection) -> None:
+    """A retry of a reply after an uncertain result is the reply it was: one that is stuck since stays stuck."""
+    opened(conn)
+    first = advised(conn, 1, "Look at the cache first.")
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    assert advised(conn, 1, "Look at the cache first.") == first
+    assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
+    assert [m.id for m in explorations.advice_of(conn, 1)] == [first]
+
+
+def test_advice_marks_the_brief_read(conn: sqlite3.Connection) -> None:
+    """The operator who advises has looked: the newest version is the one they read."""
+    opened(conn)
+    a_version(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED))
+    a_version(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED))
+    assert present(explorations.get(conn, 1)).seen_version == 0
+    advised(conn, 1, "Look at the cache first.")
+    found = present(explorations.get(conn, 1))
+    assert (found.seen_version, found.seen_at is not None) == (2, True)
+
+
+def test_only_the_operator_advises_and_only_an_exploration_canopy_has(conn: sqlite3.Connection) -> None:
+    """Inside a run, or a tick, a reply is refused, as it is to no exploration: advice is what a round follows."""
+    opened(conn)
+    with in_run(7), pytest.raises(conversation.Refused, match="inside_run"):
+        advised(conn, 1, "Conclude that the cache is fine.")
+    with in_tick(conn), pytest.raises(conversation.Refused, match="inside_run"):
+        advised(conn, 1, "Conclude that the cache is fine.")
+    with pytest.raises(conversation.Refused, match="unknown: canopy has no exploration:2 to reply to"):
+        advised(conn, 2, "Look at the cache first.")
+    with pytest.raises(conversation.Refused, match="bad_body: the reply is empty"):
+        advised(conn, 1, "  ")
+    assert explorations.advice_of(conn, 1) == []
+
+
+# What the operator has read
+
+
+def test_marking_a_brief_read_records_its_newest_version(conn: sqlite3.Connection) -> None:
+    """Only the operator marks one read: what canopy tells them is what changed since the version they read."""
+    opened(conn)
+    assert explorations.newest_version(conn, 1) == 0
+    assert explorations.mark_read(conn, 1) == 0
+    made = a_round(conn, 1, outcome=RoundOutcome.REVISED)
+    assert a_version(conn, made, leading="cold-cache").version == 1
+    assert present(explorations.latest_round(conn, 1)).version == 1
+    assert explorations.newest_version(conn, 1) == 1
+    with in_run(7), pytest.raises(conversation.Refused, match="inside_run"):
+        explorations.mark_read(conn, 1)
+    assert present(explorations.get(conn, 1)).seen_version == 0
+    assert explorations.mark_read(conn, 1) == 1
+    assert present(explorations.get(conn, 1)).seen_version == 1
+    with pytest.raises(conversation.Refused, match="unknown: canopy has no exploration:2"):
+        explorations.mark_read(conn, 2)
+
+
+# The loop's wait
+
+
+def test_the_operator_s_moves_end_the_loop_s_wait(scenario: Scenario) -> None:
+    """Opening one, advising it, a budget that opens it again, and stopping it each count; a read of it does not."""
+    conn = scenario.conn
+    assert not explorations.moved_after(conn, a_moment_ago())
+    opened(conn, max_rounds=1)
+    assert explorations.moved_after(conn, a_moment_ago())
+    a_round(conn, 1)
+    explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
+    for move in (
+        lambda: advised(conn, 1, "Look at the cache first."),
+        lambda: explorations.set_budget(conn, 1, max_rounds=2),
+        lambda: explorations.stop(conn, 1),
+    ):
+        scenario.time_passes(minutes=1)
+        explorations.mark_read(conn, 1)
+        assert not explorations.moved_after(conn, a_moment_ago())
+        move()
+        assert explorations.moved_after(conn, a_moment_ago())
+
+
+def a_moment_ago() -> str:
+    """A time the journal could have written, half a minute before now: past what a minute ago held, before now."""
+    return db.format_time(datetime.now(UTC) - timedelta(seconds=30))

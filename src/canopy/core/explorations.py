@@ -1,0 +1,508 @@
+"""Explorations (DESIGN §47): the questions the operator opens, each one's rounds, its budget, and their advice.
+
+An exploration is a question the operator hands canopy to work on for weeks, from sources they name: a round at a
+time, at its cadence, within its budget, each round revising a brief the operator reads. This module is its journal
+side. Only the operator's channels write one, and every write of theirs here refuses inside a tick or any agent's run
+(`inside_run`, TRUST_MODEL T1): opening one, and each word of advice (`conversation.reply`), is what authorizes a
+round, and the question their instruction. What a round reads is untrusted, and no round writes here: canopy records
+what its result reported, in code.
+
+Off by default: with `capacity.max_explorations` 0 an exploration is still recorded, and no round of it starts.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import sqlite3
+from dataclasses import dataclass
+from pathlib import PurePath
+from typing import TYPE_CHECKING, Final
+
+from canopy.core import conversation, db, memory_text, records
+from canopy.core.conversation import Refused
+from canopy.core.vocab import ExplorationStatus
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+#: What an exploration's reference starts with: `exploration:N` (D075).
+PREFIX: Final = "exploration:"
+#: The most a question holds, as an operator message does.
+MAX_QUESTION: Final = conversation.MAX_OPERATOR
+#: The most a stopping rule holds: a sentence or two on when the question is answered.
+MAX_UNTIL: Final = 600
+#: The most sources an exploration names: each is copied for every round.
+MAX_SOURCES: Final = 8
+#: A source's name, as the operator gives it and a round cites it: a slug, so it serves as a directory's name.
+SOURCE_NAME_RE: Final = re.compile(r"[a-z][a-z0-9-]{0,39}")
+#: The longest path a source names.
+MAX_PATH: Final = 1000
+#: The shortest and the longest cadence: a round is a run, never a poll, and one a year is no exploration.
+MIN_EVERY_MINUTES: Final = 15
+MAX_EVERY_MINUTES: Final = 366 * 24 * 60
+#: The most rounds a budget allows, and how many it allows when the operator names none.
+MAX_ROUNDS: Final = 500
+DEFAULT_ROUNDS: Final = 20
+#: The cadence when the operator names none: a round a day.
+DEFAULT_EVERY_MINUTES: Final = 24 * 60
+#: A cadence's form, as `--every` takes it: a whole number of minutes, hours, days, or weeks.
+_EVERY_RE: Final = re.compile(r"([1-9][0-9]{0,5})([mhdw])")
+_UNIT_MINUTES: Final = {"m": 1, "h": 60, "d": 24 * 60, "w": 7 * 24 * 60}
+
+
+@dataclass(frozen=True)
+class Source:
+    """A source the operator named for an exploration: a file or a directory its rounds read, as data."""
+
+    #: What a round cites it by.
+    name: str
+    #: Where it is on the operator's machine, an absolute path.
+    path: str
+
+
+def open_(
+    conn: sqlite3.Connection,
+    question: str,
+    *,
+    sources: Sequence[Source],
+    every_minutes: int = DEFAULT_EVERY_MINUTES,
+    max_rounds: int = DEFAULT_ROUNDS,
+    max_cost_usd: float | None = None,
+    until: str | None = None,
+    channel: str,
+) -> records.Exploration:
+    """Record the operator's exploration of `question`, open, for a tick to start its first round (DESIGN §47).
+
+    It reads no file: whoever calls it resolves each source's path, and a round reports a source it cannot read.
+
+    Args:
+        conn: The journal.
+        question: The operator's words: what its rounds work on.
+        sources: The files and directories its rounds read, each under the name a round cites it by.
+        every_minutes: Its cadence: a round is due this long after the one before it started.
+        max_rounds: The most rounds it runs.
+        max_cost_usd: The most dollars its rounds may cost; None for no limit in dollars.
+        until: The operator's words on when it is done, its stopping rule; None for none.
+        channel: `cli` or `web`: where the operator opened it.
+
+    Returns:
+        The exploration, as recorded.
+
+    Raises:
+        Refused: `inside_run` inside a tick or a run; `bad_question` for a question that is blank, over `MAX_QUESTION`
+            characters, or holds a hidden character or what looks like a secret, and `bad_until` for such a stopping
+            rule, over `MAX_UNTIL`; `bad_source` for no source, more than `MAX_SOURCES`, a name that is not a slug or
+            is given twice, or a path that is not absolute, plain, and at most `MAX_PATH` characters; `bad_cadence`
+            and `bad_budget` for a cadence or a budget out of its bounds.
+        DatabaseError: the row was not recorded, which nothing but a broken journal does.
+    """
+    conversation.check_operator()
+    asked = _text(question, MAX_QUESTION, "bad_question", "the question")
+    rule = None if until is None else _text(until, MAX_UNTIL, "bad_until", "the stopping rule")
+    _check_sources(sources)
+    if not MIN_EVERY_MINUTES <= every_minutes <= MAX_EVERY_MINUTES:
+        raise Refused(
+            "bad_cadence",
+            f"a round runs every {MIN_EVERY_MINUTES} minutes to every {MAX_EVERY_MINUTES // (24 * 60)} days, not every "
+            f"{every_minutes} minutes",
+        )
+    _check_budget(max_rounds, max_cost_usd)
+    now = db.now()
+    insert = records.insert(
+        records.Exploration,
+        question=asked,
+        until=rule,
+        sources_json=json.dumps([{"name": s.name, "path": s.path} for s in sources]),
+        every_minutes=every_minutes,
+        max_rounds=max_rounds,
+        max_cost_usd=max_cost_usd,
+        status=ExplorationStatus.OPEN,
+        status_at=now,
+        channel=channel,
+        opened_at=now,
+    )
+    found = get(conn, int(insert.run(conn).lastrowid or 0))
+    if found is None:
+        raise sqlite3.DatabaseError("the exploration's row was not recorded")
+    return found
+
+
+def get(conn: sqlite3.Connection, exploration_id: int) -> records.Exploration | None:
+    """Return exploration `exploration_id`, or None if there is none."""
+    return records.select(records.Exploration).where("id = ?", exploration_id).one(conn)
+
+
+def every(conn: sqlite3.Connection) -> list[records.Exploration]:
+    """Return every exploration, the newest first: none is ever deleted (DESIGN §47)."""
+    return records.select(records.Exploration).order_by("id DESC").all(conn)
+
+
+def sources_of(exploration: records.Exploration) -> tuple[Source, ...]:
+    """Return the sources the operator named for `exploration`, in the order they gave them."""
+    return tuple(Source(str(s["name"]), str(s["path"])) for s in json.loads(exploration.sources_json))
+
+
+def parse_source(text: str) -> Source:
+    """Read a source as the operator names one, `NAME=PATH`: the name a round cites it by, and where it is.
+
+    Returns:
+        The source, its path as given: `open_` holds it to an absolute one.
+
+    Raises:
+        Refused: (`bad_source`) it is not a name, `=`, and a path, or the name is not a slug.
+    """
+    name, found, path = text.partition("=")
+    if not found or not path:
+        raise Refused("bad_source", f"{text[:MAX_PATH]!r} is not a source: name one as NAME=PATH")
+    _check_name(name)
+    return Source(name, path)
+
+
+def parse_every(text: str) -> int:
+    """Read a cadence: a whole number of minutes, hours, days, or weeks, such as `90m`, `12h`, `1d`, or `1w`.
+
+    Returns:
+        The cadence in minutes.
+
+    Raises:
+        Refused: (`bad_cadence`) it is not in that form.
+    """
+    m = _EVERY_RE.fullmatch(text.strip())
+    if m is None:
+        raise Refused("bad_cadence", f"{text!r} is not a cadence such as 90m, 12h, 1d, or 1w")
+    return int(m.group(1)) * _UNIT_MINUTES[m.group(2)]
+
+
+def cadence(minutes: int) -> str:
+    """Return a cadence of `minutes` as `parse_every` reads one, in the largest unit that holds it whole: `1d`."""
+    unit, size = next((u, n) for u, n in reversed(_UNIT_MINUTES.items()) if minutes % n == 0)
+    return f"{minutes // size}{unit}"
+
+
+def rounds_of(conn: sqlite3.Connection, exploration_id: int) -> list[records.ExplorationRound]:
+    """Return exploration `exploration_id`'s rounds, the oldest first."""
+    query = records.select(records.ExplorationRound).where("exploration_id = ?", exploration_id).order_by("n")
+    return query.all(conn)
+
+
+def latest_round(conn: sqlite3.Connection, exploration_id: int) -> records.ExplorationRound | None:
+    """Return exploration `exploration_id`'s newest round, or None if none has started."""
+    query = records.select(records.ExplorationRound).where("exploration_id = ?", exploration_id)
+    return query.order_by("n DESC").limit(1).one(conn)
+
+
+def running_round(conn: sqlite3.Connection, exploration_id: int) -> records.ExplorationRound | None:
+    """Return the round of exploration `exploration_id` that runs now, one with no outcome yet, or None."""
+    query = records.select(records.ExplorationRound).where("exploration_id = ? AND outcome IS NULL", exploration_id)
+    return query.order_by("n DESC").limit(1).one(conn)
+
+
+def newest_version(conn: sqlite3.Connection, exploration_id: int) -> int:
+    """Return the newest version of exploration `exploration_id`'s brief; 0 while no round has made one."""
+    query = records.select(records.ExplorationBrief).where("exploration_id = ?", exploration_id)
+    newest = query.order_by("version DESC").limit(1).one(conn)
+    return newest.version if newest is not None else 0
+
+
+@dataclass(frozen=True)
+class Spent(records.View):
+    """What an exploration's rounds have used of its budget."""
+
+    #: The rounds it started, one still running among them: each counts, whatever came of it.
+    rounds: int
+    #: What their runs cost in dollars, as the runtime reported it, and how many of them reported a cost.
+    cost_usd: float
+    priced: int
+
+
+def spent(conn: sqlite3.Connection, exploration_id: int) -> Spent:
+    """Return what exploration `exploration_id`'s rounds have used of its budget (DESIGN §47).
+
+    A round's cost is its run's, a `chore_runs` row's. A run whose runtime reported no cost adds none, and is left
+    out of `priced`, so a reader can say the dollars are a floor.
+
+    Returns:
+        Its rounds, what they cost, and how many reported a cost; all 0 for one with no round.
+    """
+    query = (
+        records.view(Spent, "count(*) AS rounds, total(c.cost_usd) AS cost_usd, count(c.cost_usd) AS priced")
+        .from_("exploration_rounds r")
+        .join("chore_runs c ON c.id = r.run_id")
+        .where("r.exploration_id = ?", exploration_id)
+    )
+    found = query.one(conn)
+    return found if found is not None else Spent(rounds=0, cost_usd=0.0, priced=0)
+
+
+def over_budget(exploration: records.Exploration, used: Spent) -> str | None:
+    """Say why `exploration`'s budget is spent, given what its rounds `used`, or None while it is not.
+
+    A round with no cost still counts as a round, so the rounds bound an exploration whose runtime reports no cost.
+
+    Returns:
+        The reason, in canopy's words, or None.
+    """
+    if used.rounds >= exploration.max_rounds:
+        return f"it has run {used.rounds} of the {exploration.max_rounds} rounds its budget allows"
+    if exploration.max_cost_usd is not None and used.cost_usd >= exploration.max_cost_usd:
+        return f"its rounds cost ${used.cost_usd:.2f} of the ${exploration.max_cost_usd:.2f} its budget allows"
+    return None
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """What `stop` did: the exploration as it stands, whether it was already stopped, and its running round."""
+
+    exploration: records.Exploration
+    already: bool
+    #: The round still running, which finishes; None when none runs.
+    running: records.ExplorationRound | None
+
+
+def stop(conn: sqlite3.Connection, exploration_id: int) -> Stopped:
+    """Mark exploration `exploration_id` stopped, in one transaction with reading its running round (DESIGN §47).
+
+    A stopped exploration starts no round again, and takes no advice. Its rounds, its brief's versions, and the
+    exploration stay to read. A round's start checks the status and inserts its row in one transaction too, so
+    whichever commits first wins.
+
+    Returns:
+        The exploration, whether it was already stopped, and its round still running, if one is.
+
+    Raises:
+        Refused: `inside_run` inside a tick or a run, and `unknown` for an exploration canopy has no record of.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        before = _known(conn, exploration_id)
+        already = before.status is ExplorationStatus.STOPPED
+        if not already:
+            # A stop needs no reason: the status says it all.
+            set_status(conn, exploration_id, ExplorationStatus.STOPPED, None)
+        return Stopped(
+            exploration=_known(conn, exploration_id),
+            already=already,
+            running=running_round(conn, exploration_id),
+        )
+
+
+@dataclass(frozen=True)
+class Budgeted:
+    """What `set_budget` did: the exploration with its new budget, and whether that opened it again."""
+
+    exploration: records.Exploration
+    #: Its budget was spent, and the new one is not: a round is due again.
+    reopened: bool
+
+
+def set_budget(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    *,
+    max_rounds: int | None = None,
+    max_cost_usd: float | None = None,
+) -> Budgeted:
+    """Set exploration `exploration_id`'s budget of rounds, of dollars, or both; None leaves one as it is (§47).
+
+    One whose budget was spent is open again when what its rounds used is within the new one. A budget is the
+    operator's alone to set: it bounds what the exploration may spend with no one watching.
+
+    Returns:
+        The exploration as it stands, and whether the new budget opened it again.
+
+    Raises:
+        Refused: `inside_run` inside a tick or a run; `bad_budget` for no budget given, or one out of its bounds;
+            `unknown` for an exploration canopy has no record of; `stopped` for one the operator stopped.
+    """
+    conversation.check_operator()
+    if max_rounds is None and max_cost_usd is None:
+        raise Refused("bad_budget", "give a budget of rounds, of dollars, or both")
+    with db.transaction(conn):
+        before = _known(conn, exploration_id)
+        if before.status is ExplorationStatus.STOPPED:
+            raise Refused("stopped", f"{PREFIX}{exploration_id} is stopped, and no budget starts it again")
+        rounds = before.max_rounds if max_rounds is None else max_rounds
+        dollars = before.max_cost_usd if max_cost_usd is None else max_cost_usd
+        _check_budget(rounds, dollars)
+        update = records.update(records.Exploration).set(max_rounds=rounds, max_cost_usd=dollars)
+        update.where("id = ?", exploration_id).run(conn)
+        after = _known(conn, exploration_id)
+        reopened = after.status is ExplorationStatus.SPENT and over_budget(after, spent(conn, exploration_id)) is None
+        if reopened:
+            set_status(conn, exploration_id, ExplorationStatus.OPEN, None)
+        return Budgeted(exploration=_known(conn, exploration_id), reopened=reopened)
+
+
+def advice_of(conn: sqlite3.Connection, exploration_id: int) -> list[records.Message]:
+    """Return the operator's advice to exploration `exploration_id`, oldest first: each reply they sent it."""
+    return _advice(exploration_id).all(conn)
+
+
+def pending_advice(conn: sqlite3.Connection, exploration_id: int) -> list[records.Message]:
+    """Return the advice to exploration `exploration_id` that no round has answered yet, oldest first (DESIGN §47).
+
+    A round's result answers each by its id, and canopy records the answer (`exploration_answers`): until then the
+    advice waits, whatever rounds have run since it was sent.
+
+    Returns:
+        The messages, by id.
+    """
+    waiting = _advice(exploration_id).where(
+        "NOT EXISTS (SELECT 1 FROM exploration_answers a WHERE a.message_id = messages.id)",
+    )
+    return waiting.all(conn)
+
+
+def answers_of(conn: sqlite3.Connection, exploration_id: int) -> dict[int, records.ExplorationAnswer]:
+    """Return each answer a round of exploration `exploration_id` gave to the operator's advice, by the advice's id."""
+    query = records.select(records.ExplorationAnswer).where("exploration_id = ?", exploration_id).order_by("id")
+    return {a.message_id: a for a in query.all(conn)}
+
+
+def set_status(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    status: ExplorationStatus,
+    reason: str | None,
+) -> bool:
+    """Record where exploration `exploration_id` stands, as the harness finds it, and why, in canopy's words.
+
+    Nothing takes the operator's stop back: a round that ends after its exploration was stopped changes nothing here.
+
+    Returns:
+        Whether it was recorded: False for an exploration the operator stopped, or one canopy has no record of.
+    """
+    update = records.update(records.Exploration).set(status=status, status_reason=reason, status_at=db.now())
+    written = update.where("id = ? AND status != ?", exploration_id, ExplorationStatus.STOPPED).run(conn)
+    return written.rowcount > 0
+
+
+def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
+    """Record that the operator has read the newest version of exploration `exploration_id`'s brief (DESIGN §47).
+
+    What canopy tells the operator of an exploration is what changed since the version they last read, so only they
+    mark one read: an agent that could would hide a change of view from them.
+
+    Returns:
+        The version now read; 0 while no round has made one.
+
+    Raises:
+        Refused: `inside_run` inside a tick or a run, and `unknown` for an exploration canopy has no record of.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        _known(conn, exploration_id)
+        version = newest_version(conn, exploration_id)
+        update = records.update(records.Exploration).set(seen_version=version, seen_at=db.now())
+        update.where("id = ?", exploration_id).run(conn)
+    return version
+
+
+def moved_after(conn: sqlite3.Connection, since: str) -> bool:
+    """Whether an exploration was opened, advised, or changed where it stands after `since`, a time the journal wrote.
+
+    A stop, and a budget that opens a spent one again, change where it stands.
+
+    Returns:
+        True if one was: it ends the loop's wait (§6), so the round it asks for starts at the next tick, not the one
+        after the wait.
+    """
+    changed = records.select(records.Exploration).where("opened_at > ? OR status_at > ?", since, since)
+    advised = records.select(records.Message).where(
+        "subject_kind = ? AND source = 'operator' AND at > ?",
+        conversation.EXPLORATION,
+        since,
+    )
+    return changed.exists(conn) or advised.exists(conn)
+
+
+def _text(value: str, limit: int, guard: str, what: str) -> str:
+    """Return the operator's text `value`, trimmed, held to what canopy keeps and shows a model each round.
+
+    Raises:
+        Refused: (`guard`) it is blank, over `limit` characters, or holds a hidden character or what looks like a
+            secret.
+    """
+    try:
+        return memory_text.check_text(value, limit)
+    except memory_text.TextRefused as e:
+        raise Refused(guard, f"{what} is not one canopy keeps: {e}") from None
+
+
+def _check_sources(sources: Sequence[Source]) -> None:
+    """Hold the sources the operator named to what a round can be given, reading no file.
+
+    Raises:
+        Refused: (`bad_source`) none, more than `MAX_SOURCES`, a name that is not a slug or is given twice, or a path
+            that is not absolute, plain, and at most `MAX_PATH` characters.
+    """
+    if not sources:
+        raise Refused("bad_source", "an exploration reads at least one source: name one as NAME=PATH")
+    if len(sources) > MAX_SOURCES:
+        raise Refused("bad_source", f"an exploration reads at most {MAX_SOURCES} sources, not {len(sources)}")
+    names: set[str] = set()
+    for source in sources:
+        _check_name(source.name)
+        if source.name in names:
+            raise Refused("bad_source", f"the source name {source.name!r} is given twice")
+        names.add(source.name)
+        if len(source.path) > MAX_PATH or not source.path.isprintable():
+            raise Refused(
+                "bad_source",
+                f"the path of source {source.name!r} is not plain text of at most {MAX_PATH} characters",
+            )
+        if not PurePath(source.path).is_absolute():
+            raise Refused("bad_source", f"the path of source {source.name!r} is not absolute: {source.path!r}")
+
+
+def _check_name(name: str) -> None:
+    """Refuse a source's name that is not a slug.
+
+    Raises:
+        Refused: (`bad_source`) it does not match `SOURCE_NAME_RE`.
+    """
+    if not SOURCE_NAME_RE.fullmatch(name):
+        raise Refused("bad_source", f"a source's name matches {SOURCE_NAME_RE.pattern}, which {name[:80]!r} does not")
+
+
+def _check_budget(max_rounds: int, max_cost_usd: float | None) -> None:
+    """Hold a budget to its bounds.
+
+    Raises:
+        Refused: (`bad_budget`) rounds under 1 or over `MAX_ROUNDS`, or dollars that are not a number above 0.
+    """
+    if not 1 <= max_rounds <= MAX_ROUNDS:
+        raise Refused("bad_budget", f"a budget is 1 to {MAX_ROUNDS} rounds, not {max_rounds}")
+    if max_cost_usd is not None and not (math.isfinite(max_cost_usd) and max_cost_usd > 0):
+        raise Refused("bad_budget", f"a budget in dollars is a number above 0, not {max_cost_usd}")
+
+
+def _known(conn: sqlite3.Connection, exploration_id: int) -> records.Exploration:
+    """Return exploration `exploration_id`.
+
+    Raises:
+        Refused: (`unknown`) canopy has no record of it.
+    """
+    found = get(conn, exploration_id)
+    if found is None:
+        raise Refused("unknown", f"canopy has no {PREFIX}{exploration_id}")
+    return found
+
+
+def _advice(exploration_id: int) -> records.Query[records.Message]:
+    """Start a query of the operator's messages to exploration `exploration_id`.
+
+    Returns:
+        The query, oldest first, to add conditions to.
+    """
+    return (
+        records.select(records.Message)
+        .where(
+            "subject_kind = ? AND subject_id = ? AND source = 'operator'",
+            conversation.EXPLORATION,
+            str(exploration_id),
+        )
+        .order_by("id")
+    )

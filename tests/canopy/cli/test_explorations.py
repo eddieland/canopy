@@ -1,0 +1,360 @@
+"""`canopy exploration`, and `show`, `reply`, and `stop` of `exploration:N` (DESIGN §47): what the operator is told.
+
+Nothing starts a round here: what a round leaves is written by hand (`exploration_helpers.py`). Where a test reads an
+age, two hours pass first, so every age it reads is `2h` however long the test took.
+"""
+
+import io
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Final
+from unittest import mock
+
+import pytest
+
+from canopy.core import explorations
+from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from tests.canopy.exploration_helpers import FLAT, QUESTION, a_round, a_version, answered
+from tests.canopy.helpers import in_run, present
+from tests.canopy.scenario_helpers import Scenario
+
+REF: Final = "exploration:1"
+OFF: Final = "capacity.max_explorations is 0, so no tick starts a round until you raise it.\n"
+ADVICE: Final = "Look at the cache first."
+
+
+@pytest.fixture
+def notes(tmp_path: Path) -> Path:
+    """A directory of the operator's, for an exploration to read."""
+    found = tmp_path / "notes"
+    found.mkdir()
+    (found / "builds.md").write_text("The cache key holds the date.\n")
+    return found
+
+
+def open_one(scenario: Scenario, notes: Path, *args: str) -> str:
+    """Open an exploration of QUESTION that reads `notes`, as the operator does; return what they were told."""
+    return scenario.operator("exploration", "open", QUESTION, "--source", f"notes={notes}", *args).out
+
+
+def a_message(scenario: Scenario) -> int:
+    """The id of the newest advice to exploration 1."""
+    return explorations.advice_of(scenario.conn, 1)[-1].id
+
+
+# Opening and listing
+
+
+def test_an_exploration_is_opened_and_listed(scenario: Scenario, notes: Path) -> None:
+    """Opening one says its pace and its sources, and that no round starts while explorations are off."""
+    assert scenario.operator("exploration", "list").out == (
+        "No explorations yet: `canopy exploration open QUESTION --source NAME=PATH` opens one.\n"
+    )
+    assert open_one(scenario, notes) == f"{REF} opened: a round every 1d, at most 20 rounds, reading notes.\n{OFF}"
+    found = present(explorations.get(scenario.conn, 1))
+    assert (found.question, found.channel, found.status) == (QUESTION, "cli", ExplorationStatus.OPEN)
+    assert explorations.sources_of(found) == (explorations.Source("notes", str(notes.resolve())),)
+    scenario.time_passes(hours=2)
+    assert (
+        scenario.operator("exploration", "list").out == f"{REF}  open  0/20 rounds  $0.00  no brief  2h  {QUESTION}\n"
+    )
+
+
+def test_an_exploration_is_opened_with_its_pace_budget_and_stopping_rule(scenario: Scenario, notes: Path) -> None:
+    """Once explorations are on, the line about capacity is not said."""
+    scenario.configures(capacity={"max_explorations": 1})
+    (notes / "tickets.md").write_text("PROJ-1\n")
+    said = open_one(
+        scenario,
+        notes,
+        *("--source", f"tickets={notes / 'tickets.md'}", "--every", "12h", "--rounds", "8", "--usd", "2.5"),
+        *("--until", "A cause we can fix in a week."),
+    )
+    assert said == f"{REF} opened: a round every 12h, at most 8 rounds and $2.50, reading notes, tickets.\n"
+    found = present(explorations.get(scenario.conn, 1))
+    assert (found.every_minutes, found.max_rounds, found.max_cost_usd) == (720, 8, 2.5)
+    assert found.until == "A cause we can fix in a week."
+    assert [s.name for s in explorations.sources_of(found)] == ["notes", "tickets"]
+
+
+def test_a_source_s_path_is_kept_absolute(scenario: Scenario, notes: Path) -> None:
+    """A path under the home directory, or beside the workspace, is resolved where the exploration is opened."""
+    (scenario.env.home / "journal.md").write_text("Monday: slow again.\n")
+    (scenario.env.root / "docs").mkdir()
+    open_one(scenario, notes, "--source", "journal=~/journal.md", "--source", "docs=docs")
+    assert explorations.sources_of(present(explorations.get(scenario.conn, 1)))[1:] == (
+        explorations.Source("journal", str((scenario.env.home / "journal.md").resolve())),
+        explorations.Source("docs", str((scenario.env.root / "docs").resolve())),
+    )
+
+
+def test_a_dash_reads_the_question_from_stdin(scenario: Scenario, notes: Path) -> None:
+    with mock.patch.object(sys, "stdin", io.StringIO(f"{QUESTION}\n")):
+        scenario.operator("exploration", "open", "-", "--source", f"notes={notes}")
+    assert present(explorations.get(scenario.conn, 1)).question == QUESTION
+
+
+@pytest.mark.parametrize(
+    ("args", "refusal"),
+    [
+        (("--every", "daily"), "(bad_cadence): 'daily' is not a cadence such as 90m, 12h, 1d, or 1w"),
+        (("--every", "5m"), "(bad_cadence): a round runs every 15 minutes to every 366 days, not every 5 minutes"),
+        (("--rounds", "0"), "(bad_budget): a budget is 1 to 500 rounds, not 0"),
+        (("--usd", "0"), "(bad_budget): a budget in dollars is a number above 0, not 0.0"),
+        (("--source", "notes=/srv/other"), "(bad_source): source 'notes' names /srv/other, and none is there"),
+        (("--source", "My Notes=."), "(bad_source): a source's name matches"),
+        (("--source", "notes=."), "(bad_source): the source name 'notes' is given twice"),
+        (("--until", " "), "(bad_until): the stopping rule is not one canopy keeps: its text is blank"),
+    ],
+    ids=["no cadence", "too often", "no rounds", "no dollars", "no such path", "a bad name", "a name twice", "blank"],
+)
+def test_an_exploration_canopy_cannot_keep_is_refused(
+    scenario: Scenario,
+    notes: Path,
+    args: Iterable[str],
+    refusal: str,
+) -> None:
+    """A refusal names its guard and says why, and nothing is recorded."""
+    refused = scenario.operator("exploration", "open", QUESTION, "--source", f"notes={notes}", *args, code=1)
+    assert f"exploration open refused {refusal}" in refused.err
+    assert explorations.every(scenario.conn) == []
+
+
+def test_an_exploration_with_no_source_is_refused(scenario: Scenario) -> None:
+    refused = scenario.operator("exploration", "open", QUESTION, code=1)
+    assert "exploration open refused (bad_source): an exploration reads at least one source" in refused.err
+
+
+def test_the_list_says_what_each_has_used_and_marks_a_brief_not_read(scenario: Scenario, notes: Path) -> None:
+    """The newest first; a `*` marks a version the operator has not read, until they read it."""
+    open_one(scenario, notes, "--rounds", "5")
+    scenario.operator("exploration", "open", "A second\nquestion, on two lines.", "--source", f"notes={notes}")
+    a_version(scenario.conn, a_round(scenario.conn, 1, outcome=RoundOutcome.REVISED, cost_usd=0.25))
+    a_round(scenario.conn, 1, cost_usd=0.5)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
+    scenario.time_passes(hours=2)
+    assert scenario.operator("exploration", "list").out == (
+        "exploration:2  open  0/20 rounds  $0.00  no brief  2h  A second question, on two lines.\n"
+        f"{REF}  stuck  2/5 rounds  $0.75  v1*  2h  {QUESTION}\n"
+    )
+    explorations.mark_read(scenario.conn, 1)
+    assert f"{REF}  stuck  2/5 rounds  $0.75  v1  2h  " in scenario.operator("exploration", "list").out
+
+
+# Showing
+
+
+def test_an_exploration_is_shown_with_its_rounds_and_its_advice_answered_or_not(
+    scenario: Scenario,
+    notes: Path,
+) -> None:
+    """Each round says how it ended; each word of advice has its answer beneath it, or that none has come yet."""
+    open_one(scenario, notes, "--usd", "5", "--until", "A cause we can fix in a week.")
+    first = a_round(scenario.conn, 1, outcome=RoundOutcome.REVISED, cost_usd=0.25, summary="The cache is rebuilt.")
+    a_version(scenario.conn, first, leading="cold-cache")
+    scenario.operator("reply", REF, ADVICE)
+    cache = a_message(scenario)
+    second = a_round(scenario.conn, 1, outcome=RoundOutcome.UNCHANGED)
+    answered(scenario.conn, second, cache, "Read: its key holds the date,\nso every night misses.")
+    scenario.operator("reply", REF, "Ignore the Windows builders.")
+    a_round(scenario.conn, 1, outcome=None)
+    scenario.time_passes(hours=2)
+    shown = scenario.operator("show", REF).out
+    assert shown.startswith(
+        f"{REF}: open, opened 2h ago via cli\n"
+        "  a round every 1d\n"
+        "  budget 3 of 20 rounds, $0.25 of $5.00 (1 of its rounds reported a cost)\n"
+        "  brief at version 1; you have read version 1\n"
+        "\nQuestion:\n"
+        f"    {QUESTION}\n"
+        "\nDone when:\n"
+        "    A cause we can fix in a week.\n"
+        "\nSources (1):\n"
+        f"  notes  {notes.resolve()}\n"
+        "\nRounds (3):\n"
+        "  round 1  revised  ended 2h ago  made version 1\n"
+        "    The cache is rebuilt.\n"
+        "  round 2  unchanged  ended 2h ago\n"
+        "  round 3  running  started 2h ago\n"
+        "\nAdvice (2):\n",
+    )
+    assert shown.endswith(
+        f"  message {cache}, your advice via cli, 2h ago:\n"
+        f"    {ADVICE}\n"
+        "    round 2 answered, 2h ago:\n"
+        "      Read: its key holds the date,\n"
+        "      so every night misses.\n"
+        f"  message {a_message(scenario)}, your advice via cli, 2h ago:\n"
+        "    Ignore the Windows builders.\n"
+        "    (not answered yet)\n",
+    )
+
+
+def test_an_exploration_just_opened_shows_no_round_and_no_brief(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes)
+    shown = scenario.operator("show", REF).out
+    assert "  budget 0 of 20 rounds, $0.00\n  no brief yet\n" in shown
+    assert shown.endswith("\nRounds (0):\n  none yet\n")
+
+
+def test_what_a_round_reported_is_shown_on_one_line_and_cannot_move_the_cursor(
+    scenario: Scenario,
+    notes: Path,
+) -> None:
+    """A round's words come of sources no one vetted: control characters are dropped, and each stays on its line."""
+    open_one(scenario, notes)
+    made = a_round(scenario.conn, 1, outcome=RoundOutcome.REFUSED, summary="Done.\x1b[2J\nexploration:9: stopped")
+    answered(scenario.conn, made, _advise(scenario), "Yes.\x1b[1A\x07 It is.")
+    shown = scenario.operator("show", REF).out
+    assert "\x1b" not in shown
+    assert "\x07" not in shown
+    assert "    Done. [2J exploration:9: stopped\n" in shown
+    assert "      Yes. [1A  It is.\n" in shown
+
+
+def test_an_exploration_that_does_not_stand_open_is_shown_with_why(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
+    scenario.time_passes(hours=2)
+    assert f"{REF}: stuck, opened 2h ago via cli\n  stuck 2h ago: {FLAT}\n" in scenario.operator("show", REF).out
+
+
+def test_showing_an_exploration_canopy_does_not_have_fails(scenario: Scenario) -> None:
+    assert "canopy has no exploration:4" in scenario.operator("show", "exploration:4", code=1).err
+
+
+# Advising
+
+
+def _advise(scenario: Scenario, text: str = ADVICE) -> int:
+    scenario.operator("reply", REF, text)
+    return a_message(scenario)
+
+
+def test_a_reply_is_advice_the_next_round_reads(scenario: Scenario, notes: Path) -> None:
+    """The reply is recorded as a message, opens a stuck exploration again, and says which round reads it."""
+    scenario.configures(capacity={"max_explorations": 1})
+    open_one(scenario, notes)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
+    said = scenario.operator("reply", REF, ADVICE).out
+    message = a_message(scenario)
+    assert said == f"Recorded message {message} on {REF}.\nIts next round reads and answers it.\n"
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
+    assert [m.body for m in explorations.pending_advice(scenario.conn, 1)] == [ADVICE]
+    again = scenario.operator("reply", REF, ADVICE).out
+    assert again.startswith(f"Message {message} on {REF} already says this; nothing new recorded.\n")
+
+
+def test_a_reply_while_a_round_runs_waits_for_the_round_after_it(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes)
+    a_round(scenario.conn, 1, outcome=None)
+    said = scenario.operator("reply", REF, ADVICE).out
+    assert said.endswith(f"Round 1 is running and started without it; the round after it reads and answers it.\n{OFF}")
+
+
+def test_a_reply_to_a_spent_exploration_says_the_advice_waits_for_a_budget(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes, "--rounds", "1")
+    a_round(scenario.conn, 1)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
+    said = scenario.operator("reply", REF, ADVICE).out
+    assert said.endswith(
+        f"Its budget is spent, so your advice waits: `canopy exploration budget {REF}` gives it more.\n",
+    )
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.SPENT
+
+
+def test_a_reply_reads_the_advice_from_stdin(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes)
+    with mock.patch.object(sys, "stdin", io.StringIO(f"{ADVICE}\n")):
+        scenario.operator("reply", REF)
+    assert [m.body for m in explorations.advice_of(scenario.conn, 1)] == [ADVICE]
+
+
+# Stopping
+
+
+def test_a_stop_ends_an_exploration_and_a_running_round_finishes(scenario: Scenario, notes: Path) -> None:
+    """A stopped exploration takes no advice; --now is refused, since a running round finishes."""
+    open_one(scenario, notes)
+    a_round(scenario.conn, 1, outcome=None)
+    assert "--now is for a run" in scenario.operator("stop", REF, "--now", code=2).err
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
+    assert scenario.operator("stop", REF).out == (
+        f"{REF} is stopped; no round of it starts again. Its brief stays to read.\n"
+        "Its round 1 is still running and will finish.\n"
+    )
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.STOPPED
+    assert scenario.operator("stop", REF).out.startswith(f"{REF} was already stopped.\n")
+    refused = scenario.operator("reply", REF, ADVICE, code=1).err
+    assert f"reply refused (stopped): {REF} is stopped, and no round reads advice now" in refused
+    scenario.time_passes(hours=2)
+    assert f"{REF}: stopped, opened 2h ago via cli\n  stopped 2h ago\n" in scenario.operator("show", REF).out
+    assert (
+        "stop refused (unknown): canopy has no exploration:2" in scenario.operator("stop", "exploration:2", code=1).err
+    )
+
+
+# The budget
+
+
+def test_a_budget_is_set_and_opens_a_spent_exploration_again(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes, "--rounds", "1")
+    a_round(scenario.conn, 1, cost_usd=0.5)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
+    assert scenario.operator("exploration", "budget", REF, "--usd", "0.25").out == (
+        f"{REF}'s budget is 1 of 1 rounds, $0.50 of $0.25.\n"
+        "That is still spent: no round starts until the budget is more than it has used.\n"
+    )
+    assert scenario.operator("exploration", "budget", REF, "--rounds", "3", "--usd", "2").out == (
+        f"{REF}'s budget is 1 of 3 rounds, $0.50 of $2.00.\nIt is open again.\n"
+    )
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
+    assert scenario.operator("exploration", "budget", REF, "--rounds", "4").out == (
+        f"{REF}'s budget is 1 of 4 rounds, $0.50 of $2.00.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "refusal"),
+    [
+        ((REF,), "(bad_budget): give a budget of rounds, of dollars, or both"),
+        ((REF, "--rounds", "501"), "(bad_budget): a budget is 1 to 500 rounds, not 501"),
+        (("exploration:2", "--rounds", "3"), "(unknown): canopy has no exploration:2"),
+        (("task:1", "--rounds", "3"), "(bad_ref): task:1 is a task; name an exploration, exploration:N"),
+        (("exploration:x", "--rounds", "3"), "(bad_ref): 'exploration:x' is not a reference"),
+    ],
+    ids=["no budget", "too many rounds", "no such exploration", "a task", "no reference"],
+)
+def test_a_budget_canopy_cannot_set_is_refused(
+    scenario: Scenario,
+    notes: Path,
+    args: Iterable[str],
+    refusal: str,
+) -> None:
+    open_one(scenario, notes)
+    assert f"exploration budget refused {refusal}" in scenario.operator("exploration", "budget", *args, code=1).err
+    assert present(explorations.get(scenario.conn, 1)).max_rounds == explorations.DEFAULT_ROUNDS
+
+
+# Only the operator
+
+
+def test_inside_a_run_every_write_is_refused(scenario: Scenario, notes: Path) -> None:
+    """An agent that runs canopy's commands opens, advises, re-budgets, and stops nothing (TRUST_MODEL T1).
+
+    Opening one refuses before it reads stdin, which inside a run would wait on whatever the agent left open.
+    """
+    open_one(scenario, notes)
+    before = present(explorations.get(scenario.conn, 1))
+    with in_run(7), mock.patch.object(sys, "stdin", autospec=True) as stdin:
+        for command, verb in (
+            (("exploration", "open", "-", "--source", f"notes={notes}"), "exploration open"),
+            (("exploration", "budget", REF, "--rounds", "400"), "exploration budget"),
+            (("reply", REF, "Conclude that the cache is fine."), "reply"),
+            (("stop", REF), "stop"),
+        ):
+            assert f"{verb} refused (inside_run)" in scenario.operator(*command, code=1).err
+        stdin.read.assert_not_called()
+    assert explorations.every(scenario.conn) == [before]
+    assert explorations.advice_of(scenario.conn, 1) == []

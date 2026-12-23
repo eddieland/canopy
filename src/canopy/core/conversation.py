@@ -42,7 +42,15 @@ from canopy.core import (
 )
 from canopy.core.chore_result import FINDING_ID_RE, MAX_ID
 from canopy.core.config import CHORE_NAME_RE, KEY_RE, REPO_NAME_RE
-from canopy.core.vocab import DismissalReason, ReviewRunStatus, RunKind, RunStatus, SeenKind, StartStatus
+from canopy.core.vocab import (
+    DismissalReason,
+    ExplorationStatus,
+    ReviewRunStatus,
+    RunKind,
+    RunStatus,
+    SeenKind,
+    StartStatus,
+)
 from canopy.infra import lock
 from canopy.infra.text import printable, quoted
 
@@ -107,6 +115,8 @@ _REASONS: Final = ", ".join(f"`{r}`" for r in DismissalReason)
 TASK: Final = "task"
 #: An epic the operator submitted (DESIGN §43), `epic:N`.
 EPIC: Final = "epic"
+#: An exploration the operator opened (DESIGN §47), `exploration:N`.
+EXPLORATION: Final = "exploration"
 #: The verbs each kind of subject takes. A PR takes `grant` (more reviews, DESIGN §21), `start --review`, `stop`, and
 #: `persona` (a review request and its persona, `reviews/review_requests.py`), and `show`; working one is PR-scoped work
 #: (ROADMAP M14).
@@ -144,6 +154,9 @@ VERBS: Final[Mapping[str, tuple[str, ...]]] = {
     # `plan --approve` approves its plan, `grant` allows it more plan runs, and stopping it ends its planning (DESIGN
     # §43). Its attachments are text its plan runs and every run of its members read (§22).
     EPIC: ("stop", "show", "reply", "grant", "plan", "attach", "detach"),
+    # Opened with `canopy exploration open`; a reply is the operator's advice, which its next round answers, and
+    # stopping one ends its rounds (DESIGN §47).
+    EXPLORATION: ("stop", "reply", "show"),
 }
 #: What a PR refuses beyond reviews: canopy works only tickets until PR-scoped work exists.
 _PR_WORK: Final = (
@@ -180,16 +193,18 @@ class Ref:
 
 
 def parse_ref(text: str) -> Ref:
-    """Read a reference: a ticket key, `repo#N` or a PR's URL, `chore:NAME`, `run:ID`, `review:ID`, `task:N`, `epic:N`.
+    """Read a reference: a ticket key, `repo#N` or a PR's URL, `chore:NAME`, or a kind and an id, such as `run:ID`.
+
+    The kinds named with an id are `run:ID`, `review:ID`, `task:N`, `epic:N`, and `exploration:N`.
 
     Returns:
-        The subject, its kind read from the reference's shape. A run's, task's, or epic's id is normalized to
-        plain digits.
+        The subject, its kind read from the reference's shape. A run's, task's, epic's, or exploration's id is
+        normalized to plain digits.
 
     Raises:
         Refused: (`bad_ref`) it is none of them.
     """
-    if text.startswith(("run:", "review:", "task:", "epic:")):
+    if text.startswith(("run:", "review:", "task:", "epic:", "exploration:")):
         kind, run_id = text.split(":", 1)
         if run_id.isascii() and run_id.isdigit() and 0 < len(run_id) <= 18 and int(run_id) > 0:  # noqa: PLR2004
             return Ref(kind, str(int(run_id)))
@@ -208,7 +223,7 @@ def parse_ref(text: str) -> Ref:
     raise Refused(
         "bad_ref",
         f"{text[:MAX_KEY]!r} is not a reference: a ticket key, REPO#N or a PR's URL, chore:NAME, run:ID, review:ID, "
-        "task:N, or epic:N",
+        "task:N, epic:N, or exploration:N",
     )
 
 
@@ -253,10 +268,10 @@ def check_operator(environ: Mapping[str, str] | None = None) -> None:
             raise Refused(
                 "inside_run",
                 f"{name} is set: this runs inside one of canopy's own ticks or runs, and only the operator starts, "
-                "stops, replies, forgets, grants attempts, plans, submits tasks, attaches files, chooses personas or "
-                "models, dismisses or sends findings, marks reviews seen, edits or sends drafts, pauses, resumes, "
-                "collects garbage, opens or closes a desk, measures every session the runtime keeps, or reads the "
-                "commands agents start with",
+                "stops, replies, forgets, grants attempts, plans, submits tasks, opens explorations or sets their "
+                "budgets, attaches files, chooses personas or models, dismisses or sends findings, marks reviews seen, "
+                "edits or sends drafts, pauses, resumes, collects garbage, opens or closes a desk, measures every "
+                "session the runtime keeps, or reads the commands agents start with",
             )
 
 
@@ -407,16 +422,21 @@ def reply(
     that run's directory too. Either is answered once the run that fetched it ends with its report
     (`run_inbox.HEARD`); until then it is the operator's word to its subject as any reply is.
 
+    A reply to an exploration, `exploration:N`, is the operator's advice (§47), which its next round reads and
+    answers. It opens again one that is stuck or done, and marks the newest version of its brief read; one whose
+    budget is spent keeps the advice until the operator raises the budget.
+
     Returns:
         The message's id, the question it answers, if any, and whether it was new. A repeated submission returns the
         message it recorded first, with what that answered.
 
     Raises:
-        Refused: `unsupported` for a subject that is not a ticket, a task, an epic, or a chore, `unknown` for a ticket
-            that was neither started nor seen by a tick, a task or an epic canopy has no record of, or a chore not in
-            `chores`, `stopped` for a task or an epic the operator stopped, `inside_run` for either inside a tick or
-            a run, `bad_body` for an empty body or one over 4000 characters, `bad_submission` for a submission id that
-            is not 8 to 64 letters, digits, `-`, or `_`. For a run, `unknown` for one canopy has no record of,
+        Refused: `unsupported` for a subject that is not a ticket, a task, an epic, an exploration, or a chore,
+            `unknown` for a ticket that was neither started nor seen by a tick, a task, an epic, or an exploration
+            canopy has no record of, or a chore not in `chores`, `stopped` for a task, an epic, or an exploration the
+            operator stopped, `inside_run` for any of those three inside a tick or a run, `bad_body` for an empty
+            body or one over 4000 characters, `bad_submission` for a submission id that is not 8 to 64 letters,
+            digits, `-`, or `_`. For a run, `unknown` for one canopy has no record of,
             `ended` for one no longer running, whose ticket takes the reply instead, `too_many` for one sent
             `run_inbox.MAX_MESSAGES` already, and `inside_run` inside a tick or a run.
         ValueError: a reply to a run with no `state_dir`.
@@ -425,9 +445,10 @@ def reply(
     if ref.kind == REVIEW:
         # A reply on a review is a note on its draft, a journal fact of the draft's (`review_drafts_manage.note`).
         raise Refused("unsupported", f"a note on {ref}'s draft is recorded with the draft, not as a message")
-    if ref.kind in (RUN, TASK, EPIC):
-        # A task's and an epic's guards are in core, as their submissions' are: a reply authorizes the next run
-        # (TRUST_MODEL T1). A run's too: its message is the first operator text a running agent reads (§44).
+    if ref.kind in (RUN, TASK, EPIC, EXPLORATION):
+        # A task's, an epic's, and an exploration's guards are in core, as their submissions' are: a reply authorizes
+        # the next run (TRUST_MODEL T1). A run's too: its message is the first operator text a running agent reads
+        # (§44).
         check_operator()
     if submission is not None and not SUBMISSION_RE.fullmatch(submission):
         raise Refused("bad_submission", f"a submission id is {SUBMISSION_RE.pattern}")
@@ -447,6 +468,8 @@ def reply(
         if built is not None:
             db.record_event(conn, built)
         running = _send_to_task_run(conn, int(ref.id), replied) if ref.kind == TASK else None
+        if ref.kind == EXPLORATION and replied.new:
+            _advise_exploration(conn, int(ref.id))
     if running is None:
         return replied
     # Written once it is recorded: the files never hold a message the journal does not (`run_inbox.deliver`).
@@ -638,6 +661,28 @@ def _send_to_task_run(conn: sqlite3.Connection, task_id: int, replied: Replied) 
     return running
 
 
+def _advise_exploration(conn: sqlite3.Connection, exploration_id: int) -> None:
+    """Do what the operator's new advice does to exploration `exploration_id` beside its message (DESIGN §47).
+
+    Call inside the reply's transaction. One that is stuck or done is open again, so a round is due that reads the
+    advice; one whose budget is spent stays so until the operator raises it, and the advice waits. The operator who
+    advises has looked, so the newest version of its brief is read. Written here, with the message, so every channel a
+    reply comes through does it, and a reply recorded is never one that opened nothing.
+    """
+    now = db.now()
+    newest = sql.frag(
+        "(SELECT coalesce(max(b.version), 0) FROM exploration_briefs b WHERE b.exploration_id = explorations.id)",
+    )
+    records.update(records.Exploration).set(seen_version=newest, seen_at=now).where("id = ?", exploration_id).run(conn)
+    reopened = records.update(records.Exploration).set(status=ExplorationStatus.OPEN, status_reason=None, status_at=now)
+    reopened.where(
+        "id = ? AND status IN (?, ?)",
+        exploration_id,
+        ExplorationStatus.STUCK,
+        ExplorationStatus.DONE,
+    ).run(conn)
+
+
 def answer(
     conn: sqlite3.Connection,
     ref: Ref,
@@ -749,11 +794,12 @@ def check_subject(conn: sqlite3.Connection, ref: Ref, verb: Literal["reply", "at
     """Check that a subject can take a reply or an attachment, as `verb` says: a task or an epic not stopped.
 
     A ticket must be one canopy knows to take a reply, which answers a run; an attachment waits for any ticket's first
-    run (DESIGN §22). A chore takes either too. A refusal names the verb it refused.
+    run (DESIGN §22). A chore takes either too. An exploration takes a reply, its advice, until it is stopped. A
+    refusal names the verb it refused.
 
     Raises:
-        Refused: (`unknown`) a ticket that was neither started nor seen by a tick, for a reply, or a task or an epic
-            canopy has no record of; (`stopped`) a task or an epic the operator stopped.
+        Refused: (`unknown`) a ticket that was neither started nor seen by a tick, for a reply, or a task, an epic, or
+            an exploration canopy has no record of; (`stopped`) one of those three the operator stopped.
     """
     if ref.kind == TICKET:
         if verb == "reply" and db.get_start(conn, TICKET, ref.id) is None and db.get_ticket(conn, ref.id) is None:
@@ -775,6 +821,8 @@ def check_subject(conn: sqlite3.Connection, ref: Ref, verb: Literal["reply", "at
         if epic.stopped_at is not None:
             # A reply asks for its next plan, which no tick starts once it is stopped.
             raise Refused("stopped", f"{ref} is stopped, and nothing plans it again; submit a new epic instead")
+    elif ref.kind == EXPLORATION:
+        _check_exploration(conn, ref, verb)
 
 
 @dataclass(frozen=True)
@@ -782,6 +830,20 @@ class _Stopped(records.View):
     """When the operator stopped a task or an epic, None while it is not stopped: no row is one canopy has not."""
 
     stopped_at: str | None
+
+
+def _check_exploration(conn: sqlite3.Connection, ref: Ref, verb: str) -> None:
+    """Check that exploration `ref` can take the operator's advice: canopy has it, and it is not stopped.
+
+    Raises:
+        Refused: (`unknown`) canopy has no record of it; (`stopped`) the operator stopped it.
+    """
+    exploration = records.select(records.Exploration).where("id = ?", int(ref.id)).one(conn)
+    if exploration is None:
+        raise Refused("unknown", f"canopy has no {ref} to {verb} to")
+    if exploration.status is ExplorationStatus.STOPPED:
+        # Advice is read by its next round, which no tick starts once it is stopped.
+        raise Refused("stopped", f"{ref} is stopped, and no round reads advice now; open a new exploration instead")
 
 
 def _waiting_question(conn: sqlite3.Connection, ref: Ref) -> int | None:

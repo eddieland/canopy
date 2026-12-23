@@ -3,9 +3,10 @@
 from collections.abc import Mapping
 from typing import Final
 
-from canopy.core import conversation, pause, run_inbox
-from canopy.core.vocab import RunStatus
+from canopy.core import conversation, explorations, pause, run_inbox
+from canopy.core.vocab import ExplorationStatus, RunStatus
 from canopy.loop import acts
+from tests.canopy.exploration_helpers import FLAT, a_round, opened
 from tests.canopy.helpers import Served, as_the_operator, mcp_session, present, tool_call
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import GitPool
@@ -73,6 +74,31 @@ def test_act_messages_a_running_run_and_stops_its_ticket_as_asked(scenario: Scen
     )
     assert now.text.endswith(f"Run {working.id} (implement) was ended and its slots returned.")
     assert working.row.status is RunStatus.STOPPED
+
+
+def test_act_advises_an_exploration_and_stops_it(scenario: Scenario) -> None:
+    """A reply is the operator's advice, which opens a stuck exploration again; a stop lets its running round finish."""
+    opened(scenario.conn)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
+    advised = act({"verb": "reply", "ref": "exploration:1", "text": "Look at the cache first."}).said()
+    assert advised.text.startswith("Recorded message ")
+    assert [m.body for m in explorations.pending_advice(scenario.conn, 1)] == ["Look at the cache first."]
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
+    a_round(scenario.conn, 1, outcome=None)
+    served = act(
+        {"verb": "stop", "ref": "exploration:1", "now": True},
+        {"verb": "stop", "ref": "exploration:1"},
+        {"verb": "stop", "ref": "exploration:1"},
+    )
+    refused, stopped, again = (served.said(n) for n in range(1, 4))
+    assert refused.error, refused.text
+    assert "stop refused (unsupported): now is for a run; an exploration's running round finishes" in refused.text
+    assert stopped.text == (
+        "exploration:1 is stopped; no round of it starts again. Its brief stays to read.\n"
+        "Its round 1 is still running and will finish."
+    )
+    assert again.text.startswith("exploration:1 was already stopped.")
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.STOPPED
 
 
 def test_act_takes_only_the_fields_its_verb_does_and_says_what_a_guard_refused(scenario: Scenario) -> None:
