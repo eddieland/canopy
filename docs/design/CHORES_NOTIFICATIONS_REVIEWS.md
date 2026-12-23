@@ -340,6 +340,19 @@ no ticket's in code (§37); one on the loop's own PR is the overseer's. Work on 
 review never turns into work on someone else's branch, and so is a request inside a run: it authorizes a review as
 `review.query` does, so an agent steered by a PR's text could otherwise aim the operator's spend at any PR (T1).
 
+### The review queue
+
+`[review.watch]`, private as `review.query` is (T7), names a search whose PRs the `vcs` source reads as facts alone
+(§30): who opened it and was asked to review it, who reviewed which head, its size and paths, its checks; never its
+title, text, or diff. The harness ranks them in code, the same on every read, by whose review it is (asked of the
+operator or their team, or a path they own), what a miss would cost (a high-impact or risky path, a migration beside
+code, its size), and what a review now would buy (an author they named, no review at its head, passing checks off a
+draft), in that order, and shows each PR with those facts as its reasons, so a PR's text cannot argue for its place
+(T1). One merged, closed, approved, the loop's own, in no repository of the workspace, or reviewed by the operator at
+its head is left out until its head moves. The queue authorizes no review and is recorded nowhere: asking for one is a
+request (above). Rejected for now: a model sorting the PRs, until the operator's use of the queue shows facts are not
+enough (ROADMAP M77, Open).
+
 ### Dismissing and sending findings
 
 A dismissed finding stays listed but leaves what a `resume` hands the worker, and a review whose findings are all

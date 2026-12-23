@@ -35,6 +35,7 @@ from canopy.serve.schema.review import (
     ReviewDraftNoteRequest,
     ReviewDraftPublished,
     ReviewDraftPublishRequest,
+    ReviewQueue,
     ReviewSendRequest,
     ReviewSent,
     ReviewSummary,
@@ -74,6 +75,13 @@ def review_requests(backend: BackendDep) -> list[RequestedReview]:
     """The PRs the operator asked canopy to review that no review of is running yet, newest first."""
     with backend.open() as ctx:
         return reviews.requested(ctx)
+
+
+@router.get("/review-queue", operation_id="getReviewQueue", summary="Show the review queue")
+def review_queue(backend: BackendDep) -> ReviewQueue:
+    """The PRs `[review.watch]` returned, ranked from facts, with the reasons for each place (DESIGN §21)."""
+    with backend.open() as ctx:
+        return reviews.review_queue(ctx)
 
 
 # The diff is read back from the file beside the run's log on each request; never on the stream. A diff at the reading

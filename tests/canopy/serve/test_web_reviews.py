@@ -11,10 +11,14 @@ from pathlib import Path
 from unittest import mock
 
 from canopy.core import cards, db, gc_passes, records, review_diff, review_runs
+from canopy.core.context import Context
 from canopy.core.vocab import ReviewRunStatus
+from canopy.serve import reviews as serve_reviews
 from canopy.serve.api import reviews as reviews_api
 from canopy.serve.backend import Backend
 from canopy.serve.mock import reviews as mock_reviews
+from canopy.serve.mock import watch as mock_watch
+from canopy.serve.schema.review import ReviewQueue
 from tests.canopy.helpers import present
 from tests.canopy.web_helpers import SECRET, client, signed_in
 
@@ -111,6 +115,25 @@ def test_a_requested_pr_is_listed_from_the_request_until_its_review_starts_and_a
         db.finish_run(ctx.conn, "review_runs", run_id, ReviewRunStatus.FAILED, None)
     # Only a `done` review ends a request: it waits on the next tick again.
     assert [r["pr_url"] for r in c.get("/api/review-requests").json()] == [mock_reviews.PR_95]
+
+
+def test_the_review_queue_ranks_the_watchs_prs_with_their_reasons_and_counts_the_rest(backend: Backend) -> None:
+    found = client(None, backend).get("/api/review-queue").json()
+    assert found["watching"] is True
+    ranked = [(e["repo"], e["number"]) for e in found["entries"]]
+    # Asked of the operator or their team first, then by risk, then by value, then the longest wait.
+    assert ranked == [("api", 31), ("web", 102), ("api", 14), ("web", 95), ("api", 33), ("web", 104)]
+    first = found["entries"][0]
+    assert first["reasons"] == ["requested of you", "touches billing/", "no review at its head"]
+    carol = next(e for e in found["entries"] if e["number"] == mock_watch.CAROL)
+    assert (carol["review_id"], carol["review_status"]) == (6, "done"), "canopy's latest review of its head"
+    dana = next(e for e in found["entries"] if e["number"] == 95)
+    assert dana["requested"] is True
+    assert {o["why"]: o["count"] for o in found["left_out"]} == {
+        "reviewed by you at its head": 1,
+        "approved": 1,
+        "the loop's own": 1,
+    }
 
 
 def test_a_review_anchors_its_findings_on_its_diff(backend: Backend) -> None:
@@ -471,3 +494,7 @@ def test_a_running_reviews_question_is_answered_from_its_page(backend: Backend) 
     assert c.get("/api/reviews/6").json()["card"]["question"]["answer"] == "A"
     assert not any(r["asks_you"] for r in c.get("/api/reviews").json())
     assert all(i["review"] is None for i in c.get("/api/attention").json())
+
+
+def test_with_no_watch_the_queue_is_not_watching_and_empty(ctx: Context) -> None:
+    assert serve_reviews.review_queue(ctx) == ReviewQueue(watching=False)

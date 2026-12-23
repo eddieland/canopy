@@ -1,4 +1,4 @@
-"""`canopy review`: `show`, `export`, `noise`, `eval`, and drafts, for you. The overseer starts reviews (§27).
+"""`canopy review`: `show`, `queue`, `export`, `noise`, `eval`, and drafts, for you. The overseer starts reviews (§27).
 
 The detached `_review` does one review run (DESIGN §21), or one revision of a review's draft (§34). A review of a PR
 the loop does not own is a draft of a review on that PR (§34): `draft` shows it as it would post, `edit` changes it,
@@ -25,7 +25,7 @@ from canopy.core import conversation, db, records, review_drafts, review_drafts_
 from canopy.core.memory_text import visible
 from canopy.core.vocab import ReviewDraftAuthor, ReviewDraftStatus
 from canopy.infra import logs
-from canopy.reviews import evals, execute, export, findings, noise, view
+from canopy.reviews import evals, execute, export, findings, noise, queue, view
 
 if TYPE_CHECKING:
     import sqlite3
@@ -65,6 +65,25 @@ def cmd_review_show(click_ctx: click.Context, run_id: int | None) -> int:
         return 0
     lines = findings.listed(ctx.conn, db.format_time(datetime.now(UTC) - view.RECENT))
     click.echo("\n".join(lines) if lines else "no reviews in the last 14 days")
+    return 0
+
+
+@review_group.command("queue")
+@click.option("--json", "as_json", is_flag=True, help="Print the queue as one JSON object instead.")
+@click.pass_context
+def cmd_review_queue(click_ctx: click.Context, *, as_json: bool) -> int:
+    """List the PRs `[review.watch]` returned, ranked: whose review, what a miss costs, what a review now buys.
+
+    Each PR's line names the facts behind its place: who was asked to review it, the risky paths it touches and its
+    size, whether anyone has reviewed its head, its checks, and how long it has waited. A PR merged, closed, approved,
+    opened by the loop, or reviewed by you at its head is left out and counted. It is ranked from what canopy last read,
+    and reviews nothing: ask for a review of one with `canopy start URL --review`.
+    """
+    ctx = open_context(click_ctx)
+    found = queue.queue(ctx.conn, ctx.config, ctx.workspace)
+    if found is None:
+        raise CliError("no [review.watch] is set: name the PRs to watch in your private config (examples/config.toml)")
+    click.echo(json.dumps(found.as_json(), indent=2) if as_json else "\n".join(queue.lines(found)))
     return 0
 
 

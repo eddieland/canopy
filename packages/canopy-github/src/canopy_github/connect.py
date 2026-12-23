@@ -4,17 +4,20 @@ Given a repository, `--repo OWNER/NAME`, it is instead the `tracker` source for 
 `canopy_github.issues` reads. Without one, it reads PRs and branches, as follows.
 
 On stdin, one JSON object naming what to observe, each key optional: `prs`, PRs' URLs; `repositories`, each
-`{"name": NAME, "url": CLONE_URL}`, with `branch_prefix`; and `review_query`, in GitHub's search syntax. On stdout, one
-JSON line per observation, in DESIGN §30's shapes:
+`{"name": NAME, "url": CLONE_URL}`, with `branch_prefix`; and `review_query` and `watch`, each in GitHub's search
+syntax. On stdout, one JSON line per observation, in DESIGN §30's shapes:
 
 - for each PR read whole, its `pr` line (with its labels and mergeable state), a `check` line for each context at its
   head, check run or commit status, then a `review` line for each review (`"item": "review"`) and for each review
   comment (`"item": "comment"`, with its thread's id, path, line, side, and whether it is outdated or resolved), and
   for each comment on its conversation, on no line of its diff (`"item": "pr_comment"`);
-- for each repository read whole, a `branch` line for each branch under the prefix.
+- for each repository read whole, a `branch` line for each branch under the prefix;
+- for each PR the watch returns, a `watched` line of facts alone (`canopy_github.watch`): no title, description, text
+  of a review or comment, or diff.
 
 Last, an `end` line naming the PRs and the repositories read whole and, when the review query was read to its end,
-the PRs it returned, in its order. The PRs are read many to a query; the review query is run on each host the
+the PRs it returned, in its order; and, when the watch was read to its end, the PRs it returned, and those whose
+`watched` line was printed. The PRs are read many to a query; the review query and the watch are run on each host the
 repositories are on, or on github.com when none is named. What could not be read whole prints nothing but its error
 on stderr, so a cut-off read never looks like a PR with no checks or a repository with no branches. Nothing is
 written to GitHub.
@@ -51,6 +54,7 @@ from canopy_github import (
 )
 from canopy_github.read import Pulled, pull_requests
 from canopy_github.repository import branches, search
+from canopy_github.watch import watched
 
 #: More than any one request needs: canopy names every PR of a ticket not marked done, and those drafts wait on.
 MAX_PRS: Final = 1000
@@ -79,6 +83,7 @@ class Request:
     repositories: Sequence[Asked] | None = None
     branch_prefix: str = ""
     review_query: str | None = None
+    watch: str | None = None
 
 
 @click.command("canopy-connect-github", context_settings={"help_option_names": ["-h", "--help"]})
@@ -113,6 +118,11 @@ def main(ctx: click.Context, repo: str | None) -> None:
         found = reader.review_query(request.review_query, repositories)
         if found is not None:
             end["review_query"] = found
+    if request.watch is not None:
+        found = reader.search(request.watch, repositories, "the watch")
+        if found is not None:
+            end["watch"] = found
+            end["watched"] = reader.watched(found)
     emit(sys.stdout, end)
     ctx.exit(1 if reader.failed else 0)
 
@@ -136,13 +146,23 @@ def _request(raw: Mapping[str, object]) -> Request:
     if query is not None and not (isinstance(query, str) and query.strip()):
         raise InputError("the review query must be a string that is not blank")
     review_query = query if isinstance(query, str) else None
+    watch = raw.get("watch")
+    if watch is not None and not (isinstance(watch, str) and watch.strip()):
+        raise InputError("the watch must be a string that is not blank")
+    watching = watch if isinstance(watch, str) else None
     if "repositories" not in raw:
-        return Request(refs, None, review_query=review_query)
+        return Request(refs, None, review_query=review_query, watch=watching)
     asked = _repositories(raw["repositories"])
     prefix = raw.get("branch_prefix")
     if asked and not (isinstance(prefix, str) and _PREFIX.fullmatch(prefix)):
         raise InputError(f"the repositories need the branch prefix their branches are under, not {prefix!r}")
-    return Request(refs, asked, branch_prefix=prefix if isinstance(prefix, str) else "", review_query=review_query)
+    return Request(
+        refs,
+        asked,
+        branch_prefix=prefix if isinstance(prefix, str) else "",
+        review_query=review_query,
+        watch=watching,
+    )
 
 
 def _repositories(raw: object) -> list[Asked]:
@@ -234,6 +254,14 @@ class _Reader:
         """Run the review query on each host the repositories are on, or on github.com, each to its last page.
 
         Returns:
+            The PRs it returned, as `search` gives them.
+        """
+        return self.search(query, repositories, "the review query")
+
+    def search(self, query: str, repositories: Sequence[Repository], what: str) -> list[str] | None:
+        """Run `query`, `what` by name, on each host the repositories are on, or on github.com, each to its last page.
+
+        Returns:
             The PRs it returned, each once, host by host in the order the repositories name them; None when it was not
             read to the end on every host.
         """
@@ -241,14 +269,39 @@ class _Reader:
         for host in list(dict.fromkeys(r.host for r in repositories)) or [DEFAULT_HOST]:
             client = self._client(host)
             if isinstance(client, InputError):
-                self._miss(f"the review query on {host}", client)
+                self._miss(f"{what} on {host}", client)
                 return None
             try:
                 urls.update(dict.fromkeys(search(client, query)))
             except GitHubError as e:
-                self._miss(f"the review query on {host}", e)
+                self._miss(f"{what} on {host}", e)
                 return None
         return list(urls)
+
+    def watched(self, urls: Sequence[str]) -> list[str]:
+        """Read and print the `watched` line of each of `urls`, many to a query on each host.
+
+        Returns:
+            The PRs whose line was printed, in the order given.
+        """
+        refs = [parse_pr(url) for url in urls]
+        found: dict[str, Mapping[str, object] | GitHubError] = {}
+        for host in sorted({ref.host for ref in refs}):
+            on_host = [ref for ref in refs if ref.host == host]
+            client = self._client(host)
+            if isinstance(client, InputError):
+                found.update((ref.url, GitHubError(str(client), certain=True)) for ref in on_host)
+                continue
+            found.update(watched(client, on_host))
+        printed: list[str] = []
+        for ref in refs:
+            line = found[ref.url]
+            if isinstance(line, GitHubError):
+                self._miss(f"watched PR {ref.url}", line)
+                continue
+            emit(self.stdout, line)
+            printed.append(ref.url)
+        return printed
 
     def _client(self, host: str) -> Client | InputError:
         if host not in self._clients:
