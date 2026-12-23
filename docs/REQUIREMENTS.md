@@ -395,14 +395,12 @@ Open).
 
 ### R31. Long-running explorations: a question researched in rounds, with the operator dropping in
 
-Planned (M78, §47): the core loop, off by default, over files the operator names, is stage 1. After it: hearing of
-it through a sink, handing a brief on as tickets or an epic, and pages, tracker searches, and git history as sources.
-Written down 2026-12-22. The operator wants an agent researching specific sources and continually refining an idea, or
-candidate solutions to a problem, over weeks. They drop in now and then with advice; for the most part it works alone
-and lets them know what is up. They expect to use it at work a lot. An earlier attempt of their own, outside canopy,
-left them not quite satisfied: what it had read and concluded was prose nobody could compare, and quiet did not mean
-well. So what an exploration thinks now is a brief canopy keeps in versions, advice is answered where the operator can
-see it, and canopy says something only when the view changed, the exploration is stuck, or it is done.
+Planned (M78, §47). Written down 2026-12-22. The operator wants an agent researching specific sources and continually
+refining an idea, or candidate solutions to a problem, over the long term. They drop in now and then with advice; for
+the most part it works alone and lets them know what is up. They expect to use it at work a lot. An earlier attempt of
+their own, outside canopy, left them not quite satisfied. Stage 1 is the core loop over files the operator names; the
+rest, a sink's event of its own, handing a conclusion on as tickets or an epic, and pages, tracker searches, and git
+history as sources, is M78's later stages.
 
 ## Nice to have
 

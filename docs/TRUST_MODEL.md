@@ -360,23 +360,6 @@ Controls:
   directory, and only a run's copy of it, which the run's prompt names as data, reaches an agent. An epic's reaches its
   plan runs and every run of its members, so a member's worker, public or private, can quote it as it can its own
   ticket's; membership stays the operator's word alone (DESIGN §43).
-- An exploration (DESIGN §47, ROADMAP M78) is authorized by its opening, written only through `core/explorations.py`
-  by `canopy exploration open` in the operator's shell, refused as `inside_run` when `CANOPY_TICK_ID` or
-  `CANOPY_RUN_ID` is set. The web UI opens none: an opening names paths on the operator's machine. Its advice,
-  `canopy reply exploration:N`, and `canopy stop exploration:N` come from the shell or the web UI behind the listener
-  secret (T8), and a change of its budget from the shell, each refused as `inside_run`. Its question, its stopping
-  rule, and the advice are the operator's instructions. Everything else a round reads is data, and its prompt says
-  so: the sources, which hold whatever anyone wrote into the files the operator named; the brief; and what earlier
-  rounds reported. An exploration never reaches the overseer: a tick starts a due round in code, so no tracker or PR
-  text can open, steer, or stop one. A source can steer a round, and a steered round can write what it likes into
-  the brief, within its rules, where later rounds and the operator read it: the brief is a model's reading of
-  untrusted text, as a chore's findings are, and it outlives the text that steered it, bounded by the brief's size
-  and the operator's stop. What holds that: a round has no tool that writes, posts, or fetches (T6), so a steered one
-  changes only the brief, canopy's record of the round, and whether an item for it is on the attention list; the
-  rules are checked in code, so evidence cites a file canopy copied and a dead end is not quietly revived; every
-  version is kept, with the round that wrote it and what that round read; and canopy acts on nothing in a brief,
-  since no run, ticket, or message follows from one without the operator's own act. Nothing a round reports opens an
-  exploration, starts a round, raises a budget, or reopens one that ended: its result can only end rounds sooner.
 - Ticket notes (DESIGN §28, ROADMAP M50), with `memory.ticket_notes` at `use`: a worker may write notes its own
   ticket's later `implement` and `resume` runs read as data, the same exposure as its reports in
   `{{PREVIOUS_RUNS}}`, with one new property: a note outlives the tracker comment that steered it, bounded by the
@@ -680,17 +663,6 @@ Controls in code, not prompts:
   `capacity.max_workers`, which counts plan runs with every other run holding a slot; each with the worker's timeout. A
   member's `implement` on a ticket with no branch, whose approved plan a change of its epic's plan reached, is refused
   (`epic_changed`), whatever the overseer asks for, until the operator approves the plan again or asks for a new one.
-- Explorations (DESIGN §47): one round per exploration at a time, started only by a live tick, in code, never by a
-  dry run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private,
-  T7, so no repository's file sets it), within `capacity.max_chores`; each with a timeout in code. A round starts no
-  sooner than the exploration's time between rounds after the last one started, at least 15 minutes, unless the
-  operator advised since; and never once its rounds reach its bound in rounds (20 unless the opening says otherwise)
-  or their recorded cost its bound in dollars. A round that reported no cost still counts as a round, so the bound
-  in rounds always holds. Only the operator raises a bound. Three rounds in a row that adopt nothing leave the
-  exploration stuck, a failed round among them, and a stuck one starts no round until the operator replies. Before a
-  round canopy copies its sources in code: regular files of UTF-8 text only, never through a link, each file, each
-  source, and the round bounded in files and bytes, and what is left out counted. The brief is bounded in each part
-  and whole, and a revision past a bound is refused.
 - Attachments (DESIGN §22): only UTF-8 text with no NUL, at most `policy.max_attachments` files on one ticket, task,
   or epic (5 by default), each at most `policy.max_attachment_kib` (512) and all together at most
   `policy.max_attachments_total_kib` (1024), each under a ceiling in code (20 files, 1024 and 4096 KiB), and the
@@ -1101,16 +1073,6 @@ Controls:
   outside a chore's run, and writes nothing but the definitions snapshot a run would write; `canopy-chore` and every
   other definition deny it, so only an agent that allows a report by name reads it.
   Off a GitHub tracker, the tracker's server is denied whole but its read tools, allowed by name, as for the reviewer.
-- An exploration's round (DESIGN §47) is a chore's run by the same definition, `canopy-chore`, unchanged, so the
-  line above is its reach: no edit, subagent, shell, or web tool, and MCP write tools denied by name. It starts in a
-  directory of the exploration's own, in the operator-only state directory, which holds only canopy's copies of the
-  sources; the operator's own files are never where it runs. Its result tool takes an exploration's report in place
-  of a chore's, chosen by the round's environment, and writes nothing. `canopy_chore_history` reads only its own
-  exploration's earlier rounds. The brief, its versions, and what was read are kept in the journal and that
-  directory, and reach no tracker, PR, or sink; an attention item names the exploration and what canopy counted,
-  never its question or a round's words. The chore's residual is the round's too: an MCP read tool the operator's
-  runtime offers, which the definition does not deny, is in a steered round's reach, and what it reads can come back
-  in the brief, to the operator alone.
   The agents example chores come with, `canopy-introspect` and `canopy-memory-tickets`, which `canopy chore install`
   copies into the workspace's state directory for a chore's `cmd` to name, are the same, but for that rendering, with
   the reports their prompts read allowed: health, spend, decisions, a run's and a chore's page, the config's settings,
@@ -1535,9 +1497,6 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   `policy.max_revisions_per_draft` are policy: the repository may only lower them.)
 - Run a chore more often than its `every_minutes`, or more than `capacity.max_chores` chore runs at once, but for a
   try the operator starts from the shell or the web UI (DESIGN §19).
-- Start an exploration's round sooner than its time between rounds, unless the operator advised since, past its
-  budget, or beyond `capacity.max_explorations` rounds at once; or open, advise, reopen, or raise the budget of one
-  on any word but the operator's (DESIGN §47).
 - Listen on a wildcard or public address, or serve journal data or take the operator's input without the operator's
   listener secret (T8). The web UI's own files, which hold no data, are served to sign in.
 
@@ -1565,9 +1524,6 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   holds for a `tracker` source's `operators`: those accounts steer a private ticket's worker, as you, by commenting.
 - If you allow a tool in a chore's agent definition, you are responsible for what that tool can do. canopy's controls
   assume chore tools only read.
-- Name as an exploration's sources only files you would have an agent read and quote back to you. canopy copies
-  what you point it at, and what those files say can shape the brief; read a brief as a model's reading of them,
-  never as their author's word or yours.
 - If you sandbox runs (T4), set `runtime.sandbox`, or prefix every command docs/SANDBOX.md lists,
   `private_worker_cmd` included, or name the repositories in `runtime.sandbox_repos`, and run its check. Keep each
   template's allowlist and `allowRead` to what the runs need: every host and file there is in a steered worker's

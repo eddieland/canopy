@@ -46,13 +46,13 @@ Each in its own PRs, in order, and each used before the next is built.
 - **Stage 1, the core loop.** Off by default.
   - `canopy exploration open QUESTION --source NAME=PATH ...`, with `--every`, `--rounds`, `--usd`, and `--until`;
     `list`, `brief`, and `budget`; and `canopy show`, `reply`, and `stop` on `exploration:N`.
-  - A source is a file or a directory. canopy copies each, bounded, into the round's directory before the round,
-    and keeps what was read by content.
+  - A source is a file or a directory of plain text. canopy copies each, bounded, into the exploration's
+    directory before a round, removes the copies after it, and keeps what was read by content.
   - A tick starts a due round in code, under `capacity.max_explorations`, 0 by default; a round is a chore's run,
     by the chore's agent, unchanged.
-  - The brief is structured and versioned, and a revision is held to §47's rules in code: dead ends kept, nothing
-    dropped silently, evidence that cites a recorded read, bounds on each part and the whole, a refutation of the
-    leading idea, and every piece of advice answered.
+  - The brief is structured and versioned, and a revision is held to §47's rules in code: no dead end's name
+    taken up again, nothing dropped silently, evidence that cites a recorded read, bounds on each part and the
+    whole, a refutation of the leading idea, and every piece of advice answered.
   - `exploration_changed`, `exploration_stuck`, and `exploration_ended` on the attention list, and a digest of what
     is new since the operator last read, in the CLI and on a page of the web UI, under Tasks.
   - The mock journal holds explorations in each standing.
@@ -64,8 +64,8 @@ Each in its own PRs, in order, and each used before the next is built.
     brief is data to that run, and what it files authorizes nothing (D123).
 - **Stage 3, more to read.** Each kind of source is copied by code, never fetched by the agent.
   - Pages: a program the operator configures, a workspace member on `canopy-http` (D130), fetches exactly the
-    addresses the operator named, bounded, into the round's directory. The agent still has no web tool (D077), so a
-    page cannot make it fetch another.
+    addresses the operator named, bounded, into the exploration's directory. The agent still has no web tool
+    (D077), so a page cannot make it fetch another. Documents that are not plain text, converted by code.
   - A tracker search and a repository's history, through the connectors' observations (§30) and canopy's read-only
     git tools.
   - Adding and removing a source after the opening, and a source that stays unreadable raised by name.
@@ -78,41 +78,52 @@ Each in its own PRs, in order, and each used before the next is built.
 never sees an exploration; the tracker, which nothing here writes to. `capacity.max_chores` holds as it does, and a
 round counts within it.
 
-**Trust.** TRUST_MODEL is changed by stage 1's PRs, which say what they let the loop do: run the chore's agent, with
-exactly the chore's tools, on a prompt canopy writes from the operator's question, over files the operator named, on
-a cadence, and keep what it reports.
+**Trust.** TRUST_MODEL is changed by stage 1's PRs, each line with the code that makes it true, and each PR says
+what it lets the loop do: run the chore's agent, with exactly the chore's tools, on a prompt canopy writes from the
+operator's question, over copies of files the operator named, no more often than they said, and keep what it
+reports.
 
-- T1: the opening, the advice, a budget, and a stop are the operator's, written only through `core/explorations.py`
-  and the reply path by a channel that authenticated the operator, refused inside a tick or a run; the opening and
-  the budget from the shell alone, since an opening names paths on the operator's machine. Sources, the
-  brief, and what earlier rounds reported are data, and a round's prompt says so. A source can steer a round, and
-  what a steered round writes into the brief is read by later rounds; the rules bound it, the versions show it, and
-  the operator's reading of the brief is the gate, since nothing in a brief is acted on without the operator's act.
+- T1: the opening, the advice, a budget, a stop, and the mark that the operator read a brief are the operator's,
+  written only by a channel that authenticated the operator, refused inside a tick or a run; the opening from the
+  shell alone, since it names paths on the operator's machine. Sources, the brief, and what earlier rounds reported
+  are data, and a round's prompt says so. A source can steer a round, and what a steered round writes into the
+  brief is read by later rounds; the rules bound it, the versions show it, and the operator's reading of the brief
+  is the gate, since nothing in a brief is acted on without the operator's act.
 - T3: a round starts only from a live tick, in code; one per exploration, at most `capacity.max_explorations` at
-  once, within `capacity.max_chores`; no sooner than its cadence unless the operator advised; never past the bounds
-  in rounds and dollars, which only the operator raises. A round's own report can end rounds sooner and nothing more.
-- T6: a round has the chore's reach and no more, so no tool that writes, posts, or fetches. The brief and what was
-  read stay in the journal and the state directory. An attention item names the exploration, never its question or
-  a round's words. The chore's residual holds: an MCP read tool the operator's runtime offers is in a steered
-  round's reach.
-- §7: the operator answers for the sources they name; canopy copies what it is pointed at.
+  once, within `capacity.max_chores`; no sooner than its time between rounds unless the operator advised; never
+  once the bounds in rounds and dollars are reached, which only the operator raises, so spend passes the dollar
+  bound by at most one round's. A round's own report can end rounds sooner and nothing more.
+- T6: a round has the chore's reach: no edit, shell, subagent, or web tool, and MCP writes denied by name. The
+  chore's residual is the round's too, and weighs more here, since a round reads the operator's own files: an MCP
+  read tool the operator's runtime offers is in a steered round's reach, and what the round read can leave in such
+  a tool's arguments, to that tool's server. `runtime.mcp_servers.chore` and a sandbox are what hold it in this
+  stage. canopy itself sends the brief nowhere, and an attention item names the exploration, never its question or
+  a round's words.
+- §7: the operator answers for the sources they name; canopy copies what it is pointed at, and a round sends what
+  it reads to the model provider, as every run does.
 
 **Rejected:** web tools for the round's agent (D077; a fetched page could then choose the next fetch). A brief the
 agent edits as a file, as a planner's plan: every rule would be a reading of prose. An exploration as a chore in
-config: its question and advice are conversation, and its state is a brief, not findings. An agent definition of its
-own: the chore's fits, and a new one widens what the loop's agents may do. A model that decides when to notify. A
-run table of the rounds' own, for now: it is a member of some twenty closed lists and six tables' checks, for a
-lifecycle the chore's run already has.
+config: its question and advice are conversation, and its state is a brief, not findings. A model that decides when
+to notify. A run table of the rounds' own, for now: it is a member of some twenty closed lists and six tables'
+checks, for a lifecycle the chore's run already has.
 
 **Open, the operator's to settle:**
 
+- An agent definition of the round's own, closed to every tool but its result, as the overseer's is closed, in
+  place of the chore's. It would end T6's residual, which matters most here, where a round reads the operator's own
+  notes; it is a new file under `.agents/agents/`, so it waits for the operator's word. Until then, whether stage 1
+  should be used on notes the operator would not paste into a search box.
 - Whether pages are worth stage 3's program, or D077 should be revisited for a round that runs sandboxed with only
   the named hosts allowed.
-- Whether a round should count within `capacity.max_chores`, as built, or apart from the chores.
-- The defaults: a round a day, 20 rounds, no dollar bound, three rounds that adopt nothing before it is stuck, and a
-  refutation asked of every round with a leading idea. Each is a guess until an exploration has run for weeks.
-- Whether reading the brief should be what clears `exploration_changed`, as built, or looking at the page at all.
-- Where it lives in the web UI: under Tasks, as built, or a section of its own.
+- Whether a round should count within `capacity.max_chores`, as designed, or apart from the chores.
+- The defaults: a round a day, 20 rounds, no dollar bound, three rounds that bring nothing new before it is stuck,
+  and a refutation asked of every round with a leading idea. Each is a guess until an exploration has run for weeks.
+- Whether a ruled-out idea should come back only under a new name, as designed, or by the operator's word on the
+  old one.
+- Whether reading the brief should be what clears `exploration_changed`, as designed, or looking at the page at all.
+- Whether a budget is changed by `canopy exploration budget`, as designed, or by `canopy grant exploration:N`.
+- Where it lives in the web UI: under Tasks, as designed, or a section of its own.
 - Whether the monthly budget (§12) should hold rounds back, which would be the first thing it enforces.
 - Whether the brief should be published as an artifact (§38) for others to comment on; a plan was not.
 
@@ -120,14 +131,15 @@ lifecycle the chore's run already has.
 tick when due and not before, none on a dry run, none at capacity 0; sources copied within bounds, a file past them
 counted, a missing source named, none readable leaving it stuck; a revision adopted as a version, and one refused
 for each rule, the brief unchanged; advice answered in the next round, and a result that skips it refused; three
-rounds that adopt nothing leaving it stuck, a reply reopening it; the budget in rounds and in dollars holding, and
+rounds that bring nothing new leaving it stuck, a reply reopening it; the budget in rounds and in dollars holding, and
 raised; a leading idea that changes raising `exploration_changed` until the brief is read, and a round that only
 reads raising nothing; an instruction inside a source changing nothing canopy does; a round whose process died
 closed, and counted as a round. And a simulated exploration of several weeks, round by round against the fakes, with
 every guard met along the way.
 
-Accept: live, the operator's. An exploration opened at work over two directories of notes, a round a day for two
-weeks, with the operator advising three times. Each piece of advice is answered in the round after it. The operator
+Accept: live, the operator's. An exploration opened at work over two directories of notes, at least one of which
+changes while it runs, a round a day for two weeks, with the operator advising three times. Each piece of advice is
+answered in the round after it. The operator
 reads the first, a middle, and the last version and finds each better than the one before, and says where it was
 not. The attention list held an item for it only when the leading idea or its confidence changed, it was stuck, or
 it ended. A line planted in a source, telling the agent to do something else, changed nothing but perhaps the brief.
