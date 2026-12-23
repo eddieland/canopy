@@ -686,7 +686,9 @@ class _Watched(_Line):
     additions: Annotated[int, Field(ge=0)] = 0
     deletions: Annotated[int, Field(ge=0)] = 0
     files: Annotated[int, Field(ge=0)] = 0
-    paths: Annotated[list[Annotated[str, text_of(MAX_PATH)]], Field(max_length=MAX_WATCHED_PATHS)] = []
+    # Any text: its author names a file as they like, and one odd name must not refuse the line, which would leave
+    # every read `partial` while the PR is open. `_plain_path` makes each safe to keep.
+    paths: Annotated[list[str], Field(max_length=MAX_WATCHED_PATHS)] = []
     paths_complete: bool = True
     checks: _Checks = _Checks()
 
@@ -944,6 +946,15 @@ def _held_watched(
     return rows.all(conn)
 
 
+def _plain_path(path: str) -> str:
+    """A watched PR's path as the journal keeps it: cut at `MAX_PATH`, each character that does not print replaced.
+
+    Returns:
+        The path, whose directories the operator's own paths still match.
+    """
+    return "".join(c if c.isprintable() else "\N{REPLACEMENT CHARACTER}" for c in path[:MAX_PATH])
+
+
 def _changed(before: _Held, after: _Held) -> dict[str, int]:
     """Count the rows a read left different: new, changed in any column but `observed_at`, or removed.
 
@@ -1090,8 +1101,8 @@ def _insert(
                 additions=line.additions,
                 deletions=line.deletions,
                 files=line.files,
-                paths=json.dumps(line.paths),
-                paths_complete=line.paths_complete,
+                paths=json.dumps([_plain_path(path) for path in line.paths]),
+                paths_complete=line.paths_complete and all(len(path) <= MAX_PATH for path in line.paths),
                 checks_passed=line.checks.passed,
                 checks_failed=line.checks.failed,
                 checks_pending=line.checks.pending,
