@@ -207,20 +207,21 @@ Rules:
   path would be another page's address.
 - **The rail** (`src/components/shell/rail.tsx`) holds two groups: at its top, the search box, the nav, and what is
   working now; at its foot, the spend, then a footer with the version, the guide, and Settings. The nav lists the
-  sections by how often the operator opens them (`SECTIONS` in `src/lib/sections.ts`), what they work in first;
-  Settings, opened least, is in the footer, since each nav item is height the sticky part has none to spare of in an
-  800px window. The pages under a section open under its item while it is the section shown, `muted-foreground` rows
-  on a hairline in the section's color, so the rail says where a page is; elsewhere they stay folded, so the nav keeps
-  its nine rows. Each nav item says on hover what its page holds, and each spend window what it covers. What is
-  working is every agent run running, then the worker runs waiting on the operator's answer, each oldest first, a
-  ticket's latest run alone: its state's dot, what it works on, how long it has run (or `waiting on you` in
-  `status-blocked`, the whole row on a question's tint so it shows from across the room), and under it what names it,
-  opening the run's page; at most three, then `+N more` to the page of the rest, so the sticky part fits an 800px
-  window. The spend is the last 24 hours and the last 30 days, from the stream, two rows set alike so neither reads as
-  a different kind of figure, the figures right-aligned readouts so they line up at four digits as at one; the 30 days
-  is shown nowhere else but what Fun buys with the lifetime total. The foot sits at the foot of the sticky column, so
-  at the window's foot however long the page; in a window too short for the rest, the top scrolls on its own. The room
-  left between the two groups is one gap, and Sprig's slot (Fun, below).
+  sections by how often the operator opens them (`SECTIONS` in `src/lib/sections.ts`), what they work in first, with
+  Tickets, Tasks, Epics, and Chores under Work, each keeping its own color, trail, and address; Settings, opened least,
+  is in the footer, since each nav item is height the sticky part has none to spare of in an 800px window. The pages
+  under a section open under its item while it is the section shown, `muted-foreground` rows on a hairline in the
+  section's color, so the rail says where a page is; elsewhere they stay folded, so the nav keeps its six rows. A new
+  kind of work the operator hands over is a kind in Work's list, not a row. Each nav item says on hover what its page
+  holds, and each spend window what it covers. What is working is every agent run running, then the worker runs waiting
+  on the operator's answer, each oldest first, a ticket's latest run alone: its state's dot, what it works on, how long
+  it has run (or `waiting on you` in `status-blocked`, the whole row on a question's tint so it shows from across the
+  room), and under it what names it, opening the run's page; at most three, then `+N more` to the page of the rest, so
+  the sticky part fits an 800px window. The spend is the last 24 hours and the last 30 days, from the stream, two rows
+  set alike so neither reads as a different kind of figure, the figures right-aligned readouts so they line up at four
+  digits as at one; the 30 days is shown nowhere else but what Fun buys with the lifetime total. The foot sits at the
+  foot of the sticky column, so at the window's foot however long the page; in a window too short for the rest, the top
+  scrolls on its own. The room left between the two groups is one gap, and Sprig's slot (Fun, below).
 - **Narrower than `lg`, the rail is a strip** (`useRailMode`) of the nav's icons, each named on hover and to a screen
   reader, each count one number on its icon's corner, Attention's in its most severe item's color, since a narrow
   window is under it and a whole rail there left a list too little room. A button atop the strip opens the whole rail,
@@ -753,6 +754,11 @@ reader, so no table repeats them.
   `done`'s for one closed done, `stopped`'s for one closed otherwise), its key, its repository, and where it stands in
   words at the right. While any piece is left, `Start the N left` under the rows asks once, saying what it does, then
   starts each privately in order. A ticket never split has no such section.
+- **The Work list** (`src/lib/work.ts`): the tickets, tasks, and epics in groups by whose move each is: a task that
+  failed and was not opened in this browser, what waits on the operator, a ticket nothing has moved for a week, the rest
+  of what is open, and what ended. A waiting row leads with what to do; any other, with where it stands, in its own
+  list's word and color. Then its reference, its kind with what its agent may do, its name over the last thing said,
+  and its age. The nav counts only what Attention does not list. It is made from the lists the server already sends.
 - **The tickets list**: where the ticket stands (`TicketState`), the key, the phase, the `public` or `private` chip,
   the title in the free column, and the age. Where it stands is the running run or `waiting on you`, each with its
   run's dot, else `done` or `open` with the dot of a run that ended so, so every row has a dot and the column is never
