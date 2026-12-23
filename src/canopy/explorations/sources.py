@@ -38,6 +38,8 @@ MAX_SOURCE_FILES: Final = 400
 MAX_ROUND_BYTES: Final = 16 * 1024 * 1024
 #: The most entries of a round's sources canopy looks at: past it the walk ends, and the rest is left out.
 MAX_ENTRIES: Final = 20_000
+#: How many directories deep canopy walks a source: what lies deeper is left out, and counted once.
+MAX_DEPTH: Final = 32
 #: Directories never walked: version control's, and installed packages.
 SKIPPED_DIRS: Final = frozenset({".git", ".hg", "node_modules", ".venv", "__pycache__"})
 #: The directory of a desk that holds the copies, each source's under its name.
@@ -259,7 +261,7 @@ def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | 
     except OSError as e:
         return f"it is not readable: {e.strerror}"
     with contextlib.closing(_Fd(fd)):
-        _walk(fd, "", into, taken, budget)
+        _walk(fd, "", into, taken, budget, depth=1)
     return None
 
 
@@ -273,15 +275,16 @@ class _Fd:
         os.close(self.fd)
 
 
-def _walk(fd: int, prefix: str, into: Path, taken: _Taken, budget: _Budget) -> None:
+def _walk(fd: int, prefix: str, into: Path, taken: _Taken, budget: _Budget, *, depth: int) -> None:
     """Copy the files of the directory open at `fd`, whose path inside its source is `prefix`, and those beneath it.
 
     Every entry is opened by its name in the directory already open, never by a path, so a directory swapped for a
     link while canopy walks is not followed. No more of a listing is read than the round may still look at, so a
-    directory of millions of entries costs no more than the bound; what is past it is counted as left out once.
+    directory of millions of entries costs no more than the bound; what is past it is counted as left out once. Nor
+    is a directory more than `MAX_DEPTH` deep walked, so directories nested without end cost a bounded walk.
     """
     room = budget.entries_left
-    listed = _listing(fd, room) if room > 0 else None
+    listed = _listing(fd, room) if room > 0 and depth <= MAX_DEPTH else None
     if listed is None:
         taken.left_out += 1
         return
@@ -306,7 +309,7 @@ def _walk(fd: int, prefix: str, into: Path, taken: _Taken, budget: _Budget) -> N
                 taken.left_out += 1
                 continue
             with contextlib.closing(_Fd(child)):
-                _walk(child, f"{prefix}{name}/", into, taken, budget)
+                _walk(child, f"{prefix}{name}/", into, taken, budget, depth=depth + 1)
 
 
 def _listing(fd: int, room: int) -> list[os.DirEntry[str]] | None:

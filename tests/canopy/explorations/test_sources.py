@@ -181,3 +181,11 @@ def test_no_more_of_a_listing_is_read_than_the_round_may_look_at(conn: sqlite3.C
         [source] = sources.snapshot(nested, tmp_path / "desk", version=Version.TWO).sources
     # `sub` and one file in it are looked at: the rest of `sub` is left out once, and so is the rest above it.
     assert (len(source.files), source.left_out) == (1, 2)
+
+
+def test_a_source_is_walked_no_deeper_than_its_bound(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """Directories nested past the bound are left out and counted once, so no nesting makes the walk fail."""
+    exploration = explored(conn, sourced(tmp_path, {"top.md": "x", "a/in.md": "x", "a/b/deep.md": "x"}))
+    with mock.patch.object(sources, "MAX_DEPTH", 2):
+        [source] = sources.snapshot(exploration, tmp_path / "desk", version=Version.TWO).sources
+    assert (sorted(source.files), source.left_out) == (["a/in.md", "top.md"], 1)
