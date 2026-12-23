@@ -26,8 +26,10 @@ everything.
 Between ticks the loop waits `loop.interval_minutes`, 15 by default. When a tick finds nothing new, the next wait is
 longer, doubling up to `loop.idle_max_minutes`, so a quiet afternoon doesn't cost a tick every quarter hour. Anything
 you do that the loop should hear about ends the wait early: a reply, a start or stop, a grant, a notice to workers.
-So does a run ending, a cooldown running out, a chore coming due, or a notice lapsing. Even then it waits at least
-`loop.min_gap_minutes` after the last tick ends, one minute by default. **Tick now** in the header skips even that.
+So does a run ending, a cooldown running out, a chore coming due, or a notice lapsing. Even then no
+tick starts sooner than `loop.min_gap_minutes` after the last one started, one minute by default. So when a tick takes
+longer than that, a reply you sent meanwhile, or a run that ended, starts the next as soon as it's over. A change in
+your tracker or on GitHub starts it once a poll has read it. **Tick now** in the header skips even the gap.
 
 While it waits, the loop also polls: every `connect.every_minutes`, two by default, it runs the connectors that read
 your tracker and GitHub into canopy's own record, and the comments on your artifacts if you set up a source for them.

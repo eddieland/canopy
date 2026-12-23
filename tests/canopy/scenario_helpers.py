@@ -543,7 +543,7 @@ class Looped:
 
     #: The ticks' rows, closed, in the order they ran.
     ticks: Sequence[records.Tick]
-    #: The minute of the loop's clock each tick started at, the first at 0: a tick takes none of it.
+    #: The minute of the loop's clock each tick started at, the first at 0.
     started: Sequence[float]
     #: The minute of the loop's clock each poll of the connectors started at.
     polled: Sequence[float]
@@ -1231,12 +1231,14 @@ def loops(
     at: Mapping[float, Callable[[], object]] | None = None,
     dry_run: bool = True,
     poll_seconds: float = 0,
+    tick_seconds: float = 0,
 ) -> Looped:
     """Run `canopy loop` in `scenario`, dry unless told, for `ticks` ticks on a fake clock, its overseer making `moves`.
 
     `at` acts during the waits: each action runs once, as the loop's clock reaches that many minutes, such as a
-    source that answers otherwise from then on. The clock starts at 0 and only a wait moves it, and each poll in one,
-    by `poll_seconds`. The overseer records no query: a `tracker` source's read is the harness's to record.
+    source that answers otherwise from then on. The clock starts at 0 and only a wait moves it, each poll in one,
+    by `poll_seconds`, and each tick, by `tick_seconds` as it ends. The overseer records no query: a `tracker` source's
+    read is the harness's to record.
 
     Returns:
         The ticks the loop ran, and the minute each started at, and each poll.
@@ -1259,7 +1261,11 @@ def loops(
         ui: str | None = None,
     ) -> tick.Outcome:
         started.append(clock.now / 60)
-        return ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        outcome = ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        if outcome.tick_id is None:
+            started.pop()  # It found the lock held, and has no row.
+        clock.now += tick_seconds
+        return outcome
 
     def polls_at(
         ctx: Context,

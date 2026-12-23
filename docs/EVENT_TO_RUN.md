@@ -1,9 +1,9 @@
 # From an event to its run
 
 Status: a proposal, not normative, written 2026-12-23 for issues #2710, #2709, and #2706. The design
-([design/](design/README.md)) says what canopy does. Nothing below is built unless it says so, and what the operator
-adopts moves into DESIGN §6 and §37 with the PR that builds it. It answers #2710's first question: the whole-queue
-tick stays the unit, and the overseer's part of it becomes per change.
+([design/](design/README.md)) says what canopy does. All six steps below are built, each moving what it changed into
+DESIGN §6 with its PR; the path and the numbers are those from before them. It answers the first question of #2710:
+the whole-queue tick stays the unit, and the overseer's part of it becomes per change.
 
 ## Measured
 
@@ -79,7 +79,7 @@ at the median. Event to observed is not shortened here.
    and "the latest `ok` tick's list" and the abandoned-tick rule would stop meaning anything. What overlap would buy,
    a read during the overseer's run, is worth less once that run takes 21 s.
 3. **Is `loop.min_gap_minutes` the right bound?** Yes for what it protects, how often the overseer runs (T3), but it
-   counts from the wrong moment: a long tick pays for the gap twice. Step 6, or a lower setting, is the operator's.
+   counted from the wrong moment: a long tick paid for the gap twice. It counts from the tick's start since step 6.
 4. **What should latency measure?** Event to run start, in the four legs above. `canopy latency` has all but tick
    start to the ask (step 3). A run's first push is the worker's time, and the journal keeps no time for one.
 
@@ -89,26 +89,27 @@ In order, each a small PR with a scenario test. Steps 1 to 3 change no stated pr
 
 1. `fix(loop)`: a wake whose time has come starts the tick without another poll: a whole read saved on each such
    wake, whenever a read runs past `connect.every_minutes`.
-2. `fix(loop)`: the first poll after a tick is due from the tick's start, as a poll's is from its own, not from the
+2. `fix(loop)`: the first poll after a tick is due from the tick's read, as a poll's is from its own, not from the
    tick's end. An event behind a tick is read up to a whole interval sooner. §6 already says "after the last read".
 3. `feat(latency)`: `canopy latency` reports the acting tick's start to the ask, per kind of run. The ruler for 5.
 4. `feat(loop)`: record what the overseer was shown of each ticket it waited on. A table, and no behavior.
 5. `feat(loop)`: the harness repeats the overseer's `wait` on a ticket nothing changed on (The target path). Changes
    §37's rule that a ticket is the harness's only when every row on it is one the harness decides, and D008 with it.
-6. `feat(loop)`: `loop.min_gap_minutes` counts from the tick's start. Changes §6, The loop, step 5; T3 stands.
+6. `feat(loop)`: `loop.min_gap_minutes` counts from the tick's start. Changes §6, The loop, step 5; T3's bound becomes
+   one tick per gap from start to start. In one PR with step 2, which alone gains nothing at a gap of 3 minutes.
 
-`make bench-loop` (another PR, not merged yet) replays this queue over the fakes, with one event between ticks. It
-shows steps 4 and 5: the tickets listed, the overseer's run, event to ask. Steps 1, 2, and 6 show in scenario tests on
-the loop's clock, and all of it in a week of `canopy latency`.
+`make bench-loop` replays this queue over the fakes, with one event, between ticks or behind one (`WHEN`), at the gap
+`GAP` says. Between ticks it shows steps 4 and 5: the tickets listed, the overseer's run, event to ask. Behind one it
+shows steps 2 and 6. Step 1 shows in scenario tests on the loop's clock, and all of it in a week of `canopy latency`.
 
 ## For the operator to settle
 
-- May the harness repeat the overseer's own `wait` (steps 4 and 5)? Recommended: yes. The cost: the reversal on
-  judgment alone, 8 in 9,252, comes at the next full tick instead of the next tick, and `canopy agreement` compares
-  fewer repeated waits, though no fewer situations.
+- May the harness repeat the overseer's own `wait` (steps 4 and 5)? Settled by the operator: yes. The cost: the
+  reversal on judgment alone, 8 in 9,252, comes at the next full tick instead of the next tick, and `canopy agreement`
+  compares fewer repeated waits, though no fewer situations.
 - How long may such a wait stand unseen? Recommended: `loop.idle_max_minutes`, and no new key.
-- Count the gap from the tick's start (step 6)? Recommended: yes, or lower `loop.min_gap_minutes` from 3 once step 5
-  has made a woken run cheaper. At 3 minutes it lets the overseer run about 20 times an hour in a storm, not 11.
+- Count the gap from the tick's start (step 6)? Settled by the operator, by merging it. At 3 minutes it lets the
+  overseer run about 20 times an hour in a storm, not 11; a higher `loop.min_gap_minutes` buys that back.
 - A run's first push in `canopy latency` (#2710, "ideally")? Recommended: not now. It needs a time the journal lacks.
 - §40's Open item, runs in parallel: its recommendation stands. These numbers were taken with one run a tick.
 
