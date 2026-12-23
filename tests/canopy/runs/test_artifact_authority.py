@@ -127,6 +127,26 @@ def test_a_resume_for_a_listed_authors_comment_tells_its_worker_it_is_an_instruc
     )
 
 
+def test_a_listed_authors_new_comment_is_in_the_prompt_however_many_replies_came_after(scenario: Scenario) -> None:
+    conn = scenario.conn
+    scenario.seen()
+    listed = artifact_comment(conn, "c1", "u_ana")
+    artifact_comment(conn, "c2", "u_bob")
+    conn.commit()
+    for n in range(conversation.PROMPT_MESSAGES):
+        scenario.operator("reply", KEY, f"Instruction {n}.")
+
+    def prompt() -> str:
+        authorized = artifact_authority.authorized(conn, KEY, LISTED)
+        return present(conversation.prompt_operator_messages(conn, KEY, authorized=authorized))
+
+    assert "artifact:c1, an instruction" in prompt()
+    assert "artifact:c2" not in prompt()
+    # Once the ticket's message cursor has passed it, a run has heard it, and it is bounded as any other is.
+    db.set_ticket(conn, KEY, "repo", cursors={"message": str(listed)})
+    assert "artifact:c1" not in prompt()
+
+
 def test_a_verbs_instruction_does_not_send_a_comment_on_but_a_forget_or_its_deletion_ends_its_wait(
     scenario: Scenario,
 ) -> None:

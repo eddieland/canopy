@@ -37,7 +37,11 @@ The nav on the left lists them, most used first. If you learn only one, learn At
 
 - [Attention](/attention): what needs you, worst first, beside the selected item's conversation and a box to reply in.
   It's the home page.
-- [Tickets](/tickets): every ticket canopy has worked on, and a form to start a new one.
+- [Work](/work): everything you handed canopy, in [one list](#work). Under it, [Tickets](/tickets),
+  [Tasks](/tasks), and [Epics](/epics) each have a page of their own, with the form that starts one, and
+  [Chores](/chores) has the scheduled agents that look at your CI, PRs, tracker, or anything else they can read, and
+  report what needs you. Each chore's runs and findings are there, and Try now on its page runs it at once, whatever
+  its schedule.
 - [Pull requests](/pull-requests): every PR canopy knows about, the ones it opened and the ones it reviewed, with their
   runs and reviews. Under it, [Reviews](pull-requests#the-reviews-page) has canopy's PR reviews, kept in the journal,
   with their findings pinned to the diff. One of a coworker's PR is also a draft you may publish as your own; nothing
@@ -48,19 +52,16 @@ The nav on the left lists them, most used first. If you learn only one, learn At
   to know what an agent was thinking, this is the receipt. [Ticks](ticks#the-ticks-page) has the overseer's latest
   ticks, and what each one decided, [Worktrees](runs#worktrees) each repository's pool, its slots, and what's holding
   them, and [Checklists](checklists#the-checklists-page) each repository's checklist, as its workers hear it.
-- [Chores](/chores): scheduled agents that look at your CI, PRs, tracker, or anything else they can read, and report
-  what needs you. Each chore's runs and findings are here, and Try now on its page runs it at once, whatever its
-  schedule.
 - [Reports](/reports): what canopy cost and got done month by month, in dollars and tokens, and under it the spend
   page: what agent runs cost each day, and what idle ticks spent deciding there was nothing to do. Some of the
   priciest answers are "no".
 - [Memory](/memory): what workers remember, the ticket notes and the lessons, and which runs read them. The header's
   `memory:` readout opens it too.
 
-While you're in Workspace, Pull requests, or Reports, the nav opens the pages under that section beneath its name: Runs,
-Ticks, Worktrees, and Checklists, Reviews, and Spend. The one you're on is lit, and so is the one your page sits under:
-a tick's page lights Ticks, so the nav says where you are instead of leaving you to work it out from the URL.
-Everywhere else they fold away, and the nav stays eight rows.
+While you're in Work, Workspace, Pull requests, or Reports, the nav opens the pages under that section beneath its name:
+Tickets, Tasks, Epics, and Chores under Work, Runs and Ticks under Workspace, and so on. The one you're on is lit, and
+so is the one your page sits under: a tick's page lights Ticks, so the nav says where you are instead of leaving you to
+work it out from the URL. Everywhere else they fold away, and the nav stays six rows.
 
 [System resources](#system-resources), the machine the loop runs on, is in no nav at all: the header's `host`
 readout opens it.
@@ -68,7 +69,8 @@ readout opens it.
 [Settings](/settings), for the theme, how times read, the send key, the personas you prefer for a review, a notice
 to workers, reloading your config, the fun, and your session, lives at the rail's foot.
 
-The nav counts what waits for you beside three of its pages: Attention's items, by how bad they are; the
+The nav counts what waits for you beside four of its pages: Attention's items, by how bad they are; Work's failures
+you haven't opened, in red, and its tickets standing still, in gray, neither of which Attention lists; the
 [reviews](pull-requests#the-reviews-page) you haven't opened yet, beside Pull requests; and the
 [proposals](memory#the-memory-page) workers made for memory.
 
@@ -132,6 +134,26 @@ in place, keeping the time it lapses unless you pick another. **Renew** sets it 
 set for, for the outage that outlived its estimate, as outages do. **Clear** ends it sooner. Each replaces the notice
 as `canopy notice` would, so a run already going keeps the words it started with. You set one on
 [Settings](settings#notice-to-workers).
+
+## Work
+
+[Work](/work) is for when you know you handed something over and can't remember what kind of thing you called it. Every
+ticket, task, and epic is there, sorted by whose move it is:
+
+- **Failed, not opened yet**: a task that failed, or ended some other way you should look at. Open its page and it
+  moves on, and so does the red number in the nav. After a week it moves on by itself. This browser remembers what
+  you opened; another one doesn't.
+- **Waiting on you**: a question, a plan, replies to send, a run that broke. Each row leads with what to do, and `+1`
+  says there is more than one thing. These are on [Attention](attention) too, where you can answer them on the spot,
+  though a new plan may take a tick to get there.
+- **Standing still**: open tickets nothing has moved for a week, that nothing runs on and Attention doesn't mention.
+  Nobody is stuck, exactly. Nobody is doing anything, either.
+- **Also open**, what's running first, then what **Ended**, a ticket you stopped included. An epic's age counts from
+  the day you submitted it.
+
+A row says its kind and what its agent may do: `ticket · pushes`, `epic · plans`. The chips keep one kind, and the
+filter finds any word a row shows, `crashed` included. Chores never end, so they get one line above the list instead of
+a place in it. The list holds the 200 tickets with the latest activity, as the Tickets page does.
 
 ## The rail
 

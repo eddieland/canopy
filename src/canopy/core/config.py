@@ -1392,8 +1392,9 @@ class Loop(Section):
 
     interval_minutes: Annotated[Minutes, Scope.PRIVATE] = 15
     # The longest wait after idle ticks in a row (DESIGN §6, Idle pacing). Not above the interval, idle pacing is off.
+    # It is also how long the harness repeats the overseer's wait on a ticket nothing changed on (`loop.carried`).
     idle_max_minutes: Annotated[Minutes, Scope.PRIVATE] = 120
-    # The least time from one tick's end to the next's start, whatever ends the wait, but `TICK_NOW_KEY` (DESIGN §6).
+    # The least time from one tick's start to the next's, whatever ends the wait, but `TICK_NOW_KEY` (DESIGN §6).
     min_gap_minutes: Annotated[Minutes, Scope.PRIVATE] = 1
     # A tick runs no overseer, so dispatches nothing, while the state directory's or the workspace's filesystem has less
     # than this many MiB free (DESIGN §6 step 5). `0` turns the check off.
@@ -1717,6 +1718,17 @@ class Serve(Section):
 #: An agent with a standing instructions file of its own (DESIGN §12): `worker` reaches implement, resume, plan, and
 #: task runs too.
 type StandingAgent = Literal["worker", "overseer", "reviewer", "chore"]
+
+
+class Brief(Section):
+    """The `[brief]` table: derisking briefs, which `canopy brief run` writes when the operator asks (DESIGN §49)."""
+
+    #: Whether `canopy brief run` starts one. Private: it runs an agent on the operator's account.
+    enabled: Annotated[StrictBool, Scope.PRIVATE] = False
+    #: How long the agent that writes one may take, and as long again for a second reader.
+    timeout_minutes: Annotated[Minutes, Scope.PRIVATE] = 45
+    #: Whether a second agent, which did not write it, checks each brief before it is shown.
+    second_reader: Annotated[StrictBool, Scope.PRIVATE] = False
 
 
 class Paths(Section):
@@ -2279,6 +2291,7 @@ class Config(Section):
     runtime: Runtime
     loop: Loop
     review: Review
+    brief: Brief
     paths: Paths
     notify: Notify
     serve: Serve
@@ -2363,6 +2376,7 @@ SECTIONS: Final[dict[str, type[Section]]] = {
     "runtime": Runtime,
     "loop": Loop,
     "review": Review,
+    "brief": Brief,
     "paths": Paths,
     "notify": Notify,
     "serve": Serve,

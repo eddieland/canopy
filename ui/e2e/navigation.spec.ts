@@ -22,6 +22,7 @@ test('the tab names the page, after what blocks on the operator', async ({ page 
     await expect(page).toHaveTitle(`(${count}) Attention · canopy`)
 
     const nav = page.getByRole('navigation', { name: 'Main' })
+    await nav.getByRole('link', { name: /^Work(?!space|trees)/u }).click()
     await nav.getByRole('link', { name: 'Tickets' }).click()
     await page.getByTestId('tickets').getByRole('link', { name: 'ABC-102', exact: true }).click()
     await expect(page).toHaveTitle(`(${count}) ABC-102 Export reports as CSV · canopy`)
@@ -60,6 +61,7 @@ test('the nav moves between pages without reloading the shell', async ({ page })
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Ticks')
     await expect(nav.getByRole('link', { name: 'Ticks' })).toHaveAttribute('data-status', 'active')
 
+    await nav.getByRole('link', { name: /^Work(?!space|trees)/u }).click()
     await nav.getByRole('link', { name: 'Tickets' }).click()
     // Out of Workspace, its pages fold away again.
     await expect(nav.getByRole('link', { name: 'Ticks' })).toHaveCount(0)
@@ -765,8 +767,9 @@ test('the ticks page lists the latest ticks, and a ticket page why the loop did 
     await page.goto('workspace/ticks')
     await settled(page)
     await expect(page.getByTestId('ticks').locator(':scope > li')).toHaveCount(2)
-    // Its five, and the `done` of each ticket the months before the mock's day landed or closed (history.py).
-    await expect(page.getByTestId('tick-1').getByTestId('tick-decisions')).toHaveText('26 decisions')
+    // Its five, and the `done` of each ticket the months before the mock's day landed or closed (history.py,
+    // insights.py).
+    await expect(page.getByTestId('tick-1').getByTestId('tick-decisions')).toHaveText('43 decisions')
     // Its overseer's tokens beside its cost, and the most one model call was sent.
     await expect(page.getByTestId('tick-1').getByTestId('tick-tokens')).toHaveText('12.9k tokens')
     await expect(page.getByTestId('tick-1').getByTestId('tick-peak')).toHaveText('16.8k peak')

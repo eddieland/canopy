@@ -531,6 +531,22 @@ def subject_block(
     Returns:
         The section as Markdown: its heading and its state as a fenced JSON block.
     """
+    part = {"subject": name, **subject_part(state, ticket=ticket, prs=prs, chores=chores), "capacity": capacity}
+    return "\n".join(["## Subject", "", "```json", _json(part), "```", ""])
+
+
+def subject_part(
+    state: OverseerState,
+    *,
+    ticket: str | None,
+    prs: AbstractSet[str],
+    chores: bool = False,
+) -> dict[str, object]:
+    """Cut `state` to its keys about one subject, named as `subject_block` names it, as the block renders each.
+
+    Returns:
+        The subject's part as JSON, before its times are cut to the minute.
+    """
     tickets = [t for t in state["tickets"] if t["key"] == ticket]
     observed = state["observations"]
     cut: ObservationsState = {
@@ -542,17 +558,14 @@ def subject_block(
     shown = rendered_observations(cut, _titles(tickets))
     # The chores' run reviews nothing; every other run reads the reviews of its PRs, and their limits.
     reviews = state.get("reviews") if not chores else None
-    part: dict[str, object] = {
-        "subject": name,
+    return {
         "tickets": _compact(tickets),
         **({"chores": _compact(state["chores"])} if chores and "chores" in state else {}),
         **({"reviews": _by_unit(_reviews_of(reviews, prs, ticket), tickets)} if reviews is not None else {}),
         "attention": [i for i in state["attention"] if _about(i, ticket, prs)],
         "observations": {k: shown[k] for k in ("tickets", "review_prs") if k in shown},
         "running_workers": [w for w in state["running_workers"] if ticket is not None and w["ticket"] == ticket],
-        "capacity": capacity,
     }
-    return "\n".join(["## Subject", "", "```json", _json(part), "```", ""])
 
 
 def _heading(*, dry_run: bool) -> list[str]:
