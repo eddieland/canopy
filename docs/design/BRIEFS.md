@@ -46,11 +46,25 @@ operator who asked, one at a time.
 
 A brief is kept in the state directory, private to the operator, with the commit it read, and every source in the
 repository is linked at that commit, so it stays checkable after the branch moves. The journal holds nothing of it:
-nothing the loop reads changes because one was written, and no agent canopy starts is handed one. So its cost is kept
-with it and is in no spend total (§13) yet.
+nothing the loop reads changes because one was written, and no agent canopy starts is handed one but its own second
+reader. So its cost is kept with it and is in no spend total (§13) yet.
 
-Not built yet: a second agent that holds each fact to its quote, and the experiments and the summary to the code and the
-items. The trials (MEASUREMENTS 2026-12-23) found one item in five said more than its source, so M80 has it next.
+### The second reader
+
+The quote check cannot say whether a claim goes further than its quote, and nothing checks an experiment or the summary.
+So, when the operator turns it on (off by default), a second agent, with the same permissions and in the same slot,
+reads the finished brief against the code before the operator sees it: each claim against its source, each experiment
+through the code, each question against what the repository already answers, and each sentence of the summary against
+every item.
+
+- **It judges every part**, those that hold too, or its reading is refused, so what it did not object to was looked at.
+- **It shows why.** An objection quotes the words that show it, looked for as a brief's are.
+- **It only takes away.** It changes no word of the brief, may lower a claim's mark, and never raises one. What it
+  objects to stands beside the part it is about, and first of all under the summary, on top of the ten minutes.
+- **The brief stands without it.** A second reading that fails leaves the brief as written, and the page says that
+  nobody checked it.
+- **It clears nothing.** It is one more agent, and in trials it missed up to half of what critics had found
+  (MEASUREMENTS 2026-12-23). The page says it can miss things.
 
 Rejected: a bus factor or an owner read from commits: a recent author is someone to ask. Fetching pages the repository
 links to: no agent of the loop browses (D077).

@@ -16,6 +16,8 @@ One cycle is `canopy loop` (`repeat.run`) in a new workspace, on a clock that ru
    (`comment`), or its worker's run ends having failed (`run`). A source's event happens `BEFORE_POLL_SECONDS` before
    the loop's next poll is due, so that poll reads it. A run's ticket has no work yet: its first run is at work
    through the tick at rest, and is let go `AFTER_GAP_SECONDS` after the minimum gap, with no poll due near its end.
+   With `WHEN=behind`, the event happens as the tick at rest has read the sources instead, so it lands behind a running
+   tick, as one event in five did in #2710, and waits out the rest of that tick and what the loop waits after it.
 4. The loop goes on as it would: a poll reads the event, or the run's end is seen, the wait ends, and the acting
    tick's overseer, now listed the ticket, asks for its run after `ASKS_AFTER` of its other decisions: a `resume` for
    the check or the review, an `implement` again for the run that failed. The cycle ends once that run has started.
@@ -32,9 +34,9 @@ Where the model parts from the issues' queue, besides its scale:
 - The overseer's run is fitted to one that asks, 53 s to the ask and 70 s in all with 26 tickets. The tick at rest's
   overseer runs as long, less one ticket, where #2706's mean over every run was 50 s and #2709's 54 s for 21 tickets
   or more.
-- The loop polls every `POLL_MINUTES`, which leaves a read of 56 s room, and spaces its ticks `GAP_MINUTES`, where the
-  issues' workspace had 1 and 3. The event happens once that gap has passed, so what a gap of three minutes adds live,
-  the event's wait for a tick's turn, is not in these numbers.
+- The loop polls every `POLL_MINUTES`, which leaves a read of 56 s room, and spaces its ticks `gap` minutes, 1 unless
+  `GAP` says otherwise, where the issues' workspace had 1 and 3. By default the event happens near a poll that comes
+  after a gap of one minute, so what the gap adds live, the event's wait for a tick's turn, shows with `WHEN=behind`.
 
 What it cannot show is in the table's last lines (`LIMITS`): above all, canopy's own work does not scale, so the
 smaller the scale, the more it weighs against the fakes' waits, and it is where the noise between two runs is. At the
@@ -45,8 +47,9 @@ canopy's own. That work is also as slow as the machine is busy, so the table pri
 rest is the control between two runs.
 
 Opt-in with `CANOPY_BENCH_LOOP=1`, since it measures and asserts nothing; `make bench-loop` sets it, and takes
-`RUNS` (3), `REPOS` (7), `TICKETS` (45), `PRS` (90), `SCALE` (0.1), and `EVENT` (`check`). The tests beside it run one
-cycle of each event over a small queue and read the parameters as the command gives them, so the benchmark cannot rot.
+`RUNS` (3), `REPOS` (7), `TICKETS` (45), `PRS` (90), `SCALE` (0.1), `EVENT` (`check`), `WHEN` (`between`), and `GAP`
+(1). The tests beside it run one cycle of each event at each moment over a small queue and read the parameters as the
+command gives them, so the benchmark cannot rot.
 """
 
 from __future__ import annotations
@@ -65,8 +68,8 @@ from unittest import mock
 import pytest
 
 from canopy.core import config, db, records
-from canopy.core.vocab import Decider, ResumeReason, RunKind, RunStatus
-from canopy.loop import repeat, spawns
+from canopy.core.vocab import Decider, NumberedItem, ResumeReason, RunKind, RunStatus
+from canopy.loop import connectors, repeat, spawns
 from tests.canopy.conftest import bare_origin, map_text, turn_off_auto_maintenance
 from tests.canopy.helpers import (
     context,
@@ -87,6 +90,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
+    from canopy.core.context import Context
+    from canopy.infra import logs
     from tests.canopy.helpers import Called
 
 #: The variable that opts in to the benchmark, and the prefix of those that set its parameters.
@@ -98,6 +103,11 @@ GIVEN: Final = {name: value for name, value in os.environ.items() if name.starts
 
 #: What happens on the one ticket: its PR's check fails, a person asks for changes on its PR, or its run ends.
 type Event = Literal["check", "comment", "run"]
+#: When it happens: between two ticks, or behind the read of the tick at rest, while that tick goes on.
+type When = Literal["between", "behind"]
+
+#: What runs the connectors for a tick or a poll, `connectors.run`.
+type Reads = Callable[..., connectors.Ran]
 
 #: How long each source's read takes, in seconds, as issue #2706 measured them.
 TRACKER_SECONDS: Final = 20.0
@@ -115,7 +125,6 @@ LEASE_SECONDS: Final = 13.0
 LEFT_SHARE: Final = 25 / 44
 #: The loop's pace, in minutes as config takes them: a poll every two leaves the read's 56 s room at any scale.
 POLL_MINUTES: Final = 2
-GAP_MINUTES: Final = 1
 #: The poll's interval in a cycle whose event is a run's end, so long that none is under way as the run ends: a run
 #: takes a real second to close, which no scale shortens, so its end cannot be placed before or after a poll.
 QUIET_POLL_MINUTES: Final = 30
@@ -142,7 +151,7 @@ LIMITS: Final = (
         "live measurement (docs/MEASUREMENTS.md)"
     ),
     (
-        "the event happens at one chosen moment between ticks, never behind a running tick, and canopy's limits in "
+        "the event happens at one of two chosen moments, not at any moment as a live one does, and canopy's limits in "
         "whole seconds or minutes (connect.reuse_poll_seconds, connect.max_age_minutes) are not scaled"
     ),
     (
@@ -192,6 +201,9 @@ class Shape:
     #: What a second of the model takes, in real seconds.
     scale: float = 0.1
     event: Event = "check"
+    when: When = "between"
+    #: `loop.min_gap_minutes`.
+    gap: int = 1
 
     def real(self, seconds: float) -> float:
         """How long `seconds` of the model take.
@@ -278,9 +290,10 @@ def bench(
 
 
 @pytest.mark.parametrize("event", get_args(Event.__value__))
-def test_a_cycle_over_a_small_queue_is_measured(bench: Bench, event: Event) -> None:
-    """One cycle of each event, over a queue of a few tickets, gives every number the table prints."""
-    shape = Shape(repos=2, tickets=8, prs=12, scale=0.002, event=event)
+@pytest.mark.parametrize("when", get_args(When.__value__))
+def test_a_cycle_over_a_small_queue_is_measured(bench: Bench, event: Event, when: When) -> None:
+    """One cycle of each event at each moment, over a queue of a few tickets, gives every number the table prints."""
+    shape = Shape(repos=2, tickets=8, prs=12, scale=0.002, event=event, when=when)
 
     cycle = measure(bench, shape)
 
@@ -288,6 +301,9 @@ def test_a_cycle_over_a_small_queue_is_measured(bench: Bench, event: Event) -> N
     assert (cycle.observed is None) == (event == "run")
     assert 0 <= (cycle.observed or 0) <= cycle.asked <= cycle.spawned
     assert cycle.ticked <= cycle.asked
+    # A source's event behind the tick at rest waits for that tick to end. A run let go then takes a real second to end.
+    if when == "behind" and event != "run":
+        assert cycle.ticked > cycle.rest.whole - cycle.rest.before_overseer
     for tick in (cycle.rest, cycle.acting):
         # Each step is read from two times of the journal: one read from the wrong row comes out below zero.
         steps = (tick.to_sources, tick.sources, tick.to_overseer, tick.before_overseer, tick.overseer)
@@ -326,6 +342,10 @@ def test_the_parameters_are_read_as_the_command_gives_them() -> None:
         5,
         Shape(repos=2, tickets=8, prs=12, scale=0.01, event="run"),
     )
+    assert parameters({SWITCH: "1", "CANOPY_BENCH_WHEN": "behind", "CANOPY_BENCH_GAP": "3"}) == (
+        3,
+        Shape(when="behind", gap=3),
+    )
     # A variable make leaves empty is one not given.
     assert parameters({SWITCH: "1", "CANOPY_BENCH_SCALE": ""}) == (3, Shape())
 
@@ -355,6 +375,8 @@ def parameters(environ: Mapping[str, str]) -> tuple[int, Shape]:
             kind = type(getattr(shape, part.name))
             shape = replace(shape, **{part.name: kind(given[part.name])})
     assert shape.event in get_args(Event.__value__), f"EVENT is one of {get_args(Event.__value__)}"
+    assert shape.when in get_args(When.__value__), f"WHEN is one of {get_args(When.__value__)}"
+    assert shape.gap >= 1, "GAP is at least 1, as the config's is"
     assert shape.tickets >= 2, "TICKETS is at least 2: the event's ticket and one more"
     assert shape.repos >= 1, "REPOS is at least 1"
     assert shape.scale > 0, "SCALE is more than 0"
@@ -377,6 +399,9 @@ def measure(bench: Bench, shape: Shape, n: int = 0) -> Cycle:
         stack.enter_context(_overseer(queue))
         # The tick looks for a run asked for once a second (`spawns.POLL_SECONDS`): a second of the model, here.
         stack.enter_context(mock.patch.object(spawns, "POLL_SECONDS", shape.real(spawns.POLL_SECONDS)))
+        stack.enter_context(
+            mock.patch.object(connectors, "run", autospec=True, side_effect=watch.reads(connectors.run)),
+        )
         repeat.run(
             ctx,
             dry_run=False,
@@ -415,12 +440,13 @@ def table(shape: Shape, cycles: Sequence[Cycle], load: tuple[float, float] | Non
     )
     polls = QUIET_POLL_MINUTES if shape.event == "run" else POLL_MINUTES
     loop = (
-        f"the loop: a poll every {ms(polls * 60)}, ticks {ms(GAP_MINUTES * 60)} apart at least, a look for an ask "
+        f"the loop: a poll every {ms(polls * 60)}, ticks {ms(shape.gap * 60)} apart at least, a look for an ask "
         f"every {ms(spawns.POLL_SECONDS)}"
     )
+    moment = "behind a tick" if shape.when == "behind" else "between ticks"
     lines = [
         "canopy loop latency over the fakes",
-        f"queue: {shape.repos} repositories, {shape.tickets} tickets, {shape.prs} PRs; event: {shape.event}",
+        f"queue: {shape.repos} repositories, {shape.tickets} tickets, {shape.prs} PRs; event: {shape.event}, {moment}",
         f"medians of {len(cycles)} runs, in ms; scale {shape.scale:g}: a second of the model is {ms(1)} ms",
         fakes,
         loop,
@@ -519,7 +545,7 @@ def _seeded(bench: Bench, shape: Shape, root: Path) -> _Queue:
             "capacity": {"max_workers": 8},
             "connect": {"every_minutes": QUIET_POLL_MINUTES if shape.event == "run" else POLL_MINUTES},
             "trust": {"trusted_reviewers": [REVIEWER]},
-            "loop": {"min_gap_minutes": GAP_MINUTES},
+            "loop": {"min_gap_minutes": shape.gap},
         },
     )
     env.state_dir.mkdir(mode=0o700)  # as canopy creates it; anything wider is refused
@@ -609,7 +635,7 @@ def _at_work(stack: contextlib.ExitStack, queue: _Queue) -> int:
 
 @dataclass
 class _Watch:
-    """A cycle's waits: the loop's sleep, which makes the event at its moment and stops the loop once it is answered."""
+    """A cycle's moments: the loop's sleep and its reads of the sources, where the event happens and is answered."""
 
     queue: _Queue
     #: The run at work whose end is the event, for a `run`; None for a source's event.
@@ -623,6 +649,8 @@ class _Watch:
     began: float = field(default_factory=time.monotonic)
     #: When the event is to happen; None until the tick at rest has ended.
     due: datetime | None = None
+    #: Whether the overseer's script names the review of a `comment` by its number.
+    named: bool = False
     #: When a source's event happened, as the journal writes a time; for a `run`, when its worker was let go.
     happened: str | None = None
     #: The run that answered the event, once it has started.
@@ -639,7 +667,7 @@ class _Watch:
         elif self.happened is None:
             self.due = self.due or _due(self.queue, self.tick)
             if self.due is not None and datetime.now(UTC) >= self.due:
-                self.happened = _happens(self.queue, self.ending, self.stack)
+                self.happened = _happens(self.queue, self.ending)
         elif started := records.select(records.Run).where("id > ? AND ticket_key = ?", self.run, key).one(conn):
             self.answer, self.stop.requested = started.id, True
         elif refused := (
@@ -648,6 +676,36 @@ class _Watch:
             .all(conn)
         ):
             self.why, self.stop.requested = f"canopy refused it: {refused[0].action}, {refused[0].rationale}", True
+
+    def reads(self, run: Reads) -> Reads:
+        """The connectors' `run`, a tick's or a poll's, and after it what the read lets this cycle do.
+
+        An event `behind` the tick at rest happens then. And a resume for a review carries its cursor at the review, a
+        journal number (DESIGN §35), which an overseer reads from its state block and the fake does not: so the script
+        is made again here with the number the read gave the review, before any overseer is shown it.
+
+        Returns:
+            What stands in for `run`.
+        """
+
+        def reading(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bool) -> connectors.Ran:
+            ran = run(ctx, tick_id, log, dry_run=dry_run)
+            queue = self.queue
+            if self.happened is None and queue.shape.when == "behind":
+                self.happened = _happens(queue, self.ending)
+            elif not self.named and (number := _review_number(queue)) is not None:
+                self.named = True
+                self.stack.enter_context(_overseer(queue, review=number))
+            return ran
+
+        return reading
+
+
+def _review_number(queue: _Queue) -> int | None:
+    """The journal number of the review a `comment` leaves on the event's PR, the only one on it, once it is read."""
+    numbered = records.select(records.ItemNumber).where("subject = ? AND kind = ?", queue.pr, NumberedItem.REVIEW)
+    review = numbered.one(queue.conn)
+    return None if review is None else review.number
 
 
 def _due(queue: _Queue, before: int) -> datetime | None:
@@ -660,17 +718,15 @@ def _due(queue: _Queue, before: int) -> datetime | None:
     if not rest:
         return None
     after = (
-        GAP_MINUTES * 60 + AFTER_GAP_SECONDS if queue.shape.event == "run" else POLL_MINUTES * 60 - BEFORE_POLL_SECONDS
+        queue.shape.gap * 60 + AFTER_GAP_SECONDS
+        if queue.shape.event == "run"
+        else POLL_MINUTES * 60 - BEFORE_POLL_SECONDS
     )
     return db.parse_time(present(rest[0].ended_at)) + timedelta(seconds=queue.shape.real(after))
 
 
-def _happens(queue: _Queue, ending: int | None, stack: contextlib.ExitStack) -> str:
+def _happens(queue: _Queue, ending: int | None) -> str:
     """Make the event: change what the fake GitHub holds of the ticket's PR, or let the ticket's worker end its run.
-
-    A resume for a review carries its cursor at the review, a journal number (DESIGN §35), which an overseer reads
-    from its state block. The fake reads no number, so its script is made again here with the one the review will
-    take: the next, since nothing else on the queue is new.
 
     Returns:
         When, as the journal writes a time.
@@ -685,8 +741,6 @@ def _happens(queue: _Queue, ending: int | None, stack: contextlib.ExitStack) -> 
         wrote = db.now()
         asked = {"item": "review", "id": 1, "author": REVIEWER, "state": "changes_requested", "time": wrote}
         state["prs"][queue.pr]["reviews"] = [asked | {"body": "no"}]
-        newest = max(item.number for item in records.select(records.ItemNumber).all(queue.conn))
-        stack.enter_context(_overseer(queue, review=newest + 1))
     replaced = queue.bench.github.with_suffix(".new")
     replaced.write_text(json.dumps(state))
     # The event happens as the fake's state is replaced: what made it ready is none of its wait.
