@@ -238,6 +238,7 @@ def test_completion_leaves_out_the_overseers_commands(capsys: pytest.CaptureFixt
         "plain,export",
         "plain,noise",
         "plain,publish",
+        "plain,queue",
         "plain,show",
     ]
 
