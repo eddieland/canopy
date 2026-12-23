@@ -69,9 +69,12 @@ if TYPE_CHECKING:
 #: The repository every ticket is worked in.
 REPO: Final = "repo"
 #: What the next runs' workers do, by name: see `World._script`.
-type Fate = Literal["pushes", "fails", "asks", "silent", "times_out", "crashes", "dies", "slow", "waits"]
+type Fate = Literal["pushes", "forgets", "fails", "asks", "silent", "times_out", "crashes", "dies", "slow", "waits"]
 #: How the overseer plays a tick it is run in, by name: see `World._overseer`.
 type Overseer = Literal["sane", "greedy", "idle", "fails", "silent"]
+#: Notes the commit a worker just made, in a file named for its run in the directory given: `work_reached_origin` asks
+#: for each once its run is done.
+NOTE_COMMIT: Final = 'git rev-parse HEAD >> "$1/$CANOPY_RUN_ID"'
 #: Leaves a slot as a sandboxed worker killed inside a git command would: an object in the run's own directory, and the
 #: index's lock, so the git that would move the slot off those objects fails.
 UNTIDY: Final = 'touch "$CANOPY_GIT_OBJECTS/left" "$(git rev-parse --absolute-git-dir)/index.lock"'
@@ -366,6 +369,12 @@ class World:
                 script = pushes(prs={REPO: url}).for_ticket(key)
         settings = dict(script.settings)
         commands: list[list[str]] = json.loads(settings.get("COMMANDS", "[]"))
+        if commands:
+            commits, *pushing = commands
+            self.made.mkdir(exist_ok=True)
+            # One that forgets to push leaves it to canopy (DESIGN §8, the checkpoint invariant).
+            noted = ["sh", "-c", NOTE_COMMIT, "sh", str(self.made)]
+            commands = [commits, noted, *([] if self.coming.fate == "forgets" else pushing)]
         if self.coming.sandboxed:
             commands = [["sh", "-c", SANDBOXED, "sh", *command] for command in commands]
         if self.coming.untidy:
@@ -459,6 +468,11 @@ class World:
             (Path(slot) / ".git" / "index.lock").unlink()
         self.untidied.clear()
 
+    @property
+    def made(self) -> Path:
+        """The directory of the commits workers made, a file for each run (`NOTE_COMMIT`)."""
+        return self.tmp / "made"
+
     def _reaches(self, proc: Proc, stage: Stage) -> bool:
         """Run `proc` up to `stage` and hold it there. Returns whether it got there, its agent at work if so."""
         if self._conn is not None:
@@ -469,8 +483,10 @@ class World:
             return False
         if stage == "working":
             found = self.conn.execute("SELECT id, worker_pid FROM runs WHERE pid = ?", (proc.pid,)).fetchone()
-            if found is not None and found["worker_pid"] is not None:
-                self.agents[found["worker_pid"]] = found["id"]
+            assert found is not None, "an agent is at work for a run whose process never claimed it"
+            # Without it nothing could end the agent once its run is gone, and no invariant would know of it.
+            assert found["worker_pid"] is not None, f"run {found['id']} has an agent at work, and no pid of it"
+            self.agents[found["worker_pid"]] = found["id"]
         return True
 
     def _goes_on(self, proc: Proc) -> str:

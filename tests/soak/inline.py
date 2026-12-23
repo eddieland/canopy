@@ -87,7 +87,7 @@ class InlineRunner:
     #: Every detached child ever asked for, by pid.
     children: dict[int, Proc] = field(default_factory=dict)
     #: What plays each agent's run, called with its argv and what was piped to it: it gives the fake's settings for
-    #: the run, as variables of its environment, or how the run ends at once, and may raise `Died`.
+    #: the run, as variables of its environment, or how the run ends at once.
     on_agent: Callable[[Sequence[str], str | None], Mapping[str, str] | procs.Result] | None = None
     #: Called after each tool call an agent makes, for what canopy does beside a run while the run goes on.
     on_call: Callable[[], None] | None = None

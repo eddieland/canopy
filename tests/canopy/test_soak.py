@@ -22,7 +22,7 @@ from canopy.core import conversation, db, dead_runs, recorded_runs
 from canopy.core.context import Context
 from canopy.infra import procs
 from canopy.loop import phases, tick
-from canopy.runs import dispatch, ended_slots, policy, reconcile, tidy
+from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tidy, worker
 from canopy.runtime.implementation import Version
 from tests.soak import machine, plan
 from tests.soak.events import Event, Step
@@ -267,6 +267,18 @@ def _closed_twice() -> AbstractContextManager[Any]:
     return mock.patch.object(conversation, "close_run", autospec=True, side_effect=close)
 
 
+def _agent_pids_not_recorded() -> AbstractContextManager[Any]:
+    return mock.patch.object(db, "set_agent_pid", autospec=True, return_value=None)
+
+
+def _unpushed_work_passed() -> AbstractContextManager[Any]:
+    return mock.patch.object(checkpoint, "ensure_pushed", autospec=True, return_value=checkpoint.Pushed(""))
+
+
+def _slots_not_returned() -> AbstractContextManager[Any]:
+    return mock.patch.object(worker, "_return_slot", autospec=True, return_value=None)
+
+
 def _cut_ends_left() -> AbstractContextManager[Any]:
     return mock.patch.object(reconcile, "_finish_closed_runs", autospec=True, return_value=None)
 
@@ -413,6 +425,24 @@ SABOTAGED: Final = [
         id="a kept slot the operator hears of",
     ),
     pytest.param(
+        _agent_pids_not_recorded,
+        [Step((FILES,)), Step((Event("run_dies", ("working",)),)), Step()],
+        "the_step_raised",
+        id="an agent whose pid canopy lost",
+    ),
+    pytest.param(
+        _unpushed_work_passed,
+        [Step((FILES,)), Step((Event("worker", ("forgets",)),)), Step()],
+        "work_reached_origin",
+        id="work left in its slot",
+    ),
+    pytest.param(
+        _slots_not_returned,
+        [Step((FILES,)), Step(), Step()],
+        "no_slot_is_leaked",
+        id="a slot a run never returned",
+    ),
+    pytest.param(
         _cut_ends_left,
         [Step((FILES,)), Step((Event("run_dies", ("pushed",)),)), Step((Event("tick_dies", ("closed",)),)), Step()],
         "a_closed_run_leaves_no_files",
@@ -433,6 +463,24 @@ def test_the_machine_sees_a_guard_taken_out(
     with sabotage():
         broken = machine.play(steps, settings)
     assert caught_by in {v.invariant for v in broken.violations}, str(broken)
+
+
+#: The shortest plan that shows each open finding, by its issue. Fixed, its test passes, which fails it here: the
+#: invariant then joins the rest (`invariants.py`), and the plan the tests above.
+FINDINGS: Final = [
+    pytest.param(
+        2876,
+        [Step((FILES,)), Step((Event("worker", ("crashes",)), Event("tick_dies", ("spawn",)))), Step()],
+        id="a run that died with its tick, before it claimed its row, has no decision",
+    ),
+]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="an open finding")
+@pytest.mark.parametrize(("finding", "steps"), FINDINGS)
+def test_an_open_finding(finding: int, steps: list[Step], settings: Settings) -> None:
+    held = machine.play(steps, settings, settle=False, findings={finding})
+    assert held.ok, str(held)
 
 
 def test_a_failure_shrinks_to_the_steps_that_make_it(settings: Settings) -> None:

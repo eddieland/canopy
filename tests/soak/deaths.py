@@ -2,6 +2,10 @@
 
 Both run in this process, so a death is an exception, `inline.Died`, raised at a named place. A SIGKILL runs nothing
 after it, so once dead the process starts no other and reaches no journal, whatever `finally`s its code has.
+
+What the world does not play: an agent that goes on calling canopy's tools once the process that started it is dead. A
+killed tick's overseer dies with it here, though a real one runs in a session of its own, and a worker that outlives its
+run only stays alive.
 """
 
 from __future__ import annotations

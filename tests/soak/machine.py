@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import time
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
@@ -63,11 +63,13 @@ def play(
     *,
     settle: bool = True,
     keep: bool = False,
+    findings: Collection[int] = (),
 ) -> Played:
     """Play `plan` in a fresh world, checking after each step, and stop at the first step that breaks an invariant.
 
     With `settle`, the world is then left alone for `SETTLING`, and the `settled` invariants are asked. With `keep`,
-    the world's directory stays, for a look at its journal and logs.
+    the world's directory stays, for a look at its journal and logs. The promises the open `findings` break are asked
+    too.
 
     Returns:
         How it played. An exception the world raised is a violation too: canopy raised it, or the machine has a bug.
@@ -80,7 +82,7 @@ def play(
         with opened(tmp, settings) as world:
             steps = [*plan, *(SETTLING if settle else ())]
             for n, step in enumerate(steps, start=1):
-                found = _step(world, step, "settled" if settle and n == len(steps) else "always")
+                found = _step(world, step, "settled" if settle and n == len(steps) else "always", findings)
                 if found:
                     broke_at = n
                     break
@@ -100,14 +102,14 @@ def play(
             _remove(tmp)
 
 
-def _step(world: World, step: Step, when: invariants.When) -> list[Violation]:
+def _step(world: World, step: Step, when: invariants.When, findings: Collection[int]) -> list[Violation]:
     found: list[Violation] = []
     try:
-        world.play(step, between=lambda: found.extend(invariants.check(world, "always")))
+        world.play(step, between=lambda: found.extend(invariants.check(world, "always", findings)))
     except Exception:  # noqa: BLE001  (whatever a step raises is a finding, told with its traceback)
         world.story.append(f"{world.steps}. {step} -> raised")
         return [Violation("the_step_raised", "no step of the world raises", traceback.format_exc())]
-    return list(dict.fromkeys([*found, *invariants.check(world, when)]))
+    return list(dict.fromkeys([*found, *invariants.check(world, when, findings)]))
 
 
 def _remove(tmp: Path) -> None:
