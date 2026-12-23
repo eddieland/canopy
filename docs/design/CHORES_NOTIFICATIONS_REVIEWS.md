@@ -282,9 +282,9 @@ past the per-PR limit and grants (§22), the daily limit, review capacity, or `m
 dry run checks the same (D036). With `review.settle_minutes`, a head is reviewed only once it has been the PR's head
 that long, so a PR pushed to often is reviewed once it goes quiet.
 
-The state block carries review limits, running reviews, open requests, settling heads, and the recent outcomes of the
-PRs the overseer may act on. With `agent_prs` on, §7 puts `review_pending` and `review_findings` (D089) before
-`green_unreviewed`, which a clean review or a PR at its limit moves on to; a review never counts toward
+The state block carries review limits, running reviews, open requests, settling heads, and the latest review of each PR
+the overseer may act on, however long ago it ran. With `agent_prs` on, §7 puts `review_pending` and `review_findings`
+(D089) before `green_unreviewed`, which a clean review or a PR at its limit moves on to; a review never counts toward
 `changes_requested`. A `resume` carries only its ticket's own findings neither dismissed nor held, each persona's under
 `[personas] reviewers` (§31), and a prompt override that drops them fails to render. Other PRs the overseer only
 reviews, or records why one waits. `review_failed` and `review_limit` are attention items; findings are not.
