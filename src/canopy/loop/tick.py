@@ -61,6 +61,7 @@ from canopy.loop import (
     acknowledge,
     archive,
     attention,
+    carried,
     connectors,
     done_comments,
     duties,
@@ -640,6 +641,10 @@ def _steps(
     with _step(Step.STATE) as traced:
         _query(ctx, tick_id, now, log)
         rendered = _render(ctx, tick_id=tick_id, dry_run=dry_run, now=now, reconciled=reconciled, woken_by=woken_by)
+        block = _digested(ctx, tick_id, rendered, log) if rendered.left and not dry_run else None
+        if block is not None and _carried(ctx, tick_id, block, now, log, woken_by=woken_by):
+            # Without the tickets the harness has now decided, which the block names as its own (DESIGN §37).
+            rendered = _render(ctx, tick_id=tick_id, dry_run=dry_run, now=now, reconciled=reconciled, woken_by=woken_by)
         # Run once per subject, the overseer is given each subject left to it alone (DESIGN §40).
         listed = (
             subjects.listed(ctx, tick_id, rendered.state, rendered.owed)
@@ -700,10 +705,48 @@ def _steps(
     # The review items whose text the block showed are marked so with them (DESIGN §30).
     with db.transaction(ctx.conn):
         if not dry_run:
-            acknowledge.note(ctx.conn, tick_id)
-            if overseer:
-                _mark_shown(ctx, tick_id, rendered.shown_bodies)
+            _note(ctx, tick_id, rendered, block, overseer=overseer)
         return finish(TickStatus.OK, f"{prefix}{actions.total()} decisions: {counts}", usage)
+
+
+# What the block showed of each ticket, to keep of those the overseer waits on (`carried`). A failure is logged, and the
+# tick goes on: it keeps nothing.
+def _digested(ctx: Context, tick_id: int, rendered: _Rendered, log: logs.TickAdapter) -> carried.Shown | None:
+    try:
+        return carried.shown(ctx, tick_id, rendered.state)
+    except Exception as e:
+        log.exception("state block not digested", extra={"error": str(e)})
+        return None
+
+
+# The overseer's waits the harness repeats on a tick a change woke, so its overseer is listed only what changed
+# (`carried`). A failure is logged, and every ticket is listed.
+def _carried(
+    ctx: Context,
+    tick_id: int,
+    block: carried.Shown,
+    now: datetime,
+    log: logs.TickAdapter,
+    *,
+    woken_by: WokenBy | None,
+) -> bool:
+    try:
+        keys = carried.decide(ctx, tick_id, block, woken_by=woken_by, now=now)
+    except Exception as e:
+        log.exception("no wait carried", extra={"error": str(e)})
+        return False
+    if keys:
+        log.info("waits carried", extra={"tickets": keys})
+    return bool(keys)
+
+
+# What a live tick keeps as it closes `ok`: what it did about the operator's messages, and what its overseer was shown.
+def _note(ctx: Context, tick_id: int, rendered: _Rendered, block: carried.Shown | None, *, overseer: bool) -> None:
+    acknowledge.note(ctx.conn, tick_id)
+    if overseer:
+        _mark_shown(ctx, tick_id, rendered.shown_bodies)
+    if block is not None:
+        carried.remember(ctx, tick_id, block)
 
 
 class Step(StrEnum):

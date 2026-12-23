@@ -63,6 +63,7 @@ from canopy.core import config, connector_runs, db, notice, pause, records
 from canopy.core.vocab import ConnectorRunStatus
 from canopy.infra import lock, logs, procs, resources
 from canopy.loop import (
+    carried,
     flush,
     loop_view,
     models,
@@ -569,7 +570,8 @@ def _ticks(
         idle = pacing.idle(ctx, outcome, woken_by=woken_by)
         # Measured for the prompt, not acted on (ROADMAP M28): what the tick changed with nothing new to see.
         churn = pacing.churn(ctx, outcome, before)
-        idle_count = pacing.count(ctx, outcome, idle_count, idle=idle, on=pace.on)
+        repeated = outcome.tick_id is not None and carried.carried_in(ctx.conn, outcome.tick_id)
+        idle_count = pacing.count(ctx, outcome, idle_count, idle=idle, on=pace.on, carried=repeated)
         if outcome.tick_id is not None:
             db.set_tick_loop(ctx.conn, outcome.tick_id, idle=idle, woken_by=woken_by)
         last = max_ticks is not None and statuses.total() >= max_ticks
@@ -592,12 +594,9 @@ def _ticks(
         )
         if wait is None:
             break
-        # The operator's starts, stops, and grants after the tick read the journal wake the wait, or after it began if
-        # it read nothing. With idle pacing on, a run that ends after the tick read the journal wakes it too.
         # A tick that found another's lock held took nothing up: what came in before it still wakes the wait after it.
         if outcome.status != "lock_busy" or heard is None:
-            read = pacing.read_at(ctx, outcome)
-            heard = (seen, read or begun, read if pace.on else None)
+            heard = _heard(ctx, outcome, seen, begun, idle_pacing=pace.on)
         newest, since, read_at = heard
 
         woken = _wait(
@@ -616,6 +615,26 @@ def _ticks(
         )
         _log_woken(console, log, woken, seen=newest, since=since, read_at=read_at)
         woken_by = woken or ("gate" if wait < pace.after(idle_count) else "timer")
+
+
+def _heard(
+    ctx: Context,
+    outcome: tick.Outcome,
+    seen: int,
+    begun: str,
+    *,
+    idle_pacing: bool,
+) -> tuple[int, str, str | None]:
+    """What the tick that ended with `outcome` had heard, for `_early`: all that comes after it wakes the wait.
+
+    The operator's starts, stops, and grants after the tick read the journal wake it, or after `begun`, when the tick
+    began, if it read nothing. With `idle_pacing`, a run that ends after the tick read the journal wakes it too.
+
+    Returns:
+        The newest operator message, `seen`, then the time for the operator's acts, and that for the runs' ends.
+    """
+    read = pacing.read_at(ctx, outcome)
+    return seen, read or begun, read if idle_pacing else None
 
 
 def _early(settings: _Settings, polls: _Polls, seen: int, since: str, read_at: str | None) -> Woken | None:

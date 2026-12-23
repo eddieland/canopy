@@ -130,6 +130,21 @@ class OverseerRun(Row):
 
 
 @dataclass(frozen=True)
+class OverseerWait(Row):
+    """A ticket the overseer last waited on, and the digest of what it was shown of it (`loop.carried`)."""
+
+    TABLE: ClassVar[LiteralString] = "overseer_waits"
+
+    ticket_key: str
+    #: The live tick, closed `ok`, whose overseer recorded the wait.
+    tick_id: int
+    #: The sha256, in hex, of what that tick's state block showed of the ticket, and of what a wait on it hangs on.
+    digest: str
+    #: When the overseer recorded the wait.
+    decided_at: str
+
+
+@dataclass(frozen=True)
 class Decision(Row):
     """A decision a tick recorded (DESIGN §6): the overseer's, a guard's refusal, or the harness's own (§37)."""
 

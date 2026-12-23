@@ -1,10 +1,9 @@
 # From an event to its run
 
 Status: a proposal, not normative, written 2026-12-23 for issues #2710, #2709, and #2706. The design
-([design/](design/README.md)) says what canopy does. Nothing below is built unless it says so, and what the operator
-adopts moves into DESIGN §6 and §37 with the PR that builds it. Steps 1 to 3 and 6 are built, and the path and the
-numbers below are those from before them. It answers #2710's first question: the whole-queue
-tick stays the unit, and the overseer's part of it becomes per change.
+([design/](design/README.md)) says what canopy does. All six steps below are built, each moving what it changed into
+DESIGN §6 with its PR; the path and the numbers are those from before them. It answers the first question of #2710:
+the whole-queue tick stays the unit, and the overseer's part of it becomes per change.
 
 ## Measured
 
@@ -105,8 +104,8 @@ shows steps 2 and 6. Step 1 shows in scenario tests on the loop's clock, and all
 
 ## For the operator to settle
 
-- May the harness repeat the overseer's own `wait` (steps 4 and 5)? Recommended: yes. The cost: the reversal on
-  judgment alone, 8 in 9,252, comes at the next full tick instead of the next tick, and `canopy agreement` compares
+- May the harness repeat the overseer's own `wait` (steps 4 and 5)? Settled by the operator: yes. The cost: the
+  reversal on judgment alone, 8 in 9,252, comes at the next full tick instead of the next tick, and `canopy agreement` compares
   fewer repeated waits, though no fewer situations.
 - How long may such a wait stand unseen? Recommended: `loop.idle_max_minutes`, and no new key.
 - Count the gap from the tick's start (step 6)? Settled by the operator, by merging it. At 3 minutes it lets the
