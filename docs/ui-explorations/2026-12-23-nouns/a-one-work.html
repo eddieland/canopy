@@ -45,6 +45,9 @@
 /* A piece of work: its line, then each ask as its own link. */
 .a-main { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 12px; }
 .a-main:hover { background: var(--surface-raised); }
+/* The chosen row answers the pointer as a whole: its own tint deepens, and its first line lays none over it. */
+.k-split-list .k-row-asks[aria-current='true']:hover { background: color-mix(in oklab, var(--accent) 20%, transparent); }
+.k-row-asks[aria-current='true'] > .a-main:hover { background: transparent; }
 .a-main:not(:last-child) { padding-bottom: 1px; }
 .a-main .k-title { flex: 1 1000 auto; min-width: 32%; } /* gives way first, but keeps a third of the row */
 .a-main .a-where { flex-shrink: 40; }
@@ -199,7 +202,7 @@ const liveRun = (it) => it.runs.find((r) => r.state === 'working');
 /** Whether it has ended: also when canopy left a note on it, as it does on a task whose ticket it failed to record. */
 const ended = (it) => it.intent === 'done' || (it.kind === 'task' && it.raw.standing === 'done' && it.attention.length > 0);
 /** Its state for the dot and the chip. The kit calls an approved epic working; here that word needs a run at work. */
-const shownState = (it) => (it.attention.some((a) => a.severity === 'failed') ? 'failed' : it.attention.some((a) => a.severity === 'waiting') || planWaits(it) ? 'needs-you' : ended(it) ? (it.intent === 'done' ? it.state : 'done') : it.attention.length ? 'queued' : it.state === 'working' && !liveRun(it) ? 'waiting' : it.state);
+const shownState = (it) => (it.attention.some((a) => a.severity === 'failed') ? 'failed' : it.attention.some((a) => a.severity === 'waiting') ? 'needs-you' : ended(it) ? (it.intent === 'done' ? it.state : 'done') : it.attention.length ? 'queued' : it.state === 'working' && !liveRun(it) ? 'waiting' : it.state);
 
 // What you have not opened since it ended. The mock keeps a read mark for reviews alone, so here anything else that
 // ended in the last 24 hours counts as unread until you open it, except what you stopped yourself.
@@ -245,7 +248,8 @@ const among = byKey((row) => { const worst = Math.min(...asksOf(row).map(sev)); 
 const needing = () => [...K.items.filter((it) => it.attention.length).map((it) => ({ id: it.uid, it })), ...loose().map((ask) => ({ id: 'loop:' + ask.id, ask }))].sort(among);
 /**
  * What this model adds to the kit's list each time it is rebuilt: a failed task is an ask like the others, gone once
- * you run it again or dismiss it; and a word to a stalled ticket wakes the loop, so it waits for the next tick.
+ * you run it again or dismiss it; so is a feedback plan you have not approved; and a word to a stalled ticket wakes the
+ * loop, so it waits for the next tick.
  */
 function adopt() {
     for (const it of K.items) {
@@ -258,10 +262,29 @@ function adopt() {
                 it.attention = [a];
                 K.attention.push(a);
             }
-        } else if (said && it.kind === 'ticket' && groupOf(it) === 'stalled') Object.assign(it, { phase: `${/feedback plan/.test(said.text) ? 'plan approved' : 'human_replied'} (this session)`, since: said.at });
+        }
+        planOwed(it);
+        if (said && it.kind === 'ticket' && groupOf(it) === 'stalled') Object.assign(it, { phase: 'human_replied (this session)', since: said.at });
         it.attention.sort(within);
     }
     K.attentionOf = (uid) => K.byUid(uid)?.attention || [];
+}
+/**
+ * A feedback plan that waits on you by the ticket's own summary, as an ask. The harness raises one on Attention for each
+ * (`plan_review`), but the demo's Attention has a row for ABC-099's alone, so the other four are derived here, and say so.
+ * The kit derives ABC-105's the same way, from `plan_waits`.
+ */
+function planOwed(it) {
+    const plan = it.kind === 'ticket' && it.raw.feedback_plan;
+    if (!plan || it.raw.done || K.attentionAll.some((a) => a.uid === it.uid && a.ask === 'plan') || it.attention.some((a) => a.ask === 'plan')) return;
+    const id = 'model:plan:' + it.uid;
+    const approved = K.session.resolved[id];
+    if (approved) return void Object.assign(it, { phase: 'plan approved (this session)', since: approved.at });
+    const run = it.runs.find((r) => r.kind === 'feedback-plan');
+    const a = { id, uid: it.uid, reason: 'plan_review', severity: 'waiting', ask: 'plan', verb: 'Approve plan', since: run?.ended || it.since, finding: false, blocking: true, derived: true, raw: { subject: it.ref }, text: `The feedback plan for ${plan.pr_urls.map(K.short).join(', ')} waits on your approval.`, plan: { feedback: true, summary: run?.summary || null, run: run?.uid || null } };
+    it.attention.push(a);
+    K.attention.push(a);
+    Object.assign(it, { state: 'needs-you', intent: 'needs' });
 }
 const kitRender = K.render;
 K.render = (opts) => { adopt(); kitRender(opts); };
@@ -307,8 +330,6 @@ function outcome(it) {
     if (it.kind === 'epic') return `You stopped it${raw.plan ? '' : ' before it had a plan'}.`;
     return raw.brief?.thinking || 'It wrote no brief.';
 }
-/** A feedback plan the journal says waits on you. The demo's list holds no ask for it, so the row says it instead. */
-const planWaits = (it) => (it.kind === 'ticket' && !it.attention.length && !/this session/.test(it.phase || '') ? it.raw.feedback_plan : null);
 function stateWords(it) {
     const live = liveRun(it);
     if (live) return 'working ' + fmt.dur(live.started);
@@ -328,7 +349,7 @@ function stateWords(it) {
         const missing = loose().find((a) => a.reason === 'repo_missing' && it.repos.includes(a.raw.repo));
         return missing ? `on ${missing.raw.repo}, which has no clone` : 'on room: one task at a time';
     }
-    return planWaits(it) ? `on you: feedback plan ${planWaits(it).id} not approved` : PHASE_WORDS[it.phase] || 'on the next tick';
+    return PHASE_WORDS[it.phase] || 'on the next tick';
 }
 /**
  * Whose words instruct it and whether it can push, where that differs from what most rows are: a public ticket, whose
@@ -537,6 +558,7 @@ function findBox(q) {
 const askLine = (a, id, chosenAsk) => h('a', { class: 'k-ask', href: workHref({ at: id, ask: a.id }), 'data-attn': a.reason, 'data-uid': a.uid || 'workspace', 'data-severity': a.severity, 'data-on': chosenAsk === a.id ? 'true' : null },
     h('span', { class: 'a-verb' }, ui.chip(a.verb, { failed: 'failed', waiting: 'blocked' }[a.severity] || 'stopped')), h('span', { class: 'k-truncate' }, K.rich(a.text)), h('span', { class: 'k-age', text: fmt.age(a.since) }));
 const where = (it) => it.kind === 'epic' || it.kind === 'pr' ? '' : [it.prs.length ? it.prs.map((p) => p.ref).join(' ') : it.repos.join(' '), it.parent ? 'in ' + it.parent : it.raw.filed ? 'from ' + it.raw.filed.from : null].filter(Boolean).join(' · ');
+const derived = (it) => (it.attention.some((a) => a.derived) ? ui.chip('derived', 'invented', { title: "Its ticket says a plan waits; the demo's Attention has no row for it, as canopy's would" }) : null);
 const invented = (it) => (it.invented ? ui.chip('invented', 'invented', { title: 'invented for this study' }) : null);
 /** A piece's row: one line, and its asks or its result under it. How long it has waited is beside each ask. */
 function pieceRow(it, q) {
@@ -546,7 +568,7 @@ function pieceRow(it, q) {
     const state = g === 'needs' && it.kind !== 'pr' ? '' : stateWords(it);
     return h('div', { class: 'k-row k-row-asks' + (g === 'new' && unread(it) ? ' a-new' : ''), 'data-item': it.uid, 'data-kind': it.kind, 'data-group': g },
         h('a', { class: 'a-main', href: workHref({ at: it.uid, ask: null }), 'data-uid': it.uid, 'data-kind': it.kind, 'data-state': it.state },
-            ui.stateDot(shownState(it)), h('span', { class: 'k-ref', text: it.ref }), h('span', { class: 'k-title' }, K.rich(it.title)), invented(it),
+            ui.stateDot(shownState(it)), h('span', { class: 'k-ref', text: it.ref }), h('span', { class: 'k-title' }, K.rich(it.title)), invented(it), derived(it),
             trust(it), state ? h('span', { class: 'a-meta', 'data-k': 'state-words', title: state, text: state }) : null,
             where(it) ? h('span', { class: 'a-meta a-where', title: where(it), text: where(it) }) : null, g === 'needs' ? null : h('span', { class: 'k-age', text: fmt.age(it.since) })),
         came ? h('a', { class: 'a-result', href: workHref({ at: it.uid, ask: null }), title: outcome(it), tabindex: '-1' }, K.rich(outcome(it))) : null,
@@ -611,7 +633,7 @@ function workPage({ query: q }) {
     list.querySelectorAll('.k-group-head').forEach((el, i) => el.replaceWith(heads[i]));
     // What is new to read stands under the part that scrolls, with what has stalled and the count of the rest.
     const fresh = [...list.querySelectorAll('[data-group="new"]')];
-    list.append(h('div', { class: 'a-feet', 'data-k': 'feet' }, fresh, filtered ? null : stalledFoot(rowsOf.stalled, opened.has('stalled'), q), restLine(rowsOf, opened, filtered, q)));
+    list.append(h('div', { class: 'a-feet', 'data-k': 'feet' }, fresh, filtered || opened.has('stalled') ? null : stalledFoot(rowsOf.stalled, q), restLine(rowsOf, opened, filtered, q)));
     if (jumpTo) {
         const head = list.querySelector(`.k-split-scroll [data-head="${jumpTo}"]`);
         queueMicrotask(() => { if (head?.isConnected) head.closest('.k-split-scroll').scrollTop = head.offsetTop; });
@@ -632,27 +654,31 @@ function groupHead({ g, label, rows, filtered, q }) {
     }
     if (g === 'new') return h('div', { class: 'k-group-head a-head', 'data-group': g, 'data-head': g, title: 'Ended in the last 24 hours and not opened since. The demo keeps a read mark for reviews alone, so for the rest this is the model’s.' }, count, rows.length > NEW_SHOWN ? h('a', { class: 'k-link', href: workHref({ show: 'finished', at: null, ask: null, open: null }), text: `${rows.length - NEW_SHOWN} more in Finished` }) : null);
     const kin = filtered ? [] : K.items.filter((it) => groupOf(it) !== g && (g === 'working' ? liveRun(it) : g === 'scheduled' ? it.schedule && !ended(it) : false)).map((it) => `${it.ref}, ${groupOf(it) === 'needs' ? 'in Needs you' : 'working'}`);
-    const inside = kin.length ? 'also ' + kin.join('; ') : '';
+    const inside = g === 'stalled' && !filtered ? turnsOf(rows) : kin.length ? 'also ' + kin.join('; ') : '';
     const body = [ui.icon('chevron-right', true), count, h('span', { class: 'a-inside k-truncate', title: inside, text: inside })];
     return filtered ? h('div', { class: 'k-group-head a-head', 'data-group': g, 'data-head': g }, body.slice(1)) : h('a', { class: 'k-group-head a-head', href: foldHref(g, true, rows, q), 'data-group': g, 'data-head': g, 'data-open': 'true', 'aria-expanded': 'true' }, body);
 }
-/** What nobody has moved for a week, and whose turn it is: a line of its own, always in sight. */
-function stalledFoot(rows, open, q) {
-    if (!rows.length) return null;
+/** Whose turn it is on what nobody has moved for a week. */
+function turnsOf(rows) {
     const turns = new Map();
     for (const r of rows) {
         const said = /^on ([^:]+)/.exec(stateWords(r.it))?.[1];
         const who = !said || said === 'the next tick' ? 'canopy' : said;
         turns.set(who, (turns.get(who) || 0) + 1);
     }
-    return h('a', { class: 'k-group-head a-head', href: foldHref('stalled', open, rows, q), 'data-k': 'stalled', 'data-open': String(open), 'aria-expanded': String(open) },
-        ui.icon('chevron-right', true), h('span', { class: 'k-label', text: 'Stalled' }), ui.chip(rows.length, 'blocked'), h('span', { class: 'a-inside k-truncate', text: `nothing moved for a week: ${[...turns].map(([who, n]) => `${n} on ${who}`).join(', ')}` }));
+    return `nothing moved for a week: ${[...turns].map(([who, n]) => `${n} on ${who}`).join(', ')}`;
 }
+/** Stalled while it is folded: a line of its own, always in sight. Unfolded, its head in the list says the same. */
+const stalledFoot = (rows, q) => (rows.length ? h('a', { class: 'k-group-head a-head', href: foldHref('stalled', false, rows, q), 'data-k': 'stalled', 'data-open': 'false', 'aria-expanded': 'false' },
+    ui.icon('chevron-right', true), h('span', { class: 'k-label', text: 'Stalled' }), ui.chip(rows.length, 'blocked'), h('span', { class: 'a-inside k-truncate', text: turnsOf(rows) })) : null);
 /** The groups that ask nothing of you, as one line of counts; the last leads to what has ended. */
 function restLine(rowsOf, opened, filtered, q) {
     const over = K.items.filter((it) => ended(it) && passes({ it }, { ...q, asks: null })).length;
+    // The rail counts every run at work; a piece at work that also asks something is in Needs you, so the line says so.
+    const asking = K.items.filter((it) => liveRun(it) && groupOf(it) === 'needs').map((it) => it.ref);
+    const besides = (g) => (g === 'working' && asking.length ? h('span', { title: `Also at work: ${asking.join(', ')}, in Needs you. The rail counts them all.`, text: `+${asking.length} above` }) : null);
     return h('div', { class: 'a-line', 'data-k': 'rest' },
-        filtered ? null : GROUPS.slice(3).filter(([g]) => rowsOf[g].length).map(([g, label]) => h('a', { href: foldHref(g, opened.has(g), rowsOf[g], q), 'data-fold': g, 'aria-expanded': String(opened.has(g)) }, label, h('span', { class: 'k-count', text: rowsOf[g].length }))),
+        filtered ? null : GROUPS.slice(3).filter(([g]) => rowsOf[g].length).map(([g, label]) => h('a', { href: foldHref(g, opened.has(g), rowsOf[g], q), 'data-fold': g, 'aria-expanded': String(opened.has(g)) }, label, h('span', { class: 'k-count', text: rowsOf[g].length }), besides(g))),
         h('a', { href: workHref({ show: 'finished', asks: null, at: null, ask: null, open: null }), 'data-k': 'to-finished' }, 'Finished', h('span', { class: 'k-count', text: over }), ui.icon('chevron-right', true)));
 }
 
@@ -697,18 +723,16 @@ function needCard(a) {
 }
 /** Why a stalled ticket has not moved, as far as the journal says, and the one thing that would move it. */
 function stuck(it) {
-    const plan = planWaits(it);
     const ran = it.runs[0];
     const pr = it.prs[0]?.ref;
     const spent = (it.raw.limits || []).find((l) => l.runs >= l.limit + l.granted);
     const more = spent && granted.has(it.uid);
     const seen = K.decisions.some((x) => x.uid === it.uid) ? '' : ` No tick recorded a decision about it; the last, tick ${D.tick.tick.id}, was ${fmt.age(D.tick.tick.started_at)} ago.`;
     const act = (label, onClick, name) => ui.button({ label, act: name, tone: 'primary', size: 'sm', onClick });
-    const [say, control] = plan ? [`Run ${ran.raw.id} wrote feedback plan ${plan.id} for ${pr}, and canopy changes nothing there until you approve it.`, act('Approve the plan', () => K.act.advise(it.uid, `Address every item of feedback plan ${plan.id}, as it proposes.`), 'approve-feedback')]
-        : spent ? [`It has had ${spent.runs} of ${spent.limit + spent.granted + (more ? 1 : 0)} ${spent.kind} runs in ${spent.repo}${more ? ', so canopy may answer the reviewer once more.' : ', so if the reviewer asks for a change, canopy may not start one.'}`, more ? null : act(`Allow one more ${spent.kind}`, () => { granted.add(it.uid); sessionStorage.setItem(GRANTED, JSON.stringify([...granted])); K.render({ keep: true }); K.toast(`${it.ref} may have one more ${spent.kind}.`); }, 'grant')]
+    const [say, control] = spent ? [`It has had ${spent.runs} of ${spent.limit + spent.granted + (more ? 1 : 0)} ${spent.kind} runs in ${spent.repo}${more ? ', so canopy may answer the reviewer once more.' : ', so if the reviewer asks for a change, canopy may not start one.'}`, more ? null : act(`Allow one more ${spent.kind}`, () => { granted.add(it.uid); sessionStorage.setItem(GRANTED, JSON.stringify([...granted])); K.render({ keep: true }); K.toast(`${it.ref} may have one more ${spent.kind}.`); }, 'grant')]
         : /^on canopy/.test(stateWords(it)) ? [`${ran ? `Its last run, ${ran.raw.id}, ended ${fmt.age(ran.ended)} ago.` : 'The journal has no run of it.'}${seen} So the journal does not say why.`, act('Ask canopy to go on', () => K.act.advise(it.uid, 'Go on with this, or say what holds it.'), 'nudge')]
         : [`canopy has nothing to do until somebody reviews ${pr}.`, it.prs[0] ? ui.button({ label: 'Open ' + pr, size: 'sm', href: K.href(it.prs[0].uid) }) : null];
-    return [h('p', { text: say + (/^on canopy/.test(stateWords(it)) ? '' : seen) }), plan ? h('p', { class: 'k-muted', style: 'font-size:12.5px', text: "canopy lists such a plan as an ask each tick. The demo's list leaves this one out, so it is here and not in Needs you." }) : null, control ? h('div', { class: 'k-need-actions', 'data-k': 'unstick' }, control) : null];
+    return [h('p', { text: say + (/^on canopy/.test(stateWords(it)) ? '' : seen) }), control ? h('div', { class: 'k-need-actions', 'data-k': 'unstick' }, control) : null];
 }
 /** Why it is where it is: the newest decision or hold, or what it waits on when nobody decided anything. */
 function why(uid) {
@@ -750,7 +774,7 @@ const partsOf = (it, ask) => {
 };
 /** The kit's state chip, put right where this model's word for the state differs. */
 function stated(el, it) {
-    const own = planWaits(it) ? ui.stateChip('needs-you') : ended(it) && it.state === 'needs-you' ? ui.stateChip('done') : it.state === 'working' && !liveRun(it) ? ui.stateChip('waiting') : it.schedule && it.state === 'queued' ? (it.attention.length ? ui.stateChip('needs-you') : ui.chip('resting', 'stopped')) : null;
+    const own = ended(it) && it.state === 'needs-you' ? ui.stateChip('done') : it.state === 'working' && !liveRun(it) ? ui.stateChip('waiting') : it.schedule && it.state === 'queued' ? (it.attention.length ? ui.stateChip('needs-you') : ui.chip('resting', 'stopped')) : null;
     if (own) el.querySelectorAll('.k-detail-head .k-eyebrow > .k-chip, [data-part="facts"] .k-chip').forEach((c) => c.textContent === ui.stateChip(it.state).textContent && c.replaceWith(own.cloneNode(true)));
     return el;
 }

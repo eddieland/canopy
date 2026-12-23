@@ -38,12 +38,11 @@ steps. Most valuable piece first.
 | `demo-data.js` | the mock journal's API at 6a195ec, trimmed | done |
 | `kit.css`, `kit.js`, `KIT.md`, `verify.mjs` | what every prototype shares | done |
 | `0-today.html` | the baseline: today's sidebar on the kit | done: 23 steps, 37 concepts, 11 entries showing, 28 in all |
-| `a-…html` to `e-…html` | one clickable prototype per model | not started |
-| `models/*.md` | each model: definition, where every noun goes, journeys, the case against | not started |
-| `JOURNEYS.md` | ten daily journeys walked through each model, steps and concepts counted | not started |
-| `index.html` | the short comparison page | not started |
-| `screenshots/` | each prototype at 1720px, dark | not started |
-| `README.md` | outcome: recommendation, first step, migration, open questions | not started |
+| `a-…html` to `f-…html`, `screenshots/` | one clickable prototype per model | done; F and A had a second round |
+| `models/*.md` | each model: definition, where every noun goes, the case against, its critic, what changed | done |
+| `JOURNEYS.md`, `journeys/` | twelve journeys walked through each model, steps and concepts counted | done |
+| `index.html` | the short comparison page | done |
+| `README.md` | outcome: recommendation, first step, migration, open questions, follow-ups | done |
 
 Scratch (not in the repo): `/tmp/claude-0/s/339830345904/scratchpad/` holds `dump/` (the mock API's JSON),
 `build_data.py` (writes `demo-data.js`), and `research/` (each reader's and researcher's full notes).
@@ -182,10 +181,13 @@ From the inventory and the history; `INVENTORY.md` has the detail.
   models.** Three judges now use and rank them; the two best get a second round.
 - `JOURNEYS.md` is written by a script from `journeys/*.json`.
 - 05:08 Three judges used all seven. Rankings, best first: **F, A, today, C, D, E, B** (a busy day); **A, B, F, E, C, D,
-  today** (a newcomer, or back after ten days); **F, D, A, today, C, B, E** (a year on). So F and A get the second round:
-  deepened, attacked by a critic who has not seen them, settled. All three would change today's sidebar, two of them
-  to F; the third would build one list, and calls F's sidebar the safe first step.
+  today** (a newcomer, or back after ten days); **F, D, A, today, C, B, E** (a year on). So F and A get the second
+  round: deepened, attacked by a critic who has not seen them, settled. All three would change today's sidebar, two of
+  them to F; the third would build one list, and calls F's sidebar the safe first step.
 - 05:32 Second round done for F and A. Its critics found that four of the "eight stalled tickets" wait on the operator
   (a feedback plan; the mock's Attention lacks the item), that `review_pending` is canopy's own move, and that the
   tickets list holds the latest 200, so the longest still fall off first. All fixed in F and A. Last: a fact check of
   the README, and two fresh judges on F, A and today.
+- 05:36 The fact check corrected eleven statements in the README. **Both final judges put the reworked A before F, and
+  today last.** The recommendation keeps F first because it costs less to be wrong, and says so; A is where it may lead.
+- 05:40 Last fixes in A and F, all seven prototypes verified again, PR ready. The study ends here; the follow-ups are in `README.md`.

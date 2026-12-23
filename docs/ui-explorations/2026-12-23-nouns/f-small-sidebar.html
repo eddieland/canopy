@@ -61,7 +61,7 @@
 .f-more { display: block; padding: 9px 14px; font-size: 12.5px; color: var(--accent); }
 .f-more:hover { background: var(--surface-raised); }
 .f-switch { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; flex: none; }
-.f-switch button { height: 26px; padding: 0 10px; border: 0; background: transparent; font-size: 12.5px; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
+.f-switch button { height: 20px; padding: 0 7px; border: 0; background: transparent; font-size: 11.5px; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
 .f-switch button[aria-pressed='true'] { background: var(--surface-raised); color: var(--foreground); font-weight: 500; }
 .f-board { display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr)); gap: 10px; padding: 12px; overflow-x: auto; }
 .f-board section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -81,7 +81,6 @@
   .f-row .f-name > span:not(:only-child) { max-width: calc(54% - 10px); }
   .f-row:has(.f-can) .f-out, .f-row .f-when { display: none; }
   .f-row .f-repo { display: none; }
-  .f-loop { display: none !important; }
 }
 </style>
 </head>
@@ -458,7 +457,8 @@ function workRow(it, toOpen) {
         full && outOf(it) ? h('span', { class: 'f-out', text: outOf(it) }) : null,
         canOf(it).map(([text, short]) => h('span', { class: 'f-can', 'data-k': 'can', title: text }, h('span', { class: 'f-long', text }), h('span', { class: 'f-short', text: short }))),
         full ? h('span', { class: 'f-repo', title: it.repos.join(' '), text: it.repos.join(' ') }) : null,
-        h('span', { class: 'k-age', text: fmt.age(activeOf(it)) }));
+        // A row that waits on you says for how long, as Attention does; any other says when it last moved.
+        h('span', { class: 'k-age', title: asks.length ? 'how long it has waited on you' : 'since it last moved', text: fmt.age(asks.length ? asks[0].since : activeOf(it)) }));
 }
 const choreFailed = (c) => c.runs.find((r) => r.ended)?.state === 'failed';
 const choreLoud = (c) => choreFailed(c) || c.attention.length > 0;
@@ -627,17 +627,16 @@ function workPage({ query }) {
         let left = limit;
         return [...groups].map(([label, of]) => { const some = of.slice(0, left); left -= some.length; return some.length ? [head('Ended ' + label, of.length), some.map(workRow)] : null; });
     }
-    /** How this count and Attention's fit together, in one line. */
+    /** What Attention lists and this group does not, and the plans here that the demo's Attention lacks. */
     function besideAttention() {
         const asks = items.flatMap(asksOf);
-        const here = asks.filter((a) => !a.unlisted);
-        const unlisted = asks.length - here.length;
-        const rest = K.attention.filter((a) => !here.includes(a));
+        const unlisted = asks.filter((a) => a.unlisted).length;
+        const rest = K.attention.filter((a) => !asks.includes(a));
         const n = (count, noun) => (count ? `${count} ${noun}${count > 1 ? 's' : ''}` : null);
         const reviews = rest.filter((a) => a.ask === 'review').length;
         const finds = rest.filter((a) => a.ask === 'finding').length;
         const parts = [n(reviews, 'review'), n(finds, 'chore finding'), n(rest.length - reviews - finds, 'note')].filter(Boolean);
-        return [`with ${here.length} of the ${K.attention.length} asks on `, h('a', { class: 'k-link', href: '#/attention', text: 'Attention' }), parts.length ? `; its other ${rest.length}: ${parts.join(', ')}` : '', unlisted ? `. ${unlisted} plans here are derived: the demo's Attention lacks them` : ''];
+        return [h('a', { class: 'k-link', href: '#/attention', text: 'Attention' }), rest.length ? ` has ${rest.length} more: ${parts.join(', ')}` : ' has no more', unlisted ? `. It lacks ${unlisted} of the plans here` : ''];
     }
     function draw() {
         const kept = items.filter((it) => (!kindNow || it.kind === kindNow) && inRepo(it) && holds(it));

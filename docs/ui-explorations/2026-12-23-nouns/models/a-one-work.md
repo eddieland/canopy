@@ -17,7 +17,7 @@ Four rows, two in the foot, nothing that unfolds. In this order:
 
 | Label | Route | Answers | Badge | In the demo |
 |---|---|---|---|---|
-| **Work** | `/work`, the home page | What needs me, what is new to read, what has stalled, what ended? | pieces of work, split as today: broken, waiting on you, to read or look at | 2, 8, 6 |
+| **Work** | `/work`, the home page | What needs me, what is new to read, what has stalled, what ended? | pieces of work, split as today: broken, waiting on you, to read or look at | 2, 12, 6 |
 | **Memory** | `/memory` | What have the agents learned, and what will they be asked? | proposals and lessons waiting for your yes or no | 2 |
 | **Loop** | `/loop` | Is canopy itself all right, and what did it just do? | none | |
 | **Reports** | `/reports` | What did it cost, and is it getting better? | none, ever | |
@@ -49,17 +49,17 @@ A piece of work is in exactly one group, the first that fits:
 
 | Group | What is in it, and its order | Where | In the demo |
 |---|---|---|---|
-| **Needs you** | any open ask, on a piece that ended too; the order `grouped()` gives | the part that scrolls | 14: task:2, ABC-100, epic:2, ABC-107, api#14, ABC-099, ABC-105, task:4, ABC-102, ABC-101, `api` with no clone, exploration:1 (invented), task:5, chore:deps |
+| **Needs you** | any open ask, on a piece that ended too; the order `grouped()` gives | the part that scrolls | 18: task:2, ABC-100, ABC-133 to 136 (derived), epic:2, ABC-107, api#14, ABC-099, ABC-105, task:4, ABC-102, ABC-101, `api` with no clone, exploration:1 (invented), task:5, chore:deps |
 | **New to read** | what ended with no ask open and you have not opened, except what you stopped; its result on the row | pinned under it, three at most | 2: api#12, task:1 |
-| **Stalled** | nothing has moved for a week; what waits on you first, then on canopy | a line of its own with an amber count and whose turn it is | 8: ABC-130 to 136, ABC-150 |
-| **Working** | a run of its own is going | a count on the last line | 4 |
+| **Stalled** | nothing has moved for a week; what waits on you first, then on canopy | a line of its own with an amber count and whose turn it is; unfolded, that line is its head in the list | 4: ABC-130 to 132, ABC-150 |
+| **Working** | a run of its own is going | a count on the last line, with what is at work in Needs you beside it | 4, `+1 above`: ABC-101 |
 | **Queued or waiting** | everything else that is open, what you just handed over on top | a count | 4: task:7, web#95, epic:1, ABC-103 |
 | **Scheduled** | recurring work between two runs; next due | a count | 1: exploration:2 (invented) |
 | **Finished** | all that ended | a count that opens the view below | 28 |
 
 The pinned part never scrolls away, whatever is above it. A click on Stalled or on a count unfolds that group in the
 list and brings it into view, and so does an address that names it. Needs you's head cuts by what is asked: `fix 2,
-answer 3, plan 4, drafts 1, review 1, look 5`. Cuts live in the address: `/work?kind=epic`, `?repo=web`, `?asks=drafts`,
+answer 3, plan 8, drafts 1, review 1, look 5`. Cuts live in the address: `/work?kind=epic`, `?repo=web`, `?asks=drafts`,
 `?in=epic:1`, `?has=pr`, `?q=csv`, `?show=finished`, `?open=stalled`.
 
 **The order is canopy's own,** `grouped()` in `core/items.py`, as `canopy status` has it: broken, waiting on you, the
@@ -68,7 +68,7 @@ the others wait behind comes first, so ABC-099 says `Approve plan` before `Send 
 apart there and one row with its other asks here.
 
 **A row holds its place.** The order is the one the list had when you came to it. Sending ABC-099's drafts leaves it
-sixth, though what it still asks would sort lower. When its last ask is settled it leaves, and the piece that took its
+tenth, though what it still asks would sort lower. When its last ask is settled it leaves, and the piece that took its
 place opens. A piece you came to read stays until you choose another. Coming back to the page sorts anew.
 
 **Finished** has the whole width until you choose a row: the piece, what came of it, how it ended, cost and age, under
@@ -115,10 +115,11 @@ One template at `/work/REF`, and the same beside the list. A section with nothin
 where it is** (the newest decision or hold; for a stalled ticket, what holds it, the last tick, and one control);
 **What came of it** (a report, an epic's entries, findings, a brief, reviews); **Conversation**; **Facts**.
 
-A stalled ticket says one of four things, each from the journal: a feedback plan you have not approved
-(`Approve the plan`: ABC-133 to 136), an attempt limit reached (`Allow one more resume`: ABC-130), a reviewer's turn (a
-link to the PR; none in the demo), or that no tick recorded why (`Ask canopy to go on`, a reply that wakes the loop:
-ABC-131, whose review by canopy has not run, ABC-132 and ABC-150). It offers no Stop: `canopy stop` refuses a public ticket, which stops when its queue label is removed.
+A stalled ticket says one of three things, each from the journal: an attempt limit reached (`Allow one more resume`:
+ABC-130), a reviewer's turn (a link to the PR; none in the demo), or that no tick recorded why (`Ask canopy to go on`, a
+reply that wakes the loop: ABC-131, whose review by canopy has not run, ABC-132 and ABC-150). A feedback plan you have
+not approved is an ask, so its ticket is in Needs you. It offers no Stop: `canopy stop` refuses a public ticket, which
+stops when its queue label is removed.
 
 The reply box says what Send does, because it differs: a ticket's wakes the loop, a task's runs it again, a chore's is a
 standing note read on every run.
@@ -186,7 +187,7 @@ Finished in pages with each result and a text filter, and every count from SQL.
   broken reason in `core/items.py`, cleared by a reply or a stop as `task_ticket_unrecorded` is, or the page and `canopy
   status` disagree. Dismiss is new too: `canopy dismiss` takes only a chore's or a review's findings.
 - The harness raises `plan_review` each tick for a feedback plan you have not approved (`loop/harness_items.py`). The
-  demo's list lacks it for ABC-133 to 136, so they sit in Stalled as `on you`; in use they would be in Needs you.
+  demo's list lacks it for ABC-133 to 136, so the page derives those four asks and marks them `derived`.
 - I found nothing that links a ticket to the chore finding it came from, so `from chore:deps` needs a column or a small
   table (the other parents have theirs), and only Dismiss on a finding: **File a ticket** is the study's addition.
 
@@ -391,16 +392,16 @@ need decoding; one red 13; `your words` on a coworker's PR; seven asks on a scre
   and date heads, one click from anywhere on Work. It is B's page, inside the one list.
 - **Stalled work** has a line of its own, always in sight, with an amber count and whose turn it is, as C's has.
 - **A failed task**, task:2, is red in Needs you and in the badge.
-- **Names:** Queued or waiting, Scheduled, Finished. The badge is 2, 8 and 6, not 13. The rail counts the 5 runs at
+- **Names:** Queued or waiting, Scheduled, Finished. The badge is 2, 12 and 6, not 13. The rail counts the 5 runs at
   work, no longer 7.
 - **Trust words** show only where they differ from a public ticket, and are right for `api#14` and `chore:deps`.
 - **The head** is two lines, not four: the first row starts at 174px, from about 250. What is asked for is cut on the
   group it belongs to, and the repository is a picker. A row is two lines, not three.
-- **A row holds its place** while you work down the list. ABC-099 stays sixth after its drafts are sent.
+- **A row holds its place** while you work down the list. ABC-099 stays tenth after its drafts are sent.
 
 **Checked,** after the critic below. Twelve journeys, 22 steps and 37 concepts, as before. 301 addresses, old ones among
-them, open at 1720 and at 1280 without an error or a sideways scroll. Of 14 pieces in Needs you, 10 show whole at 1720
-by 1000, with 12 asks, and 7 at 1280 by 800, with 9. These are the demo's rows, not a year's.
+them, open at 1720 and at 1280 without an error or a sideways scroll. Of 18 pieces in Needs you, 10 show whole at 1720
+by 1000, with 12 asks, and 7 at 1280 by 800, with 7. These are the demo's rows, not a year's.
 
 **Refused.**
 
@@ -421,7 +422,11 @@ cut at one line there. Sixty stalled rows are a count, not a plan: nothing dismi
   `?open=stalled`, which now brings the group into view; the text filter; `grouped()`'s order.
 - **Fixed here:** "only presentation" was false for Stalled, Finished and results. They need queries of their own, so
   there are five PRs, not four. The board and the `blocked` cut are listed as losses.
-- **Found on the way:** four stalled tickets wait on you, not on canopy or a reviewer. Moving them into Needs you would
-  make the demo's list differ from the other models', so they stay in Stalled, marked `on you`.
-- **Stands:** this costs a server change before the page is whole. For two of the eight stalled tickets the journal
+- **Found on the way,** and called the model's worst fault by both final judges: four tickets in Stalled waited on you,
+  each with a feedback plan. They are in Needs you now, as `Approve plan`, marked `derived`, since canopy raises an item
+  for each and the demo's list lacks them. Needs you went from 14 pieces to 18, and Stalled from 8 to the 4 that wait on
+  canopy.
+- **Fixed after the judges:** the chosen row's tint covers all of it under the pointer; Stalled, unfolded, has one head;
+  the last line says `Working 4 +1 above`, since the rail's 5 counts ABC-101, which is in Needs you.
+- **Stands:** this costs a server change before the page is whole. For two of the four stalled tickets the journal
   holds no reason, so the page can only say so. The board has no successor.

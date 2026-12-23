@@ -73,8 +73,8 @@ In the first round it was some 530px.
      it. Failed is what today's Tasks page colors so (`TASK_LOOK`): `failed`, `unknown`, `unpushed`, `crashed`,
      `timeout`. Opening its page clears the number and moves the row under its *Ended* date.
   2. *Waiting on you* (12), in Attention's order: what an Attention entry asks, or a plan the ticket's own summary says
-     waits (`plan_waits`, `feedback_plan`). The head says how that fits Attention's 15: "with 9 of the 15 asks on
-     Attention; its other 6: 1 review, 1 chore finding, 4 notes. 4 plans here are derived".
+     waits (`plan_waits`, `feedback_plan`). Attention has 15, and the head says what differs: "Attention has 6 more:
+     1 review, 1 chore finding, 4 notes. It lacks 4 of the plans here".
   3. *Standing still* (4), the longest first; past eight, a link to them all.
   4. *Also open* (8, two of them invented), newest activity first. An epic's activity is the newest of its own and its
      tickets'. A PR that waits for a person to approve or merge it is here, with what Attention says of it.
@@ -120,9 +120,10 @@ What waits on you leads with what to do, and everything else with where it stand
 | open (invented) | `exploration:1` | exploration · reads | Could checkout move to server components? | brief v6 · daily, `new` | |
 | merged | `ABC-085` | ticket | Drop the legacy cart · Removed the v1 cart and its feature flag… | `web#73` | |
 
-Repository and age close the row. A long title is cut to leave the last thing said its place; at 1280 the repository
-goes too, and the walls are shorter: `after approval`, `ticket: no writes`, `files in ABC`. An ended ticket's result is
-what the run that did the work said, not the last one that answered a review.
+Repository and age close the row: on one that waits on you, how long its ask has waited, as on Attention; on any other,
+the time since it last moved. A long title is cut to leave the last thing said its place; at 1280 the repository goes
+too, and the walls are shorter: `after approval`, `ticket: no writes`, `files in ABC`. An ended ticket's result is what
+the run that did the work said, not the last one that answered a review.
 
 ### What stops it growing back
 
@@ -467,8 +468,11 @@ true again.
 - **Standing still**, second after what waits, on one rule from `active_at`; and Work has numbers in the sidebar, so it
   is seen from Attention. ABC-150, still since May, is the first. The critic below halved it.
 - **A failed task stands first, in red, until its page is opened.** `task:2` lay under Ended.
-- **Waiting rows lead with the verb**, `+1` when there is a second ask, and the head explains its count beside
-  Attention's 15.
+- **Waiting rows lead with the verb**, `+1` when there is a second ask, and the head says in a few words what
+  Attention's 15 has besides.
+- **A waiting row's age is its ask's**, the one it leads with: `ABC-101` is 6m on Work and on Attention, where Work said
+  20m, the time since the ticket last moved.
+- **`loop running` stays in the header at 1280.** The study's own switch pushed it out, and is smaller now.
 - **Ended rows show the result, under date heads.** A ticket's is what its implementing run said.
 - **Trust is a word on each open row and a sentence on each page**, and no paragraph on Work. 17 of the 24 open rows say
   `pushes`, once each; the `plans only` and `reads only` notes became that word.

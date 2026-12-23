@@ -51,7 +51,8 @@ The rulings are in `NOTES.md`.
 | Entries showing on the home page | 11 | 6 | 12 | 12 | 7 | 22 | 8 |
 | Entries in all, folded ones too | 28 | 6 | 12 | 12 | 7 | 22 | 26 |
 
-Guide and Settings are counted in every column. E's folded groups all show on the demo day.
+Guide and Settings are counted in every column but D, which has neither and counts its Working heading. E's folded
+groups all show on the demo day.
 
 ## What the numbers say
 
