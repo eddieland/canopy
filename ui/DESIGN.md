@@ -627,7 +627,8 @@ whole either side.
   or `changed` where the page takes no side, as for spend. Only `worse`, and a `new` failure, is in `status-failed`;
   better gets no color of its own, as on a readout tile. The two sides' counts are links to the runs behind them. When
   nothing moved it is one line, and when too little could be told it says that instead: never an empty table, nor a
-  move the server did not test. Every figure it read is folded under it, so its quiet can be checked.
+  move the server did not test, but for a `new` failure, which is a count and is said to be one. Every figure it read is
+  folded under it, so its quiet can be checked.
 - **A bar in a cell** (`CellBar`, `src/components/cell-bar.tsx`) draws a column's figure as a share of its largest,
   where comparing the rows is the point: the figure in a cell of its own, which the table sizes to the column's widest
   so the bars start at one edge and no figure wraps, whatever the journal holds, then a rounded bar in the next cell,

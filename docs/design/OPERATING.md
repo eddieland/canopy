@@ -63,8 +63,9 @@ reports, ends, or has its cost read late, when a ticket it marked done is reopen
 read again, and hourly, so what canopy learns later of its tickets' PRs shows within the hour.
 Above the months, what changed: a set of those figures over the last 7, 14, or 30 local days against the four times as
 many before them, each side with the runs it was read from. One is said to have moved only with 10 samples on each
-side, when the difference passes a test that all of them are held to together, and by enough to matter; it says how many
-figures it read, and how many had too few samples, and never why one moved.
+side, when the difference passes a test that all of them are held to together, and by enough to matter; a failure never
+seen in the days before is counted instead, on 3 tickets or more, and said to be untested. It says how many figures it
+read, and how many had too few samples, and never why one moved.
 The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
 with each day's failed runs by kind, and the CI page: each check's red runs from the check runs canopy keeps (§35),
 whether a `resume` for `ci` turned them green on the next head, whether a rerun on the same head did, which tells a
