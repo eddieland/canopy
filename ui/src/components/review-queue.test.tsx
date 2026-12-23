@@ -130,6 +130,17 @@ describe('ReviewQueuePanel', () => {
         expect(within(dana).getByRole('button', { name: /Review/u })).toBeTruthy()
     })
 
+    it('shows what an author wrote as text, never as markup', async () => {
+        const login = '<img src=x onerror=alert(1)>'
+        const team = 'requested of acme/<b>maps</b><script>alert(2)</script>'
+        answer = { ...QUEUE, entries: [queued(DANA, { author: login, reasons: [team] })] }
+        await renderRouted(<ReviewQueuePanel />)
+        const dana = await screen.findByTestId(`queued-${DANA}`)
+        expect(within(dana).getByText(login)).toBeTruthy()
+        expect(within(dana).getByTestId('queued-reasons').textContent).toBe(team)
+        expect(dana.querySelector('img, b, script')).toBeNull()
+    })
+
     it('says why a failed read failed, and reads again', async () => {
         failing = true
         await renderRouted(<ReviewQueuePanel />, {

@@ -68,16 +68,19 @@ function QueueRows({ queue }: { queue: ReviewQueue }) {
 function QueueRow({ entry, rank }: { entry: QueuedPr; rank: number }) {
     return (
         <li className="flex flex-col gap-1 px-3 py-2.5 text-sm" data-testid={`queued-${entry.url}`}>
-            <div className="flex min-w-0 items-center gap-3">
-                <span className="w-5 shrink-0 readout text-xs text-muted-foreground">{rank}</span>
-                <PullRequestLink url={entry.url} />
-                {entry.author !== null && (
-                    <Tip fact="The PR's author, as canopy last read the PR">
-                        <span className="truncate font-mono text-xs text-muted-foreground">{entry.author}</span>
-                    </Tip>
-                )}
-                {entry.draft && <Chip word="draft" />}
-                <span className="ml-auto flex shrink-0 items-center gap-3">
+            {/* In a narrow window what canopy has of the PR takes a line of its own, under the PR's. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="flex max-w-full min-w-0 items-center gap-3">
+                    <span className="w-5 shrink-0 readout text-xs text-muted-foreground">{rank}</span>
+                    <PullRequestLink url={entry.url} />
+                    {entry.author !== null && (
+                        <Tip fact="The PR's author, as canopy last read the PR">
+                            <span className="truncate font-mono text-xs text-muted-foreground">{entry.author}</span>
+                        </Tip>
+                    )}
+                    {entry.draft && <Chip word="draft" />}
+                </span>
+                <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
                     {entry.waiting_since !== null && (
                         <span className="text-xs text-muted-foreground">
                             waiting <Age at={entry.waiting_since} />
@@ -86,7 +89,7 @@ function QueueRow({ entry, rank }: { entry: QueuedPr; rank: number }) {
                     <Reviewed entry={entry} />
                 </span>
             </div>
-            <p className="pl-8 text-xs text-muted-foreground" data-testid="queued-reasons">
+            <p className="pl-8 text-xs wrap-anywhere text-muted-foreground" data-testid="queued-reasons">
                 {entry.reasons.join('; ')}
             </p>
         </li>
@@ -101,7 +104,7 @@ function Reviewed({ entry }: { entry: QueuedPr }) {
     if (entry.review_id !== null) {
         const ended = entry.review_status !== 'running' && entry.review_status !== 'done'
         return (
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="flex flex-wrap items-center justify-end gap-1.5 text-xs text-muted-foreground">
                 <ReviewLink id={entry.review_id} />
                 {reviewSaid(entry)}
                 {ended && !entry.requested && <AskReview url={entry.url} />}
