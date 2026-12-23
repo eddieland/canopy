@@ -129,7 +129,7 @@ export const keys = {
     reportRuns: (query: ReportRunsQuery) => ['spend', 'breakdown', 'runs', query] as const,
     // Under the breakdowns' key too: a run's end, or a ticket's, may move a figure.
     reportInsights: (days: InsightDays | undefined) => ['spend', 'breakdown', 'insights', days ?? 'fitted'] as const,
-    // Under it too: a run's start may carry a change, and its end move a figure.
+    // Under it too: a tick may carry a change, and a run's end move a figure.
     reportChanges: ['spend', 'breakdown', 'changes'] as const,
     reportComparison: (at: string | undefined, days: InsightDays) =>
         ['spend', 'breakdown', 'compare', at ?? 'fitted', days] as const,

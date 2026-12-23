@@ -4,9 +4,9 @@ Reads only. The log holds what the journal's ticks recorded of the setup they ra
 that recorded any, so a change set back is a change too:
 
 - A setting, or the model a role or a chore asks for, each with both values. Only the keys `effective_config.kept`
-  takes are read back: numbers, switches, choices, the trusted reviewers, and the models. Text, commands, and paths,
-  which may carry a secret, are not shown even where a hand put them in the journal.
-- The model the overseer asked for, where no setting listed with it says so already.
+  takes are read back: numbers, switches, choices, the trusted reviewers, and the models. A key for text, a command, or
+  a path, which may carry a secret, is not shown even where a hand put it in the journal.
+- The model the overseer asked for, where its setting does not say so already.
 - The definitions snapshot the overseer loaded: its prompt, its model, or a setting that goes into it differs. The
   digest does not say which.
 
@@ -168,14 +168,16 @@ def _newest_settled(conn: sqlite3.Connection, now: datetime, days: int) -> date:
 
 # The window's changes, the newest first; those of one tick in the order their kinds are declared in.
 def _changes(conn: sqlite3.Connection, window: Span, now: datetime) -> list[Change]:
-    # What came before is looked for no further back than the log looks, so both lists say the same of a day.
+    # What came before is looked for as far back as the log looks, so both lists say the same of a day, and for a window
+    # from before the log's, as long before it.
     logged, _ = spend.window(now, LOG_DAYS + LOOKBACK)
-    floor = min(db.format_time(logged), window.since)
+    floor = min(db.format_time(logged), db.format_time(spend.midnight(window.first - timedelta(days=LOOKBACK))))
     set_to = list(_from_settings(conn, floor, window))
     named = {c.tick_id for c in set_to for s in c.settings if s.key == _OVERSEER_MODEL}
+    asked = _unnamed(conn, _changed(conn, "model", floor, window))
     found = [
         *set_to,
-        *(_own(ChangeKind.MODELS, tick) for tick in _changed(conn, "model", floor, window) if tick.id not in named),
+        *(_own(ChangeKind.MODELS, tick) for tick in asked if tick.id not in named),
         *(_own(ChangeKind.DEFINITIONS, tick) for tick in _changed(conn, "definitions_digest", floor, window)),
     ]
     kinds = list(ChangeKind)
@@ -190,6 +192,9 @@ class _Under(records.View):
     started_at: str
     now: str
     earlier: str
+    #: The digests of the settings the two ran under, where they recorded any.
+    config: str | None
+    earlier_config: str | None
 
 
 # The ticks of the window where `column` is not what the tick before had, those that recorded none aside. A dry run is
@@ -210,7 +215,8 @@ def _changed(
     since = records.fetch_value(conn, str, last) or window.since
     ran = (
         sql.select(
-            "id, started_at, {} AS now, lag({}) OVER (ORDER BY started_at, id) AS earlier",
+            "id, started_at, {} AS now, lag({}) OVER (ORDER BY started_at, id) AS earlier, "
+            "config_digest AS config, lag(config_digest) OVER (ORDER BY started_at, id) AS earlier_config",
             sql.name(column),
             sql.name(column),
         )
@@ -225,6 +231,16 @@ def _changed(
         .order_by("started_at, id")
         .all(conn)
     )
+
+
+# The ticks whose overseer asked for another model where the settings the two ran under do not say so. Where they do,
+# the change is the setting's, listed on the first tick that ran under it, which may have run no overseer.
+def _unnamed(conn: sqlite3.Connection, ticks: Sequence[_Under]) -> Iterable[_Under]:
+    kept = _kept(conn, {digest for t in ticks for digest in (t.config, t.earlier_config) if digest is not None})
+    for tick in ticks:
+        was, now = (kept.get(digest or "", {}).get(_OVERSEER_MODEL) for digest in (tick.earlier_config, tick.config))
+        if (was, now) != (tick.earlier, tick.now):
+            yield tick
 
 
 # The overseer's own model or snapshot, changed.

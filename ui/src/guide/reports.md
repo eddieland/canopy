@@ -788,8 +788,8 @@ It sets the 7, 14, or 30 days before a day against as many from that day on, and
 changed](#what-changed) by the same rules: 10 samples on both sides, a difference bigger than chance would make it,
 and big enough to care. Both sides are as long here, so a failure that only turned up after is tested like the rest. The
 top right holds the day and the window. Until you pick a day, it's the newest change with
-that many days behind it, since yesterday's change has nothing to show for itself yet. Pick one all the same and the
-page says how many days it has so far.
+that many days behind it, since yesterday's change has nothing to show for itself yet, or, when none is that old, the
+last days against those before them. Pick one all the same and the page says how many days it has so far.
 
 - **Before and after**: what moved, in sentences, then every figure: both sides with the counts that open [the runs
   behind them](#the-runs-behind-a-figure), the difference, and whether it **moved**. A share's difference is in

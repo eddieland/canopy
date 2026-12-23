@@ -614,7 +614,7 @@ def report_insights(
 def report_changes(backend: BackendDep) -> ChangesReport:
     """What changed of the workspace's setup over the last year: settings, models, and definitions, the newest first.
 
-    Each names the tick or run that first carried it. A setting is one of those `canopy config show` lists, or a
+    Each names the tick that first ran under it. A setting is one of those `canopy config show` lists, or a
     model: the journal records no text, command, or path of the config, so no change to one is here.
     """
     return backend.heavy_read(("changes",), lambda ctx: setup_change_views.changes_report(backend, ctx))

@@ -33,8 +33,8 @@ interface ChangesSearch {
 
 // What the page shows on every visit, on its title's hover: its description is the comparison's one line.
 const HELP = [
-    'What changed of the workspace: its settings, the models its agents ask for, and their definitions, as the ticks',
-    'and runs that first carried each recorded it. And the figures of the days before a day against as many from it',
+    "What changed of the workspace: its settings, the models its agents ask for, and the overseer's definitions, as",
+    'the tick that first ran under each recorded it. And the figures of the days before a day against as many from it',
     'on, with the runs behind each. Pick any day, or press one in the log.',
 ].join(' ')
 

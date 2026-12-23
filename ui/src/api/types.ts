@@ -724,7 +724,7 @@ export type InsightDays = 7 | 14 | 30
 export type ChangesReport = Schemas['ChangesReport']
 /** The figures of the days before a day against those from it on, and what changed in either. */
 export type ComparisonReport = Schemas['ComparisonReport']
-/** One change of the workspace's setup, and the tick or run that first carried it. */
+/** One change of the workspace's setup, and the tick that first ran under it. */
 export type SetupChange = Schemas['SetupChange']
 /** A setting a tick ran under with another value than the tick before it. */
 export type SettingChange = Schemas['SettingChange']

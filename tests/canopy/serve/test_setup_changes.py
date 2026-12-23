@@ -185,6 +185,20 @@ def test_the_overseer_s_model_and_snapshot_change_each_time_they_differ_from_the
     ]
 
 
+def test_an_overseer_s_model_set_on_a_tick_that_ran_none_is_told_once(conn: sqlite3.Connection) -> None:
+    """On the tick that first ran under the setting, not again on the next whose overseer asked for it."""
+    opus, sonnet = ({"runtime": {"models": {"overseer": model}}} for model in (OPUS, SONNET))
+    ticked(conn, at(1), opus, model=OPUS)
+    idle = ticked(conn, at(3), sonnet)
+    ticked(conn, at(5), sonnet, model=SONNET)
+    # One the setting does not name is still told: canopy asked for another than it was set to.
+    other = ticked(conn, at(6), sonnet, model=OPUS)
+    assert [(c.tick_id, c.before, list(c.settings)) for c in logged(conn)] == [
+        (other, SONNET, []),
+        (idle, None, [SettingChange("runtime.models.overseer", OPUS, SONNET)]),
+    ]
+
+
 def test_runs_whose_snapshots_and_models_differ_under_one_setup_are_no_change(conn: sqlite3.Connection) -> None:
     """Each kind of run has a digest of its own, and a ticket's own model another."""
     ticked(conn, at(1), digest="overseer", model=OPUS)
@@ -213,6 +227,14 @@ def test_what_a_change_is_from_is_read_before_the_days_and_a_change_there_is_not
     inside = ticked(conn, at(10), {"capacity": {"max_workers": 3}})
     found = setup_changes.comparison(conn, NOW, date(2026, 11, 10), 7)
     assert [(c.tick_id, c.settings[0].before) for c in found.changes] == [(inside, "2")]
+
+
+def test_days_from_before_the_log_have_their_first_change_too(conn: sqlite3.Connection) -> None:
+    """What it is a change from is looked for before those days, as it is before the log's."""
+    ticked(conn, at(1, month=1), {"capacity": {"max_workers": 1}})
+    inside = ticked(conn, at(20, month=1), {"capacity": {"max_workers": 2}})
+    found = setup_changes.comparison(conn, NOW.replace(year=2027), date(2026, 1, 25), 7)
+    assert [c.tick_id for c in found.changes] == [inside]
 
 
 def test_a_comparison_s_sides_meet_at_the_day_s_first_moment(conn: sqlite3.Connection) -> None:
