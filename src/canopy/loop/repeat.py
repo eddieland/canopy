@@ -10,7 +10,7 @@ operator's acts since the last tick read the journal end the wait early (DESIGN 
 `canopy reply`; a ticket started or stopped; attempts or reviews granted; a notice to workers set or cleared. With idle
 pacing on, a run ending after the tick read the journal does too. A config reload does not: it applies at the wait's
 next step and leaves its deadline as it was. Nothing but the operator asking for a tick now, with `TICK_NOW_KEY` on a
-terminal or from the web UI (`tick_now`), starts a tick sooner than `loop.min_gap_minutes` after the last one ended:
+terminal or from the web UI (`tick_now`), starts a tick sooner than `loop.min_gap_minutes` after the last one started:
 not a gate, not an early wake. A deferred start waits the same way before the first tick, from when the loop started.
 Each tick's row records whether it was idle and what ended the wait before it (`ticks.idle`, `ticks.woken_by`), so
 spend can be split by what it bought (ROADMAP M33).
@@ -63,6 +63,7 @@ from canopy.core import config, connector_runs, db, notice, pause, records
 from canopy.core.vocab import ConnectorRunStatus
 from canopy.infra import lock, logs, procs, resources
 from canopy.loop import (
+    carried,
     flush,
     loop_view,
     models,
@@ -380,7 +381,7 @@ class _Polls:
     indexer: sessions.Indexer | None = None
     #: Whether the loop is a dry run, whose polls record no operator message (D036).
     dry_run: bool = False
-    #: When the connectors last ran, a tick's or a poll's, on `clock`.
+    #: When the connectors last began to run, a tick's or a poll's, on `clock`.
     last: float = 0.0
     #: What a tick would record and list, read as the latest tick ended: what a whole poll is compared with. None
     #: before the first tick, or when reading it raised.
@@ -392,19 +393,29 @@ class _Polls:
     #: When the sinks were last delivered to, by a tick or between ticks (`flush`), on `clock`.
     delivered: float = 0.0
 
-    def ticked(self, outcome: tick.Outcome) -> float:
+    def ticked(self, outcome: tick.Outcome, *, started: float, begun: str) -> float:
         """Note that the tick that ended with `outcome` has just ended, and read what it left for the polls after it.
 
-        It ran the connectors, unless its reconcile failed, so the next poll waits; one that took every source's read
-        from a poll ran none, so the next poll is due from that poll's (DESIGN §6). Whether it read every source whole
-        is where the polls go on from, and what a tick would record and list now is what they are compared with.
+        It started at `started`, on `clock`, which is `begun` on the journal's clock. The next poll is due from when it
+        began to read the sources, as from when a poll did, however long the tick went on after (DESIGN §6). One that
+        took every source's read from a poll ran none, so the next poll is due from that poll's; one that read nothing,
+        as when its reconcile failed, has the next poll wait from its end. Whether it read every source whole is where
+        the polls go on from, and what a tick would record and list now is what they are compared with. One that found
+        another's lock held did none of it, so after an earlier tick the polls go on as they were, a wake in hand too.
 
         Returns:
             The time, on `clock`.
         """
         ctx = self.settings.ctx
         now = self.delivered = self.clock()
-        if outcome.tick_id is None or not connector_runs.ran_none(ctx.conn, outcome.tick_id):
+        if outcome.status == "lock_busy" and self.seen is not None:
+            return now
+        read = None if outcome.tick_id is None else connector_runs.read_began(ctx.conn, outcome.tick_id)
+        if read is not None:
+            into = (db.parse_time(read) - db.parse_time(begun)).total_seconds()
+            # Within the tick, whatever the wall's clock did meanwhile.
+            self.last = min(max(started, started + into), now)
+        elif outcome.tick_id is None or not connector_runs.ran_none(ctx.conn, outcome.tick_id):
             self.last = now
         if self.backlog is not None:
             self.backlog.ticked()
@@ -533,6 +544,8 @@ def _ticks(
         indexer=None if dry_run else sessions.Indexer(clock, log),
         dry_run=dry_run,
     )
+    # What the latest tick that took the lock had heard, for `_early`: the newest operator message, and its two times.
+    heard: tuple[int, str, str | None] | None = None
     while not stop.requested:
         settings.apply()
         ctx, pace = settings.ctx, settings.pace
@@ -548,7 +561,7 @@ def _ticks(
                 outcome = _tick(ctx, dry_run=dry_run, woken_by=woken_by, ui=settings.ui, log=log)
         finally:
             settings.reload.ticking = False
-        ended = polls.ticked(outcome)
+        ended = polls.ticked(outcome, started=started, begun=begun)
         if keys is not None:
             # Keys pressed during the tick are dropped, all but a pause, which holds the next tick.
             _toggle_pause(ctx, keys(), log)
@@ -557,11 +570,14 @@ def _ticks(
         idle = pacing.idle(ctx, outcome, woken_by=woken_by)
         # Measured for the prompt, not acted on (ROADMAP M28): what the tick changed with nothing new to see.
         churn = pacing.churn(ctx, outcome, before)
-        idle_count = pacing.count(ctx, outcome, idle_count, idle=idle, on=pace.on)
+        repeated = outcome.tick_id is not None and carried.carried_in(ctx.conn, outcome.tick_id)
+        idle_count = pacing.count(ctx, outcome, idle_count, idle=idle, on=pace.on, carried=repeated)
         if outcome.tick_id is not None:
             db.set_tick_loop(ctx.conn, outcome.tick_id, idle=idle, woken_by=woken_by)
         last = max_ticks is not None and statuses.total() >= max_ticks
-        wait = None if last or stop.requested else _wait_after(ctx, pace, idle_count)
+        # Past already when the tick took longer than the gap: what is in hand by then starts the next at once.
+        earliest = started + _gap_seconds(ctx)
+        wait = None if last or stop.requested else _wait_after(ctx, pace, idle_count, left=earliest - ended)
         # The derivation in shadow, against what the overseer did (DESIGN §30): measured, never acted on.
         derived = phases.tally(ctx.conn, outcome.tick_id) if outcome.tick_id is not None else Counter[phases.Verdict]()
         _log_wait(outcome, wait, idle=idle, idle_count=idle_count, churn=churn, derived=derived)
@@ -578,11 +594,10 @@ def _ticks(
         )
         if wait is None:
             break
-        # The operator's starts, stops, and grants after the tick read the journal wake the wait, or after it began if
-        # it read nothing. With idle pacing on, a run that ends after the tick read the journal wakes it too.
-        read = pacing.read_at(ctx, outcome)
-        since = read or begun
-        read_at = read if pace.on else None
+        # A tick that found another's lock held took nothing up: what came in before it still wakes the wait after it.
+        if outcome.status != "lock_busy" or heard is None:
+            heard = _heard(ctx, outcome, seen, begun, idle_pacing=pace.on)
+        newest, since, read_at = heard
 
         woken = _wait(
             console,
@@ -591,15 +606,35 @@ def _ticks(
             ended + wait,
             sleep=sleep,
             clock=clock,
-            wake=functools.partial(_early, settings, polls, seen, since, read_at),
-            earliest=ended + _gap_seconds(ctx),
+            wake=functools.partial(_early, settings, polls, newest, since, read_at),
+            earliest=earliest,
             keys=keys,
             asked=settings.asked.take,
             log=log,
             each_step=polls.step,
         )
-        _log_woken(console, log, woken, seen=seen, since=since, read_at=read_at)
+        _log_woken(console, log, woken, seen=newest, since=since, read_at=read_at)
         woken_by = woken or ("gate" if wait < pace.after(idle_count) else "timer")
+
+
+def _heard(
+    ctx: Context,
+    outcome: tick.Outcome,
+    seen: int,
+    begun: str,
+    *,
+    idle_pacing: bool,
+) -> tuple[int, str, str | None]:
+    """What the tick that ended with `outcome` had heard, for `_early`: all that comes after it wakes the wait.
+
+    The operator's starts, stops, and grants after the tick read the journal wake it, or after `begun`, when the tick
+    began, if it read nothing. With `idle_pacing`, a run that ends after the tick read the journal wakes it too.
+
+    Returns:
+        The newest operator message, `seen`, then the time for the operator's acts, and that for the runs' ends.
+    """
+    read = pacing.read_at(ctx, outcome)
+    return seen, read or begun, read if idle_pacing else None
 
 
 def _early(settings: _Settings, polls: _Polls, seen: int, since: str, read_at: str | None) -> Woken | None:
@@ -643,17 +678,19 @@ def _log_wait(
     )
 
 
-def _wait_after(ctx: Context, pace: pacing.Pace, idle_count: int) -> float:
-    """Seconds to wait after a tick ends: `pacing`'s, but at least `loop.min_gap_minutes`.
+def _wait_after(ctx: Context, pace: pacing.Pace, idle_count: int, *, left: float) -> float:
+    """Seconds to wait after a tick ends: `pacing`'s, but at least what the tick left of `loop.min_gap_minutes`.
+
+    `left` is that, negative after a tick longer than the gap.
 
     Returns:
-        The longer of `pacing.wait` and the gap.
+        The longer of the two, never negative: `pacing` waits for no gate already open.
     """
-    return max(pacing.wait(ctx, pace, idle_count, datetime.now(UTC)), _gap_seconds(ctx))
+    return max(pacing.wait(ctx, pace, idle_count, datetime.now(UTC)), left)
 
 
 def _gap_seconds(ctx: Context) -> float:
-    """The least time from one tick's end to the next's start, or from the loop's start to its first tick.
+    """The least time from one tick's start to the next's, or from the loop's start to its first tick.
 
     Returns:
         The gap in seconds.
@@ -885,17 +922,20 @@ def _wait(
     message or a run ending runs the next tick sooner. `TICK_NOW_KEY` among `keys()`, or `asked()` saying the web UI
     asked for a tick, ends it at once, with no floor: the operator asked for this tick, as they could with
     `canopy tick`. While the loop is paused, the wait does not end at its deadline but holds until the pause is lifted;
-    `PAUSE_KEY` pauses and resumes. `each_step` runs first at every step, as a reload does.
+    `PAUSE_KEY` pauses and resumes. `each_step`, a reload and between ticks a poll, runs at every step but the one that
+    finds the wait's time come: the tick reads the sources itself, or takes the newest poll's read, so a poll started
+    then would only hold it up.
 
     Returns:
         What ended the wait early, if anything did.
     """
-    woken: Woken | None = None
     # The line before the wait, a tick's or the loop's first, says whether it began paused; a log notes each change.
     was = pause.paused(ctx.conn)
+    # What is in hand as the wait begins, before a step can start a poll: once `earliest` has passed, the tick is due.
+    if (woken := wake()) is not None:
+        deadline = min(deadline, max(earliest, clock()))
     with Live(console=console, transient=True, auto_refresh=False) as live:
         while not stop.requested:
-            each_step()
             pressed = keys() if keys is not None else ""
             _toggle_pause(ctx, pressed, log)
             if loop_view.TICK_NOW_KEY in pressed.lower():
@@ -907,12 +947,15 @@ def _wait(
             if (held is None) != (was is None) and not console.is_terminal:
                 loop_view.record_pause(console, held)
             was = held
-            remaining = deadline - clock()
-            if remaining <= 0 and held is None:
+            if held is None and clock() >= deadline:
                 break
+            each_step()
             if woken is None and (woken := wake()) is not None:
                 deadline = min(deadline, max(earliest, clock()))
                 continue
+            remaining = deadline - clock()
+            if remaining <= 0 and held is None:
+                continue  # the step took what was left of the wait
             shown = (
                 loop_view.held(held, keys=keys is not None)
                 if held

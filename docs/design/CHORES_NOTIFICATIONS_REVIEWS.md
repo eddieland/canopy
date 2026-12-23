@@ -282,9 +282,9 @@ past the per-PR limit and grants (§22), the daily limit, review capacity, or `m
 dry run checks the same (D036). With `review.settle_minutes`, a head is reviewed only once it has been the PR's head
 that long, so a PR pushed to often is reviewed once it goes quiet.
 
-The state block carries review limits, running reviews, open requests, settling heads, and the recent outcomes of the
-PRs the overseer may act on. With `agent_prs` on, §7 puts `review_pending` and `review_findings` (D089) before
-`green_unreviewed`, which a clean review or a PR at its limit moves on to; a review never counts toward
+The state block carries review limits, running reviews, open requests, settling heads, and the latest review of each PR
+the overseer may act on, however long ago it ran. With `agent_prs` on, §7 puts `review_pending` and `review_findings`
+(D089) before `green_unreviewed`, which a clean review or a PR at its limit moves on to; a review never counts toward
 `changes_requested`. A `resume` carries only its ticket's own findings neither dismissed nor held, each persona's under
 `[personas] reviewers` (§31), and a prompt override that drops them fails to render. Other PRs the overseer only
 reviews, or records why one waits. `review_failed` and `review_limit` are attention items; findings are not.
@@ -358,10 +358,9 @@ PR's text: rendered as text, never served as a file.
 
 ### Scoring the reviewer
 
-`canopy review eval` scores the reviewer on the operator's cases: PRs at a commit, each with a confirmed bug or known
-clean, each reviewed as a PR's first review. The score gates nothing, and the journal holds nothing of an eval, so none
-reaches a worker, a draft, or attention. A case authorizes a review as `review.query` does, so only the operator runs
-one, never in a tick or a run. Rejected: review runs for an eval, which would count against PRs' limits and make drafts.
+`canopy review eval` scores the reviewer on PRs whose bugs are known and PRs known to be clean, each reviewed as a PR's
+first review (§48). A case authorizes a review as `review.query` does, so only the operator runs one, never in a tick or
+a run, and nothing of an eval reaches a worker, a draft, or attention.
 
 ### Open
 

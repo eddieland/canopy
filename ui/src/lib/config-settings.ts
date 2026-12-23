@@ -454,7 +454,7 @@ export const CONFIG_GROUPS: ConfigGroup[] = [
         keys: [
             { name: 'loop.interval_minutes', label: 'Time between ticks', unit: 'min', part: 'Pace' },
             { name: 'loop.idle_max_minutes', label: 'Longest wait when idle', unit: 'min' },
-            { name: 'loop.min_gap_minutes', label: 'Shortest gap between two ticks', unit: 'min' },
+            { name: 'loop.min_gap_minutes', label: 'Shortest gap between tick starts', unit: 'min' },
             { name: 'tracker.query_every_minutes', label: 'Shortest gap between tracker queries', unit: 'min' },
             { name: 'connect.every_minutes', label: 'Time between connector polls', unit: 'min' },
             { name: 'connect.max_age_minutes', label: 'Age at which an observation is stale', unit: 'min' },

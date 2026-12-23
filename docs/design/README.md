@@ -140,6 +140,12 @@ not go in the middle of the sequence.
 - [Explorations](EXPLORATIONS.md): a question the operator opens for canopy to research in rounds, the brief it
   keeps and revises, and when it speaks up.
   - [47. Explorations](EXPLORATIONS.md#47-explorations)
+- [Whether a change helped](EVALS.md): the cases, runs, statistics, and budget that say whether a new model, prompt, or
+  persona made an agent better.
+  - [48. Whether a change helped](EVALS.md#48-whether-a-change-helped)
+- [Derisking briefs](BRIEFS.md): ten minutes' reading on a project the operator does not know, written by an agent
+  that can only read, each claim held to its source.
+  - [49. Derisking briefs](BRIEFS.md#49-derisking-briefs)
 
 ## 1. Problem
 
@@ -216,6 +222,7 @@ canopy (harness, Python)
   chores/      the operator's recurring chores (§19)
   notify/      notification sinks (§20)
   reviews/     adversarial reviews of PRs (§21)
+  briefs/      derisking briefs of a repository, for the operator alone (§49)
   memory/      agent memory's feature (§28): proposals' expiry and its attention items
   setup/       canopy init, the sandbox's setup, and workspace sync (§18, §24)
   core/        what every feature shares: config, the Context, the journal and its typed rows, vocabularies, contracts,
