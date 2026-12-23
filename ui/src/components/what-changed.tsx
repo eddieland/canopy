@@ -18,6 +18,7 @@ import {
     detailPage,
     evidenceOfSome,
     figureHint,
+    figureKey,
     figureName,
     INSIGHT_WINDOWS,
     insightDays,
@@ -142,11 +143,6 @@ function Changes({ report }: { report: InsightsReport }) {
             </Collapsible>
         </div>
     )
-}
-
-/** What tells one figure from the rest: what it is of, and for a failure, what it said. */
-export function figureKey({ metric, kind, reason, status, note }: Insight): string {
-    return [metric, kind, reason, status, note].join('|')
 }
 
 /** What a figure is of, with how it counts on its tip; of a failure, what the harness said of it below. */

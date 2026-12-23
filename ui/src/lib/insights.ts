@@ -86,6 +86,11 @@ export function figureName({ metric, kind, reason }: Pick<Insight, 'metric' | 'k
     }
 }
 
+/** What tells one figure from the rest: what it is of, and for a failure, what it said. */
+export function figureKey({ metric, kind, reason, status, note }: Insight): string {
+    return [metric, kind, reason, status, note].join('|')
+}
+
 /** What a figure counts and how, on its name's tip. */
 export function figureHint({ metric, kind }: Pick<Insight, 'metric' | 'kind'>): string {
     switch (metric) {
@@ -169,6 +174,7 @@ export function valueText(
     }
 }
 
+/** A unit a span of time is told in: minutes, hours, or days. */
 export type Unit = 'm' | 'h' | 'd'
 
 const UNIT_HOURS: Record<Unit, number> = { m: 1 / 60, h: 1, d: 24 }

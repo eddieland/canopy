@@ -11,10 +11,10 @@ import type { ReportColumn } from '@/components/report-table'
 import { RunLink } from '@/components/run-link'
 import { TickLink } from '@/components/tick-link'
 import { Tipped } from '@/components/tip'
-import { figureKey, FigureName, Samples } from '@/components/what-changed'
+import { FigureName, Samples } from '@/components/what-changed'
 import { WindowToggle } from '@/components/window-toggle'
 import { counted } from '@/lib/descriptions'
-import { INSIGHT_WINDOWS, insightDays, insightSentence, ofVerdict, quietText, toneOf } from '@/lib/insights'
+import { figureKey, INSIGHT_WINDOWS, insightDays, insightSentence, ofVerdict, quietText, toneOf } from '@/lib/insights'
 import { dayOf, dayText } from '@/lib/sessions'
 import {
     changeKey,
