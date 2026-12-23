@@ -156,6 +156,21 @@ def _drop_attachments(slot: Path, log: logs.TickAdapter, fields: Mapping[str, ob
         log.warning("attachments' copies not removed", extra={**fields, "error": str(e)})
 
 
+def keep_objects(path: Path, log: logs.TickAdapter, fields: Mapping[str, object]) -> bool:
+    """Whether the object directory at `path` stays, as something is in it and a slot of its run is another's now.
+
+    A run's slot is tidied before it is returned, but one the operator returned was not, and may still name the
+    objects, as may a slot moved away whose path another has now. Nothing here can tell, so they stay for the operator.
+
+    Returns:
+        True if it stays, which the log says; False when it is empty or gone.
+    """
+    if not used(path):
+        return False
+    log.warning("run's object directory kept; its slot is another's now", extra={**fields, "objects": str(path)})
+    return True
+
+
 def remove_objects(path: Path, log: logs.TickAdapter) -> None:
     """Delete an object directory, never following a link in it."""
     try:

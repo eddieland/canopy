@@ -369,10 +369,14 @@ def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log
         if not tasks.close_run(ctx.conn, ctx.config, run.id, status, json.dumps({"harness": note}), head=None):
             # Its own `_task` closed it first, and returned its slot.
             return None
-        if pools.returned_before(ctx.pool_of(run.pool, run.repo), Path(run.slot_path), run.lease_id):
-            # `_task` returned its slot, and died before it closed the run. It may be another run's now.
+        # Again: a `_task` that started while this waited for the lock recorded its slot's `.git` file since.
+        run = tasks.get_run(ctx.conn, run.id) or run
+        if pools.held_by_another(ctx.pool_of(run.pool, run.repo), Path(run.slot_path), run.lease_id):
+            # `_task` returned its slot, and died before it closed the run, or the operator did.
             cards.remove_answers(starts.answers_dir(Path(run.log_path)))
-            tidy.remove_objects(starts.objects_dir(Path(run.log_path)), log)
+            objects = starts.objects_dir(Path(run.log_path))
+            if not tidy.keep_objects(objects, log, fields):
+                tidy.remove_objects(objects, log)
             returned = True
         else:
             # A report the worker wrote is kept however its run ended; why one was not is in the log alone.

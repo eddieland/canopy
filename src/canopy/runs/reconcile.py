@@ -351,13 +351,16 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
         cards.remove_answers(cards.answers_dir(ctx.state_dir, str(run.id)))
         objects = tidy.objects_dir(dispatch.runs_dir(ctx), run.id)
         tidied = True
+        # Again: a `_run` that started while this waited for the lock recorded each slot's `.git` file since.
+        slots = db.run_slots(ctx.conn, run.id)
         for slot in slots:
             where = {**fields, "slot": slot.slot_path, "repo": slot.repo}
             link = slot.git_link
             pool_ = ctx.pool_of(slot.pool, slot.repo)
-            if pools.returned_before(pool_, Path(slot.slot_path), slot.lease_id):
+            if pools.held_by_another(pool_, Path(slot.slot_path), slot.lease_id):
+                tidied = tidied and not tidy.keep_objects(objects, log, where)
                 returned.add(slot.lease_id)
-                outcomes.append("returned before")
+                outcomes.append("another's now")
                 continue
             if not tidy.tidy(
                 ctx.runner,

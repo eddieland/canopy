@@ -158,17 +158,22 @@ def holds(pool: Pool, lease_id: str) -> bool:
     return any(slot.lease_id == lease_id for slot in pool.status())
 
 
-def returned_before(pool: Pool, path: Path, lease_id: str) -> bool:
-    """Whether the slot at `path` went back to `pool` since lease `lease_id` held it, as `gone_back` says.
+def held_by_another(pool: Pool, path: Path, lease_id: str) -> bool:
+    """Whether the slot at `path` is someone else's now: `pool` lists it leased, and lease `lease_id` holds none there.
+
+    One the pool lists as free is nobody's, and one it does not list may still be the run's, moved or not mounted.
 
     Returns:
-        True if so, and it may be another's now; False when the pool cannot be read, as whatever is done in the slot
-        next will say.
+        True if so, and nothing in it may be touched; False when the pool cannot be read, as whatever is done in the
+        slot next will say.
     """
     try:
-        return gone_back(pool.status(), path, lease_id)
+        slots = pool.status()
     except PoolError:
         return False
+    if any(slot.lease_id == lease_id for slot in slots):
+        return False
+    return any(slot.path == path and bool(slot.lease_id or slot.lease_holder) for slot in slots)
 
 
 def gone_back(slots: Collection[Slot], path: Path, lease_id: str) -> bool:

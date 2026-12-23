@@ -463,7 +463,10 @@ def test_a_stop_kills_the_process_a_dispatch_spawned_as_it_waited(
     table: db.RunTable,
     start: Callable[[CanopyEnv], int],
 ) -> None:
-    """The stop read the run before it had a process; its slot must not go back with one at work in it."""
+    """The stop read the run before it had a process; its slot must not go back with one at work in it.
+
+    What that process recorded of the slot since is what the slot is tidied by.
+    """
     run_id = start(canopy_env)
     records.update(records.of_table(table)).set(pid=None).where("id = ?", run_id).run(conn)
     ctx = inline_context(canopy_env)
@@ -475,11 +478,18 @@ def test_a_stop_kills_the_process_a_dispatch_spawned_as_it_waited(
         if db.running_runs(conn, table):
             assert db.claim_run(conn, table, run_id, spawned)
             db.set_agent_pid(conn, table, run_id, agent)
+            if table == "runs":
+                db.set_slot_link(conn, run_id, "repo", b"gitdir: /recorded\n")
+            elif table == "task_runs":
+                tasks.set_git_link(conn, run_id, b"gitdir: /recorded\n")
+            else:
+                epic_runs.set_git_link(conn, run_id, "repo", b"gitdir: /recorded\n")
         return real_hold(path, wait=wait)
 
     with (
         mock.patch.object(lock, "hold", autospec=True, side_effect=dispatched),
         mock.patch.object(procs, "kill_group", autospec=True, return_value=True) as killed,
+        mock.patch.object(tidy, "tidy", autospec=True, return_value=True) as tidied,
     ):
         if table == "runs":
             assert halt.end(ctx, present(db.get_run(conn, run_id)), log)
@@ -488,6 +498,7 @@ def test_a_stop_kills_the_process_a_dispatch_spawned_as_it_waited(
         else:
             assert epic_runs.stop_now(ctx, present(epic_runs.get_run(conn, run_id)), log) is ending.Ending.ENDED
     assert [call.args[0] for call in killed.call_args_list] == [spawned, agent]
+    assert [call.kwargs["link"] for call in tidied.call_args_list] == [b"gitdir: /recorded\n"]
     assert db.running_runs(conn, table) == []
 
 
@@ -517,6 +528,41 @@ def test_a_dead_run_s_objects_stay_when_its_pool_lists_its_slot_no_more(
     reconcile.run(inline_context(canopy_env), logs.for_tick(None))
     assert db.running_runs(conn, table) == []
     assert (objects / "kept").exists()
+
+
+@pytest.mark.parametrize("leased_again", [False, True])
+@pytest.mark.parametrize(("table", "start"), LEASING)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_slot_the_operator_returned_untidied_keeps_what_it_needs(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+    *,
+    leased_again: bool,
+) -> None:
+    """Free, it is tidied before the run's objects go; someone else's, it is left alone, and the objects stay.
+
+    So does a slot made at the path of one moved away look, which may hold the only commits that name the objects.
+    """
+    start(canopy_env)
+    ctx = inline_context(canopy_env)
+    [row] = db.running_runs(conn, table)
+    [slot, *_] = dead_with_slots(canopy_env, conn, table)
+    objects = Path(row.log_path).with_suffix(".objects")
+    tidy.make_objects(objects)
+    (objects / "kept").touch()
+    path = Path(slot.slot_path)
+    pool_ = ctx.pool("repo")
+    pool_.return_slot(path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+    if leased_again:
+        assert pool_.lease_as("operator:PROJ-2").path == path
+
+    with mock.patch.object(tidy, "tidy", autospec=True, return_value=True) as tidied:
+        reconcile.run(ctx, logs.for_tick(None))
+    assert db.running_runs(conn, table) == []
+    assert (str(path) in {str(call.args[1]) for call in tidied.call_args_list}) is not leased_again
+    assert (objects / "kept").exists() is leased_again
 
 
 @pytest.mark.usefixtures("git_pool", "agent_log")
