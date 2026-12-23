@@ -6,8 +6,8 @@ harness moved and a refusal decide nothing; an item no tick acted on, and one a 
 the window is by the item's source time; and the report splits by local day or hour, and gives each item as data.
 
 A run a live tick started waits from the overseer's ask, its recorded run, to its start, counted by its kind, and the
-harness's own are counted but not timed; an event is timed on to the start of the first run its acting tick started on
-its ticket.
+harness's own are counted but not timed, and the ask from the start of the tick it was made in; an event is timed on to
+the start of the first run its acting tick started on its ticket.
 """
 
 from __future__ import annotations
@@ -478,6 +478,36 @@ def test_each_run_waits_from_the_overseers_ask_to_its_start(conn: sqlite3.Connec
         }
 
 
+def test_a_run_the_overseer_asked_for_is_timed_from_its_ticks_start_to_the_ask(conn: sqlite3.Connection) -> None:
+    """The leg before the ask, per kind of run: the tick's start to the ask; the harness's own have none."""
+    ticket(conn, "PROJ-1", PR)
+    base = NOW - timedelta(hours=2)
+    first = ticked(conn, at(base, 0), {})
+    started(conn, first, RunKind.RESUME, at(base, 95 / 60), ticket="PROJ-1", asked_at=at(base, 1.5))
+    started(conn, first, RecordedKind.REVIEW, at(base, 3), ticket="PROJ-1")
+    # Each ask is timed from its own tick's start.
+    second = ticked(conn, at(base, 10), {})
+    started(conn, second, RunKind.RESUME, at(base, 11), ticket="PROJ-1", asked_at=at(base, 10.5))
+    started(conn, second, RecordedKind.CHORE, at(base, 14), asked_at=at(base, 13))
+    found = latency.measure(conn, NOW, 7)
+    assert [(r.kind, r.tick_started_at, r.tick_ask, r.ask) for r in found.started] == [
+        ("resume", at(base, 0), 90.0, 5.0),
+        ("review", at(base, 0), None, None),
+        ("resume", at(base, 10), 30.0, 30.0),
+        ("chore", at(base, 10), 180.0, 60.0),
+    ]
+    assert found.runs_total is not None
+    assert {r.kind: (r.tick_ask_median, r.tick_ask_p90) for r in (*found.runs, found.runs_total)} == {
+        "resume": (60.0, 90.0),
+        "review": (None, None),
+        "chore": (180.0, 180.0),
+        "all": (90.0, 180.0),
+    }
+    as_json = found.runs_total.as_json()
+    assert (as_json["tick_ask_median_s"], as_json["tick_ask_p90_s"]) == (90.0, 180.0)
+    assert [r.as_json()["tick_ask_s"] for r in found.started] == [90.0, None, 30.0, 180.0]
+
+
 def test_an_event_is_timed_to_the_first_run_its_acting_tick_started_on_its_ticket(conn: sqlite3.Connection) -> None:
     """The acting tick's worker or review on the item's ticket, whichever started first; a later tick's run is not it.
 
@@ -519,6 +549,8 @@ def test_the_overseers_dispatch_is_timed_from_its_ask(scenario: Scenario) -> Non
     [run] = latency.measure(scenario.conn, datetime.now(UTC), 1).started
     assert (run.kind, run.ticket) == (RunKind.IMPLEMENT, "PROJ-1")
     assert run.asked_at is not None
+    assert run.tick_ask is not None
+    assert run.tick_ask >= 0
     assert run.ask is not None
     assert run.ask >= 0
 
@@ -563,15 +595,16 @@ def test_the_report_is_printed_as_a_table(conn: sqlite3.Connection) -> None:
         "",
         "Runs started over 7 days: how long each waited from its ask, and the events it answered from theirs.",
         "",
-        "run kind  runs  asked  ask median  ask p90  events  event median  event p90  from observed",
-        "resume       1      1         30s      30s       4         3m30s      3m30s          2m15s",
-        "chore        1      0           -        -       0             -          -              -",
-        "all          2      1         30s      30s       4         3m30s      3m30s          2m15s",
+        "run kind  runs  asked  tick to ask  ask median  ask p90  events  event median  event p90  from observed",
+        "resume       1      1          45s         30s      30s       4         3m30s      3m30s          2m15s",
+        "chore        1      0            -           -        -       0             -          -              -",
+        "all          2      1          45s         30s      30s       4         3m30s      3m30s          2m15s",
         "",
         "Latency runs from the item's time at its source; from observed, from when canopy first observed it.",
         "A check or status run has no source time: its latency is unknown, and the total's reads the other kinds.",
         "Backfilled: made before canopy read its kind, and first observed by its first read; in no other column.",
         "Asked: the runs the overseer asked for, timed from the ask; the harness's own record no ask.",
+        "Tick to ask: the median from the start of the tick a run was asked in to its ask.",
         "Events: those whose acting tick started a run of the kind on their ticket, timed to its start.",
     ]
 
@@ -637,6 +670,8 @@ def test_canopy_latency_prints_the_last_days(canopy_env: CanopyEnv, capsys: pyte
         "runs": 0,
         "asked": 0,
         "events": 0,
+        "tick_ask_median_s": None,
+        "tick_ask_p90_s": None,
         "ask_median_s": None,
         "ask_p90_s": None,
         "event_median_s": None,

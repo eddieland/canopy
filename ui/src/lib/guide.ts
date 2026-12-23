@@ -181,6 +181,7 @@ export const PAGE_GUIDES = {
     '/reports/trials': 'reports#the-trials-page',
     '/reports/skills': 'reports#the-skills-page',
     '/reports/tools': 'reports#the-tools-page',
+    '/reports/runs': 'reports#the-runs-behind-a-figure',
     '/memory': 'memory',
     '/search': 'overview#search',
     '/system': 'overview#system-resources',
