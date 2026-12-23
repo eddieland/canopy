@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import conversation, db, pools, records, sql
+from canopy.core import conversation, db, dead_runs, pools, records, sql
 from canopy.core.items import Item
 from canopy.core.vocab import PlanStatus, RunKind, RunStatus
 from canopy.infra import lock, procs
@@ -413,7 +413,7 @@ def release(ctx: Context, run: records.EpicRun, log: logs.TickAdapter) -> Releas
         link = slot.git_link
         path = Path(slot.slot_path)
         pool_ = ctx.pool_of(slot.pool, slot.repo)
-        if pools.gone_back(pool_, slot.lease_id):
+        if pools.returned_before(pool_, path, slot.lease_id):
             # Its own process returned it, and died before it closed the run. It may be another run's now.
             continue
         if not tidy.tidy(ctx.runner, path, link=link, base=slot.base_branch, objects=objects, log=log, fields=fields):
@@ -449,6 +449,7 @@ def _close(ctx: Context, run: records.EpicRun, status: RunStatus, note: str, log
     # A tick returns an ended run's slots, and leases them to others, under the same lock, so none of them changes hands
     # between the close and the last return. One its own process had returned already may be another run's now.
     with lock.hold(ctx.dispatch_lock_path, wait=True):
+        dead_runs.kill_started_since(ctx.conn, "epic_runs", run, log, fields)
         if not close_run(ctx.conn, run.id, status, json.dumps({"harness": note})):
             # Its own process closed it first, and returned its slots.
             return None

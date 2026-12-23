@@ -38,6 +38,7 @@ from canopy.core import (
     contract,
     conversation,
     db,
+    dead_runs,
     definitions,
     hostgit,
     plans,
@@ -364,10 +365,11 @@ def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log
     # A tick returns an ended run's slots, and leases them to others, under the same lock, so none of them changes hands
     # between the close and the last return. One its own process had returned already may be another run's now.
     with lock.hold(ctx.dispatch_lock_path, wait=True):
+        dead_runs.kill_started_since(ctx.conn, "task_runs", run, log, fields)
         if not tasks.close_run(ctx.conn, ctx.config, run.id, status, json.dumps({"harness": note}), head=None):
             # Its own `_task` closed it first, and returned its slot.
             return None
-        if pools.gone_back(ctx.pool_of(run.pool, run.repo), run.lease_id):
+        if pools.returned_before(ctx.pool_of(run.pool, run.repo), Path(run.slot_path), run.lease_id):
             # `_task` returned its slot, and died before it closed the run. It may be another run's now.
             cards.remove_answers(starts.answers_dir(Path(run.log_path)))
             tidy.remove_objects(starts.objects_dir(Path(run.log_path)), log)

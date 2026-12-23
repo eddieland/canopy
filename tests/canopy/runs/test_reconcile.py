@@ -1,5 +1,6 @@
 """Reconcile (DESIGN §6 step 3), harness attention items for runs (DESIGN §14), and live ticks end to end."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -18,7 +19,7 @@ from canopy.core import chore_runs, config, db, dead_runs, definitions, pools, r
 from canopy.core.vocab import RunStatus, StartStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention
-from canopy.runs import epic_runs, reconcile, task_starts, tasks, tidy
+from canopy.runs import ending, epic_runs, halt, reconcile, task_run, task_starts, tasks, tidy
 from tests.canopy.helpers import (
     DEAD_PID,
     READ_PR,
@@ -452,6 +453,70 @@ def test_a_slot_a_dead_run_had_returned_is_left_to_the_run_that_has_it_now(
     assert db.running_runs(conn, table) == []
     assert (path / tasks.REPORT).exists()
     assert "work.txt" in git("diff", "--cached", "--name-only", cwd=path)
+
+
+@pytest.mark.parametrize(("table", "start"), LEASING)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_stop_kills_the_process_a_dispatch_spawned_as_it_waited(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    """The stop read the run before it had a process; its slot must not go back with one at work in it."""
+    run_id = start(canopy_env)
+    records.update(records.of_table(table)).set(pid=None).where("id = ?", run_id).run(conn)
+    ctx = inline_context(canopy_env)
+    log = logs.for_tick(None)
+    real_hold = lock.hold
+    spawned, agent = 4_000_001, 4_000_002
+
+    def dispatched(path: Path, *, wait: bool) -> contextlib.AbstractContextManager[object]:
+        if db.running_runs(conn, table):
+            assert db.claim_run(conn, table, run_id, spawned)
+            db.set_agent_pid(conn, table, run_id, agent)
+        return real_hold(path, wait=wait)
+
+    with (
+        mock.patch.object(lock, "hold", autospec=True, side_effect=dispatched),
+        mock.patch.object(procs, "kill_group", autospec=True, return_value=True) as killed,
+    ):
+        if table == "runs":
+            assert halt.end(ctx, present(db.get_run(conn, run_id)), log)
+        elif table == "task_runs":
+            assert task_run.stop_now(ctx, present(tasks.get_run(conn, run_id)), log) is ending.Ending.ENDED
+        else:
+            assert epic_runs.stop_now(ctx, present(epic_runs.get_run(conn, run_id)), log) is ending.Ending.ENDED
+    assert [call.args[0] for call in killed.call_args_list] == [spawned, agent]
+    assert db.running_runs(conn, table) == []
+
+
+@pytest.mark.parametrize(("table", "start"), LEASING)
+@pytest.mark.usefixtures("git_pool", "agent_log")
+def test_a_dead_run_s_objects_stay_when_its_pool_lists_its_slot_no_more(
+    canopy_env: CanopyEnv,
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    """A slot on a volume not mounted was not returned, though treehouse forgets it, and only it names the commits."""
+    start(canopy_env)
+    [row] = db.running_runs(conn, table)
+    [slot, *_] = dead_with_slots(canopy_env, conn, table)
+    objects = Path(row.log_path).with_suffix(".objects")
+    tidy.make_objects(objects)
+    (objects / "kept").touch()
+    path = Path(slot.slot_path)
+    path.parent.rename(path.parent.with_name("moved"))
+    state = json.loads(treehouse_state.read_text())
+    for listed in state["pools"].values():
+        listed["slots"] = [s for s in listed["slots"] if s["path"] != str(path)]
+    treehouse_state.write_text(json.dumps(state))
+
+    reconcile.run(inline_context(canopy_env), logs.for_tick(None))
+    assert db.running_runs(conn, table) == []
+    assert (objects / "kept").exists()
 
 
 @pytest.mark.usefixtures("git_pool", "agent_log")

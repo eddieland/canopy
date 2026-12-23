@@ -19,7 +19,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, StrictBool, StrictI
 from canopy.infra import tracing
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from canopy.core.vocab import PoolKind
 
@@ -158,16 +158,29 @@ def holds(pool: Pool, lease_id: str) -> bool:
     return any(slot.lease_id == lease_id for slot in pool.status())
 
 
-def gone_back(pool: Pool, lease_id: str) -> bool:
-    """Whether lease `lease_id` is over, so the slot it held may be another's, as `holds` reads it.
+def returned_before(pool: Pool, path: Path, lease_id: str) -> bool:
+    """Whether the slot at `path` went back to `pool` since lease `lease_id` held it, as `gone_back` says.
 
     Returns:
-        True if so; False when the pool cannot be read, as whatever is done in the slot next will say.
+        True if so, and it may be another's now; False when the pool cannot be read, as whatever is done in the slot
+        next will say.
     """
     try:
-        return not holds(pool, lease_id)
+        return gone_back(pool.status(), path, lease_id)
     except PoolError:
         return False
+
+
+def gone_back(slots: Collection[Slot], path: Path, lease_id: str) -> bool:
+    """Whether the slot at `path` went back to its pool, which lists `slots`, since lease `lease_id` held it.
+
+    A slot the pool does not list is not one that went back: treehouse forgets one whose directory is gone, as when its
+    volume is not mounted or the operator moved it.
+
+    Returns:
+        True if the pool lists it, and nothing in the pool is under that lease.
+    """
+    return any(slot.path == path for slot in slots) and all(slot.lease_id != lease_id for slot in slots)
 
 
 def holder_for(key: str) -> str:

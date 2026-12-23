@@ -237,15 +237,16 @@ def _finish(
 ) -> None:
     """Finish closing `run`, which leased `slots`: remove what lies beside its log, its lifelock's file last.
 
-    Its objects go only once no slot is under a lease of its own; until then a slot may need them. A task's report is
-    kept from a slot only while the run's own lease holds it, since the slot may be another run's now. Slots are leased
-    under the dispatch lock, so it is held throughout. What cannot be read or removed is logged and left for the next
-    tick.
+    Its objects go only once every slot went back to its pool: until then a slot may need them, and for one the pool no
+    longer lists they stay, as it may hold the only commits that name them. A task's report is kept from a slot only
+    while the run's own lease holds it, since the slot may be another run's now. Slots are leased under the dispatch
+    lock, so it is held throughout. What cannot be read or removed is logged and left for the next tick.
     """
     log_path = Path(run.log_path)
     with lock.hold(ctx.dispatch_lock_path, wait=True):
         try:
-            held = [s for s in slots if pools.holds(ctx.pool_of(s.pool, s.repo), s.lease_id)]
+            listed = [(s, ctx.pool_of(s.pool, s.repo).status()) for s in slots]
+            held = [s for s, there in listed if any(s.lease_id == p.lease_id for p in there)]
             # A worker's and a task's run keep one beside their log.
             cards.remove_answers(log_path.with_suffix(".answers"))
             for slot in held:
@@ -253,7 +254,8 @@ def _finish(
                     if slot.report_sha256 is None:
                         task_run.keep_report(ctx, slot, log)
                     task_run.drop_report(slot, log)
-            ended = ended_slots.find(ctx, slots[0].lease_id) if slots and not held else None
+            back = all(pools.gone_back(there, Path(s.slot_path), s.lease_id) for s, there in listed)
+            ended = ended_slots.find(ctx, slots[0].lease_id) if slots and back else None
             if ended is not None:
                 ended_slots.remove_objects(ctx, ended, log)
         except (pools.PoolError, OSError) as e:
@@ -262,7 +264,7 @@ def _finish(
         procs.drop_lifelock(log_path)
     log.warning(
         "finished closing a run whose close was cut short",
-        extra={**fields, "still_leased": [s.slot_path for s in held]},
+        extra={**fields, "still_leased": [s.slot_path for s in held], "slots_back": back},
     )
 
 
@@ -341,6 +343,7 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
     # A tick returns an ended run's slots, and leases them to others, under the same lock, so none of them changes hands
     # between the close and the last return. One its own process had returned already may be another run's now.
     with lock.hold(ctx.dispatch_lock_path, wait=True):
+        dead_runs.kill_started_since(ctx.conn, "runs", run, log, fields)
         if not conversation.close_run(ctx.conn, ctx.config, run, status, json.dumps({"harness": note})):
             # A stop, a tick, or its own `_run` closed it first, and lets go of the rest.
             return returned
@@ -352,7 +355,7 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
             where = {**fields, "slot": slot.slot_path, "repo": slot.repo}
             link = slot.git_link
             pool_ = ctx.pool_of(slot.pool, slot.repo)
-            if pools.gone_back(pool_, slot.lease_id):
+            if pools.returned_before(pool_, Path(slot.slot_path), slot.lease_id):
                 returned.add(slot.lease_id)
                 outcomes.append("returned before")
                 continue
@@ -378,8 +381,8 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
             outcomes.append(outcome.value)
         if tidied:
             tidy.remove_objects(objects, log)
-    if dispatch.in_desk(run.kind, slots):
-        desks.remove(desks.path(ctx.workspace.root, run.ticket_key))
+        if dispatch.in_desk(run.kind, slots):
+            desks.remove(desks.path(ctx.workspace.root, run.ticket_key))
     # Last, so `_finish_closed_runs` finds a run whose close was cut short here.
     procs.drop_lifelock(Path(run.log_path))
     log.warning("run closed without its `_run`", extra={**fields, "status": status, "note": note, "returned": outcomes})
