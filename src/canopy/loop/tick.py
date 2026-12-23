@@ -353,7 +353,6 @@ def _render(
         c for c in chore_view.state_section(chore_view.states(ctx.conn, ctx.config, ctx.workspace), now) if c["when"]
     ]
     shown = [*(int(r.id) for r in running), *(r.id for r in last_runs.values())]
-    reviews = review_view.state_section(ctx.conn, ctx.config, now, taken=harness_reviews.taken(ctx.conn, tick_id))
     units = db.all_units(ctx.conn)
     # What each cursor names, so a live read of a stale subject can tell what it passed (DESIGN §35).
     cursors = [
@@ -361,6 +360,15 @@ def _render(
         *(c for us in units.values() for u in us for c in (u.review_cursor, u.ci_cursor)),
     ]
     observed = observations.section(ctx, tick_id, now, tickets, decided=decided)
+    # The PRs the overseer may ask to review: its tickets', and those `review_prs` names (DESIGN §21).
+    ours = [u.pr_url for t in tickets for u in units.get(t.key, []) if u.pr_url is not None]
+    reviews = review_view.state_section(
+        ctx.conn,
+        ctx.config,
+        now,
+        taken=harness_reviews.taken(ctx.conn, tick_id),
+        acted_on=[*ours, *(p["url"] for p in observed.get("review_prs", []))],
+    )
     built = state.build(
         ctx.config,
         ctx.repo_root,
@@ -519,8 +527,11 @@ def _locked(ctx: Context, *, dry_run: bool, woken_by: WokenBy | None) -> Outcome
     applied = db.migrate(ctx.conn, resources.migrations_dir())
     abandoned = db.abandon_unfinished_ticks(ctx.conn)
     overseer_runs.close_abandoned(ctx.conn)
+    # A run a dead tick started before it could record the decision is recorded now; one it recorded and did not start
+    # is never started: this tick decides again (DESIGN §40).
+    spawns.settle(ctx)
+    # After it, so the decisions it recorded are counted.
     run_metrics.abandoned(ctx.conn, abandoned)
-    # A run a dead tick recorded and did not start is never started: this tick decides again (DESIGN §40).
     unstarted = recorded_runs.close_unstarted(ctx.conn)
     # The settings and the tick that names them are kept together: a tick that fails to start keeps neither.
     with db.transaction(ctx.conn):

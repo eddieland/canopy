@@ -679,6 +679,25 @@
         'title': 'Artifacts',
         'type': 'object',
       }),
+      'brief': dict({
+        'additionalProperties': False,
+        'description': 'The `[brief]` table: derisking briefs, which `canopy brief run` writes when the operator asks (DESIGN §49).',
+        'properties': dict({
+          'enabled': dict({
+            'default': False,
+            'title': 'Enabled',
+            'type': 'boolean',
+          }),
+          'timeout_minutes': dict({
+            'default': 45,
+            'minimum': 1,
+            'title': 'Timeout Minutes',
+            'type': 'integer',
+          }),
+        }),
+        'title': 'Brief',
+        'type': 'object',
+      }),
       'capacity': dict({
         'additionalProperties': False,
         'description': 'The `[capacity]` table.',
