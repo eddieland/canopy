@@ -5,20 +5,24 @@ code it was in.
 """
 
 import json
+import os
+import sqlite3
 import sys
 import tempfile
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
 from unittest import mock
 
 import pytest
 
-from canopy.core import db, dead_runs
+from canopy.core import conversation, db, dead_runs, recorded_runs
+from canopy.core.context import Context
 from canopy.infra import procs
 from canopy.loop import phases, tick
-from canopy.runs import dispatch, policy
+from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tidy, worker
 from canopy.runtime.implementation import Version
 from tests.soak import machine, plan
 from tests.soak.events import Event, Step
@@ -54,6 +58,47 @@ def test_a_tick_that_died_as_the_loop_was_paused_breaks_nothing(settings: Settin
     assert held.ok, str(held)
 
 
+def test_a_run_killed_beside_another_at_work_breaks_nothing(settings: Settings) -> None:
+    # The first run's process was forked as the second's lifelock was held here: it may not keep it held.
+    slow = Step((Event("worker", ("slow",)),))
+    held = machine.play([Step((FILES, FILES)), slow, Step((Event("kills", (1,)),)), Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_a_tick_interrupted_after_a_spawn_leaves_the_run_its_slot(settings: Settings) -> None:
+    slow = Step((Event("worker", ("slow",)), Event("late"), Event("interrupted")))
+    held = machine.play([Step((FILES, FILES)), slow, Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_a_run_whose_tick_was_killed_after_its_spawn_gets_its_decision(settings: Settings) -> None:
+    held = machine.play([Step((FILES,)), Step((Event("tick_dies", ("spawn",)),)), Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_a_slot_that_cannot_be_tidied_is_kept_and_raised_until_the_operator_puts_it_right(settings: Settings) -> None:
+    steps = [Step((FILES,)), Step((Event("untidy"),)), Step(), Step(), Step((Event("puts_right"),)), Step()]
+    held = machine.play(steps, settings)
+    assert held.ok, str(held)
+
+
+def test_a_run_whose_end_is_cut_short_once_its_row_is_closed_is_cleaned_up_after(settings: Settings) -> None:
+    steps = [
+        Step((FILES,)),
+        Step((Event("sandboxed"), Event("run_dies", ("pushed",)))),
+        Step((Event("tick_dies", ("closed",)),)),
+        Step((Event("overseer", ("idle",)),)),
+    ]
+    held = machine.play(steps, settings, settle=False)
+    assert held.ok, str(held)
+
+
+def test_sandboxed_workers_that_push_break_no_later_fetch(settings: Settings) -> None:
+    # What they pushed is in no object directory of the clone's, so no ref of the clone's may name it.
+    held = machine.play([Step((FILES, FILES)), Step((Event("sandboxed"),))], settings)
+    assert held.ok, str(held)
+
+
 def test_the_command_line_starts() -> None:
     """In a process of its own: here every module of canopy is imported already, whatever the machine imports first."""
     ran = procs.SubprocessRunner().run(
@@ -71,6 +116,20 @@ def test_a_plan_is_the_same_each_time_it_is_played(settings: Settings) -> None:
     assert plan.loads(plan.dumps(drawn)) == drawn
     first, second = (machine.play(drawn, settings, settle=False) for _ in range(2))
     assert first.story == second.story
+
+
+def test_the_world_ignores_the_canopy_run_it_is_played_in(settings: Settings) -> None:
+    """A canopy worker may run `make soak`, and its own variables name its run and its workspace."""
+    with mock.patch.dict(os.environ, {"CANOPY_RUN_ID": "7"}):
+        played = machine.play([Step((Event("files"),)), *[Step()] * 3], settings)
+    assert played.ok, played
+
+
+def test_no_trouble_asked_for_outlasts_the_plan(settings: Settings) -> None:
+    """Runs that were to fail and leave their slots untidy, and never started, do neither once all is well again."""
+    trouble = (Event("overseer", ("idle",)), Event("untidy"), Event("worker", ("fails",)))
+    played = machine.play([Step((*[Event("files")] * 5, *trouble))], settings)
+    assert played.ok, played
 
 
 def test_a_ticket_goes_from_filed_to_merged(settings: Settings) -> None:
@@ -140,6 +199,101 @@ def _ticks_not_abandoned() -> AbstractContextManager[Any]:
     return mock.patch.object(db, "abandon_unfinished_ticks", autospec=True, return_value=[])
 
 
+def _recorded_runs_left_open() -> AbstractContextManager[Any]:
+    return mock.patch.object(recorded_runs, "close_unstarted", autospec=True, return_value=0)
+
+
+def _dispatches_not_decided() -> AbstractContextManager[Any]:
+    real = db.record_decision
+
+    def record(conn: object, tick_id: object, key: object, action: str, *args: object, **kwargs: object) -> object:
+        # As a tick that starts a run and never says so.
+        return None if action.startswith("dispatch:") else real(conn, tick_id, key, action, *args, **kwargs)  # type: ignore[arg-type]
+
+    return mock.patch.object(db, "record_decision", autospec=True, side_effect=record)
+
+
+def _cursors_moved_at_the_ask() -> AbstractContextManager[Any]:
+    real = dispatch.record
+
+    def record(ctx: Context, **asked: Any) -> object:  # noqa: ANN401  (it takes what the real one does)
+        db.set_ticket(ctx.conn, asked["key"], ctx.repo, cursors=asked["request"]["cursors"])
+        return real(ctx, **asked)
+
+    return mock.patch.object(dispatch, "record", autospec=True, side_effect=record)
+
+
+def _no_report() -> AbstractContextManager[Any]:
+    return mock.patch.object(conversation, "run_messages", autospec=True, return_value=[])
+
+
+def _stop_forgotten() -> AbstractContextManager[Any]:
+    real = dead_runs.find
+
+    def find(conn: sqlite3.Connection, table: db.RunTable) -> list[Any]:
+        return [replace(r, stop_asked_at=None) if isinstance(r, db.ShownRun) else r for r in real(conn, table)]
+
+    return mock.patch.object(dead_runs, "find", autospec=True, side_effect=find)
+
+
+def _agents_left_at_work() -> AbstractContextManager[Any]:
+    return mock.patch.object(dead_runs, "kill_agent", autospec=True, return_value=None)
+
+
+def _lifelocks_left() -> AbstractContextManager[Any]:
+    return mock.patch.object(procs, "drop_lifelock", autospec=True, return_value=None)
+
+
+def _slots_thought_unheld() -> AbstractContextManager[Any]:
+    return mock.patch.object(db, "all_run_slots", autospec=True, return_value={})
+
+
+def _stale_leases_kept() -> AbstractContextManager[Any]:
+    # What is still leased, it says, is nothing: the tick goes on, and the slot is lost to the pool.
+    return mock.patch.object(reconcile, "_return_stale", autospec=True, return_value=([], []))
+
+
+def _kept_slots_returned() -> AbstractContextManager[Any]:
+    # As before a tick tidied the slot of an ended run: it returned it as it lay.
+    return mock.patch.object(ended_slots, "find", autospec=True, return_value=None)
+
+
+def _kept_slots_not_raised() -> AbstractContextManager[Any]:
+    return mock.patch.object(tick, "_record_pool_items", autospec=True, return_value=None)
+
+
+def _closed_twice() -> AbstractContextManager[Any]:
+    real = conversation.close_run
+
+    def close(conn: sqlite3.Connection, conf: object, run: db.ShownRun, *args: Any, **kwargs: Any) -> object:  # noqa: ANN401
+        # As one that lets a second close write over the first's end.
+        if run.id > 1:
+            conn.execute("UPDATE runs SET ended_at = ended_at || '+' WHERE id = 1")
+        return real(conn, conf, run, *args, **kwargs)  # type: ignore[arg-type]
+
+    return mock.patch.object(conversation, "close_run", autospec=True, side_effect=close)
+
+
+def _agent_pids_not_recorded() -> AbstractContextManager[Any]:
+    return mock.patch.object(db, "set_agent_pid", autospec=True, return_value=None)
+
+
+def _unpushed_work_passed() -> AbstractContextManager[Any]:
+    return mock.patch.object(checkpoint, "ensure_pushed", autospec=True, return_value=checkpoint.Pushed(""))
+
+
+def _slots_not_returned() -> AbstractContextManager[Any]:
+    return mock.patch.object(worker, "_return_slot", autospec=True, return_value=None)
+
+
+def _cut_ends_left() -> AbstractContextManager[Any]:
+    return mock.patch.object(reconcile, "_finish_closed_runs", autospec=True, return_value=None)
+
+
+def _slots_not_tidied() -> AbstractContextManager[Any]:
+    return mock.patch.object(tidy, "tidy", autospec=True, return_value=True)
+
+
 def _a_step_raises() -> AbstractContextManager[Any]:
     return mock.patch.object(phases, "derive", autospec=True, side_effect=ValueError("a bad row"))
 
@@ -195,6 +349,112 @@ SABOTAGED: Final = [
         "no_tick_is_left_running",
         id="dead ticks closed",
     ),
+    pytest.param(
+        _recorded_runs_left_open,
+        [Step((FILES,)), Step((Event("late"), Event("tick_dies", ("unspawned",)))), Step()],
+        "no_recorded_run_outlives_its_tick",
+        id="recorded runs closed with their tick",
+    ),
+    pytest.param(
+        _dispatches_not_decided,
+        [Step((FILES,)), Step()],
+        "every_run_has_its_decision",
+        id="a decision for each run",
+    ),
+    pytest.param(
+        _cursors_moved_at_the_ask,
+        [
+            Step((FILES,)),
+            Step((Event("worker", ("asks",)),)),
+            Step((Event("comments", (0, 0)), Event("late"), Event("tick_dies", ("unspawned",)))),
+        ],
+        "no_cursor_moves_alone",
+        id="cursors move with a run",
+    ),
+    pytest.param(
+        _no_report,
+        [Step((FILES,)), Step()],
+        "a_run_reports_once_as_it_ends",
+        id="a report for each ended run",
+    ),
+    pytest.param(
+        _closed_twice,
+        [Step((FILES,)), Step(), Step((FILES,)), Step()],
+        "a_run_reports_once_as_it_ends",
+        id="a closed run keeps its end",
+    ),
+    pytest.param(
+        _stop_forgotten,
+        [Step((FILES,)), Step((Event("worker", ("slow",)),)), Step((Event("ends", (0, "closing")),))],
+        "a_run_the_operator_ended_is_no_crash",
+        id="a stop that died",
+    ),
+    pytest.param(
+        _agents_left_at_work,
+        [Step((FILES,)), Step((Event("run_dies", ("working",)),)), Step()],
+        "a_closed_run_has_no_process",
+        id="an agent that outlives its run",
+    ),
+    pytest.param(
+        _lifelocks_left,
+        [Step((FILES,)), Step()],
+        "a_closed_run_leaves_no_files",
+        id="a run's files",
+    ),
+    pytest.param(
+        _slots_thought_unheld,
+        [Step((FILES,)), Step((Event("worker", ("slow",)),)), Step()],
+        "a_run_at_work_holds_its_slots",
+        id="a slot returned under its run",
+    ),
+    pytest.param(
+        _stale_leases_kept,
+        [Step((FILES,)), Step((Event("tick_dies", ("leased",)),)), Step()],
+        "no_slot_is_leaked",
+        id="a lease no run holds",
+    ),
+    pytest.param(
+        _slots_not_tidied,
+        [Step((FILES,)), Step((Event("sandboxed"),))],
+        "no_slot_goes_back_on_lost_objects",
+        id="a slot left on its run's own objects",
+    ),
+    pytest.param(
+        _kept_slots_returned,
+        [Step((FILES,)), Step((Event("untidy"),)), Step()],
+        "an_untidied_slot_is_kept",
+        id="a slot kept for the operator",
+    ),
+    pytest.param(
+        _kept_slots_not_raised,
+        [Step((FILES,)), Step((Event("untidy"),)), Step()],
+        "a_kept_slot_is_raised",
+        id="a kept slot the operator hears of",
+    ),
+    pytest.param(
+        _agent_pids_not_recorded,
+        [Step((FILES,)), Step((Event("run_dies", ("working",)),)), Step()],
+        "the_step_raised",
+        id="an agent whose pid canopy lost",
+    ),
+    pytest.param(
+        _unpushed_work_passed,
+        [Step((FILES,)), Step((Event("worker", ("forgets",)),)), Step()],
+        "work_reached_origin",
+        id="work left in its slot",
+    ),
+    pytest.param(
+        _slots_not_returned,
+        [Step((FILES,)), Step(), Step()],
+        "no_slot_is_leaked",
+        id="a slot a run never returned",
+    ),
+    pytest.param(
+        _cut_ends_left,
+        [Step((FILES,)), Step((Event("run_dies", ("pushed",)),)), Step((Event("tick_dies", ("closed",)),)), Step()],
+        "a_closed_run_leaves_no_files",
+        id="a close cut short",
+    ),
 ]
 
 
@@ -210,6 +470,24 @@ def test_the_machine_sees_a_guard_taken_out(
     with sabotage():
         broken = machine.play(steps, settings)
     assert caught_by in {v.invariant for v in broken.violations}, str(broken)
+
+
+#: The shortest plan that shows each open finding, by its issue. Fixed, its test passes, which fails it here: the
+#: invariant then joins the rest (`invariants.py`), and the plan the tests above.
+FINDINGS: Final = [
+    pytest.param(
+        2876,
+        [Step((FILES,)), Step((Event("worker", ("crashes",)), Event("tick_dies", ("spawn",)))), Step()],
+        id="a run that died with its tick, before it claimed its row, has no decision",
+    ),
+]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="an open finding")
+@pytest.mark.parametrize(("finding", "steps"), FINDINGS)
+def test_an_open_finding(finding: int, steps: list[Step], settings: Settings) -> None:
+    held = machine.play(steps, settings, settle=False, findings={finding})
+    assert held.ok, str(held)
 
 
 def test_a_failure_shrinks_to_the_steps_that_make_it(settings: Settings) -> None:

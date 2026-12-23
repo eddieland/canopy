@@ -65,7 +65,7 @@ RECENT_RUNS: Final = status_report.RECENT_RUNS
     type=click.IntRange(min=1),
     metavar="MINUTES",
     help=(
-        "Minutes to wait after each tick ends, kept on a reload; never less than loop.min_gap_minutes."
+        "Minutes to wait after each tick ends, kept on a reload; loop.min_gap_minutes still holds between tick starts."
         " Default: loop.interval_minutes."
     ),
 )

@@ -39,7 +39,10 @@ in order:
    cache it. After its fixed sections come the observations (§30): what the connectors last read of each ticket and
    its units, each fresh, stale, or unobserved. The overseer's prompt is its agent definition's system prompt (§13),
    not part of the block. The block lists the overseer's own open attention items with what each names, not their
-   detail, which may quote a comment, so none is recorded twice (§37).
+   detail, which may quote a comment, so none is recorded twice (§37). On a tick a change woke, the harness first
+   records the overseer's last `wait` again on each ticket nothing changed on, so the overseer is left what changed.
+   It repeats only a wait of an `ok` tick at most `loop.idle_max_minutes` old, while all the block would show of the
+   ticket and what it waits on, and what is free to start, is as it was then; a doubt leaves the ticket to the overseer.
 
 5. **Check the disk and the overseer's tools, then run the overseer.** If the state directory's or the workspace's
    filesystem has less than `loop.min_free_disk_mib` free, the tick records `attention:disk_low` and closes
@@ -96,7 +99,7 @@ Every kind of detached run shares this lifecycle and crash rule; a new kind join
 4. Print what the tick did and what the overseer cost (§13).
 5. Wait the configured interval, lengthened after idle ticks and ended at a gate (Idle pacing, below). An operator
    message (§22), a review request (§21), a run ending, or a poll that sees something new (below) ends the wait early,
-   but never sooner than `loop.min_gap_minutes` after the tick ended, which bounds how often the overseer runs. The
+   but never sooner than `loop.min_gap_minutes` after the tick started, which bounds how often the overseer runs. The
    operator can end the wait by hand. During the wait the loop polls the connectors (Ticks and polls, below).
 6. Repeat from 3 until the operator stops the loop or a set number of ticks has run.
 
@@ -146,7 +149,8 @@ operator did nothing. Rejected: idle as a tick that changed nothing, since recor
 any tick from counting (MEASUREMENTS 2026-10-14).
 
 After each idle tick in a row that ran the overseer the wait doubles, up to `loop.idle_max_minutes` and never below the
-base wait; one that ran none cost nothing and leaves the count as it was. The timer is the overseer's second look at
+base wait; one that ran none cost nothing and leaves the count as it was, unless it repeated a wait of the overseer's
+(step 4), which starts the count again as the overseer's run would have. The timer is the overseer's second look at
 what it was left and waited on, since the polls see the rest; its runs on a quiet queue then come cold (§40). Whatever
 pacing chose, the wait ends at the earliest harness gate ahead: the CI cooldown's end (§8), a chore coming due (§19), a
 PR head settling (§21), or a notice lapsing (§8); a gate already open sets no deadline, so it cannot make the loop

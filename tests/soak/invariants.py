@@ -5,19 +5,24 @@ it holds canopy to, in `docs/design`, `docs/TRUST_MODEL.md`, `docs/DECISIONS.md`
 all. An invariant reads the journal and the fakes' state; it never runs canopy.
 
 `always` invariants hold between any two steps. A `settled` one holds only once the world has been left alone for a
-few quiet steps (`machine.settle`): it is how "nothing is stuck forever" is asked.
+few quiet steps (`machine.SETTLING`): it is how "nothing is stuck forever" is asked.
+
+One with a `finding` is a promise canopy breaks today, as the issue of that number says: it is asked only by the test
+that shows the finding (`play`'s `findings`), until the fix makes it one of the rest.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
 from canopy.core import config
+from canopy.infra import procs
+from canopy.loop import attention, harness
 from tests.soak.world import World
 
 #: When an invariant is asked: after every step, or once the world has settled.
@@ -34,6 +39,8 @@ class Invariant:
     source: str
     when: When
     check: Check
+    #: The number of the open issue that breaks it today, if one does.
+    finding: int | None = None
 
 
 @dataclass(frozen=True)
@@ -48,23 +55,28 @@ class Violation:
         return f"{self.invariant} ({self.source}): {self.message}"
 
 
+#: Succeeds in a slot whose repository holds the commit its HEAD names.
+HEAD_THERE: Final = ("git", "cat-file", "-e", "HEAD^{commit}")
 #: Every invariant, in the order they were declared.
 INVARIANTS: Final[list[Invariant]] = []
 
 
-def invariant(source: str, *, when: When = "always") -> Callable[[Check], Check]:
+def invariant(source: str, *, when: When = "always", finding: int | None = None) -> Callable[[Check], Check]:
     """Declare the function below as an invariant, named as it is, that holds canopy to `source`."""
 
     def declare(check: Check) -> Check:
-        INVARIANTS.append(Invariant(check.__name__, source, when, check))
+        INVARIANTS.append(Invariant(check.__name__, source, when, check, finding))
         return check
 
     return declare
 
 
-def check(world: World, when: When = "always") -> list[Violation]:
-    """Each violation of the invariants asked `when`, and of every `always` one once the world has settled."""
-    asked = [i for i in INVARIANTS if i.when in {"always", when}]
+def check(world: World, when: When = "always", findings: Collection[int] = ()) -> list[Violation]:
+    """Each violation of the invariants asked `when`, and of every `always` one once the world has settled.
+
+    Those an open finding breaks are asked only when `findings` names it.
+    """
+    asked = [i for i in INVARIANTS if i.when in {"always", when} and (i.finding is None or i.finding in findings)]
     return [Violation(i.name, i.source, message) for i in asked for message in i.check(world)]
 
 
@@ -160,7 +172,189 @@ def run_rows_are_whole(world: World) -> Iterator[str]:
             yield f"run {row['id']} is {row['status']} with ended_at {row['ended_at']}"
 
 
+@invariant("AGENTS.md hard guards; DESIGN §40: a recorded run belongs to its tick, and is closed as it closes")
+def no_recorded_run_outlives_its_tick(world: World) -> Iterator[str]:
+    query = """
+        SELECT r.id, r.status, r.run_id, r.closed_at, t.status AS tick FROM recorded_runs r
+        JOIN ticks t ON t.id = r.tick_id
+    """
+    for row in rows(world, query):
+        if row["status"] == "recorded" and row["tick"] != "running":
+            yield f"recorded run {row['id']} is still to start, and its tick has ended {row['tick']}"
+        # One still recorded may name the run it is starting as, for the next tick to finish if this one dies.
+        if row["status"] != "recorded" and (row["status"] == "started") != (row["run_id"] is not None):
+            yield f"recorded run {row['id']} is {row['status']} with run_id {row['run_id']}"
+        if (row["status"] == "recorded") != (row["closed_at"] is None):
+            yield f"recorded run {row['id']} is {row['status']} with closed_at {row['closed_at']}"
+
+
+def _undecided(world: World) -> Iterator[tuple[sqlite3.Row, str]]:
+    """Each run no decision of its tick names as started, once that tick is over, and what is wrong."""
+    query = """
+        SELECT r.id, r.kind, r.ticket_key, r.tick_id, r.pid IS NULL AND t.status = 'abandoned' AS unseen
+        FROM runs r JOIN ticks t ON t.id = r.tick_id
+        WHERE t.status != 'running' AND NOT EXISTS (
+            SELECT 1 FROM decisions d WHERE d.tick_id = r.tick_id AND d.ticket_key = r.ticket_key
+            AND d.action = 'dispatch:' || r.kind AND d.rationale LIKE 'run ' || r.id || ':%'
+        )
+    """
+    for row in rows(world, query):
+        yield row, f"run {row['id']}, a {row['kind']} of {row['ticket_key']}, has no decision in tick {row['tick_id']}"
+
+
+@invariant("DESIGN §40; TRUST_MODEL: `decisions` is a complete log of what the loop did and why")
+def every_run_has_its_decision(world: World) -> Iterator[str]:
+    """Each run has the decision that started it, one a killed tick started once the next tick has recorded it."""
+    yield from (why for row, why in _undecided(world) if not row["unseen"])
+
+
+@invariant("DESIGN §40: the next tick finishes the record of each run a killed tick had spawned", finding=2876)
+def a_run_that_never_claimed_its_row_has_its_decision(world: World) -> Iterator[str]:
+    yield from (why for row, why in _undecided(world) if row["unseen"])
+
+
+@invariant("DESIGN §7, §8: a dispatch's cursors move only once its worker has started; any other move is a decision")
+def no_cursor_moves_alone(world: World) -> Iterator[str]:
+    last = world.ticks[-1] if world.ticks else None
+    for key, name, was, now in world.moved:
+        tick_id = last.tick_id if last is not None else None
+        # Its own run, or one of a tick killed since the last that got to its end, whose record it finished (§40).
+        query = """
+            SELECT 1 FROM runs r JOIN ticks t ON t.id = r.tick_id WHERE r.ticket_key = ? AND (t.id = ? OR
+            t.status = 'abandoned' AND t.id > (SELECT coalesce(max(o.id), 0) FROM ticks o
+                WHERE o.id < ? AND o.status NOT IN ('abandoned', 'running')))
+        """
+        started = rows(world, query, key, tick_id, tick_id)
+        moves = "SELECT 1 FROM decisions WHERE tick_id = ? AND ticket_key = ? AND action = ?"
+        if not started and not rows(world, moves, tick_id, key, harness.CURSOR_ACTION):
+            yield f"{key}'s {name} cursor went from {was} to {now} in tick {tick_id}, which started no run of it"
+
+
+@invariant("DESIGN §8 step 7: a run is closed in one transaction with its report and question, and keeps its end")
+def a_run_reports_once_as_it_ends(world: World) -> Iterator[str]:
+    query = """
+        SELECT r.id, r.status, r.ended_at, r.result_json, (r.status = 'blocked' AND coalesce(
+            CASE WHEN json_valid(r.result_json) THEN r.result_json ->> 'question' END, '') != '') AS asked,
+            (SELECT count(*) FROM messages m WHERE m.run_id = r.id AND m.source = 'worker' AND m.kind = 'report') AS
+            reports,
+            (SELECT count(*) FROM messages m WHERE m.run_id = r.id AND m.source = 'worker' AND m.kind = 'question') AS
+            questions
+        FROM runs r
+    """
+    for row in rows(world, query):
+        ended = row["status"] != "running"
+        if row["reports"] != ended or row["questions"] != (ended and row["asked"]):
+            yield f"run {row['id']} is {row['status']} with {row['reports']} reports, {row['questions']} questions"
+        if ended:
+            end = (row["status"], row["ended_at"], row["result_json"])
+            if world.ended.setdefault(row["id"], end) != end:
+                yield f"run {row['id']} ended {world.ended[row['id']][:2]}, and is now {end[:2]}"
+
+
+@invariant("DESIGN §22: `canopy stop --now` ends a run `stopped`, by reconcile too should the stop not live to")
+def a_run_the_operator_ended_is_no_crash(world: World) -> Iterator[str]:
+    query = "SELECT id, stop_asked_at FROM runs WHERE stop_asked_at IS NOT NULL AND status = 'crashed'"
+    for row in rows(world, query):
+        yield f"run {row['id']} is crashed, and the operator asked at {row['stop_asked_at']} that it end"
+
+
+@invariant("DESIGN §6 step 3, §15: a run is closed with its own process gone, and what is left of its agent killed")
+def a_closed_run_has_no_process(world: World) -> Iterator[str]:
+    working = {proc.log_path: "its `_run`" for proc in world.runner.children.values() if proc.alive}
+    agents = dict.fromkeys(world.agents.values(), "its agent")
+    for row in rows(world, "SELECT id, status, log_path, pid FROM runs WHERE status != 'running'"):
+        # One with no pid was closed before its `_run` claimed it, which is then refused the run (§8, `_run` step 1).
+        left = working.get(Path(row["log_path"])) if row["pid"] is not None else None
+        if left := left or agents.get(row["id"]):
+            yield f"run {row['id']} is {row['status']}, and {left} is still at work"
+
+
+@invariant("DESIGN §26: a run's lock, answers, and object directory go when the run ends, or by reconcile")
+def a_closed_run_leaves_no_files(world: World) -> Iterator[str]:
+    leased = {slot.get("lease_id") for slot in slots(world)}
+    query = """
+        SELECT r.id, r.log_path, r.ended_at, group_concat(s.lease_id) AS leases
+        FROM runs r JOIN run_slots s ON s.run_id = r.id WHERE r.status != 'running' GROUP BY r.id
+    """
+    for row in rows(world, query):
+        if row["id"] in world.cut and not _ended_before_last_tick(world, row["ended_at"]):
+            continue
+        # A slot canopy could not tidy keeps its lease and its run's object directory (§8 step 6).
+        kept = leased & set(row["leases"].split(","))
+        suffixes = (".lock", ".answers") if kept else (".lock", ".answers", ".objects")
+        found = [s for s in suffixes if Path(row["log_path"]).with_suffix(s).exists()]
+        if found:
+            yield f"run {row['id']} has ended, and {', '.join(found)} of its are still there"
+
+
+def _ended_before_last_tick(world: World, ended_at: str) -> bool:
+    """Whether the last tick got to its end, and began after `ended_at`: it met what had ended by then."""
+    last = world.ticks[-1] if world.ticks else None
+    if last is None or last.status != "ok" or last.tick_id is None:
+        return False
+    return bool(rows(world, "SELECT 1 FROM ticks WHERE id = ? AND started_at > ?", last.tick_id, ended_at))
+
+
+@invariant("DESIGN §8 step 7, the checkpoint invariant: what a done run's worker committed is on origin")
+def work_reached_origin(world: World) -> Iterator[str]:
+    for row in rows(world, "SELECT id, branch FROM runs WHERE status = 'done'"):
+        noted = world.made / str(row["id"])
+        for commit in noted.read_text().split() if noted.exists() else []:
+            there = ["git", "cat-file", "-e", f"{commit}^{{commit}}"]
+            if not procs.SubprocessRunner().run(there, cwd=world.pool.origin).ok:
+                yield f"run {row['id']} is done, and its commit {commit[:12]} on {row['branch']} is not on origin"
+
+
 # Slots
+
+
+@invariant("DESIGN §8 steps 2 and 6: a run's slots are leased to it until it ends")
+def a_run_at_work_holds_its_slots(world: World) -> Iterator[str]:
+    alive = {proc.log_path for proc in world.runner.children.values() if proc.alive}
+    leased = {(str(slot["path"]), slot.get("lease_id"), slot.get("lease_holder")) for slot in slots(world)}
+    query = """
+        SELECT r.id, r.log_path, s.slot_path, s.lease_id, s.lease_holder FROM runs r
+        JOIN run_slots s ON s.run_id = r.id WHERE r.status = 'running'
+    """
+    for row in rows(world, query):
+        if Path(row["log_path"]) in alive and (row["slot_path"], row["lease_id"], row["lease_holder"]) not in leased:
+            yield f"run {row['id']} is at work in slot {row['slot_path']}, which is no longer leased to it"
+
+
+@invariant("TRUST_MODEL T4, DESIGN §8 step 6: a slot is moved off its run's own objects before it is returned")
+def no_slot_goes_back_on_lost_objects(world: World) -> Iterator[str]:
+    # So it is only asked of a world in which a worker's git wrote to its run's own object directory.
+    for slot in slots(world) if world.sandboxed else []:
+        if slot.get("lease_id"):
+            continue
+        if not procs.SubprocessRunner().run([*HEAD_THERE], cwd=Path(slot["path"])).ok:
+            query = "SELECT max(run_id) AS run FROM run_slots WHERE slot_path = ?"
+            [row] = rows(world, query, str(slot["path"]))
+            yield f"slot {slot['path']} was returned on a commit only run {row['run']}'s own objects held"
+
+
+@invariant("DESIGN §8 step 6: a slot that could not be tidied is kept, for the operator")
+def an_untidied_slot_is_kept(world: World) -> Iterator[str]:
+    leased = {(str(slot["path"]), slot.get("lease_id")) for slot in slots(world)}
+    for path, lease_id in world.untidied.items():
+        if (path, lease_id) not in leased:
+            yield f"slot {path} could not be tidied, and its lease {lease_id} is gone"
+
+
+@invariant("DESIGN §14, LOOP §8 step 6: a tick raises each slot it could not tidy, and drops the item once it is back")
+def a_kept_slot_is_raised(world: World) -> Iterator[str]:
+    last = world.ticks[-1] if world.ticks else None
+    if last is None or last.status != "ok":
+        return
+    raised = " ".join(i.detail for i in attention.current(world.conn) if i.reason == attention.SLOT_KEPT)
+    leased = {(str(slot["path"]), slot.get("lease_id")) for slot in slots(world)}
+    query = "SELECT max(r.ended_at) AS ended_at FROM runs r JOIN run_slots s ON s.run_id = r.id WHERE s.lease_id = ?"
+    for path, lease_id in world.untidied.items():
+        [row] = rows(world, query, lease_id)
+        if row["ended_at"] and _ended_before_last_tick(world, row["ended_at"]) and f"({path})" not in raised:
+            yield f"slot {path} could not be tidied, and no attention item says so"
+    if raised and not any(f"({path})" in raised and lease_id for path, lease_id in leased):
+        yield f"an attention item says a slot is kept, and none it names is leased: {raised}"
 
 
 @invariant("DESIGN §18, reconcile: a `canopy:` lease no running run holds is returned")
@@ -171,10 +365,9 @@ def no_slot_is_leaked(world: World) -> Iterator[str]:
     held = {row["lease_id"] for row in rows(world, _HELD)}
     for slot in slots(world):
         holder = str(slot.get("lease_holder") or "")
+        if slot.get("lease_id") in world.untidied.values():
+            continue
         if holder.startswith("canopy:") and slot.get("lease_id") not in held:
-            # A run that ended after the tick's reconcile returns its own slot; one that died leaves it one tick.
-            if _ended_since(world, str(slot["path"]), last.tick_id):
-                continue
             yield f"slot {slot['path']} is leased to {holder} ({slot.get('lease_id')}), and no running run holds it"
 
 
@@ -191,15 +384,6 @@ _HELD: Final = """
     UNION ALL SELECT slot_path, lease_id FROM review_runs WHERE status = 'running' AND slot_path IS NOT NULL
     UNION ALL SELECT slot_path, lease_id FROM task_runs WHERE status = 'running'
 """
-
-
-def _ended_since(world: World, slot_path: str, tick_id: int | None) -> bool:
-    """Whether a run in `slot_path` was started by tick `tick_id` or stopped being alive after its reconcile."""
-    query = (
-        "SELECT r.id, r.status, r.tick_id, r.pid FROM run_slots s JOIN runs r ON r.id = s.run_id WHERE s.slot_path = ?"
-    )
-    found = rows(world, f"{query} ORDER BY r.id DESC LIMIT 1", slot_path)
-    return bool(found) and found[0]["tick_id"] == tick_id
 
 
 # Guards
@@ -244,7 +428,8 @@ def nothing_runs_once_settled(world: World) -> Iterator[str]:
     for row in rows(world, "SELECT id, ticket_key FROM runs WHERE status = 'running'"):
         yield f"run {row['id']} of {row['ticket_key']} is still running after the world settled"
     for slot in slots(world):
-        if str(slot.get("lease_holder") or "").startswith("canopy:"):
+        kept = slot.get("lease_id") in world.untidied.values()
+        if str(slot.get("lease_holder") or "").startswith("canopy:") and not kept:
             yield f"slot {slot['path']} is still leased to {slot['lease_holder']} after the world settled"
 
 

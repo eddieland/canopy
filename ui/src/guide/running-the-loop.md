@@ -10,8 +10,8 @@ runs. Before trusting it with real work, try `canopy loop --dry-run --ticks 1`: 
 nothing is dispatched.
 
 - `--dry-run` makes every tick a dry run.
-- `--every MINUTES` waits that long after each tick instead of `loop.interval_minutes`, but never less than
-  `loop.min_gap_minutes`. A config reload keeps it.
+- `--every MINUTES` waits that long after each tick instead of `loop.interval_minutes`, though no tick starts sooner
+  than `loop.min_gap_minutes` after the last one started. A config reload keeps it.
 - `--ticks N` stops after N ticks.
 - `--defer MINUTES` waits that long before the first tick.
 - `--no-serve` serves no web UI, whatever `serve.enabled` says.

@@ -1,17 +1,21 @@
-"""What the overseer was shown of each ticket it waited on, as a digest (issue #2709).
+"""The harness repeats the overseer's `wait` on a ticket nothing changed on, on a tick a change woke (issue #2709).
 
 Most of what the overseer decides is the `wait` it recorded a tick before, on a ticket nothing has changed on. To tell
 such a ticket from one that changed, each live tick that closes `ok` keeps, for each ticket its overseer waited on, a
-digest of what the state block showed of it, and of what a wait can hang on besides. Two ticks whose digests of a
-ticket are the same put the same question to the overseer. Nothing reads what is kept yet: no decision rests on it.
+digest of what the state block showed of it, and of what a wait can hang on besides (`remember`). Two ticks whose
+digests of a ticket are the same put the same question to the overseer, so on a tick a change woke the harness records
+the wait again and lists the overseer the rest (`decide`). It repeats only the overseer's own wait, no longer than
+`loop.idle_max_minutes` after it, and starts nothing. A tick no change woke, the timer's among them, lists everything:
+it is the overseer's second look at what it waited on (DESIGN §6). Whatever is in doubt is listed too.
 
 A digest holds the ticket's part of the block, as a run given it alone would read it (`state.subject_part`), and the
 same part of each ticket it waits on; what the whole block says of the workspace, the policy, and the notices; whether
 a worker and a review are free to start, and a slot in each repository, whoever holds them; the runs the operator
 granted it; and the settings and the definitions the overseer runs under. It leaves out only when each thing was read,
-which every tick changes. A ticket the block shows something stale of, or whose blocker it does not show, has none:
-what it waits on is not all there to compare. Nor has one whose closed blocker's PR has not merged under
-`policy.stacking` `never`: it waits for that merge (DESIGN §10), and the block shows no PR of a closed ticket.
+which every tick changes. A ticket the block shows something stale of, whose blocker it does not show, or whose PR no
+check has reported on has none: what it waits on is not all there to compare. Nor has one whose closed blocker's PR has
+not merged under `policy.stacking` `never`: it waits for that merge (DESIGN §10), and the block shows no PR of a closed
+ticket.
 """
 
 from __future__ import annotations
@@ -23,12 +27,12 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, assert_never, cast
 
-from canopy.core import db, definitions, pool, recorded_runs, records, review_runs, sql
+from canopy.core import db, definitions, observe, pool, recorded_runs, records, review_runs, sql
 from canopy.core.items import ACTION_PREFIX
 from canopy.core.vocab import Decider, PrState, RunStatus, TicketState
-from canopy.loop import harness_reviews
+from canopy.loop import harness_reviews, pacing
 from canopy.loop.state import SUBJECT_KEYS, subject_part
 from canopy.runs import epic_runs, policy
 
@@ -40,14 +44,17 @@ if TYPE_CHECKING:
     from canopy.core.context import Context
     from canopy.loop.observations import TicketObservation
     from canopy.loop.state import OverseerState
+    from canopy.loop.tick import WokenBy
 
 #: The keys of the block that no digest holds, at any depth: when a thing was last read or seen, which moves with every
 #: read of the same thing, and the day's count of reviews, which `Room` holds as whether one more may start.
 _MOVING: Final = frozenset({"observed_at", "last_seen_at", "started_last_24h"})
 #: The keys of the whole block that name the tick, not the world.
 _OF_THE_TICK: Final = frozenset({"tick_id", "now", "dry_run"})
-#: The overseer's decision this keeps.
+#: The overseer's decision this keeps, and repeats.
 _WAIT: Final = "wait"
+#: How the reason of a wait the harness repeats starts.
+_UNCHANGED: Final = "unchanged: "
 #: How the decision that a run asked for did not start begins, before the guard that turned it down.
 _REFUSED: Final = "refused:"
 
@@ -83,7 +90,7 @@ def shown(ctx: Context, tick_id: int, state: OverseerState) -> Shown:
     Args:
         ctx: The tick's context.
         tick_id: The tick, whose settings and harness's dispatches to come the digests hold.
-        state: The block's JSON, as built, before any ticket is left out of it for having a digest that stands.
+        state: The block's JSON, as built, before any ticket is left out of it as carried.
 
     Returns:
         Their digests, and the room there was.
@@ -127,6 +134,64 @@ def shown(ctx: Context, tick_id: int, state: OverseerState) -> Shown:
         digests[key] = hashlib.sha256(json.dumps(_still(whole), sort_keys=True).encode()).hexdigest()
         waits_on[key] = waited_on
     return Shown(digests, waits_on, room, read_at)
+
+
+def decide(ctx: Context, tick_id: int, block: Shown, *, woken_by: WokenBy | None, now: datetime) -> list[str]:
+    """Record the overseer's `wait` again, as the harness's, on each ticket in `block` nothing changed on since it.
+
+    Call it on a live tick, once its state block is built and before its overseer runs, and build the block again when
+    it carried any. The overseer's own row is kept as it is, so how long a wait is repeated counts from the overseer's.
+
+    Args:
+        ctx: The tick's context.
+        tick_id: The tick.
+        block: What its block shows.
+        woken_by: What started it; only a tick a change woke carries a wait.
+        now: When its block was built.
+
+    Returns:
+        The tickets it carried, by key.
+    """
+    if not _a_change_woke(woken_by):
+        return []
+    conn = ctx.conn
+    oldest = now - timedelta(minutes=ctx.config.loop.idle_max_minutes)
+    standing = [
+        row
+        for row in records.select(records.OverseerWait).order_by("ticket_key").all(conn)
+        if block.digests.get(row.ticket_key) == row.digest and db.parse_time(row.decided_at) > oldest
+    ]
+    opened = {tick: _gate_opened(ctx, tick, now) for tick in {row.tick_id for row in standing}}
+    blocking = _blocking(conn) if standing else frozenset[str]()
+    carried: list[str] = []
+    with db.transaction(conn):
+        for row in standing:
+            key = row.ticket_key
+            # A later tick's overseer may have decided otherwise about it, in one that failed.
+            later = records.select(records.Decision).where(
+                "ticket_key = ? AND decider = ? AND tick_id > ?",
+                key,
+                Decider.OVERSEER,
+                row.tick_id,
+            )
+            if opened[row.tick_id] or key in blocking or _stacked_on(conn, key) or later.exists(conn):
+                continue
+            why = f"{_UNCHANGED}nothing about it has changed since the overseer's wait in tick {row.tick_id}"
+            db.record_decision(conn, tick_id, key, _WAIT, why, decider=Decider.HARNESS)
+            carried.append(key)
+    return carried
+
+
+def carried_in(conn: sqlite3.Connection, tick_id: int) -> bool:
+    """Whether the harness repeated a wait of the overseer's in tick `tick_id`.
+
+    Returns:
+        True if it repeated any.
+    """
+    return any(
+        d.decider is Decider.HARNESS and d.action == _WAIT and (d.rationale or "").startswith(_UNCHANGED)
+        for d in db.decisions_for_tick(conn, tick_id)
+    )
 
 
 def remember(ctx: Context, tick_id: int, block: Shown) -> None:
@@ -201,6 +266,53 @@ def _slots_free(ctx: Context, state: OverseerState, room: Room) -> dict[str, boo
 
 def _pool_size(ctx: Context, repo: str) -> int:
     return ctx.config.capacity.slots_for(repo) or pool.MAX_SLOTS
+
+
+def _a_change_woke(woken_by: WokenBy | None) -> bool:
+    match woken_by:
+        case "message" | "starts" | "grant" | "task" | "request" | "notice" | "run" | "poll":
+            return True
+        # The operator asked for a tick, or ran one by hand, which looks at everything, as the loop's own times do.
+        case "key" | "web" | "start" | "timer" | "gate" | None:
+            return False
+        case _:
+            assert_never(woken_by)
+
+
+def _gate_opened(ctx: Context, tick_id: int, now: datetime) -> bool:
+    """Whether a harness gate, such as a cooldown's end, has opened since tick `tick_id` read the journal (§6).
+
+    Returns:
+        True when one has, or when the tick never said when it read.
+    """
+    tick = db.get_tick(ctx.conn, tick_id)
+    if tick is None or tick.read_at is None:
+        return True
+    opens = pacing.gate(ctx, db.parse_time(tick.read_at))
+    return opens is not None and opens <= now
+
+
+def _blocking(conn: sqlite3.Connection) -> frozenset[str]:
+    """The tickets that block an open one, as the tracker last said: the overseer's look at one is about the other too.
+
+    Returns:
+        Their keys.
+    """
+    seen = records.select(records.ObservedTicket).where("state = ?", TicketState.OPEN).all(conn)
+    return frozenset(b for t in seen for b in observe.blockers_of(t))
+
+
+def _stacked_on(conn: sqlite3.Connection, key: str) -> bool:
+    """Whether an open PR targets a branch of ticket `key`'s, as one stacked on it does (§10).
+
+    Returns:
+        True when one does.
+    """
+    branches = [u.branch for u in db.units(conn, key) if u.branch is not None]
+    if not branches:
+        return False
+    query = records.select(records.ObservedPr).where("state = ?", PrState.OPEN).where_in("base_ref", branches)
+    return query.exists(conn)
 
 
 def _tickets_named(text: str, tickets: Iterable[str]) -> frozenset[str]:
@@ -316,7 +428,8 @@ class _Parts:
 
         Returns:
             Their keys; None when the block does not show `key`, or one of them, whole and fresh, so a change could go
-            unseen, or a closed blocker still blocks it.
+            unseen, when a closed blocker still blocks it, and when no check has reported at a PR's head, since how
+            long none has is itself the news.
         """
         seen = self._fresh(key)
         if seen is None:
@@ -326,6 +439,9 @@ class _Parts:
         found = {b["key"] for b in seen.get("blockers", []) if b["state"] == TicketState.OPEN}
         for unit in seen.get("units", []):
             pr = unit.get("pr")
+            checks = unit.get("checks")
+            if pr is not None and (checks is None or not any(checks.values())):
+                return None
             if pr is None or (pr["base"] is not None and not pr["base"].startswith(self.prefix)):
                 continue
             owners = {t["key"] for t in self.state["tickets"] if pr["base"] in {t["branch"], *_branches(t["units"])}}

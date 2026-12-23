@@ -101,17 +101,19 @@ def idle(ctx: Context, outcome: tick.Outcome, *, woken_by: tick.WokenBy | None =
     ) and _nothing_since(ctx, previous.read_at, previous.message_id)
 
 
-def count(ctx: Context, outcome: tick.Outcome, idle_count: int, *, idle: bool, on: bool) -> int:
+def count(ctx: Context, outcome: tick.Outcome, idle_count: int, *, idle: bool, on: bool, carried: bool = False) -> int:
     """The idle ticks in a row after the tick that ended with `outcome`, `idle` or not, from `idle_count` before it.
 
     Idle pacing paces only the overseer's runs (DESIGN §39): an `ok` tick that ran none cost nothing and leaves the
     count as it was. Any other tick adds one when it was idle with pacing `on`, and starts the count again otherwise, a
-    tick halted before its overseer among them, as one that failed does.
+    tick halted before its overseer among them, as one that failed does. So does an `ok` tick that ran none and
+    repeated a wait of the overseer's (`carried`): the overseer would have run on what woke it, and its second look at
+    that wait comes no later for the harness having answered.
 
     Returns:
         The count.
     """
-    if outcome.status == TickStatus.OK and outcome.tick_id is not None:
+    if outcome.status == TickStatus.OK and outcome.tick_id is not None and not carried:
         row = db.get_tick(ctx.conn, outcome.tick_id)
         if row is not None and row.overseer_ran == 0:
             return idle_count
