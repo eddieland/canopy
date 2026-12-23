@@ -1239,6 +1239,8 @@ def loops(
     ) -> tick.Outcome:
         started.append(clock.now / 60)
         outcome = ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        if outcome.tick_id is None:
+            started.pop()  # It found the lock held, and has no row.
         clock.now += tick_seconds
         return outcome
 

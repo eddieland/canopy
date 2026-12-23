@@ -152,7 +152,8 @@ LIMITS: Final = (
     ),
     (
         "the event happens at one of two chosen moments, not at any moment as a live one does, and canopy's limits in "
-        "whole seconds or minutes (connect.reuse_poll_seconds, connect.max_age_minutes) are not scaled"
+        "whole seconds or minutes (connect.reuse_poll_seconds, connect.max_age_minutes) are not scaled; a run let go "
+        "behind a tick takes a moment to end, and may end past it when the tick is short"
     ),
     (
         "the fake overseer decides every ticket it is listed and nothing else: what a prompt has it do, or leave out, "

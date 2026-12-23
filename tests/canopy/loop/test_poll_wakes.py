@@ -16,6 +16,7 @@ import pytest
 
 from canopy.core import connector_runs, db
 from canopy.core.vocab import Decider, TickStatus
+from canopy.infra import lock
 from canopy.loop import tick
 from tests.canopy.helpers import DRAFTS_PR, KEY, LABEL, waits
 from tests.canopy.scenario_helpers import dispatches, loops, pushes
@@ -39,7 +40,7 @@ SOURCES: Final = {
         "github": {"kind": "vcs", "cmd": "connector github", "timeout_minutes": 1},
     },
 }
-#: Ticks thirty minutes apart, idle pacing off, and at least five minutes between one's end and the next's start.
+#: Ticks thirty minutes apart, idle pacing off, and at least five minutes from one's start to the next's.
 PACE: Final = {"interval_minutes": 30, "idle_max_minutes": 30, "min_gap_minutes": 5}
 #: An authorized replier's comment on KEY.
 REPLY: Final[dict[str, object]] = {
@@ -305,6 +306,44 @@ def test_what_came_in_during_a_tick_longer_than_the_gap_starts_the_next_before_a
     # A poll is due too, two minutes after the tick's read, and would hold the reply for as long as it takes.
     assert looped.woken_by == ["start", "message"]
     assert (looped.polled, looped.started) == ([], [0, 2.5])
+
+
+@pytest.mark.parametrize("act", ["reply", "change"])
+def test_what_a_tick_found_the_lock_held_for_still_starts_the_one_after(
+    scenario: Scenario,
+    polled: Path,
+    act: str,
+) -> None:
+    """A `canopy tick` by hand holds the lock as the loop's second tick, started for `act`, comes to it."""
+    scenario.configures(loop={"min_gap_minutes": 1})
+    tracker_shows(polled, labeled())
+    ran = tick.run
+    came: list[tick.WokenBy | None] = []
+
+    def second_finds_the_lock_held(
+        ctx: Context,
+        *,
+        dry_run: bool,
+        woken_by: tick.WokenBy | None = None,
+        ui: str | None = None,
+    ) -> tick.Outcome:
+        came.append(woken_by)
+        if len(came) == 2:
+            with lock.hold(ctx.lock_path):
+                return ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        outcome = ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
+        if len(came) == 1:
+            if act == "reply":
+                scenario.operator("reply", KEY, "Go ahead.")
+            else:
+                tracker_shows(polled, labeled(), REPLY)
+        return outcome
+
+    with mock.patch.object(tick, "run", new=second_finds_the_lock_held):  # as above
+        looped = loops(scenario, *waits(KEY), ticks=3, tick_seconds=150)
+    woken_by = "message" if act == "reply" else "poll"
+    assert looped.woken_by[1:] == [woken_by]
+    assert came == ["start", woken_by, woken_by]
 
 
 def test_a_tick_that_reads_late_holds_the_next_poll_until_the_interval_after_its_read(

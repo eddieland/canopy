@@ -399,13 +399,16 @@ class _Polls:
         began to read the sources, as from when a poll did, however long the tick went on after (DESIGN §6). One that
         took every source's read from a poll ran none, so the next poll is due from that poll's; one that read nothing,
         as when its reconcile failed, has the next poll wait from its end. Whether it read every source whole is where
-        the polls go on from, and what a tick would record and list now is what they are compared with.
+        the polls go on from, and what a tick would record and list now is what they are compared with. One that found
+        another's lock held did none of it, so after an earlier tick the polls go on as they were, a wake in hand too.
 
         Returns:
             The time, on `clock`.
         """
         ctx = self.settings.ctx
         now = self.delivered = self.clock()
+        if outcome.status == "lock_busy" and self.seen is not None:
+            return now
         read = None if outcome.tick_id is None else connector_runs.read_began(ctx.conn, outcome.tick_id)
         if read is not None:
             into = (db.parse_time(read) - db.parse_time(begun)).total_seconds()
@@ -540,6 +543,8 @@ def _ticks(
         indexer=None if dry_run else sessions.Indexer(clock, log),
         dry_run=dry_run,
     )
+    # What the latest tick that took the lock had heard, for `_early`: the newest operator message, and its two times.
+    heard: tuple[int, str, str | None] | None = None
     while not stop.requested:
         settings.apply()
         ctx, pace = settings.ctx, settings.pace
@@ -589,9 +594,11 @@ def _ticks(
             break
         # The operator's starts, stops, and grants after the tick read the journal wake the wait, or after it began if
         # it read nothing. With idle pacing on, a run that ends after the tick read the journal wakes it too.
-        read = pacing.read_at(ctx, outcome)
-        since = read or begun
-        read_at = read if pace.on else None
+        # A tick that found another's lock held took nothing up: what came in before it still wakes the wait after it.
+        if outcome.status != "lock_busy" or heard is None:
+            read = pacing.read_at(ctx, outcome)
+            heard = (seen, read or begun, read if pace.on else None)
+        newest, since, read_at = heard
 
         woken = _wait(
             console,
@@ -600,14 +607,14 @@ def _ticks(
             ended + wait,
             sleep=sleep,
             clock=clock,
-            wake=functools.partial(_early, settings, polls, seen, since, read_at),
+            wake=functools.partial(_early, settings, polls, newest, since, read_at),
             earliest=earliest,
             keys=keys,
             asked=settings.asked.take,
             log=log,
             each_step=polls.step,
         )
-        _log_woken(console, log, woken, seen=seen, since=since, read_at=read_at)
+        _log_woken(console, log, woken, seen=newest, since=since, read_at=read_at)
         woken_by = woken or ("gate" if wait < pace.after(idle_count) else "timer")
 
 
