@@ -393,6 +393,12 @@ If code and the design disagree, the design doc wins until a decision entry says
   the work needs and update its number in the same PR, so the diff shows by how much.
   `tests/canopy/test_prompt_sizes.py` names the line to update, and `make prompt-sizes` prints the sizes with
   estimated tokens.
+- `make bench-loop` prints the loop's latency over the fakes, with a queue as large as a live one: where a tick's time
+  goes by step, and how long one event on one ticket waits for its ask and for its run's start, read from the journal.
+  It is for the before and after of a change to that path, the same command on the change's base and on the change,
+  at its default scale: `SCALE=0.01` is a quick look, too noisy to quote.
+  `tests/canopy/loop/test_loop_bench.py` says what it models and what it cannot show. It never runs unasked: CI runs
+  only a small cycle of it, to keep it working.
 
 ## Do not build (unless a ROADMAP milestone says so)
 

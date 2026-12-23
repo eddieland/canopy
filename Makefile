@@ -103,6 +103,19 @@ snapshots: ## Run all tests, recording every snapshot that differs
 prompt-sizes: ## Print each bundled prompt, agent definition, and skill's size in characters and estimated tokens
 	uv run python tests/canopy/test_prompt_sizes.py
 
+# Not part of check: it measures, and asserts nothing. `canopy loop` over the fakes, each told to take as long as issues
+# #2706, #2709, and #2710 measured, times SCALE (default 0.1). RUNS cycles (default 3) over REPOS repositories, TICKETS
+# tickets, and PRS open PRs (default 7, 45, 90), each to one EVENT on one ticket: check (default), comment, or run.
+# tests/canopy/loop/test_loop_bench.py says what each row is read from and what the table cannot show; its other tests
+# run a small cycle of each event in CI. Compare a change by running it on the change's base, then on the change, at
+# the default scale, which takes a few minutes: SCALE=0.01 is a quick look, where canopy's own work, which no scale
+# shortens, and the noise in it outweigh the fakes' waits.
+BENCH_LOOP_PARAMETERS := RUNS REPOS TICKETS PRS SCALE EVENT
+.PHONY: bench-loop
+bench-loop: ## Print the loop's latency over the fakes: a tick by step, an event to its run (RUNS, SCALE, EVENT, ...)
+	CANOPY_BENCH_LOOP=1 $(foreach v,$(BENCH_LOOP_PARAMETERS),$(if $($(v)),CANOPY_BENCH_$(v)=$($(v)))) \
+		uv run pytest -q tests/canopy/loop/test_loop_bench.py::test_bench_loop
+
 ##@ Flaky tests
 
 # For when a test is suspected of being flaky, and to prove a fix for one: these run the tests a change touched many
