@@ -380,7 +380,7 @@ class _Polls:
     indexer: sessions.Indexer | None = None
     #: Whether the loop is a dry run, whose polls record no operator message (D036).
     dry_run: bool = False
-    #: When the connectors last ran, a tick's or a poll's, on `clock`.
+    #: When the connectors last began to run, a tick's or a poll's, on `clock`.
     last: float = 0.0
     #: What a tick would record and list, read as the latest tick ended: what a whole poll is compared with. None
     #: before the first tick, or when reading it raised.
@@ -392,19 +392,26 @@ class _Polls:
     #: When the sinks were last delivered to, by a tick or between ticks (`flush`), on `clock`.
     delivered: float = 0.0
 
-    def ticked(self, outcome: tick.Outcome) -> float:
+    def ticked(self, outcome: tick.Outcome, *, started: float, begun: str) -> float:
         """Note that the tick that ended with `outcome` has just ended, and read what it left for the polls after it.
 
-        It ran the connectors, unless its reconcile failed, so the next poll waits; one that took every source's read
-        from a poll ran none, so the next poll is due from that poll's (DESIGN §6). Whether it read every source whole
-        is where the polls go on from, and what a tick would record and list now is what they are compared with.
+        It started at `started`, on `clock`, which is `begun` on the journal's clock. The next poll is due from when it
+        began to read the sources, as from when a poll did, however long the tick went on after (DESIGN §6). One that
+        took every source's read from a poll ran none, so the next poll is due from that poll's; one that read nothing,
+        as when its reconcile failed, has the next poll wait from its end. Whether it read every source whole is where
+        the polls go on from, and what a tick would record and list now is what they are compared with.
 
         Returns:
             The time, on `clock`.
         """
         ctx = self.settings.ctx
         now = self.delivered = self.clock()
-        if outcome.tick_id is None or not connector_runs.ran_none(ctx.conn, outcome.tick_id):
+        read = None if outcome.tick_id is None else connector_runs.read_began(ctx.conn, outcome.tick_id)
+        if read is not None:
+            into = (db.parse_time(read) - db.parse_time(begun)).total_seconds()
+            # Within the tick, whatever the wall's clock did meanwhile.
+            self.last = min(max(started, started + into), now)
+        elif outcome.tick_id is None or not connector_runs.ran_none(ctx.conn, outcome.tick_id):
             self.last = now
         if self.backlog is not None:
             self.backlog.ticked()
@@ -548,7 +555,7 @@ def _ticks(
                 outcome = _tick(ctx, dry_run=dry_run, woken_by=woken_by, ui=settings.ui, log=log)
         finally:
             settings.reload.ticking = False
-        ended = polls.ticked(outcome)
+        ended = polls.ticked(outcome, started=started, begun=begun)
         if keys is not None:
             # Keys pressed during the tick are dropped, all but a pause, which holds the next tick.
             _toggle_pause(ctx, keys(), log)

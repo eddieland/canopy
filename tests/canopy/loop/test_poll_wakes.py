@@ -8,15 +8,19 @@ during the first wait, from the loop's clock's minute 0 on, so the poll at minut
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import TYPE_CHECKING, Final
+from unittest import mock
 
 import pytest
 
+from canopy.core import connector_runs, db
 from canopy.core.vocab import Decider, TickStatus
 from tests.canopy.helpers import DRAFTS_PR, KEY, LABEL, waits
 from tests.canopy.scenario_helpers import dispatches, loops, pushes
 
 if TYPE_CHECKING:
+    import sqlite3
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
@@ -239,6 +243,50 @@ def test_a_wake_whose_time_has_come_starts_the_tick_without_another_poll(
     taken = scenario.conn.execute("SELECT tick_id, reused_by FROM connector_runs ORDER BY id").fetchall()
     first, second = (t.id for t in looped.ticks)
     assert [tuple(r) for r in taken] == [(first, None), (first, None), (None, second), (None, second)]
+
+
+def test_the_first_poll_after_a_tick_is_due_from_the_ticks_read_not_its_end(scenario: Scenario, polled: Path) -> None:
+    scenario.configures(loop={"min_gap_minutes": 1})
+    tracker_shows(polled, labeled())
+    # The comment lands behind the tick's read, which is at its start: the tick goes on for 105 seconds.
+    looped = loops(
+        scenario,
+        *waits(KEY),
+        at={0: lambda: tracker_shows(polled, labeled(), REPLY)},
+        tick_seconds=105,
+    )
+    # Due two minutes after the read, the poll comes at the wait's first look past them, half a minute after the tick.
+    assert looped.woken_by == ["start", "poll"]
+    assert (looped.polled, looped.started) == ([2.25], [0, 2.75])
+
+
+def test_a_tick_that_reads_late_holds_the_next_poll_until_the_interval_after_its_read(
+    scenario: Scenario,
+    polled: Path,
+) -> None:
+    """No source is read again sooner than `connect.every_minutes`, however long a tick took to come to its read."""
+    tracker_shows(polled, labeled())
+    began = connector_runs.read_began
+
+    def late(conn: sqlite3.Connection, tick_id: int) -> str | None:
+        read = began(conn, tick_id)
+        return None if read is None else db.format_time(db.parse_time(read) + timedelta(seconds=60))
+
+    with mock.patch.object(connector_runs, "read_began", autospec=True, side_effect=late):
+        looped = loops(scenario, *waits(KEY), tick_seconds=105)
+    assert looped.polled[0] == 3.25  # the first look past minute 3, two minutes after the read
+
+
+def test_a_tick_that_read_nothing_has_the_next_poll_wait_from_its_end(
+    scenario: Scenario,
+    polled: Path,
+    treehouse_state: Path,
+) -> None:
+    tracker_shows(polled, labeled())
+    treehouse_state.write_text("not json")
+    looped = loops(scenario, *waits(KEY), tick_seconds=105)
+    assert looped.ticks[0].status == TickStatus.RECONCILE_FAILED
+    assert looped.polled[0] == 3.75
 
 
 def test_a_timer_that_runs_out_starts_the_tick_without_another_poll(scenario: Scenario, polled: Path) -> None:
