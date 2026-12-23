@@ -746,8 +746,9 @@ The first thing on [Reports](/reports) is the panel that has already read the re
 or 30 days, sets them against the four times as many days before, and says what is different, in sentences: `Tickets
 resumed for CI rose to 67% in 30 days, from 17% in the 120 before`. The surest come first, six at most until you press
 `show all`. Each says whether that is **better** or **worse**, or just **changed** where it's yours to say, as with
-what a ticket costs, what a reply sends back, and the share of runs that were resumes, which rises by itself in a week
-you start fewer tickets.
+what a ticket costs, what a reply sends back, the share of runs that were resumes, which rises by itself in a week you
+start fewer tickets, and the failed share of all worker runs, which rises with more of the kind that fails most. Each
+kind's own share does take a side.
 
 The counts beside a sentence open [the runs behind them](#the-runs-behind-a-figure), for either side. Where more than
 500 runs would have to be named one by one, it opens the latest 500, and says so. **More on** opens the report with
@@ -770,7 +771,8 @@ Mostly, it should say **nothing moved**, because mostly nothing has. To make the
 
 A **new** failure is counted rather than tested, so it's outside that 1 in 20. It makes the list by turning up on at
 least 3 tickets, and never in the days before, when there were at least as many runs to turn up in. That's a fact, not
-proof: a failure that was always rare may just have had its bad month.
+proof: a failure that was always rare may just have had its bad month. One seen before is tested, once it came at
+least 5 times over both sides; with fewer it isn't listed at all.
 
 Until you pick, it reads the shortest of the three windows that has enough to say something, so a quiet workspace
 opens on 30 days. **Show 15 figures checked** has every figure it read, moved or not. It tells you what is different,

@@ -144,7 +144,11 @@ def test_a_share_that_moved_is_said_with_its_runs_and_which_way_is_better(conn: 
     found = insights.changes(conn, NOW, WEEK)
     ended = figure(found, Metric.FAILED)
     assert (ended.before.hits, ended.before.n, ended.after.hits, ended.after.n) == (0, 40, 10, 20)
-    assert (ended.before.value, ended.after.value, ended.verdict, ended.good) == (0, 0.5, Verdict.MOVED, False)
+    assert (ended.before.value, ended.after.value, ended.verdict) == (0, 0.5, Verdict.MOVED)
+    # The share of one kind takes the side; that of all kinds together may only have more of the kind that fails most.
+    alone = figure(found, Metric.FAILED, kind=RunKind.IMPLEMENT)
+    assert (alone.before.value, alone.after.value, alone.verdict, alone.good) == (0, 0.5, Verdict.MOVED, False)
+    assert ended.good is None
     counted = present(ended.after.counted)
     assert (counted.total, counted.ids, counted.statuses) == (10, None, insights.FAILED)
     assert ended.before.counted is None
@@ -187,6 +191,21 @@ def test_fewer_new_tickets_of_the_same_life_are_never_better_or_worse(conn: sqli
     resumed = figure(insights.changes(conn, NOW, WEEK), Metric.RESUMED)
     assert (resumed.before.value, resumed.after.value) == (0.75, pytest.approx(0.9))
     assert (resumed.verdict, resumed.good) == (Verdict.MOVED, None)
+
+
+def test_more_runs_of_the_kind_that_fails_most_are_never_better_or_worse(conn: sqlite3.Connection) -> None:
+    """Neither kind fails more: one implement in ten and three resumes in ten, but the week has far more resumes."""
+    for first, days, implements, resumes in ((-28, 28, 400, 100), (0, 7, 100, 400)):
+        for kind, runs, failing in ((RunKind.IMPLEMENT, implements, 1), (RunKind.RESUME, resumes, 3)):
+            for n in range(runs):
+                status = RunStatus.FAILED if n % 10 < failing else RunStatus.DONE
+                worker_ran(conn, kind, at(first + days * n / runs), key=f"{kind}{first}-{n}", status=status)
+    found = insights.changes(conn, NOW, WEEK)
+    ended = figure(found, Metric.FAILED)
+    assert (ended.before.value, ended.after.value) == (pytest.approx(0.14), pytest.approx(0.26))
+    assert (ended.verdict, ended.good) == (Verdict.MOVED, None)
+    by_kind = [f for f in found.figures if f.metric is Metric.FAILED and f.kind in {RunKind.IMPLEMENT, RunKind.RESUME}]
+    assert [f.verdict for f in by_kind] == [Verdict.STEADY] * 2
 
 
 def test_a_reply_s_resumes_moving_is_neither_better_nor_worse(conn: sqlite3.Connection) -> None:
