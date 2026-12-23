@@ -35,7 +35,8 @@ If code and the design disagree, the design doc wins until a decision entry says
   briefly: what changed, how you checked it, and what you could not check. A reviewer takes it in at a glance, and
   the detail stays in the diff. Not a wall of text.
 - Open it as a draft. A fresh reviewer (an agent that did not write it) reads the diff, and its findings are settled,
-  before it merges. Leave merging to the operator unless they say otherwise.
+  before it merges. Leave merging to the operator unless they say otherwise. A worker the loop started opens its pull
+  request as its own prompt says, not as a draft because of this line.
 - Record in the repository what a future session needs (a decision, a trap, a measurement), in the place named below:
   nothing else is kept.
 - Work one milestone at a time, in order. Do not start milestone N+1 until milestone N meets its acceptance criteria.
