@@ -1,0 +1,718 @@
+"""The mock journal's explorations (DESIGN §47), for `python -m canopy.serve --mock`.
+
+One in each state the page shows: open for three weeks with a brief at its sixth version and a change of view the
+operator has not read, stuck after three rounds that found nothing new, done, its budget spent, and opened today with
+no round yet. Every version of a brief here passes the rules a round's revision is held to (`exploration_brief`).
+
+A round is a chore's run, which the reports and the spend read, a year of them back. So that no other page of the
+mock counts one, each round's run here is dated `_RUN_AGE` before its round, past every report's window, reports no
+cost, keeps no session, and none runs: the rounds carry the times the explorations' pages show, and their runs' rows
+alone are older than they would be in a real journal.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final
+
+from canopy.core import exploration_brief, exploration_budget, records
+from canopy.core.exploration_brief import Brief
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
+
+if TYPE_CHECKING:
+    import sqlite3
+    from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
+
+#: The exploration whose brief changed its view since the operator last read it, and the versions it has.
+OPEN: Final = 1
+OPEN_VERSIONS: Final = 6
+#: The others, by where each stands.
+STUCK: Final = 2
+DONE: Final = 3
+SPENT: Final = 4
+NEW: Final = 5
+#: The home the sources' paths are under: no one's.
+_HOME: Final = "/home/mock-operator"
+_DAY: Final = 24 * 60
+#: How long before its round each round's run is dated: past the year the monthly report reads.
+_RUN_AGE: Final = 400 * _DAY
+
+type _Evidence = tuple[str, str, str]
+
+
+def _evidence(entries: Sequence[_Evidence]) -> list[dict[str, str]]:
+    return [{"text": text, "source": source, "path": path} for text, source, path in entries]
+
+
+def _candidate(
+    key: str,
+    title: str,
+    claim: str,
+    supports: Sequence[_Evidence] = (),
+    against: Sequence[_Evidence] = (),
+) -> dict[str, object]:
+    return {
+        "key": key,
+        "title": title,
+        "claim": claim,
+        "supports": _evidence(supports),
+        "against": _evidence(against),
+    }
+
+
+def _brief(
+    thinking: str,
+    leading: str | None,
+    confidence: str,
+    candidates: Sequence[Mapping[str, object]],
+    questions: Mapping[str, str],
+    *,
+    dead_ends: Sequence[tuple[str, str, str]] = (),
+) -> Brief:
+    return Brief.model_validate(
+        {
+            "thinking": thinking,
+            "leading": leading,
+            "confidence": confidence,
+            "candidates": list(candidates),
+            "open_questions": [{"key": key, "text": text} for key, text in questions.items()],
+            "dead_ends": [{"key": key, "title": title, "why": why} for key, title, why in dead_ends],
+        },
+    )
+
+
+_FORM: Final = _candidate(
+    "address-form",
+    "The new address form loses mobile shoppers",
+    "The September release replaced the one-page address form with a three-step one, and phones abandon at step two.",
+    supports=[
+        ("Abandonment at the address step rose from 18% to 31% on phones.", "notes", "funnel/2026-09-weekly.md"),
+        ("Six support tickets in a week mention the postcode field clearing itself.", "tickets", "export-0926.md"),
+    ],
+)
+_FORM_DOUBTED: Final = _candidate(
+    "address-form",
+    "The new address form loses mobile shoppers",
+    "The September release replaced the one-page address form with a three-step one, and phones abandon at step two.",
+    supports=[
+        ("Abandonment at the address step rose from 18% to 31% on phones.", "notes", "funnel/2026-09-weekly.md"),
+        ("Six support tickets in a week mention the postcode field clearing itself.", "tickets", "export-0926.md"),
+    ],
+    against=[
+        ("Desktop conversion fell by the same share, and desktop kept the old form.", "notes", "funnel/by-device.md"),
+    ],
+)
+_RETRIES: Final = _candidate(
+    "payment-retries",
+    "Declined cards are no longer retried",
+    "The release moved payment to the new gateway client, which does not retry a soft decline as the old one did.",
+    supports=[
+        ("Soft declines that end an order went from 2% of attempts to 9%.", "notes", "payments/decline-codes.md"),
+    ],
+)
+_RETRIES_LED: Final = _candidate(
+    "payment-retries",
+    "Declined cards are no longer retried",
+    "The release moved payment to the new gateway client, which does not retry a soft decline as the old one did.",
+    supports=[
+        ("Soft declines that end an order went from 2% of attempts to 9%.", "notes", "payments/decline-codes.md"),
+        ("The drop is the same on every device, as a payment fault would be.", "notes", "funnel/by-device.md"),
+        ("The old client's retry is named in the migration notes as not ported.", "notes", "payments/migration.md"),
+    ],
+    against=[
+        ("One week's tickets name the form four times as often as a declined card.", "tickets", "export-0926.md"),
+    ],
+)
+_BUNDLE: Final = _candidate(
+    "slow-bundle",
+    "The checkout bundle got slower to load",
+    "The release added the address lookup library to the checkout bundle, so the page is interactive later.",
+    supports=[("Time to interactive on checkout went from 2.1 s to 3.4 s.", "notes", "perf/lighthouse-runs.md")],
+    against=[("The sessions that leave do so after the page is interactive.", "notes", "funnel/2026-09-weekly.md")],
+)
+_BOTS: Final = ("bot-traffic", "A wave of bot traffic", "Sessions per visitor and the user agents are as in August.")
+_PRICING: Final = ("pricing-change", "The shipping price change", "It went live two weeks after the drop began.")
+_COUPON: Final = ("coupon-field", "The coupon field's new place", "Orders with and without a coupon fell alike.")
+_Q_REGION: Final = {"by-region": "Is the drop the same in every region, or only where the gateway changed?"}
+_Q_RETRY: Final = {"retry-count": "How many orders did the old client's retry save in an ordinary week?"}
+_Q_STEP: Final = {"step-two": "What do phones do at the address step's second page before they leave?"}
+
+#: Each version of the open exploration's brief, the oldest first.
+_OPEN_BRIEFS: Final[tuple[Brief, ...]] = (
+    _brief(
+        "Conversion fell about four points the week of the September release. The first notes point at the new "
+        "address form on phones, on one week's figures.",
+        None,
+        "low",
+        [_FORM],
+        _Q_STEP,
+    ),
+    _brief(
+        "Two ideas now: the address form, and declined cards that are no longer retried. The form has more behind it.",
+        "address-form",
+        "low",
+        [_FORM, _RETRIES],
+        _Q_STEP | _Q_RETRY,
+    ),
+    _brief(
+        "The address form still leads. The slower bundle is real but looks too small to explain four points.",
+        "address-form",
+        "medium",
+        [_FORM, _RETRIES, _BUNDLE],
+        _Q_STEP | _Q_RETRY,
+        dead_ends=[_BOTS],
+    ),
+    _brief(
+        "The address form leads on the phone figures. Bot traffic and the shipping price are ruled out.",
+        "address-form",
+        "medium",
+        [_FORM, _RETRIES, _BUNDLE],
+        _Q_STEP | _Q_RETRY,
+        dead_ends=[_BOTS, _PRICING],
+    ),
+    _brief(
+        "The form's lead is weaker than it looked: desktop kept the old form and fell as far. What the two share is "
+        "the payment step.",
+        "address-form",
+        "low",
+        [_FORM_DOUBTED, _RETRIES, _BUNDLE],
+        _Q_RETRY | _Q_REGION,
+        dead_ends=[_BOTS, _PRICING, _COUPON],
+    ),
+    _brief(
+        "Declined cards that are no longer retried now explain the drop best: it is the same on every device, the "
+        "decline figures moved the week of the release, and the migration notes say the retry was not ported. The "
+        "address form is a real problem on phones, but a smaller one.\n\n"
+        "What would change this: a region where the gateway did not change and conversion fell all the same.",
+        "payment-retries",
+        "medium",
+        [_RETRIES_LED, _FORM_DOUBTED, _BUNDLE],
+        _Q_RETRY | _Q_REGION,
+        dead_ends=[_BOTS, _PRICING, _COUPON],
+    ),
+)
+_STUCK_BRIEF: Final = _brief(
+    "The nightly export's slow step is the join against the audit table; nothing read since says why it grew.",
+    "audit-join",
+    "low",
+    [
+        _candidate(
+            "audit-join",
+            "The join against the audit table",
+            "The export joins every order to its audit rows, and the audit table tripled this year.",
+            supports=[("The join's step takes 41 of the export's 58 minutes.", "runbooks", "export/timings.md")],
+        ),
+    ],
+    {"audit-growth": "Which writer filled the audit table, and is it still writing?"},
+)
+_DONE_BRIEFS: Final[tuple[Brief, ...]] = (
+    _brief(
+        "Three flaky suites are named in the notes; the login suite fails most.",
+        None,
+        "low",
+        [
+            _candidate(
+                "shared-db",
+                "Suites share one test database",
+                "The login and billing suites write the same rows when they run side by side.",
+                supports=[("Both suites create the user `fixture-1`.", "ci-notes", "flaky/2026-09.md")],
+            ),
+        ],
+        {"order": "Do the failures follow the order the suites start in?"},
+    ),
+    _brief(
+        "The suites that fail are the ones that share the test database, and only when they run side by side.",
+        "shared-db",
+        "high",
+        [
+            _candidate(
+                "shared-db",
+                "Suites share one test database",
+                "The login and billing suites write the same rows when they run side by side.",
+                supports=[
+                    ("Both suites create the user `fixture-1`.", "ci-notes", "flaky/2026-09.md"),
+                    ("No run with one worker failed in 40 tries.", "ci-notes", "flaky/serial-runs.md"),
+                ],
+            ),
+        ],
+        {},
+        dead_ends=[("slow-runner", "A slow CI runner", "The failures are spread over every runner alike.")],
+    ),
+)
+_SPENT_BRIEF: Final = _brief(
+    "Two vendors fit the search needs on paper; the notes do not yet say what either costs at our volume.",
+    "hosted-index",
+    "low",
+    [
+        _candidate(
+            "hosted-index",
+            "A hosted search index",
+            "A hosted index covers the typo tolerance and the facets the notes ask for.",
+            supports=[("The requirements list typo tolerance first.", "search-notes", "requirements.md")],
+        ),
+        _candidate(
+            "own-cluster",
+            "Run our own cluster",
+            "Our own cluster costs less per query once past the volume the notes expect next year.",
+        ),
+    ],
+    {"volume": "How many queries a month do the notes expect by next summer?"},
+)
+
+
+@dataclass(frozen=True)
+class _Round:
+    """A round as `seed` writes it."""
+
+    #: Minutes after T0 it started; it ran for a quarter of an hour.
+    started: int
+    outcome: RoundOutcome
+    step: tuple[str, str]
+    summary: str
+    #: The brief it made; None when it made none.
+    brief: Brief | None = None
+    refused: str | None = None
+    #: The advice it answered, by its place in the exploration's advice, and each answer.
+    answers: Mapping[int, str] | None = None
+
+
+@dataclass(frozen=True)
+class _Exploration:
+    """An exploration as `seed` writes it."""
+
+    id: int
+    question: str
+    until: str | None
+    sources: Mapping[str, str]
+    #: Minutes after T0 it was opened.
+    opened: int
+    status: ExplorationStatus
+    reason: str | None
+    max_rounds: int
+    rounds: Sequence[_Round]
+    #: The operator's advice: minutes after T0, the channel, and their words.
+    advice: Sequence[tuple[int, str, str]] = ()
+    seen_version: int = 0
+    #: What each source's copy held in its newest round: files, files left out, and why it could not be read.
+    copied: Mapping[str, tuple[int, int, str | None]] | None = None
+
+
+_EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
+    _Exploration(
+        id=OPEN,
+        question="Why did checkout conversion drop after the September release, and what should we change first?",
+        until="Done when one cause explains most of the drop and the notes hold nothing that contradicts it.",
+        sources={"notes": f"{_HOME}/notes/checkout-drop", "tickets": f"{_HOME}/exports/support-tickets"},
+        opened=-21 * _DAY,
+        status=ExplorationStatus.OPEN,
+        reason=None,
+        max_rounds=20,
+        rounds=(
+            _Round(
+                -21 * _DAY + 30,
+                RoundOutcome.REVISED,
+                ("read", "Nothing is read yet."),
+                "Read the weekly funnel notes: phones abandon at the address step.",
+                _OPEN_BRIEFS[0],
+            ),
+            _Round(
+                -19 * _DAY,
+                RoundOutcome.REVISED,
+                ("read", "The payment notes are unread."),
+                "Read the decline codes: soft declines end more orders since the release.",
+                _OPEN_BRIEFS[1],
+            ),
+            _Round(
+                -17 * _DAY,
+                RoundOutcome.REVISED,
+                ("compare", "Two ideas and no third."),
+                "Added the slower bundle as a candidate and ruled out bot traffic.",
+                _OPEN_BRIEFS[2],
+            ),
+            _Round(
+                -15 * _DAY,
+                RoundOutcome.UNCHANGED,
+                ("read", "The ticket export is half read."),
+                "Read the rest of the ticket export; nothing in it changes the brief.",
+            ),
+            _Round(
+                -13 * _DAY,
+                RoundOutcome.REVISED,
+                ("answer", "The operator asked about the price change."),
+                "The shipping price changed two weeks after the drop began: ruled out.",
+                _OPEN_BRIEFS[3],
+                answers={
+                    0: "No: the shipping price went live on 28 September, two weeks after conversion fell, "
+                    "and the weekly figures show no second step down then. It is now a dead end.",
+                },
+            ),
+            _Round(
+                -11 * _DAY,
+                RoundOutcome.REFUSED,
+                ("prune", "The brief repeats itself."),
+                "Rewrote the candidates more briefly.",
+                refused="the brief drops the candidate `slow-bundle`: keep it, or move it to the dead ends and say why",
+            ),
+            _Round(
+                -8 * _DAY,
+                RoundOutcome.REVISED,
+                ("refute", "The address form has led for four rounds."),
+                "Tried to refute the address form: desktop kept the old form and fell as far. It is weakened.",
+                _OPEN_BRIEFS[4],
+                answers={
+                    1: "By device: phones fell 4.3 points and desktop 4.1, in funnel/by-device.md. The "
+                    "address form changed on phones alone, so it cannot explain desktop.",
+                },
+            ),
+            _Round(
+                -5 * _DAY,
+                RoundOutcome.UNCHANGED,
+                ("read", "The migration notes are unread."),
+                "Read the gateway migration notes once; a second reading is needed before the brief changes.",
+            ),
+            _Round(
+                -2 * _DAY,
+                RoundOutcome.REVISED,
+                ("compare", "The form's lead is weak and payment explains both devices."),
+                "The leading idea is now the retries the new gateway client does not make.",
+                _OPEN_BRIEFS[5],
+            ),
+        ),
+        advice=(
+            (-14 * _DAY, "cli", "Could the shipping price change explain it? It went out around then."),
+            (-9 * _DAY, "web", "Split the drop by device before you trust the address form."),
+            (-2 * _DAY + 5, "web", "Check whether the drop is the same in the regions still on the old gateway."),
+        ),
+        # The newest advice came while round 9 ran, when the brief was at version 5: advice marks the brief read.
+        seen_version=OPEN_VERSIONS - 1,
+        copied={"notes": (38, 2, None), "tickets": (4, 0, None)},
+    ),
+    _Exploration(
+        id=STUCK,
+        question="What makes the nightly export take an hour, and what would halve it?",
+        until=None,
+        sources={"runbooks": f"{_HOME}/notes/runbooks", "dumps": f"{_HOME}/exports/query-plans"},
+        opened=-10 * _DAY,
+        status=ExplorationStatus.STUCK,
+        reason="3 rounds in a row found nothing new",
+        max_rounds=12,
+        rounds=(
+            _Round(
+                -10 * _DAY + 20,
+                RoundOutcome.REVISED,
+                ("read", "Nothing is read yet."),
+                "Read the export's timings: the audit join is most of the hour.",
+                _STUCK_BRIEF,
+            ),
+            _Round(
+                -9 * _DAY,
+                RoundOutcome.UNCHANGED,
+                ("read", "The runbooks may say who writes the audit table."),
+                "The runbooks name no writer of the audit table.",
+            ),
+            _Round(
+                -8 * _DAY,
+                RoundOutcome.REFUSED,
+                ("compare", "A second idea is needed."),
+                "Added the index rebuild as a candidate.",
+                refused="the evidence of candidate `index-rebuild` cites "
+                "`dumps: plans/rebuild.txt`, which no round has read",
+            ),
+            _Round(
+                -7 * _DAY,
+                RoundOutcome.UNCHANGED,
+                ("read", "The query plans are unread."),
+                "The query plans could not be read, and the runbooks hold nothing new.",
+            ),
+        ),
+        seen_version=1,
+        copied={"runbooks": (12, 0, None), "dumps": (0, 0, "nothing is at the path")},
+    ),
+    _Exploration(
+        id=DONE,
+        question="Why are the integration tests flaky on CI and never on a laptop?",
+        until="Done when a cause is found that a test run can show.",
+        sources={"ci-notes": f"{_HOME}/notes/ci"},
+        opened=-16 * _DAY,
+        status=ExplorationStatus.DONE,
+        reason="round 3 reported its stopping rule met",
+        max_rounds=10,
+        rounds=(
+            _Round(
+                -16 * _DAY + 15,
+                RoundOutcome.REVISED,
+                ("read", "Nothing is read yet."),
+                "Read September's flaky test notes: two suites share a fixture user.",
+                _DONE_BRIEFS[0],
+            ),
+            _Round(
+                -15 * _DAY,
+                RoundOutcome.UNCHANGED,
+                ("read", "The runner logs are unread."),
+                "The runner notes show failures on every runner alike.",
+            ),
+            _Round(
+                -14 * _DAY,
+                RoundOutcome.DONE,
+                ("conclude", "Serial runs never fail."),
+                "The suites share one "
+                "test database and fail only side by side: 40 serial runs passed. Give each worker its own "
+                "database.",
+                _DONE_BRIEFS[1],
+            ),
+        ),
+        seen_version=2,
+        copied={"ci-notes": (9, 1, None)},
+    ),
+    _Exploration(
+        id=SPENT,
+        question="Which search vendor fits us, on what the requirements notes ask for?",
+        until=None,
+        sources={"search-notes": f"{_HOME}/notes/search"},
+        opened=-12 * _DAY,
+        status=ExplorationStatus.SPENT,
+        reason=None,
+        max_rounds=3,
+        rounds=(
+            _Round(
+                -12 * _DAY + 10,
+                RoundOutcome.REVISED,
+                ("read", "Nothing is read yet."),
+                "Read the requirements: two kinds of vendor fit.",
+                _SPENT_BRIEF,
+            ),
+            _Round(
+                -11 * _DAY,
+                RoundOutcome.UNCHANGED,
+                ("read", "The pricing notes are unread."),
+                "The notes hold no pricing for either.",
+            ),
+            _Round(
+                -10 * _DAY,
+                RoundOutcome.UNCHANGED,
+                ("compare", "Costs decide between them."),
+                "Without the expected volume the two cannot be told apart.",
+            ),
+        ),
+        seen_version=1,
+        copied={"search-notes": (6, 0, None)},
+    ),
+    _Exploration(
+        id=NEW,
+        question="What do the onboarding interviews say new teams get stuck on in their first week?",
+        until=None,
+        sources={"interviews": f"{_HOME}/notes/onboarding-interviews"},
+        opened=-95,
+        status=ExplorationStatus.OPEN,
+        reason=None,
+        max_rounds=20,
+        rounds=(),
+    ),
+)
+
+
+def briefs() -> dict[int, tuple[Brief, ...]]:
+    """Return each exploration's versions of its brief, the oldest first, by the exploration's id."""
+    return {e.id: tuple(r.brief for r in e.rounds if r.brief is not None) for e in _EXPLORATIONS}
+
+
+def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str]) -> None:
+    """Insert the explorations, each one's rounds with their runs, its brief's versions, its reads, and its advice."""
+    for exploration in _EXPLORATIONS:
+        _seed(conn, state_dir, at, exploration)
+
+
+def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e: _Exploration) -> None:
+    last = e.rounds[-1].started + 15 if e.rounds else e.opened
+    records.insert(
+        records.Exploration,
+        id=e.id,
+        question=e.question,
+        until=e.until,
+        sources_json=json.dumps([{"name": name, "path": path} for name, path in e.sources.items()]),
+        every_minutes=_DAY,
+        max_rounds=e.max_rounds,
+        max_cost_usd=None,
+        status=e.status,
+        status_reason=e.reason,
+        status_at=at(last if e.status is not ExplorationStatus.OPEN else e.opened),
+        channel="cli",
+        opened_at=at(e.opened),
+        seen_version=e.seen_version,
+        seen_at=at(last) if e.seen_version else None,
+    ).run(conn)
+    messages = [_advise(conn, at, e, n, entry) for n, entry in enumerate(e.advice)]
+    version, read = 0, set[tuple[str, str]]()
+    for n, entry in enumerate(e.rounds, start=1):
+        made = version + 1 if entry.brief is not None else None
+        round_id = _round(conn, state_dir=state_dir, at=at, e=e, n=n, entry=entry, version=made)
+        if entry.brief is not None:
+            version += 1
+            _version(
+                conn,
+                exploration_id=e.id,
+                round_id=round_id,
+                version=version,
+                brief=entry.brief,
+                created=at(entry.started + 15),
+            )
+            _reads(
+                conn,
+                exploration_id=e.id,
+                round_id=round_id,
+                brief=entry.brief,
+                read=read,
+                when=at(entry.started + 10),
+            )
+        for place, answer in (entry.answers or {}).items():
+            records.insert(
+                records.ExplorationAnswer,
+                exploration_id=e.id,
+                round_id=round_id,
+                message_id=messages[place],
+                answer=answer,
+                answered_at=at(entry.started + 15),
+            ).run(conn)
+    found = records.select(records.Exploration).where("id = ?", e.id).one(conn)
+    if found is not None and e.status is ExplorationStatus.SPENT:
+        # In canopy's own words, from the rounds as written.
+        why = exploration_budget.over_budget(found, exploration_budget.spent(conn, e.id))
+        records.update(records.Exploration).set(status_reason=why).where("id = ?", e.id).run(conn)
+
+
+def _advise(
+    conn: sqlite3.Connection,
+    at: Callable[[int], str],
+    e: _Exploration,
+    n: int,
+    entry: tuple[int, str, str],
+) -> int:
+    """Return the id of the message it inserts: one piece of the operator's advice to `e`."""
+    sent, channel, body = entry
+    insert = records.insert(
+        records.Message,
+        subject_kind="exploration",
+        subject_id=str(e.id),
+        at=at(sent),
+        source="operator",
+        kind="reply",
+        channel=channel,
+        body=body,
+        submission=f"mock-advice-{e.id}-{n}",
+    )
+    [written] = insert.returned(conn)
+    return written.id
+
+
+def _round(
+    conn: sqlite3.Connection,
+    *,
+    state_dir: Path,
+    at: Callable[[int], str],
+    e: _Exploration,
+    n: int,
+    entry: _Round,
+    version: int | None,
+) -> int:
+    """Return the id of the round it inserts, round `n` of `e`, with the chore run that did it."""
+    newest = n == len(e.rounds)
+    run = records.insert(
+        records.ChoreRun,
+        tick_id=None,
+        chore=f"exploration:{e.id}",
+        started_at=at(entry.started - _RUN_AGE),
+        ended_at=at(entry.started - _RUN_AGE + 15),
+        status=ChoreRunStatus.OK,
+        result_json=json.dumps({"status": entry.outcome.value, "summary": entry.summary}),
+        log_path=str(state_dir / "explorations" / str(e.id) / "rounds" / f"{n}.log"),
+        session_id=None,
+        cost_usd=None,
+    )
+    [ran] = run.returned(conn)
+    copied = e.copied or {}
+    sources = [
+        {
+            "name": name,
+            "digest": f"{e.id:02x}{n:02x}" * 16,
+            "files": copied.get(name, (0, 0, None))[0],
+            "bytes": copied.get(name, (0, 0, None))[0] * 2100,
+            # Only the newest round's copy met the source that is gone.
+            "left_out": copied.get(name, (0, 0, None))[1],
+            "problem": copied.get(name, (0, 0, None))[2] if newest else None,
+        }
+        for name in e.sources
+    ]
+    insert = records.insert(
+        records.ExplorationRound,
+        exploration_id=e.id,
+        n=n,
+        run_id=ran.id,
+        tick_id=None,
+        message_id=None,
+        sources_json=json.dumps(sources),
+        duties_json=json.dumps({"answer": [], "refute": None, "prune": False}),
+        outcome=entry.outcome,
+        step_kind=entry.step[0],
+        step_why=entry.step[1],
+        summary=entry.summary,
+        refused_reason=entry.refused,
+        version=version,
+        started_at=at(entry.started),
+        ended_at=at(entry.started + 15),
+    )
+    [written] = insert.returned(conn)
+    return written.id
+
+
+def _version(
+    conn: sqlite3.Connection,
+    *,
+    exploration_id: int,
+    round_id: int,
+    version: int,
+    brief: Brief,
+    created: str,
+) -> None:
+    records.insert(
+        records.ExplorationBrief,
+        exploration_id=exploration_id,
+        version=version,
+        round_id=round_id,
+        brief_json=exploration_brief.stored(brief),
+        sha256=exploration_brief.sha256(brief),
+        leading=brief.leading,
+        confidence=brief.confidence,
+        size=exploration_brief.size(brief),
+        created_at=created,
+    ).run(conn)
+
+
+def _reads(
+    conn: sqlite3.Connection,
+    *,
+    exploration_id: int,
+    round_id: int,
+    brief: Brief,
+    read: set[tuple[str, str]],
+    when: str,
+) -> None:
+    """Record a read for each file `brief`'s evidence cites that no earlier round read: evidence cites a read."""
+    for candidate in brief.candidates:
+        for evidence in (*candidate.supports, *candidate.against):
+            cited = (evidence.source, evidence.path)
+            if cited in read:
+                continue
+            read.add(cited)
+            records.insert(
+                records.ExplorationRead,
+                exploration_id=exploration_id,
+                round_id=round_id,
+                source=evidence.source,
+                path=evidence.path,
+                sha256=f"{len(read):02x}" * 32,
+                gist=evidence.text[:200],
+                repeat=False,
+                read_at=when,
+            ).run(conn)

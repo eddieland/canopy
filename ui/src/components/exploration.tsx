@@ -1,0 +1,414 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, Square } from 'lucide-react'
+import { useState } from 'react'
+
+import { readExploration, refreshExploration, stopExploration } from '@/api/mutations'
+import { explorationBriefQuery } from '@/api/queries'
+import type {
+    ExplorationAdvice,
+    ExplorationBrief,
+    ExplorationDetail,
+    ExplorationRound,
+    ExplorationSource,
+    ExplorationVersion,
+} from '@/api/types'
+import { Age } from '@/components/age'
+import { Code } from '@/components/code'
+import { Disclosure } from '@/components/disclosure'
+import { Notice } from '@/components/notice'
+import { Empty, Panel, PanelHeader, PanelLoading } from '@/components/panel'
+import { PlanDocument } from '@/components/plan-editor'
+import { ReplyForm } from '@/components/reply-form'
+import { Chip } from '@/components/status'
+import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
+import { OPEN_COMMAND, briefOnPage } from '@/lib/explorations'
+import { explorationReadText, explorationStoppedText } from '@/lib/outcomes'
+import { explorationRef } from '@/lib/refs'
+import { cn } from '@/lib/utils'
+
+/**
+ * What an exploration's brief changed since the version the operator last read (DESIGN §47): a line for each kind of
+ * change, canopy's words around the brief's titles, which are a model's, shown as text; and Mark as read, which is
+ * `canopy exploration brief`'s mark. Nothing shows while nothing is new, but what the mark just did.
+ */
+export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
+    const client = useQueryClient()
+    const { id } = detail.exploration
+    const [said, setSaid] = useState<string | null>(null)
+    const mark = useMutation({
+        mutationFn: () => readExploration(id),
+        onSuccess: (marked) => {
+            setSaid(explorationReadText(id, marked))
+            void refreshExploration(client, id)
+        },
+    })
+    const { digest } = detail
+    const fresh = digest.lines.length > 0
+    if (!fresh && said === null && mark.error === null) {
+        return null
+    }
+    return (
+        <Panel data-testid="exploration-news">
+            <PanelHeader label="New since you last read">
+                {fresh && (
+                    <span className="readout text-xs text-muted-foreground">
+                        {digest.since === 0
+                            ? `version ${String(digest.version)}, none read yet`
+                            : `version ${String(digest.since)} to ${String(digest.version)}`}
+                    </span>
+                )}
+            </PanelHeader>
+            {fresh && (
+                <ul className="flex list-disc flex-col gap-1 py-3 pr-3 pl-8 text-sm">
+                    {digest.lines.map((line) => (
+                        <li key={line}>{line}</li>
+                    ))}
+                </ul>
+            )}
+            <div className="flex flex-col gap-2 border-t p-3">
+                {fresh && (
+                    <div>
+                        <Button variant="outline" onClick={() => mark.mutate()} disabled={mark.isPending}>
+                            <Check />
+                            Mark as read
+                        </Button>
+                    </div>
+                )}
+                <Notice error={mark.error}>{said}</Notice>
+            </div>
+        </Panel>
+    )
+}
+
+/**
+ * An exploration's brief (DESIGN §47): the version in force laid out as a document, read only, through the plan's
+ * schema, which keeps a model's text as text; then its earlier versions, newest first, each folded until opened, when
+ * its text is read. The brief is canopy's rendering of a structure it checked, so its headings are canopy's.
+ */
+export function ExplorationBriefPanel({ detail }: { detail: ExplorationDetail }) {
+    const { brief, versions } = detail
+    const { id } = detail.exploration
+    const earlier = versions.filter((version) => version.version !== brief?.version)
+    return (
+        <section aria-label="Brief" className="flex flex-col gap-3" data-testid="exploration-brief">
+            <Panel>
+                <PanelHeader label="Brief">
+                    {brief !== null && (
+                        <span className="readout text-xs text-muted-foreground">
+                            {`version ${String(brief.version)} · ${String(brief.size)} of ${String(brief.max_size)} `}
+                            {'characters · '}
+                            <Age at={brief.created_at} variant="ago" />
+                        </span>
+                    )}
+                </PanelHeader>
+                {brief === null ? (
+                    <Empty size="panel">no brief yet: its first round writes one</Empty>
+                ) : (
+                    <div className="p-3">
+                        {/* Its own version's: other text is a new document. */}
+                        <BriefDocument key={brief.version} exploration={id} brief={brief} />
+                    </div>
+                )}
+            </Panel>
+            {earlier.length > 0 && (
+                <Panel data-testid="exploration-versions">
+                    <PanelHeader label="Earlier versions">
+                        <span className="readout text-xs text-muted-foreground">{earlier.length}</span>
+                    </PanelHeader>
+                    <ul className="flex flex-col divide-y">
+                        {earlier.map((version) => (
+                            <EarlierVersion key={version.version} exploration={id} version={version} />
+                        ))}
+                    </ul>
+                </Panel>
+            )}
+        </section>
+    )
+}
+
+function BriefDocument({ exploration, brief }: { exploration: number; brief: ExplorationBrief }) {
+    return (
+        <PlanDocument
+            markdown={briefOnPage(brief.markdown)}
+            label={`Brief, version ${String(brief.version)}`}
+            name={`exploration-${String(exploration)}-brief-${String(brief.version)}`}
+        />
+    )
+}
+
+function EarlierVersion({ exploration, version }: { exploration: number; version: ExplorationVersion }) {
+    const [open, setOpen] = useState(false)
+    const query = useQuery({ ...explorationBriefQuery(exploration, version.version), enabled: open })
+    return (
+        <Collapsible asChild open={open} onOpenChange={setOpen}>
+            <li className="flex flex-col">
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                    <Disclosure open={open} what={`version ${String(version.version)}`} />
+                    <span className="readout text-xs">{`version ${String(version.version)}`}</span>
+                    <Chip>{`${version.confidence} confidence`}</Chip>
+                    <span className="min-w-0 text-muted-foreground">
+                        {version.leading === null ? 'no leading idea' : `leading: ${version.leading}`}
+                        {version.round !== null && ` · round ${String(version.round)}`}{' '}
+                        <Age at={version.at} variant="ago" />
+                    </span>
+                </div>
+                <CollapsibleContent>
+                    {query.data === undefined ? (
+                        <PanelLoading query={query} rows={2} />
+                    ) : (
+                        <div className="p-3">
+                            <BriefDocument exploration={exploration} brief={query.data} />
+                        </div>
+                    )}
+                </CollapsibleContent>
+            </li>
+        </Collapsible>
+    )
+}
+
+/**
+ * The operator's advice to an exploration, oldest first, each with the answer a round gave it beneath, a model's
+ * words, as text, or that none has yet; then the form that adds advice, as `canopy reply exploration:N` does, unless
+ * the exploration is stopped, which takes none; then Stop. `enabled` is whether the workspace lets any round start.
+ */
+export function ExplorationAdvicePanel({ detail, enabled }: { detail: ExplorationDetail; enabled: boolean }) {
+    const { exploration, advice } = detail
+    const stopped = exploration.standing === 'stopped'
+    return (
+        <Panel data-testid="exploration-advice">
+            <PanelHeader label="Advice">
+                <span className="readout text-xs text-muted-foreground">{advice.length}</span>
+            </PanelHeader>
+            {advice.length === 0 ? (
+                <Empty>
+                    {stopped ? 'none was given' : 'none yet: what you write below, its next round reads and answers'}
+                </Empty>
+            ) : (
+                <ol className="flex flex-col divide-y">
+                    {advice.map((entry) => (
+                        <Advice key={entry.message_id} advice={entry} />
+                    ))}
+                </ol>
+            )}
+            {stopped ? (
+                <Empty className="border-t">it is stopped, and takes no advice; open a new exploration instead</Empty>
+            ) : (
+                <ReplyForm
+                    key={exploration.id}
+                    target={{ kind: 'exploration', id: exploration.id, enabled }}
+                    className="border-t"
+                />
+            )}
+            <ExplorationActions detail={detail} />
+        </Panel>
+    )
+}
+
+function Advice({ advice }: { advice: ExplorationAdvice }) {
+    return (
+        <li className="flex flex-col gap-2 px-3 py-2 text-sm" data-testid={`advice-${String(advice.message_id)}`}>
+            <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+                <span>{`you, via ${advice.channel}`}</span>
+                <Age at={advice.at} variant="ago" />
+            </div>
+            <p className="whitespace-pre-wrap">{advice.text}</p>
+            {advice.answer === null ? (
+                <p className="border-l-2 border-edge pl-3 text-xs text-muted-foreground">not answered yet</p>
+            ) : (
+                <div className="flex flex-col gap-1 border-l-2 border-edge pl-3">
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+                        <span>
+                            {advice.answer.round === null
+                                ? 'a round answered'
+                                : `round ${String(advice.answer.round)} answered`}
+                        </span>
+                        <Age at={advice.answer.at} variant="ago" />
+                    </div>
+                    <p className="whitespace-pre-wrap">{advice.answer.text}</p>
+                </div>
+            )}
+        </li>
+    )
+}
+
+/**
+ * The CLI's stop on one exploration, under its advice as a task's is: Stop asks once more inline before it acts, since
+ * nothing starts a stopped exploration again. A round that is running finishes. What the stop did stays under the
+ * button, in the CLI's words.
+ */
+export function ExplorationActions({ detail }: { detail: ExplorationDetail }) {
+    const client = useQueryClient()
+    const { exploration } = detail
+    const [said, setSaid] = useState<string | null>(null)
+    const [confirming, setConfirming] = useState(false)
+    const stop = useMutation({
+        mutationFn: () => stopExploration(exploration.id),
+        onSuccess: (stopped) => {
+            setSaid(explorationStoppedText(exploration.id, stopped))
+            setConfirming(false)
+            void refreshExploration(client, exploration.id)
+        },
+    })
+    const stopped = exploration.standing === 'stopped'
+    if (stopped && said === null && stop.error === null) {
+        return null
+    }
+    return (
+        <div className="flex flex-col gap-2 border-t p-3" data-testid="exploration-actions">
+            {!stopped && (
+                <div className="flex flex-wrap items-center gap-2">
+                    {confirming ? (
+                        <>
+                            <Button variant="destructive" onClick={() => stop.mutate()} disabled={stop.isPending}>
+                                <Square />
+                                Stop {explorationRef(exploration.id)}
+                            </Button>
+                            <Button variant="ghost" onClick={() => setConfirming(false)} disabled={stop.isPending}>
+                                Keep it
+                            </Button>
+                            <span className="text-xs text-muted-foreground">
+                                {exploration.running
+                                    ? 'No round starts again; the one running finishes. Its brief stays to read.'
+                                    : 'No round starts again, and it takes no more advice. Its brief stays to read.'}
+                            </span>
+                        </>
+                    ) : (
+                        <Button variant="outline" onClick={() => setConfirming(true)} disabled={stop.isPending}>
+                            <Square />
+                            Stop
+                        </Button>
+                    )}
+                </div>
+            )}
+            <Notice error={stop.error}>{said}</Notice>
+        </div>
+    )
+}
+
+/**
+ * An exploration's rounds, newest first: each one's number, how it ended, the step it chose and why, and what it says
+ * it did, a model's words, as text; a refused one shows canopy's reason, and one that made a version of the brief
+ * says which.
+ */
+export function ExplorationRounds({ rounds }: { rounds: ExplorationRound[] }) {
+    return (
+        <Panel data-testid="exploration-rounds">
+            <PanelHeader label="Rounds">
+                <span className="readout text-xs text-muted-foreground">{rounds.length}</span>
+            </PanelHeader>
+            {rounds.length === 0 ? (
+                <Empty>none yet: a tick starts its first when one is due</Empty>
+            ) : (
+                <ol className="flex flex-col divide-y">
+                    {rounds.map((round) => (
+                        <Round key={round.n} round={round} />
+                    ))}
+                </ol>
+            )}
+        </Panel>
+    )
+}
+
+// How a round ended, in the color a run's ending wears.
+const OUTCOME_TEXT: Record<NonNullable<ExplorationRound['outcome']>, string> = {
+    revised: 'text-status-done',
+    unchanged: 'text-status-stopped',
+    refused: 'text-status-failed',
+    stuck: 'text-status-blocked',
+    done: 'text-status-done',
+    failed: 'text-status-failed',
+}
+
+function Round({ round }: { round: ExplorationRound }) {
+    return (
+        <li className="flex flex-col gap-1 px-3 py-2 text-sm" data-testid={`round-${String(round.n)}`}>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="readout text-xs whitespace-nowrap">{`round ${String(round.n)}`}</span>
+                <span
+                    className={cn(
+                        'font-mono text-xs whitespace-nowrap',
+                        round.outcome === null ? 'text-status-running' : OUTCOME_TEXT[round.outcome],
+                    )}
+                >
+                    {round.outcome ?? 'running'}
+                </span>
+                {round.version !== null && (
+                    <span className="text-xs text-muted-foreground">{`made version ${String(round.version)}`}</span>
+                )}
+                <span className="flex-1" />
+                <Age variant="span" started={round.started_at} ended={round.ended_at} />
+            </div>
+            {round.step_kind !== null && (
+                <p className="text-xs text-muted-foreground">
+                    {`step ${round.step_kind}`}
+                    {round.step_why !== null && `: ${round.step_why}`}
+                </p>
+            )}
+            {round.summary !== null && <p className="whitespace-pre-wrap">{round.summary}</p>}
+            {round.refused_reason !== null && (
+                <p className="text-xs text-status-failed">{`canopy refused its revision: ${round.refused_reason}`}</p>
+            )}
+        </li>
+    )
+}
+
+/**
+ * The sources the operator named for an exploration: each one's name, as a round cites it, where it is on their
+ * machine, and what the newest round's copy of it held, or why that round could not read it.
+ */
+export function ExplorationSources({ sources }: { sources: ExplorationSource[] }) {
+    return (
+        <Panel data-testid="exploration-sources">
+            <PanelHeader label="Sources">
+                <span className="readout text-xs text-muted-foreground">{sources.length}</span>
+            </PanelHeader>
+            <ul className="flex flex-col divide-y">
+                {sources.map((source) => (
+                    <li key={source.name} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 text-sm">
+                        <span className="font-mono text-xs">{source.name}</span>
+                        <span className="min-w-0 font-mono text-xs break-all text-muted-foreground">{source.path}</span>
+                        <span className="flex-1" />
+                        <span className="text-xs text-muted-foreground">{copiedText(source)}</span>
+                        {source.problem !== null && (
+                            <span className="basis-full text-xs text-status-failed">
+                                {`not read: ${source.problem}`}
+                            </span>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </Panel>
+    )
+}
+
+// What the newest round's copy of a source held, in a few words.
+function copiedText(source: ExplorationSource): string {
+    if (source.files === null) {
+        return 'not copied yet'
+    }
+    const files = source.files === 1 ? '1 file' : `${String(source.files)} files`
+    return source.left_out !== null && source.left_out > 0 ? `${files}, ${String(source.left_out)} left out` : files
+}
+
+/**
+ * How an exploration is opened, which no page does: its sources are paths on the operator's machine, so the shell
+ * alone opens one (TRUST_MODEL T1). While `enabled` is false it also says that no round starts until
+ * `capacity.max_explorations` is raised.
+ */
+export function ExplorationOpening({ enabled }: { enabled: boolean }) {
+    return (
+        <div className="flex flex-col gap-2 p-3 text-sm" data-testid="exploration-opening">
+            <p>
+                An exploration reads files on your machine, so you open one from your shell, never from this page:{' '}
+                <Code>{OPEN_COMMAND}</Code>
+            </p>
+            {!enabled && (
+                <p className="text-status-blocked">
+                    <Code>capacity.max_explorations</Code> is 0, so an exploration is recorded and no round of it starts
+                    until you raise it in your private config.
+                </p>
+            )}
+        </div>
+    )
+}

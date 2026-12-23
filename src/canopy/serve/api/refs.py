@@ -39,6 +39,10 @@ TaskRunId = Annotated[int, Path(ge=1, le=_MAX_ID, description="The task run's id
 MemoryId = Annotated[int, Path(ge=1, le=_MAX_ID, description="The memory's id, as `memory:ID` names it.")]
 MessageId = Annotated[int, Path(ge=1, le=_MAX_ID, description="The message's id in its subject's conversation.")]
 EpicId = Annotated[int, Path(ge=1, le=_MAX_ID, description="The epic's id, as `epic:N` names it.")]
+ExplorationId = Annotated[
+    int,
+    Path(ge=1, le=_MAX_ID, description="The exploration's id, as `exploration:N` names it."),
+]
 RepoName = Annotated[
     str,
     Path(max_length=200, description="A repository's name in the workspace, as the run's change names it."),

@@ -1,0 +1,147 @@
+"""The web UI's explorations (DESIGN §47).
+
+What `canopy exploration list` and `canopy show exploration:N` print, with the brief in force, its earlier versions,
+and what changed since the operator last read it, read from the journal as the CLI reads them.
+"""
+
+from canopy.core import exploration_brief, explorations
+from canopy.core.context import Context
+from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from canopy.serve.backend import Backend
+from canopy.serve.mock import explorations as mock_explorations
+from tests.canopy.exploration_helpers import a_round, a_version, advised, answered, opened
+from tests.canopy.web_helpers import client, signed_in_client
+
+
+def test_the_list_holds_every_exploration_newest_first_and_says_rounds_may_start(backend: Backend) -> None:
+    listed = client(None, backend).get("/api/explorations").json()
+    assert listed["enabled"] is True
+    rows = listed["explorations"]
+    assert [(e["id"], e["standing"]) for e in rows] == [
+        (mock_explorations.NEW, "open"),
+        (mock_explorations.SPENT, "spent"),
+        (mock_explorations.DONE, "done"),
+        (mock_explorations.STUCK, "stuck"),
+        (mock_explorations.OPEN, "open"),
+    ]
+    assert not any(e["running"] for e in rows)
+    by_id = {e["id"]: e for e in rows}
+    first = by_id[mock_explorations.OPEN]
+    assert (first["rounds"], first["max_rounds"], first["cost_usd"], first["max_cost_usd"]) == (9, 20, 0.0, None)
+    assert (first["version"], first["unread"]) == (mock_explorations.OPEN_VERSIONS, True)
+    assert (first["leading"], first["confidence"]) == ("Declined cards are no longer retried", "medium")
+    assert first["last_round_at"] is not None
+    new = by_id[mock_explorations.NEW]
+    assert (new["rounds"], new["version"], new["leading"], new["confidence"]) == (0, 0, None, None)
+    assert (new["unread"], new["last_round_at"]) == (False, None)
+    # Only the first has a version the operator has not read.
+    assert [e["id"] for e in rows if e["unread"]] == [mock_explorations.OPEN]
+
+
+def test_an_exploration_is_shown_with_its_brief_its_digest_and_its_history(backend: Backend) -> None:
+    c = client(None, backend)
+    shown = c.get(f"/api/explorations/{mock_explorations.OPEN}").json()
+    assert shown["exploration"] == c.get("/api/explorations").json()["explorations"][-1]
+    assert shown["question"].startswith("Why did checkout conversion drop")
+    assert shown["until"].startswith("Done when one cause")
+    assert (shown["cadence"], shown["status_reason"]) == ("1d", None)
+    assert [(s["name"], s["files"], s["left_out"], s["problem"]) for s in shown["sources"]] == [
+        ("notes", 38, 2, None),
+        ("tickets", 4, 0, None),
+    ]
+    brief = shown["brief"]
+    assert (brief["version"], brief["max_size"]) == (mock_explorations.OPEN_VERSIONS, exploration_brief.MAX_BRIEF_CHARS)
+    assert brief["markdown"].startswith("## What we think now\n\n> Declined cards")
+    assert brief["size"] == len(brief["markdown"])
+    # What is new is what version 6 changed from version 5, the one the operator last read.
+    digest = shown["digest"]
+    assert (digest["since"], digest["version"]) == (5, 6)
+    assert digest["lines"][0] == (
+        "Leading idea: Declined cards are no longer retried, was The new address form loses mobile shoppers"
+    )
+    assert digest["lines"][-1] == "Rounds since: 2"
+    assert [(v["version"], v["round"]) for v in shown["versions"]] == [(6, 9), (5, 7), (4, 5), (3, 3), (2, 2), (1, 1)]
+    assert [r["n"] for r in shown["rounds"]] == [9, 8, 7, 6, 5, 4, 3, 2, 1]
+    refused = shown["rounds"][3]
+    assert (refused["outcome"], refused["version"]) == ("refused", None)
+    assert refused["refused_reason"].startswith("the brief drops the candidate")
+    assert shown["rounds"][0]["cost_usd"] is None
+    # Each piece of advice with the answer a round gave it, the newest still waiting.
+    assert [(a["channel"], a["answer"]["round"] if a["answer"] else None) for a in shown["advice"]] == [
+        ("cli", 5),
+        ("web", 7),
+        ("web", None),
+    ]
+
+
+def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> None:
+    c = client(None, backend)
+    stuck = c.get(f"/api/explorations/{mock_explorations.STUCK}").json()
+    assert stuck["status_reason"] == "3 rounds in a row found nothing new"
+    assert stuck["sources"][1]["problem"] == "nothing is at the path"
+    assert stuck["digest"]["lines"] == []
+    spent = c.get(f"/api/explorations/{mock_explorations.SPENT}").json()
+    assert spent["status_reason"] == "it has run 3 of the 3 rounds its budget allows"
+    done = c.get(f"/api/explorations/{mock_explorations.DONE}").json()
+    assert (done["exploration"]["standing"], done["rounds"][0]["outcome"]) == ("done", "done")
+    new = c.get(f"/api/explorations/{mock_explorations.NEW}").json()
+    assert (new["brief"], new["versions"], new["rounds"], new["advice"]) == (None, [], [], [])
+    assert new["digest"] == {"since": 0, "version": 0, "lines": []}
+    assert new["sources"] == [
+        {
+            "name": "interviews",
+            "path": "/home/mock-operator/notes/onboarding-interviews",
+            "files": None,
+            "left_out": None,
+            "problem": None,
+        },
+    ]
+
+
+def test_an_earlier_version_of_the_brief_is_read_by_its_number(backend: Backend) -> None:
+    c = client(None, backend)
+    second = c.get(f"/api/explorations/{mock_explorations.OPEN}/versions/2").json()
+    assert second["version"] == 2
+    assert "The new address form loses mobile shoppers" in second["markdown"]
+    assert "Declined cards are no longer retried" in second["markdown"]
+    # Version 2 had no third candidate yet.
+    assert "The checkout bundle got slower to load" not in second["markdown"]
+
+
+def test_what_canopy_has_no_record_of_is_a_404(backend: Backend) -> None:
+    c = client(None, backend)
+    missing = c.get("/api/explorations/99")
+    assert (missing.status_code, missing.json()["detail"]) == (404, "canopy has no exploration:99")
+    version = c.get(f"/api/explorations/{mock_explorations.OPEN}/versions/7")
+    assert (version.status_code, version.json()["detail"]) == (404, "exploration:1's brief has no version 7")
+    assert c.get(f"/api/explorations/{mock_explorations.NEW}/versions/1").status_code == 404
+    assert c.get("/api/explorations/0").status_code == 422
+
+
+def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_characters(ctx: Context) -> None:
+    found = opened(ctx.conn, "Why is the build slow?\nSay what to fix.")
+    told = advised(ctx.conn, found.id, "Look at\x1b[31m the cache.")
+    entry = a_round(ctx.conn, found.id, outcome=RoundOutcome.REVISED, summary="Read\x00 the notes.\nTwo lines.")
+    a_version(ctx.conn, entry)
+    answered(ctx.conn, entry, told, "The cache\x07 is cold.")
+    explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, "3 rounds\x07 in a row found nothing new")
+    c, _headers = signed_in_client(ctx)
+    listed = c.get("/api/explorations").json()
+    # Off by default: the list says no round starts.
+    assert listed["enabled"] is False
+    [row] = listed["explorations"]
+    assert row["question"] == "Why is the build slow? Say what to fix."
+    shown = c.get(f"/api/explorations/{found.id}").json()
+    assert shown["question"] == "Why is the build slow?\nSay what to fix."
+    assert shown["status_reason"] == "3 rounds in a row found nothing new"
+    [only] = shown["rounds"]
+    assert (only["summary"], only["version"], only["run_id"] > 0) == ("Read  the notes.\nTwo lines.", 1, True)
+    [advice] = shown["advice"]
+    assert (advice["text"], advice["channel"]) == ("Look at [31m the cache.", "cli")
+    assert (advice["answer"]["text"], advice["answer"]["round"]) == ("The cache  is cold.", 1)
+    # A version whose stored text is no brief reads as an empty one, never an error.
+    assert shown["brief"]["markdown"].startswith("## What we think now\n\nNothing yet.")
+    # The source's snapshot is whatever the round kept; one that kept none says nothing of the copy.
+    assert shown["sources"] == [
+        {"name": "notes", "path": "/srv/notes", "files": None, "left_out": None, "problem": None},
+    ]

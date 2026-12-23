@@ -55,6 +55,7 @@ const ON_BLOCK = {
 // A page under a section, which opens under its item while the section is shown.
 interface SubPage {
     to:
+        | '/tasks/explorations'
         | '/workspace/runs'
         | '/workspace/ticks'
         | '/workspace/worktrees'
@@ -90,6 +91,13 @@ const ITEMS: { to: Section; icon: LucideIcon; hint: string; pages?: SubPage[] }[
         to: '/tasks',
         icon: Sprout,
         hint: 'One-off work you handed canopy in your own words, about no ticket, and a form to submit one',
+        pages: [
+            {
+                to: '/tasks/explorations',
+                label: 'Explorations',
+                hint: 'Questions canopy works on for weeks from files you name, each with the brief its rounds revise',
+            },
+        ],
     },
     {
         to: '/epics',

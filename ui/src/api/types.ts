@@ -463,6 +463,30 @@ export type TaskSubmitted = Schemas['TaskSubmitted']
 export type TaskReplied = Schemas['TaskReplied']
 /** What a stop of a task did: already stopped, or dropped while queued, and the run still working it. */
 export type TaskStopped = Schemas['TaskStopped']
+/** The operator's explorations, the newest first, and whether the workspace lets a round start (DESIGN §47). */
+export type ExplorationList = Schemas['ExplorationList']
+/** An exploration as the list shows it: where it stands, what it used, and what its brief holds now. */
+export type ExplorationSummary = Schemas['ExplorationSummary']
+/** Where an exploration stands: open, stuck, done, its budget spent, or stopped. */
+export type ExplorationStanding = ExplorationSummary['standing']
+/** One exploration, as `canopy show exploration:N` prints it, with its brief, its versions, and its rounds. */
+export type ExplorationDetail = Schemas['ExplorationDetail']
+/** One version of an exploration's brief, as canopy renders it: a model's text, untrusted. */
+export type ExplorationBrief = Schemas['ExplorationBrief']
+/** A version of an exploration's brief in its history, without its text. */
+export type ExplorationVersion = Schemas['ExplorationVersion']
+/** A round of an exploration: what it did, as it reported it, and how canopy judged it. */
+export type ExplorationRound = Schemas['ExplorationRound']
+/** One piece of the operator's advice to an exploration, with the answer a round gave it. */
+export type ExplorationAdvice = Schemas['ExplorationAdvice']
+/** A source the operator named for an exploration, and what its newest round's copy of it held. */
+export type ExplorationSource = Schemas['ExplorationSource']
+/** What advice to an exploration recorded, and the round that reads it. */
+export type ExplorationReplied = Schemas['ExplorationReplied']
+/** What marking an exploration's brief read recorded: the version now read. */
+export type ExplorationMarked = Schemas['ExplorationMarked']
+/** What a stop of an exploration did: already stopped, and the round still running. */
+export type ExplorationStopped = Schemas['ExplorationStopped']
 /** An epic as the epics list shows it: its goal, where its plan stands, and how much of its breakdown has members. */
 export type EpicSummary = Schemas['EpicSummary']
 /** Where an epic stands: queued, its plan run working, its plan proposed or approved, or unplanned (DESIGN §43). */

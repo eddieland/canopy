@@ -1,0 +1,190 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { Middleware } from 'openapi-fetch'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { api } from '@/api/client'
+import { mockExploration } from '@/api/mocks'
+import type { ExplorationDetail } from '@/api/types'
+
+import {
+    ExplorationActions,
+    ExplorationAdvicePanel,
+    ExplorationNews,
+    ExplorationOpening,
+    ExplorationRounds,
+    ExplorationSources,
+} from './exploration'
+
+// Every write the page sends, and what the server stand-in answers each path's last segment with.
+let sent: string[] = []
+let answers: Record<string, Response> = {}
+
+const server: Middleware = {
+    onRequest({ request }) {
+        const path = new URL(request.url).pathname
+        sent.push(`${request.method} ${path}`)
+        return answers[path.split('/').at(-1) ?? ''] ?? Response.json({}, { status: 404 })
+    },
+}
+
+beforeEach(() => {
+    sent = []
+    answers = {}
+    api.use(server)
+})
+
+afterEach(() => {
+    api.eject(server)
+    cleanup()
+})
+
+function detail(fields: Partial<ExplorationDetail> = {}): ExplorationDetail {
+    return { ...mockExploration, ...fields }
+}
+
+function stopped(): ExplorationDetail {
+    return detail({ exploration: { ...mockExploration.exploration, standing: 'stopped' } })
+}
+
+function show(node: React.ReactNode) {
+    return render(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>)
+}
+
+describe('ExplorationNews', () => {
+    it('lists what changed since the version last read, and marks it read in the CLI’s words', async () => {
+        answers = { read: Response.json({ version: 2 }) }
+        show(<ExplorationNews detail={detail()} />)
+        expect(screen.getByRole('heading', { name: 'New since you last read' })).toBeTruthy()
+        expect(screen.getByText('version 1 to 2')).toBeTruthy()
+        expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(mockExploration.digest.lines)
+        fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }))
+        expect((await screen.findByRole('status')).textContent).toBe(
+            "Version 2 of exploration:1's brief is marked read.",
+        )
+        expect(sent).toEqual(['POST /api/explorations/1/read'])
+    })
+
+    it('shows nothing while nothing is new', () => {
+        show(<ExplorationNews detail={detail({ digest: { since: 2, version: 2, lines: [] } })} />)
+        expect(screen.queryByRole('heading')).toBeNull()
+        expect(screen.queryByRole('button')).toBeNull()
+    })
+
+    it('names the guard that refused the mark', async () => {
+        answers = {
+            read: Response.json(
+                { detail: { guard: 'inside_run', reason: 'only the operator marks one' } },
+                { status: 409 },
+            ),
+        }
+        show(<ExplorationNews detail={detail()} />)
+        fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }))
+        expect((await screen.findByRole('alert')).textContent).toContain('inside_run')
+    })
+})
+
+describe('ExplorationAdvicePanel', () => {
+    it('shows each piece of advice with its answer beneath, or that none has come yet', () => {
+        show(<ExplorationAdvicePanel detail={detail()} enabled />)
+        const answered = within(screen.getByTestId('advice-22'))
+        expect(answered.getByText('Could the shipping price change explain it?')).toBeTruthy()
+        expect(answered.getByText('round 3 answered')).toBeTruthy()
+        expect(answered.getByText('No: it went live two weeks after the drop began.')).toBeTruthy()
+        const waiting = within(screen.getByTestId('advice-24'))
+        expect(waiting.getByText('Check the regions still on the old gateway.')).toBeTruthy()
+        expect(waiting.getByText('not answered yet')).toBeTruthy()
+        // The form that adds advice, and Stop under it.
+        expect(screen.getByRole('form', { name: 'Advice' })).toBeTruthy()
+        expect(screen.getByRole('button', { name: /Send advice/u })).toBeTruthy()
+        expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+    })
+
+    it('takes no advice once stopped, and says so', () => {
+        show(<ExplorationAdvicePanel detail={stopped()} enabled />)
+        expect(screen.queryByRole('form')).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+        expect(screen.getByText('it is stopped, and takes no advice; open a new exploration instead')).toBeTruthy()
+        // What was said before it stopped stays to read.
+        expect(screen.getByText('not answered yet')).toBeTruthy()
+    })
+})
+
+describe('ExplorationActions', () => {
+    it('asks once more before a stop, and says what it did in the CLI’s words', async () => {
+        answers = { stop: Response.json({ already: false, running_round: 4 }) }
+        show(<ExplorationActions detail={detail()} />)
+        fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+        expect(sent).toEqual([])
+        expect(
+            screen.getByText('No round starts again, and it takes no more advice. Its brief stays to read.'),
+        ).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: 'Keep it' }))
+        expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Stop'])
+        fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Stop exploration:1' }))
+        expect((await screen.findByRole('status')).textContent).toBe(
+            'exploration:1 is stopped; no round of it starts again. Its brief stays to read. ' +
+                'Its round 4 is still running and will finish.',
+        )
+        expect(sent).toEqual(['POST /api/explorations/1/stop'])
+    })
+})
+
+describe('ExplorationRounds', () => {
+    it('lists each round with how it ended, its step, and canopy’s reason for a refused one', () => {
+        show(<ExplorationRounds rounds={mockExploration.rounds} />)
+        const refused = within(screen.getByTestId('round-2'))
+        expect(refused.getByText('refused')).toBeTruthy()
+        expect(refused.getByText('step prune: The brief repeats itself.')).toBeTruthy()
+        expect(
+            refused.getByText('canopy refused its revision: the brief drops the candidate `slow-bundle`'),
+        ).toBeTruthy()
+        const revised = within(screen.getByTestId('round-3'))
+        expect(revised.getByText('made version 2')).toBeTruthy()
+        expect(
+            revised.getByText('The leading idea is now the retries the new gateway client does not make.'),
+        ).toBeTruthy()
+    })
+
+    it('says none has run yet', () => {
+        show(<ExplorationRounds rounds={[]} />)
+        expect(screen.getByText('none yet: a tick starts its first when one is due')).toBeTruthy()
+    })
+})
+
+describe('ExplorationSources', () => {
+    it('says what the newest round copied of each source, and why one could not be read', () => {
+        const [notes, tickets] = mockExploration.sources
+        if (notes === undefined || tickets === undefined) {
+            throw new Error('no mock sources')
+        }
+        show(
+            <ExplorationSources
+                sources={[
+                    notes,
+                    tickets,
+                    { ...notes, name: 'dumps', files: 0, left_out: 0, problem: 'nothing is at the path' },
+                ]}
+            />,
+        )
+        expect(screen.getByText('38 files, 2 left out')).toBeTruthy()
+        expect(screen.getByText('not copied yet')).toBeTruthy()
+        expect(screen.getByText('not read: nothing is at the path')).toBeTruthy()
+    })
+})
+
+describe('ExplorationOpening', () => {
+    it('shows the command that opens one, and says so when no round starts', () => {
+        const { rerender } = show(<ExplorationOpening enabled />)
+        expect(screen.getByText('canopy exploration open "QUESTION" --source NAME=PATH')).toBeTruthy()
+        expect(screen.queryByText('capacity.max_explorations')).toBeNull()
+        rerender(
+            <QueryClientProvider client={new QueryClient()}>
+                <ExplorationOpening enabled={false} />
+            </QueryClientProvider>,
+        )
+        expect(screen.getByText('capacity.max_explorations')).toBeTruthy()
+        expect(screen.getByText('canopy exploration open "QUESTION" --source NAME=PATH')).toBeTruthy()
+    })
+})

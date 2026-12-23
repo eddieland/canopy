@@ -107,6 +107,20 @@ export const TIPS = {
         'Hot take: a draft PR is a PR that has not met a reviewer yet.',
         'Haiku: you asked one question / it came back with three tickets / such is delegation',
     ],
+    '/tasks/explorations/': [
+        "It looks like you're asking a question that takes weeks. I've grown one leaf since spring.",
+        'Unhelpful tip: an exploration with no sources is called wondering.',
+        'Dear diary, one of them is stuck. It waits on advice. I wait on rain.',
+        'Hot take: a budget of twenty rounds is nineteen more than most opinions get.',
+        'Haiku: a round every day / the brief gets a little less wrong / so do I, some weeks',
+    ],
+    '/tasks/explorations/$id': [
+        "It looks like you're reading a brief. Would you like me to hold a dead end for you?",
+        'Unhelpful tip: the leading idea changed. So has mine, about the watering schedule.',
+        'Dear diary, it tried to refute its own best idea today. I could never. Mine are all leaves.',
+        'Hot take: a dead end you wrote down is the cheapest thing you will ever learn twice.',
+        'Haiku: you gave it advice / a round read it and answered / nobody does that',
+    ],
     '/tasks/$id_/runs/$run': [
         "It looks like you're reading what a task's worker did. Every keystroke. Very trusting of you.",
         'Unhelpful tip: if a run took too many tool calls, count them again slower.',

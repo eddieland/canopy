@@ -67,6 +67,7 @@ from canopy.serve.mock import (
     desks,
     drafts,
     epics,
+    explorations,
     feedback_plans,
     history,
     host,
@@ -135,6 +136,8 @@ cmd = "canopy-connect-jira --site jira.example"
 
 [capacity]
 slots_per_repo = 2
+# A round of an exploration starts, so the explorations page shows them at work, not turned off.
+max_explorations = 1
 # Runs 41 and 43, and task 6's run, which counts against max_workers too: the limit is full, never past it.
 max_workers = 3
 
@@ -490,6 +493,8 @@ def seed(directory: Path) -> Backend:  # noqa: PLR0915  (a list of the fixtures,
             tool_use.seed(ctx.conn)
             # After every other fixture's runs, so its own take ids after theirs.
             splits.seed(ctx.conn, root)
+            # Last of all, so its rounds' runs and its advice take ids after every other fixture's.
+            explorations.seed(ctx.conn, ws.state_dir, at)
         reviews.drafts(ctx.conn, at)
         # After every run, whose sessions it records as the loop's read of the runtime's record would.
         sessions.seed(ctx.conn, T0, root)

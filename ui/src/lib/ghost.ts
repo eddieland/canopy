@@ -58,6 +58,20 @@ export const GHOST_TIPS = {
         'Dear Traveler, it called its own work throwaway. Hunters say that about their cloaks.',
         'Field report: one question in, three tickets out. Exotic drop rates are worse.',
     ],
+    '/tasks/explorations/': [
+        'Eyes up, Guardian. These are questions that take weeks. Very Warlock. Bring snacks.',
+        'Field report: one exploration is stuck. It wants advice. So did the Speaker, once.',
+        'Grimoire: an exploration is a patrol with a thesis.',
+        'Scanning... five questions, no Fallen. The questions look harder.',
+        'Dear Traveler, its budget is spent. I know a Drifter who says the same every week.',
+    ],
+    '/tasks/explorations/$id': [
+        "Eyes up, Guardian. It's a brief. It changed its mind since you last read it. Relatable.",
+        'Grimoire: a dead end is a door someone already checked for you.',
+        "Scanning... it tried to refute its own leading idea. Ikora would approve. Cayde wouldn't read it.",
+        'Field report: you gave advice, and a round answered it. Better response time than the Vanguard.',
+        'Dear Traveler, every version is kept. Even the wrong ones. Especially the wrong ones.',
+    ],
     '/tasks/$id_/runs/$run': [
         "Eyes up, Guardian. This is everything the worker did. I've seen less in a Rasputin dump.",
         'Scanning... it ran grep forty times. Respect. I only scan things that glow.',

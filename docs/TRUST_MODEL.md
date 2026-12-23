@@ -365,9 +365,11 @@ Controls:
   `CANOPY_RUN_ID` is set; it names paths on the operator's machine, so no other channel opens one, and the function
   that records one takes no channel. Its advice, `canopy reply exploration:N`, a change of its budget, `canopy stop
   exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
-  of view, are the operator's alone as well, each refused as `inside_run`. Its question, its stopping rule, and the
-  advice are the operator's instructions; nothing else about one is. Advice opens again one that is stuck or done,
-  and only within its budget: one whose rounds have used the budget up is left spent until the operator raises it.
+  of view, are the operator's alone as well, each refused as `inside_run`. Advice, the mark, and a stop also come
+  from the web UI behind the listener secret (T8), which opens none and changes no budget. Its question, its stopping
+  rule, and the advice are the operator's instructions; nothing else about one is. Advice opens again one that is
+  stuck or done, and only within its budget: one whose rounds have used the budget up is left spent until the
+  operator raises it.
   The `act` tool (above) reaches the advice and the stop, as it does any reply and stop, and neither the opening nor
   the budget; its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
   advise one as the operator, which opens it again within its budget and marks its brief read. An exploration never
@@ -1376,6 +1378,9 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   choose or clear the model of one of a ticket's agents as `canopy model` does, among the models the runtime lists
   (DESIGN §13), attach a text file to a ticket, a task, or an epic, one a request within the body bound, and remove
   one, as `canopy attach` and `canopy detach` do (DESIGN §22),
+  advise an exploration, mark its brief read, and stop it, as `canopy reply exploration:N`, `canopy exploration
+  brief`, and `canopy stop exploration:N` do, never opening one or changing its budget, which name paths and spend
+  and stay the shell's (DESIGN §47),
   edit a review's draft's body and comments, drop one, add one on a line of its kept diff, note what a revision of it
   should change as `canopy reply review:ID` does, publish or stage the version the page showed, named by its hash,
   as `canopy review edit` and `publish` do, and discard a draft as `canopy review discard` does (DESIGN §34), answer the

@@ -10,6 +10,9 @@ import type {
     EpicPlanApproved,
     EpicReplied,
     EpicStopped,
+    ExplorationMarked,
+    ExplorationReplied,
+    ExplorationStopped,
     EpicSubmitted,
     LeftSent,
     AgentModel,
@@ -318,6 +321,41 @@ export async function removeEpicMember(id: number, key: string): Promise<EpicMem
  */
 export async function stopEpic(id: number, now: boolean): Promise<EpicStopped> {
     return unwrap(await api.POST('/api/epics/{epic_id}/stop', { params: { path: { epic_id: id } }, body: { now } }))
+}
+
+/**
+ * `canopy reply exploration:N`: the operator's advice to the exploration, which its next round reads and answers. It
+ * opens a stuck or done one again and marks its brief read. `submission` makes a resend a no-op.
+ */
+export async function replyExploration(id: number, body: string, submission: string): Promise<ExplorationReplied> {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/replies', {
+            params: { path: { exploration_id: id } },
+            body: { body, submission },
+        }),
+    )
+}
+
+/** `canopy exploration brief exploration:N`'s mark: the operator has read the newest version of its brief. */
+export async function readExploration(id: number): Promise<ExplorationMarked> {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/read', { params: { path: { exploration_id: id } } }),
+    )
+}
+
+/** `canopy stop exploration:N`: no round of it starts again, and it takes no advice; a running round finishes. */
+export async function stopExploration(id: number): Promise<ExplorationStopped> {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/stop', { params: { path: { exploration_id: id } } }),
+    )
+}
+
+/** After a write to an exploration: read it and the explorations list again now, since no stream event carries one. */
+export async function refreshExploration(client: QueryClient, id: number): Promise<void> {
+    await Promise.all([
+        client.invalidateQueries({ queryKey: keys.exploration(id) }),
+        client.invalidateQueries({ queryKey: keys.explorations }),
+    ])
 }
 
 /** `canopy stop task:N`, or `canopy stop task:N --now` with `now`, which also ends the run working it. */
