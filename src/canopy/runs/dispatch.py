@@ -207,7 +207,7 @@ def start(
 
     Raises:
         Refusal: a guard refused, or a slot could not be leased or the worker started. Nothing is left running and
-            no slot is left leased: leases are all or nothing.
+            no slot is left leased: leases are all or nothing. Any other exception leaves the slots to reconcile.
     """
     # One dispatch at a time, so two cannot both pass the capacity check. Held from the plan, which reads the ticket's
     # branch, across the leases and the spawn: two first implements must not each name a branch.
@@ -240,7 +240,9 @@ def start(
                 model=guarded.model,
                 model_rule=guarded.model_rule,
             )
-        except BaseException:
+        except Refusal:
+            # Only a refusal says no process works in the slots. Anything else, a Ctrl-C or a failing journal, may come
+            # after the spawn, when they are the live run's; reconcile returns the slots no live run holds.
             _return_all(ctx, leases)
             raise
         recorded_runs.started(ctx.conn, spawning, started.run_id)

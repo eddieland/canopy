@@ -121,7 +121,7 @@ def begin(ctx: Context, *, tick_id: int, run_id: int, spawning: int | None = Non
         )
         # The diff the draft sits on is the review's, from the base it read.
         lease = start.lease_slot(ctx, revision, target.repo, base=review.base_branch)
-        with start.returned_on_failure(ctx, target.repo, lease):
+        with start.returned_on_refusal(ctx, target.repo, lease):
             prompt = _prompt(ctx, revision, target, persona)
             started = start.spawn(ctx, revision, lease, prompt)
         recorded_runs.started(ctx.conn, spawning, started.run_id)
