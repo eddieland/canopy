@@ -232,6 +232,7 @@ def settle(
             refused_reason=refused,
             version=version,
             ended_at=now,
+            said=_said(outcome, taken),
         ).where("id = ?", round_id).run(conn)
         said = f"canopy refused the round's result: {refused}" if refused is not None else note
         stored: dict[str, object] = {}
@@ -242,7 +243,7 @@ def settle(
         closed = status if status is not None else _RUN_STATUS[outcome]
         db.finish_run(conn, "chore_runs", found.run_id, closed, json.dumps(stored), event=None)
         # After the run is closed: a flat run of rounds reads the harness's note from it.
-        _stand(conn, found.exploration_id, outcome, taken, adopted=version is not None)
+        _stand(conn, found, outcome, adopted=version is not None)
         settled = get(conn, round_id)
     return settled if settled is not None else found
 
@@ -382,23 +383,37 @@ def _adopt(
     return version
 
 
-def _stand(
-    conn: sqlite3.Connection,
-    exploration_id: int,
-    outcome: RoundOutcome,
-    taken: Report | None,
-    *,
-    adopted: bool,
-) -> None:
-    """Record where exploration `exploration_id` stands after a round that ended `outcome`, in the module's order."""
+def _said(outcome: RoundOutcome, taken: Report | None) -> str | None:
+    """Return what a round that ended `outcome` asked the operator or concluded, its own words; None for any other."""
+    if taken is None:
+        return None
+    if outcome is RoundOutcome.STUCK:
+        return taken.question or None
+    if outcome is RoundOutcome.DONE:
+        return taken.conclusion or None
+    return None
+
+
+def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: RoundOutcome, *, adopted: bool) -> None:
+    """Record where the exploration of round `found` stands after it ended `outcome`, in the module's order.
+
+    The reason is canopy's words whatever the round ended as: what a round asked or concluded stays on its own row
+    (`said`), where it is read as the round's.
+    """
+    exploration_id = found.exploration_id
     exploration = explorations.get(conn, exploration_id)
     # The operator's stop stays, and so does a standing the operator's budget gave it while the round ran.
     if exploration is None or exploration.status is not ExplorationStatus.OPEN:
         return
     if outcome is RoundOutcome.DONE:
-        explorations.set_status(conn, exploration_id, ExplorationStatus.DONE, taken.conclusion if taken else None)
+        explorations.set_status(
+            conn,
+            exploration_id,
+            ExplorationStatus.DONE,
+            f"round {found.n} reported that it is done",
+        )
     elif outcome is RoundOutcome.STUCK:
-        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, taken.question if taken else None)
+        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, f"round {found.n} asks you a question")
     elif (flat := _flat(conn, exploration)) is not None:
         explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, flat)
     elif adopted and (flip := _flip_flop(conn, exploration_id)) is not None:

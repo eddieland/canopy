@@ -1118,11 +1118,13 @@ Controls:
 - An exploration's round (DESIGN §47) is a chore's run by the same definition, `canopy-chore`, unchanged, so the
   chore's line above is its reach: no edit, subagent, shell, or web tool, and MCP write tools denied by name. Its
   model is the chore's. It starts in a directory of the exploration's own, in the operator-only state directory,
-  which holds only canopy's copies of the sources, each under a directory named for its source, so no copied file is
-  where the runtime reads config from, and the shadowing check covers that directory as it does a chore's; the
-  copies are removed when the round ends. Its result tool takes an exploration's report in place of a chore's,
-  chosen by the round's environment, and writes nothing; it is given the chore's history server and not canopy's
-  reports. canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink, and an
+  which canopy empties before each round and which then holds only canopy's copies of the sources, each under a
+  directory named for its source, so no copied file is where the runtime reads config from, and the shadowing check
+  covers that directory as it does a chore's; no round starts where a git checkout encloses that directory, as no
+  joint run does (T4); the copies are removed when the round ends. Its result tool takes an exploration's report in
+  place of a chore's, chosen by the round's environment, and writes nothing; it is given the chore's history server
+  and not canopy's reports.
+  canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink, and an
   attention item names the exploration and what canopy counted, never its question or a round's words. A chore the
   operator lets read canopy's reports reads a round's page as it does any run's. The chore's residual is the round's
   too, and weighs more here, since a round reads the operator's own files: an MCP read tool the operator's runtime

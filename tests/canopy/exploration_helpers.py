@@ -77,6 +77,7 @@ def a_round(
     outcome: RoundOutcome | None = RoundOutcome.UNCHANGED,
     cost_usd: float | None = None,
     summary: str | None = None,
+    said: str | None = None,
 ) -> records.ExplorationRound:
     """The next round of exploration `exploration_id`, ended with `outcome`, or still running when it is None.
 
@@ -102,6 +103,7 @@ def a_round(
         duties_json="{}",
         outcome=outcome,
         summary=summary,
+        said=said,
         started_at=now,
         ended_at=ended,
     ).returned(conn)

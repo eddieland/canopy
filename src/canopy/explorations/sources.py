@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 import json
 import os
 import shutil
@@ -37,6 +38,8 @@ MAX_SOURCE_FILES: Final = 400
 MAX_ROUND_BYTES: Final = 16 * 1024 * 1024
 #: The most entries of a round's sources canopy looks at: past it the walk ends, and the rest is left out.
 MAX_ENTRIES: Final = 20_000
+#: How many directories deep canopy walks a source: what lies deeper is left out, and counted once.
+MAX_DEPTH: Final = 32
 #: Directories never walked: version control's, and installed packages.
 SKIPPED_DIRS: Final = frozenset({".git", ".hg", "node_modules", ".venv", "__pycache__"})
 #: The directory of a desk that holds the copies, each source's under its name.
@@ -132,9 +135,10 @@ def runs_dir(state_dir: Path, exploration_id: int) -> Path:
 def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) -> Snapshot:
     """Replace `desk`'s copies with a fresh copy of each source `exploration` names, bounded, and hash every file.
 
-    The desk is made mode 0700 and holds nothing but `sources/`, each source's files under its name, mode 0600. A
-    source that is a file is copied under its own name. Entries are taken in sorted order, so what a bound leaves out
-    is the same from round to round.
+    The desk is emptied first, whatever it held, no link followed, then made mode 0700: it holds nothing but
+    `sources/`, each source's files under its name, mode 0600. A source that is a file is copied under its own name.
+    Entries are taken in sorted order, so what a bound leaves out is the same from round to round, but in a directory
+    with more entries than the round may still look at, where it is whichever the listing gives first.
 
     Args:
         exploration: The exploration whose sources to copy.
@@ -143,8 +147,11 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
 
     Returns:
         Each source as copied, in the order the operator named them.
+
+    Raises:
+        OSError: the desk could not be emptied or written.
     """
-    clear(desk)
+    _empty(desk)
     # Each level the operator's only, as the runs' directory beside it is.
     for made in (desk.parent.parent, desk.parent, desk):
         made.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -161,8 +168,43 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
 
 
 def clear(desk: Path) -> None:
-    """Remove the copies in `desk`, as a settled round leaves it: a desk that is missing has none."""
-    shutil.rmtree(desk / SOURCES_DIR, ignore_errors=True)
+    """Remove the copies in `desk`, as a settled round leaves it: a desk that is missing has none.
+
+    A `sources` that is a link is unlinked, never followed. What cannot be removed is left: the next round's
+    `snapshot` empties the desk before it copies, and fails when it cannot.
+    """
+    with contextlib.suppress(OSError):
+        _remove(desk / SOURCES_DIR)
+
+
+def _empty(desk: Path) -> None:
+    """Leave `desk` missing or an empty directory: nothing a round or anyone else left there meets the next round.
+
+    A desk that is a link or a file is unlinked, and so is each link or file in one that is a directory.
+    """
+    try:
+        found = desk.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(found.st_mode):
+        desk.unlink()
+        return
+    with os.scandir(desk) as entries:
+        held = [Path(entry.path) for entry in entries]
+    for path in held:
+        _remove(path)
+
+
+def _remove(path: Path) -> None:
+    """Remove `path`, whatever it is: a directory with all it holds, and a link or a file unlinked, never followed."""
+    try:
+        found = path.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(found.st_mode):
+        shutil.rmtree(path)
+    else:
+        path.unlink()
 
 
 @dataclass
@@ -219,7 +261,7 @@ def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | 
     except OSError as e:
         return f"it is not readable: {e.strerror}"
     with contextlib.closing(_Fd(fd)):
-        _walk(fd, "", into, taken, budget)
+        _walk(fd, "", into, taken, budget, depth=1)
     return None
 
 
@@ -233,39 +275,69 @@ class _Fd:
         os.close(self.fd)
 
 
-def _walk(fd: int, prefix: str, into: Path, taken: _Taken, budget: _Budget) -> None:
+def _walk(fd: int, prefix: str, into: Path, taken: _Taken, budget: _Budget, *, depth: int) -> None:
     """Copy the files of the directory open at `fd`, whose path inside its source is `prefix`, and those beneath it.
 
     Every entry is opened by its name in the directory already open, never by a path, so a directory swapped for a
-    link while canopy walks is not followed.
+    link while canopy walks is not followed. No more of a listing is read than the round may still look at, so a
+    directory of millions of entries costs no more than the bound; what is past it is counted as left out once. Nor
+    is a directory more than `MAX_DEPTH` deep walked, so directories nested without end cost a bounded walk.
     """
-    try:
-        with os.scandir(fd) as found:
-            entries = sorted(found, key=lambda entry: entry.name)
-    except OSError:
+    room = budget.entries_left
+    listed = _listing(fd, room) if room > 0 and depth <= MAX_DEPTH else None
+    if listed is None:
         taken.left_out += 1
         return
-    for entry in entries:
+    if len(listed) > room:
+        taken.left_out += 1
+    for entry in sorted(listed[:room], key=lambda entry: entry.name):
         if budget.entries_left <= 0:
+            # A directory beneath this one used the rest up: what is left of this one is counted once.
             taken.left_out += 1
-            continue
+            return
         budget.entries_left -= 1
         name = entry.name
-        if name.startswith(".") or entry.is_symlink():
+        walked = _walked(entry)
+        if walked is None:
             taken.left_out += 1
-        elif entry.is_dir(follow_symlinks=False):
-            if name in SKIPPED_DIRS:
-                taken.left_out += 1
-                continue
+        elif not walked:
+            _copy_file(fd, name, f"{prefix}{name}", into=into, taken=taken, budget=budget)
+        else:
             try:
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except OSError:
                 taken.left_out += 1
                 continue
             with contextlib.closing(_Fd(child)):
-                _walk(child, f"{prefix}{name}/", into, taken, budget)
-        else:
-            _copy_file(fd, name, f"{prefix}{name}", into=into, taken=taken, budget=budget)
+                _walk(child, f"{prefix}{name}/", into, taken, budget, depth=depth + 1)
+
+
+def _listing(fd: int, room: int) -> list[os.DirEntry[str]] | None:
+    """Read at most `room` entries and one more of the directory open at `fd`, in the order the listing gives them.
+
+    Returns:
+        The entries, one more than `room` when the directory holds more; None when it cannot be listed.
+    """
+    try:
+        with os.scandir(fd) as found:
+            return list(itertools.islice(found, room + 1))
+    except OSError:
+        return None
+
+
+def _walked(entry: os.DirEntry[str]) -> bool | None:
+    """Say what the walk does with `entry`, by its own type, never a link's target.
+
+    Returns:
+        True for a directory to walk, False for a regular file to copy, and None for what is left out: a hidden name,
+        a link, a directory never walked, and a FIFO, a socket, or a device, which is never opened.
+    """
+    name = entry.name
+    if name.startswith(".") or entry.is_symlink():
+        return None
+    if entry.is_dir(follow_symlinks=False):
+        return None if name in SKIPPED_DIRS else True
+    return False if entry.is_file(follow_symlinks=False) else None
 
 
 def _copy_file(fd: int, name: str, rel: str, *, into: Path, taken: _Taken, budget: _Budget) -> None:

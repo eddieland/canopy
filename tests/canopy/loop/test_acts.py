@@ -92,10 +92,10 @@ def test_act_advises_an_exploration_and_stops_it(scenario: Scenario) -> None:
     )
     refused, stopped, again = (served.said(n) for n in range(1, 4))
     assert refused.error, refused.text
-    assert "stop refused (unsupported): now is for a run; an exploration's running round finishes" in refused.text
+    assert "stop refused (unsupported): now is for a run; a stop ends an exploration's running round" in refused.text
     assert stopped.text == (
         "exploration:1 is stopped; no round of it starts again. Its brief stays to read.\n"
-        "Its round 1 is still running and will finish."
+        "Its round 1 was running, and is ended."
     )
     assert again.text.startswith("exploration:1 was already stopped.")
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.STOPPED

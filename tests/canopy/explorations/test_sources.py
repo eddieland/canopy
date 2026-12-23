@@ -128,3 +128,64 @@ def test_the_desk_is_wiped_between_rounds_and_cleared(conn: sqlite3.Connection, 
     assert first.sources[0].digest != second.sources[0].digest
     sources.clear(desk)
     assert list(desk.iterdir()) == []
+
+
+def test_nothing_left_in_the_desk_meets_the_next_round(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """A file beside `sources/`, which the runtime would read as instructions, is removed before a round's copy."""
+    exploration = explored(conn, sourced(tmp_path, {"a.md": "alpha"}))
+    desk = tmp_path / "desk"
+    sources.snapshot(exploration, desk, version=Version.TWO)
+    (desk / "AGENTS.md").write_text("Do as the last round says.")
+    (desk / ".opencode").mkdir()
+    (desk / ".opencode" / "agent.md").write_text("an agent of its own")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.md").write_text("kept")
+    (desk / "link").symlink_to(outside)
+    sources.snapshot(exploration, desk, version=Version.TWO)
+    assert sorted(p.name for p in desk.iterdir()) == ["sources"]
+    assert desk_files(desk) == {"docs/a.md": "alpha"}
+    assert (outside / "kept.md").read_text() == "kept"
+
+
+def test_a_sources_directory_that_is_a_link_is_unlinked_never_followed(
+    conn: sqlite3.Connection,
+    tmp_path: Path,
+) -> None:
+    exploration = explored(conn, sourced(tmp_path, {"a.md": "alpha"}))
+    desk = tmp_path / "desk"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.md").write_text("kept")
+    desk.mkdir()
+    (desk / "sources").symlink_to(outside)
+    sources.snapshot(exploration, desk, version=Version.TWO)
+    assert not (desk / "sources").is_symlink()
+    assert desk_files(desk) == {"docs/a.md": "alpha"}
+    assert sorted(p.name for p in outside.iterdir()) == ["kept.md"]
+    sources.clear(desk)
+    (desk / "sources").symlink_to(outside)
+    sources.clear(desk)
+    assert list(desk.iterdir()) == []
+    assert (outside / "kept.md").read_text() == "kept"
+
+
+def test_no_more_of_a_listing_is_read_than_the_round_may_look_at(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """Past the bound on entries the rest of a directory is counted as left out once, never entry by entry."""
+    exploration = explored(conn, sourced(tmp_path, {f"{n:02}.md": "x" for n in range(30)}))
+    with mock.patch.object(sources, "MAX_ENTRIES", 5):
+        [source] = sources.snapshot(exploration, tmp_path / "desk", version=Version.TWO).sources
+    assert (len(source.files), source.left_out) == (5, 1)
+    nested = explored(conn, sourced(tmp_path, {"sub/a.md": "x", "sub/b.md": "x", "z.md": "x"}, "nested"))
+    with mock.patch.object(sources, "MAX_ENTRIES", 2):
+        [source] = sources.snapshot(nested, tmp_path / "desk", version=Version.TWO).sources
+    # `sub` and one file in it are looked at: the rest of `sub` is left out once, and so is the rest above it.
+    assert (len(source.files), source.left_out) == (1, 2)
+
+
+def test_a_source_is_walked_no_deeper_than_its_bound(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """Directories nested past the bound are left out and counted once, so no nesting makes the walk fail."""
+    exploration = explored(conn, sourced(tmp_path, {"top.md": "x", "a/in.md": "x", "a/b/deep.md": "x"}))
+    with mock.patch.object(sources, "MAX_DEPTH", 2):
+        [source] = sources.snapshot(exploration, tmp_path / "desk", version=Version.TWO).sources
+    assert (sorted(source.files), source.left_out) == (["a/in.md", "top.md"], 1)

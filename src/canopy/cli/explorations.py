@@ -25,7 +25,7 @@ from canopy.core import (
     run_spans,
 )
 from canopy.core.items import age
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
 from canopy.explorations import round as exploration_round
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
@@ -280,11 +280,11 @@ def stop(ctx: Context, exploration_id: int, *, now: bool) -> int:
         0, once it has said what it did.
 
     Raises:
-        UsageError: `now` was asked: a round that is running finishes.
+        UsageError: `now` was asked: a stop ends a round that is running as it is.
         CliError: the stop was refused.
     """
     if now:
-        raise click.UsageError("--now is for a run; an exploration's running round finishes")
+        raise click.UsageError("--now is for a run; a stop ends an exploration's running round as it is")
     try:
         stopped = explorations.stop(ctx.conn, exploration_id)
     except conversation.Refused as r:
@@ -297,8 +297,8 @@ def stop(ctx: Context, exploration_id: int, *, now: bool) -> int:
         click.echo(f"{_ref(exploration_id)} was already stopped.")
     else:
         click.echo(f"{_ref(exploration_id)} is stopped; no round of it starts again. Its brief stays to read.")
-    if stopped.running is not None:
-        click.echo(f"Its round {stopped.running.n} is still running and will finish.")
+    if stopped.running is not None and exploration_round.stop_running(ctx, exploration_id) is not None:
+        click.echo(f"Its round {stopped.running.n} was running, and is ended.")
     return 0
 
 
@@ -391,6 +391,10 @@ def _show_round(entry: records.ExplorationRound) -> None:
         click.echo(f"    step {one_line(entry.step_kind)}{why}")
     if entry.summary:
         click.echo(f"    {one_line(entry.summary)}")
+    if entry.said:
+        # The round's words, marked as its own: where the exploration stands, above, is told in canopy's.
+        asks = entry.outcome is RoundOutcome.STUCK
+        click.echo(f"    {'the round asks' if asks else 'the round concludes'}: {one_line(entry.said)}")
     if entry.refused_reason:
         click.echo(f"    refused: {one_line(entry.refused_reason)}")
 

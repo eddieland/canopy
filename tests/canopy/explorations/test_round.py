@@ -158,12 +158,17 @@ def test_done_and_stuck_end_the_rounds_with_the_rounds_own_word(
     ended = run_round(ctx, exploration.id, report("done", conclusion="It is the cache.", reads=reads("a.md")))
     assert ended.outcome is RoundOutcome.DONE
     now = standing_now(ctx, exploration.id)
-    assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "It is the cache.")
+    # Where it stands is told in canopy's words; what the round concluded or asked stays on the round, as its own.
+    assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "round 1 reported that it is done")
+    assert ended.said == "It is the cache."
     assert start.due(ctx.conn) == []
     other = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
-    run_round(ctx, other.id, report("stuck", question="Which cluster do the builds run on?"))
+    asked = run_round(ctx, other.id, report("stuck", question="Which cluster do the builds run on?"))
     now = standing_now(ctx, other.id)
-    assert (now.status, now.status_reason) == (ExplorationStatus.STUCK, "Which cluster do the builds run on?")
+    assert (now.status, now.status_reason) == (ExplorationStatus.STUCK, "round 1 asks you a question")
+    assert asked.said == "Which cluster do the builds run on?"
+    kept = present(chore_runs.get_chore_run(ctx.conn, asked.run_id)).result_json or ""
+    assert "Which cluster" not in kept
 
 
 def test_three_rounds_that_bring_nothing_new_leave_it_stuck(ctx: Context, exploration: records.Exploration) -> None:
@@ -429,5 +434,6 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
         DAY_0 + timedelta(days=n) for n in range(1, len(rounds) + 1)
     ]
     now = standing_now(ctx, exploration.id)
-    assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "The shared disk; a second one halves the wait.")
+    assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "round 12 reported that it is done")
+    assert rounds[-1].said == "The shared disk; a second one halves the wait."
     assert start.due(ctx.conn, DAY_0 + timedelta(days=60)) == []

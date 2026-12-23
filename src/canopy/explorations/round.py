@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 ROUND_TIMEOUT_MINUTES: Final = 30
 #: What a settled round says when its process was gone before it reported.
 GONE: Final = "the round's process is gone"
+#: What a settled round says when the operator's stop ended it.
+STOPPED: Final = "the operator stopped the exploration while the round ran"
 
 
 class RoundError(Exception):
@@ -137,6 +139,34 @@ def settle_dead(ctx: Context, log: logs.TickAdapter) -> list[int]:
     return settled
 
 
+def stop_running(ctx: Context, exploration_id: int) -> records.ExplorationRound | None:
+    """End the running round of exploration `exploration_id` now, as the operator's stop asks (DESIGN §47).
+
+    Its processes are killed as a task's are at a stop: its `_explore` first, so it starts no agent after this, then
+    the agent its run names now, read again for one recorded meanwhile. The round is then settled `failed`, its run
+    closed `crashed`, a chore run having no `stopped`, and its copies of the sources removed.
+
+    Returns:
+        The round as settled, or None when none was running.
+    """
+    found = explorations.running_round(ctx.conn, exploration_id)
+    run = chore_runs.get_chore_run(ctx.conn, found.run_id) if found is not None else None
+    if found is None or run is None:
+        return None
+    _kill(run.pid)
+    killed: int | None = None
+    # Read twice: an `_explore` killed just as it started its agent may record that agent after the first read.
+    for _ in range(2):
+        now = chore_runs.get_chore_run(ctx.conn, run.id)
+        agent = (now if now is not None else run).agent_pid
+        if agent != killed:
+            _kill(agent)
+            killed = agent
+    settled = settle(ctx, found.id, None, note=STOPPED, status=ChoreRunStatus.CRASHED)
+    procs.drop_lifelock(Path(run.log_path))
+    return settled
+
+
 def run_env(ctx: Context, run_id: int, standing_path: Path) -> dict[str, str]:
     """The environment a round's agent runs with: a chore's, less canopy's reports, with its own result (§47).
 
@@ -163,6 +193,12 @@ def run_env(ctx: Context, run_id: int, standing_path: Path) -> dict[str, str]:
     }
 
 
+def _kill(pid: int | None) -> None:
+    """Kill process group `pid`, if any, but never this process's own, as an `_explore` run in-process by tests has."""
+    if pid is not None and pid not in (os.getpid(), os.getpgid(0)):
+        procs.kill_group(pid)
+
+
 def _work(
     ctx: Context,
     found: records.ExplorationRound,
@@ -177,7 +213,8 @@ def _work(
         when the harness decided it, a timeout.
 
     Raises:
-        SetupError: runtime config at the desk or above it shadows one of canopy's agents.
+        SetupError: runtime config at the desk or above it shadows one of canopy's agents, or a git checkout encloses
+            the desk.
     """
     run_id = run.id
     log_path = Path(run.log_path)
@@ -190,6 +227,10 @@ def _work(
     refused = project_config.refusal((here, *here.parents), version=runtime.version)
     if refused is not None:
         raise SetupError(refused)
+    # `start.prepare` refuses this first and leaves the exploration stuck; here it holds whoever started the round.
+    checkout = project_config.enclosing_checkout(desk)
+    if checkout is not None:
+        raise SetupError(project_config.enclosed_message(desk, checkout, "an exploration's round"))
     snapshot = definitions.ensure(ctx.state_dir, ctx.config)
     rendered = render_command(runtime.chore_cmd, prompt, snapshot, f"{explorations.PREFIX}{found.exploration_id}")
     argv = sandboxing.wrap(runtime, (), "chore", rendered.argv, snapshot)

@@ -32,6 +32,7 @@ from canopy.core import (
 )
 from canopy.core.items import age
 from canopy.core.vocab import PlanSetting, ReviewRunStatus, RunStatus
+from canopy.explorations import round as exploration_round
 from canopy.infra import lock, logs
 from canopy.infra.text import one_line
 from canopy.reviews import review_requests
@@ -260,7 +261,10 @@ def _stop_epic(ctx: Context, epic_id: int, *, now: bool) -> str:
 
 def _stop_exploration(ctx: Context, exploration_id: int, *, now: bool) -> str:
     if now:
-        raise conversation.Refused("unsupported", "now is for a run; an exploration's running round finishes")
+        raise conversation.Refused(
+            "unsupported",
+            "now is for a run; a stop ends an exploration's running round as it is",
+        )
     stopped = explorations.stop(ctx.conn, exploration_id)
     _log("exploration stopped", exploration=exploration_id)
     ref = f"{explorations.PREFIX}{exploration_id}"
@@ -270,7 +274,9 @@ def _stop_exploration(ctx: Context, exploration_id: int, *, now: bool) -> str:
         else f"{ref} is stopped; no round of it starts again. Its brief stays to read."
     )
     running = stopped.running
-    return f"{said}\nIts round {running.n} is still running and will finish." if running is not None else said
+    if running is None or exploration_round.stop_running(ctx, exploration_id) is None:
+        return said
+    return f"{said}\nIts round {running.n} was running, and is ended."
 
 
 def _ended(how: ending.Ending) -> str:
