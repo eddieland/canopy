@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import signal
 import sqlite3
@@ -32,6 +33,7 @@ from tests.canopy.helpers import (
     decisions,
     in_tick,
     journal_counts,
+    last_tick,
     overseer_calls,
     overseer_said,
     present,
@@ -375,6 +377,38 @@ def test_a_run_whose_decision_could_not_be_recorded_as_it_started_is_not_refused
         assert wait_for_run(scenario.conn, 1).status is RunStatus.DONE
     assert failed == ["dispatch:implement"]
     assert [d.action for d in db.decisions_for_tick(scenario.conn, tick_id)] == ["dispatch:implement"]
+    [recorded] = recorded_of(scenario.conn, tick_id)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.STARTED, 1)
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_run_whose_decision_its_own_tick_never_got_to_record_is_recorded_by_the_next(scenario: Scenario) -> None:
+    record = db.record_decision
+    failed: list[str] = []
+
+    def locked(
+        conn: sqlite3.Connection,
+        tick_id: int,
+        key: str | None,
+        action: str,
+        *args: str,
+        **named: str | None,
+    ) -> int:
+        if action == "dispatch:implement":
+            failed.append(action)
+            raise sqlite3.OperationalError("database is locked")
+        return functools.partial(record, conn, tick_id, key, action, *args, **named)()
+
+    with mock.patch.object(db, "record_decision", autospec=True, side_effect=locked):
+        scenario.tick(dispatches(), worker=pushes())
+    # As it was started, and again as what that raised was caught.
+    assert len(failed) == 2
+    tick_id = last_tick(scenario.conn).id
+    [recorded] = recorded_of(scenario.conn, tick_id)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.RECORDED, 1)
+
+    scenario.tick(*waits(KEY))
+    assert "dispatch:implement" in [d.action for d in db.decisions_for_tick(scenario.conn, tick_id)]
     [recorded] = recorded_of(scenario.conn, tick_id)
     assert (recorded.status, recorded.run_id) == (RecordedStatus.STARTED, 1)
 

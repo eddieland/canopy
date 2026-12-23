@@ -167,6 +167,7 @@ def close_unstarted(conn: sqlite3.Connection, *, tick_id: int | None = None) -> 
     """Close as `unstarted` every recorded run of tick `tick_id` not spawned, or with None, of every tick.
 
     A run its tick did not spawn is never spawned by a later one, which decides again from what it reads.
+    A tick closing its own leaves one that names its run, which may be at work: the next tick finishes its record.
 
     Returns:
         How many it closed.
@@ -177,5 +178,5 @@ def close_unstarted(conn: sqlite3.Connection, *, tick_id: int | None = None) -> 
         .where("status = ?", RecordedStatus.RECORDED)
     )
     if tick_id is not None:
-        update = update.where("tick_id = ?", tick_id)
+        update = update.where("tick_id = ? AND run_id IS NULL", tick_id)
     return update.run(conn).rowcount
