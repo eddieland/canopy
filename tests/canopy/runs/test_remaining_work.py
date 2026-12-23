@@ -12,7 +12,7 @@ from canopy.core import db, records
 from canopy.core.vocab import Phase, TicketState
 from canopy.loop import attention
 from canopy.runs import remaining_work, worker
-from tests.canopy.helpers import KEY, READ_PR, decides, present, ticket_sets, waits
+from tests.canopy.helpers import KEY, READ_PR, decides, present, ticket_sets, waits, worker_does
 from tests.canopy.scenario_helpers import Scenario, pushes
 
 if TYPE_CHECKING:
@@ -99,6 +99,30 @@ def test_a_refused_done_mark_leaves_the_rest_of_its_call_unrecorded(scenario: Sc
     assert f"{KEY}: ticket-set refused (work_remains): {KEY} is not done" in refused.text
     assert not is_done(scenario)
     assert not is_done(scenario, "PROJ-2")
+
+
+def test_a_refused_done_mark_says_the_phase_set_with_it_was_not_recorded(scenario: Scenario, git_pool: GitPool) -> None:
+    scenario.run(worker=pushes(remaining=LEFT))
+    [before] = db.units(scenario.conn, KEY)
+    refused = scenario.overseer(ticket_sets(KEY, phase=Phase.MERGED, repo="repo", done=True), error=True)
+    assert "the refusal was recorded, and nothing else in this setting" in refused.text
+    assert db.units(scenario.conn, KEY) == [before]
+    assert not is_done(scenario)
+
+
+def test_a_ticket_an_earlier_run_left_work_on_waits_for_the_operator_though_a_later_run_finished_it(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    # The first run stopped short, naming what remains; the second did it and named nothing, which ends nothing (§8).
+    first = scenario.run(worker=worker_does(result=json.dumps({"status": "failed", "remaining": LEFT})))
+    scenario.run(worker=pushes())
+    refused = scenario.overseer(ticket_sets(KEY, done=True), error=True)
+    assert f"run:{first.id} said work remains" in refused.text
+    assert not is_done(scenario)
+    scenario.operator("reply", KEY, "The second run finished it.")
+    scenario.overseer(ticket_sets(KEY, done=True))
+    assert is_done(scenario)
 
 
 def test_a_ticket_the_tracker_says_is_closed_may_be_marked_done(scenario: Scenario, git_pool: GitPool) -> None:
