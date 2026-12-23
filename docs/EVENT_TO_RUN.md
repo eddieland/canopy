@@ -105,8 +105,8 @@ shows steps 2 and 6. Step 1 shows in scenario tests on the loop's clock, and all
 ## For the operator to settle
 
 - May the harness repeat the overseer's own `wait` (steps 4 and 5)? Settled by the operator: yes. The cost: the
-  reversal on judgment alone, 8 in 9,252, comes at the next full tick instead of the next tick, and `canopy agreement` compares
-  fewer repeated waits, though no fewer situations.
+  reversal on judgment alone, 8 in 9,252, comes at the next full tick instead of the next tick, and `canopy agreement`
+  compares fewer repeated waits, though no fewer situations.
 - How long may such a wait stand unseen? Recommended: `loop.idle_max_minutes`, and no new key.
 - Count the gap from the tick's start (step 6)? Settled by the operator, by merging it. At 3 minutes it lets the
   overseer run about 20 times an hour in a storm, not 11; a higher `loop.min_gap_minutes` buys that back.
