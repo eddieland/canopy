@@ -6,6 +6,7 @@ The pool here is what treehouse makes: slots that are worktrees of one primary c
 import ast
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -186,6 +187,16 @@ def test_commondir_is_never_followed_and_is_put_back(worktree_pool: tuple[Path, 
     assert outside.read_bytes() == b"../..\n"
     assert not hostgit.commondir_moved(slots[0], link)
     assert git("status", "--porcelain", cwd=slots[0]) == ""
+
+
+def test_a_gone_worktree_s_git_directory_is_found_by_a_relative_link(worktree_pool: tuple[Path, list[Path]]) -> None:
+    """Git writes one with `worktree.useRelativePaths`, and nothing resolves a `..` through a directory that is gone."""
+    _, slots = worktree_pool
+    own = present(hostgit.own_git_dir(slots[0], present(hostgit.read_link(slots[0]))))
+    link = f"gitdir: {os.path.relpath(own, slots[0])}\n".encode()
+    shutil.rmtree(slots[0])
+    hostgit.forget_gone(slots[0], link)
+    assert not own.exists()
 
 
 def test_a_clone_has_no_git_directory_named_by_a_link(git_pool: GitPool) -> None:

@@ -30,11 +30,14 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Lease:
-    """A lease a run took, and the pool it took it from."""
+    """A lease a run took, with the pool it took it from and the slot it holds."""
 
     pool: PoolKind
     repo: str
     lease_id: str
+    path: Path
+    #: What the slot's `.git` file held when the run started; None when the run never read it.
+    link: bytes | None
 
 
 @dataclass(frozen=True)
@@ -47,8 +50,10 @@ class EndedSlot:
     base: str
     #: The run's object directory, which every slot of the run shares.
     objects: Path
-    #: The leases of the run's other slots.
-    others: Sequence[Lease]
+    #: The lease that holds it.
+    lease_id: str
+    #: The leases of every slot of the run, this one's too.
+    leases: Sequence[Lease]
     #: The run and the slot, for the log.
     fields: Mapping[str, object]
 
@@ -123,15 +128,23 @@ def tidied(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> bool:
 def remove_objects(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> None:
     """Remove the object directory of the run that held `slot`, tidied and returned, unless another slot needs it.
 
-    A joint run's other slot that is still leased to it may name the objects, and so may one whose pool cannot be read.
+    A joint run's other slot that is still leased to it may name the objects, and so may one whose pool cannot be read,
+    and a worktree the operator moved out of the pool, which may be all that names the run's commits.
     """
-    for other in slot.others:
+    for lease in slot.leases:
         try:
-            slots = ctx.pool_of(other.pool, other.repo).status()
+            slots = ctx.pool_of(lease.pool, lease.repo).status()
         except pools.PoolError as e:
-            log.warning("run's object directory kept", extra={**slot.fields, "repo": other.repo, "error": str(e)})
+            log.warning("run's object directory kept", extra={**slot.fields, "repo": lease.repo, "error": str(e)})
             return
-        if any(s.lease_id == other.lease_id for s in slots):
+        if lease.lease_id != slot.lease_id and any(s.lease_id == lease.lease_id for s in slots):
+            return
+        moved = hostgit.named_by_git_dir(lease.path, lease.link) if lease.link is not None else None
+        # A slot of the pool there is not this one moved, but one made since, given the name of its git directory.
+        known = {lease.path.resolve(), *(s.path.resolve() for s in slots)}
+        if moved is not None and moved.exists() and moved.resolve() not in known and tidy.used(slot.objects):
+            kept = {**slot.fields, "moved_to": str(moved), "objects": str(slot.objects)}
+            log.warning("run's object directory kept for a slot moved out of its pool", extra=kept)
             return
     tidy.remove_objects(slot.objects, log)
 
@@ -147,6 +160,7 @@ def _of(
         link=slot.git_link,
         base=str(slot.base_branch),
         objects=objects,
-        others=[Lease(s.pool, str(s.repo), s.lease_id) for s in all_slots if s.lease_id != slot.lease_id],
+        lease_id=slot.lease_id,
+        leases=[Lease(s.pool, str(s.repo), s.lease_id, Path(s.slot_path), s.git_link) for s in all_slots],
         fields={**run, "slot": slot.slot_path, "repo": slot.repo, "lease_id": slot.lease_id},
     )

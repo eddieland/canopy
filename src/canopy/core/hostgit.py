@@ -244,29 +244,46 @@ def restore_commondir(worktree: Path, link: bytes) -> None:
 def own_git_dir(worktree: Path, link: bytes) -> Path | None:
     """Return the git directory a worktree's `.git` file holding `link` names, relative to `worktree` if it is.
 
+    A relative one is found though `worktree` is gone.
+
     Returns:
         The directory, or None when `link` does not name one.
     """
     if not link.startswith(_LINK_PREFIX):
         return None
     named = link.removeprefix(_LINK_PREFIX).strip()
-    return worktree / os.fsdecode(named) if named else None
+    return Path(os.path.normpath(worktree / os.fsdecode(named))) if named else None
+
+
+def named_by_git_dir(worktree: Path, link: bytes) -> Path | None:
+    """Return the worktree that the git directory `link` names is for, by its `gitdir`: `worktree`, or another.
+
+    git gives the name of a worktree it pruned to the next one it makes, so a link from before then names the git
+    directory of another worktree. `link` is what the `.git` file of `worktree` held.
+
+    Returns:
+        `worktree` itself when the directory is still its own, else the other's path, or None when `link` names no git
+        directory of a worktree.
+    """
+    own = own_git_dir(worktree, link)
+    content = _read_file(own / GITDIR) if own is not None else None
+    if own is None or content is None:
+        return None
+    named = (own / os.fsdecode(content.rstrip(b"\n"))).parent
+    return worktree if named.resolve() == worktree.resolve() else named
 
 
 def forget_gone(worktree: Path, link: bytes) -> None:
     """Remove the git directory of `worktree`, whose own directory is gone, as `git worktree prune` would.
 
-    `link` is what its `.git` file held, which says where that git directory is. git gives a pruned worktree's name to
-    the next one it makes, so the directory there is removed only while its `gitdir` still names `worktree`.
+    `link` is what its `.git` file held, which says where that git directory is. One that is another worktree's by now
+    is left.
 
     Raises:
         OSError: it could not be removed.
     """
     own = own_git_dir(worktree, link)
-    named = _read_file(own / GITDIR) if own is not None else None
-    if own is None or named is None:
-        return
-    if (own / os.fsdecode(named.rstrip(b"\n"))).resolve() == (worktree / LINK).resolve():
+    if own is not None and named_by_git_dir(worktree, link) == worktree:
         shutil.rmtree(own)
 
 

@@ -587,6 +587,75 @@ def test_an_untidied_slot_whose_directory_is_gone_is_freed_though_another_took_i
     git("status", cwd=live.path)
 
 
+@pytest.mark.parametrize("by", ["release", "reconcile"])
+@pytest.mark.parametrize("left", ["no-link", "empty", "old-link"])
+def test_an_untidied_slot_whose_git_directory_is_another_s_never_touches_the_other(
+    ws: Ws,
+    canopy_env: CanopyEnv,
+    by: str,
+    left: str,
+) -> None:
+    """The slot's directory is still there, but its link, put back, would name the git directory of a live slot."""
+    use(canopy_env, "canopy")
+    conn = ws.journal()
+    ctx = context(ws, canopy_env, conn)
+    kept, own, objects = untidied(ctx)
+    link = present(hostgit.read_link(kept.path))
+    if left == "empty":
+        shutil.rmtree(kept.path)
+        kept.path.mkdir()
+    else:
+        (kept.path / ".git").unlink()
+    live = ctx.pool("api").lease("PROJ-2")
+    held_by_a_run(conn, live, "PROJ-2", pool_=PoolKind.CANOPY)
+    assert hostgit.own_git_dir(live.path, present(hostgit.read_link(live.path))) == own
+    git("commit", "--quiet", "--allow-empty", "-m", "the live run's", cwd=live.path)
+    (live.path / "staged.txt").write_text("staged\n")
+    git("add", "staged.txt", cwd=live.path)
+    if left == "old-link":
+        hostgit.restore_link(kept.path, link)
+
+    def state() -> dict[str, bytes]:
+        files = [own / "HEAD", own / "index", own / "gitdir", *(f for f in live.path.rglob("*") if f.is_file())]
+        return {str(f): f.read_bytes() for f in files}
+
+    def frees(code: int) -> None:
+        if by == "release":
+            assert main(["workspace", "release", "api", "1"]) == code
+        else:
+            with mock.patch.object(dead_runs, "find", autospec=True, return_value=[]):
+                reconcile.run(ctx, logs.for_tick(None))
+
+    before = state()
+    frees(1)
+    assert state() == before
+    assert left == "old-link" or hostgit.read_link(kept.path) is None  # the two never name one git directory
+    assert canopy_rows(conn)[0] == ("api", str(kept.path), "canopy:PROJ-1")
+
+    shutil.rmtree(kept.path)  # as release says
+    frees(0)
+    assert state() == before
+    assert canopy_rows(conn) == [("api", str(kept.path), None), ("api", str(live.path), "canopy:PROJ-2")]
+    assert not objects.exists()
+
+
+def test_the_objects_of_an_untidied_slot_moved_out_of_the_pool_are_kept(ws: Ws, canopy_env: CanopyEnv) -> None:
+    """The operator who moves the worktree away to save its commits may have them only in the run's objects."""
+    use(canopy_env, "canopy")
+    conn = ws.journal()
+    ctx = context(ws, canopy_env, conn)
+    kept, own, objects = untidied(ctx)
+    saved = ws.root / "saved"
+    kept.path.rename(saved)
+    git("worktree", "repair", str(saved), cwd=ws.clone("api"))
+
+    reconcile.run(ctx, logs.for_tick(None))
+
+    assert canopy_rows(conn) == [("api", str(kept.path), None)]
+    assert (objects / "left").exists()
+    assert (own / "gitdir").read_text() == f"{saved / '.git'}\n"
+
+
 def test_reconcile_leaves_a_slot_leased_again_since_it_read_the_pool(ws: Ws, canopy_env: CanopyEnv) -> None:
     """A run may return its slot and end, and a review lease it, between reconcile's reads of the pool and the runs."""
     use(canopy_env, "canopy")
