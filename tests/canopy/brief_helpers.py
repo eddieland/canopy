@@ -1,0 +1,54 @@
+"""What the tests of briefs share: a small one, whole and as its agent reports it."""
+
+from __future__ import annotations
+
+from typing import Any, Final
+
+#: What the brief's one fact quotes, and the file it is in.
+QUOTE: Final = "RETRIES = 3"
+#: An experiment as an agent reports one.
+EXPERIMENT: Final = {
+    "do": "Run the import twice on a copy.",
+    "effort": "10 minutes",
+    "settles": "Same rows: fine. Twice as many: it is not.",
+}
+
+
+def source(at: str = "app.py:1", quote: str = QUOTE, kind: str = "code") -> dict[str, Any]:
+    """A source as an agent reports one."""
+    return {"kind": kind, "at": at, "quote": quote}
+
+
+def report(**changes: object) -> dict[str, Any]:
+    """A done brief as its agent reports it, one item to a section, with `changes` to its fields."""
+    return {
+        "status": "done",
+        "summary": "A small importer. What would sink it is an import that runs twice.",
+        "works": [{"text": "It tries each call three times.", "basis": "fact", "sources": [source()]}],
+        "depends": [
+            {"name": "The rates service", "text": "Rates come from it.", "basis": "guess", "because": "Its name."},
+        ],
+        "assumptions": [
+            {
+                "text": "An import can run twice.",
+                "basis": "guess",
+                "because": "Nothing keys a row.",
+                "if_wrong": "Rows are doubled.",
+                "experiment": EXPERIMENT,
+                "detail": "Looked at every insert.\n\nNone has a key.",
+            },
+        ],
+        "unknowns": [{"text": "Who is told when it fails?", "looked": "The README.", "experiment": EXPERIMENT}],
+        "launch": [
+            {
+                "text": "The first import is slow.",
+                "basis": "guess",
+                "because": "It has no batches.",
+                "notice": "Nothing would show it.",
+                "experiment": EXPERIMENT,
+            },
+        ],
+        "questions": [{"text": "May an import run twice?", "whom": "The importer's owner", "about": ["A1"]}],
+        "unread": "The deploy scripts, which are in another repository.",
+        **changes,
+    }
