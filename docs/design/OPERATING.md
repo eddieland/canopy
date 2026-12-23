@@ -721,7 +721,7 @@ open item is never notified twice, and an item that returns after going away is 
   `policy.outage_hold_minutes` after the newest ended, and one item about the workspace says so; the run after that
   goes through to try the runtime, the hold stands while it runs, and failing the same way starts the hold again. A
   run that crashed or timed out is no outage's. So an outage spends no more tickets' attempts (D030). Its detail is
-  canopy's words alone; what the runtime said is in each run's note. Reviews and chores are not held.
+  canopy's words alone; what the runtime said is in each run's note. Reviews, chores, tasks, and epic plans are not held.
 - Stale lease without a run: returned in reconcile, tidied first; one that cannot be is kept (§8 step 6).
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer
