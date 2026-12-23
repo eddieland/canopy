@@ -306,8 +306,9 @@ def test_a_cycle_over_a_small_queue_is_measured(bench: Bench, event: Event) -> N
     # The one wait of the model's that is long against a process's start, even at this scale: that it shows says the
     # model's times reach the fakes. What each fake does with the time it is told, `tests/test_fakes.py` holds.
     assert cycle.rest.vcs >= shape.real(VCS_SECONDS) * 1000
-    # The overseer asks after most of its other decisions, not first: nothing but their order shows it at this scale.
-    assert cycle.before_ask is None or cycle.before_ask > 0
+    # The overseer asks after most of its other decisions, not first: nothing but their order shows it at this scale. On
+    # a tick a poll or a run's end woke, the harness may repeat its waits (DESIGN §37), and leave it the event's alone.
+    assert cycle.before_ask is None or cycle.before_ask > 0 or cycle.acting.left == 1
     printed = table(shape, [cycle])
     assert all(label in printed for label, _ in (*TICK_ROWS, *EVENT_ROWS))
 
