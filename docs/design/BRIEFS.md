@@ -49,9 +49,11 @@ repository is linked at that commit, so it stays checkable after the branch move
 nothing the loop reads changes because one was written, and no agent canopy starts is handed one. So its cost is kept
 with it and is in no spend total (§13) yet.
 
-Rejected: a second agent that judges whether each quote supports its claim, until the trials say the misses it would
-catch are worth its cost (ROADMAP M80). A bus factor or an owner read from commits: a recent author is someone to ask.
-Fetching pages the repository links to: no agent of the loop browses (D077).
+Not built yet: a second agent that holds each fact to its quote, and the experiments and the summary to the code and the
+items. The trials (MEASUREMENTS 2026-12-23) found one item in five said more than its source, so M80 has it next.
+
+Rejected: a bus factor or an owner read from commits: a recent author is someone to ask. Fetching pages the repository
+links to: no agent of the loop browses (D077).
 
 ### A brief that becomes an exploration
 

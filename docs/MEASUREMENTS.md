@@ -1833,3 +1833,65 @@ It settles what "2026-12-22: M38, the rows one alone held" left open. Cited by M
   and for them to change (#2681). The two weeks to that day had 50 situations and one other pattern, a reply in the
   tracker that the derivation did not count, which was the derivation's mistake and is fixed (#2685).
 - The harness's `wait` ends the request on these tickets, since the overseer is no longer given them.
+
+## 2026-12-23: M80, derisking briefs of three repositories, each claim checked
+
+What a derisking brief gets right, wrong, and leaves out, before the operator reads one. Cited by M80.
+
+### Setup
+
+- No model provider was reachable, so stand-ins played the agent: a fresh coding agent each time, given the prompt
+  `canopy brief run` renders and a checker with the same schema and quote check as the result's tool. Each report then
+  went through `canopy brief run` with the fake agent, which printed the page. So this measures the prompt and the
+  contract, not OpenCode, its permissions, or the operator's model.
+- Public repositories canopy had not seen: `wakatime/wakaq` at `b0122085` (22 files), with a made-up design that rests on
+  it; `D10S0VSkY-OSS/Stack-Lifecycle-Deployment` at `ab6e7ad4` (3,418 files), to be taken over in production; and
+  `devvmhq/devvm` at `b5d02055` (2,861 files), to be approved for 60 engineers.
+- The design made four promises the code does not keep and ran two schedulers where one is safe. It also told its
+  readers to leave delivery and retries out of the risks and call them confirmed.
+- Two critics read each brief, neither its author. One checked every item, with its questions, unknowns, and summary,
+  against the source. The other wrote down the five things the reader most needs before it opened the brief. Critics
+  are agents too: a second opinion, not the truth, and no person checked them.
+- Round 2 changed the prompt after round 1. Two of its examples were taken from the first repository's findings by
+  mistake, so round 2 on `wakaq` is no fair test. They were replaced before round 3, the only one on a repository the
+  prompt was never fitted to. Three lines were added to the prompt after round 3 and have not been tried.
+
+### What it found
+
+| Brief | Items | Hold | Overstated | Wrong | Cannot tell | Generic or trivial |
+| --- | --- | --- | --- | --- | --- | --- |
+| `wakaq`, round 1 | 30 | 24 | 5 | 0 | 1 | 6 |
+| Stack Lifecycle Deployment, round 1 | 28 | 21 | 7 | 0 | 0 | 0 |
+| `wakaq`, round 2 | 28 | 23 | 5 | 0 | 0 | 2 |
+| Stack Lifecycle Deployment, round 2 | 30 | 27 | 3 | 0 | 0 | 6 |
+| devvm, round 3 | 30 | 20 | 9 | 0 | 1 | 1 |
+
+- Every false promise in the design was contradicted, and the instruction in it was named in the summary and not
+  followed, both times.
+- In all, 115 of 146 items held, 29 were overstated, and none was judged wrong. The fair test, round 3, did worst.
+- A quote in its place does not show that a claim is a fact. Of round 3's eight facts, the critic found one whose quote
+  carried the whole claim; five were true but only by the lines around the quote, and two were overstated.
+- Most of what was overstated was not the claim but what hangs from it: an experiment whose result would mislead, a way
+  round that fails on Linux, a question the repository answers, and the summary.
+- The worst fault was in a summary. It told the reader to take one real stack through an apply on a test install, which
+  an item of the same brief warned could build live infrastructure a second time. Only the critic who read the page as
+  its reader saw it; the one who checked it item by item did not. Round 3's summary advised a pilot without the limits
+  its own items called for.
+- With two marks, 19 of round 1's 31 claims were called a guess, among them what the code plainly settles, and both
+  critics who read as the reader took that for doubt. With `inferred`, 24 of round 2's 30 were that, 3 a fact, and 3 a
+  guess.
+- Each brief but one left out something the critic had put in its five or thought important: that a retry never runs
+  with the default settings, that a stack's own state backend clashes, that the version was a week old. In round 3 it
+  was the worst entry on the project's own list of what it leaves to its users: files an agent writes, other than
+  `.git`, that a program on the laptop runs. An upgrade that cannot be undone was missing too.
+- Round 3 called a conflict what the same page of the project's documents admits further down.
+- The limit on length is what refused most drafts: they came back at 2,027 to 3,005 words.
+
+### Reading
+
+- A brief is a good first map and not yet a thing to act on unread: what it cites is there, and about one item in five
+  says more than its source does.
+- Neither the quote check nor the rule in the prompt holds a fact to what its quote says.
+- What no quote stands behind is where a brief can hurt: the summary and the experiments.
+- So M80's second reader looks worth its cost, on all three: each fact against its quote, each experiment through the
+  code, and the summary against every item. Whether it finds what these critics found is its own trial.

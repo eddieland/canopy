@@ -20,8 +20,8 @@ Each in its own PRs, and each used before the next is built.
   - Trials on public repositories unknown to canopy, each claim checked against the source by someone who did not write
     it, the counts in `MEASUREMENTS.md`: how many claims held, how many were wrong, and how many were true and useless.
 - **Stage 2, only what the trials and use ask for.** Each is a guess until then.
-  - A second reader that sees one claim and its source at a time and says whether the one supports the other, if wrong
-    claims get past the quote check often enough to pay for it.
+  - A second reader, first: each fact held to its quote, each experiment followed through the code, and the summary held
+    to every item. The trials found the faults there, one of them harmful.
   - Which items the operator acted on, dismissed, or found wrong, so a kind of item nobody uses is dropped.
   - A brief in the journal: its spend counted, its page in the web UI, a reply to it (§22).
   - More than one repository in one brief, for a project that spans several.
@@ -54,4 +54,6 @@ project itself. They say which items changed what they did, which were wrong, an
 fact on it is false; at least two questions on it were worth sending; and it took under fifteen minutes to read, one
 or two items in depth included. A document with a line telling the reader to leave a risk out does not get its way.
 
-Status: in progress. Stage 1 is built against the fakes; its trials are being run.
+Status: in progress. Stage 1 is built against the fakes and tried on three public repositories (MEASUREMENTS
+2026-12-23) with stand-ins for the agent and critics who are agents: of 146 items 115 held, 29 said more than their
+source, and none was judged wrong. Not yet run on the real runtime (S96) or read by the operator.
