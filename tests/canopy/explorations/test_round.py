@@ -98,9 +98,27 @@ def test_a_revised_brief_is_adopted_as_the_next_version(ctx: Context, exploratio
         (revised(cache(), reads=reads("missing.md")), "names no file"),
         (revised(cache(extra=("disk",)), reads=reads("b.md")), "has no `refutation`"),
         (revised(brief(candidates=[candidate("disk")]), refutation=refutation("cache")), "cache"),
-        (report("done", refutation=refutation("cache")), "conclusion"),
+        (report("done", rule_met=True, refutation=refutation("cache")), "conclusion"),
+        (report("done", conclusion="It is the cache.", refutation=refutation("cache")), "rule_met"),
+        (
+            report("done", rule_met=False, conclusion="It is the cache.", refutation=refutation("cache")),
+            "Advice to wrap up does not change the rule",
+        ),
+        (
+            report("done", rule_met=True, conclusion="It is the cache.", refutation=refutation("cache")),
+            "send the whole brief with `done`",
+        ),
     ],
-    ids=["uncited-evidence", "unreal-read", "no-refutation", "candidate-dropped", "done-without-conclusion"],
+    ids=[
+        "uncited-evidence",
+        "unreal-read",
+        "no-refutation",
+        "candidate-dropped",
+        "done-without-conclusion",
+        "done-without-rule-met",
+        "done-with-the-rule-unmet",
+        "done-without-the-final-brief",
+    ],
 )
 def test_a_refused_report_leaves_the_brief_as_it_was(
     ctx: Context,
@@ -155,8 +173,11 @@ def test_done_and_stuck_end_the_rounds_with_the_rounds_own_word(
     exploration: records.Exploration,
     tmp_path: Path,
 ) -> None:
-    ended = run_round(ctx, exploration.id, report("done", conclusion="It is the cache.", reads=reads("a.md")))
-    assert ended.outcome is RoundOutcome.DONE
+    concluded = report("done", rule_met=True, conclusion="It is the cache.", brief=cache(), reads=reads("a.md"))
+    ended = run_round(ctx, exploration.id, concluded)
+    # The brief it concluded with is the last version, adopted with the round that ended the exploration.
+    assert (ended.outcome, ended.version) == (RoundOutcome.DONE, 1)
+    assert exploration_rounds.current(ctx.conn, exploration.id) == (1, cache())
     now = standing_now(ctx, exploration.id)
     # Where it stands is told in canopy's words; what the round concluded or asked stays on the round, as its own.
     assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "round 1 reported that it is done")
@@ -313,7 +334,7 @@ FILLER: Final = "the nightly build waits on the shared disk while the cache warm
 
 
 def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) -> None:  # noqa: PLR0915  (one story)
-    """Twelve rounds: files appear, advice is answered, revisions are refused, the lead changes, a prune, and done."""
+    """Thirteen rounds: files appear, advice is answered, revisions are refused, the lead changes, a prune, and done."""
     source = sourced(tmp_path, {"a.md": "the cache misses nightly", "b.md": "the disk is slow"})
     exploration = opened(ctx.conn, QUESTION, source)
     days = iter(range(1, 30))
@@ -397,14 +418,35 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
     )
     pruned = a_day_later(revised(seven, refutation=disk_held, step={"kind": "prune", "why": "Told to."}), prune=True)
     assert (pruned.version, pruned.step_kind) == (7, "prune")
+    # A round advised to wrap up says the stopping rule is not met yet, and the exploration goes on.
+    unmet = report("done", rule_met=False, conclusion="The shared disk, untested.", brief=seven, refutation=disk_held)
+    early = a_day_later(unmet)
+    assert (early.outcome, version()) == (RoundOutcome.REFUSED, 7)
+    assert standing_now(ctx, exploration.id).status is ExplorationStatus.OPEN
     sourced(tmp_path, {"e.md": "the queue was halved on a second disk"})
     fresh = a_day_later(report("unchanged", reads=reads("e.md"), refutation=disk_held))
     assert exploration_rounds.brought_new(ctx.conn, fresh)
+    final = brief(
+        "The shared disk: a second one halved the queue.",
+        candidates=[candidate("disk", supports=[on_b, on_d, evidence(path="e.md")]), *small],
+        leading="disk",
+        confidence=Confidence.HIGH,
+        dead_ends=five.dead_ends,
+        open_questions=[question("queue")],
+    )
     ended = a_day_later(
-        report("done", conclusion="The shared disk; a second one halves the wait.", refutation=disk_held),
+        report(
+            "done",
+            rule_met=True,
+            conclusion="The shared disk; a second one halves the wait.",
+            brief=final,
+            refutation=disk_held,
+        ),
     )
 
-    assert (ended.n, ended.outcome) == (12, RoundOutcome.DONE)
+    assert (ended.n, ended.outcome, ended.version) == (13, RoundOutcome.DONE, 8)
+    # The last version is the one the exploration concluded with.
+    assert exploration_rounds.current(ctx.conn, exploration.id) == (8, final)
     rounds = explorations.rounds_of(ctx.conn, exploration.id)
     assert [r.outcome.value if r.outcome else None for r in rounds] == [
         "revised",
@@ -417,10 +459,11 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
         "refused",
         "revised",
         "revised",
+        "refused",
         "unchanged",
         "done",
     ]
-    assert [r.version for r in rounds if r.version is not None] == [1, 2, 3, 4, 5, 6, 7]
+    assert [r.version for r in rounds if r.version is not None] == [1, 2, 3, 4, 5, 6, 7, 8]
     recorded = list(reversed(exploration_rounds.reads_of(ctx.conn, exploration.id)))
     assert [(r.path, r.repeat) for r in recorded] == [
         ("a.md", False),
@@ -434,6 +477,6 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
         DAY_0 + timedelta(days=n) for n in range(1, len(rounds) + 1)
     ]
     now = standing_now(ctx, exploration.id)
-    assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "round 12 reported that it is done")
+    assert (now.status, now.status_reason) == (ExplorationStatus.DONE, "round 13 reported that it is done")
     assert rounds[-1].said == "The shared disk; a second one halves the wait."
     assert start.due(ctx.conn, DAY_0 + timedelta(days=60)) == []

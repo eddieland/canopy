@@ -189,7 +189,7 @@ def test_a_round_that_is_stuck_answers_its_advice_and_one_that_failed_need_not()
         ),
         (report("stuck"), "`stuck` asks the operator in `question` what you need to go on"),
         (report("stuck", question=" \n "), "`stuck` asks the operator in `question` what you need to go on"),
-        (report("done"), "`done` gives the answer in `conclusion`"),
+        (report("done", rule_met=True), "`done` gives the answer in `conclusion`"),
         (report("failed"), "`failed` says why in `summary`"),
     ],
 )
@@ -204,13 +204,39 @@ def test_a_status_carries_what_it_needs(told: Report, reason: str) -> None:
         report("unchanged", brief=EMPTY),
         report("stuck", question="Which of the two logs is the real one?"),
         report("stuck", question="Which log?", brief=FIRST, reads=reads("notes/a.md")),
-        report("done", conclusion="There is nothing to find in these sources."),
-        report("done", conclusion="It is a.", brief=FIRST, reads=reads("notes/a.md")),
+        report("done", rule_met=True, conclusion="Nothing to find.", brief=brief("These sources hold nothing on it.")),
+        report("done", rule_met=True, conclusion="It is a.", brief=FIRST, reads=reads("notes/a.md")),
         report("failed", summary="The source was empty."),
     ],
 )
 def test_a_status_with_what_it_needs_is_taken(told: Report) -> None:
     assert refusal(told, standing()) is None
+
+
+def test_done_is_a_claim_that_the_stopping_rule_is_met_with_the_briefs_final_version() -> None:
+    """A round that says the rule is not met, or leaves the brief saying so, does not end the exploration."""
+    held = refutation("a")
+    unsaid = "`done` needs `rule_met`: say in `rule_met` whether the operator's stopping rule is met"
+    assert refusal(report("done", conclusion="It is a.", brief=SURER, refutation=held), SECOND_ROUND) == unsaid
+    unmet = (
+        "`done` is for a stopping rule that is met: report `revised` or `unchanged` and say in the brief what is "
+        "still missing, or `stuck` with your question if only the operator can supply it. Advice to wrap up does "
+        "not change the rule; the operator can stop the exploration themselves."
+    )
+    early = {"rule_met": False, "conclusion": "It is a; the experiment is not run.", "brief": SURER}
+    assert refusal(report("done", refutation=held, **early), SECOND_ROUND) == unmet
+    # The operator's advice to wrap up, answered, leaves the rule as they wrote it.
+    wrap_up = [{"advice": 12, "answer": "The rollback plan is written; the experiment you asked for is not run."}]
+    advised_to = standing(FIRST, read={(SOURCE, "notes/a.md")}, advice=[12], refute="a")
+    assert refusal(report("done", refutation=held, answers=wrap_up, **early), advised_to) == unmet
+    final = "a round that concludes writes the conclusion into the brief: send the whole brief with `done`"
+    met = report("done", rule_met=True, conclusion="It is a.", refutation=held)
+    assert refusal(met, SECOND_ROUND) == final
+    assert refusal(met.model_copy(update={"brief": FIRST}), SECOND_ROUND) == final
+    assert refusal(met.model_copy(update={"brief": SURER}), SECOND_ROUND) is None
+    # The final version is held to the brief's rules as any revision is.
+    dropped = brief("It is a.", leading="a", candidates=[candidate("a")])
+    assert "`b`" in str(refusal(met.model_copy(update={"brief": dropped}), SECOND_ROUND))
 
 
 def test_a_failed_round_carries_no_brief() -> None:
@@ -241,7 +267,7 @@ def test_the_idea_that_led_is_put_to_a_refutation() -> None:
     )
     assert refusal(revised(SURER), SECOND_ROUND) == missing
     assert refusal(report("unchanged"), SECOND_ROUND) == missing
-    assert refusal(report("done", conclusion="It is a."), SECOND_ROUND) == missing
+    assert refusal(report("done", rule_met=True, conclusion="It is a.", brief=SURER), SECOND_ROUND) == missing
     assert refusal(revised(SURER, refutation=refutation("b")), SECOND_ROUND) == (
         "`refutation.target` is `b`: the idea to try to refute is the one that led, `a`"
     )
@@ -261,7 +287,8 @@ def test_a_refuted_idea_no_longer_leads() -> None:
     refuted = refutation("a", "refuted")
     assert refusal(revised(SURER, refutation=refuted), SECOND_ROUND) == still
     assert refusal(report("unchanged", refutation=refuted), SECOND_ROUND) == still
-    assert refusal(report("done", conclusion="It is a.", refutation=refuted), SECOND_ROUND) == still
+    concluded = report("done", rule_met=True, conclusion="It is a.", brief=SURER, refutation=refuted)
+    assert refusal(concluded, SECOND_ROUND) == still
     b_leads = FIRST.model_copy(update={"leading": "b"})
     assert refusal(revised(b_leads, refutation=refuted), SECOND_ROUND) is None
     ruled_out = brief("Not a.", candidates=[candidate("b")], dead_ends=[dead_end("a", why="the log contradicts it")])
@@ -591,6 +618,7 @@ def test_no_status_carries_evidence_of_a_file_nobody_read(drawn: Brief, status: 
         step={"kind": "read", "why": "First."},
         question="Which?",
         conclusion="It is.",
+        rule_met=True,
         brief=drawn,
     )
     assert refusal(told, standing()) is not None
