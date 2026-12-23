@@ -681,16 +681,16 @@ Controls in code, not prompts:
   member's `implement` on a ticket with no branch, whose approved plan a change of its epic's plan reached, is refused
   (`epic_changed`), whatever the overseer asks for, until the operator approves the plan again or asks for a new one.
 - Explorations (DESIGN §47): one round per exploration at a time, started only by a live tick, in code, never by a
-  dry run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none, and the workspace
-  file may only lower it), within `capacity.max_chores`; each with the chore's timeout. A round starts no sooner
-  than the exploration's time between rounds after the last one started, at least 15 minutes, unless the operator
-  advised since; and never once its rounds reach its bound in rounds (20 unless the opening says otherwise) or their
-  recorded cost its bound in dollars. A round that reported no cost still counts as a round, so the bound in rounds
-  always holds. Only the operator raises a bound. Three rounds in a row that adopt nothing leave the exploration
-  stuck, a failed round among them, and a stuck one starts no round until the operator replies. Before a round
-  canopy copies its sources in code: regular files of UTF-8 text only, never through a link, each file, each source,
-  and the round bounded in files and bytes, and what is left out counted. The brief is bounded in each part and
-  whole, and a revision past a bound is refused.
+  dry run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private,
+  T7, so no repository's file sets it), within `capacity.max_chores`; each with a timeout in code. A round starts no
+  sooner than the exploration's time between rounds after the last one started, at least 15 minutes, unless the
+  operator advised since; and never once its rounds reach its bound in rounds (20 unless the opening says otherwise)
+  or their recorded cost its bound in dollars. A round that reported no cost still counts as a round, so the bound
+  in rounds always holds. Only the operator raises a bound. Three rounds in a row that adopt nothing leave the
+  exploration stuck, a failed round among them, and a stuck one starts no round until the operator replies. Before a
+  round canopy copies its sources in code: regular files of UTF-8 text only, never through a link, each file, each
+  source, and the round bounded in files and bytes, and what is left out counted. The brief is bounded in each part
+  and whole, and a revision past a bound is refused.
 - Attachments (DESIGN §22): only UTF-8 text with no NUL, at most `policy.max_attachments` files on one ticket, task,
   or epic (5 by default), each at most `policy.max_attachment_kib` (512) and all together at most
   `policy.max_attachments_total_kib` (1024), each under a ceiling in code (20 files, 1024 and 4096 KiB), and the

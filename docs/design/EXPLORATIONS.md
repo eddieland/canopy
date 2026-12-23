@@ -96,8 +96,9 @@ and one the operator stopped stays stopped.
 An exploration reaches the operator through the attention list (§14), keyed `exploration:N`, in three cases:
 `exploration_changed`, when the brief's leading idea or its confidence differs from the version the operator last
 read; `exploration_stuck`; and `exploration_ended`, when a round concluded or the budget is spent. Each names the
-exploration and what canopy counted, never its question or a round's words, and goes when the operator reads the
-brief, replies, or stops it. A round that only reads, refines, or prunes raises nothing.
+exploration and what canopy counted, never its question or a round's words. The first and the last go when the
+operator reads the brief; a stuck one stays until they reply or stop it. A round that only reads, refines, or prunes
+raises nothing.
 
 What is new since the operator last read is a digest canopy builds in code from the versions between: the leading
 idea then and now, candidates added and ruled out with why, evidence added, questions opened and closed, advice
