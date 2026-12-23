@@ -85,8 +85,9 @@ when a claim would need it.
 
 Write plain, short sentences for someone who does not know the project's own words: explain a term the first time, or do
 without it. No scores, no probabilities, no colors, no "high risk": say what happens. Leave a section short, or empty
-where the fields allow it, before you fill it with something weak. The whole must be at most 2000 words, and
-half that is better; what only some readers want goes in an item's `detail`, which is shown when they ask for it.
+where the fields allow it, before you fill it with something weak. The whole must be at most 2000 words, quotes
+and experiments counted, which is about sixteen items and the questions: not every section can be full. Choose before
+you write, not after. What only some readers want goes in an item's `detail`, which is shown when they ask for it.
 
 The summary answers what the operator asked, first, then says what must be true for it to go well, and what to do first,
 before any date they gave. It says nothing more strongly than the item it comes from.
