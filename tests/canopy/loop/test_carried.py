@@ -14,8 +14,8 @@ from canopy.core import db, records
 from canopy.core.vocab import ResumeReason, RunKind, RunStatus
 from canopy.loop import carried, upkeep
 from canopy.runs import dispatch
-from tests.canopy.helpers import KEY, LABEL, TRACKER_SOURCE, chore_toml, raises, waits
-from tests.canopy.scenario_helpers import BLOCKER_PR, dispatches, fails, github_shows, with_a_blocker, with_a_pr
+from tests.canopy.helpers import KEY, LABEL, TRACKER_SOURCE, chore_toml, decides, raises, waits
+from tests.canopy.scenario_helpers import BLOCKER_PR, dispatches, fails, github_shows, pushes, with_a_blocker, with_a_pr
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -203,6 +203,64 @@ def test_a_wait_beside_an_ask_for_the_last_slot_that_never_started_is_not_kept(s
     assert kept(scenario) == {}
 
 
+@pytest.mark.usefixtures("git_pool")
+def test_the_digest_changes_with_a_last_slot_no_run_of_the_journals_holds(
+    scenario: Scenario,
+    treehouse_state: Path,
+) -> None:
+    """A brief leases a slot as its own holder: the block shows it leased, and the journal has no run in it."""
+    free = treehouse_state.read_text()
+    scenario.configures(capacity={"max_workers": 4, "slots_per_repo": 2})
+    scenario.seen(KEY)
+    all_leased(treehouse_state)
+    before = settled(scenario, KEY)
+    treehouse_state.write_text(free)
+    scenario.tick(*waits(KEY))
+    assert kept(scenario)[KEY].digest != before
+
+
+def test_the_digest_changes_with_the_last_slot_of_a_repository_the_ticket_has_no_unit_in(
+    ws_scenario: Scenario,
+    github_state: Path,
+) -> None:
+    ws_scenario.configures(capacity={"max_workers": 4, "slots_per_repo": 1})
+    with_a_unit_in_api(ws_scenario, github_state)
+    before = settled(ws_scenario, KEY)
+    ws_scenario.starts(dispatches(OTHER, repo="web"))
+    ws_scenario.tick(*waits(KEY))
+    assert kept(ws_scenario)[KEY].digest != before
+
+
+@pytest.mark.parametrize(
+    ("why", "keeps"),
+    [
+        (f"its text says it starts after {OTHER} closes", False),
+        (f"{OTHER.lower()}'s worker is changing the same files", False),
+        (f"{KEY} waits for its reviewer, as {OTHER}0 did", True),
+    ],
+)
+def test_a_wait_whose_reason_names_another_ticket_is_not_kept(scenario: Scenario, why: str, keeps: bool) -> None:  # noqa: FBT001
+    """The digest holds only the tickets that block it, so what it waits for in another could change unseen."""
+    scenario.seen(KEY, OTHER)
+    scenario.tick(decides(KEY, "wait", why), *waits(OTHER))
+    assert (KEY in kept(scenario)) == keeps
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_a_wait_whose_reason_names_its_open_blocker_is_kept(
+    scenario: Scenario,
+    connector_state: Path,
+    github_state: Path,
+) -> None:
+    with_a_blocker(scenario)
+    tracker_shows(connector_state, blockers=[BLOCKER])
+    blocker_shows(github_state, "fed4321")
+    scenario.seen(KEY)
+    settled(scenario, KEY, BLOCKER)
+    scenario.tick(decides(KEY, "wait", f"blocked by {BLOCKER}"), *waits(BLOCKER))
+    assert KEY in kept(scenario)
+
+
 def test_a_wait_beside_a_chore_that_was_turned_down_is_kept(scenario: Scenario, canopy_env: CanopyEnv) -> None:
     """Two chores of the harness's are due, and one may run: a chore holds no worker and no slot."""
     (canopy_env.home / "chores").mkdir()
@@ -285,6 +343,22 @@ def settled(scenario: Scenario, *keys: str) -> str:
         if kept(scenario)[keys[0]].digest == before:
             return before
     raise AssertionError(f"{keys[0]}'s digest never settled")
+
+
+def all_leased(treehouse: Path) -> None:
+    """Every slot of every pool is leased by a brief, which is no run in the journal."""
+    state = json.loads(treehouse.read_text())
+    for held in state["pools"].values():
+        for slot in held["slots"]:
+            slot.update(status="leased", lease_id="b1", lease_holder="brief", leased_at="2026-10-20T10:00:00Z")
+    treehouse.write_text(json.dumps(state))
+
+
+def with_a_unit_in_api(story: Scenario, github: Path) -> None:
+    """KEY's one unit is in `api`, its PR's check red, so that the ticket is the overseer's."""
+    url = "https://github.com/acme/api/pull/77"
+    github.write_text(json.dumps({"prs": {url: {"pr": {"head_sha": "abc1234"}, "checks": [RED]}}}))
+    story.run(dispatches(KEY, repo="api", slug="work"), worker=pushes(repos=("api",), prs={"api": url}))
 
 
 def tracker_shows(
