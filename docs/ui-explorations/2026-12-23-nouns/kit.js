@@ -1132,7 +1132,7 @@ function factsOf(it) {
     if (it.kind === 'epic') rows.push(['Plan', [h('span', { text: raw.plan ? `plan ${raw.plan.id}, ${raw.plan.status}` : 'none yet' })]], ['Entries', [h('span', { text: raw.entries != null ? `${raw.entries_with_members} of ${raw.entries} have a ${word('ticket')}` : '—' })]]);
     if (it.schedule) rows.push(['Schedule', [h('span', { text: it.schedule.text })]], ['Next due', [h('span', { class: 'k-mono', text: it.schedule.due ? `${fmt.until(it.schedule.due)} (${String(it.schedule.due).slice(11, 16)})` : '—' })]]);
     if (it.schedule?.when) rows.push(['When', [h('span', { class: 'k-muted', text: it.schedule.when })]]);
-    if (it.kind === 'exploration') {
+    if (it.kind === 'exploration' && raw.brief) {
         rows.push(['Brief', [h('span', { text: `version ${raw.brief.version}, you read ${raw.seen_version}` })]], ['Budget', [h('span', { class: 'k-mono', text: `round ${raw.rounds.at(-1)[0]} of ${raw.max_rounds} · ${fmt.usd(raw.cost_usd)} of ${fmt.usd(raw.max_cost_usd)}` })]],
             ['Sources', raw.sources.map(([name, path]) => h('span', { class: 'k-fact-line', title: path }, ui.chip(name, 'plain'), h('span', { class: 'k-mono k-muted k-truncate', text: path })))]);
         if (raw.until) rows.push(['Until', [h('span', { class: 'k-muted', text: raw.until })]]);
@@ -1225,6 +1225,8 @@ function adviceBox(uid) {
 function explorationPanels(it) {
     const x = it.raw;
     const b = x.brief;
+    // One handed over in this session has had no round yet, so it has no brief to draw.
+    if (!b) return [ui.panel({ title: 'The brief', k: 'brief' }, h('p', { class: 'k-muted', text: 'None yet: the first round writes it.' }))];
     const cite = ([source, file, text]) => h('div', { class: 'k-idline' }, h('span', {}, ui.chip(source, 'plain', { title: file })), h('span', {}, rich(text), ' ', h('span', { class: 'k-mono k-muted', style: 'font-size:11.5px', text: file })));
     const TONE = { revised: 'done', unchanged: 'stopped', refused: 'blocked', stuck: 'blocked', done: 'running', failed: 'failed' };
     const mine = S.advice.filter((a) => a.uid === it.uid);

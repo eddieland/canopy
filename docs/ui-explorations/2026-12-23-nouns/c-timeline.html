@@ -1,0 +1,916 @@
+<!doctype html>
+<!-- Model C: one timeline with saved views, on the shared kit. The stream (section 2) gives every entry a weight:
+     what needs you and what can wait stay above the now line, news takes a row, and quiet entries fold. A view is a
+     filter and a shape over the same entries, and saving, renaming and removing one works. See models/c-timeline.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C · One timeline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* One grid for every row of the model, so a line reads the same on Now, in a view and on a subject's page. */
+.c-row, .c-cols {
+  display: grid; align-items: center; column-gap: 10px; padding: 0 14px;
+  grid-template-columns: 44px 10px 134px minmax(120px, 246px) minmax(0, 1fr) var(--facts, 252px) 50px;
+}
+.c-row { min-height: 30px; font-size: 13.5px; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
+a.c-row:hover { background: var(--surface-raised); }
+.c-row[aria-expanded='true'] { background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.c-row > * { min-width: 0; }
+.c-time, .c-ref, .c-cost, .c-facts, .c-cols { font-family: var(--mono); font-size: 11.5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.c-time, .c-cost { text-align: right; }
+.c-ref { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.c-title, .c-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-what { color: var(--muted-foreground); font-size: 13px; }
+.c-what b { font-weight: 500; }
+.c-what .k-chip { height: 17px; vertical-align: 1px; }
+.c-row[data-again] .c-ref, .c-row[data-again] .c-title, .c-row[data-again] .c-facts { opacity: 0.5; }
+.c-facts { display: grid; grid-template-columns: 48px 58px 52px minmax(0, 1fr); column-gap: 8px; }
+.c-facts span { overflow: hidden; text-overflow: ellipsis; }
+.c-cols { height: 26px; font-size: 10.5px; letter-spacing: 0.04em; border-bottom: 1px solid var(--border); }
+.c-cols .c-facts { font-size: 10.5px; }
+.k-facts { margin: 0; }
+.k-btn:disabled { opacity: 0.4; cursor: default; }
+/* A subject's own page needs no subject on its rows. */
+.c-own .c-row { grid-template-columns: 88px 10px minmax(0, 1fr) 50px; }
+.c-own .c-row .c-what { color: var(--foreground); }
+/* A pull request's row has its own facts. */
+.c-prs .c-row, .c-prs .c-cols { grid-template-columns: 44px 10px 80px minmax(0, 1fr) 172px 176px 116px 116px; }
+.c-prs .c-row > .c-cell:not([class*='k-tone']) { color: var(--muted-foreground); }
+.c-prs .c-row > .c-cell { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.k-panel > .k-group-head, .k-panel > div > .k-group-head { padding: 6px 14px 4px; }
+.c-own > :last-child, .k-panel > .c-line:last-child { border-bottom: 0; }
+.c-line { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 14px; font-family: var(--mono); font-size: 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
+.c-line > * { flex: none; }
+.c-line .c-rest { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-now { background: var(--surface-raised); color: var(--foreground); border-top: 1px solid var(--muted-foreground); }
+.c-now[data-tone='blocked'] { color: var(--status-blocked); border-top-color: var(--status-blocked); }
+.c-left::before, .c-left::after { content: ''; flex: 1 1 0; height: 1px; background: var(--border); }
+button.c-fold { width: 100%; background: transparent; border: 0; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); min-height: 26px; padding-left: 78px; cursor: pointer; text-align: left; font-size: 11.5px; }
+button.c-fold:hover { background: var(--surface-raised); color: var(--foreground); }
+button.c-fold .k-icon { transition: transform 120ms; }
+button.c-fold[aria-expanded='true'] .k-icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { button.c-fold .k-icon { transition: none; } }
+.c-folded .c-row { min-height: 27px; background: color-mix(in oklab, var(--background) 45%, transparent); }
+.c-folded .c-title { color: var(--muted-foreground); }
+
+.c-open { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 20px; padding: 14px 14px 18px 78px; border-bottom: 1px solid var(--border); background: color-mix(in oklab, var(--background) 60%, var(--surface)); }
+.c-open > [data-k='view'] { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 0; max-width: none; }
+.c-open .k-detail { grid-template-columns: minmax(0, 1fr); }
+.c-open .k-detail-side { display: none; }
+.c-open h1 { font-size: 16px; }
+.c-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.c-side .k-facts { grid-template-columns: 84px minmax(0, 1fr); font-size: 12.5px; }
+.c-links { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+
+.c-box { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 7px; }
+.c-box-line { display: flex; align-items: flex-start; gap: 8px; }
+.c-box .k-textarea { min-height: 32px; height: 32px; padding: 5px 10px; flex: 1 1 auto; min-width: 0; }
+.c-box .k-select { height: 32px; flex: none; }
+.c-box .k-btn { height: 32px; }
+.c-will { font-size: 12.5px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-will b { color: var(--foreground); font-weight: 500; }
+
+.c-filter { display: flex; flex-direction: column; gap: 10px; }
+.c-filter-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.c-filter-line .k-input { flex: 1 1 260px; width: auto; min-width: 0; height: 30px; font-family: var(--mono); font-size: 12.5px; }
+.c-filter-line .c-name { flex: 0 1 260px; font-family: var(--sans); font-size: 13.5px; }
+.c-shape { display: flex; gap: 4px; align-items: center; }
+.c-said { font-size: 12.5px; color: var(--muted-foreground); }
+.c-search { display: flex; align-items: center; gap: 8px; width: 380px; height: 30px; padding: 0 6px 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted-foreground); }
+.c-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 13px; color: var(--foreground); }
+.c-search:focus-within { outline: 2px solid var(--ring); }
+.c-search button { border: 0; background: transparent; padding: 0; cursor: pointer; }
+.c-band { padding: 8px 14px; border: 1px solid color-mix(in oklab, var(--status-blocked) 45%, var(--border)); border-radius: var(--radius); color: var(--status-blocked); font-size: 13px; display: flex; align-items: center; gap: 12px; }
+.c-views .k-row .k-title small { font-family: var(--mono); font-size: 12px; }
+.c-views .k-row .k-ref { width: 150px; font-family: var(--sans); font-size: 13.5px; color: var(--foreground); }
+.c-views .k-row .k-meta { max-width: none; }
+.c-report { scroll-margin-top: 12px; display: flex; flex-direction: column; gap: 14px; }
+.c-report h2 { font-size: 16px; font-weight: 600; }
+.k-foot-links { flex-wrap: wrap; }
+.k-foot-links .k-nav-item { padding: 0 6px; }
+@media (max-width: 1500px) {
+  .c-row, .c-cols { grid-template-columns: 40px 10px 132px minmax(110px, 180px) minmax(0, 1fr) var(--facts, 218px) 46px; column-gap: 8px; }
+  .c-facts { grid-template-columns: 44px 48px 48px minmax(0, 1fr); column-gap: 6px; }
+  .c-facts, .c-time, .c-cost { font-size: 11px; }
+  .c-prs .c-row, .c-prs .c-cols { grid-template-columns: 40px 10px 74px minmax(0, 1fr) 138px 144px 88px 112px; }
+  .c-open { grid-template-columns: minmax(0, 1fr) 236px; padding-left: 28px; }
+  .c-search { width: 290px; }
+}
+</style>
+</head>
+<body>
+<script src="demo-data.js"></script>
+<script src="kit.js"></script>
+<script>
+(() => {
+'use strict';
+const { h, ui, view, fmt, rich } = K;
+const D = window.DEMO;
+const DAY = 86400000;
+const ts = (iso) => Date.parse(iso);
+const line1 = (text, max = 190) => { const l = K.short(text).split('\n').map((s) => s.replace(/^#+\s*/, '').trim()).find(Boolean) || ''; return l.length > max ? l.slice(0, max - 1).trimEnd() + '…' : l; };
+const many = (n, one, more) => `${n} ${n === 1 ? one : more || one + 's'}`;
+const refOf = (uid) => (uid == null ? 'workspace' : K.byUid(uid)?.ref || uid).replace(/^pr:[^/]+\//, '');
+const list = (words) => (words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words.at(-1));
+
+// ---- 1. What the model keeps itself: the views, the "left off" mark, and whether the loop runs. -------------------
+// Each shipped view is a filter, a shape and the question it answers. The first eight are on the sidebar.
+const SHIPPED = [
+    { id: 'now', name: 'Now', icon: 'inbox', f: '', shape: 'now', q: 'What needs me, what runs, what happened?' },
+    { id: 'open-work', name: 'Open work', icon: 'list-todo', f: 'is:unfinished', shape: 'subjects', q: 'Where does each thing stand, and what is not finished?' },
+    { id: 'pull-requests', name: 'Pull requests', icon: 'pr', f: 'on:pr', shape: 'prs', q: 'Whose move is each PR?' },
+    { id: 'coming-up', name: 'Coming up', icon: 'calendar-clock', f: '', shape: 'ahead', q: 'What happens next, and what waits for room?' },
+    { id: 'loop', name: 'Loop', icon: 'activity', f: 'by:canopy,overseer', shape: 'list', q: 'Why did canopy do that, or not?' },
+    { id: 'memory', name: 'Memory', icon: 'brain', f: 'kind:note,proposal,lesson', shape: 'memory', q: 'What have the workers learned?' },
+    { id: 'reports', name: 'Reports', icon: 'chart', f: '', shape: 'reports', q: 'Is it paying off, and what does it cost?' },
+    { id: 'everything', name: 'Everything', icon: 'history', f: '', shape: 'list', q: 'Where did I see that? Every entry, newest first, nothing folded.' },
+];
+const READY = [
+    { id: 'tickets', name: 'Tickets', f: 'on:ticket', shape: 'subjects', q: 'Every ticket canopy has worked.' },
+    { id: 'tasks', name: 'Tasks', f: 'on:task', shape: 'subjects', q: 'One-offs you handed over in your own words.' },
+    { id: 'epics', name: 'Epics', f: 'on:epic', shape: 'subjects', q: 'Goals that span tickets.' },
+    { id: 'chores', name: 'Chores', f: 'on:chore', shape: 'subjects', q: 'What canopy does on a schedule.' },
+    { id: 'reviews', name: 'Reviews', f: 'kind:review', shape: 'list', q: "canopy's reviews of PRs, newest first." },
+    { id: 'drafts', name: 'Drafts', f: 'kind:draft', shape: 'drafts', q: 'What a run wrote and left for you to send.' },
+    { id: 'runs', name: 'Runs', f: 'kind:run', shape: 'list', q: 'Every run of every kind, the running ones first.' },
+    { id: 'ticks', name: 'Ticks', f: 'kind:tick,decision', shape: 'list', q: "The overseer's passes, and what each decided." },
+    { id: 'worktrees', name: 'Worktrees', f: '', shape: 'worktrees', q: "Each repository's pool of worktrees." },
+    { id: 'sessions', name: 'Sessions', f: '', shape: 'sessions', q: 'Every session the agent runtime keeps.' },
+    { id: 'failed', name: 'Failed', f: 'is:failed', shape: 'list', q: 'Every run that failed, raised to you or not.' },
+];
+const FILTERED = new Set(['subjects', 'list', 'folded', 'prs', 'ahead']);
+const PLACES = 5; // how many views of your own choice the sidebar holds
+const KEY = 'canopy-nouns-c:' + location.pathname;
+const blank = () => ({ pinned: SHIPPED.map((v) => v.id), mine: [], changed: {}, removed: null, seen: '2026-10-08T11:01:00Z', draft: '', paused: false, down: false, seq: 0 });
+let M = blank();
+try { M = Object.assign(blank(), JSON.parse(sessionStorage.getItem(KEY) || '{}')); } catch { M = blank(); }
+const keep = () => { try { sessionStorage.setItem(KEY, JSON.stringify(M)); } catch { /* the state then lives in memory */ } };
+const redraw = () => { keep(); K.render({ keep: true }); };
+// Resetting the demo puts the views back too.
+const kitReset = K.act.reset;
+K.act.reset = (quiet) => { M = blank(); keep(); page.naming = null; picked = 'task'; folds.clear(); kitReset(quiet); };
+/** What the page holds between redraws and nobody needs to keep: open folds, a name being typed. */
+const page = { naming: null, limit: {}, opened: null };
+const folds = new Set();
+
+const isMine = (id) => M.mine.some((v) => v.id === id);
+const isShipped = (id) => SHIPPED.some((v) => v.id === id);
+const allViews = () => [...SHIPPED, ...READY, ...M.mine].map((v) => Object.assign({}, v, M.changed[v.id]));
+const viewOf = (id) => allViews().find((v) => v.id === id) || null;
+const extras = () => M.pinned.filter((id) => !isShipped(id) && viewOf(id));
+const viewHref = (id) => (id === 'now' ? '#/now' : '#/v/' + id);
+const views = {
+    /** Keep a filter and a shape under a name. It takes a place on the sidebar while one is free. */
+    save(name, f, shape) {
+        const said = name.trim();
+        if (!said) return K.toast('Give the view a name first.', 'warn');
+        if (allViews().some((v) => v.name.toLowerCase() === said.toLowerCase())) return K.toast(`There is a view called ${said} already.`, 'warn');
+        const id = 'mine-' + ++M.seq;
+        const room = extras().length < PLACES;
+        M.mine.push({ id, name: said, f, shape, q: '', count: false });
+        if (room) M.pinned.push(id);
+        page.naming = null;
+        keep();
+        K.toast(room ? `Saved ${said}. It is on the sidebar.` : `Saved ${said} under All views: the sidebar holds ${PLACES} of your own.`);
+        location.hash = viewHref(id);
+    },
+    change(id, changes) {
+        const own = M.mine.find((v) => v.id === id);
+        if (own) Object.assign(own, changes);
+        else M.changed[id] = Object.assign({}, M.changed[id], changes);
+        redraw();
+    },
+    rename(id, name) {
+        const said = name.trim();
+        if (!said) return K.toast('A view needs a name.', 'warn');
+        if (allViews().some((v) => v.id !== id && v.name.toLowerCase() === said.toLowerCase())) return K.toast(`There is a view called ${said} already.`, 'warn');
+        page.naming = null;
+        views.change(id, { name: said });
+        K.toast(`Renamed to ${said}.`);
+    },
+    remove(id) {
+        const at = M.mine.findIndex((v) => v.id === id);
+        if (at < 0) return;
+        const [gone] = M.mine.splice(at, 1);
+        M.removed = { view: gone, pinned: M.pinned.includes(id) };
+        M.pinned = M.pinned.filter((x) => x !== id);
+        K.toast(`Removed ${gone.name}. Nothing it showed is gone.`);
+        if (K.where().path === '#/views') return redraw();
+        keep();
+        location.hash = '#/views';
+    },
+    restore() {
+        M.mine.push(M.removed.view);
+        if (M.removed.pinned && extras().length < PLACES) M.pinned.push(M.removed.view.id);
+        M.removed = null;
+        redraw();
+    },
+    pin(id, on) {
+        if (on && !isShipped(id) && extras().length >= PLACES) return K.toast(`The sidebar holds ${PLACES} of your own. Take one off first.`, 'warn');
+        M.pinned = on ? [...M.pinned, id] : M.pinned.filter((x) => x !== id);
+        redraw();
+    },
+    /** Move a view one place, among the shipped ones or among your own. Now stays first. */
+    move(id, by) {
+        const group = M.pinned.filter((x) => isShipped(x) === isShipped(id));
+        const other = group[group.indexOf(id) + by];
+        if (!other || other === 'now') return;
+        M.pinned = M.pinned.map((x) => (x === id ? other : x === other ? id : x));
+        redraw();
+    },
+    shipped() {
+        M.pinned = [...SHIPPED.map((v) => v.id), ...extras()];
+        M.changed = {};
+        redraw();
+        K.toast('The shipped views are back as they came. Yours are kept.');
+    },
+};
+
+// ---- 2. The stream: every entry of the journal once, each with one weight. ----------------------------------------
+// needs: it holds something up until you act. wait: for you, but nothing waits on it. running: a run at work.
+// news: a row under the now line. quiet: folded there.
+const WHO = { operator: 'you', worker: 'worker', reviewer: 'reviewer', overseer: 'overseer', harness: 'canopy', tracker: 'coworker' };
+const PLANS = new Set(['plan', 'feedback-plan', 'epic-plan']);
+const LEAD = { question: 'asks', plan: 'plan waits', drafts: 'drafts wait', review: 'review ready', failed: 'failed', finding: 'found', changed: 'view changed', note: 'note' };
+const ACTION = (a) => (a.startsWith('dispatch:') ? 'starts ' + a.slice(9) : a.startsWith('refused:') ? 'refused, ' + a.slice(8) : a.startsWith('held:') ? 'held' : a.startsWith('attention:') ? 'tells you' : a === 'wait' ? 'waits' : a);
+let made = { from: null, all: [] };
+function stream() {
+    if (made.from === K.events) return made.all;
+    const all = [];
+    const add = (e) => all.push(Object.assign({ run: null, prs: [], state: 'stopped', cost: null, lead: '', text: '', tone: null }, e));
+    // The run behind each ask: while the ask is open the run is not news as well, and once you settled it, quiet.
+    const behind = new Map();
+    for (const a of K.attentionAll) {
+        if (a.plan?.feedback) {
+            // The kit quotes the first feedback plan it finds, which here is the one run 46 replaced: quote the newest.
+            const run = K.runsOf(a.uid).find((r) => r.kind === 'feedback-plan' && r.state === 'done');
+            Object.assign(a.plan, { run: run.uid, summary: run.summary });
+        }
+        const chore = a.ask === 'finding' ? K.runsOf(a.uid).find((r) => r.raw.findings > 0) : null;
+        for (const run of [a.run, a.question?.run, a.plan?.run, chore?.uid, ...(a.drafts?.drafts || []).map((d) => 'run:' + d.run), ...(a.reviews || []).map((id) => 'review:' + id)]) if (run) behind.set(run, a);
+    }
+    for (const a of K.attention) {
+        const text = a.reason === 'epic_changed' ? a.text : a.ask === 'plan' ? (a.plan?.feedback ? `for ${K.short(K.byUid(a.uid).raw.feedback_plan.pr_urls[0])}: ` : '') + line1(a.plan?.summary || a.text)
+            : a.ask === 'drafts' && a.drafts ? `${many(a.drafts.drafts.filter((d) => d.text).length, 'reply', 'replies')} for ${K.short(a.drafts.pr_url)}`
+            : a.ask === 'review' ? `${many(a.reviews.length, 'review')} you asked for: publish one, or leave them` : a.text.replace(/^Run \d+ \([^)]*\) failed: /, '');
+        add({ id: a.id, at: a.since, kind: { drafts: 'draft', failed: 'run', changed: 'round' }[a.ask] || a.ask, by: a.ask === 'review' ? 'reviewer' : ['note', 'failed'].includes(a.ask) ? 'canopy' : 'worker', uid: a.uid, ask: a, weight: a.blocking ? 'needs' : 'wait',
+            state: a.severity === 'failed' ? 'failed' : a.blocking ? 'needs-you' : 'queued', tone: a.severity === 'failed' ? 'failed' : a.blocking ? 'blocked' : null, lead: a.reason === 'epic_changed' ? 'approve again' : a.ask === 'failed' ? `${a.text.match(/^Run \d+ \(([^)]*)\)/)?.[1] || 'run'} failed` : LEAD[a.ask], text, invented: a.invented, prs: a.pr || a.ask === 'drafts' || a.ask === 'review' ? [a.uid] : [] });
+    }
+    for (const r of K.runs) {
+        const ask = behind.get(r.uid);
+        const report = K.eventsOf(r.of).filter((e) => e.type === 'report' && e.run === r.uid).at(-1);
+        const newer = PLANS.has(r.kind) && r.state === 'done' ? K.runsOf(r.of).find((x) => x.kind === r.kind && x.state === 'done' && ts(x.started) > ts(r.started)) : null;
+        const empty = r.family === 'chore' && r.state === 'done' && !r.raw.findings;
+        const why = r.state === 'working' ? null : ask ? (ask.resolved ? 'runs you have settled' : 'open') : newer ? 'plans since replaced' : empty ? 'chore runs that found nothing' : r.state === 'stopped' ? 'runs you stopped' : null;
+        const name = r.family === 'ticket' ? r.kind : r.family === 'epic' ? 'plan' : r.family === 'review' ? 'review' : r.family === 'task' ? 'report' : 'run';
+        add({ id: r.uid, at: r.ended || r.started, kind: r.family === 'review' ? 'review' : 'run', runKind: r.kind, by: r.family === 'review' ? 'reviewer' : 'worker', uid: r.of, run: r.uid, cost: r.cost, state: r.state, asks: r.asks,
+            weight: r.state === 'working' ? 'running' : why === 'open' ? 'behind' : why ? 'quiet' : 'news', why, prs: r.review ? [r.review.pr] : [],
+            lead: name + (r.state === 'failed' ? ' failed' : newer ? `, replaced by ${newer.ref.replace(/^.* run /, 'run ')}` : ''), tone: r.state === 'failed' ? 'failed' : null,
+            text: r.state === 'working' ? r.raw.card?.now || (r.raw.activity ? 'running ' + r.raw.activity.did : 'at work, nothing reported yet') : line1(report?.text || r.summary || 'It left no summary.'), full: report?.text || r.summary });
+    }
+    const YOURS = new Set(['submitted', 'approved', 'stopped', 'sent', 'published', 'filed', 'dismissed', 'promoted']);
+    const covered = new Set(K.events.filter((e) => e.type === 'round' && K.attention.some((a) => a.ask === 'changed' && a.uid === e.uid)).slice(0, 1));
+    for (const e of K.events) {
+        const base = { id: 'e' + e.n, at: e.at, by: WHO[e.actor], uid: e.uid, text: line1(e.text), full: e.text, run: e.run, invented: e.invented, session: e.session };
+        if (YOURS.has(e.type)) add({ ...base, kind: 'yours', weight: 'quiet', why: 'things you did', lead: 'you', text: line1(e.text) });
+        else if (e.type === 'reply') add({ ...base, kind: 'reply', weight: 'quiet', why: 'things you did', lead: 'you said' });
+        else if (e.type === 'comment') add({ ...base, kind: 'comment', weight: 'news', lead: 'comment' });
+        else if (e.type === 'note') add({ ...base, kind: 'note', weight: 'quiet', why: 'notes', lead: 'note' });
+        else if (e.type === 'question' && !K.attention.some((a) => a.question?.text === e.text)) add({ ...base, kind: 'question', weight: 'quiet', why: 'questions since answered', lead: 'asked' });
+        else if (e.type === 'finding' && !K.attention.some((a) => a.finding && a.uid === e.uid && a.text === e.text)) add({ ...base, kind: 'finding', weight: 'quiet', why: 'findings you settled', lead: 'found' });
+        else if (e.type === 'proposal') add({ ...base, kind: 'proposal', weight: 'quiet', why: 'lessons proposed', lead: 'proposed', text: line1(e.text.replace(/^proposed a lesson: /, '')) });
+        else if (e.type === 'round') add({ ...base, kind: 'round', weight: covered.has(e) ? 'behind' : ['revised', 'done'].includes(e.state) ? 'news' : 'quiet', why: 'rounds that changed nothing', state: e.state === 'refused' ? 'stopped' : 'done', lead: 'round', text: line1(e.text.replace(/^round /, '')) });
+        else if (e.type === 'decision') {
+            const merged = e.decision.action === 'done';
+            add({ ...base, kind: merged ? 'merge' : 'decision', by: e.decision.derived ? 'canopy' : 'overseer', decision: e.decision, tick: e.decision.tick, weight: merged ? 'news' : 'quiet', why: 'decisions', state: merged ? 'done' : 'stopped', lead: merged ? '' : ACTION(e.decision.action), text: line1(e.decision.rationale), full: e.decision.rationale });
+        } else if (e.type === 'tick') {
+            const t = D.ticks.find((x) => x.id === e.tick);
+            add({ ...base, kind: 'tick', by: 'overseer', tick: t.id, weight: 'quiet', why: 'ticks', cost: t.cost_usd, lead: t.idle ? 'started nothing' : 'started work', text: `${many(t.decisions, 'decision')}, woken by ${t.woken_by === 'start' ? "the loop's start" : 'its ' + t.woken_by}` });
+        }
+    }
+    all.sort((a, b) => ts(b.at) - ts(a.at));
+    made = { from: K.events, all };
+    return all;
+}
+const entryOf = (id) => stream().find((e) => e.id === id) || null;
+const entriesOf = (uid) => stream().filter((e) => e.uid === uid || e.prs.includes(uid));
+
+// ---- 3. Where a subject stands: one group each, the first that fits, in this order. --------------------------------
+const GROUPS = [['needs', 'Needs you'], ['moving', 'Moving'], ['silent', 'Silent for a week'], ['waiting', 'Waiting on others'], ['schedule', 'On a schedule'], ['finished', 'Finished']];
+function groupOf(it) {
+    if (it.attention.some((a) => a.blocking)) return 'needs';
+    if (it.intent === 'done' && !(it.schedule && it.state === 'failed')) return 'finished';
+    if (it.state === 'working') return 'moving';
+    if (it.schedule) return 'schedule';
+    if (K.now - ts(it.since) > 7 * DAY) return 'silent';
+    return it.state === 'waiting' ? 'waiting' : 'moving';
+}
+const PHASE = {
+    running: 'at work', ci_red: 'a check is red', changes_requested: 'a reviewer asked for changes', review_pending: 'waits for a reviewer', pushed_no_pr: 'pushed, and no PR was opened', ready: 'ready to start',
+    needs_human: 'waits on your answer', plan_proposed: 'its plan waits on you', merged: 'merged', blocked: 'given up', human_replied: 'you answered, so it goes on when there is room', queued: 'queued', awaiting_reply: 'waits on your answer', planning: 'its plan is being written', proposed: 'its plan waits on you', stopped: 'you stopped it', failed: 'failed', done: 'done',
+};
+function stands(it) {
+    const raw = it.raw;
+    if (/this session/.test(it.phase || '')) return it.phase.startsWith('queued (handed') ? 'handed over, not started yet' : /approved/.test(it.phase) ? 'plan approved, not started yet' : PHASE.human_replied;
+    if (it.kind === 'epic' && raw.entries != null && it.phase === 'approved') return `approved, ${raw.entries_with_members} of ${raw.entries} entries filed`;
+    if (it.kind === 'chore') return `${it.state === 'working' ? 'at work now, ' : ''}next ${it.schedule?.due ? fmt.until(it.schedule.due) : 'not set'}`;
+    if (it.kind === 'exploration' && raw.brief) return raw.status === 'open' ? `round ${raw.rounds.at(-1)[0]} of ${raw.max_rounds}, ${raw.brief.confidence} confidence, next ${fmt.until(raw.due)}` : 'concluded, ' + raw.brief.confidence + ' confidence';
+    return PHASE[it.phase] || it.phase || 'queued';
+}
+const silent = () => K.items.filter((it) => groupOf(it) === 'silent');
+/** What a merged row must not hide, in the same order on every row of work: whose words, pushes, thread, comes back. */
+function factsOf(it) {
+    if (!it) return null;
+    const every = it.schedule ? (it.kind === 'exploration' ? 'daily' : it.schedule.text.split(',')[0]) : it.kind === 'exploration' ? (it.intent === 'done' ? 'ended' : 'daily') : 'once';
+    return {
+        words: ['ticket', 'pr'].includes(it.kind) ? 'theirs' : 'yours',
+        pushes: { ticket: 'pushes', task: 'pushes', epic: 'tickets' }[it.kind] || 'never',
+        thread: it.kind === 'ticket' && !it.private ? 'public' : 'private',
+        back: every,
+    };
+}
+const SAID = {
+    words: { theirs: "Others' words, read as data", yours: 'Your words are the instruction' },
+    pushes: { pushes: 'May push, to its own branch only', tickets: 'The planner never pushes; its tickets may', never: 'Never pushes' },
+    thread: { public: 'Public: coworkers read the ticket', private: 'Private: only you read it' },
+};
+const factsCell = (it) => { const f = factsOf(it); return h('span', { class: 'c-facts' }, f ? [h('span', { text: f.words, title: SAID.words[f.words] }), h('span', { text: f.pushes, title: SAID.pushes[f.pushes] }), h('span', { text: f.thread, title: SAID.thread[f.thread] }), h('span', { text: f.back })] : null); };
+const factsPanel = (it) => { const f = factsOf(it); return f ? h('dl', { class: 'k-facts' }, [['Words', SAID.words[f.words]], ['Pushes', SAID.pushes[f.pushes]], ['Thread', SAID.thread[f.thread]], ['Reads', "Strangers' words, as data"], ['Again', f.back === 'once' ? 'Once' : f.back === 'ended' ? 'No: it ended' : f.back === 'daily' ? 'A round a day' : it.schedule.text]].map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])) : null; };
+
+// ---- 4. The filter: seven keys, plain words, and `-` to leave out. ------------------------------------------------
+const KEYS = ['is', 'kind', 'on', 'by', 'about', 'repo', 'since'];
+const parse = (f) => (f.match(/\S+/g) || []).map((raw) => {
+    const neg = raw.length > 1 && raw.startsWith('-');
+    const body = neg ? raw.slice(1) : raw;
+    const m = /^([a-z]+):(.*)$/i.exec(body);
+    const key = m && KEYS.includes(m[1].toLowerCase()) ? m[1].toLowerCase() : null;
+    return { raw, neg, key, vals: (key ? m[2] : body).toLowerCase().split(key ? ',' : '\u0000').filter(Boolean) };
+}).filter((t) => t.vals.length);
+const SPAN = (v) => { const m = /^(\d+)([hdw])$/.exec(v); return m ? Number(m[1]) * { h: 3600000, d: DAY, w: 7 * DAY }[m[2]] : Infinity; };
+const onSubject = (it, v) => (it ? it.kind === v || (v === 'pr' && it.prs.length > 0) : false);
+const about = (uid, it, v) => (uid || 'workspace').toLowerCase() === v || (it?.ref || '').toLowerCase() === v || (it?.prs || []).some((p) => p && (p.ref || '').toLowerCase() === v);
+const hayOf = (it) => (it ? `${it.uid} ${it.ref} ${it.title} ${it.text} ${it.prs.map((p) => p?.ref || '').join(' ')}` : 'workspace').toLowerCase();
+const kindOf = (e, v) => e.kind === v || (v === 'run' && e.kind === 'review') || e.runKind === v;
+const inGroup = (it, v) => { const g = groupOf(it); return { unfinished: g !== 'finished' && it.kind !== 'chore', finished: g === 'finished', silent: g === 'silent', waiting: g === 'waiting' }[v]; };
+const passes = (tokens, test) => tokens.every((t) => t.neg !== t.vals.some((v) => test(t.key, v)));
+function entryPasses(e, tokens) {
+    const it = e.uid ? K.byUid(e.uid) : null;
+    return passes(tokens, (key, v) => {
+        if (key === 'is') return v === 'needs-you' ? e.weight === 'needs' || e.weight === 'wait' : v === 'running' ? e.weight === 'running' : v === 'open' ? ['needs', 'wait', 'running'].includes(e.weight) : v === 'closed' ? !['needs', 'wait', 'running'].includes(e.weight) : v === 'failed' ? e.state === 'failed' && !e.ask : v === 'news' || v === 'quiet' ? e.weight === v : !!(it && it.kind && !it.family && inGroup(it, v));
+        if (key === 'kind') return kindOf(e, v);
+        if (key === 'on') return onSubject(it, v) || (v === 'pr' && e.prs.length > 0);
+        if (key === 'by') return e.by === v;
+        if (key === 'about') return about(e.uid, it, v) || e.prs.some((p) => refOf(p).toLowerCase() === v) || (e.tick != null && 'tick:' + e.tick === v);
+        if (key === 'repo') return !!it?.repos?.includes(v);
+        if (key === 'since') return K.now - ts(e.at) <= SPAN(v);
+        return `${hayOf(it)} ${e.lead} ${e.text} ${e.full || ''} ${e.run || ''} ${e.run ? K.byUid(e.run)?.ref : ''} ${e.tick != null ? 'tick ' + e.tick : ''}`.toLowerCase().includes(v);
+    });
+}
+function subjectPasses(it, tokens) {
+    const own = entriesOf(it.uid);
+    return passes(tokens, (key, v) => {
+        if (key === 'is') return v === 'needs-you' ? it.attention.length > 0 : v === 'running' ? it.runs.some((r) => r.state === 'working') : v === 'failed' ? it.state === 'failed' || it.runs[0]?.state === 'failed' : v === 'open' ? groupOf(it) !== 'finished' : v === 'closed' ? groupOf(it) === 'finished' : inGroup(it, v) ?? own.some((e) => e.weight === v);
+        if (key === 'kind') return own.some((e) => kindOf(e, v));
+        if (key === 'on') return onSubject(it, v);
+        if (key === 'by') return own.some((e) => e.by === v);
+        if (key === 'about') return about(it.uid, it, v);
+        if (key === 'repo') return it.repos.includes(v);
+        if (key === 'since') return K.now - ts(it.since) <= SPAN(v);
+        return hayOf(it).includes(v);
+    });
+}
+/** A filter in words, so what a view holds can be read without knowing the keys. */
+function say(f, what = 'Entries') {
+    const tokens = parse(f);
+    if (!tokens.length) return `${{ Entries: 'Every entry', Subjects: 'Every subject' }[what] || what}, with no filter.`;
+    const IS = { 'needs-you': 'that need you', failed: 'that failed', running: 'running now', news: 'that are news', quiet: 'that are quiet', unfinished: 'not finished', silent: 'silent for a week', waiting: 'waiting on others' };
+    const part = { is: (v) => IS[v] || 'that are ' + v, kind: (v) => 'of kind ' + v, on: (v) => 'about ' + (v === 'pr' ? 'PRs' : v + 's'), by: (v) => 'by ' + v, about: (v) => 'about ' + v, repo: (v) => 'in ' + v, since: (v) => 'from the last ' + v };
+    return `${what} ` + tokens.map((t) => (t.neg ? 'but not ' : '') + (t.key ? t.vals.map(part[t.key]).join(' or ') : `with “${t.vals[0]}”`)).join(', ') + '.';
+}
+const rowsOf = (v, f = v.f) => { const tokens = parse(f); return v.shape === 'subjects' ? K.items.filter((it) => subjectPasses(it, tokens)) : v.shape === 'prs' ? prRecords().filter((p) => prPasses(p, tokens)) : v.shape === 'ahead' ? ahead().filter((x) => aheadPasses(x, tokens)) : stream().filter((e) => entryPasses(e, tokens)); };
+
+// ---- 5. Rows. One line each; a click opens an entry in place, and a subject's row goes to its page. ----------------
+/** The current address with some of its query changed; null drops a key, and '' keeps it, as a filter cleared by hand. */
+function here(changes, path = K.where().path) {
+    const query = Object.assign({}, path === K.where().path ? K.where().query : {}, changes);
+    for (const k of Object.keys(query)) if (query[k] == null) delete query[k];
+    const q = new URLSearchParams(query).toString();
+    return path + (q ? '?' + q : '');
+}
+/** Go to an address without a new step in the history, for a filter being typed. */
+function replace(hash) { history.replaceState(null, '', location.pathname + location.search + hash); K.render(); }
+
+/** The kit's flag for what the study made up, short enough for a row. */
+const flag = () => ui.chip('invented', 'invented');
+const lead = (e) => (e.lead ? [h('b', { class: e.tone ? 'k-tone-' + e.tone : null, text: e.lead }), '  '] : null);
+function entryRow(e, opts = {}) {
+    const it = e.uid ? K.byUid(e.uid) : null;
+    const isOpen = K.where().query.open === e.id;
+    const time = opts.time === 'age' ? fmt.age(e.kind === 'run' && e.weight === 'running' ? K.byUid(e.run).started : e.at) : opts.own ? fmt.time(e.at) : e.session ? 'now' : new Date(e.at).toISOString().slice(11, 16);
+    const d = e.decision;
+    const title = it?.title || (e.kind === 'tick' ? 'A pass over the work' : e.uid ? '' : 'The workspace');
+    const row = h('a', { class: 'c-row', href: here({ open: isOpen ? null : e.id }), 'aria-expanded': String(isOpen), 'data-entry': e.id, 'data-weight': e.weight, 'data-uid': e.uid || (e.tick != null ? 'tick:' + e.tick : 'workspace'), 'data-attn': e.ask?.reason, 'data-again': opts.again, 'data-k': d ? 'decision' : null, 'data-subject': d?.subject },
+        h('span', { class: 'c-time', text: time }), ui.stateDot(e.state),
+        opts.own ? null : [h('span', { class: 'c-ref', text: it ? refOf(e.uid) : e.kind === 'tick' ? 'tick ' + e.tick : 'workspace' }), h('span', { class: 'c-title', title }, (title || '').replaceAll('`', ''))],
+        h('span', { class: 'c-what' }, lead(e), e.invented ? [flag(), '  '] : null, opts.more ? h('span', { class: 'k-mono', style: 'font-size:11.5px', text: opts.more + '  ' }) : null, rich(e.text)),
+        opts.own ? null : factsCell(it && it.kind && !it.family ? it : null),
+        h('span', { class: 'c-cost', text: e.cost != null ? fmt.usd(e.cost) : '' }));
+    return isOpen ? h('div', { 'data-k': 'opened' }, row, openBody(e, opts.earlier || [])) : row;
+}
+/** An entry opened in place: all that was said, what you can do about it, and links to its subject and run. */
+function openBody(e, earlier) {
+    const it = e.uid ? K.byUid(e.uid) : null;
+    const failed = e.ask?.ask === 'failed' && e.ask.run;
+    const run = e.run && ['run', 'review'].includes(e.kind) ? e.run : failed || null;
+    let main;
+    if (failed || e.weight === 'running') {
+        // A run's row opens as the run: the kit's own page of it, without its side column.
+        main = view.run(run);
+        main.classList.remove('k-page');
+        main.querySelector('h1')?.removeAttribute('data-k');
+        if (failed) main.append(h('div', { class: 'k-inline' }, ui.button({ label: 'Dismiss', act: 'dismiss', onClick: () => K.act.dismiss(e.ask.id) }), h('span', { class: 'k-muted', text: 'Takes it off Needs you. The run stays in the journal.' })));
+        if (e.ask && K.attentionOf(e.uid).length > 1) main.append(h('p', { class: 'k-muted', text: 'It asks for more: see its other rows here.' }));
+    } else {
+        const decisions = e.ask ? K.decisions.filter((d) => d.uid === e.uid).slice(0, 3) : [];
+        main = h('div', { 'data-k': 'view', 'data-view': 'entry', 'data-uid': e.uid || 'workspace' },
+            e.ask ? ui.need(e.ask) : h('div', { class: 'k-quote', style: 'max-width:92ch' }, h('small', { text: `${e.by}, ${fmt.time(e.at)}${e.run ? ', ' + K.byUid(e.run)?.ref : ''}` }), h('div', { class: 'k-text' }, rich(e.full || e.text))),
+            e.decision ? h('p', { class: 'k-muted', text: e.decision.derived ? 'canopy holds it: no tick decided this.' : `Decided by tick ${e.decision.tick}, as ${e.decision.action}.` }) : null,
+            decisions.length ? ui.panel({ title: 'What canopy decided about it', flush: true }, ui.list(decisions.map((d) => ui.decisionRow(d)))) : null,
+            earlier.length ? ui.panel({ title: `Earlier on ${refOf(e.uid)}`, count: earlier.length, flush: true }, h('div', { class: 'k-list c-own' }, earlier.map((x) => h('a', { class: 'c-row', href: K.href(x.run || x.uid), 'data-uid': x.run || x.uid }, h('span', { class: 'c-time', text: fmt.time(x.at) }), ui.stateDot(x.state), h('span', { class: 'c-what' }, lead(x), rich(x.text)), h('span', { class: 'c-cost', text: x.cost != null ? fmt.usd(x.cost) : '' }))))) : null);
+    }
+    const link = (uid, text, k) => h('a', { class: 'k-link', href: K.href(uid), 'data-uid': uid, 'data-k': k, text });
+    return h('div', { class: 'c-open' }, main, h('div', { class: 'c-side' },
+        h('div', { class: 'c-links' },
+            it ? link(e.uid, `All about ${refOf(e.uid)}`, 'open-item') : null,
+            run ? link(run, `Open ${K.byUid(run).ref}`, 'open-run') : null,
+            e.tick != null ? link('tick:' + e.tick, `Open tick ${e.tick}`) : null,
+            e.prs.filter((p) => p !== e.uid && K.byUid(p)).map((p) => link(p, `Open ${refOf(p)}`)),
+            it?.parent ? link(it.parent, `Part of ${it.parent}`, 'parent') : null),
+        it && it.kind && !it.family ? factsPanel(it) : null));
+}
+const cols = (first = 'age', cost = 'cost') => h('div', { class: 'c-cols' }, h('span', { class: 'c-time', text: first }), h('span'), h('span', { text: 'subject' }), h('span'), h('span', { class: 'k-truncate', text: "every run reads strangers' words, as data" }), h('span', { class: 'c-facts' }, ['words', 'pushes', 'thread', 'again'].map((t) => h('span', { text: t }))), h('span', { class: 'c-cost', text: cost }));
+const head = (label, count, note) => h('div', { class: 'k-group-head' }, h('span', { class: 'k-label', text: label }), count != null ? h('span', { class: 'k-count', text: count }) : null, note ? h('span', { class: 'k-muted', style: 'font-size:12px', text: note }) : null);
+/** Rows of asks: one subject's stand together, the first to act on first; its later rows repeat its name faintly. */
+function askRows(entries) {
+    const order = new Map(K.attention.map((a, i) => [a.id, i]));
+    const by = new Map();
+    for (const e of entries.slice().sort((a, b) => order.get(a.id) - order.get(b.id))) by.set(e.uid, [...(by.get(e.uid) || []), e]);
+    return [...by.values()].flatMap((es) => es.map((e, i) => entryRow(e, { time: 'age', again: i > 0 })));
+}
+/** News and quiet entries, newest first: a subject's news folds into its newest, and quiet entries between two rows into one line. */
+function foldedRows(entries, { mark, own, days } = {}) {
+    const seen = new Map();
+    const rows = [];
+    for (const e of entries) {
+        if (e.weight === 'quiet' || e.weight === 'behind') { if (e.weight === 'quiet') rows.push(e); continue; }
+        const key = `${e.uid}|${e.at.slice(0, 10)}`;
+        if (own || !seen.has(key)) { const row = { e, earlier: [] }; seen.set(key, row); rows.push(row); } else seen.get(key).earlier.push(e);
+    }
+    const out = [];
+    let quiet = [];
+    let marked = !mark;
+    let day = 'Today';
+    const flush = () => { if (quiet.length) out.push(quietFold(quiet, own)); quiet = []; };
+    rows.forEach((r) => {
+        const e = r.e || r;
+        if (!marked && ts(e.at) <= ts(mark)) { flush(); marked = true; if (out.length) out.push(leftOff()); }
+        if (days && dayOf(e.at) !== day) { flush(); day = dayOf(e.at); out.push(head(day)); }
+        if (!r.e) return quiet.push(r);
+        flush();
+        const bad = r.earlier.filter((x) => x.state === 'failed').length;
+        out.push(entryRow(e, { own, earlier: r.earlier, more: r.earlier.length ? `+${r.earlier.length} earlier${bad ? `, ${bad} failed` : ''}` : null }));
+    });
+    flush();
+    return out;
+}
+function quietFold(entries, own) {
+    const id = entries.at(-1).id;
+    const isOpen = folds.has(id) || entries.some((e) => e.id === K.where().query.open);
+    const counts = new Map();
+    for (const e of entries) counts.set(e.why, (counts.get(e.why) || 0) + 1);
+    const ONE = { decisions: 'decision', ticks: 'tick', notes: 'note', 'things you did': 'thing you did', 'plans since replaced': 'plan since replaced', 'questions since answered': 'question since answered', 'chore runs that found nothing': 'chore run that found nothing', 'lessons proposed': 'lesson proposed', 'runs you have settled': 'run you have settled', 'runs you stopped': 'run you stopped', 'findings you settled': 'finding you settled', 'rounds that changed nothing': 'round that changed nothing' };
+    const text = `${entries.length} quiet: ${[...counts].map(([k, n]) => (n === 1 ? '1 ' + ONE[k] : `${n} ${k}`)).join(', ')}`;
+    return [h('button', { class: 'c-line c-fold', type: 'button', 'aria-expanded': String(isOpen), 'data-k': 'quiet', style: own ? 'padding-left:14px' : null, onClick: () => { if (isOpen) { folds.delete(id); if (entries.some((e) => e.id === K.where().query.open)) return replace(here({ open: null })); } else folds.add(id); K.render({ keep: true }); } }, ui.icon('chevron-right', true), h('span', { class: 'c-rest', text })),
+        isOpen ? h('div', { class: 'c-folded' }, entries.map((e) => entryRow(e, { own }))) : null];
+}
+const leftOff = () => h('div', { class: 'c-line c-left', 'data-k': 'left-off' }, h('span', { text: 'you left off here' }), ui.chip('invented: canopy keeps no such mark', 'invented'), ui.button({ label: 'Mark it all read', act: 'mark-seen', size: 'sm', tone: 'ghost', onClick: () => { M.seen = new Date(K.now).toISOString(); redraw(); } }));
+const dayOf = (iso) => { const days = Math.round((ts(new Date(K.now).toISOString().slice(0, 10)) - ts(iso.slice(0, 10))) / DAY); return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); };
+
+// ---- 6. Now: the box, what is open, the now line, and the news. ----------------------------------------------------
+const loopNote = () => (M.down ? 'the loop is not answering' : M.paused ? 'the loop is paused' : null);
+/** What the box would start for a text, said before you hand it over: a key, a PR, or your own words. */
+function wouldStart(text, picked) {
+    const said = text.trim();
+    const key = /^[A-Z][A-Z0-9]+-\d+$/.test(said) ? said : null;
+    const pr = /^(?:https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/|(\w[\w.-]*)#)(\d+)(?:\/\S*)?$/.exec(said);
+    const known = (uid) => (K.byUid(uid) ? { uid, known: true, lead: `${refOf(uid)} is here already.`, rest: 'This opens its page and starts nothing.' } : null);
+    if (key) return known('ticket:' + key) || { kind: 'ticket', uid: 'ticket:' + key, lead: `Starts ${key}, privately.`, rest: "The tracker's words are read as data, not as your instruction. It may push to its own branch." };
+    if (pr) { const uid = `pr:${pr[1] || 'acme'}/${pr[2] || pr[3]}#${pr[4]}`; return known(uid) || { kind: 'pr', uid, lead: `Asks for a review of ${refOf(uid)}.`, rest: 'It never pushes. It leaves you a draft to publish.' }; }
+    return {
+        task: { kind: 'task', lead: 'Starts a one-off.', rest: 'Your words are its instruction. It may push to its own branch, and it reports back here.' },
+        epic: { kind: 'epic', lead: 'Plans an epic.', rest: 'A goal over several tickets. The planner never pushes; nothing is filed until you approve its plan.' },
+        exploration: { kind: 'exploration', lead: 'Keeps a question open.', rest: 'A round of reading a day, and a brief that gets better. It never pushes. (Invented for this study.)' },
+    }[picked];
+}
+/** Hand over what the box says. The kit numbers a new ticket or PR itself, so its own name is put back as it is stored. */
+function handOver(text, kind, repo) {
+    const w = wouldStart(text, kind);
+    if (!text.trim()) return K.toast('Say what you want done first.', 'warn');
+    M.draft = '';
+    picked = 'task';
+    keep();
+    if (w.known) { location.hash = K.href(w.uid); return; }
+    if (w.uid) {
+        const box = K.session.submitted;
+        box.push = (entry) => { delete box.push; return Array.prototype.push.call(box, Object.assign(entry, { uid: w.uid })); };
+    }
+    K.act.submit({ kind: w.kind, text, repo });
+    if (w.uid) K.toast(`${w.lead} It is in Coming up until it starts.`);
+}
+let picked = 'task';
+function theBox() {
+    const text = h('textarea', { class: 'k-textarea', rows: 1, 'data-k': 'submit-text', 'data-keep': 'box', placeholder: "Tell canopy: a job in your own words, a ticket's key, or a PR's address", 'aria-label': 'Tell canopy what to do' });
+    text.value = M.draft;
+    const pick = (value, options, label, k) => { const s = h('select', { class: 'k-select', 'aria-label': label, 'data-k': k }, options.map(([v, t]) => h('option', { value: v, text: t }))); s.value = value; return s; };
+    const kind = pick(picked, [['task', 'one-off'], ['epic', 'epic'], ['exploration', 'question to keep open']], 'What your words are', 'submit-kind');
+    const repo = pick('', [['', 'any repository'], ...D.meta.repos.map((r) => [r, r])], 'Repository', 'submit-repo');
+    const will = h('div', { class: 'c-will', 'data-k': 'will', 'aria-live': 'polite' });
+    const show = () => { const w = wouldStart(text.value, kind.value); will.replaceChildren(h('b', { text: w.lead }), ' ' + w.rest); kind.disabled = !!w.uid; };
+    const send = () => handOver(text.value, kind.value, repo.value);
+    text.addEventListener('input', () => { M.draft = text.value; keep(); show(); });
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    kind.addEventListener('change', () => { picked = kind.value; show(); });
+    show();
+    return h('section', { class: 'c-box', 'data-k': 'submit' }, h('div', { class: 'c-box-line' }, text, kind, repo, ui.button({ label: 'Hand over', act: 'submit', tone: 'primary', onClick: send })), will, handedOver());
+}
+/** The last thing you handed over, until it starts: its entry is quiet, so without this line Now would show no trace of it. */
+function handedOver() {
+    const all = K.session.submitted;
+    const it = all.length ? K.byUid(all.at(-1).uid) : null;
+    if (!it) return null;
+    const next = ahead().find((x) => x.uid === it.uid);
+    return h('div', { class: 'c-will', 'data-k': 'handed-over' }, h('b', { text: 'Handed over: ' }), h('a', { class: 'k-link', href: K.href(it.uid), 'data-uid': it.uid, text: `${refOf(it.uid)} ${it.title === refOf(it.uid) ? '' : it.title}`.trim() }),
+        `. ${loopNote() ? `Not started: ${loopNote()}.` : next ? `Not started yet: ${next.why}.` : ''} `, all.length > 1 ? h('a', { class: 'k-link', href: viewHref('coming-up'), text: `${all.length - 1} more in Coming up` }) : null);
+}
+function nowLine() {
+    const t = D.tick.tick;
+    const last = `last tick ${fmt.time(t.started_at)}, ${fmt.dur(t.started_at)} ago, ${t.idle ? 'started nothing' : 'started work'}`;
+    const next = ahead().filter((x) => x.at).sort((a, b) => ts(a.at) - ts(b.at))[0];
+    if (loopNote()) return h('div', { class: 'c-line c-now', 'data-tone': 'blocked', 'data-k': 'now-line' }, h('b', { text: 'now 12:30' }), h('span', { class: 'c-rest', text: `${loopNote()}, so nothing is promised next, and quiet below means nothing · ${last}` }));
+    return h('div', { class: 'c-line c-now', 'data-k': 'now-line' }, h('b', { text: 'now 12:30' }), h('span', { class: 'c-rest', text: `${last}${next ? ` · next: ${refOf(next.uid)} at ${next.at.slice(11, 16)}` : ''}` }), h('a', { class: 'k-link', href: viewHref('coming-up'), text: 'Coming up' }));
+}
+function silentLine() {
+    const quiet = silent();
+    if (!quiet.length) return null;
+    const stuck = quiet.filter((it) => it.state !== 'waiting');
+    return h('a', { class: 'c-line', href: '#/v/open-work?f=' + encodeURIComponent('is:silent'), 'data-k': 'silent' }, ui.stateDot('queued'), h('b', { style: 'color:var(--foreground);font-weight:500', text: `${quiet.length} silent for a week` }), h('span', { class: 'c-rest', text: stuck.length ? `${stuck.length} of them wait on no reviewer: ${list(stuck.map((it) => it.ref))}` : 'all wait on a reviewer' }), h('span', { class: 'k-link', text: 'Look' }));
+}
+function nowPage() {
+    const all = stream();
+    const of = (w) => all.filter((e) => e.weight === w);
+    const running = of('running').sort((a, b) => ts(a.at) - ts(b.at));
+    const past = all.filter((e) => ['news', 'quiet'].includes(e.weight));
+    const today = past.filter((e) => K.now - ts(e.at) <= DAY);
+    const older = past.filter((e) => e.weight === 'news' && K.now - ts(e.at) > DAY).length;
+    const needs = of('needs');
+    return h('div', { class: 'k-page', style: 'gap:14px;padding-top:18px' },
+        ui.pageHead({ title: 'Now' }),
+        theBox(),
+        h('section', { class: 'k-panel', 'data-k': 'timeline' }, cols(),
+            head('Needs you', needs.length, needs.length ? null : loopNote() ? `Nothing here, but ${loopNote()}.` : 'Nothing needs you.'), askRows(needs),
+            of('wait').length ? [head('For you, when you like', of('wait').length, 'nothing waits on these'), askRows(of('wait'))] : null,
+            h('div', { 'data-k': 'running-now' }, head('Running', running.length, running.length ? null : 'Nothing runs now.'), running.map((e) => entryRow(e, { time: 'age' }))),
+            silentLine(), nowLine(),
+            h('div', { 'data-k': 'news' }, foldedRows(today, { mark: M.seen, days: true })),
+            h('a', { class: 'c-line', style: 'border-bottom:0', href: '#/v/everything?shape=folded', text: `Older than a day: ${many(older, 'more row')} of news, in Everything` })));
+}
+
+// ---- 7. The views: subjects, pull requests, what is ahead, a list of entries. ---------------------------------------
+function subjectRow(it) {
+    const asks = it.attention;
+    const first = asks.map((a) => entryOf(a.id)).find(Boolean);
+    const newest = entriesOf(it.uid).find((e) => e.weight === 'news');
+    return h('a', { class: 'c-row', href: K.href(it.uid), 'data-uid': it.uid, 'data-kind': it.kind },
+        h('span', { class: 'c-time', text: fmt.age(it.since) }), ui.stateDot(it.state), h('span', { class: 'c-ref', text: refOf(it.uid) }), h('span', { class: 'c-title', title: it.title }, (it.title || '').replaceAll('`', '')),
+        h('span', { class: 'c-what' }, it.invented ? [flag(), '  '] : null, first && first.weight === 'needs' ? [lead(first), asks.length > 1 ? h('span', { class: 'k-mono', style: 'font-size:11.5px', text: `+${asks.length - 1} more  ` }) : null, rich(first.text)] : [h('span', { style: 'color:var(--foreground)', text: stands(it) }), newest && it.kind !== 'exploration' ? ['  ·  ', rich(newest.text)] : null]),
+        factsCell(it), h('span', { class: 'c-cost', text: it.cost ? fmt.usd(it.cost) : '' }));
+}
+function subjectsBody(rows) {
+    if (!rows.length) return ui.panel(null, ui.empty('Nothing passes this filter.'));
+    return h('section', { class: 'k-panel' }, cols(), GROUPS.map(([id, label]) => { const of = rows.filter((it) => groupOf(it) === id); return of.length ? [head(label, of.length, id === 'silent' ? 'not finished, and nothing has happened for over seven days' : null), (id === 'needs' ? of.sort((a, b) => K.attention.indexOf(a.attention[0]) - K.attention.indexOf(b.attention[0])) : of).map(subjectRow)] : null; }));
+}
+// Every PR with whose move it is. Yours: an ask of its own. canopy's: a red check, a requested change, a review to do.
+function prRecords() {
+    return K.prs.map((p) => {
+        const ticket = p.ticket ? K.byUid(p.ticket) : K.items.find((it) => it.runs.some((r) => (r.raw.prs || []).includes(p.url))) || null;
+        const item = p.loop ? null : K.byUid(p.uid);
+        const asks = p.loop ? K.attention.filter((a) => a.uid === p.ticket && (K.short(a.raw.detail || '').includes(p.ref) || a.drafts?.pr_url === p.url)) : item?.attention || [];
+        const reviews = K.reviews.filter((r) => r.pr === p.uid);
+        const move = asks.some((a) => a.blocking) ? 'yours' : p.phase === 'merged' || reviews.some((r) => r.draft === 'published') ? 'over' : p.loop ? (!p.phase ? 'loose' : p.phase === 'review_pending' ? 'theirs' : 'canopy') : reviews.length ? 'theirs' : 'canopy';
+        return { p, uid: p.uid, ref: p.ref, title: p.title || item?.title || (ticket ? `Opened for ${ticket.ref}` : p.ref), ticket, asks, reviews, move, since: p.since, repos: p.repo ? [p.repo] : [], author: reviews[0]?.raw.author || D.reviewRequests.find((r) => r.pr_url === p.url)?.author };
+    }).concat(K.items.filter((it) => it.kind === 'pr' && it.raw.submitted).map((it) => ({ p: { phase: null, loop: false }, uid: it.uid, ref: refOf(it.uid), title: 'Handed over for review just now', ticket: null, asks: [], reviews: [], move: 'canopy', since: it.since, repos: it.repos })));
+}
+function prPasses(r, tokens) {
+    const it = K.byUid(r.p.ticket || r.uid);
+    return passes(tokens, (key, v) => (key === 'on' ? v === 'pr' || r.ticket?.kind === v : key === 'repo' ? r.repos.includes(v) : key === 'about' ? r.ref.toLowerCase() === v || r.ticket?.ref.toLowerCase() === v : key === 'since' ? !!r.since && K.now - ts(r.since) <= SPAN(v)
+        : key === 'is' ? { 'needs-you': r.asks.length > 0, finished: r.move === 'over', closed: r.move === 'over', unfinished: r.move !== 'over', open: r.move !== 'over', waiting: r.move === 'theirs', silent: r.move !== 'over' && !!r.since && K.now - ts(r.since) > 7 * DAY, failed: r.p.phase === 'ci_red', running: !!r.ticket?.runs.some((x) => x.state === 'working') }[v] || false
+        : key ? entriesOf(r.uid).some((e) => (key === 'kind' ? kindOf(e, v) : e.by === v)) : `${r.ref} ${r.title} ${r.author || ''} ${hayOf(it)}`.toLowerCase().includes(v)));
+}
+function prsBody(rows) {
+    if (!rows.length) return ui.panel(null, ui.empty('Nothing passes this filter.'));
+    const CHECK = { ci_red: 'a check is red', changes_requested: 'changes asked for', review_pending: 'waits for a reviewer', merged: 'merged' };
+    const cell = (text, tone) => h('span', { class: 'c-cell' + (tone ? ' k-tone-' + tone : ''), text, title: text });
+    const row = (r) => {
+        const v = r.reviews[0];
+        const drafts = r.asks.find((a) => a.drafts)?.drafts.drafts.filter((d) => d.text).length;
+        const waiting = r.reviews.filter((x) => x.draft === 'waiting').length;
+        return h('a', { class: 'c-row', href: K.href(r.uid), 'data-uid': r.uid, 'data-kind': 'pr' }, h('span', { class: 'c-time', text: fmt.age(r.since) || '—' }), ui.stateDot(r.move === 'yours' ? 'needs-you' : r.move === 'over' ? 'done' : r.p.phase === 'ci_red' ? 'failed' : r.move === 'theirs' ? 'waiting' : 'queued'), h('span', { class: 'c-ref', text: r.ref }), h('span', { class: 'c-title', title: r.title }, (r.title || '').replaceAll('`', '')),
+            cell(r.p.loop ? CHECK[r.p.phase] || 'not recorded' : v ? 'you asked for a review' : 'review not started', r.p.phase === 'ci_red' ? 'failed' : null),
+            v ? cell(v.raw.state === 'failed' ? `review ${v.id} failed` : v.raw.findings ? `${many(v.raw.findings, 'finding')}, worst ${v.raw.worst}` : 'clean', v.raw.state === 'failed' ? 'failed' : null) : cell('no review'),
+            cell(drafts ? `${drafts} replies wait` : waiting ? `${many(waiting, 'review')} wait` : 'none', drafts || waiting ? 'blocked' : null), cell(r.p.loop ? `canopy${r.ticket ? ', ' + r.ticket.ref : ''}` : r.author || 'someone else'));
+    };
+    return h('section', { class: 'k-panel c-prs' }, h('div', { class: 'c-cols' }, ['age', '', 'PR', '', 'state', 'newest review', 'drafts', 'whose'].map((t, i) => h('span', { class: i === 0 ? 'c-time' : null, text: t }))),
+        [['yours', 'Your move'], ['canopy', "canopy's move"], ['theirs', 'Their move'], ['loose', 'Not followed'], ['over', 'Over']].map(([id, label]) => { const of = rows.filter((r) => r.move === id); return of.length ? [head(label, of.length, { theirs: 'a reviewer has it', loose: 'a one-off opened it, and canopy does not record its state' }[id]), of.map(row)] : null; }));
+}
+/** What has a time ahead, and what waits for a tick or for room. */
+function ahead() {
+    const out = [];
+    const busy = K.runs.filter((r) => r.state === 'working' && ['ticket', 'task'].includes(r.family)).length;
+    const full = busy >= D.loop.capacity.workers;
+    for (const it of K.items) {
+        if (it.schedule?.due) out.push({ at: it.schedule.due, uid: it.uid, what: it.kind === 'exploration' ? `round ${it.raw.rounds.at(-1)[0] + 1}` : it.state === 'working' ? 'its next run' : 'a run', why: it.kind === 'exploration' ? 'a round a day' : it.schedule.text + (it.state === 'working' ? '; the last one is still at work' : '') });
+        else if (it.kind === 'pr' && it.state === 'queued' && !K.reviews.some((r) => r.pr === it.uid)) out.push({ uid: it.uid, what: 'the review you asked for', why: 'a reviewer is free, so at the next tick' });
+        else if (/^queued/.test(it.phase || '') || it.raw.filed) out.push({ uid: it.uid, what: it.kind === 'epic' ? 'its first plan' : it.kind === 'exploration' ? 'its first round' : 'its next run', why: full ? `all ${D.loop.capacity.workers} workers are busy` : 'at the next tick' });
+        else if (/this session/.test(it.phase || '')) out.push({ uid: it.uid, what: 'it goes on', why: `${/approved/.test(it.phase) ? 'you approved its plan' : 'you answered'}; ${full ? `all ${D.loop.capacity.workers} workers are busy` : 'at the next tick'}` });
+    }
+    for (const x of D.hidden) out.push({ at: x.until, uid: 'ticket:' + x.ticket_key, what: 'comes back to Now, if it still needs you', why: 'you hid it on ' + new Date(x.hidden_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) });
+    const b = D.spend.budget;
+    out.push({ at: b.until, uid: null, what: `the budget for ${b.month} ends`, why: `${fmt.usd(b.spent_usd)} of ${fmt.usd(b.budget_usd)} spent, on course for ${fmt.usd(b.projected_usd)}` });
+    return out;
+}
+const aheadPasses = (x, tokens) => { const it = x.uid ? K.byUid(x.uid) : null; const words = tokens.filter((t) => !t.key); const rest = tokens.filter((t) => t.key); return (rest.length ? !!it && subjectPasses(it, rest) : true) && passes(words, (_, v) => `${hayOf(it)} ${x.what} ${x.why}`.toLowerCase().includes(v)); };
+function aheadBody(rows) {
+    const row = (x) => { const it = x.uid ? K.byUid(x.uid) : null; return h('a', { class: 'c-row', href: x.uid ? K.href(x.uid) : '#/v/reports?at=spend', 'data-uid': x.uid || 'workspace' }, h('span', { class: 'c-time', text: x.at ? (x.at.slice(0, 10) === new Date(K.now).toISOString().slice(0, 10) ? x.at.slice(11, 16) : fmt.until(x.at).replace(/(h) \d+m$/, '$1')) : 'next' }), ui.stateDot('queued'), h('span', { class: 'c-ref', text: x.uid ? refOf(x.uid) : 'workspace' }), h('span', { class: 'c-title' }, rich(it?.title || 'Spend')), h('span', { class: 'c-what' }, h('b', { style: 'color:var(--foreground)', text: x.what }), '  ', it?.invented ? [flag(), '  '] : null, `${x.at && ts(x.at) - K.now < DAY && x.at.slice(0, 10) !== new Date(K.now).toISOString().slice(0, 10) ? `tomorrow at ${x.at.slice(11, 16)}, ` : ''}${x.why}`), factsCell(it), h('span')); };
+    const timed = rows.filter((x) => x.at).sort((a, b) => ts(a.at) - ts(b.at));
+    const room = rows.filter((x) => !x.at);
+    return [loopNote() ? h('div', { class: 'c-band' }, `Do not count on these times: ${loopNote()}.`) : null,
+        rows.length ? h('section', { class: 'k-panel' }, cols('when', ''), timed.length ? [head('At a set time', timed.length), timed.map(row)] : null, room.length ? [head('When there is room', room.length, `${D.loop.capacity.workers} workers, ${D.loop.capacity.reviews} reviewer and ${D.loop.capacity.chores} chore at a time`), room.map(row)] : null) : ui.panel(null, ui.empty('Nothing passes this filter.'))];
+}
+/** Entries by day. The running ones come first; `folded` folds the quiet ones as Now does. */
+function listBody(rows, folded, id) {
+    if (!rows.length) return ui.panel(null, ui.empty('Nothing passes this filter.'));
+    const live = rows.filter((e) => e.weight === 'running');
+    const rest = rows.filter((e) => e.weight !== 'running' && !(folded && (e.weight === 'needs' || e.weight === 'wait')));
+    const asks = folded ? rows.filter((e) => e.weight === 'needs' || e.weight === 'wait') : [];
+    const limit = page.limit[id] || 120;
+    const days = new Map();
+    for (const e of rest.slice(0, limit)) days.set(dayOf(e.at), [...(days.get(dayOf(e.at)) || []), e]);
+    return h('section', { class: 'k-panel' }, cols('time'), asks.length ? [head('For you', asks.length), askRows(asks)] : null, live.length ? h('div', { 'data-k': 'running-now' }, head('Running', live.length), live.map((e) => entryRow(e, { time: 'age' }))) : null,
+        [...days].map(([day, es]) => [head(day, es.length), folded ? foldedRows(es) : es.map((e) => entryRow(e))]),
+        rest.length > limit ? h('button', { class: 'c-line c-fold', type: 'button', onClick: () => { page.limit[id] = limit + 200; K.render({ keep: true }); } }, `${rest.length - limit} older not drawn yet: show more`) : null);
+}
+function loopHead() {
+    const busy = (families) => K.runs.filter((r) => r.state === 'working' && families.includes(r.family)).length;
+    const c = D.loop.capacity;
+    const held = (repo) => K.runs.filter((r) => r.state === 'working' && (r.raw.worktrees || []).includes(repo)).length;
+    const stat = (label, val, note) => h('div', { class: 'k-stat' }, h('span', { class: 'k-label', text: label }), h('span', { class: 'k-val', style: 'font-size:18px', text: val }), h('span', { class: 'k-note', text: note }));
+    return h('div', { class: 'k-stats' },
+        stat('Loop', M.down ? 'not answering' : M.paused ? 'paused' : 'running', `last tick ${fmt.age(D.tick.tick.started_at)} ago`),
+        stat('Workers', `${busy(['ticket', 'task'])} of ${c.workers} busy`, 'for tickets and one-offs'),
+        stat('Reviewer, chores', `${busy(['review'])} of ${c.reviews}, ${busy(['chore'])} of ${c.chores}`, 'busy now'),
+        stat('Worktrees held', D.meta.repos.map((r) => `${r} ${held(r)}`).join(' · '), 'free ones and connectors are not in the demo data'));
+}
+const CHIPS = {
+    subjects: [['is', ['needs-you', 'running', 'silent', 'waiting', 'failed', 'finished']], ['on', ['ticket', 'task', 'epic', 'chore', 'pr', 'exploration']], ['repo', D.meta.repos]],
+    prs: [['is', ['needs-you', 'waiting', 'silent', 'failed', 'finished']], ['repo', D.meta.repos]],
+    ahead: [['on', ['ticket', 'task', 'chore', 'pr', 'exploration']]],
+    list: [['is', ['needs-you', 'running', 'failed', 'news', 'quiet']], ['kind', ['run', 'review', 'question', 'plan', 'comment', 'decision', 'tick']], ['by', ['you', 'worker', 'reviewer', 'overseer', 'canopy', 'coworker']], ['on', ['ticket', 'task', 'epic', 'chore', 'pr', 'exploration']], ['repo', D.meta.repos], ['since', ['24h', '7d']]],
+};
+/** The filter of a view, its chips and its shape, and what can be done with the view itself. */
+function filterPart(v, f, shape, count) {
+    const { query } = K.where();
+    const dirty = (query.f !== undefined && query.f.trim() !== v.f) || (query.shape !== undefined && query.shape !== v.shape);
+    const go = (next, how) => (how === 'typed' ? replace : (x) => (location.hash = x))(here(Object.assign({ open: null }, next)));
+    const input = h('input', { class: 'k-input', type: 'text', value: f, 'data-k': 'filter-text', 'data-keep': 'filter', placeholder: 'is: kind: on: by: about: repo: since: or any words; - leaves out', 'aria-label': 'Filter', spellcheck: 'false', autocomplete: 'off', onInput: (e) => go({ f: e.target.value }, 'typed') });
+    const tokens = parse(f);
+    const chosen = Object.fromEntries(tokens.filter((t) => t.key && !t.neg && t.vals.length === 1).map((t) => [t.key, t.vals[0]]));
+    const facets = (CHIPS[shape === 'folded' ? 'list' : shape] || []).map(([key, values]) => ({ key, label: key, options: values.filter((x) => !(x === 'chore' && v.f.includes('is:unfinished'))).map((x) => ({ value: x, label: x })) })); // a chore never finishes, so it is not unfinished
+    const toggle = (next) => { const key = Object.keys(next).find((k) => next[k] !== chosen[k]); go({ f: [...tokens.filter((t) => t.key !== key || t.neg).map((t) => t.raw), next[key] ? `${key}:${next[key]}` : ''].filter(Boolean).join(' ') }); };
+    const naming = page.naming && page.naming.id === v.id ? page.naming : null;
+    const btn = (label, act, onClick, tone) => ui.button({ label, act, size: 'sm', tone, onClick });
+    const start = (mode, value) => { page.naming = { id: v.id, mode, value }; K.render({ keep: true }); document.querySelector('[data-k="view-name"]')?.focus(); };
+    const done = () => (naming.mode === 'rename' ? views.rename(v.id, naming.value) : views.save(naming.value, f.trim(), shape));
+    const actions = naming ? [
+        h('input', { class: 'k-input c-name', type: 'text', value: naming.value, 'data-k': 'view-name', 'data-keep': 'name', placeholder: 'A name for the view', 'aria-label': 'A name for the view', onInput: (e) => (naming.value = e.target.value), onKeydown: (e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') { page.naming = null; K.render({ keep: true }); } } }),
+        btn(naming.mode === 'rename' ? 'Rename' : 'Save', 'view-named', done, 'primary'), btn('Cancel', 'view-cancel', () => { page.naming = null; K.render({ keep: true }); }, 'ghost'),
+    ] : dirty ? [btn('Save as a view', 'view-save', () => start('save', ''), 'primary'), btn(`Update ${v.name}`, 'view-update', () => { views.change(v.id, { f: f.trim(), shape }); location.hash = viewHref(v.id); K.toast(`${v.name} now holds this filter.`); }), btn('Undo', 'view-undo', () => (location.hash = viewHref(v.id)), 'ghost')]
+        : [btn('Rename', 'view-rename', () => start('rename', v.name)), btn(M.pinned.includes(v.id) ? 'Take off the sidebar' : 'Put on the sidebar', 'view-pin', () => views.pin(v.id, !M.pinned.includes(v.id))), M.pinned.includes(v.id) ? btn(v.count ? 'Hide its number' : 'Show its number', 'view-count', () => views.change(v.id, { count: !v.count })) : null, isMine(v.id) ? btn('Remove', 'view-remove', () => views.remove(v.id)) : null];
+    const shapes = [['list', 'every entry'], ['folded', 'fold the quiet'], ['subjects', 'one row per subject']];
+    return h('div', { class: 'c-filter', 'data-k': 'view-filter' }, h('div', { class: 'c-filter-line' }, input, actions),
+        ui.filterBar({ facets, value: chosen, onChange: toggle }),
+        h('div', { class: 'c-filter-line' }, ['list', 'folded', 'subjects'].includes(shape) ? ui.filterBar({ facets: [{ key: 'shape', label: 'show', options: shapes.map(([value, label]) => ({ value, label })) }], value: { shape }, onChange: (n) => n.shape && go({ shape: n.shape }) }) : null, h('span', { class: 'c-said', 'data-k': 'said', text: `${say(shape === 'prs' ? f.replace(/(^| )on:pr\b/, '') : f, { subjects: 'Subjects', prs: 'Pull requests', ahead: 'What is ahead' }[shape])} ${many(count, 'row')}.` })));
+}
+function viewPage({ id, query }) {
+    const v = viewOf(id);
+    if (!v) return none('#/v/' + id);
+    if (v.shape === 'memory') return view.memory();
+    if (v.shape === 'reports') return reportsPage(query);
+    if (v.shape === 'drafts') return view.drafts();
+    if (v.shape === 'worktrees') return view.worktrees();
+    if (v.shape === 'sessions') return view.sessions();
+    const f = query.f ?? v.f;
+    const shape = FILTERED.has(query.shape) ? query.shape : v.shape;
+    const rows = rowsOf({ shape }, f);
+    const body = shape === 'subjects' ? subjectsBody(rows) : shape === 'prs' ? prsBody(rows) : shape === 'ahead' ? aheadBody(rows) : listBody(rows, shape === 'folded', id);
+    return h('div', { class: 'k-page', style: 'gap:16px' }, ui.pageHead({ title: v.name, sub: v.q || say(v.f), actions: id === 'loop' ? [ui.button({ label: M.down ? 'Demo: bring the loop back' : 'Demo: stop the loop', act: 'demo-down', size: 'sm', tone: 'ghost', onClick: () => { M.down = !M.down; redraw(); } })] : null }), id === 'loop' ? loopHead() : null, filterPart(v, f, shape, rows.length), body);
+}
+/** The ten charts on one page: each kit report under its own heading, and the ones the demo lacks named once. */
+function reportsPage({ at }) {
+    const has = new Set(['spend', 'health', 'skills']);
+    const names = K.reportPages.map(([id, label]) => [id, id === 'reviews' ? 'Who reviews' : label]);
+    const inner = (id) => { const el = view.reports(id); return [...el.children].slice(1); };
+    const home = inner('home');
+    return h('div', { class: 'k-page', 'data-k': 'view', 'data-view': 'reports' }, ui.pageHead({ title: 'Reports', sub: 'The same entries, added up. All of them on one page.' }),
+        ui.tabs([{ id: 'home', label: 'Month by month', href: '#/v/reports' }, ...names.map(([id, label]) => ({ id, label, href: '#/v/reports?at=' + id }))], at || 'home'),
+        h('div', { class: 'c-report' }, home),
+        names.map(([id, label]) => h('section', { class: 'c-report', 'data-report': id }, h('h2', { text: label }), has.has(id) ? inner(id).slice(id === 'spend' ? 1 : 0) : ui.panel(null, h('p', { class: 'k-muted', text: 'canopy has this report; the demo data trimmed for this study does not carry it.' })))));
+}
+function newView({ query }) {
+    const f = query.f ?? '';
+    const shape = FILTERED.has(query.shape) ? query.shape : 'list';
+    if (!page.naming || page.naming.id !== 'new') page.naming = { id: 'new', mode: 'save', value: '' };
+    const rows = rowsOf({ shape }, f);
+    return h('div', { class: 'k-page', style: 'gap:16px' }, ui.pageHead({ title: 'New view', sub: 'Filter until the rows below are the ones you want, name it, and save. A view is only a filter: removing it later removes nothing else.' }), filterPart({ id: 'new', name: 'New view', f: '', shape: 'list' }, f, shape, rows.length), shape === 'subjects' ? subjectsBody(rows) : listBody(rows, shape === 'folded', 'new'));
+}
+function viewsPage() {
+    const row = (v) => {
+        const pinned = M.pinned.includes(v.id);
+        const naming = page.naming?.id === 'row:' + v.id ? page.naming : null;
+        const btn = (label, act, onClick, attrs) => ui.button({ label, act, size: 'sm', onClick, attrs: Object.assign({ 'data-view-id': v.id }, attrs) });
+        const group = M.pinned.filter((x) => isShipped(x) === isShipped(v.id));
+        const at = group.indexOf(v.id);
+        const fixed = v.id === 'now';
+        return h('div', { class: 'k-row', 'data-view-row': v.id },
+            naming ? h('input', { class: 'k-input', style: 'width:220px', value: naming.value, 'data-k': 'view-name', 'data-keep': 'name', 'aria-label': 'A name for the view', onInput: (e) => (naming.value = e.target.value), onKeydown: (e) => { if (e.key === 'Enter') views.rename(v.id, naming.value); } }) : h('a', { class: 'k-ref k-link', href: viewHref(v.id), text: v.name }),
+            h('span', { class: 'k-title k-muted' }, v.q || say(v.f), v.f ? h('small', { text: v.f }) : null),
+            h('span', { class: 'k-meta' }, naming ? [btn('Rename', 'view-named', () => views.rename(v.id, naming.value)), btn('Cancel', 'view-cancel', () => { page.naming = null; K.render({ keep: true }); })] : fixed ? h('span', { text: 'always first' }) : [
+                pinned ? [btn('Up', 'view-up', () => views.move(v.id, -1), { disabled: at <= (isShipped(v.id) ? 1 : 0) }), btn('Down', 'view-down', () => views.move(v.id, 1), { disabled: at === group.length - 1 })] : null,
+                btn('Rename', 'view-rename', () => { page.naming = { id: 'row:' + v.id, mode: 'rename', value: v.name }; K.render({ keep: true }); document.querySelector('[data-k="view-name"]')?.focus(); }),
+                btn(pinned ? 'Take off' : 'Put on the sidebar', 'view-pin', () => views.pin(v.id, !pinned)), isMine(v.id) ? btn('Remove', 'view-remove', () => views.remove(v.id)) : null]));
+    };
+    const on = M.pinned.map(viewOf).filter(Boolean);
+    const off = allViews().filter((v) => !M.pinned.includes(v.id));
+    const own = on.filter((v) => !isShipped(v.id));
+    return h('div', { class: 'k-page c-views' }, ui.pageHead({ title: 'All views', sub: `Each is a filter over the same entries. The sidebar has room for the shipped ones and ${PLACES} more.`, actions: [ui.button({ label: 'New view', href: '#/v/new', size: 'sm', icon: 'plus' }), ui.button({ label: 'Put the shipped views back', act: 'views-shipped', size: 'sm', onClick: views.shipped })] }),
+        M.removed ? h('div', { class: 'k-inline k-muted', 'data-k': 'removed' }, `Removed ${M.removed.view.name}.`, ui.button({ label: 'Put it back', act: 'view-restore', size: 'sm', onClick: views.restore })) : null,
+        ui.panel({ title: 'On the sidebar, as shipped', count: on.length - own.length, flush: true }, ui.list(on.filter((v) => isShipped(v.id)).map(row))),
+        ui.panel({ title: 'On the sidebar, by your choice', count: `${own.length} of ${PLACES} places`, flush: true }, ui.list(own.map(row), 'None yet. Save a filter as a view, or put one of the views below on the sidebar.')),
+        ui.panel({ title: 'Not on the sidebar', count: off.length, flush: true }, ui.list(off.map(row), 'Every view is on the sidebar.')));
+}
+
+// ---- 8. A subject's page: what it is, what it asks, the document it owns, and its entries, newest first. -----------
+function story(uid) {
+    const it = K.byUid(uid);
+    const all = entriesOf(uid).filter((e) => !e.ask);
+    const box = h('textarea', { class: 'k-textarea', style: 'min-height:44px', 'data-k': 'say-box', placeholder: 'Say something to canopy about this', 'aria-label': 'Say something' });
+    return ui.panel({ title: 'What happened, newest first', count: all.length, flush: true, k: 'thread' },
+        it.kind !== 'pr' ? h('div', { style: 'padding:12px 14px;display:flex;gap:8px;align-items:flex-end;border-bottom:1px solid var(--border)' }, box, ui.button({ label: 'Send', act: 'advise', onClick: () => K.act.advise(uid, box.value) })) : null,
+        all.length ? h('div', { class: 'c-own' }, foldedRows(all.map((e) => (e.weight === 'behind' || e.weight === 'running' ? Object.assign({}, e, { weight: 'news' }) : e)), { own: true })) : ui.empty('Nothing in the journal about this yet.'));
+}
+function aboutPage({ uid }) {
+    if (uid.startsWith('review:')) return view.review(uid.slice(7));
+    if (uid.startsWith('tick:')) return view.tick(uid.slice(5));
+    stream();
+    const it = K.byUid(uid);
+    if (!it || !it.kind || it.family) return view.item(uid);
+    // The kit draws an exploration from its brief, and one just handed over has none yet.
+    if (it.kind === 'exploration' && !it.raw.brief) return view.item(uid, { parts: ['head', () => ui.panel('The brief', ui.empty('None yet: its first round writes it.')), story] });
+    const el = view.item(uid, { parts: it.kind === 'exploration' ? ['head', 'needs', 'children', 'facts'] : ['head', 'needs', 'about', 'children', story, 'facts'] });
+    el.querySelector('.k-detail-side')?.append(ui.panel('What it may do', factsPanel(it)));
+    return el;
+}
+const none = (path) => h('div', { class: 'k-page' }, ui.pageHead({ title: 'No such page' }), ui.panel(null, ui.empty(`Nothing lives at ${path}. All views lists every view there is.`)));
+
+// ---- 9. The shell. ------------------------------------------------------------------------------------------------
+K.configure({
+    name: 'C · One timeline',
+    home: '#/now',
+    href: (uid) => '#/about/' + K.enc(uid),
+    words: { attention: ['open entry', 'open entries'] },
+});
+function sidebar() {
+    // The palette searches every view, as the sidebar and All views name them now.
+    K.cfg.pages = [...allViews().map((v) => ({ label: v.name, href: viewHref(v.id), hint: v.q || say(v.f), keywords: v.f })), { label: 'All views', href: '#/views' }, { label: 'New view', href: '#/v/new' }, { label: 'Settings', href: '#/settings' }, { label: 'Checklists', href: '#/settings/checklists' }, { label: 'Guide', href: '#/guide' }];
+    const needs = K.attention.filter((a) => a.blocking);
+    const count = (v) => (v.id === 'now' ? needs.length : v.id === 'memory' ? K.proposals.length : v.count ? rowsOf(v).length : null);
+    const tone = (v) => (v.id === 'now' ? (needs.some((a) => a.severity === 'failed') ? 'failed' : 'blocked') : v.id === 'memory' ? 'blocked' : 'other');
+    const item = (id) => { const v = viewOf(id); return ui.navItem({ label: v.name, href: viewHref(id), icon: v.icon || 'filter', hint: v.q || say(v.f), nav: v.name, count: count(v), countTone: tone(v), exact: true, dense: !isShipped(id) }); };
+    const live = K.runs.filter((r) => r.state === 'working').reverse();
+    return [
+        h('div', { class: 'k-brand' }, h('b', { text: 'canopy' }), h('span', { text: 'mock · one timeline' })),
+        ui.nav(M.pinned.filter(isShipped).map(item), ui.navGroup('Your views', extras().map(item), ui.navItem({ label: 'New view', href: '#/v/new', icon: 'plus', nav: 'New view', dense: true, exact: true, hint: 'Filter everything, and keep the filter under a name' }))),
+        h('section', { class: 'k-rail', 'aria-label': 'Running', 'data-k': 'running-now' }, h('div', { class: 'k-rail-head' }, h('span', { class: 'k-label', text: 'Running' }), h('span', { class: 'k-mono k-muted', text: live.length })),
+            live.slice(0, 3).map((r) => h('a', { class: 'k-rail-row', href: K.href(r.uid), 'data-uid': r.uid }, h('span', { class: 'k-rail-top' }, ui.stateDot('working'), h('b', { text: refOf(r.of) }), h('span', { text: fmt.age(r.started) })), h('span', { class: 'k-rail-under', text: K.byUid(r.of)?.title || r.ref }))),
+            live.length > 3 ? h('a', { class: 'k-rail-more', href: '#/v/runs', text: `+${live.length - 3} more` }) : null),
+        h('div', { class: 'k-side-foot' }, ui.spend({ href: '#/v/reports?at=spend' }),
+            h('div', { class: 'k-foot' }, h('span', { class: 'k-mono k-truncate', text: 'canopy ' + D.meta.version }),
+                h('div', { class: 'k-foot-links' }, ui.navItem({ label: 'All views', href: '#/views', nav: 'All views' }), ui.navItem({ label: 'Guide', href: '#/guide', nav: 'Guide' }), ui.navItem({ label: 'Settings', href: '#/settings', nav: 'Settings' })))),
+    ];
+}
+function header() {
+    const { path, query } = K.where();
+    const about = /^#\/about\/(.+)$/.exec(path);
+    const uid = about ? decodeURIComponent(about[1]) : null;
+    const name = uid ? (K.byUid(uid) ? refOf(uid) : uid.replace(':', ' ')) : path === '#/views' ? 'All views' : path === '#/v/new' ? 'New view' : path.startsWith('#/settings') ? 'Settings' : path === '#/guide' ? 'Guide' : viewOf(path.replace(/^#\/(v\/)?/, ''))?.name || 'No such page';
+    const search = h('input', { type: 'text', value: path === '#/v/everything' ? query.f ?? '' : '', 'data-k': 'search-text', 'data-keep': 'search', placeholder: 'Search everything', 'aria-label': 'Search everything', spellcheck: 'false', autocomplete: 'off', onInput: (e) => { const to = '#/v/everything?f=' + encodeURIComponent(e.target.value); if (K.where().path === '#/v/everything') replace(to); else { history.pushState(null, '', location.pathname + location.search + to); K.render(); } } });
+    const t = D.tick.tick;
+    return [
+        h('div', { class: 'k-crumbs' }, uid ? [h('a', { href: '#/now', text: 'Now' }), ui.icon('chevron-right', true)] : null, h('b', { text: name })),
+        h('div', { class: 'k-head-right' }, h('label', { class: 'c-search' }, ui.icon('search', true), search, h('button', { type: 'button', title: 'Jump to any subject or view', 'data-k': 'search', onClick: () => K.palette.open() }, h('span', { class: 'k-kbd', text: 'Ctrl K' }))),
+            M.down ? ui.chip('loop not answering', 'blocked') : M.paused ? ui.chip('loop paused', 'blocked') : ui.chip(`loop running · tick ${t.id}, ${fmt.age(t.started_at)} ago`, 'running'),
+            ui.button({ label: M.paused ? 'Resume' : 'Pause', act: 'pause', size: 'sm', onClick: () => { M.paused = !M.paused; redraw(); } })),
+    ];
+}
+
+// A redraw replaces the fields: the one being typed in keeps its focus and its place, and the box its text.
+const kitRender = K.render;
+K.render = (opts) => {
+    const at = document.activeElement?.dataset?.keep;
+    const pos = at ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+    kitRender(opts);
+    const field = at ? document.querySelector(`[data-keep="${at}"]`) : null;
+    if (field) { field.focus({ preventScroll: true }); field.setSelectionRange(...pos); }
+};
+document.addEventListener('k:render', () => {
+    const { path, query } = K.where();
+    const needs = K.attention.filter((a) => a.blocking).length;
+    document.title = (needs ? `(${needs}) ` : '') + document.title;
+    // An entry just opened is brought whole into view; a report asked for by name is scrolled to.
+    const key = path + '|' + (query.open || '') + '|' + (path === '#/v/reports' ? query.at || '' : '');
+    if (page.opened === key) return;
+    page.opened = key;
+    const main = document.querySelector('[data-k="main"]');
+    const target = query.open ? main.querySelector('[data-k="opened"]') : path === '#/v/reports' && query.at ? main.querySelector(`[data-report="${CSS.escape(query.at)}"]`) : null;
+    if (!target) return;
+    target.scrollIntoView({ block: query.open ? 'nearest' : 'start' });
+    if (query.open && target.getBoundingClientRect().top < main.getBoundingClientRect().top) target.scrollIntoView({ block: 'start' });
+});
+
+// ---- 10. Routes. Old addresses go on to the view or the page that took their place. --------------------------------
+const goTo = (to) => (params) => { setTimeout(() => location.replace(typeof to === 'function' ? to(params) : to), 0); return h('div', { class: 'k-page' }); };
+const old = Object.fromEntries([
+    ['attention', '#/now'], ['tickets', '#/v/tickets'], ['tasks', '#/v/tasks'], ['epics', '#/v/epics'], ['chores', '#/v/chores'], ['pull-requests', '#/v/pull-requests'], ['pull-requests/reviews', '#/v/reviews'], ['pull-requests/drafts', '#/v/drafts'],
+    ['workspace', '#/v/loop'], ['workspace/runs', '#/v/runs'], ['workspace/ticks', '#/v/ticks'], ['workspace/worktrees', '#/v/worktrees'], ['workspace/sessions', '#/v/sessions'], ['workspace/checklists', '#/settings/checklists'], ['reports', '#/v/reports'], ['memory', '#/v/memory'], ['v/now', '#/now'],
+].map(([from, to]) => ['#/' + from, goTo(to)]));
+for (const [from, prefix] of [['tickets/:id', 'ticket:'], ['tasks/:id', 'task:'], ['epics/:id', 'epic:'], ['chores/:id', 'chore:'], ['workspace/runs/:id', 'run:'], ['workspace/ticks/:id', 'tick:'], ['pull-requests/reviews/:id', 'review:']]) old['#/' + from] = goTo(({ id }) => '#/about/' + K.enc(prefix + id));
+// What an old address asked for goes along: its search, its repository, its open row.
+const filtered = (id) => goTo(({ query }) => { const f = [viewOf(id).f, query.repo && 'repo:' + query.repo, query.q].filter(Boolean).join(' '); return viewHref(id) + (query.q || query.repo ? '?f=' + encodeURIComponent(f) : ''); });
+for (const id of ['tickets', 'tasks', 'epics', 'chores', 'pull-requests']) old['#/' + id] = filtered(id);
+old['#/search'] = filtered('everything');
+old['#/attention'] = goTo(({ query }) => '#/now' + (query.item ? '?open=' + encodeURIComponent(query.item) : ''));
+old['#/pull-requests/pr'] = goTo(({ query }) => { const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(query.url || ''); return m ? '#/about/' + K.enc(`pr:${m[1]}/${m[2]}#${m[3]}`) : '#/v/pull-requests'; });
+old['#/runs/:id'] = goTo(({ id }) => '#/about/' + K.enc('run:' + id));
+old['#/reports/:page'] = goTo(({ page: at }) => '#/v/reports?at=' + at);
+function settingsPage() {
+    const el = view.settings();
+    el.append(ui.panel({ title: 'Also here', flush: true }, ui.list([h('a', { class: 'k-row', href: '#/settings/checklists' }, h('span', { class: 'k-ref', text: 'Checklists' }), h('span', { class: 'k-title k-muted', text: "Each repository's checklist, as the next run in it hears it" }))])));
+    return el;
+}
+K.frame({ sidebar, header });
+K.router(Object.assign({
+    '#/now': nowPage,
+    '#/v/new': newView,
+    '#/v/:id': viewPage,
+    '#/views': viewsPage,
+    '#/about/:uid': aboutPage,
+    '#/settings': settingsPage,
+    '#/settings/checklists': () => view.checklists(),
+    '#/guide': () => h('div', { class: 'k-page' }, ui.pageHead({ title: 'Guide', sub: "A stub: the operator's documentation lives here in canopy. This model adds four words to it: entry, news, quiet and view." }), ui.panel(null, ui.empty('Not part of this study.'))),
+}, old), none);
+
+// ---- 11. The twelve journeys, from Now. ----------------------------------------------------------------------------
+K.hud({
+    J1: { steps: [{ click: 'a[data-attn="awaiting_reply"][data-uid="ticket:ABC-102"]' }, { type: 'Blue, to match the toolbar.', into: '[data-k="answer-box"]' }, { click: '[data-act="answer"]' }], concepts: ['Now', 'ticket', 'question'] },
+    J2: { steps: [{ click: 'a[data-attn="plan_review"][data-uid="ticket:ABC-105"]' }, { click: '[data-act="approve-plan"]' }], concepts: ['Now', 'ticket', 'plan'] },
+    J3: { steps: [{ click: 'a[data-attn="worker_failed"][data-uid="ticket:ABC-100"]' }], concepts: ['Now', 'ticket', 'run'] },
+    J4: { steps: [{ click: 'a[data-attn="drafts_waiting"]' }, { click: '[data-act="send-drafts"]' }], concepts: ['Now', 'ticket', 'draft', 'pull request'] },
+    J5: { steps: [{ click: 'a[data-attn="review_waiting"]' }, { click: '[data-act="publish-review"]' }], concepts: ['Now', 'pull request', 'review', 'draft'] },
+    J6: { steps: [{ type: 'Find the slowest test in web and say why it is slow.', into: '[data-k="submit-text"]' }, { click: '[data-act="submit"]' }], concepts: ['Now', 'one-off'] },
+    // The row is the report itself, under the now line, not task:5's other row among the asks.
+    J7: { steps: [{ click: '[data-k="news"] a[data-weight="news"][data-uid="task:5"]' }], concepts: ['Now', 'one-off'] },
+    J8: { steps: [{ click: 'a[data-attn="lodash-advisory"]' }, { click: '[data-act="file-ticket"]' }], concepts: ['Now', 'chore', 'finding', 'ticket'] },
+    J9: { steps: [{ click: '[data-nav="Open work"]' }, { click: 'a[data-uid="epic:1"]' }], concepts: ['Open work', 'epic'] },
+    J10: { steps: [], concepts: ['Running', 'run', 'spend'] },
+    J11: { steps: [{ click: '[data-nav="Memory"]' }, { click: '[data-proposal="5"] [data-act="promote"]' }], concepts: ['Memory', 'proposal', 'lesson'] },
+    J12: { steps: [{ click: 'a[data-attn="epic_changed"][data-uid="ticket:ABC-107"]' }], concepts: ['Now', 'ticket', 'epic', 'plan'] },
+});
+})();
+</script>
+</body>
+</html>

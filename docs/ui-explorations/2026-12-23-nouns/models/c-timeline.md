@@ -159,28 +159,29 @@ owns a document. It costs no page and no row. The risk is the weight: a noun tha
 
 ## Journeys
 
-Each starts on Now. Scrolling is not a step. Today's counts are from `journeys/0-today.json`; C's are counted by hand.
+Each starts on Now. Scrolling is not a step. Today's counts are from `journeys/0-today.json` and C's from
+`journeys/c-timeline.json`: `verify.mjs` walked both.
 
 | | The path, with the demo's rows | Steps, today | Steps, C | Concepts, today | Concepts, C |
 |---|---|---|---|---|---|
 | J1 | Open `ABC-102 asks: Should the export button be red or blue?`; type the answer; Send | 3 | 3 | 3 | 3: Now, ticket, question |
-| J2 | Open `ABC-105 a plan waits on you: A schedule menu, a job that emails a link to the CSV...`; Approve | 2 | 2 | 3 | 3: Now, ticket, plan |
+| J2 | Open `ABC-105 plan waits: A schedule menu, a job that emails a link to the CSV...`; Approve | 2 | 2 | 3 | 3: Now, ticket, plan |
 | J3 | Open `ABC-100 fix-ci failed: the worker exited 1 without a result line`; it opens as run 40, with its log | 2 | 1 | 3 | 3: Now, ticket, run |
-| J4 | Open `ABC-099 3 drafted replies wait on you, for web#88`; Send all, under the three texts | 2 | 2 | 4 | 3: Now, draft, pull request |
-| J5 | Open `api#14 2 reviews you asked for are done`; read canopy's (3 findings) and skeptic's (1); Publish on one | 2 | 2 | 4 | 4: Now, pull request, review, draft |
-| J6 | Type the job in the box on Now, which starts as a one-off; Hand over | 3 | 2 | 2 | 1: Now |
-| J7 | Open `task:5 reports: R8 runs twice, once per flavor`, 11:15, below the now line | 2 | 1 | 2 | 2: Now, task |
+| J4 | Open `ABC-099 drafts wait: 3 replies for web#88`; Send all, under their texts | 2 | 2 | 4 | 4: Now, ticket, draft, pull request |
+| J5 | Open `api#14 review ready: 2 reviews you asked for`; read canopy's (3 findings) and skeptic's (1); Publish on one | 2 | 2 | 4 | 4: Now, pull request, review, draft |
+| J6 | Type the job in the box on Now, which starts as a one-off; Hand over | 3 | 2 | 2 | 2: Now, one-off |
+| J7 | Open `task:5 Find out why the Android build... report: R8 runs twice, once per flavor`, 11:15, below the now line | 2 | 1 | 2 | 2: Now, one-off |
 | J8 | Open `chore:deps found: lodash 4.17.20 has a prototype pollution advisory`; File as a ticket | 2 | 2 | 4 | 4: Now, chore, finding, ticket |
 | J9 | Open work; `epic:1 Move billing to the v2 API everywhere`, approved, 2 of 4 entries filed | 2 | 2 | 2 | 2: Open work, epic |
 | J10 | Nothing: Running lists ABC-101, ABC-104, task:6, epic:3's planner and build-health; Spent says $20.56 | 0 | 0 | 3 | 3: Running, run, spend |
 | J11 | Memory; Promote on `Run web's tests with npm test -- --run`, from run 39 | 2 | 2 | 3 | 3: Memory, proposal, lesson |
 | J12 | Open `ABC-107 approve again: epic:1's plan changed C1 since you approved plan 11, so its implement waits` | 1 | 1 | 4 | 4: Now, ticket, epic, plan |
-| | **Total** | **23** | **20** | **37** | **35** |
+| | **Total** | **23** | **20** | **37** | **37** |
 
-None of the twelve got longer. What the total hides:
+None of the twelve got longer, and none needs fewer concepts. What the total hides:
 
 - **J3, J6 and J7 are the whole gain**, and J7's lasts only while the event is recent. Next week it is two steps: type
-  `android` in the search box, open the row. Even today it is below the first screen, under 14 asks and 5 runs.
+  `android` in the search box, open the row. Even today it is below the first screen, under 15 asks and 5 runs.
 - **J12 is easy because ABC-107 has an ask.** A ticket that waits without one takes two: Loop, then its key as a filter.
 - **Lists by kind got longer.** Every task or every chore is one click today, and two here (All views, then the view)
   until that view is pinned.
@@ -279,3 +280,42 @@ Worth taking: the news with its quiet folds and "you left off here", under Atten
 panel; the row facts, made complete; and Loop, as the one page for ticks and decisions.
 
 Verdict: borrowed from in parts (news with folds, Coming up, complete row facts, Loop page), not built as the sidebar.
+
+## Changed after the critic
+
+`c-timeline.html` is the paper with these changes; where the two differ, the page is right. By the critic's numbers:
+
+- **1, taken.** Now has a line "8 silent for a week", naming the five that wait on no reviewer. Open work puts a subject
+  in the first group that fits: needs you, finished, moving, on a schedule, silent, waiting.
+- **2, taken.** Whose words, whether it pushes, who reads its thread and whether it comes back are four columns on every
+  row of work. That every run reads strangers' words is true of all, so the column head says it once.
+- **3, taken.** A subject's asks stand together, and its news folds into the newest ("+3 earlier"). A replaced plan is
+  quiet and names the run that replaced it.
+- **4, taken in half.** The number counts only what blocks, 12. The other 3 have their own group, "For you, when you
+  like", but above the now line: asks stay above the stream. Forty asks would still push the news far down.
+- **5, mostly.** J4 is 4 concepts and J6 is 2, so concepts are 37 on both sides; the sidebar shows 12 entries to 11.
+  J2 stays 2 steps by the Rulings, and the plan's summary is in the opened row. J7 stays 1: each row now carries its
+  subject's title, "Find out why the Android build...". After a day it is 2, by search.
+- **6, not taken.** The kinds are still off the sidebar. All views lists them, one click puts each back, and doing that
+  for all of them is today's sidebar. This is the model's price, and the study should judge it as such.
+- **7, taken.** The sidebar holds the shipped eight and at most five more of your choice.
+- **8, taken.** Under the box, one line says what Hand over starts and whether it can push, as you type. A key or a
+  PR's address wins over the picker, and one canopy already has is opened, not started twice.
+- **9, taken.** With the loop paused or not answering, the now line says so and promises no next, and Now gives no
+  all-clear. Pause is in the header; "Demo: stop the loop" is on Loop.
+- **10, in part.** The page says "needs you" and "entry", never "ask" or "event" as nouns. Loop keeps its name. The kept
+  table would need a source other than `notify_events`; a prototype cannot show that.
+- **11, in part.** A run is named with its subject ("build-health run 4") and its address says whose it is. The missing
+  redirects are not all written: the page covers today's main lists and items, not every kept hash.
+
+Also changed: rows of entries open in place, while a row that is a subject (Open work, Pull requests, Coming up) goes to
+its page. Views move with Up and Down, not by dragging.
+
+Checked again after it was built: the last thing you hand over stays named under the box until it starts, since its
+entry is quiet; news from yesterday has its own head; a failed run can be dismissed where it is read; and a pull
+request's words are `theirs`.
+
+Not built, though the paper names them: Allow one more, Hide until, and the bands for a notice to workers.
+
+Not in the demo data: free worktrees and connectors, which Loop says. "You left off here" is invented, and flagged.
+Seven of the eleven reports are stubs.

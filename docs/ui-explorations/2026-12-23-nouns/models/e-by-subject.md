@@ -85,7 +85,7 @@ leaves the sidebar when it ends; a repository with nothing open folds into `N qu
 | Runs and ticks | `/workspace/runs`, tabs to `/ticks`, `/worktrees`, `/sessions` | as today |
 
 The composer heads every repository's page, its repository chosen, and New, `t` and `r` open it anywhere. Words make a
-one-off, or an epic or exploration by a second choice; a ticket's key starts it privately; a PR's URL asks for a review.
+task, or an epic or exploration by a second choice; a ticket's key starts it privately; a PR's URL asks for a review.
 
 ### Row anatomy
 
@@ -169,7 +169,8 @@ the chores, for a chip, a page and a line in the function that computes homes. O
 
 ## Journeys
 
-From `/attention`, as the baseline starts. Today's counts are `journeys/0-today.json`; E's are by hand, to be replaced.
+From `/attention`, as the baseline starts. E's counts are what `node verify.mjs e-by-subject.html` printed, and today's
+are `journeys/0-today.json`. The concepts follow the Rulings in `NOTES.md`.
 
 | Journey | Path in E | Steps, E / today | Concepts, E / today |
 |---|---|---|---|
@@ -178,18 +179,20 @@ From `/attention`, as the baseline starts. Today's counts are `journeys/0-today.
 | J3 why run 40 failed | ABC-100's entry · Open run 40: "the worker exited 1 without a result line" | 2 / 2 | Attention, ticket, run: 3 / 3 |
 | J4 send replies on web#88 | ABC-099's drafts entry · Send all | 2 / 2 | Attention, ticket, draft, PR: 4 / 4 |
 | J5 publish the review of api#14 | its entry, reviews 5 and 6 · Publish | 2 / 2 | Attention, PR, review, draft: 4 / 4 |
-| J6 hand over a one-off | `web` · type it · Submit | 3 / 3 | repository: 1 / 2 |
-| J7 the Android build | `mobile` · task:5's row under Needs you: "R8 runs twice, once per flavor" | 2 / 2 | repository: 1 / 2 |
+| J6 hand over a one-off | `web` · type it · Submit | 3 / 3 | repository, task: 2 / 2 |
+| J7 the Android build | `mobile` · task:5's row under New to read: "R8 runs twice, once per flavor" | 2 / 2 | repository, task: 2 / 2 |
 | J8 file the lodash advisory | its entry · File a ticket (or Dependency advisories, then the same) | 2 / 2 | Attention, chore, finding, ticket: 4 / 4 |
-| J9 where billing v2 stands | `Move billing to the v2 API…`: 2 of 4 entries have a ticket, none merged, ABC-104 running | 1 / 2 | goal: 1 / 2 |
-| J10 running now, today's cost | none: the lines and dots in the tree, `24h $20.56` at the foot | 0 / 0 | run, spend: 2 / 3 |
+| J9 where billing v2 stands | `Move billing to the v2 API…`: 2 of 4 entries have a ticket, none merged, ABC-104 running | 1 / 2 | epic: 1 / 2 |
+| J10 running now, today's cost | none: the lines and dots in the tree, `24h $20.56` at the foot | 0 / 0 | the tree, run, spend: 3 / 3 |
 | J11 promote the web tests lesson | Memory · Promote on "Run web's tests with `npm test -- --run`" | 2 / 2 | Memory, proposal, lesson: 3 / 3 |
 | J12 why ABC-107 has not started | its entry: epic:1's C1 changed since plan 11 was approved | 1 / 1 | Attention, ticket, epic, plan: 4 / 4 |
-| **Total** | | **22 / 23** | **33 / 37** |
+| **Total** | | **22 / 23** | **36 / 37** |
 
+The sidebar has 22 entries showing and 22 in all, against today's 11 and 28; the 3 running lines are apart from both.
 No journey got longer, but the total proves little: seven of the twelve start on Attention and never touch the tree.
-Four use it (J6, J7, J9, J10). J7 is two steps only if the operator recalls the job was mobile's; if not, three by All
-work and a typed word. J10 needs every running line on screen, and at 800px high with ten goals some are scrolled off.
+Those are settled beside the list, as today; only J3 leaves it, for the run's page. Four use the tree (J6, J7, J9, J10),
+and J9 alone is shorter. J7 is two steps only if the operator recalls the job was mobile's, or reads `new` on that row;
+if not, three by All work and a typed word.
 
 ## Renames and redirects
 
@@ -277,3 +280,36 @@ the journal, CLI or prompts changes, and the page of one thing keeps its address
 
 Verdict: borrow in parts, not as the sidebar: the repository page with its Rules tab, home as a grouping of one work
 list, addresses that never name a place, and an epic's work listed under it; drop the tree, the badges and "goal".
+
+## Changed after the critic
+
+The prototype differs from the sections above in these ways; by the critic's numbers.
+
+- **1, taken.** An entry about the workspace has a home: THE LOOP's caption carries the number, and `/workspace` lists
+  it first. The demo has none, so the badge is not on screen. An entry that names a repository counts there.
+- **2, taken.** A repository's page has a group **New to read** above the fold: a one-off that ended, or a review, that
+  nobody has opened, and any entry that only tells something. Its row in the tree says `new`, a word, so the numbers
+  still sum to Attention. The journal must then record that a task's report was read, which it does only for reviews.
+- **3, taken.** With one repository its row stays, and so does No repository yet while it holds something.
+- **4, in part.** Rows are 26px and THE LOOP and the spend are pinned under the tree, which scrolls in itself. All of it
+  fits an 800px window on the demo's day. Every group folds, and a folded one shows its sum and a dot. It is still
+  twice today's length, and nothing folds by default, since hiding has failed here before.
+- **5, taken.** Every row prints two lines, `pushes` or `reads only`, then `others' text` or `your words`; the hover has
+  all four. Whether they still get read is not tested.
+- **6, taken.** Also here comes second when something in it needs you, with that work at full strength and what broke
+  first. The badge on `web` still leaves it out, because one home is the model.
+- **7, taken.** "Goal" is gone: the group is Epics and explorations, at `/epics`, which then needs no redirect.
+- **8, mostly taken.** A repository never folds away; a quiet one is dimmed. Past eight rows a group shows every row
+  with a badge or a dot, fills up to seven, then `+N more`. Epics come before explorations, each by when it was opened.
+  Running lines still push rows down: reserving room would cost the height that 4 asks for.
+- **9, taken, on one line.** A running line says its run's percent, or `stuck`, or `asks you`, and its age. The title
+  and what it does now are on hover, so ABC-104 still has no name there.
+- **10, taken.** `/tickets?show=` is mapped value by value, bare `/tickets` lists all 37, and Attention's Drafts filter
+  says it includes hidden tickets. The guide's cost stands.
+- **11, not taken.** A row per epic, repository and chore is the model, and Reviews gets none: `kind=pr` on All work has
+  no rank and no bar. Forty items in one repository are still one row; its page groups, filters and has a board.
+- **Counts, taken.** J6 and J7 are two concepts each. J10 is three, not two: today's rail is counted, so the tree is.
+
+Not drawn: starting a new ticket by its key or a review by a PR's URL, which the kit cannot do; one it holds is opened.
+Nor are Stop and "Allow one more" on a thing's page, a repository's idle worktrees (its Rules tab lists the held ones),
+or the workspace of one repository, since the demo has three.

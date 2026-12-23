@@ -161,31 +161,31 @@ menu: no sidebar row, list page or badge. The bill falls on the page of one work
 
 ## Journeys
 
-From the home page: `/work` here, `/attention` today. "Today" is `0-today.html` through `verify.mjs`; A is counted by
-hand. Concepts are the nouns the path asks you to know.
+From the home page: `/work` here, `/attention` today. Both are counted by `verify.mjs`, under the Rulings in `NOTES.md`,
+on the prototype `a-one-work.html` as it stands after the critic. Concepts are the nouns the path asks you to know.
 
 | | Steps in A | Steps | Today | Concepts in A | Today |
 |---|---|---|---|---|---|
 | J1 | ABC-102's `Answer` line; type "Blue"; Send | 3 | 3 | work, question: 2 | 3 |
 | J2 | ABC-105's `Approve plan` line; Approve (the kit derives this ask; the mock's list lacks it) | 2 | 2 | work, plan: 2 | 3 |
-| J3 | ABC-100's `Fix` line, "Run 40 (fix-ci) failed", opens run 40 and what it said | 1 | 2 | work, run: 2 | 3 |
+| J3 | ABC-100's `Fix` line; Open run 40 | 2 | 2 | work, run: 2 | 3 |
 | J4 | ABC-099's `Send drafts` line, for web#88; Send all | 2 | 2 | work, draft, pull request: 3 | 4 |
-| J5 | api#14's `Read review` line, reviews 5 and 6; Publish | 2 | 2 | work, review, draft: 3 | 4 |
-| J6 | type in the box on the home page; Start | 2 | 3 | work: 1 | 2 |
-| J7 | task:5, "Find out why the Android build takes twelve minutes": its report is on its page | 1 | 2 | work: 1 | 2 |
+| J5 | api#14's `Read review` line, reviews 5 and 6; Publish | 2 | 2 | work, pull request, review, draft: 4 | 4 |
+| J6 | type in the box on the home page; Start | 2 | 3 | work, task: 2 | 2 |
+| J7 | Kind: task; task:5, whose report is in the pane | 2 | 2 | work, task: 2 | 2 |
 | J8 | chore:deps's `Look` line, the lodash advisory; File a ticket | 2 | 2 | work, finding, ticket: 3 | 4 |
-| J9 | epic:1 in Waiting, "2 of 4 entries filed" | 1 | 2 | work, epic: 2 | 2 |
-| J10 | none: the rail's Running and Spent, $20.56 in 24h | 0 | 0 | running, spend: 2 | 3 |
+| J9 | Kind: epic; epic:1, "on its parts: 2 of 4 filed" | 2 | 2 | work, epic: 2 | 2 |
+| J10 | none: the rail's Working and Spent, $20.56 in 24h | 0 | 0 | working, run, spend: 3 | 3 |
 | J11 | Memory; Promote on `web-tests` | 2 | 2 | memory, proposal, lesson: 3 | 3 |
-| J12 | ABC-107: Why it is where it is, "epic:1's plan changed C1 since you approved plan 11" | 1 | 1 | work, epic, plan: 3 | 4 |
-| **Total** | | **19** | **23** | **27** | **37** |
+| J12 | ABC-107's line: Why it is where it is, "epic:1's plan changed C1 since you approved plan 11" | 1 | 1 | work, epic, plan: 3 | 4 |
+| **Total** | | **22** | **23** | **31** | **37** |
 
-No journey takes more steps than today, but the four saved deserve less credit than the total suggests. J3 saves one
-because the ask line links to the run, which any model could do. As for the rest:
+No journey is longer than today's, and only J6 is shorter: the box is on the home page. The hand count was 19 and 27.
+J3, J7 and J9 went back to two steps each when the groups folded and a line came to open its piece beside the list.
 
-- J6, J7 and J9 save one each because the box and the whole list are the home page, and the price is reading. Attention
-  shows 15 rows; this page shows 37, and epic:1 probably sits below the fold at 1720px. J9 swaps a click for a scroll.
-- J7 stays at one step while task:5 has an open ask or is among the eight newest in Ended. After that, a search.
+- The six concepts saved are one noun, `ticket`, not needed in J1 to J4 and J12, and `chore`, not needed in J8.
+- J7 and J9 go through Kind, which is today's sidebar entry under another name. They save nothing.
+- Every ask in J1, J2, J4, J5 and J8 is settled beside the list, as on today's Attention. J3 leaves it for the run.
 
 ## Renames and redirects
 
@@ -278,3 +278,39 @@ for the CLI. The walls as words on every row. A chore that is one piece with its
 it is up. A new noun that costs a Kind and its walls rather than a row. And it leaves the CLI, config and tables alone.
 
 Verdict: borrow in parts (the one page, the walls, the ticket and task list, the new-noun rule); not as the sidebar.
+
+## Changed after the critic
+
+The prototype is `a-one-work.html`. Where it and the sections above differ, this section and the prototype win.
+
+**Accepted.**
+
+- **The list beside its detail is back (2).** Choosing a row or an ask opens the piece in a pane, with the ask you chose
+  first. When its last ask is settled, the next piece that needs you takes its place. The piece's own address stays.
+- **Only Needs you is open (2, quiet days).** The other groups fold to one line each, pinned under the list so none is
+  hidden, naming what is inside. A quiet day is `Nothing needs you`, what is running, and three lines.
+- **Reads is off the row (1).** With tasks corrected, all six kinds read strangers' words, so the page says it once and
+  each piece's page says how. Three walls stay, as words: `tracker's words, private`, `can push`, `comes back daily`.
+- **Needs you holds every ask, with or without a piece of work (3).** "api has no clone" is a row there, the badge is
+  13, and Loop has none. task:7 says `on api, which has no clone`. Loop's Machine tab lists the troubles.
+- **Attention's order (6).** Broken, then longest waiting, then what only asks for a look.
+- **The box (7).** A key or PR canopy knows says `Open`, and nothing starts; an unknown key says it starts privately and
+  stays so. `Plan it first` is back. It has a label of its own, so it does not read as a filter.
+- **Words (8).** Waiting is `On something else`, Returns is `Comes back`, and Running is `Working` in the rail and in
+  the group, which names what sits elsewhere: `also ABC-101, in Needs you`.
+- **Fewer controls (9).** Three facets, not six: From and Comes back only repeated Kind, and Part of is a link on the
+  epic. Loop has five tabs, not six: Sources is on Machine.
+- **Reviews (5), in part.** A review's row says its verdict, and unread ones lead Ended, whose folded line says
+  `1 new to read`. Loop's Runs lists all six reviews with verdict and draft.
+
+**Not accepted.**
+
+- **An entry for PRs to review (3, 4, 5).** A kind with its own row is what this model exists to refuse. PRs a watch
+  finds would be a sixth group, `Found for you`, ranked. It is not drawn, since the demo has none. The risk stands.
+- **Proposed lessons in Needs you (3).** They are not asks in canopy today, and Memory keeps its own badge.
+- **`Work` as a name (8).** The panel on a ticket's page would be renamed instead.
+
+**Still true.** A row takes three lines, so six pieces show at 1720px where Attention shows seven asks. `Working` still
+has two counts: 7 in the rail, which counts the two runs that ended with a question, and 4 in the group. Not drawn: the
+key `j`, `?q=`, a tracker project in the box, a review of a PR the demo lacks, `Run now`, `Allow one more`, Start and
+Stop, `hidden until`, the bands over the page, and a plan's own page: `/work/REF/plan` opens the piece.

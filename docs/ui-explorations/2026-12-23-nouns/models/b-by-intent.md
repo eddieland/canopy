@@ -165,29 +165,33 @@ no sidebar row. A noun that is never anyone's move, such as another report, does
 
 ## Journeys
 
-Counted by hand from the home page; a row opens the thing's page, and today's figures use the same rule and the same
-attention entries. "States" is what the metric misses: a home the operator must guess first.
+Counted by `node verify.mjs b-by-intent.html` from the home page, each path walked to its end; today's figures are the
+baseline's, by the same Rulings, under which Needs you is a concept as Attention is. "States" is what the metric misses:
+a home the operator must guess first.
 
-| | Path in B | Steps | Today | Nouns, B / today | States |
-|---|---|---|---|---|---|
-| J1 | Needs you: ABC-102 `red or blue?` · type `blue` · Send | 3 | 3 | 0 / 1 | 0 |
-| J2 | Needs you: ABC-105 · Approve | 2 | 2 | 1 / 2 | 0 |
-| J3 | Needs you, Broken: **Open run 40** on ABC-100's row; it exited 1 without a result line | 1 | 2 | 1 / 2 | 0 |
-| J4 | Needs you: ABC-099 `3 drafted replies wait on you, for web#88` · Send all | 2 | 2 | 1 / 2 | 0 |
-| J5 | Needs you: api#14 · Read review 5 whole (3 findings, worst major) · Publish | 3 | 3 | 1 / 2 | 0 |
-| J6 | Hand over · type · Submit | 3 | 3 | 0 / 1 | 0 |
-| J7 | Finished, where the sentence is already the answer · task:5 | 2 | 2 | 0 / 1 | 1 |
-| J8 | Needs you, When you have time: lodash 4.17.20, fixed in 4.17.21 · **File a ticket** on the row | 1 | 2 | 2 / 3 | 0 |
-| J9 | With canopy, Spread out · epic:1 `Move billing to the v2 API` | 2 | 2 | 0 / 1 | 1 |
-| J10 | Already on screen: Running now, 5 runs; Spent, $20.56 in 24h | 0 | 0 | 0 / 0 | 0 |
-| J11 | Needs you, When you have time: proposal 5, `npm test -- --run` · **Promote** on the row | 1 | 2 | 1 / 2 | 0 |
-| J12 | Needs you: ABC-107, whose sentence is the reason (epic:1's plan changed C1 since you approved plan 11) · open it | 1 | 1 | 0 / 1 | 0 |
-| **All** | | **21** | **24** | **7 / 18** | **2** |
+| | Path in B | Steps, B / today | Concepts, B / today | States |
+|---|---|---|---|---|
+| J1 | Needs you: ABC-102 `red or blue?` · type an answer · Send | 3 / 3 | 3 / 3 | 0 |
+| J2 | Needs you: ABC-105 · Approve | 2 / 2 | 3 / 3 | 0 |
+| J3 | Needs you, Broken: **Open run 40** on ABC-100's row; it exited 1 without a result line | 1 / 2 | 3 / 3 | 0 |
+| J4 | Needs you: ABC-099 `3 drafted replies wait on you, for web#88` · Send all | 2 / 2 | 4 / 4 | 0 |
+| J5 | Needs you: api#14, both reviews summed up on its page · Publish | 2 / 2 | 4 / 4 | 0 |
+| J6 | Hand over · type · Hand over | 3 / 3 | 2 / 2 | 0 |
+| J7 | Finished, where the sentence is already the answer · task:5 | 2 / 2 | 2 / 2 | 1 |
+| J8 | Needs you, To look at: lodash 4.17.20, fixed in 4.17.21 · **File a ticket** on the row | 1 / 2 | 4 / 4 | 0 |
+| J9 | With canopy, Spread out · epic:1 | 2 / 2 | 2 / 2 | 1 |
+| J10 | Already on screen: Running now, 5 runs; spent, $20.56 in 24h | 0 / 0 | 3 / 3 | 0 |
+| J11 | Needs you, To look at: proposal 5, `npm test -- --run` · **Promote** on the row | 1 / 2 | 3 / 3 | 0 |
+| J12 | Needs you: ABC-107, whose sentence is the reason; its page shows the hold | 1 / 1 | 4 / 4 | 0 |
+| **All** | | **20 / 23** | **37 / 37** | **2** |
 
 - None of the twelve got longer. The three steps saved (J3, J8, J11) come from verbs on rows, which today's Attention
-  could take without this model. **The new sidebar itself saves no step.** It saves nouns, 11 of 18.
+  could take without this model. **The new sidebar itself saves no step and no concept.** What it saves is rows: 12, all
+  showing, against 11 showing and 28 in all.
+- J1, J2, J4 and J5 leave the list for the thing's page, and Back or the lit entry returns. Today they are settled
+  beside the list. J8 and J11 are settled on the row; J3 and J12 are reading.
 - A wrong guess costs a step: With canopy, then Finished, makes J7 3, as does `Ctrl K`, `android`, Enter. J9 is the
-  harder guess, since epic:1's four tickets stand in three lists. The `epic:1` chip on ABC-107's row gets there in 1.
+  harder guess, since epic:1's four tickets stand in two lists and a third panel.
 - Longer, but not in the twelve: "show me all my epics" is Find, `Kind: epic`, 2 steps against 1 today.
 
 ## Renames and redirects
@@ -278,3 +282,37 @@ reaches Attention, and that the demo leaves out four waiting plans. Its rows car
 finding can be read without a click. One **Hand over** button is worth taking too.
 
 Verdict: borrow parts, not the sidebar: row verbs, answer sentences, *Standing still*, the missing asks, the home chip.
+
+## Changed after the critic
+
+The prototype is `../b-by-intent.html`. Where it differs from the paper above, this section holds.
+
+- **1, zero is honest.** Every row of Needs you is counted, in three numbers: 2 broken, 13 waiting on you, 5 to look at.
+  `api` with no clone is now the reason `task:7` cannot start, so `task:7` is in Needs you, not Next.
+- **2, With others follows `LOOP.md` §7.** `review_pending` is canopy's move, so ABC-130 and ABC-131 stand still With
+  canopy. `needs_reviewer` stays in Needs you until you say **I asked someone**. With others is then empty on the
+  demo's day but for *Nobody asked yet* (ABC-099): the critic's point about its worth stands.
+- ABC-103 also stands still: its start record says you stopped it, which neither the paper nor the critic noticed.
+- **3, Reviews has a row**, under Finished, always showing, with its count of new ones. Proposals are counted.
+- **4, a failed task is Broken** until you reply to it or say **Leave it failed**. It does not leave because a page was
+  opened: canopy's rule is that an item leaves when its cause does.
+- **5, one ruler.** The table above is what `verify.mjs` printed.
+- **6, walls in words, per row**, in place of four marks: `public text, can push`, `from a public ticket`.
+- **7, today's order**, severity and then the longest wait, with a filter by what is asked. PRs to read wait on Reviews.
+- **8, a paused loop** gives With canopy a first line saying since when nothing started, and heads Next *Held*. A demo
+  button shows it.
+- **9, an exploration's change is counted** until it is read. Its row stays in Scheduled.
+- **10, reports are tabs** on Improve and on Troubleshoot, so a new one adds no row and nothing in the sidebar unfolds.
+- **11, one search less.** The box over each list is gone: Find is the page, `Ctrl K` the jump, and a hit names its
+  list. "Waiting on you" is today's word for its group.
+
+Not accepted, and why:
+
+- **The verdict**, to borrow parts and leave the sidebar. The study needs this model whole; the lead weighs it.
+- **3 in full.** Drafts is a filter in Needs you, and Lessons, Ticks and Worktrees are tabs. That is hiding of the kind
+  that failed; rows for them would undo 10. Proposals, the spend and the tick chip each still link to theirs.
+- **The tickets board** stays dropped: the panels of With canopy are its columns, by whose move it is.
+- **A home for every one of the 53 reasons** is not written: the rule places those the demo raises and the ones named.
+
+In the prototype, asks the kit does not raise say `derived`: the plans of ABC-133 to ABC-136, `task:2`'s failure, and
+the tie from `api`'s clone to `task:7`. Explorations say `invented`.

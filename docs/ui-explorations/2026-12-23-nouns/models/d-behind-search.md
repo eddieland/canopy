@@ -166,8 +166,8 @@ a danger: nothing pushes back when the next noun is proposed.
 ## Journeys
 
 Every journey starts on Attention with nothing typed. A step is a click, a chord or one typed query; Enter is a step.
-Typing with nothing focused is one step here. No step uses a pin or a recent. Today's counts are the baseline
-prototype's (`0-today.html`); this model's are by hand, on the same Attention page.
+Typing with nothing focused is one step here. No step uses a page you kept yourself, or a recent. Both columns are
+`verify.mjs`'s, walked in `0-today.html` and `d-behind-search.html`, with nouns counted by the Rulings in `NOTES.md`.
 
 | J | Path in this model | Steps, today → D | Nouns to know, today → D |
 |---|---|---|---|
@@ -176,20 +176,23 @@ prototype's (`0-today.html`); this model's are by hand, on the same Attention pa
 | J3 | click `ABC-100 worker_failed`; open `run:40`: "the worker exited 1 without a result line" | 2 → 2 | 3 → 3 |
 | J4 | click `ABC-099 (web) drafts_waiting`, whose replies show beside it; Send all | 2 → 2 | 4 → 4 |
 | J5 | click `api#14 review_waiting`, whose two reviews show beside it; Publish `review:6`, 1 major. Opening its page first adds a step in both | 2 → 2 | 4 → 4 |
-| J6 | type the job; choose `Hand this to canopy as a task`; Submit. Today: Tasks, type, Submit | 3 → 3 | 2 → 0 |
-| J7 | type `android`; Enter on `task:5`: "R8 runs twice, once per flavor". Today: Tasks, the row | 2 → 2 | 2 → 0 |
+| J6 | click `New…`; type the job, with Task already chosen; Submit. Today: Tasks, type, Submit | 3 → 3 | 2 → 2 |
+| J7 | type `android`; Enter on `task:5`: "R8 runs twice, once per flavor". Today: Tasks, the row | 2 → 2 | 2 → 1 |
 | J8 | click `chore:deps lodash-advisory`, "lodash 4.17.20 has a prototype pollution advisory"; File a ticket | 2 → 2 | 4 → 4 |
-| J9 | type `billing v2`; Enter on `epic:1`: approved, 2 of 4 entries have tickets. Today: Epics, the row | 2 → 2 | 2 → 0 |
+| J9 | type `billing v2`; Enter on `epic:1`: approved, 2 of 4 entries have tickets. Today: Epics, the row | 2 → 2 | 2 → 2 |
 | J10 | look: Working lists all five runs, and `$20.56 in 24h` | 0 → 0 | 3 → 3 |
-| J11 | click `2 proposals wait`; Promote `web-tests` ("Run web's tests with `npm test -- --run`"). Today: Memory, Promote | 2 → 2 | 3 → 3 |
+| J11 | click Memory, in the sidebar with its `2` while proposals wait; Promote `web-tests` ("Run web's tests with `npm test -- --run`"). Today: the same | 2 → 2 | 3 → 3 |
 | J12 | click `ABC-107 epic_changed`: `epic:1`'s plan changed C1 after you approved plan 11, so its run waits | 1 → 1 | 4 → 4 |
-| | **Total** | **23 → 23** | **37 → 31** |
+| | **Total** | **23 → 23** | **37 → 36** |
 
-- **The tie depends on typing anywhere.** With `⌘K`, or a click on the field first, J6, J7 and J9 each cost one more
-  step than today, and the total is **26**.
-- **Nothing got shorter.** What this model buys in the twelve is three journeys that need no noun.
+- **The tie depends on typing anywhere.** With `⌘K`, or a click on the field first, J7 and J9 each cost one more step
+  than today, and the total is **25**. J6 no longer depends on it.
+- **Nothing got shorter, and one noun is saved.** J7 needs only the search. J9 still needs the word epic, to tell
+  `epic:1` from `ABC-103`, and J6 the word task, to choose it.
 - **Seven of the twelve are the same clicks on Attention as today.** They say little about this sidebar.
 - J10 is 0 in both, but today's rail shows three rows and `+N more`, one click away, and leaves `epic:3`'s run out.
+- **Typing anywhere has a price in J1.** The answer box must be clicked before typing, as today, but here `Blue` typed
+  too soon opens a search over the question. In J6 the cursor starts in the box, so the brief cannot go astray.
 - **What the twelve do not show:** a glance at an unpinned list page (Chores, Tasks, Epics, Memory, Reports) is one
   click today and two steps here, until you pin it.
 - J9 leans on the rule that a parent goes ahead of its members: `ABC-103`, "Move billing to the v2 API", matches too.
@@ -278,3 +281,40 @@ titles a stranger wrote, and "nothing that waits on you may live only behind sea
 
 Verdict: borrowed from in parts, not built as the sidebar: the one search (pages, things of every kind, other words,
 commands), recents of every kind in its empty field, epic runs in Working, and the rule that nothing waiting is hidden.
+
+## Changed after the critic
+
+Built in `d-behind-search.html`. Where the sections above differ from this one, this one is what was built.
+
+**Accepted**
+
+- **1.** A page canopy adds holds a row marked `new` until you drop it. Explorations does, so it costs a row after all.
+- **2.** What you keep sits above everything that changes. Working went to the foot, not the middle, so its rows move
+  nothing. Recent has five fixed slots: a sixth thing takes the slot opened longest ago, and no other row shifts.
+- **4.** `New…`, beside the name, opens an empty form of many lines that says each kind in a line. Search's last row
+  opens the same form with your words in it, and no longer says "as a task".
+- **5.** Counted again by the Rulings: 36 nouns, not 31 or 33.
+- **6.** What you kept or opened never changes the order of results; recents show in the empty field and the sidebar
+  only. `Pause the loop` asks for a second Enter.
+- **7.** A word for several pages shows them all first, under a line saying so. 133 words were tried; none missed.
+- **8.** A page with something waiting shows under Kept here, with its number: Memory `2`, Pull requests `1`. They are
+  no longer rows on Attention, which holds 15 in the demo, not 17.
+- **9.** No rule about six pins: using `Keep today's nine sections` is itself the sign of failure. The middle of the
+  sidebar scrolls, and Working stays on screen at 800px.
+- **10.** It is called `Keep here`, with a star.
+- **11.** Every result for a thing says whose words it holds and whether it is private. Tickets and pull requests in
+  the sidebar say `private` or `public`; who wrote the words is left to the results, for want of width.
+- Page names match in the browser, and the all-clear page is the directory.
+
+**Not accepted**
+
+- **3.** The four nouns stay four. Merging them is another model's idea, and this one is only worth judging without it.
+  The cost stands: a glance at Chores, Tasks or Epics is two steps until you keep the page.
+- **12.** True, and not drawn: the narrow strip of icons, the guide's wording, and titles older than the last 50 runs.
+
+**Changed while building**
+
+- `Shift+R` and `Shift+T` are gone, since a capital letter starts a search too. `r` or `t`, then Enter, does the same.
+- Attention has a filter by what is asked. Rows there have no star; the one in the header of the thing's page serves.
+- Attention names the hidden ticket and when it is back. Keeping or dropping a row leaves a half-written answer alone.
+- `Ask canopy about this`, a planned command, is left out. Order is changed with arrows under Edit, not by dragging.
