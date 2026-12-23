@@ -81,10 +81,12 @@ In the first round it was some 530px.
   5. *Ended today*, *Ended last week*, *Ended in August*: the newest five under their date heads, then `All 27 ended`.
      With words or `tickets` chosen it is the newest twenty, and with another kind all of them.
 - **Standing still, in one sentence:** open, not waiting on you, not on Attention at all, with no run at work, and
-  `active_at` more than seven days ago. The tickets list and the attention list have all of it today. Each row says what
-  its phase last waited for. `review_pending` is canopy's own review, not run yet (`docs/design/LOOP.md`), so ABC-130
-  says "Waited for canopy to review mobile#61". All four in the demo are the loop's move, and none a coworker's: a PR
-  that waits for a person has the phase `green_unreviewed` or `approved`, and Attention has it.
+  `active_at` more than seven days ago. The tickets list and the attention list have all of it today, for the 200
+  tickets most recently active (`TICKETS` in `serve/views.py`). Past 200 the longest still falls off first, so a
+  workspace that large needs the server to pick this group. Each row says what its phase last waited for.
+  `review_pending` is canopy's own review, not run yet (`docs/design/LOOP.md`), so ABC-130 says "Waited for canopy to
+  review mobile#61". All four in the demo are the loop's move, and none a coworker's: a PR that waits for a person has
+  the phase `green_unreviewed` or `approved`, and Attention has it.
 - **Filters**, in the address: `?kind=`, today's `?show=` with `still` and `failed` added, `?repo=`, `?q=`, and
   `?view=board` for tickets alone. The kinds are buttons, always with their counts; the state and the repository are
   pickers with counts, so the filters stay on one line. `none known yet` is a repository choice, so it hides nothing
@@ -265,6 +267,10 @@ On a day with forty open items F changes nothing on Attention, which is where su
 and the chores' line. A row has its lead, reference, kind with what it may do, title and age; the last thing said only
 where today's summaries hold it: an ask, what a still one waited for, and a task's result. Tickets, Tasks, Epics and
 Chores open under it, each still today's page with today's form. No address moves and nothing redirects.
+
+**It lists the 200 tickets most recently active**, as today's Tickets page does, and the counts at its head are of
+those. With more than 200, *Standing still* would miss the oldest, so then the server picks that group, or the head says
+`of the latest 200`.
 
 **Two rules it must get right.** A ticket waits on you when Attention says so or its summary has `plan_waits` or
 `feedback_plan`, and both fields are there today. A task has failed when `TASK_LOOK` colors it so, which is five

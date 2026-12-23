@@ -312,7 +312,7 @@ function groupOf(it) {
     return it.state === 'waiting' ? 'waiting' : 'moving';
 }
 const PHASE = {
-    running: 'at work', ci_red: 'a check is red', changes_requested: 'a reviewer asked for changes', review_pending: 'waits for a reviewer', pushed_no_pr: 'pushed, and no PR was opened', ready: 'ready to start',
+    running: 'at work', ci_red: 'a check is red', changes_requested: 'a reviewer asked for changes', review_pending: "waits for canopy's review", pushed_no_pr: 'pushed, and no PR was opened', ready: 'ready to start',
     needs_human: 'waits on your answer', plan_proposed: 'its plan waits on you', merged: 'merged', blocked: 'given up', human_replied: 'you answered, so it goes on when there is room', queued: 'queued', awaiting_reply: 'waits on your answer', planning: 'its plan is being written', proposed: 'its plan waits on you', stopped: 'you stopped it', failed: 'failed', done: 'done',
 };
 function stands(it) {
@@ -569,7 +569,7 @@ function silentLine() {
     const quiet = silent();
     if (!quiet.length) return null;
     const stuck = quiet.filter((it) => it.state !== 'waiting');
-    return h('a', { class: 'c-line', href: '#/v/open-work?f=' + encodeURIComponent('is:silent'), 'data-k': 'silent' }, ui.stateDot('queued'), h('b', { style: 'color:var(--foreground);font-weight:500', text: `${quiet.length} silent for a week` }), h('span', { class: 'c-rest', text: stuck.length ? `${stuck.length} of them wait on no reviewer: ${list(stuck.map((it) => it.ref))}` : 'all wait on a reviewer' }), h('span', { class: 'k-link', text: 'Look' }));
+    return h('a', { class: 'c-line', href: '#/v/open-work?f=' + encodeURIComponent('is:silent'), 'data-k': 'silent' }, ui.stateDot('queued'), h('b', { style: 'color:var(--foreground);font-weight:500', text: `${quiet.length} silent for a week` }), h('span', { class: 'c-rest', text: stuck.length ? `${stuck.length} of them wait on more than canopy's own review: ${list(stuck.map((it) => it.ref))}` : "all wait on canopy's own review" }), h('span', { class: 'k-link', text: 'Look' }));
 }
 function nowPage() {
     const all = stream();
@@ -612,7 +612,7 @@ function prRecords() {
         const item = p.loop ? null : K.byUid(p.uid);
         const asks = p.loop ? K.attention.filter((a) => a.uid === p.ticket && (K.short(a.raw.detail || '').includes(p.ref) || a.drafts?.pr_url === p.url)) : item?.attention || [];
         const reviews = K.reviews.filter((r) => r.pr === p.uid);
-        const move = asks.some((a) => a.blocking) ? 'yours' : p.phase === 'merged' || reviews.some((r) => r.draft === 'published') ? 'over' : p.loop ? (!p.phase ? 'loose' : p.phase === 'review_pending' ? 'theirs' : 'canopy') : reviews.length ? 'theirs' : 'canopy';
+        const move = asks.some((a) => a.blocking) ? 'yours' : p.phase === 'merged' || reviews.some((r) => r.draft === 'published') ? 'over' : p.loop ? (!p.phase ? 'loose' : 'canopy') : reviews.length ? 'theirs' : 'canopy';
         return { p, uid: p.uid, ref: p.ref, title: p.title || item?.title || (ticket ? `Opened for ${ticket.ref}` : p.ref), ticket, asks, reviews, move, since: p.since, repos: p.repo ? [p.repo] : [], author: reviews[0]?.raw.author || D.reviewRequests.find((r) => r.pr_url === p.url)?.author };
     }).concat(K.items.filter((it) => it.kind === 'pr' && it.raw.submitted).map((it) => ({ p: { phase: null, loop: false }, uid: it.uid, ref: refOf(it.uid), title: 'Handed over for review just now', ticket: null, asks: [], reviews: [], move: 'canopy', since: it.since, repos: it.repos })));
 }
@@ -624,7 +624,7 @@ function prPasses(r, tokens) {
 }
 function prsBody(rows) {
     if (!rows.length) return ui.panel(null, ui.empty('Nothing passes this filter.'));
-    const CHECK = { ci_red: 'a check is red', changes_requested: 'changes asked for', review_pending: 'waits for a reviewer', merged: 'merged' };
+    const CHECK = { ci_red: 'a check is red', changes_requested: 'changes asked for', review_pending: "waits for canopy's review", merged: 'merged' };
     const cell = (text, tone) => h('span', { class: 'c-cell' + (tone ? ' k-tone-' + tone : ''), text, title: text });
     const row = (r) => {
         const v = r.reviews[0];

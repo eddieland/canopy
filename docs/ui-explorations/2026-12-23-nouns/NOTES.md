@@ -185,3 +185,7 @@ From the inventory and the history; `INVENTORY.md` has the detail.
   today** (a newcomer, or back after ten days); **F, D, A, today, C, B, E** (a year on). So F and A get the second round:
   deepened, attacked by a critic who has not seen them, settled. All three would change today's sidebar, two of them
   to F; the third would build one list, and calls F's sidebar the safe first step.
+- 05:32 Second round done for F and A. Its critics found that four of the "eight stalled tickets" wait on the operator
+  (a feedback plan; the mock's Attention lacks the item), that `review_pending` is canopy's own move, and that the
+  tickets list holds the latest 200, so the longest still fall off first. All fixed in F and A. Last: a fact check of
+  the README, and two fresh judges on F, A and today.

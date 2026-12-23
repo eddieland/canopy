@@ -283,7 +283,7 @@ const kitReset = K.act.reset;
 K.act.reset = (quiet) => { readNow.clear(); granted.clear(); sessionStorage.removeItem(READ); sessionStorage.removeItem(GRANTED); held = order = null; kitReset(quiet); };
 
 const PHASE_WORDS = {
-    ci_running: 'on CI', ci_red: 'on canopy: CI is red', review_pending: 'on a reviewer', green_unreviewed: 'on a reviewer', untrusted_review: 'on a reviewer',
+    ci_running: 'on CI', ci_red: 'on canopy: CI is red', review_pending: 'on canopy: its review', green_unreviewed: 'on a reviewer', untrusted_review: 'on a reviewer',
     changes_requested: 'on canopy: changes asked for', review_findings: 'on canopy: review findings', conflicted: 'on canopy: conflicts', pushed_no_pr: 'on canopy: pushed, no PR yet', approved: 'on a merge',
 };
 const how = (it) => (it.state === 'failed' ? 'failed' : it.state === 'stopped' ? (it.kind === 'ticket' ? 'closed' : 'stopped') : { ticket: it.phase, pr: 'reviewed', exploration: 'concluded' }[it.kind] || 'reported');

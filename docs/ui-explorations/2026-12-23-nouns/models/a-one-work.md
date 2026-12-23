@@ -117,8 +117,8 @@ where it is** (the newest decision or hold; for a stalled ticket, what holds it,
 
 A stalled ticket says one of four things, each from the journal: a feedback plan you have not approved
 (`Approve the plan`: ABC-133 to 136), an attempt limit reached (`Allow one more resume`: ABC-130), a reviewer's turn (a
-link to the PR: ABC-131), or that no tick recorded why (`Ask canopy to go on`, a reply that wakes the loop: ABC-132 and
-ABC-150). It offers no Stop: `canopy stop` refuses a public ticket, which stops when its queue label is removed.
+link to the PR; none in the demo), or that no tick recorded why (`Ask canopy to go on`, a reply that wakes the loop:
+ABC-131, whose review by canopy has not run, ABC-132 and ABC-150). It offers no Stop: `canopy stop` refuses a public ticket, which stops when its queue label is removed.
 
 The reply box says what Send does, because it differs: a ticket's wakes the loop, a task's runs it again, a chore's is a
 standing note read on every run.

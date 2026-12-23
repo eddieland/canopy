@@ -23,11 +23,14 @@ of their own under it. Everything else keeps its name, its place and its address
 - **It does not save clicks.** Every model takes 20 to 23 steps over twelve journeys, and today 23, because Attention
   already lists most things with their action. The gain is fewer names to choose between. If that is not worth a change
   to you, today's sidebar is a sound answer, and step 0 below is still worth having.
+- **It adds one thing you do not have: work that went quiet.** Work starts with what failed and nobody opened, then what
+  waits on you, then what has stood still for a week.
 - **Nothing is hidden to get there.** Five times here a page without a row could not be found, and got one: Spend,
   Memory, Ticks, Worktrees, Reviews. So the old rows stay, folded under Work, until you no longer use them.
 
 Three judges who had not seen the papers used all seven, today's among them. F came first, third and first; A second,
-first and third; today third, last and fourth.
+first and third; today third, last and fourth. Then F and A were reworked and attacked once more by critics who had not
+seen them.
 
 ## The first step
 
@@ -93,7 +96,9 @@ open under Tasks once Tasks is itself under Work. Until step 1 ships, make its l
 3. **What was "etc."?** If it was Reports' ten rows, one strip of tabs across the reports is as good a first step, and
    touches none of this.
 4. **Is Workspace a good name?** It also means your directory of repositories. F leaves it, since you asked for it.
-5. **Should anything be louder?** No page today says that eight open tickets have not moved in a week.
+5. **Should anything be louder?** Two things no page says today: a one-off that failed raises nothing on Attention, and
+   nothing lists open work that has stopped moving. The demo has one of the first and four of the second. F gives both
+   a group at the top of Work and a number in the sidebar; either could ship without F.
 
 ## What was decided without you
 
@@ -118,6 +123,9 @@ open under Tasks once Tasks is itself under Work. Until step 1 ships, make its l
    - a public ticket's question is not on Attention, though `docs/REQUIREMENTS.md` R5 asks for it;
    - an epic's run takes a worker's place, but is in neither Runs nor the rail's Working;
    - a task in a repository with no clone waits, and its row does not say why;
+   - a task that failed raises nothing on Attention;
+   - the mock journal has four feedback plans waiting on the operator (ABC-133 to ABC-136), and no Attention item for
+     them;
    - the guide's glossary has no entry for a task, and calls a chore "a scheduled task".
 
 ## The files
