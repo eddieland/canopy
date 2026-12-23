@@ -37,7 +37,7 @@ class Exploration(Row):
     #: Why it stands as it does, in canopy's words; None while it is open, and once the operator stopped it.
     status_reason: str | None
     status_at: str
-    #: `cli` or `web`: where the operator opened it.
+    #: The channel the operator opened it through: `cli`, their shell, the only one that opens one.
     channel: str
     opened_at: str
     #: The newest version of its brief the operator has read; 0 for none.

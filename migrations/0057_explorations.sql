@@ -2,7 +2,8 @@
 -- round at a time. Only the operator's channels write a row, refused inside a tick or any run: opening one is the
 -- authorization, and `question` and `until` are their words. An exploration is stopped, never deleted, so its rounds
 -- and its brief's versions stay to read. `until` is the stopping rule they gave, NULL for none. `sources_json` is the
--- sources they named, a JSON array of `{"name", "path"}`, each path absolute on the operator's machine.
+-- sources they named, a JSON array of `{"name", "path"}`, each path absolute on the operator's machine, which is why
+-- `channel`, where they opened it, is `cli` on every row: the shell alone opens one.
 -- `every_minutes` is its cadence, and `max_rounds` and `max_cost_usd` its budget, the second NULL for no limit in
 -- dollars. `status_reason` says why it stands as it does, in canopy's words, NULL where the status says it all:
 -- while it is `open`, and once the operator stopped it. `seen_version` is the newest version of its brief the

@@ -4,8 +4,12 @@ An exploration is a question the operator hands canopy to work on for weeks, fro
 time, at its cadence, within its budget, each round revising a brief the operator reads. This module is its journal
 side. Only the operator's channels write one, and every write of theirs here refuses inside a tick or any agent's run
 (`inside_run`, TRUST_MODEL T1): opening one, and each word of advice (`conversation.reply`), is what authorizes a
-round, and the question their instruction. What a round reads is untrusted, and no round writes here: canopy records
-what its result reported, in code.
+round, and the question their instruction. One is opened from the operator's shell alone, since it names paths on
+their machine. What a round reads is untrusted, and no round writes here: canopy records what its result reported, in
+code.
+
+An exploration that is `open` is within its budget: a budget at or below what its rounds used leaves it `spent`
+(`exploration_budget`), here and where advice would open one again.
 
 Off by default: with `capacity.max_explorations` 0 an exploration is still recorded, and no round of it starts.
 """
@@ -20,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import conversation, db, memory_text, records
+from canopy.core import conversation, db, exploration_budget, memory_text, records
 from canopy.core.conversation import Refused
 from canopy.core.vocab import ExplorationStatus
 
@@ -29,6 +33,8 @@ if TYPE_CHECKING:
 
 #: What an exploration's reference starts with: `exploration:N` (D075).
 PREFIX: Final = "exploration:"
+#: The channel an exploration is opened through: the operator's shell, and no other (DESIGN §47).
+CHANNEL: Final = "cli"
 #: The most a question holds, as an operator message does.
 MAX_QUESTION: Final = conversation.MAX_OPERATOR
 #: The most a stopping rule holds: a sentence or two on when the question is answered.
@@ -50,6 +56,8 @@ DEFAULT_EVERY_MINUTES: Final = 24 * 60
 #: A cadence's form, as `--every` takes it: a whole number of minutes, hours, days, or weeks.
 _EVERY_RE: Final = re.compile(r"([1-9][0-9]{0,5})([mhdw])")
 _UNIT_MINUTES: Final = {"m": 1, "h": 60, "d": 24 * 60, "w": 7 * 24 * 60}
+#: Where an exploration stands by its budget alone: a new budget moves one between these, and no other.
+_BUDGET_HOLDS: Final = (ExplorationStatus.OPEN, ExplorationStatus.SPENT)
 
 
 @dataclass(frozen=True)
@@ -71,11 +79,12 @@ def open_(
     max_rounds: int = DEFAULT_ROUNDS,
     max_cost_usd: float | None = None,
     until: str | None = None,
-    channel: str,
 ) -> records.Exploration:
     """Record the operator's exploration of `question`, open, for a tick to start its first round (DESIGN §47).
 
-    It reads no file: whoever calls it resolves each source's path, and a round reports a source it cannot read.
+    It reads no file: whoever calls it resolves each source's path, and a round reports a source it cannot read. It
+    takes no channel, and records the shell's: the sources are paths on the operator's machine, which canopy copies
+    for an agent to read, so no channel that reaches canopy over a network opens one.
 
     Args:
         conn: The journal.
@@ -85,7 +94,6 @@ def open_(
         max_rounds: The most rounds it runs.
         max_cost_usd: The most dollars its rounds may cost; None for no limit in dollars.
         until: The operator's words on when it is done, its stopping rule; None for none.
-        channel: `cli` or `web`: where the operator opened it.
 
     Returns:
         The exploration, as recorded.
@@ -120,7 +128,7 @@ def open_(
         max_cost_usd=max_cost_usd,
         status=ExplorationStatus.OPEN,
         status_at=now,
-        channel=channel,
+        channel=CHANNEL,
         opened_at=now,
     )
     found = get(conn, int(insert.run(conn).lastrowid or 0))
@@ -207,51 +215,6 @@ def newest_version(conn: sqlite3.Connection, exploration_id: int) -> int:
 
 
 @dataclass(frozen=True)
-class Spent(records.View):
-    """What an exploration's rounds have used of its budget."""
-
-    #: The rounds it started, one still running among them: each counts, whatever came of it.
-    rounds: int
-    #: What their runs cost in dollars, as the runtime reported it, and how many of them reported a cost.
-    cost_usd: float
-    priced: int
-
-
-def spent(conn: sqlite3.Connection, exploration_id: int) -> Spent:
-    """Return what exploration `exploration_id`'s rounds have used of its budget (DESIGN §47).
-
-    A round's cost is its run's, a `chore_runs` row's. A run whose runtime reported no cost adds none, and is left
-    out of `priced`, so a reader can say the dollars are a floor.
-
-    Returns:
-        Its rounds, what they cost, and how many reported a cost; all 0 for one with no round.
-    """
-    query = (
-        records.view(Spent, "count(*) AS rounds, total(c.cost_usd) AS cost_usd, count(c.cost_usd) AS priced")
-        .from_("exploration_rounds r")
-        .join("chore_runs c ON c.id = r.run_id")
-        .where("r.exploration_id = ?", exploration_id)
-    )
-    found = query.one(conn)
-    return found if found is not None else Spent(rounds=0, cost_usd=0.0, priced=0)
-
-
-def over_budget(exploration: records.Exploration, used: Spent) -> str | None:
-    """Say why `exploration`'s budget is spent, given what its rounds `used`, or None while it is not.
-
-    A round with no cost still counts as a round, so the rounds bound an exploration whose runtime reports no cost.
-
-    Returns:
-        The reason, in canopy's words, or None.
-    """
-    if used.rounds >= exploration.max_rounds:
-        return f"it has run {used.rounds} of the {exploration.max_rounds} rounds its budget allows"
-    if exploration.max_cost_usd is not None and used.cost_usd >= exploration.max_cost_usd:
-        return f"its rounds cost ${used.cost_usd:.2f} of the ${exploration.max_cost_usd:.2f} its budget allows"
-    return None
-
-
-@dataclass(frozen=True)
 class Stopped:
     """What `stop` did: the exploration as it stands, whether it was already stopped, and its running round."""
 
@@ -295,6 +258,8 @@ class Budgeted:
     exploration: records.Exploration
     #: Its budget was spent, and the new one is not: a round is due again.
     reopened: bool
+    #: Why the new budget is spent, in canopy's words, when its rounds have used it up; None while they have not.
+    spent: str | None
 
 
 def set_budget(
@@ -306,11 +271,12 @@ def set_budget(
 ) -> Budgeted:
     """Set exploration `exploration_id`'s budget of rounds, of dollars, or both; None leaves one as it is (§47).
 
-    One whose budget was spent is open again when what its rounds used is within the new one. A budget is the
-    operator's alone to set: it bounds what the exploration may spend with no one watching.
+    One whose budget was spent is open again when what its rounds used is within the new one, and an open one whose
+    rounds have used the new one up is spent, so `open` always means within budget. One that is stuck or done stays
+    so. A budget is the operator's alone to set: it bounds what the exploration may spend with no one watching.
 
     Returns:
-        The exploration as it stands, and whether the new budget opened it again.
+        The exploration as it stands, whether the new budget opened it again, and why that budget is spent, if it is.
 
     Raises:
         Refused: `inside_run` inside a tick or a run; `bad_budget` for no budget given, or one out of its bounds;
@@ -329,10 +295,14 @@ def set_budget(
         update = records.update(records.Exploration).set(max_rounds=rounds, max_cost_usd=dollars)
         update.where("id = ?", exploration_id).run(conn)
         after = _known(conn, exploration_id)
-        reopened = after.status is ExplorationStatus.SPENT and over_budget(after, spent(conn, exploration_id)) is None
+        used_up = exploration_budget.over_budget(after, exploration_budget.spent(conn, exploration_id))
+        reopened = after.status is ExplorationStatus.SPENT and used_up is None
         if reopened:
             set_status(conn, exploration_id, ExplorationStatus.OPEN, None)
-        return Budgeted(exploration=_known(conn, exploration_id), reopened=reopened)
+        elif used_up is not None and after.status in _BUDGET_HOLDS and after.status_reason != used_up:
+            # The reason is written anew for one already spent, so it names the bound that holds it now.
+            set_status(conn, exploration_id, ExplorationStatus.SPENT, used_up)
+        return Budgeted(exploration=_known(conn, exploration_id), reopened=reopened, spent=used_up)
 
 
 def advice_of(conn: sqlite3.Connection, exploration_id: int) -> list[records.Message]:
@@ -403,7 +373,7 @@ def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
 def moved_after(conn: sqlite3.Connection, since: str) -> bool:
     """Whether an exploration was opened, advised, or changed where it stands after `since`, a time the journal wrote.
 
-    A stop, and a budget that opens a spent one again, change where it stands.
+    A stop, and a budget that opens a spent one again or leaves an open one spent, change where it stands.
 
     Returns:
         True if one was: it ends the loop's wait (§6), so the round it asks for starts at the next tick, not the one

@@ -243,7 +243,46 @@ def test_a_reply_is_advice_the_next_round_reads(scenario: Scenario, notes: Path)
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
     assert [m.body for m in explorations.pending_advice(scenario.conn, 1)] == [ADVICE]
     again = scenario.operator("reply", REF, ADVICE).out
-    assert again.startswith(f"Message {message} on {REF} already says this; nothing new recorded.\n")
+    assert again == (
+        f"Message {message} on {REF} already says this; nothing new recorded.\nIts next round reads and answers it.\n"
+    )
+    assert [m.id for m in explorations.pending_advice(scenario.conn, 1)] == [message]
+
+
+def test_the_same_reply_after_a_round_is_new_advice_and_opens_a_stuck_exploration(
+    scenario: Scenario,
+    notes: Path,
+) -> None:
+    """The same words weeks later are not the message a round answered: they are recorded, and a round is due."""
+    scenario.configures(capacity={"max_explorations": 1})
+    open_one(scenario, notes)
+    first = _advise(scenario, "Keep going.")
+    answered(scenario.conn, a_round(scenario.conn, 1), first, "Read on: nothing new in the cache.")
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
+    said = scenario.operator("reply", REF, "Keep going.").out
+    second = a_message(scenario)
+    assert second != first
+    assert said == f"Recorded message {second} on {REF}.\nIts next round reads and answers it.\n"
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
+    assert [m.id for m in explorations.pending_advice(scenario.conn, 1)] == [second]
+
+
+def test_a_reply_to_a_stuck_exploration_past_its_budget_promises_no_round(scenario: Scenario, notes: Path) -> None:
+    """Advice opens nothing its budget does not allow: the exploration is spent, and the reply says what it waits on."""
+    scenario.configures(capacity={"max_explorations": 1})
+    open_one(scenario, notes, "--rounds", "1")
+    a_round(scenario.conn, 1)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
+    said = scenario.operator("reply", REF, ADVICE).out
+    assert said == (
+        f"Recorded message {a_message(scenario)} on {REF}.\n"
+        f"Its budget is spent, so your advice waits: `canopy exploration budget {REF}` gives it more.\n"
+    )
+    found = present(explorations.get(scenario.conn, 1))
+    assert (found.status, found.status_reason) == (
+        ExplorationStatus.SPENT,
+        "it has run 1 of the 1 rounds its budget allows",
+    )
 
 
 def test_a_reply_while_a_round_runs_waits_for_the_round_after_it(scenario: Scenario, notes: Path) -> None:
@@ -304,7 +343,7 @@ def test_a_budget_is_set_and_opens_a_spent_exploration_again(scenario: Scenario,
     explorations.set_status(scenario.conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
     assert scenario.operator("exploration", "budget", REF, "--usd", "0.25").out == (
         f"{REF}'s budget is 1 of 1 rounds, $0.50 of $0.25.\n"
-        "That is still spent: no round starts until the budget is more than it has used.\n"
+        "That is spent: no round starts until the budget is more than it has used.\n"
     )
     assert scenario.operator("exploration", "budget", REF, "--rounds", "3", "--usd", "2").out == (
         f"{REF}'s budget is 1 of 3 rounds, $0.50 of $2.00.\nIt is open again.\n"
@@ -312,6 +351,21 @@ def test_a_budget_is_set_and_opens_a_spent_exploration_again(scenario: Scenario,
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
     assert scenario.operator("exploration", "budget", REF, "--rounds", "4").out == (
         f"{REF}'s budget is 1 of 4 rounds, $0.50 of $2.00.\n"
+    )
+
+
+def test_a_budget_no_more_than_an_open_exploration_used_says_it_is_spent(scenario: Scenario, notes: Path) -> None:
+    """A budget lowered to what its rounds used starts no round, and the command and the list both say so."""
+    open_one(scenario, notes)
+    a_round(scenario.conn, 1, cost_usd=1.0)
+    a_round(scenario.conn, 1, cost_usd=1.0)
+    assert scenario.operator("exploration", "budget", REF, "--rounds", "1").out == (
+        f"{REF}'s budget is 2 of 1 rounds, $2.00.\n"
+        "That is spent: no round starts until the budget is more than it has used.\n"
+    )
+    assert f"{REF}  spent  2/1 rounds" in scenario.operator("exploration", "list").out
+    assert scenario.operator("exploration", "budget", REF, "--rounds", "3").out == (
+        f"{REF}'s budget is 2 of 3 rounds, $2.00.\nIt is open again.\n"
     )
 
 

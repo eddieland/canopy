@@ -1,4 +1,4 @@
--- sha256 of 0057_explorations.sql: ad1a918443123241b2dfd43fd5c5b2894639024954c808c8210c32df9a7b1f2c
+-- sha256 of 0057_explorations.sql: 6394a13ae1dc167f28f24b6aacf1952f4eaabae6507f97a32bcf87ac394ac666
 
 -- An exploration whose first round made the first version of its brief, read a file, and answered the operator's
 -- advice.

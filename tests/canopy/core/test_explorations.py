@@ -1,5 +1,6 @@
 """Explorations in the journal (DESIGN §47): opening one, its budget, its advice, and the guards on each."""
 
+import inspect
 import math
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -8,7 +9,7 @@ from typing import Any, Final
 
 import pytest
 
-from canopy.core import conversation, db, explorations, records
+from canopy.core import conversation, db, exploration_budget, explorations, records
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from tests.canopy.exploration_helpers import FLAT, NOTES, QUESTION, a_round, a_version, advised, answered, opened
 from tests.canopy.helpers import in_run, in_tick, present
@@ -51,11 +52,10 @@ def test_an_exploration_is_recorded_open_with_its_sources_pace_and_budget(conn: 
         max_rounds=5,
         max_cost_usd=2.5,
         until="A cause we can fix in a week.",
-        channel="web",
     )
     assert (found.id, found.question, found.until) == (1, QUESTION, "A cause we can fix in a week.")
     assert (found.every_minutes, found.max_rounds, found.max_cost_usd) == (90, 5, 2.5)
-    assert (found.status, found.status_reason, found.channel) == (ExplorationStatus.OPEN, None, "web")
+    assert (found.status, found.status_reason, found.channel) == (ExplorationStatus.OPEN, None, "cli")
     assert (found.seen_version, found.seen_at, found.status_at) == (0, None, found.opened_at)
     assert explorations.sources_of(found) == (NOTES, explorations.Source("tickets", "/srv/tickets.md"))
     assert explorations.every(conn) == [found]
@@ -64,8 +64,18 @@ def test_an_exploration_is_recorded_open_with_its_sources_pace_and_budget(conn: 
 
 def test_an_exploration_takes_the_defaults_the_operator_did_not_set(conn: sqlite3.Connection) -> None:
     """A round a day, twenty rounds, no limit in dollars, and no stopping rule."""
-    found = explorations.open_(conn, QUESTION, sources=(NOTES,), channel="cli")
+    found = explorations.open_(conn, QUESTION, sources=(NOTES,))
     assert (found.every_minutes, found.max_rounds, found.max_cost_usd, found.until) == (1440, 20, None, None)
+
+
+def test_an_exploration_is_opened_from_the_shell_alone(conn: sqlite3.Connection) -> None:
+    """It names paths on the operator's machine, so opening one takes no channel, and records the shell's (§47).
+
+    A channel that reaches canopy over a network, the web UI behind its secret among them, must not open one: a
+    parameter for it here is a change to that promise, in the design and TRUST_MODEL T1 first.
+    """
+    assert "channel" not in inspect.signature(explorations.open_).parameters
+    assert opened(conn).channel == explorations.CHANNEL == "cli"
 
 
 def test_explorations_are_listed_newest_first(conn: sqlite3.Connection) -> None:
@@ -138,7 +148,7 @@ def test_an_exploration_canopy_cannot_keep_is_refused_and_not_recorded(
     refusal: str,
 ) -> None:
     """Each bound is held where the exploration is opened, whatever channel it comes through."""
-    asked: dict[str, Any] = {"question": QUESTION, "sources": (NOTES,), "channel": "cli", **given}
+    asked: dict[str, Any] = {"question": QUESTION, "sources": (NOTES,), **given}
     with pytest.raises(conversation.Refused, match=refusal):
         explorations.open_(conn, **asked)
     assert explorations.every(conn) == []
@@ -231,13 +241,13 @@ def test_what_an_exploration_spent_is_its_rounds_and_what_their_runs_cost(conn: 
     """Every round counts, the running one too; a run that reported no cost adds none and is not counted as priced."""
     opened(conn)
     opened(conn, "Another question.")
-    assert explorations.spent(conn, 1) == explorations.Spent(rounds=0, cost_usd=0.0, priced=0)
+    assert exploration_budget.spent(conn, 1) == exploration_budget.Spent(rounds=0, cost_usd=0.0, priced=0)
     a_round(conn, 1, cost_usd=0.25)
     a_round(conn, 1, cost_usd=None, outcome=RoundOutcome.FAILED)
     a_round(conn, 1, cost_usd=0.5, outcome=None)
     a_round(conn, 2, cost_usd=4.0)
-    assert explorations.spent(conn, 1) == explorations.Spent(rounds=3, cost_usd=0.75, priced=2)
-    assert explorations.spent(conn, 2) == explorations.Spent(rounds=1, cost_usd=4.0, priced=1)
+    assert exploration_budget.spent(conn, 1) == exploration_budget.Spent(rounds=3, cost_usd=0.75, priced=2)
+    assert exploration_budget.spent(conn, 2) == exploration_budget.Spent(rounds=1, cost_usd=4.0, priced=1)
 
 
 @pytest.mark.parametrize(
@@ -260,13 +270,13 @@ def test_a_budget_is_spent_once_its_rounds_or_its_dollars_are_used(
     found = opened(conn, max_rounds=3, max_cost_usd=1.0)
     for cost in costs:
         a_round(conn, 1, cost_usd=cost)
-    assert explorations.over_budget(found, explorations.spent(conn, 1)) == reason
+    assert exploration_budget.over_budget(found, exploration_budget.spent(conn, 1)) == reason
 
 
 def test_a_budget_with_no_limit_in_dollars_is_spent_by_rounds_alone(conn: sqlite3.Connection) -> None:
     found = opened(conn, max_rounds=2)
     a_round(conn, 1, cost_usd=900.0)
-    assert explorations.over_budget(found, explorations.spent(conn, 1)) is None
+    assert exploration_budget.over_budget(found, exploration_budget.spent(conn, 1)) is None
 
 
 def test_a_larger_budget_opens_a_spent_exploration_again(conn: sqlite3.Connection) -> None:
@@ -275,19 +285,38 @@ def test_a_larger_budget_opens_a_spent_exploration_again(conn: sqlite3.Connectio
     a_round(conn, 1, cost_usd=0.75)
     a_round(conn, 1, cost_usd=0.75)
     assert explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 2 of the 2 rounds its budget allows")
+    dollars = "its rounds cost $1.50 of the $1.00 its budget allows"
     still = explorations.set_budget(conn, 1, max_rounds=5)
     assert (still.reopened, still.exploration.max_rounds, still.exploration.max_cost_usd) == (False, 5, 1.0)
-    assert stands(conn)[0] is ExplorationStatus.SPENT
+    assert (still.spent, stands(conn)) == (dollars, (ExplorationStatus.SPENT, dollars))
     again = explorations.set_budget(conn, 1, max_cost_usd=3.0)
     assert (again.reopened, again.exploration.max_rounds, again.exploration.max_cost_usd) == (True, 5, 3.0)
+    assert (again.spent, stands(conn)) == (None, (ExplorationStatus.OPEN, None))
+
+
+def test_a_budget_no_more_than_an_open_exploration_used_leaves_it_spent(conn: sqlite3.Connection) -> None:
+    """Open means within budget: a budget lowered to what its rounds used is spent, and a larger one opens it again."""
+    opened(conn)
+    a_round(conn, 1)
+    a_round(conn, 1)
+    within = explorations.set_budget(conn, 1, max_rounds=3)
+    assert (within.reopened, within.spent, stands(conn)) == (False, None, (ExplorationStatus.OPEN, None))
+    rounds = "it has run 2 of the 2 rounds its budget allows"
+    lowered = explorations.set_budget(conn, 1, max_rounds=2)
+    assert (lowered.reopened, lowered.spent, lowered.exploration.status) == (False, rounds, ExplorationStatus.SPENT)
+    assert stands(conn) == (ExplorationStatus.SPENT, rounds)
+    assert explorations.set_budget(conn, 1, max_rounds=3).reopened
     assert stands(conn) == (ExplorationStatus.OPEN, None)
 
 
 def test_a_budget_leaves_an_exploration_that_is_not_spent_where_it_stands(conn: sqlite3.Connection) -> None:
-    """A budget opens only what the budget held: one that is stuck stays stuck."""
+    """A budget moves only what the budget holds: one that is stuck stays stuck, whichever way the budget goes."""
     opened(conn)
+    a_round(conn, 1)
     explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
     assert not explorations.set_budget(conn, 1, max_rounds=40).reopened
+    assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
+    assert explorations.set_budget(conn, 1, max_rounds=1).spent == "it has run 1 of the 1 rounds its budget allows"
     assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
 
 
@@ -412,14 +441,61 @@ def test_advice_to_a_spent_exploration_waits_for_its_budget(conn: sqlite3.Connec
     assert [m.id for m in explorations.pending_advice(conn, 1)] == [message]
 
 
-def test_the_same_advice_sent_again_records_nothing_and_opens_nothing(conn: sqlite3.Connection) -> None:
-    """A retry of a reply after an uncertain result is the reply it was: one that is stuck since stays stuck."""
+def test_advice_to_a_stuck_or_done_exploration_whose_budget_is_used_leaves_it_spent(conn: sqlite3.Connection) -> None:
+    """Advice opens nothing past the budget: it is recorded, and the exploration says what it waits on now."""
+    opened(conn, max_rounds=1)
+    a_round(conn, 1)
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    message = advised(conn, 1, "Look at the cache first.")
+    assert stands(conn) == (ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
+    assert [m.id for m in explorations.pending_advice(conn, 1)] == [message]
+    assert explorations.set_budget(conn, 1, max_rounds=2).reopened
+    assert stands(conn) == (ExplorationStatus.OPEN, None)
+
+
+def test_the_same_advice_sent_again_before_a_round_records_nothing_new(conn: sqlite3.Connection) -> None:
+    """A retry of a reply after an uncertain result is the reply it was, and marks nothing read that it had not."""
     opened(conn)
     first = advised(conn, 1, "Look at the cache first.")
-    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    before = present(explorations.get(conn, 1))
     assert advised(conn, 1, "Look at the cache first.") == first
-    assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
     assert [m.id for m in explorations.advice_of(conn, 1)] == [first]
+    assert explorations.get(conn, 1) == before
+
+
+def test_the_same_advice_sent_again_opens_an_exploration_found_stuck_since(conn: sqlite3.Connection) -> None:
+    """Advice no round has answered is what a stuck exploration waits on, so saying it again is not lost."""
+    opened(conn)
+    first = advised(conn, 1, "Look at the cache first.")
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, "none of its sources could be read")
+    assert advised(conn, 1, "Look at the cache first.") == first
+    assert stands(conn) == (ExplorationStatus.OPEN, None)
+    assert [m.id for m in explorations.pending_advice(conn, 1)] == [first]
+
+
+def test_the_same_words_after_another_round_are_new_advice(conn: sqlite3.Connection) -> None:
+    """A round has read what was sent before it started: the same words weeks later are advice it has not read."""
+    opened(conn)
+    first = advised(conn, 1, "Keep going.")
+    answered(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED), first, "Read on: nothing new in the cache.")
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    second = advised(conn, 1, "Keep going.")
+    assert second != first
+    assert stands(conn) == (ExplorationStatus.OPEN, None)
+    assert [m.id for m in explorations.pending_advice(conn, 1)] == [second]
+    assert advised(conn, 1, "Keep going.") == second
+
+
+def test_a_form_sent_again_after_its_advice_was_answered_opens_nothing(conn: sqlite3.Connection) -> None:
+    """A channel's own submission id names one message for good: sent again long after, it is the answered one."""
+    opened(conn)
+    sent = conversation.reply(conn, REF, "Keep going.", channel="web", submission="form-0001")
+    answered(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED), sent.message_id, "Read on.")
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT)
+    again = conversation.reply(conn, REF, "Keep going.", channel="web", submission="form-0001")
+    assert (again.message_id, again.new) == (sent.message_id, False)
+    assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
+    assert explorations.pending_advice(conn, 1) == []
 
 
 def test_advice_marks_the_brief_read(conn: sqlite3.Connection) -> None:

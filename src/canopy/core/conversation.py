@@ -31,6 +31,7 @@ from canopy.core import (
     chore_view,
     contract,
     db,
+    exploration_budget,
     memory,
     outbox,
     records,
@@ -412,9 +413,9 @@ def reply(
     when there is one. A task's is the operator's next instruction to it, answering its waiting question, if any, and it
     queues the task's next run. A chore's is a note its next runs read. A channel whose form draws a submission id
     passes it, and it is stored as `<channel>:<id>`; without one the id is derived from the subject, the message it
-    answers, and the body. Either way the same reply sent again after an uncertain result records nothing new. `event`
-    builds, from a new message's id, the event a channel tells the sinks it with (§20), recorded in the same
-    transaction.
+    answers, or for an exploration the newest round it has started, and the body. Either way the same reply sent again
+    after an uncertain result records nothing new. `event` builds, from a new message's id, the event a channel tells
+    the sinks it with (§20), recorded in the same transaction.
 
     A reply to a running run, `run:ID` of a worker or a planner, is a message to it (§44): recorded on its ticket as
     the operator's instruction, answering no question, and written to the run's answers directory in `state_dir`, where
@@ -424,7 +425,9 @@ def reply(
 
     A reply to an exploration, `exploration:N`, is the operator's advice (§47), which its next round reads and
     answers. It opens again one that is stuck or done, and marks the newest version of its brief read; one whose
-    budget is spent keeps the advice until the operator raises the budget.
+    budget is used up is left spent, and keeps the advice until the operator raises the budget. The same words sent
+    after another round started are new advice, and sent before one they are the advice already waiting, which opens
+    again an exploration found stuck since.
 
     Returns:
         The message's id, the question it answers, if any, and whether it was new. A repeated submission returns the
@@ -468,8 +471,8 @@ def reply(
         if built is not None:
             db.record_event(conn, built)
         running = _send_to_task_run(conn, int(ref.id), replied) if ref.kind == TASK else None
-        if ref.kind == EXPLORATION and replied.new:
-            _advise_exploration(conn, int(ref.id))
+        if ref.kind == EXPLORATION:
+            _advise_exploration(conn, int(ref.id), replied)
     if running is None:
         return replied
     # Written once it is recorded: the files never hold a message the journal does not (`run_inbox.deliver`).
@@ -661,26 +664,36 @@ def _send_to_task_run(conn: sqlite3.Connection, task_id: int, replied: Replied) 
     return running
 
 
-def _advise_exploration(conn: sqlite3.Connection, exploration_id: int) -> None:
-    """Do what the operator's new advice does to exploration `exploration_id` beside its message (DESIGN §47).
+def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: Replied) -> None:
+    """Do what the operator's advice `replied` does to exploration `exploration_id` beside its message (DESIGN §47).
 
     Call inside the reply's transaction. One that is stuck or done is open again, so a round is due that reads the
-    advice; one whose budget is spent stays so until the operator raises it, and the advice waits. The operator who
-    advises has looked, so the newest version of its brief is read. Written here, with the message, so every channel a
-    reply comes through does it, and a reply recorded is never one that opened nothing.
+    advice, unless its rounds have used its budget up: then it is spent, with the reason, and the advice waits until
+    the operator raises the budget, as it does for one spent already. So `open` always means within budget. The
+    operator who advises has looked, so new advice marks the newest version of its brief read. Written here, with the
+    message, so every channel a reply comes through does it, and advice recorded is never left with an exploration
+    that waits on it unopened.
+
+    Advice sent again is the message it was, and while no round has answered that one it does the same: one the
+    harness found stuck since is open again, since what it waits on is this word. Once a round answered it, a
+    submission sent again long after opens nothing.
     """
     now = db.now()
-    newest = sql.frag(
-        "(SELECT coalesce(max(b.version), 0) FROM exploration_briefs b WHERE b.exploration_id = explorations.id)",
-    )
-    records.update(records.Exploration).set(seen_version=newest, seen_at=now).where("id = ?", exploration_id).run(conn)
-    reopened = records.update(records.Exploration).set(status=ExplorationStatus.OPEN, status_reason=None, status_at=now)
-    reopened.where(
-        "id = ? AND status IN (?, ?)",
-        exploration_id,
-        ExplorationStatus.STUCK,
-        ExplorationStatus.DONE,
-    ).run(conn)
+    if replied.new:
+        newest = sql.frag(
+            "(SELECT coalesce(max(b.version), 0) FROM exploration_briefs b WHERE b.exploration_id = explorations.id)",
+        )
+        seen = records.update(records.Exploration).set(seen_version=newest, seen_at=now)
+        seen.where("id = ?", exploration_id).run(conn)
+    elif records.select(records.ExplorationAnswer).where("message_id = ?", replied.message_id).exists(conn):
+        return
+    found = records.select(records.Exploration).where("id = ?", exploration_id).one(conn)
+    if found is None or found.status not in (ExplorationStatus.STUCK, ExplorationStatus.DONE):
+        return
+    used_up = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id))
+    status = ExplorationStatus.OPEN if used_up is None else ExplorationStatus.SPENT
+    reopened = records.update(records.Exploration).set(status=status, status_reason=used_up, status_at=now)
+    reopened.where("id = ?", exploration_id).run(conn)
 
 
 def answer(
@@ -764,7 +777,10 @@ def write_reply(
     """
     answered = _waiting_question(conn, ref) if answers else None
     if submission is None:
-        stored = hashlib.sha256(f"{ref.kind}\0{ref.id}\0{answered or ''}\0{text}".encode()).hexdigest()[:32]
+        # What the words are said to is in the id, so the same words said to what came next are a new message: the
+        # question they answer, and for an exploration, which asks none, the newest round it has started.
+        said_to = _newest_round(conn, int(ref.id)) if ref.kind == EXPLORATION else answered or ""
+        stored = hashlib.sha256(f"{ref.kind}\0{ref.id}\0{said_to}\0{text}".encode()).hexdigest()[:32]
     else:
         stored = f"{channel}:{submission}"
     if not answers:
@@ -844,6 +860,17 @@ def _check_exploration(conn: sqlite3.Connection, ref: Ref, verb: str) -> None:
     if exploration.status is ExplorationStatus.STOPPED:
         # Advice is read by its next round, which no tick starts once it is stopped.
         raise Refused("stopped", f"{ref} is stopped, and no round reads advice now; open a new exploration instead")
+
+
+def _newest_round(conn: sqlite3.Connection, exploration_id: int) -> int:
+    """Return the number of the newest round exploration `exploration_id` has started; 0 while it has started none.
+
+    Advice is said to an exploration as that round left it, or found it: a round started since has read what was
+    sent before it, so the same words sent after it are advice anew, and sent before it the advice already waiting.
+    """
+    query = records.select(records.ExplorationRound).where("exploration_id = ?", exploration_id)
+    newest = query.order_by("n DESC").limit(1).one(conn)
+    return newest.n if newest is not None else 0
 
 
 def _waiting_question(conn: sqlite3.Connection, ref: Ref) -> int | None:

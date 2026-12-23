@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Final
 import click
 
 from canopy.cli.common import CliError, open_context
-from canopy.core import conversation, explorations
+from canopy.core import conversation, exploration_budget, explorations
 from canopy.core.items import age
 from canopy.core.vocab import ExplorationStatus
 from canopy.infra import logs
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from canopy.core import records
     from canopy.core.context import Context
 
-CLI: Final = "cli"
 #: How much of an exploration's question `canopy exploration list` shows on its line.
 LIST_TEXT: Final = 80
 
@@ -95,11 +94,10 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
             max_rounds=rounds,
             max_cost_usd=usd,
             until=until,
-            channel=CLI,
         )
     except conversation.Refused as r:
         raise CliError(f"exploration open refused ({r.guard}): {r.reason}") from None
-    logs.for_tick(None).info("exploration opened", extra={"exploration": opened.id, "channel": CLI})
+    logs.for_tick(None).info("exploration opened", extra={"exploration": opened.id, "channel": opened.channel})
     names = ", ".join(s.name for s in explorations.sources_of(opened))
     click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}, reading {names}.")
     if ctx.config.capacity.max_explorations == 0:
@@ -117,7 +115,7 @@ def cmd_exploration_list(click_ctx: click.Context) -> int:
     ctx = open_context(click_ctx)
     found = explorations.every(ctx.conn)
     for exploration in found:
-        used = explorations.spent(ctx.conn, exploration.id)
+        used = exploration_budget.spent(ctx.conn, exploration.id)
         version = explorations.newest_version(ctx.conn, exploration.id)
         brief = f"v{version}{'*' if version > exploration.seen_version else ''}" if version else "no brief"
         text = one_line(exploration.question)
@@ -139,7 +137,8 @@ def cmd_exploration_list(click_ctx: click.Context) -> int:
 def cmd_exploration_budget(click_ctx: click.Context, ref: str, rounds: int | None, usd: float | None) -> int:
     """Set exploration exploration:N's budget of rounds, of dollars, or both.
 
-    One whose budget was spent is open again once the new budget is more than it has used.
+    One whose budget was spent is open again once the new budget is more than it has used, and an open one is spent
+    once the new budget is no more than that.
     """
     exploration_id = _exploration(ref, "budget")
     ctx = open_context(click_ctx)
@@ -152,11 +151,11 @@ def cmd_exploration_budget(click_ctx: click.Context, ref: str, rounds: int | Non
         "exploration budget set",
         extra={"exploration": found.id, "max_rounds": found.max_rounds, "max_cost_usd": found.max_cost_usd},
     )
-    click.echo(f"{_ref(found.id)}'s budget is {_budget(found, explorations.spent(ctx.conn, found.id))}.")
+    click.echo(f"{_ref(found.id)}'s budget is {_budget(found, exploration_budget.spent(ctx.conn, found.id))}.")
     if budgeted.reopened:
         click.echo("It is open again.")
-    elif found.status is ExplorationStatus.SPENT:
-        click.echo("That is still spent: no round starts until the budget is more than it has used.")
+    elif budgeted.spent is not None:
+        click.echo("That is spent: no round starts until the budget is more than it has used.")
     return 0
 
 
@@ -176,7 +175,7 @@ def show(ctx: Context, exploration_id: int) -> None:
         why = f": {one_line(found.status_reason)}" if found.status_reason else ""
         click.echo(f"  {found.status} {age(found.status_at)} ago{why}")
     click.echo(f"  a round every {explorations.cadence(found.every_minutes)}")
-    click.echo(f"  budget {_budget(found, explorations.spent(ctx.conn, found.id))}")
+    click.echo(f"  budget {_budget(found, exploration_budget.spent(ctx.conn, found.id))}")
     version = explorations.newest_version(ctx.conn, found.id)
     read = f"you have read version {found.seen_version}" if found.seen_version else "you have read none"
     click.echo(f"  brief at version {version}; {read}" if version else "  no brief yet")
@@ -197,14 +196,21 @@ def show(ctx: Context, exploration_id: int) -> None:
 
 
 def replied(ctx: Context, exploration_id: int) -> None:
-    """Say what advice to exploration `exploration_id` does: the round that reads it, or why none does yet."""
+    """Say what advice to exploration `exploration_id` does: the round that reads it, or why none does yet.
+
+    It promises a round only to one that is open and within its budget, whatever the reply recorded.
+    """
     found = explorations.get(ctx.conn, exploration_id)
     if found is None:
         return
-    if found.status is ExplorationStatus.SPENT:
+    used = exploration_budget.spent(ctx.conn, found.id)
+    if found.status is ExplorationStatus.SPENT or exploration_budget.over_budget(found, used) is not None:
         click.echo(
             f"Its budget is spent, so your advice waits: `canopy exploration budget {_ref(found.id)}` gives it more.",
         )
+        return
+    if found.status is not ExplorationStatus.OPEN:
+        # Stuck or done still: a reply opens either again, but for a submission sent again once a round answered it.
         return
     running = explorations.running_round(ctx.conn, found.id)
     if running is not None:
@@ -231,7 +237,10 @@ def stop(ctx: Context, exploration_id: int, *, now: bool) -> int:
         stopped = explorations.stop(ctx.conn, exploration_id)
     except conversation.Refused as r:
         raise CliError(f"stop refused ({r.guard}): {r.reason}") from None
-    logs.for_tick(None).info("exploration stopped", extra={"exploration": exploration_id, "channel": CLI})
+    logs.for_tick(None).info(
+        "exploration stopped",
+        extra={"exploration": exploration_id, "channel": explorations.CHANNEL},
+    )
     if stopped.already:
         click.echo(f"{_ref(exploration_id)} was already stopped.")
     else:
@@ -283,7 +292,7 @@ def _pace(found: records.Exploration) -> str:
     return f"a round every {explorations.cadence(found.every_minutes)}, at most {found.max_rounds} rounds{dollars}"
 
 
-def _budget(found: records.Exploration, used: explorations.Spent) -> str:
+def _budget(found: records.Exploration, used: exploration_budget.Spent) -> str:
     """An exploration's budget and what its rounds have used of it: `3 of 20 rounds, $0.42 of $5.00`."""
     said = f"{used.rounds} of {found.max_rounds} rounds, ${used.cost_usd:.2f}"
     if found.max_cost_usd is not None:

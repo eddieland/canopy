@@ -360,6 +360,18 @@ Controls:
   directory, and only a run's copy of it, which the run's prompt names as data, reaches an agent. An epic's reaches its
   plan runs and every run of its members, so a member's worker, public or private, can quote it as it can its own
   ticket's; membership stays the operator's word alone (DESIGN §43).
+- An exploration (DESIGN §47, ROADMAP M78) is authorized by its opening, written only through `core/explorations.py`
+  by `canopy exploration open` in the operator's shell, refused as `inside_run` when `CANOPY_TICK_ID` or
+  `CANOPY_RUN_ID` is set; it names paths on the operator's machine, so no other channel opens one, and the function
+  that records one takes no channel. Its advice, `canopy reply exploration:N`, a change of its budget, `canopy stop
+  exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
+  of view, are the operator's alone as well, each refused as `inside_run`. Its question, its stopping rule, and the
+  advice are the operator's instructions; nothing else about one is. Advice opens again one that is stuck or done,
+  and only within its budget: one whose rounds have used the budget up is left spent until the operator raises it.
+  The `act` tool (above) reaches the advice and the stop, as it does any reply and stop, and neither the opening nor
+  the budget; its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
+  advise one as the operator, which opens it again within its budget and marks its brief read. An exploration never
+  reaches the overseer, so no tracker or PR text reaches one through it.
 - Ticket notes (DESIGN §28, ROADMAP M50), with `memory.ticket_notes` at `use`: a worker may write notes its own
   ticket's later `implement` and `resume` runs read as data, the same exposure as its reports in
   `{{PREVIOUS_RUNS}}`, with one new property: a note outlives the tracker comment that steered it, bounded by the

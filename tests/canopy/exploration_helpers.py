@@ -38,7 +38,6 @@ def opened(
         sources=sources or (NOTES,),
         max_rounds=max_rounds,
         max_cost_usd=max_cost_usd,
-        channel="cli",
     )
 
 
