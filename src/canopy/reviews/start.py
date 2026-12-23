@@ -320,8 +320,8 @@ def start(
 ) -> Started:
     """Check the guards, lease a slot, record the review run, render its prompt, and spawn `canopy _review`.
 
-    `spawning` is the recorded review this spawns, which the guards then do not count as running, closed as started with
-    the lock still held (DESIGN §40).
+    `spawning` is the recorded review this spawns, which the guards then do not count as running, and which names the
+    run from before its process is spawned; the caller closes it with the review's decision (DESIGN §40).
 
     Returns:
         The new review run's id, the pid of its `canopy _review`, and the slot it leased.
@@ -353,9 +353,8 @@ def start(
         lease = lease_slot(ctx, run_id, repo, base=_base(ctx.conn, request.pr))
         with returned_on_refusal(ctx, repo, lease):
             prompt = _prompt(ctx, run_id, request, lease, attempt=attempt, context=context, persona=persona)
-            started = spawn(ctx, run_id, lease, prompt)
-        recorded_runs.started(ctx.conn, spawning, started.run_id)
-        return started
+            recorded_runs.starting(ctx.conn, spawning, run_id)
+            return spawn(ctx, run_id, lease, prompt)
 
 
 def record(
