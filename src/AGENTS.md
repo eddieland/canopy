@@ -121,4 +121,4 @@ Stdlib first: `sqlite3`, `tomllib`, `subprocess`, `fcntl`, `json`, `logging`. Ad
   artifact with its raw HTML off.
 - Dev only: `hypothesis` for property tests of input validators, `pytest-xdist` to run the tests in parallel, `syrupy`
   for snapshot tests, `jsonschema` to hold an MCP tool's result to its output schema, `brash` to run the codemods, and
-  `libcst` with it for canopy's own.
+  `libcst` with it for canopy's own, only in `codemods/`.

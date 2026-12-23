@@ -7,10 +7,11 @@ a web UI in `ui/`. "The operator" is the person who runs it and merges its pull 
 A part with more rules of its own keeps them beside it. Your tool may load one when you open a file there; if it has
 not, read it yourself:
 
-- `src/AGENTS.md`: before writing Python anywhere, `packages/`, `codemods/`, and `tests/` too, or touching a query or
-  a migration.
-- `tests/AGENTS.md`: before writing or changing a Python test, a fixture, or a fake.
-- `ui/AGENTS.md`: before touching `ui/`; `ui/e2e/AGENTS.md` before touching a Playwright test or a screenshot.
+- `src/AGENTS.md`: before writing or reviewing Python anywhere, `packages/`, `codemods/`, and `tests/` too, or a query
+  or a migration.
+- `tests/AGENTS.md`: before writing, changing, or reviewing a Python test, a fixture, or a fake.
+- `ui/AGENTS.md`: before touching or reviewing `ui/`.
+- `ui/e2e/AGENTS.md`: before running or changing a Playwright test, and before any change to how a page looks.
 
 ## Read this first, in order
 
@@ -28,8 +29,8 @@ If code and the design disagree, the design doc wins until a decision entry says
 ## How to work
 
 - Work on a branch and open a pull request; never push to `main`. One concern per pull request, kept small.
-- Pull requests are squash-merged through the merge queue, so the title becomes the commit on `main`: write one a
-  person can read, with a conventional commit prefix.
+- Pull requests are squash-merged through the merge queue, so the title (or a single commit's subject) becomes the
+  commit on `main`: give both the same words, ones a person can read, with a conventional commit prefix.
 - Before you open one, run the checks your change reaches (Toolchain). Fill `.github/pull_request_template.md`
   briefly: what changed, how you checked it, and what you could not check. A reviewer takes it in at a glance, and
   the detail stays in the diff. Not a wall of text.
@@ -80,7 +81,8 @@ npm --prefix ui test -- src/lib/guide.test.ts            # one UI unit test file
   your change reaches: those of the package you changed, which sit parallel to it under `tests/`; the modules that use a
   shared fixture or helper you changed; and the whole-canopy tests it can trip, under `tests/canopy/`: `test_layers.py`
   for a new import, module, or test helper, `test_frozen.py` for a dataclass, `test_prompt_sizes.py` for a prompt, and
-  `core/test_db.py` and `core/test_records.py` for a migration or row type.
+  `core/test_db.py` and `core/test_records.py` for a migration or row type. The git hooks (`make hooks`; a cloud session
+  installs them) check only a commit's files and do not replace this.
 - An agent does not run `make all` or `make check` before pushing unless the operator asks: CI runs the whole suite,
   under each runtime version, and is the backstop. It skips every check on a pull request that changes only docs, and
   the Python tests on one that changes only `ui/` and docs, so there the checks you run are the only ones.
@@ -97,9 +99,10 @@ npm --prefix ui test -- src/lib/guide.test.ts            # one UI unit test file
 - Run `make install-check` when you change packaging, bundled files, or the install steps.
 - Opt out of a ruff rule with a commented `ignore` entry or a `noqa` with a code; never narrow `select`. A zizmor
   finding a workflow allows is ignored inline with a reason.
-- Stdlib first. Add a dependency only when it clearly beats the code we would write instead, and say why in its PR. It
-  gets a `docs/DECISIONS.md` entry only when it passes that file's bar. A dev-only tool gets a comment where it is
-  configured saying what it is for. `src/AGENTS.md` lists those adopted and where each may be used.
+- Stdlib first. Add a dependency only when stdlib makes the code materially worse and it clearly beats the code we would
+  write instead, and say why in its PR. It gets a `docs/DECISIONS.md` entry only when it passes that file's bar. A
+  dev-only tool gets a comment where it is configured saying what it is for. `src/AGENTS.md` lists those adopted and
+  where each may be used.
 
 ## Formatting
 
@@ -122,8 +125,9 @@ What spans the codebase. How to write the Python and the SQL is in `src/AGENTS.m
   package gets a layer there and a line in DESIGN §5. A separate program is a uv workspace member in `packages/`, not a
   package of canopy's.
 - Everything canopy knows of the agent runtime, OpenCode, lives in its implementations, `src/canopy/runtime/opencode/`
-  (OpenCode 1, deprecated) and `src/canopy/runtime/opencode2/` (OpenCode 2, the default) (D009). Code elsewhere calls
-  the `runtime` package's surface, which names no runtime.
+  (OpenCode 1, deprecated) and `src/canopy/runtime/opencode2/` (OpenCode 2, the default) (D009): its command line and
+  variables, the events it prints, the format of canopy's agent definitions, and its config files. Code elsewhere calls
+  the `runtime` package's surface, which names no runtime and takes the version from config.
 - Nothing tracker- or VCS-API-specific is ever imported by the harness, `src/canopy`: no Jira client, no GitHub client.
   It reaches those systems only through the agent runtime's MCP servers and the commands its config names, and knows
   nothing about Jira or GitHub beyond strings in config and prompts. canopy's own programs for them,
@@ -154,8 +158,9 @@ What holds for every test. The fakes, the fixtures, and the scenario helpers are
   ones that differ, and the diff is reviewed with the change.
 - Prompts are not unit-tested: do not add prompt "tests" that assert on model output. Their sizes are recorded in
   `.agents/sizes.toml`, a record and not a limit: update a prompt's number in the PR that changes it.
-- `make burn-in`, `make ui-e2e-burn-in`, and `make bench-loop` never run unasked. A PR that fixes a flaky test says it
-  passed the burn-in: one green run cannot tell a fix from a failure made rarer.
+- Nothing runs `make burn-in`, `make ui-e2e-burn-in`, or `make bench-loop` for you. Run the burn-in when you suspect or
+  fix a flaky test; the PR says it passed: one green run cannot tell a fix from a failure made rarer. Run
+  `make bench-loop` before and after a change to the path from an event to its run (`tests/AGENTS.md`).
 
 ## Do not build (unless a ROADMAP milestone says so)
 

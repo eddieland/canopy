@@ -87,7 +87,8 @@ How canopy's Python tests are written: the fakes, the shared fixtures and helper
   read from the move rather than from `capsys`. So is one of the overseer's calls outside a tick it runs:
   `scenario.overseer(ticket_sets(KEY, phase="approved"), error=True)`, in a tick of its own, or in one shared with
   the others inside `with scenario.ticking():`, giving back what it came back with (`.text`, `.error`). A key the
-  story drops is set to None, `configures(notify={"sinks": {"slack": None}})`, and a worker that sends drafts `sends_drafts([...])`.
+  story drops is set to None, `configures(notify={"sinks": {"slack": None}})`, and a worker that sends drafts
+  `sends_drafts([...])`.
 - A story in the workspace of two repositories, `api` and `web`, is told the same way through `ws_scenario`, whose
   pools are seeded: each dispatch names its repositories, `dispatches(repo=("api", "web"))`, and a joint run's worker
   `pushes(repos=("api", "web"))` in each.
@@ -104,7 +105,7 @@ How canopy's Python tests are written: the fakes, the shared fixtures and helper
   recorded in the test's `__snapshots__/` directory.
 - When a test is suspected of being flaky, run it many times over: `make burn-in` runs the tests a branch changed, or
   every test with `ALL=1` (`make ui-e2e-burn-in` for a Playwright spec), and the Flaky tests workflow does the same on
-  CI's runners, on demand. Neither runs unasked.
+  CI's runners, on demand. Nothing runs them for you.
 - `tests/soak/` is the soak machine: seeded plans of trouble (dying ticks and workers, outages, red CI, clock jumps)
   played against the real loop over a fake world, with canopy's promises checked after every tick. CI plays a few short
   seeds; `make soak` plays many long ones, by hand. A guard added to canopy gets an invariant in
@@ -118,5 +119,5 @@ How canopy's Python tests are written: the fakes, the shared fixtures and helper
   goes by step, and how long one event on one ticket waits for its ask and for its run's start, read from the journal.
   It is for the before and after of a change to that path, the same command on the change's base and on the change,
   at its default scale: `SCALE=0.01` is a quick look, too noisy to quote.
-  `tests/canopy/loop/test_loop_bench.py` says what it models and what it cannot show. It never runs unasked: CI runs
-  only a small cycle of it, to keep it working.
+  `tests/canopy/loop/test_loop_bench.py` says what it models and what it cannot show. Nothing runs it for you: CI
+  runs only a small cycle of it, to keep it working.
