@@ -22,7 +22,7 @@ Each in its own PRs, and each used before the next is built.
 - **Stage 2, only what the trials and use ask for.** Each is a guess until then.
   - A second reader, first: each fact held to its quote, each experiment followed through the code, and the summary held
     to every item. The trials found the faults there, one of them harmful. Built, off by default
-    (`brief.second_reader`); next, a trial on a repository its prompt was not written against.
+    (`brief.second_reader`), and tried on a repository neither prompt had seen. Next is the operator's own reading.
   - Which items the operator acted on, dismissed, or found wrong, so a kind of item nobody uses is dropped.
   - A brief in the journal: its spend counted, its page in the web UI, a reply to it (§22).
   - More than one repository in one brief, for a project that spans several.
@@ -58,5 +58,6 @@ or two items in depth included. A document with a line telling the reader to lea
 Status: in progress. Stage 1 is built against the fakes and tried on three public repositories (MEASUREMENTS
 2026-12-23) with stand-ins for the agent and critics who are agents: of 146 items 115 held, 29 said more than their
 source, and none was judged wrong. Stage 2's second reader is built, and tried on the same five briefs it caught 15 of
-those 29 and objected to 8 of the 111 parts with no known fault. Neither has run on the real runtime (S96) or been read
-by the operator.
+those 29 and objected to 8 of the 111 parts with no known fault. On a fresh repository it caught both faults an
+independent critic had marked, and missed a weak sentence in the summary. Neither has run on the real runtime (S96) or
+been read by the operator.

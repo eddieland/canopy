@@ -1946,3 +1946,55 @@ that is sound. Cited by M80.
 - It is weakest on the summary, which is what most people read. The page says it can miss things, and must go on
   saying so.
 - It stays off by default until it is tried on a repository its prompt was not written against, with the real runtime.
+
+## 2026-12-23: M80, a brief and its second reader on a repository neither prompt had seen
+
+The fair test the section above lacks: one brief, one second reading, and one critic who wrote neither. Cited by M80.
+
+### Setup
+
+- `borgbase/vykar` at `63120188`, an encrypted backup tool in Rust (914 files), picked from a search by its description
+  alone. The reader's situation, written before the code was opened: made responsible for the backups of 30 servers,
+  two databases of 2 TB among them, which a predecessor planned to move to it from Borg next month.
+- Three stand-ins as above, a fresh coding agent for each part. Both prompts are the ones committed here, unchanged
+  before and after. The brief's holds the three lines the first trial had not tried.
+- The second reader and the critic worked at the same time, neither knowing of the other. The rule for scoring was
+  written down before the brief was. The critic had the first trial's instructions, and was also asked to hold the
+  summary to every item, which the critics who checked by item had not been.
+- The critic was then shown the two points where the second reader had gone further than it, and asked whether it was
+  right, and which it had meant of a sentence it called one of the three worst faults and yet marked as holding. Its
+  answers are counted apart, since asking may have led it.
+
+### What it found
+
+| Of 28 parts | Critic's blind verdicts | After it was asked |
+| --- | --- | --- |
+| Overstated | 2 | 4 |
+| Caught by the second reader | 2 | 3 |
+| Hold | 26 | 24 |
+| Wrongly objected to | 1 | 0 |
+
+- **It caught both faults the critic had marked**: that the scheduled check never verifies stored content, which is
+  untrue on the project's own server, and that a dump must land on disk before it can be restored.
+- **Its one objection to a part the critic had passed was right**, the critic then said: an experiment that would call
+  backups protected from a hacked server when that server's keys may still overwrite them all.
+- **It missed a sentence of the summary**: "Run Borg alongside until that works", where "that" is one good restore,
+  while four items set tests of their own, and with no word on keeping Borg's keys.
+- **It missed half of a fault it caught**: a setting the brief says to look at can be off while the database's change
+  log is archived another way.
+- It passed three gaps the critic noted while judging the part to hold: the summary does not say that the hook it
+  could lead a reader to use is stopped after five minutes, nor to export the repository's key, and an item clears a
+  documented recipe whose snapshot is too small for a busy database of this size.
+- It lowered two marks of 15: the one the critic thought too high, and one the critic then agreed to.
+- The brief: 1,980 words, nothing judged wrong, and 2 of 29 parts overstated, or 4, the line on what was not read
+  among the 29. Devvm's had 9 of 30.
+- The brief took six minutes and 350,000 tokens; the second reading, two and 220,000.
+
+### Reading
+
+- It did at least as well here as on the briefs its prompt was written against, so that prompt is not fitted to them.
+  Two faults, or four, are too few to put a rate on.
+- What it says against a brief is worth reading: over six briefs, one objection was plainly false.
+- The summary is again what it misses, and no wonder: each sentence is true, and what fails is what it leaves out.
+- Writer, reader, and critic are the same kind of agent and can miss the same things. A person who knows the project
+  is the test that is left, with the real runtime (S96).

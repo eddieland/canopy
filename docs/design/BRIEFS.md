@@ -63,7 +63,7 @@ every item.
   objects to stands beside the part it is about, and first of all under the summary, on top of the ten minutes.
 - **The brief stands without it.** A second reading that fails leaves the brief as written, and the page says that
   nobody checked it.
-- **It clears nothing.** It is one more agent, and in trials it missed about half of what critics had found
+- **It clears nothing.** It is one more agent, and in trials it missed up to half of what critics had found
   (MEASUREMENTS 2026-12-23). The page says it can miss things.
 
 Rejected: a bus factor or an owner read from commits: a recent author is someone to ask. Fetching pages the repository
