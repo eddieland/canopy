@@ -41,7 +41,8 @@ The nav on the left lists them, most used first. If you learn only one, learn At
   [Tasks](/tasks), and [Epics](/epics) each have a page of their own, with the form that starts one, and
   [Chores](/chores) has the scheduled agents that look at your CI, PRs, tracker, or anything else they can read, and
   report what needs you. Each chore's runs and findings are there, and Try now on its page runs it at once, whatever
-  its schedule. [Explorations](explorations) has the questions canopy works on for weeks, each with its brief.
+  its schedule. [Explorations](explorations) has the questions canopy works on for weeks, each with its brief;
+  those aren't in the one list.
 - [Pull requests](/pull-requests): every PR canopy knows about, the ones it opened and the ones it reviewed, with their
   runs and reviews. Under it, [Reviews](pull-requests#the-reviews-page) has canopy's PR reviews, kept in the journal,
   with their findings pinned to the diff. One of a coworker's PR is also a draft you may publish as your own; nothing

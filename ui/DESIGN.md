@@ -213,16 +213,17 @@ Rules:
   item is height the sticky part has none to spare of in an 800px window. The pages under a section open under its item
   while it is the section shown, `muted-foreground` rows on a hairline in the section's color, so the rail says where a
   page is; elsewhere they stay folded, so the nav keeps its six rows. A new kind of work the operator hands over is a
-  kind in Work's list, not a row. Each nav item says on hover what its page
-  holds, and each spend window what it covers. What is working is every agent run running, then the worker runs waiting
-  on the operator's answer, each oldest first, a ticket's latest run alone: its state's dot, what it works on, how long
-  it has run (or `waiting on you` in `status-blocked`, the whole row on a question's tint so it shows from across the
-  room), and under it what names it, opening the run's page; at most three, then `+N more` to the page of the rest, so
-  the sticky part fits an 800px window. The spend is the last 24 hours and the last 30 days, from the stream, two rows
-  set alike so neither reads as a different kind of figure, the figures right-aligned readouts so they line up at four
-  digits as at one; the 30 days is shown nowhere else but what Fun buys with the lifetime total. The foot sits at the
-  foot of the sticky column, so at the window's foot however long the page; in a window too short for the rest, the top
-  scrolls on its own. The room left between the two groups is one gap, and Sprig's slot (Fun, below).
+  kind in Work's list, not a row; explorations are not in that list yet, so their page is the one way to them there.
+  Each nav item says on hover what its page holds, and each spend window what it covers. What is working is every agent
+  run running, then the worker runs waiting on the operator's answer, each oldest first, a ticket's latest run alone:
+  its state's dot, what it works on, how long it has run (or `waiting on you` in `status-blocked`, the whole row on a
+  question's tint so it shows from across the room), and under it what names it, opening the run's page; at most three,
+  then `+N more` to the page of the rest, so the sticky part fits an 800px window. The spend is the last 24 hours and
+  the last 30 days, from the stream, two rows set alike so neither reads as a different kind of figure, the figures
+  right-aligned readouts so they line up at four digits as at one; the 30 days is shown nowhere else but what Fun buys
+  with the lifetime total. The foot sits at the foot of the sticky column, so at the window's foot however long the
+  page; in a window too short for the rest, the top scrolls on its own. The room left between the two groups is one gap,
+  and Sprig's slot (Fun, below).
 - **Narrower than `lg`, the rail is a strip** (`useRailMode`) of the nav's icons, each named on hover and to a screen
   reader, each count one number on its icon's corner, Attention's in its most severe item's color, since a narrow
   window is under it and a whole rail there left a list too little room. A button atop the strip opens the whole rail,
