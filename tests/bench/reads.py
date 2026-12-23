@@ -68,11 +68,19 @@ def main(root: Path, paths: Sequence[str], match: str, repeat: int, *, plans: bo
     for path in paths or PATHS:
         if match not in path:
             continue
-        cold, warm, size = timed(root, path, repeat)
+        try:
+            cold, warm, size = timed(root, path, repeat)
+        except UnansweredError as e:
+            click.echo(f"| `{path}` | {e} | | |")
+            continue
         click.echo(f"| `{path}` | {cold:,.0f} | {warm:,.0f} | {size / 1000:,.0f} |")
         if plans:
             for line in _plans(root, path):
                 click.echo(line)
+
+
+class UnansweredError(Exception):
+    """The server answered a path with an error."""
 
 
 def timed(root: Path, path: str, repeat: int) -> tuple[float, float, int]:
@@ -91,7 +99,11 @@ def client(root: Path) -> TestClient:
     """A browser of a new server over the workspace at `root`, its clock at the journal's end, signed in to nothing."""
     options = ServeOptions(ui_dir=None, mock_event_seconds=None)
     sessions = Sessions(None, port=options.port, base_path="", hosts=options.hosts)
-    return TestClient(create_app(options, backend(root), sessions), base_url=f"http://127.0.0.1:{options.port}")
+    return TestClient(
+        create_app(options, backend(root), sessions),
+        base_url=f"http://127.0.0.1:{options.port}",
+        raise_server_exceptions=False,
+    )
 
 
 def backend(root: Path) -> Backend:
@@ -122,7 +134,7 @@ def _read(browser: TestClient, path: str) -> tuple[float, int]:
     response = browser.get(path)
     took = (time.perf_counter() - began) * 1000
     if not response.is_success:
-        raise click.ClickException(f"{path}: {response.status_code} {response.text[:300]}")
+        raise UnansweredError(f"answers {response.status_code}")
     return took, len(response.content)
 
 
