@@ -1056,7 +1056,8 @@ def _check_setting(ctx: Context, current: records.Tick, setting: TicketSet) -> _
     _refuse_decided(ctx, current.id, key, "ticket-set")
     # This call is what marks a ticket done (§7's `merged` row), so the guard on `decide`'s `done` holds here too.
     if setting.done and (remains := _work_remains(ctx, current.id, [key])):
-        raise Refused(f"ticket-set refused ({WORK_REMAINS}): {'; '.join(remains)}; the refusal was recorded")
+        recorded = "the refusal was recorded, and nothing else in this setting"
+        raise Refused(f"ticket-set refused ({WORK_REMAINS}): {'; '.join(remains)}; {recorded}")
     reasons = {number: vocab.PassReason(reason) for number, reason in setting.passed.items()}
     passed = _check_cursors(ctx, current.id, key, unit, cursors, passed=reasons) if cursors else []
     return _Checked(setting, unit, unit_phase, passed)
