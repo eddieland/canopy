@@ -5,6 +5,7 @@ code it was in.
 """
 
 import json
+import sys
 import tempfile
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
@@ -15,6 +16,7 @@ from unittest import mock
 import pytest
 
 from canopy.core import db, dead_runs
+from canopy.infra import procs
 from canopy.loop import phases, tick
 from canopy.runs import dispatch, policy
 from canopy.runtime.implementation import Version
@@ -43,6 +45,24 @@ def test_a_live_run_whose_pid_no_tick_recorded_breaks_nothing(settings: Settings
     steps = [Step((FILES,)), Step((Event("tick_dies", ("spawn",)), Event("worker", ("slow",)))), *[Step()] * 4]
     held = machine.play(steps, settings)
     assert held.ok, str(held)
+
+
+def test_a_tick_that_died_as_the_loop_was_paused_breaks_nothing(settings: Settings) -> None:
+    """No tick runs to close it until the loop is resumed."""
+    dies, pauses = Event("tick_dies", ("state",)), Event("pauses")
+    held = machine.play([Step((FILES,)), Step((dies,)), Step((pauses,)), Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_the_command_line_starts() -> None:
+    """In a process of its own: here every module of canopy is imported already, whatever the machine imports first."""
+    ran = procs.SubprocessRunner().run(
+        [sys.executable, "-m", "tests.soak", "--help"],
+        cwd=Path(__file__).parents[2],
+        timeout=60,
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert "--seeds" in ran.stdout
 
 
 def test_a_plan_is_the_same_each_time_it_is_played(settings: Settings) -> None:

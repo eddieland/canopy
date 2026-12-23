@@ -14,8 +14,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
-from canopy.loop import tick
-
 if TYPE_CHECKING:
     from tests.soak.world import DiesAt, Fate, Overseer, World
 
@@ -231,7 +229,6 @@ def disk_low(world: World) -> None:
 @event(3, one_of("gc", "reconcile", "connectors", "state", "overseer", "spawn", "spawn"))
 def tick_dies(world: World, where: DiesAt) -> None:
     """This step's tick is killed `where`: at a step of `tick.Step` by name, or `spawn`."""
-    assert where in set(tick.Step), f"no step of a tick is named {where}"
     world.now.dies_at = where
 
 

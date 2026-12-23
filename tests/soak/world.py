@@ -246,7 +246,8 @@ class World:
 
     @contextlib.contextmanager
     def _dying(self, where: DiesAt) -> Generator[None]:
-        """Until the block ends, the tick is killed `where`, and nothing it would have run after that runs."""
+        """Until the block ends, the tick is killed `where`: nothing it had left to do runs but its `finally`s."""
+        assert where in set(tick.Step), f"no step of a tick is named {where}"
         real_step = tick._step  # noqa: SLF001  (the one seam every step of a tick goes through)
         real_spawn = self.runner.spawn
 
