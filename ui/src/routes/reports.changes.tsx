@@ -10,20 +10,11 @@ import { ReportTable } from '@/components/report-table'
 import type { ReportColumn } from '@/components/report-table'
 import { RunLink } from '@/components/run-link'
 import { TickLink } from '@/components/tick-link'
-import { Hinted, Tipped } from '@/components/tip'
-import { Samples } from '@/components/what-changed'
+import { Tipped } from '@/components/tip'
+import { figureKey, FigureName, Samples } from '@/components/what-changed'
 import { WindowToggle } from '@/components/window-toggle'
 import { counted } from '@/lib/descriptions'
-import {
-    figureHint,
-    figureName,
-    INSIGHT_WINDOWS,
-    insightDays,
-    insightSentence,
-    ofVerdict,
-    quietText,
-    toneOf,
-} from '@/lib/insights'
+import { INSIGHT_WINDOWS, insightDays, insightSentence, ofVerdict, quietText, toneOf } from '@/lib/insights'
 import { dayOf, dayText } from '@/lib/sessions'
 import {
     changeKey,
@@ -217,38 +208,34 @@ function Compared({ report }: { report: ComparisonReport }) {
                 </p>
                 <p>
                     A figure moved when the difference passes a test that holds all of these together to 1 chance in 20
-                    of a false alarm, and is at least 3 points of a share or a fifth of a median.
+                    of a false alarm, and is at least 3 points of a share, a fifth of a median, or twice as many of a
+                    failure seen before. A failure seen only after is not tested, so it is not here.
                 </p>
             </div>
         </div>
     )
 }
 
-// What tells one figure from the rest.
-function figureKey({ metric, kind, reason }: Insight): string {
-    return [metric, kind, reason].join('|')
-}
-
 function figureColumns(report: ComparisonReport): ReportColumn<Insight>[] {
     const after = report.days_after < report.days ? `${counted(report.days_after, 'day')} after` : 'after'
     const sides = [
-        { key: 'before', label: 'before', span: report.before, side: (figure: Insight) => figure.before },
-        { key: 'after', label: after, span: report.after, side: (figure: Insight) => figure.after },
+        { key: 'before' as const, label: 'before', span: report.before },
+        { key: 'after' as const, label: after, span: report.after },
     ]
     return [
         {
             key: 'name',
             kind: 'name',
             label: 'figure',
-            cell: (figure) => <Hinted hint={figureHint(figure)}>{figureName(figure)}</Hinted>,
+            cell: (figure) => <FigureName insight={figure} />,
         },
-        ...sides.map(({ key, label, span, side }): ReportColumn<Insight> => ({
+        ...sides.map(({ key, label, span }): ReportColumn<Insight> => ({
             key,
             kind: 'figure',
             label,
             hint: `What it was read from, ${span.first} to ${span.last}. Click a count for the runs behind it`,
             muted: key === 'before',
-            cell: (figure) => <Samples insight={figure} side={side(figure)} span={span} valued page="Changes" />,
+            cell: (figure) => <Samples insight={figure} side={key} span={span} valued page="Changes" />,
         })),
         {
             key: 'difference',

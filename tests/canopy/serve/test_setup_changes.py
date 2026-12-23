@@ -9,9 +9,9 @@ from typing import Final
 import pytest
 
 from canopy.core import db, records
-from canopy.core.vocab import RunKind
+from canopy.core.vocab import RunKind, RunStatus
 from canopy.serve import setup_changes
-from canopy.serve.insights import Metric
+from canopy.serve.insights import Metric, Verdict
 from canopy.serve.setup_changes import HIDDEN, Change, ChangeKind, SettingChange
 from tests.canopy.helpers import in_zone, present, worker_ran
 
@@ -214,6 +214,23 @@ def test_a_comparison_s_sides_meet_at_the_day_s_first_moment(conn: sqlite3.Conne
     ]
     [ended] = [f for f in found.figures if (f.metric, f.kind) == (Metric.FAILED, None)]
     assert (ended.before.n, ended.after.n, found.days_after) == (len(before), len(after), 7)
+
+
+def test_what_differs_on_each_side_of_the_day_has_moved(conn: sqlite3.Connection) -> None:
+    """Runs of twelve tickets that did well, then of twelve that failed alike: the share moved, tested as ever.
+
+    That failure was in none of the days before, which is counted, not tested, so it is no figure of its own here.
+    """
+    for i in range(12):
+        worker_ran(conn, RunKind.IMPLEMENT, at(4, i), key=f"A-{i}")
+        failed = worker_ran(conn, RunKind.IMPLEMENT, at(11, i), key=f"B-{i}", status=RunStatus.FAILED)
+        noted = json.dumps({"harness": "the push was refused"})
+        records.update(records.Run).set(result_json=noted).where("id = ?", failed).run(conn)
+    found = setup_changes.comparison(conn, NOW, date(2026, 11, 10), 7)
+    moved = [f for f in found.figures if f.verdict is Verdict.MOVED]
+    assert {(f.metric, f.kind) for f in moved} == {(Metric.FAILED, None), (Metric.FAILED, RunKind.IMPLEMENT)}
+    assert [(f.before.hits, f.after.hits, f.good) for f in moved] == [(0, 12, False)] * 2
+    assert Metric.NEW_FAILURE not in {f.metric for f in found.figures}
 
 
 def test_a_day_with_too_few_since_ends_with_today(conn: sqlite3.Connection) -> None:

@@ -56,9 +56,9 @@ def test_an_ended_runs_page_still_names_the_worktrees_it_worked_in(backend: Back
 
 def test_no_such_run_is_a_404_and_a_run_id_is_a_positive_integer(backend: Backend) -> None:
     c = client(None, backend)
-    for path in ("/api/runs/999", "/api/runs/999/transcript", "/api/runs/999/output"):
+    for path in ("/api/runs/99", "/api/runs/99/transcript", "/api/runs/99/output"):
         missing = c.get(path)
-        assert (missing.status_code, missing.json()["detail"]) == (404, "no run 999")
+        assert (missing.status_code, missing.json()["detail"]) == (404, "no run 99")
     assert c.get("/api/runs/0/transcript").status_code == 422
     assert c.get("/api/runs/two").status_code == 422
 

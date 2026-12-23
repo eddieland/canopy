@@ -39,18 +39,18 @@ def test_the_mock_s_log_has_a_change_of_each_kind(backend: Backend) -> None:
     assert [c["at"] for c in report["changes"]] == sorted((c["at"] for c in report["changes"]), reverse=True)
 
 
-def test_resumes_for_ci_rose_around_the_end_of_august_and_what_else_changed_is_beside_it(backend: Backend) -> None:
-    month = compared(backend, at="2026-08-28", days=30)
-    assert (month["picked"], month["days_after"]) == (True, 30)
+def test_a_day_compares_its_figures_and_what_else_changed_is_beside_them(backend: Backend) -> None:
+    month = compared(backend, at="2026-09-14", days=30)
+    assert (month["picked"], month["days_after"]) == (True, 25)
     assert (month["before"], month["after"]) == (
-        {"first": "2026-07-29", "last": "2026-08-27"},
-        {"first": "2026-08-28", "last": "2026-09-26"},
+        {"first": "2026-08-15", "last": "2026-09-13"},
+        {"first": "2026-09-14", "last": "2026-10-08"},
     )
-    [moved] = [f for f in month["figures"] if f["verdict"] == "moved"]
-    assert (moved["metric"], moved["reason"], moved["good"]) == ("resumed", "ci", False)
-    assert [(moved[s]["hits"], moved[s]["n"]) for s in ("before", "after")] == [(0, 11), (20, 51)]
-    assert {f["verdict"] for f in month["figures"]} == {"moved", "steady", "thin"}
-    assert {c["day"] for c in month["changes"]} == {"2026-09-17", "2026-09-24"}
+    [ended] = [f for f in month["figures"] if (f["metric"], f["kind"]) == ("failed", None)]
+    assert [(ended[s]["hits"], ended[s]["n"]) for s in ("before", "after")] == [(1, 30), (4, 37)]
+    assert {f["verdict"] for f in month["figures"]} == {"steady", "thin"}
+    assert "new_failure" not in {f["metric"] for f in month["figures"]}
+    assert month["total"] == len(month["changes"]) == 8
 
 
 def test_with_no_day_it_opens_on_the_newest_change_with_a_fortnight_since(backend: Backend) -> None:
@@ -59,7 +59,7 @@ def test_with_no_day_it_opens_on_the_newest_change_with_a_fortnight_since(backen
 
 
 @pytest.mark.parametrize("days", WINDOWS)
-@pytest.mark.parametrize("at", ["2026-05-13", "2026-08-28", "2026-10-08"])
+@pytest.mark.parametrize("at", ["2026-05-13", "2026-09-14", "2026-10-08"])
 def test_each_figure_opens_exactly_the_runs_it_counted(backend: Backend, at: str, days: int) -> None:
     """Every share's hits and samples, and every median's runs, are the run explorer's total for the same search."""
     c = client(None, backend)
@@ -78,7 +78,6 @@ def test_each_figure_opens_exactly_the_runs_it_counted(backend: Backend, at: str
                     search = {"from": report[name]["first"], "to": report[name]["last"]}
                     search |= {"kind": ",".join(behind["kinds"])} if behind["kinds"] else {}
                     search |= {"status": ",".join(behind["statuses"])} if behind["statuses"] else {}
-                    search |= {"reason": behind["reason"]} if behind["reason"] else {}
                 total = c.get("/api/reports/runs", params=search).json()["total"]
                 assert total == behind["total"], (figure["metric"], figure["kind"], figure["reason"], name)
                 assert total >= count if side["hits"] is None else total == count

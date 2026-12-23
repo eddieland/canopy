@@ -14,7 +14,6 @@ import { costText } from '@/lib/cost-total'
 import { counted } from '@/lib/descriptions'
 import type { EvidenceSearch } from '@/lib/evidence'
 import type { ReportWindow } from '@/lib/report-window'
-import { hoursText } from '@/lib/reports'
 import { THIN_BELOW } from '@/lib/samples'
 import { shareText } from '@/lib/spend'
 
@@ -41,7 +40,7 @@ export function toneOf(insight: Pick<Insight, 'good'>): Tone {
     return insight.good === null ? 'changed' : insight.good ? 'better' : 'worse'
 }
 
-/** What a resume ran for, as a sentence says it after `resumes`. */
+/** What a resume ran for, as a sentence says it after `resumed`. */
 const FOR_REASON: Record<RunReason, string> = {
     ci: 'for CI',
     review: 'for review',
@@ -51,14 +50,17 @@ const FOR_REASON: Record<RunReason, string> = {
     retarget: 'to retarget a PR',
 }
 
-/** What a figure is of, as the table of every figure names it: `resumes for CI`, `resume runs that failed`. */
+/** What a figure is of, as the table of every figure names it: `tickets resumed for CI`, `resume runs that failed`. */
 export function figureName({ metric, kind, reason }: Pick<Insight, 'metric' | 'kind' | 'reason'>): string {
     switch (metric) {
         case 'failed': {
             return `${kind ?? 'worker'} runs that failed`
         }
         case 'resumed': {
-            return reason === null ? 'runs that were resumes' : `resumes ${FOR_REASON[reason]}`
+            return 'runs that were resumes'
+        }
+        case 'resumed_for': {
+            return `tickets resumed ${reason === null ? '' : FOR_REASON[reason]}`.trimEnd()
         }
         case 'one_run': {
             return 'tickets landed in one run'
@@ -75,6 +77,9 @@ export function figureName({ metric, kind, reason }: Pick<Insight, 'metric' | 'k
         case 'new_failure': {
             return 'new failures'
         }
+        case 'known_failure': {
+            return 'a failure seen before'
+        }
         default: {
             return metric satisfies never
         }
@@ -89,7 +94,13 @@ export function figureHint({ metric, kind }: Pick<Insight, 'metric' | 'kind'>): 
             return `The share of ${runs} which failed, as Health counts them`
         }
         case 'resumed': {
-            return 'The share of the implement and resume runs that started in the days, by why each resume ran'
+            return 'The share of the implement and resume runs that started in the days which were resumes'
+        }
+        case 'resumed_for': {
+            return (
+                'The share of the tickets that landed in the days which needed at least one resume for it before ' +
+                'they landed'
+            )
         }
         case 'one_run': {
             return 'The share of the tickets that landed in the days whose first implement needed no resume'
@@ -111,9 +122,12 @@ export function figureHint({ metric, kind }: Pick<Insight, 'metric' | 'kind'>): 
         }
         case 'new_failure': {
             return (
-                'Failures of worker and plan runs that the harness explained alike, at least 3 in the days and none ' +
-                'in the days before'
+                'Failures of worker and plan runs that the harness explained alike, on at least 3 tickets in the ' +
+                'days and none in the days before. Counted, not tested'
             )
+        }
+        case 'known_failure': {
+            return 'The share of the worker and plan runs that ended which failed as the harness explained alike'
         }
         default: {
             return metric satisfies never
@@ -121,11 +135,15 @@ export function figureHint({ metric, kind }: Pick<Insight, 'metric' | 'kind'>): 
     }
 }
 
-/** A side's figure in its unit: `35%`, `$1.24`, `4.0d`; undefined where it has too few samples, or counts alone. */
+/**
+ * A side's figure in its unit: `35%`, `$1.24`, `4.0d`; undefined where it has too few samples, or counts alone. Both
+ * sides of a span of time are in one unit, so the two compare at a glance.
+ */
 export function valueText(
-    { metric }: Pick<Insight, 'metric'>,
-    { value }: Pick<InsightSide, 'value'>,
+    { metric, before, after }: Pick<Insight, 'metric'> & Record<'before' | 'after', Pick<InsightSide, 'value'>>,
+    side: 'before' | 'after',
 ): string | undefined {
+    const { value } = side === 'before' ? before : after
     if (value === null) {
         return undefined
     }
@@ -135,12 +153,14 @@ export function valueText(
         }
         case 'time_to_land':
         case 'answer_wait': {
-            return hoursText(value)
+            return spanText(value, unitOf(before.value, after.value))
         }
         case 'failed':
         case 'resumed':
+        case 'resumed_for':
         case 'one_run':
-        case 'new_failure': {
+        case 'new_failure':
+        case 'known_failure': {
             return shareText(value)
         }
         default: {
@@ -149,9 +169,33 @@ export function valueText(
     }
 }
 
+export type Unit = 'm' | 'h' | 'd'
+
+const UNIT_HOURS: Record<Unit, number> = { m: 1 / 60, h: 1, d: 24 }
+
+/**
+ * The unit two spans in hours are both told in: the longer one's own, as `hoursText` picks it, or the next smaller
+ * where the shorter would read as none of it.
+ */
+export function unitOf(...spans: (number | null)[]): Unit {
+    const hours = spans.filter((span) => span !== null)
+    const longest = Math.max(...hours)
+    const shortest = Math.min(...hours)
+    const none = (unit: Unit) => shortest > 0 && shortest / UNIT_HOURS[unit] < 0.05
+    if (longest >= 48 && !none('d')) {
+        return 'd'
+    }
+    return longest >= 1 && !none('h') ? 'h' : 'm'
+}
+
+/** A span of `hours` in `unit`: `4.0d`. */
+export function spanText(hours: number, unit: Unit): string {
+    return `${(hours / UNIT_HOURS[unit]).toFixed(unit === 'm' ? 0 : 1)}${unit}`
+}
+
 /**
  * What moved, in one sentence: which way, to what, and from what over the days before, the day counts named once.
- * `Resumes for CI rose to 35% of runs in 30 days, from 6% in the 120 before.`
+ * `Tickets resumed for CI rose to 60% in 30 days, from 13% in the 120 before.`
  */
 export function insightSentence(insight: Insight, report: Pick<InsightsReport, 'days' | 'before'>): string {
     const now = `in ${counted(report.days, 'day')}`
@@ -159,8 +203,14 @@ export function insightSentence(insight: Insight, report: Pick<InsightsReport, '
     if (insight.metric === 'new_failure') {
         return `A new failure, ${insight.after.hits ?? 0} times ${now} and never ${before}`
     }
-    const to = valueText(insight, insight.after) ?? ''
-    const from = valueText(insight, insight.before) ?? ''
+    if (insight.metric === 'known_failure') {
+        const [was, is] = [insight.before.hits ?? 0, insight.after.hits ?? 0]
+        return is === 0
+            ? `A failure seen before did not come ${now}, after ${counted(was, 'time')} ${before}`
+            : `A failure seen before came ${counted(is, 'time')} ${now}, and ${was} ${before}`
+    }
+    const to = valueText(insight, 'after') ?? ''
+    const from = valueText(insight, 'before') ?? ''
     return `${moved(insight)} ${to} ${now}, from ${from} ${before}`
 }
 
@@ -182,10 +232,12 @@ function moved(insight: Insight): string {
             return `Tickets landed in one run ${to}`
         }
         case 'resumed': {
-            return `${capital(insight.reason === null ? 'resumes' : figureName(insight))}, as a share of runs, ${to}`
+            return `Resumes, as a share of runs, ${to}`
         }
         case 'failed':
-        case 'new_failure': {
+        case 'resumed_for':
+        case 'new_failure':
+        case 'known_failure': {
             return `${capital(figureName(insight))} ${to}`
         }
         default: {
@@ -236,6 +288,7 @@ export function spanDays(span: InsightSpan): number {
 export function sampleNoun({ metric }: Pick<Insight, 'metric'>): string {
     switch (metric) {
         case 'one_run':
+        case 'resumed_for':
         case 'cost_to_land':
         case 'time_to_land': {
             return 'ticket'
@@ -245,7 +298,8 @@ export function sampleNoun({ metric }: Pick<Insight, 'metric'>): string {
         }
         case 'failed':
         case 'resumed':
-        case 'new_failure': {
+        case 'new_failure':
+        case 'known_failure': {
             return 'run'
         }
         default: {
@@ -277,7 +331,6 @@ export function insightEvidence(behind: InsightRuns | null, span: InsightSpan): 
         to: span.last,
         kind: behind.kinds.length === 0 ? undefined : behind.kinds,
         status: behind.statuses.length === 0 ? undefined : behind.statuses,
-        reason: behind.reason ?? undefined,
     }
 }
 
@@ -296,7 +349,7 @@ export interface InsightPage {
 
 /** The report with the detail behind a figure; undefined where this page, or none, has it. */
 export function detailPage({ metric, reason }: Pick<Insight, 'metric' | 'reason'>): InsightPage | undefined {
-    if (metric === 'failed' || metric === 'new_failure') {
+    if (metric === 'failed' || metric === 'new_failure' || metric === 'known_failure') {
         return { to: '/reports/health', label: 'Health' }
     }
     if (metric === 'cost_to_land') {

@@ -743,20 +743,21 @@ their figures don't open here. It isn't in the nav either: you get to it by doub
 ## What changed
 
 The first thing on [Reports](/reports) is the panel that has already read the rest for you. It takes the last 7, 14,
-or 30 days, sets them against the four times as many days before, and says what is different, in sentences: `Resumes
-for CI, as a share of runs, rose to 35% in 30 days, from 6% in the 120 before`. The surest come first, six at most
-until you press `show all`. Each says whether that is **better** or **worse**, or just **changed** where it's yours to
-say, as with what a ticket costs, and what a reply sends back.
+or 30 days, sets them against the four times as many days before, and says what is different, in sentences: `Tickets
+resumed for CI rose to 67% in 30 days, from 17% in the 120 before`. The surest come first, six at most until
+you press `show all`. Each says whether that is **better** or **worse**, or just **changed** where it's yours to say,
+as with what a ticket costs, and what a reply sends back.
 
 The counts beside a sentence open [the runs behind them](#the-runs-behind-a-figure), for either side. Where more than
 500 runs would have to be named one by one, it opens the latest 500, and says so. **More on** opens the report with
 the detail.
 
-It reads the share of worker and plan runs that failed, all together and by kind; the share of runs that were resumes,
-and for what; the tickets that landed in one run; what a landed ticket cost, and how long it took to merge; how long a
-worker's question waited for your answer; and any failure the harness explained that turned up at least three times
-and never in the days before. A run counts on the day it started, a landed ticket on the day it landed, and a question
-on the day you answered it.
+It reads the share of worker and plan runs that failed, all together and by kind; the share of runs that were resumes;
+the tickets that landed in one run, and those that needed a resume for CI, for review, or for each other reason; what
+a landed ticket cost, and how long it took to merge; and how long a worker's question waited for your answer. Then the
+failures the harness explained, those it put the same way counted as one: a **new** one, and one seen before that
+comes far more often, or stopped. A run counts on the day it started, a landed ticket on the day it landed, and a
+question on the day you answered it.
 
 Mostly, it should say **nothing moved**, because mostly nothing has. To make the list, a difference has to:
 
@@ -764,12 +765,14 @@ Mostly, it should say **nothing moved**, because mostly nothing has. To make the
 - be bigger than chance would make it. The figures are held together to 1 chance in 20 of a false alarm, not each, or
   a panel that checks a dozen would find something every other week. One ticket that failed eight times counts as one
   ticket's trouble, not eight signs of a trend.
-- be big enough to care: 3 points of a share, or a fifth of a median.
+- be big enough to care: 3 points of a share, a fifth of a median, or twice as many of a failure.
 
-A new failure is counted rather than tested: it was there three times, and before that it wasn't.
+A **new** failure is counted rather than tested, so it's outside that 1 in 20. It makes the list by turning up on at
+least 3 tickets, and never in the days before, when there were at least as many runs to turn up in. That's a fact, not
+proof: a failure that was always rare may just have had its bad month.
 
 Until you pick, it reads the shortest of the three windows that has enough to say something, so a quiet workspace
-opens on 30 days. **Show 14 figures checked** has every figure it read, moved or not. It tells you what is different,
+opens on 30 days. **Show 15 figures checked** has every figure it read, moved or not. It tells you what is different,
 never why: the days your resumes doubled may be the days CI broke, or the days you were on holiday. It has no way to
 know.
 
@@ -780,7 +783,8 @@ what else changed on Tuesday, and better than what?
 
 It sets the 7, 14, or 30 days before a day against as many from that day on, and compares the figures of [What
 changed](#what-changed) by the same rules: 10 samples on both sides, a difference bigger than chance would make it,
-and big enough to care. The top right holds the day and the window. Until you pick a day, it's the newest change with
+and big enough to care. A failure that only turned up after isn't among them, since those are counted, not tested. The
+top right holds the day and the window. Until you pick a day, it's the newest change with
 that many days behind it, since yesterday's change has nothing to show for itself yet. Pick one all the same and the
 page says how many days it has so far.
 

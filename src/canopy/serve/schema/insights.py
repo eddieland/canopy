@@ -14,13 +14,26 @@ from canopy.serve.schema import Model
 from canopy.serve.schema.evidence import RunReason, WorkerRunKind, WorkerRunStatus
 
 type InsightMetric = Annotated[
-    Literal["failed", "resumed", "one_run", "cost_to_land", "time_to_land", "answer_wait", "new_failure"],
+    Literal[
+        "failed",
+        "resumed",
+        "resumed_for",
+        "one_run",
+        "cost_to_land",
+        "time_to_land",
+        "answer_wait",
+        "new_failure",
+        "known_failure",
+    ],
     Field(
         description="What a figure is of: the share of runs that `failed`, of those that ended; the share of the "
-        "implement and resume runs that were `resumed` work; the share of landed tickets that took `one_run`; the "
-        "median `cost_to_land` of a ticket, in US dollars, and its median `time_to_land` from its first worker run, "
-        "in hours; the median `answer_wait` of a worker's question for the operator, in hours; and a `new_failure`, "
-        "one the harness explained alike in several runs and in none of the days before.",
+        "implement and resume runs that were `resumed` work; the share of landed tickets `resumed_for` "
+        "one reason at least once before they landed, and of those that took `one_run`; the median "
+        "`cost_to_land` of a ticket, in US dollars, and its median `time_to_land` from its first worker "
+        "run, in hours; the median `answer_wait` of a worker's question for the operator, in hours; a "
+        "`new_failure`, one the harness explained alike on several tickets and in none of the days "
+        "before, which is counted and not tested; and a `known_failure`, one seen before, as a share of "
+        "the runs that ended.",
     ),
 ]
 type InsightVerdict = Annotated[
@@ -47,8 +60,6 @@ class InsightRuns(Model):
     """Only these kinds; every kind when empty."""
     statuses: list[WorkerRunStatus] = []
     """Only these statuses; every status when empty."""
-    reason: RunReason | None = None
-    """Only the resumes that ran for it."""
 
 
 class InsightSide(Model):
@@ -76,11 +87,11 @@ class Insight(Model):
     kind: WorkerRunKind | None = None
     """The kind of run a `failed` figure is of; None for every worker's."""
     reason: RunReason | None = None
-    """The reason a `resumed` figure is of; None for any."""
+    """The reason a `resumed_for` figure is of; None for any other metric."""
     status: WorkerRunStatus | None = None
-    """How the runs of a new failure ended."""
+    """How the runs of a new or a known failure ended."""
     note: str | None = None
-    """What the harness said of the latest run of a new failure. Text, never HTML."""
+    """What the harness said of the latest run of a new or a known failure. Text, never HTML."""
     good: bool | None = None
     """Whether it moved the better way; None where it did not move, or neither way is better."""
     score: float

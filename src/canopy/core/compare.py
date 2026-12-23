@@ -12,7 +12,8 @@ difference has to pass to be said, in plain arithmetic on what the caller read: 
 
 A report asks this of many figures at once, and at 95% one in twenty that never moved would pass. So `sure` holds the
 whole set of them to one 5% (Holm's step-down): in a window where nothing changed, the odds that a report says anything
-moved are at most one in twenty, however its figures depend on each other.
+moved are at most one in twenty, however its figures depend on each other. That is of the figures tested: what a report
+only counts, such as a failure it had never seen before, is outside it, and has to say so where it is shown.
 """
 
 from __future__ import annotations

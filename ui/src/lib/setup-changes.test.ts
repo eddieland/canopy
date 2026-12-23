@@ -70,6 +70,8 @@ describe('differenceText', () => {
         expect(differenceText({ metric: 'failed', before: side(0.35), after: side(0.06) })).toBe('−29 pts')
         expect(differenceText({ metric: 'cost_to_land', before: side(3), after: side(1.2) })).toBe('−$1.80, −60%')
         expect(differenceText({ metric: 'answer_wait', before: side(2), after: side(5) })).toBe('+3.0h, +150%')
+        // In the unit both sides are told in, 4.0d and 3.0d, not the difference's own.
+        expect(differenceText({ metric: 'time_to_land', before: side(96), after: side(72) })).toBe('−1.0d, −25%')
     })
 
     it('says no percent of nothing, and that the same is the same', () => {

@@ -1,10 +1,11 @@
 """What changed: the last days' figures against the four times as many days before them (DESIGN §11).
 
 Reads only, and says only what a difference proves. Every figure here is one another report has too, read for two
-windows of whole local days that meet: how worker and plan runs ended, as `canopy health` counts them, why resumes ran,
-what each landed ticket took, as the months count it, how long a worker's question waited on the operator, and the
-failures the harness explained alike. Each is tested (`canopy.core.compare`), every one of them together, so a panel
-that reads them all does not find something in every quiet week. A figure of too few samples on either side is `thin`,
+windows of whole local days that meet: how worker and plan runs ended, as `canopy health` counts them, what each landed
+ticket took, as the months count it, and what it was sent back for, how long a worker's question waited on the operator,
+and the failures the harness explained alike. Each is tested (`canopy.core.compare`), every one of them together, so a
+panel that reads them all does not find something in every quiet week; a new failure alone is counted instead, by a
+stricter rule than how often it came. A figure of too few samples on either side is `thin`,
 and one that moved less than the tests ask for is `steady`: only a `moved` one is worth a sentence.
 
 Beside each side's figure are the runs it was read from, as the run explorer finds them (`canopy.core.evidence`): by
@@ -13,9 +14,10 @@ the filters it counted by where filters say exactly which, and by id where they 
 
 from __future__ import annotations
 
+import json
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from enum import StrEnum
@@ -28,6 +30,7 @@ from canopy.serve import monthly
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Collection, Iterable, Mapping, Sequence
+    from collections.abc import Set as AbstractSet
     from datetime import date, datetime
 
     from canopy.core.compare import Tally
@@ -37,11 +40,12 @@ if TYPE_CHECKING:
 WINDOWS: Final = (7, 14, 30)
 #: How many times as long the days before are: four weeks for a week, so what is usual is read from more than one.
 BEFORE: Final = 4
-#: How often a failure has to be seen in the window to be new: once is a bad run, and twice is a coincidence.
-SIGNATURE_RUNS: Final = 3
+#: On how many tickets a failure has to be seen in the window to be new: one is that ticket's, and two a coincidence.
+SIGNATURE_TICKETS: Final = 3
 #: The kinds of run the health report counts as workers', and of those, a worker's attempts at a ticket's code.
 WORKER_KINDS: Final = tuple(k for k in RunKind if k not in {RunKind.PLAN, RunKind.NEEDS_PLAN})
 WORK_KINDS: Final = (RunKind.IMPLEMENT, RunKind.FIX_CI, RunKind.RESUME)
+_RESUMES: Final = (RunKind.FIX_CI, RunKind.RESUME)
 #: The kinds whose failures are a figure of their own beside the workers' together: those canopy still dispatches.
 _KINDS_ALONE: Final = (RunKind.IMPLEMENT, RunKind.RESUME, RunKind.PLAN, RunKind.FEEDBACK_PLAN)
 FAILED: Final = tuple(s for s in RunStatus if s in spend.FAILED["workers"])
@@ -55,6 +59,11 @@ _VARIES: Final = (
     (re.compile(r"\b(?=[0-9a-f-]*\d)[0-9a-f]{7,}(?:-[0-9a-f]{4,})*\b"), "<id>"),
     (re.compile(r"\d+(?:[.,:]\d+)*"), "<n>"),
 )
+#: How many runs of both sides together a failure seen before has to have ended for it to be tested: chosen by its
+#: total, not by how often it came of late, so that being picked says nothing of which way it moved.
+KNOWN_RUNS: Final = 5
+#: How many times as often a failure seen before has to come, or as rarely, to matter: a share of all runs, it is small.
+_FAILURE_CHANGE: Final = 2
 #: What a failure's note is cut to, as the health report cuts one.
 _NOTE_LIMIT: Final = 300
 
@@ -64,8 +73,11 @@ class Metric(StrEnum):
 
     #: The share of runs that ended which failed, of the workers' or of one kind.
     FAILED = "failed"
-    #: The share of a worker's attempts at a ticket's code that were resumes, for any reason or for one.
+    #: The share of a worker's attempts at a ticket's code that were resumes, for any reason.
     RESUMED = "resumed"
+    #: The share of landed tickets that needed a resume for one reason before they landed, however many it took. Of
+    #: tickets and not of runs: as a share of runs, more resumes for one reason are fewer for each other.
+    RESUMED_FOR = "resumed_for"
     #: The share of landed tickets that took one worker run.
     ONE_RUN = "one_run"
     #: What a landed ticket cost, the median.
@@ -74,8 +86,10 @@ class Metric(StrEnum):
     TIME_TO_LAND = "time_to_land"
     #: How long a worker's question waited for the operator's answer, the median.
     ANSWER_WAIT = "answer_wait"
-    #: Failures the harness explained alike, none of them in the days before.
+    #: Failures the harness explained alike, on several tickets and none of them in the days before.
     NEW_FAILURE = "new_failure"
+    #: The share of runs that ended which failed as the harness explained alike, one seen in the days before.
+    KNOWN_FAILURE = "known_failure"
 
 
 class Verdict(StrEnum):
@@ -111,7 +125,6 @@ class Behind:
     ids: Sequence[int] | None = None
     kinds: Sequence[RunKind] = ()
     statuses: Sequence[RunStatus] = ()
-    reason: ResumeReason | None = None
 
 
 @dataclass(frozen=True)
@@ -238,7 +251,7 @@ def compared(
         *_from_runs(conn, before, after),
         *_from_landed(conn, before, after),
         _answer_wait(conn, before, after),
-        *(_new_failures(conn, before, after) if new_failures else ()),
+        *(f for f in _failures(conn, before, after) if new_failures or f.metric is not Metric.NEW_FAILURE),
     ]
     # A kind or a reason with no run on either side is nothing to compare, such as plans where the policy asks for none.
     drawn = [f for f in drawn if (f.kind is None and f.reason is None) or _seen(f)]
@@ -268,7 +281,7 @@ def _changes(conn: sqlite3.Connection, now: datetime, days: int) -> Changes:
 
 
 def _seen(figure: Figure) -> bool:
-    if figure.metric is Metric.RESUMED:
+    if figure.metric is Metric.RESUMED_FOR:
         return bool(figure.before.hits or figure.after.hits)
     return bool(figure.before.n or figure.after.n)
 
@@ -276,7 +289,7 @@ def _seen(figure: Figure) -> bool:
 # Every figure's verdict: those of enough samples are tested as one set, a new failure aside, which is counted and not
 # inferred, so it spends none of the odds the rest share.
 def _judged(drawn: Sequence[Figure]) -> list[Figure]:
-    thin = [samples.thin(f.before.n) or samples.thin(f.after.n) for f in drawn]
+    thin = [_too_few(f) for f in drawn]
     tested = [i for i, f in enumerate(drawn) if not thin[i] and f.metric is not Metric.NEW_FAILURE]
     passed = dict(zip(tested, compare.sure([drawn[i].p for i in tested]), strict=True))
     return [
@@ -286,6 +299,13 @@ def _judged(drawn: Sequence[Figure]) -> list[Figure]:
         )
         for i, f in enumerate(drawn)
     ]
+
+
+# Whether a side has too few samples to say anything of. Of a new failure, also whether fewer runs ended before the
+# window than in it: having none in fewer runs than it now came in says little of whether it is new.
+def _too_few(figure: Figure) -> bool:
+    before, after = figure.before.n, figure.after.n
+    return samples.thin(before) or samples.thin(after) or (figure.metric is Metric.NEW_FAILURE and before < after)
 
 
 # A share's figure from its two tallies, each side's runs named by `of` it and by those `counted` in it.
@@ -369,28 +389,14 @@ class _TicketRuns(records.View):
     failed: int
 
 
-@dataclass(frozen=True)
-class _TicketReason(records.View):
-    """One ticket's runs in a window that ran for one reason."""
-
-    ticket_key: str
-    reason: ResumeReason
-    runs: int
-
-
-# How runs ended, and why resumes ran, each a share of runs whose clusters are tickets.
+# How runs ended, and how many of them were resumes, each a share of runs whose clusters are tickets.
 def _from_runs(conn: sqlite3.Connection, before: Span, after: Span) -> Iterable[Figure]:
     runs = [_ticket_runs(conn, span) for span in (before, after)]
     for kind in (None, *_KINDS_ALONE):
         kinds = WORKER_KINDS if kind is None else (kind,)
         sides = [_failed(side, kinds) for side in runs]
         yield _share(Metric.FAILED, *sides, lower_better=True, kind=kind)
-    reasons = [_ticket_reasons(conn, span) for span in (before, after)]
-    for reason in (None, *ResumeReason):
-        sides = [_resumed(side, why, reason) for side, why in zip(runs, reasons, strict=True)]
-        # What a person said, or a blocker's merge, sends a resume that says nothing against the run before it.
-        neither = reason in {ResumeReason.REPLY, ResumeReason.RETARGET}
-        yield _share(Metric.RESUMED, *sides, lower_better=None if neither else True, reason=reason)
+    yield _share(Metric.RESUMED, *[_resumed(side) for side in runs], lower_better=True)
 
 
 def _ticket_runs(conn: sqlite3.Connection, span: Span) -> list[_TicketRuns]:
@@ -422,43 +428,15 @@ def _failed(runs: Iterable[_TicketRuns], kinds: Collection[RunKind]) -> tuple[Ta
     )
 
 
-# Each ticket's runs by reason. A retired `fix-ci` run is a resume for `ci`, as the run explorer finds it, and is
-# counted here from its kind, whatever reasons it names.
-def _ticket_reasons(conn: sqlite3.Connection, span: Span) -> Mapping[ResumeReason, Mapping[str, int]]:
-    named = (
-        records.view(_TicketReason, "r.ticket_key, w.reason, count(*) AS runs")
-        .from_("runs r CROSS JOIN run_reasons w ON w.run_id = r.id")
-        .where("r.started_at >= ? AND r.started_at < ?", span.since, span.until)
-        .where_in("r.kind", WORK_KINDS)
-        .where("NOT (r.kind = ? AND w.reason = ?)", RunKind.FIX_CI, ResumeReason.CI)
-        .group_by("r.ticket_key, w.reason")
-    )
-    found: dict[ResumeReason, dict[str, int]] = defaultdict(dict)
-    for row in named.all(conn):
-        found[row.reason][row.ticket_key] = row.runs
-    return found
-
-
-# The share of the window's attempts at tickets' code that were resumes, for `reason` or for any.
-def _resumed(
-    runs: Iterable[_TicketRuns],
-    reasons: Mapping[ResumeReason, Mapping[str, int]],
-    reason: ResumeReason | None,
-) -> tuple[Tally, Behind, Behind]:
-    sizes: dict[str, int] = defaultdict(int)
-    hits: dict[str, int] = defaultdict(int)
-    if reason is not None:
-        hits.update(reasons.get(reason, {}))
+# The share of the window's attempts at tickets' code that were resumes.
+def _resumed(runs: Iterable[_TicketRuns]) -> tuple[Tally, Behind, Behind]:
+    clusters: dict[str, tuple[int, int]] = {}
     for of in runs:
         if of.kind in WORK_KINDS:
-            sizes[of.ticket_key] += of.runs
-        if (of.kind is RunKind.FIX_CI and reason in {None, ResumeReason.CI}) or (
-            of.kind is RunKind.RESUME and reason is None
-        ):
-            hits[of.ticket_key] += of.runs
-    tally = compare.tally((hits[key], size) for key, size in sizes.items())
-    counted = (RunKind.FIX_CI, RunKind.RESUME) if reason is None else WORK_KINDS
-    return tally, Behind(tally.hits, kinds=counted, reason=reason), Behind(tally.n, kinds=WORK_KINDS)
+            hits, size = clusters.get(of.ticket_key, (0, 0))
+            clusters[of.ticket_key] = hits + (of.runs if of.kind in _RESUMES else 0), size + of.runs
+    tally = compare.tally(clusters.values())
+    return tally, Behind(tally.hits, kinds=_RESUMES), Behind(tally.n, kinds=WORK_KINDS)
 
 
 # What each ticket that landed took, by the window it landed in.
@@ -467,6 +445,16 @@ def _from_landed(conn: sqlite3.Connection, before: Span, after: Span) -> Iterabl
     found = monthly.landed_in(conn, before.since, after.until)
     sides = [[t for t in found if t.landed_at < after.since], [t for t in found if t.landed_at >= after.since]]
     yield _share(Metric.ONE_RUN, *[_first_pass(side) for side in sides], lower_better=False)
+    why = _reasons(conn, [run for t in found for run in t.work_run_ids])
+    for reason in ResumeReason:
+        # What a person said, or a blocker's merge, sends a resume that says nothing against the run before it.
+        neither = reason in {ResumeReason.REPLY, ResumeReason.RETARGET}
+        yield _share(
+            Metric.RESUMED_FOR,
+            *[_resumed_for(side, why.get(reason, frozenset())) for side in sides],
+            lower_better=None if neither else True,
+            reason=reason,
+        )
     yield _median(
         Metric.COST_TO_LAND,
         *[[(t.cost_usd, t.run_ids) for t in side if t.cost_usd is not None] for side in sides],
@@ -487,6 +475,42 @@ def _first_pass(landed: Iterable[Landed]) -> tuple[Tally, Behind, Behind]:
     return (
         compare.tally((int(len(runs) == 1), 1) for runs in worked),
         _named(runs[0] for runs in alone) or none,
+        _named(runs[0] for runs in worked) or none,
+    )
+
+
+@dataclass(frozen=True)
+class _RunReason(records.View):
+    """One worker run, and one reason it ran for; None for a run of none."""
+
+    id: int
+    kind: RunKind
+    reason: ResumeReason | None
+
+
+# Which of `runs` ran for each reason. A retired `fix-ci` run is a resume for `ci`, as the run explorer finds it.
+def _reasons(conn: sqlite3.Connection, runs: Sequence[int]) -> Mapping[ResumeReason, AbstractSet[int]]:
+    named = records.view(_RunReason, "r.id, r.kind, w.reason").from_(
+        "json_each(?) j CROSS JOIN runs r ON r.id = j.value LEFT JOIN run_reasons w ON w.run_id = r.id",
+        json.dumps(runs),
+    )
+    found: dict[ResumeReason, set[int]] = defaultdict(set)
+    for run in named.all(conn):
+        if run.reason is not None:
+            found[run.reason].add(run.id)
+        if run.kind is RunKind.FIX_CI:
+            found[ResumeReason.CI].add(run.id)
+    return found
+
+
+# Each ticket is one run here too: its first worker run, and, of one resumed for the reason, its first resume for it.
+def _resumed_for(landed: Iterable[Landed], why: AbstractSet[int]) -> tuple[Tally, Behind, Behind]:
+    worked = [t.work_run_ids for t in landed if t.work_run_ids]
+    sent = [next((run for run in runs if run in why), None) for runs in worked]
+    none = Behind(0, ids=())
+    return (
+        compare.tally((int(run is not None), 1) for run in sent),
+        _named(run for run in sent if run is not None) or none,
         _named(runs[0] for runs in worked) or none,
     )
 
@@ -542,36 +566,79 @@ class _Failure(records.View):
     """One worker or plan run that failed, with its stored result."""
 
     id: int
+    ticket_key: str
     status: RunStatus
     result_json: str | None
 
 
-# Each failure the harness explained that the window has at least `SIGNATURE_RUNS` of and the days before have none of.
+@dataclass(frozen=True)
+class _Noted:
+    """One failed run the harness explained: which, on what ticket, and its note as it was written."""
+
+    id: int
+    ticket_key: str
+    note: str
+
+
+# Each failure the harness explained: how much more or less often one seen before came, tested as every share is, and
+# each new one, counted and not tested: the days before have none of it, and the window has it on at least
+# `SIGNATURE_TICKETS` tickets, since one ticket fails the same way over again.
 # An agent's own words are left out, as the health report's causes leave them: no two of them are alike.
-def _new_failures(conn: sqlite3.Connection, before: Span, after: Span) -> Iterable[Figure]:
+def _failures(conn: sqlite3.Connection, before: Span, after: Span) -> Iterable[Figure]:
     was, now = _signatures(conn, before), _signatures(conn, after)
-    n, m = _ended(conn, before), _ended(conn, after)
+    ended = [_ended(conn, span) for span in (before, after)]
+    n, m = (sum(side.values()) for side in ended)
     sides = [Side(n=count, of=Behind(count, statuses=ENDED) if count else None, hits=0) for count in (n, m)]
-    new = {key: runs for key, runs in now.items() if len(runs) >= SIGNATURE_RUNS and key not in was}
-    if samples.thin(n) or samples.thin(m) or not new:
-        yield Figure(metric=Metric.NEW_FAILURE, before=sides[0], after=sides[1], lower_better=True)
+    for key, earlier in was.items():
+        lately = now.get(key, ())
+        if len(earlier) + len(lately) >= KNOWN_RUNS:
+            yield _known_failure(earlier, lately, ended, key[0])
+    none = Figure(metric=Metric.NEW_FAILURE, before=sides[0], after=sides[1], lower_better=True)
+    new = {
+        key: runs
+        for key, runs in now.items()
+        if key not in was and len({run.ticket_key for run in runs}) >= SIGNATURE_TICKETS
+    }
+    if _too_few(none) or not new:
+        yield none
         return
     for (status, _), runs in new.items():
-        ids = [run for run, _ in runs]
         yield Figure(
             metric=Metric.NEW_FAILURE,
             before=sides[0],
-            after=replace(sides[1], hits=len(ids), counted=_named(ids)),
+            after=replace(sides[1], hits=len(runs), counted=_named(run.id for run in runs)),
             lower_better=True,
             status=status,
-            note=runs[-1][1],
-            p=compare.fisher(0, n, len(ids), m),
+            note=runs[-1].note,
+            p=compare.fisher(0, n, len(runs), m),
             enough=True,
         )
 
 
-# The window's failures by status and signature, each run with its note as it was written, the earliest first.
-def _signatures(conn: sqlite3.Connection, span: Span) -> Mapping[tuple[RunStatus, str], Sequence[tuple[int, str]]]:
+# A failure seen before, as a share of the runs that ended on each side: how often it came, by ticket.
+def _known_failure(
+    before: Sequence[_Noted],
+    after: Sequence[_Noted],
+    ended: Sequence[Mapping[str, int]],
+    status: RunStatus,
+) -> Figure:
+    sides: list[tuple[Tally, Behind, Behind]] = []
+    for runs, sizes in zip((before, after), ended, strict=True):
+        hits = Counter(run.ticket_key for run in runs)
+        tally = compare.tally((hits[key], size) for key, size in sizes.items())
+        ids = sorted(run.id for run in runs)
+        sides.append((tally, Behind(len(ids), ids=ids), Behind(tally.n, statuses=ENDED)))
+    was, now = (tally.share or 0 for tally, _, _ in sides)
+    return replace(
+        _share(Metric.KNOWN_FAILURE, *sides, lower_better=True),
+        status=status,
+        note=(after or before)[-1].note,
+        enough=max(was, now) >= _FAILURE_CHANGE * min(was, now),
+    )
+
+
+# The window's failures by status and signature, the earliest run first.
+def _signatures(conn: sqlite3.Connection, span: Span) -> Mapping[tuple[RunStatus, str], Sequence[_Noted]]:
     failed = (
         records.view(_Failure)
         .from_("runs")
@@ -579,18 +646,28 @@ def _signatures(conn: sqlite3.Connection, span: Span) -> Mapping[tuple[RunStatus
         .where_in("status", FAILED)
         .order_by("started_at, id")
     )
-    found: dict[tuple[RunStatus, str], list[tuple[int, str]]] = defaultdict(list)
+    found: dict[tuple[RunStatus, str], list[_Noted]] = defaultdict(list)
     for run in failed.all(conn):
         note = contract.stored_object(run.result_json).get("harness")
         if isinstance(note, str) and (line := contract.cut(" ".join(note.split()), _NOTE_LIMIT)):
-            found[run.status, signature(line)].append((run.id, line))
+            found[run.status, signature(line)].append(_Noted(run.id, run.ticket_key, line))
     return found
 
 
-# How many worker and plan runs of the window ended: what a failure is counted among.
-def _ended(conn: sqlite3.Connection, span: Span) -> int:
-    return (
-        records.select(records.Run)
+@dataclass(frozen=True)
+class _TicketEnded(records.View):
+    """How many of one ticket's worker and plan runs that started in a window ended."""
+
+    ticket_key: str
+    ended: int
+
+
+# Each ticket's worker and plan runs of the window that ended: what a failure is counted among.
+def _ended(conn: sqlite3.Connection, span: Span) -> Mapping[str, int]:
+    counted = (
+        records.view(_TicketEnded, "ticket_key, count(*) AS ended")
+        .from_("runs")
         .where("started_at >= ? AND started_at < ? AND status != 'running'", span.since, span.until)
-        .count(conn)
+        .group_by("ticket_key")
     )
+    return {row.ticket_key: row.ended for row in counted.all(conn)}

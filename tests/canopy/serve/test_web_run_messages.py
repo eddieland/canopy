@@ -95,8 +95,8 @@ def test_a_message_to_a_run_that_ended_is_refused_naming_its_tickets_reply(backe
     said = refused(c.post("/api/runs/39/messages", json=MESSAGE, headers=headers))
     assert said.startswith("ended: run:39 has ended")
     assert "`canopy reply ABC-" in said
-    missing = refused(c.post("/api/runs/999/messages", json=MESSAGE, headers=headers))
-    assert missing == "unknown: canopy has no record of run:999"
+    missing = refused(c.post("/api/runs/99/messages", json=MESSAGE, headers=headers))
+    assert missing == "unknown: canopy has no record of run:99"
     with backend.open() as ctx:
         assert run_inbox.sent_to(ctx.conn, "runs", 39) == []
 
@@ -193,7 +193,7 @@ def test_a_reply_is_told_to_a_run_only_when_it_is_the_tickets_own_still_meant_fo
     elsewhere = c.post(f"/api/tickets/{other}/replies", json=MESSAGE, headers=headers).json()
 
     assert refused(c.put(f"/api/runs/41/messages/{elsewhere['message_id']}", headers=headers)).startswith("unknown")
-    assert refused(c.put(f"/api/runs/999/messages/{message_id}", headers=headers)).startswith("unknown")
+    assert refused(c.put(f"/api/runs/99/messages/{message_id}", headers=headers)).startswith("unknown")
     assert refused(c.put(f"/api/runs/39/messages/{elsewhere['message_id']}", headers=headers)).startswith("ended")
     with in_run(7):
         assert refused(c.put(f"/api/runs/41/messages/{message_id}", headers=headers)).startswith("inside_run")

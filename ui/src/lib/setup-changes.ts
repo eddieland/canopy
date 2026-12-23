@@ -3,8 +3,8 @@
 
 import type { ComparisonReport, Insight, InsightDays, SettingChange, SetupChange } from '@/api/types'
 import { counted } from '@/lib/descriptions'
-import { ofVerdict } from '@/lib/insights'
-import { hoursChange, pointsChange, readoutDelta, usdChange } from '@/lib/readout-delta'
+import { ofVerdict, spanText, unitOf } from '@/lib/insights'
+import { pointsChange, readoutDelta, usdChange } from '@/lib/readout-delta'
 import { dayText } from '@/lib/sessions'
 
 /** The days on each side when the address names none, the server's own default. */
@@ -12,13 +12,6 @@ export const DEFAULT_COMPARE_DAYS: InsightDays = 14
 
 /** How many of a change's settings its sentence names before it counts the rest. */
 export const SETTINGS_NAMED = 3
-
-// How a median's change is written, by its metric: every other figure is a share, whose change is in points.
-const CHANGE_IN: Partial<Record<Insight['metric'], (size: number) => string>> = {
-    cost_to_land: usdChange,
-    time_to_land: hoursChange,
-    answer_wait: hoursChange,
-}
 
 const list = new Intl.ListFormat('en-US', { type: 'conjunction' })
 
@@ -38,10 +31,14 @@ export function comparisonLine(report: ComparisonReport): string {
 
 /**
  * How far a figure moved, before to after: a share in points, `+39 pts`; a median in its unit and as a share of what it
- * was, `−$1.72, −58%`. Undefined where either side has too few samples to read one from.
+ * was, `−$1.72, −58%`, a span of time's the unit both sides are told in. Undefined where either side has too few
+ * samples to read one from.
  */
 export function differenceText({ metric, before, after }: Pick<Insight, 'metric' | 'before' | 'after'>) {
-    const format = CHANGE_IN[metric] ?? pointsChange
+    const unit = unitOf(before.value, after.value)
+    const asSpan = (size: number) => spanText(size, unit)
+    const isSpan = metric === 'time_to_land' || metric === 'answer_wait'
+    const format = isSpan ? asSpan : metric === 'cost_to_land' ? usdChange : pointsChange
     const delta = readoutDelta(after.value, before.value, format)
     if (delta === null) {
         return

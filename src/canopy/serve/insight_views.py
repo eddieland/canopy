@@ -71,5 +71,4 @@ def _runs(behind: Behind | None) -> InsightRuns | None:
         ids=None if behind.ids is None else list(behind.ids[-MAX_IDS:]),
         kinds=[k.value for k in behind.kinds],
         statuses=[s.value for s in behind.statuses],
-        reason=None if behind.reason is None else behind.reason.value,
     )

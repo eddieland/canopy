@@ -373,7 +373,7 @@ test("a ticket's worker models, beside the workspace's, open By model for the ti
     // Opus and sonnet both served its workers; sonnet's other runs are the workspace's, the reviewer's gpt-5 is not.
     const line = page.getByTestId('ticket-model-spend')
     await expect(line).toContainText('claude-opus-4-1: 1 run, $1.65/run · workspace $1.65/run')
-    await expect(line).toContainText('claude-sonnet-4-5: 1 run, $0.66/run · workspace $0.53/run')
+    await expect(line).toContainText('claude-sonnet-4-5: 1 run, $0.66/run · workspace $0.57/run')
     await expect(line).not.toContainText('gpt-5')
     await line.getByRole('link', { name: 'worker spend, 30 days' }).click()
     await expect(page).toHaveURL(/\/reports\/spend\?days=30&ticket=ABC-099$/u)
@@ -385,7 +385,7 @@ test("a ticket's worker models, beside the workspace's, open By model for the ti
     // Its two models, then its resume no tick has read yet and its feedback plan, which reported no session.
     await expect(models).toHaveCount(4)
     await expect(models.nth(1).getByRole('rowheader')).toHaveText('anthropic/claude-sonnet-4-5')
-    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '41', '$0.66', '$0.66', '0', '$0.53'])
+    await expect(models.nth(1).getByRole('cell')).toHaveText(['1', '41', '$0.66', '$0.66', '0', '$0.57'])
     await expect(models.nth(2).getByRole('rowheader')).toHaveText('unread')
     await expect(models.last().getByRole('rowheader')).toHaveText('none: no session named one')
     // Every kind of its runs, the reviewer's among them, then every ticket's again, at the kind chosen.
