@@ -54,6 +54,8 @@ _OF_THE_TICK: Final = frozenset({"tick_id", "now", "dry_run"})
 _WAIT: Final = "wait"
 #: How the reason of a wait the harness repeats starts.
 _UNCHANGED: Final = "unchanged: "
+#: How the decision that a run asked for did not start begins, before the guard that turned it down.
+_REFUSED: Final = "refused:"
 
 
 @dataclass(frozen=True)
@@ -195,15 +197,19 @@ def remember(ctx: Context, tick_id: int, block: Shown) -> None:
     refusal of either, or `done`, is not one it left waiting; an attention item beside its `wait` says why it waits. A
     ticket it recorded nothing about it was not shown, so what is kept of that one stands. Nothing is kept when the room
     to start something is not what the block said: a wait may then hang on what the tick itself took or let go. So each
-    run that held a worker at any time since counts, one the tick started that ended before it closed too, as does each
-    the overseer asked for that did not start, which held one until it was turned down.
+    run that held a worker at any time since counts, one the tick started that ended before it closed too. Nor is
+    anything kept when a run this tick asked for, the harness's own included, was turned down at its start: until then
+    it held a worker, and a slot or a review, that a wait may have been for.
     """
     conn = ctx.conn
     waits: dict[str, str] = {}
     asked = recorded_runs.asked_in(conn, tick_id)
     other = {r.ticket_key for r in asked}
     decided: set[str] = set()
+    turned_down = any(r.run_id is None for r in asked)
     for d in db.decisions_for_tick(conn, tick_id):
+        # A dispatch or a review of the harness's own that did not start.
+        turned_down |= d.decider is Decider.HARNESS and d.action.startswith(_REFUSED)
         if d.ticket_key is None or d.decider is not Decider.OVERSEER:
             continue
         decided.add(d.ticket_key)
@@ -213,18 +219,12 @@ def remember(ctx: Context, tick_id: int, block: Shown) -> None:
                 waits[d.ticket_key] = d.created_at
         elif not d.action.startswith(ACTION_PREFIX):
             other.add(d.ticket_key)
-    turned_down = [r for r in asked if r.run_id is None]
-    room = room_now(
-        ctx,
-        workers=len(recorded_runs.workers(turned_down)),
-        reviews=sum(r.kind in recorded_runs.HOLDS_REVIEW for r in turned_down),
-        since=block.read_at,
-    )
+    as_shown = not turned_down and room_now(ctx, since=block.read_at) == block.room
     for key in sorted(decided):
         records.delete(records.OverseerWait).where("ticket_key = ?", key).run(conn)
         digest = block.digests.get(key)
         # The operator may have removed the ticket while the overseer ran.
-        if key not in waits or key in other or digest is None or room != block.room or db.get_ticket(conn, key) is None:
+        if key not in waits or key in other or digest is None or not as_shown or db.get_ticket(conn, key) is None:
             continue
         records.insert(
             records.OverseerWait,
