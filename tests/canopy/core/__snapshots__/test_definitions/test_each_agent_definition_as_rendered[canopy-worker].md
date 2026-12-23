@@ -114,6 +114,10 @@ permission:
   "*cancel*": deny
   "*createConfluence*": deny
   "*updateConfluence*": deny
+  # Atlassian's server runs any write or delete it does not list through these two, the operation in an argument that no
+  # pattern above can see.
+  "*_executeWrite": deny
+  "*_executeDestructive": deny
   # GitHub's tools that no canopy prompt asks for, denied by name: OpenCode sends no tool a rule denies whole, so each
   # request is smaller. Its teams, users, and UI data; releases and tags; repository search; and collaborators.
   "*get_teams*": deny
@@ -137,6 +141,32 @@ permission:
   "*list_issue_types*": deny
   "*list_issue_fields*": deny
   "*get_label*": deny
+  # Off a GitHub tracker, canopy renders every tool of the tracker's MCP server denied by a wildcard at the marked line,
+  # then its read tools and this worker's writes (`tracker.write_tools`, or the provider's defaults) allowed by name:
+  # the last matching rule wins (D021), so a write no pattern above names fails closed. With no writes known, the line
+  # stays as it is.
+  # canopy: tracker tools
+  "atlassian_*": deny
+  "atlassian_atlassianUserInfo": allow
+  "atlassian_getAccessibleAtlassianResources": allow
+  "atlassian_getJiraIssue": allow
+  "atlassian_getJiraIssueTypeMetaWithFields": allow
+  "atlassian_listJiraIssueChangelogs": allow
+  "atlassian_listJiraIssueComments": allow
+  "atlassian_listJiraIssueLinkTypes": allow
+  "atlassian_listJiraIssueRemoteIssueLinks": allow
+  "atlassian_listJiraProjectIssueTypesMetadata": allow
+  "atlassian_listJiraProjects": allow
+  "atlassian_lookupJiraAccountId": allow
+  "atlassian_searchJiraIssuesUsingJql": allow
+  "atlassian_createJiraIssue": allow
+  "atlassian_editJiraIssue": allow
+  "atlassian_addOrEditJiraIssueComment": allow
+  "atlassian_addCommentToJiraIssue": allow
+  "atlassian_createJiraIssueLink": allow
+  "atlassian_createIssueLink": allow
+  "atlassian_addGraphContext": allow
+  "atlassian_addTeamworkGraphContext": allow
   # With `trust.review_replies = "approve"`, canopy renders the denial of the GitHub server's comment tools here.
   # canopy: reply tools
   "*reply_to_pull_request_comment*": deny

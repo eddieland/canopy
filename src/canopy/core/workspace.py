@@ -15,6 +15,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import tomllib
+import urllib.parse
 from collections.abc import Container, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
@@ -526,6 +527,19 @@ def github_branch_url(url: str) -> str:
     if match is None or match[2] in {".", ".."}:
         return ""
     return f"https://github.com/{match[1]}/{match[2]}/tree/{BRANCH_NAME}"
+
+
+def github_lines_url(url: str, commit: str, path: str, first: int, last: int) -> str:
+    """The GitHub page that shows lines `first` to `last` of the file at `path` in `commit`, from a clone URL (D115).
+
+    Returns:
+        The address, which stays right as the branch moves, or an empty string, meaning no link, for any other URL.
+    """
+    match = GITHUB_URL_RE.fullmatch(url)
+    if match is None or match[2] in {".", ".."}:
+        return ""
+    lines = f"L{first}" if first == last else f"L{first}-L{last}"
+    return f"https://github.com/{match[1]}/{match[2]}/blob/{commit}/{urllib.parse.quote(path)}#{lines}"
 
 
 def ensure_state_dir(state_dir: Path) -> None:

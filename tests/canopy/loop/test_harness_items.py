@@ -766,13 +766,14 @@ def test_a_tick_keeps_its_item_through_a_skipped_tick_a_failed_one_and_an_outage
     github_state: Path,
     notified: Path,
 ) -> None:
-    # A private ticket, whose PR passes its checks and waits on a reviewer.
+    # A private ticket, whose PR passes its checks and waits on a reviewer, and another for the overseer to decide.
     scenario.operator("start", KEY)
+    scenario.seen("PROJ-2")
     db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=PR)
     scenario.conn.commit()
     passing = {"name": "build", "status": "completed", "conclusion": "success", "run_id": 11}
     github_state.write_text(json.dumps({"prs": {PR: {"checks": [passing]}}}))
-    ticked = scenario.tick(*waits(KEY))
+    ticked = scenario.tick(*waits("PROJ-2"))
     [raised_by] = [d.decider for d in ticked.decisions if d.action == "attention:needs_reviewer"]
     assert raised_by is Decider.HARNESS
     assert scenario.attention() == [(KEY, "needs_reviewer")]
@@ -782,14 +783,14 @@ def test_a_tick_keeps_its_item_through_a_skipped_tick_a_failed_one_and_an_outage
     # GitHub is down for longer than an observation stays fresh: the tick closes `ok`, and drops nothing (#219).
     github_state.write_text(json.dumps({"down": True}))
     scenario.time_passes(minutes=31)
-    outage = scenario.tick(*waits(KEY))
+    outage = scenario.tick(*waits("PROJ-2"))
     assert outage.tick.status == TickStatus.OK
     assert scenario.attention() == [(None, "connector_failed"), (KEY, "needs_reviewer")]
     assert messages(notified)[-1].startswith("canopy attention: 1 new, 0 resolved\n+ - connector_failed")
     # Read again, a check runs: the PR no longer waits on a reviewer, and the item goes.
     running = {**passing, "status": "in_progress", "conclusion": None}
     github_state.write_text(json.dumps({"prs": {PR: {"checks": [running]}}}))
-    scenario.tick(*waits(KEY))
+    scenario.tick(*waits("PROJ-2"))
     assert scenario.attention() == []
     assert messages(notified)[-1].startswith("canopy attention: 0 new, 2 resolved")
 
@@ -824,6 +825,7 @@ def test_a_merge_queues_check_holds_no_pr_from_its_reviewer(scenario: Scenario, 
     ticked = scenario.tick(*waits(KEY))
     assert [d.action for d in ticked.decisions if d.decider is Decider.HARNESS] == [
         "attention:needs_reviewer",
+        "wait",
         "queried",
     ]
     assert scenario.attention() == [(KEY, "needs_reviewer")]
@@ -851,6 +853,7 @@ def test_an_ownership_check_that_waits_on_a_person_is_never_ci_red(scenario: Sce
     ticked = scenario.tick(*waits(KEY))
     assert [d.action for d in ticked.decisions if d.decider is Decider.HARNESS] == [
         "attention:needs_reviewer",
+        "wait",
         "queried",
     ]
     assert ticked.runs == []

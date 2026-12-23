@@ -51,6 +51,9 @@ class McpTools:
     #: private worker's, for its own PRs. The planner writes nothing, so gets neither these nor `create`, even where
     #: `allowed` names them.
     pr_writes: Sequence[str] = ()
+    #: The tools a public worker writes to the tracker with, those that create a ticket among them, or None where canopy
+    #: knows none: then the public worker is not held to a list.
+    writes: Sequence[str] | None = None
 
 
 @dataclass(frozen=True)

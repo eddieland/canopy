@@ -46,7 +46,8 @@ def read(ctx: Context, now: datetime) -> frozenset[Fact]:
     decisions = harness.decide(ctx, derived)
     runs = harness_dispatches.runs_of(ctx, derived)
     decided = {d.key for d in decisions} | {r.key for r in runs}
-    facts: set[Fact] = {("decision", d.key, d.action) for d in decisions}
+    # Its phase too: a ticket whose `wait` goes from one row to another, as checks end on a PR, has an item to raise.
+    facts: set[Fact] = {("decision", d.key, d.action, d.phase or "") for d in decisions}
     facts.update(("dispatch", r.key, r.repo) for r in runs)
     # A review to start names its head, and an end its reason, so each is news once; a wait is the same poll after poll.
     facts.update(

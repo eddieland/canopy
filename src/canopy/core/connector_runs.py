@@ -163,6 +163,16 @@ def ran_none(conn: sqlite3.Connection, tick_id: int) -> bool:
     return runs.where("reused_by = ?", tick_id).exists(conn) and not runs.where("tick_id = ?", tick_id).exists(conn)
 
 
+def read_began(conn: sqlite3.Connection, tick_id: int) -> str | None:
+    """When tick `tick_id` began reading the sources itself, which the loop's next poll is due from (DESIGN §6).
+
+    Returns:
+        When the last of its own runs started, as they start side by side; None when it made none.
+    """
+    query = sql.select("max(started_at)").from_("connector_runs").where("tick_id = ?", tick_id)
+    return records.fetch_value(conn, str, query)
+
+
 @dataclass(frozen=True)
 class SourceStatus:
     """A source as `canopy status` names it: its latest run, and the oldest observation of what that run asked about."""

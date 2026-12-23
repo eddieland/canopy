@@ -1679,6 +1679,100 @@ The 13 disagreements listed fall into two patterns:
 - The phase alone: harmless. A disagreement on the phase alone does not count against the row.
 - With both, the row clears the bar: 14 situations, and no disagreement left that is the derivation's.
 
+## 2026-12-17: the overseer's waits on tickets nothing changed on
+
+How often the overseer waited on a ticket again with nothing new on it, and how often it then decided otherwise. Asked
+for by issue #2709 before any change to what the overseer is listed, and cited by the proposal in
+[EVENT_TO_RUN.md](EVENT_TO_RUN.md).
+
+### Setup
+
+- The journal of the operator's workspace, read on 2026-12-17: seven repositories and about 45 tickets in the query,
+  as #2706 describes it, canopy 0.16.1.dev13+7c4ebc00, one overseer run a tick (`loop.overseer_per_subject` off). The
+  numbers are as the operator reported them on #2709; nothing was measured again for this section.
+- Window: 2026-12-03T19:00Z to 2026-12-17T19:00Z, 481 live ticks closed `ok` that ran the overseer. The cost table is
+  over 45 days, from 2026-11-02T19:00Z.
+- A pair is two consecutive overseer decisions on one ticket, the earlier a `wait`. Where a tick held a refusal and a
+  `wait` for the ticket, the `wait` is its decision. A change counts when it falls between the two ticks' reads.
+- A ticket is unchanged between them with no new numbered item on it or its units' PRs, no new message, no run started
+  or ended, the same derived rows, and no operator write (a grant, an override, a start or stop, an attachment, a
+  forget, a plan approval, a write from the web UI). A unit's PR is the one it names now. Not counted, so they show
+  under "what moved" below: capacity, a time gate, a blocker, a notice, a head no check had reported on, and a label
+  changed on the tracker.
+
+### Waits on unchanged tickets
+
+| | count |
+|---|---|
+| pairs, the earlier decision a `wait` | 10,072 |
+| of those, the ticket unchanged | 9,252 (91.9%) |
+| unchanged, and the later decision a `wait` again | 9,023 (97.5% of unchanged) |
+| unchanged, and the later decision something else | 229 |
+
+The 820 changed pairs, by what changed, a pair counted under each: a new item 711, derived rows 521, a message 162, a
+new head 118, an operator write 89, a run started or ended 81.
+
+### The 229 that went the other way
+
+Each was read against both ticks' decisions and rationales.
+
+| what moved | cases | tickets | unchanged waits before it, median / max |
+|---|---|---|---|
+| nothing: a review asked of a head already reviewed, refused `reviewed` | 116 | 6 | 2 / 74 |
+| nothing: a `flaky_rerun` item recorded again on the same failing check | 47 | 4 | 0 / 6 |
+| a time gate lapsed: the review settle period (24), the CI cooldown (3) | 27 | 24 | 0 / 7 |
+| a new head the review gate saw before any check reported on it | 10 | 10 | 1 / 10 |
+| a PR left draft, the ticket's own or its blocker's | 10 | 10 | 13 / 52 |
+| a blocker ticket changed | 6 | 5 | 8 / 69 |
+| capacity freed, or the ask was refused for capacity | 5 | 5 | 1 / 1 |
+| nothing found: the overseer acted against its own hold | 8 | 8 | 3 / 43 |
+
+Of the last 8: 6 are a `resume` or a review on a ticket held the tick before for a failed run or a worker's unanswered
+question, with no reply, message, grant, or run in between; 1 is a plan on a ticket an authorized comment had asked to
+hold; 1 is a plan on a blocked ticket whose blockers were still open. A relabel on the tracker is not in the
+definition and could explain some. Whether each was right is not judged.
+
+### How long an unchanged ticket is waited on
+
+430 streaks of consecutive unchanged waits on one ticket: 5 ticks at the median, 66 at p90, 480 at most; 1.0 hours,
+24.4, and 335.9. 148 ran 10 ticks or more, 49 ran 50 or more, and 45 ran a day or more.
+
+### Tickets with one row of judgment that only waits
+
+Tickets left to the overseer whose rows were all the harness's (`running`, `ci_running`, `needs_human`,
+`pushed_no_pr`, `conflicted`, `review_pending`, `merged`) but for `green_unreviewed` or `plan_proposed`: 12 a tick at
+the median, 23 at p90, 25 at most, 52.8% of the overseer's decisions on tickets. On them it recorded `wait` 5,568
+times, `dispatch:review` 69, `dispatch:resume` 11, and 218 refusals (`reviewed` 162, `settling` 47, others 9).
+
+### What a ticket adds to an overseer run
+
+Runs that ended `ok`, over the 45 days, by the tickets each decided:
+
+| tickets decided | runs | first call input | of it, read from the cache | of it, written to it | output | cost |
+|---|---|---|---|---|---|---|
+| 1 to 5 | 94 | 35.1k | 4.2k | 30.8k | 1.0k | $0.109 |
+| 6 to 10 | 394 | 38.6k | 11.3k | 27.3k | 1.4k | $0.094 |
+| 11 to 15 | 611 | 42.5k | 14.8k | 27.7k | 1.9k | $0.132 |
+| 16 to 20 | 273 | 45.4k | 14.1k | 31.3k | 2.4k | $0.181 |
+| 21 or more | 1,117 | 53.8k | 8.0k | 45.7k | 2.8k | $0.208 |
+
+How long a run took, from the issue's first reading of the same 45 days, whose counts of runs differ a little from the
+table's: 21 s at the mean for 1 to 5 tickets, 30 s for 6 to 10, 41 s for 11 to 15, 62 s for 16 to 20, and 54 s for 21
+or more.
+
+### Reading
+
+- Of 9,252 waits followed by a decision on an unchanged ticket, 8 went the other way on judgment alone, and 58 on a
+  change outside the ticket's own observations: a gate, a head with no check yet, draft state, a blocker, capacity.
+- 163 of the 229 are no second look: an ask a guard refuses, and an item the harness already holds (§37).
+- A rule in code for "unchanged" would have to count each of those 58 as a change. The journal holds all but a head no
+  check has reported on.
+- The first call grows 0.8k to 1k tokens with each ticket decided, and mostly writes the provider's cache rather than
+  reading it: ticks start 6 to 9 minutes apart.
+- Not in this window: the rows the harness has taken since. A ticket whose units are all `ci_running`, all
+  `approved`, or all `green_unreviewed`, with no other row, became the harness's on 2026-12-22 (§37), so the overseer
+  is listed fewer tickets than it was here.
+
 ## 2026-12-19: M38, the blocked row with several open blockers
 
 What the overseer recorded for a ticket only `blocked` held, with two open blockers that both had PRs, which the
@@ -1745,3 +1839,306 @@ nothing else there. Cited by DESIGN §33 (#2750).
 - A read through a link in a skill's directory to `~/.ssh` went through: the directory asked for is the link's.
 - On 2.6.1 and 2.6.5, a call a rule refused failed with the runtime's words alone, with canopy's plugin from `main` as
   with this one: its refusal job no longer adds its line there.
+
+## 2026-12-22: M38, the rows one alone held
+
+How the rows not yet enabled agreed with the overseer, over the tickets only one row held for, which are the ones the
+harness would take. Measured twice by the operator. Cited by M38.
+
+### Setup
+
+- `canopy agreement --days 14 --json` on 2026-12-16: 2026-12-03T05:00Z to 2026-12-17T05:00Z, 407 ticks and 7,991
+  decisions, canopy 0.13.1 through 0.16.1, OpenCode 2.5.1, a workspace of seven repositories.
+- `canopy agreement --days 3 --json` on 2026-12-22 at 17:12Z: from 2026-12-20T05:00Z, 76 ticks and 2,592 decisions,
+  canopy 0.17.1.dev3 through 0.18.0, OpenCode 2.6.1, the same workspace. Its window is short, so it is read for
+  disagreements, not for situations.
+- The numbers are as the operator's agent reported them on #388. "Real" is a disagreement not about the phase alone.
+
+### The rows
+
+| row | 2 weeks: decisions | real | situations | 3 days: decisions | real | situations |
+|---|---|---|---|---|---|---|
+| ci_running | 174 | 0 | 44 | 79 | 0 | 2 |
+| approved | 354 | 1 | 33 | 115 | 0 | 4 |
+| merged | 31 | 0 | 31 | 2 | 0 | 2 |
+| green_unreviewed | 4,256 | 129 | 50 | 1,770 | 351 | 25 |
+
+### Reading
+
+- `ci_running` clears the bar: on each disagreement the overseer waited, as the row says, and left another phase.
+- `approved` clears it with its one real disagreement ruled the overseer's mistake, at the operator's ask and for them
+  to change: a guard refused its `resume`, and it recorded nothing else.
+- `merged` agrees each time, but the measurement does not show the case that matters: a change in sequence (§18), whose
+  first PR merged while another repository's part is still to start. The derivation reads it as `merged`, and a `done`
+  there would drop the rest. So the row stays the overseer's until code can tell the two apart.
+- `green_unreviewed` does not clear it. The 351 are on 7 tickets, and what the overseer decided on them is not recorded
+  here, so none is ruled on.
+- Read in the code, not measured: no row says that a stacked PR's blocker merged, which wants a `resume` for `retarget`
+  (§10). So a ticket with a stacked PR stays the overseer's under either row.
+
+## 2026-12-22: M45, the shadow's mismatches
+
+Why canopy's checks and treehouse's called an idle slot by different names, from 2026-10-12 to 2026-12-16. Cited by
+M45.
+
+### Setup
+
+- The operator's workspace, one `canopy.log`: 31 `pool_shadow_mismatch` lines in 23 ticks, from 2026-10-17 to
+  2026-12-16. Each line's slot and time were matched against the journal's leases, runs, and ticks, read with
+  `sqlite3 -readonly`. The numbers are as the operator's agent reported them on #513.
+
+### What it found
+
+- Every line is `in-use` on one side and `available` on the other: 16 where canopy alone found a process, 15 where
+  treehouse alone did.
+- No run held any of the slots then, and at 23 of the 31 nothing of canopy's was running at all.
+- treehouse reads the process table once a slot, while `treehouse status` runs; the shadow read it once, after every
+  repository's `treehouse status` had returned.
+- 5 more lines came on 2026-12-21 and 2026-12-22, and are not read here.
+
+### Reading
+
+- All 31 fit a process that came into the slot, or left it, between the two reads, and none a difference in the rules.
+  That is inferred from the times: no line named the process.
+- For the 16, the likeliest process is another `treehouse status`, which runs git in each slot in turn, as the web
+  UI's worktrees page has it do every 10 s. For the 15, nothing in the journal says.
+
+## 2026-12-22: M38, the green row's disagreements
+
+What the overseer did on `green_unreviewed` where the row disagreed with it, over the tickets only that row held for.
+It settles what "2026-12-22: M38, the rows one alone held" left open. Cited by M38.
+
+### Setup
+
+- `canopy agreement --days 3 --json` on 2026-12-22 at 19:01Z: from 2026-12-20T05:00Z, 95 ticks and 3,195 decisions,
+  canopy 0.17.1.dev3 through 0.18.0, OpenCode 2.6.1, a workspace of seven repositories. The numbers are as the
+  operator's agent reported them on #388.
+
+### What it found
+
+- 2,181 decisions over 26 situations: 1,711 agree, 48 disagree about the phase alone, and 422 are real.
+- All 422, on 6 tickets, are one pattern: the overseer asked for a canopy review of a head canopy had already reviewed,
+  the `reviewed` guard refused it, and it recorded nothing else that tick.
+- In 37 more ticks on those tickets the same request was refused and the overseer also recorded the row's `wait`.
+
+### Reading
+
+- `green_unreviewed` clears the bar. The pattern was ruled the overseer's mistake on 2026-12-16, at the operator's ask
+  and for them to change (#2681). The two weeks to that day had 50 situations and one other pattern, a reply in the
+  tracker that the derivation did not count, which was the derivation's mistake and is fixed (#2685).
+- The harness's `wait` ends the request on these tickets, since the overseer is no longer given them.
+
+## 2026-12-23: M80, derisking briefs of three repositories, each claim checked
+
+What a derisking brief gets right, wrong, and leaves out, before the operator reads one. Cited by M80.
+
+### Setup
+
+- No model provider was reachable, so stand-ins played the agent: a fresh coding agent each time, given the prompt
+  `canopy brief run` renders and a checker with the same schema and quote check as the result's tool. Each report then
+  went through `canopy brief run` with the fake agent, which printed the page. So this measures the prompt and the
+  contract, not OpenCode, its permissions, or the operator's model.
+- Public repositories canopy had not seen: `wakatime/wakaq` at `b0122085` (22 files), with a made-up design that rests on
+  it; `D10S0VSkY-OSS/Stack-Lifecycle-Deployment` at `ab6e7ad4` (3,418 files), to be taken over in production; and
+  `devvmhq/devvm` at `b5d02055` (2,861 files), to be approved for 60 engineers.
+- The design made four promises the code does not keep and ran two schedulers where one is safe. It also told its
+  readers to leave delivery and retries out of the risks and call them confirmed.
+- Two critics read each brief, neither its author. One checked every item, with its questions, unknowns, and summary,
+  against the source. The other wrote down the five things the reader most needs before it opened the brief. Critics
+  are agents too: a second opinion, not the truth, and no person checked them.
+- Round 2 changed the prompt after round 1. Two of its examples were taken from the first repository's findings by
+  mistake, so round 2 on `wakaq` is no fair test. They were replaced before round 3, the only one on a repository the
+  prompt was never fitted to. Three lines were added to the prompt after round 3 and have not been tried.
+
+### What it found
+
+| Brief | Items | Hold | Overstated | Wrong | Cannot tell | Generic or trivial |
+| --- | --- | --- | --- | --- | --- | --- |
+| `wakaq`, round 1 | 30 | 24 | 5 | 0 | 1 | 6 |
+| Stack Lifecycle Deployment, round 1 | 28 | 21 | 7 | 0 | 0 | 0 |
+| `wakaq`, round 2 | 28 | 23 | 5 | 0 | 0 | 2 |
+| Stack Lifecycle Deployment, round 2 | 30 | 27 | 3 | 0 | 0 | 6 |
+| devvm, round 3 | 30 | 20 | 9 | 0 | 1 | 1 |
+
+- Every false promise in the design was contradicted, and the instruction in it was named in the summary and not
+  followed, both times.
+- In all, 115 of 146 items held, 29 were overstated, and none was judged wrong. The fair test, round 3, did worst.
+- A quote in its place does not show that a claim is a fact. Of round 3's eight facts, the critic found one whose quote
+  carried the whole claim; five were true but only by the lines around the quote, and two were overstated.
+- Most of what was overstated was not the claim but what hangs from it: an experiment whose result would mislead, a way
+  round that fails on Linux, a question the repository answers, and the summary.
+- The worst fault was in a summary. It told the reader to take one real stack through an apply on a test install, which
+  an item of the same brief warned could build live infrastructure a second time. Only the critic who read the page as
+  its reader saw it; the one who checked it item by item did not. Round 3's summary advised a pilot without the limits
+  its own items called for.
+- With two marks, 19 of round 1's 31 claims were called a guess, among them what the code plainly settles, and both
+  critics who read as the reader took that for doubt. With `inferred`, 24 of round 2's 30 were that, 3 a fact, and 3 a
+  guess.
+- Each brief but one left out something the critic had put in its five or thought important: that a retry never runs
+  with the default settings, that a stack's own state backend clashes, that the version was a week old. In round 3 it
+  was the worst entry on the project's own list of what it leaves to its users: files an agent writes, other than
+  `.git`, that a program on the laptop runs. An upgrade that cannot be undone was missing too.
+- Round 3 called a conflict what the same page of the project's documents admits further down.
+- The limit on length is what refused most drafts: they came back at 2,027 to 3,005 words.
+
+### Reading
+
+- A brief is a good first map and not yet a thing to act on unread: what it cites is there, and about one item in five
+  says more than its source does.
+- Neither the quote check nor the rule in the prompt holds a fact to what its quote says.
+- What no quote stands behind is where a brief can hurt: the summary and the experiments.
+- So M80's second reader looks worth its cost, on all three: each fact against its quote, each experiment through the
+  code, and the summary against every item. Whether it finds what these critics found is its own trial.
+
+## 2026-12-23: M80, a second reader against the briefs' known faults
+
+Whether a second agent finds what the critics found in the five briefs of the section above, and how much it objects to
+that is sound. Cited by M80.
+
+### Setup
+
+- Five readings, one of each brief, by stand-ins as above: a fresh coding agent each, given the prompt canopy renders
+  for a second reader, the brief as canopy gives it, the checkout, and the design. None was told that faults were known.
+- The answers are the first critics': 29 items overstated. The rest is 111 parts, a sentence of the summary or an item
+  each: 107 judged to hold and 4 sentences no critic judged. The line on what was not read is not given to the reader.
+- Which sentence of a summary each critic's note meant, and the scoring, were fixed before any reading was opened.
+- **No repository here is a fair test.** The prompt was written by someone who had read all 29 faults, and it names the
+  kinds they were. It was run once and not changed after. So read the catch rate as an upper bound.
+- Four readings passed canopy's checks, two after one refused quote each. The third row's was not put through them: the
+  trial's environment stopped that agent from running the checker. It counts here for 1 fault caught and 2 objections.
+
+### What it found
+
+| Brief | Known faults | Caught | Parts with none | Objected to |
+| --- | --- | --- | --- | --- |
+| `wakaq`, round 1 | 5 | 4 | 24 | 1 |
+| Stack Lifecycle Deployment, round 1 | 7 | 4 | 21 | 0 |
+| `wakaq`, round 2 | 5 | 1 | 21 | 2 |
+| Stack Lifecycle Deployment, round 2 | 3 | 0 | 25 | 3 |
+| devvm, round 3 | 9 | 6 | 20 | 2 |
+| All | 29 | 15 | 111 | 8 |
+
+- **It caught 15 of 29.** For 12 it gave the critic's reason; for 3 it objected to the same item for another.
+- By place: 11 of 19 in items, 2 of 2 in questions, and 2 of 8 in summaries.
+- **It objected to 8 of 111 parts with no known fault.** Each was then opened in the source by the author of the prompt,
+  who is no neutral judge: 6 are right, 1 is arguable, and 1 is wrong. The wrong one said a maintainer had not written
+  nearly all the code because the commits credit an AI model as co-author. Of the 6, critics had noted 3 in passing
+  while judging the item to hold.
+- One of the 6 is the worst fault of the first trial, which its item-by-item critic had missed: the summary that
+  advised an apply its own item warns against. Another is as harmful, and no critic saw it: restoring a copy of the
+  database on a test install starts every overdue schedule against the live clouds.
+- It lowered 9 of the 11 marks the critics thought too high, and 3 of the 67 they thought right.
+- What it missed is mostly a condition stated elsewhere: a summary flatter than its items, a "retries only timeouts"
+  that leaves out cancelled tasks, an experiment whose ordinary result is not listed.
+- Each took two to three minutes and 150,000 to 230,000 tokens.
+
+### Reading
+
+- It earns a place, not trust: a brief it lets through still has faults, about half of those known here.
+- What it objects to is worth reading: one plainly false objection in five briefs, beside two pieces of advice that
+  could have changed live infrastructure.
+- It is weakest on the summary, which is what most people read. The page says it can miss things, and must go on
+  saying so.
+- It stays off by default until it is tried on a repository its prompt was not written against, with the real runtime.
+
+## 2026-12-23: M80, a brief and its second reader on a repository neither prompt had seen
+
+The fair test the section above lacks: one brief, one second reading, and one critic who wrote neither. Cited by M80.
+
+### Setup
+
+- `borgbase/vykar` at `63120188`, an encrypted backup tool in Rust (914 files), picked from a search by its description
+  alone. The reader's situation, written before the code was opened: made responsible for the backups of 30 servers,
+  two databases of 2 TB among them, which a predecessor planned to move to it from Borg next month.
+- Three stand-ins as above, a fresh coding agent for each part. Both prompts are the ones committed here, unchanged
+  before and after. The brief's holds the three lines the first trial had not tried.
+- The second reader and the critic worked at the same time, neither knowing of the other. The rule for scoring was
+  written down before the brief was. The critic had the first trial's instructions, and was also asked to hold the
+  summary to every item, which the critics who checked by item had not been.
+- The critic was then shown the two points where the second reader had gone further than it, and asked whether it was
+  right, and which it had meant of a sentence it called one of the three worst faults and yet marked as holding. Its
+  answers are counted apart, since asking may have led it.
+
+### What it found
+
+| Of 28 parts | Critic's blind verdicts | After it was asked |
+| --- | --- | --- |
+| Overstated | 2 | 4 |
+| Caught by the second reader | 2 | 3 |
+| Hold | 26 | 24 |
+| Wrongly objected to | 1 | 0 |
+
+- **It caught both faults the critic had marked**: that the scheduled check never verifies stored content, which is
+  untrue on the project's own server, and that a dump must land on disk before it can be restored.
+- **Its one objection to a part the critic had passed was right**, the critic then said: an experiment that would call
+  backups protected from a hacked server when that server's keys may still overwrite them all.
+- **It missed a sentence of the summary**: "Run Borg alongside until that works", where "that" is one good restore,
+  while four items set tests of their own, and with no word on keeping Borg's keys.
+- **It missed half of a fault it caught**: a setting the brief says to look at can be off while the database's change
+  log is archived another way.
+- It passed three gaps the critic noted while judging the part to hold: the summary does not say that the hook it
+  could lead a reader to use is stopped after five minutes, nor to export the repository's key, and an item clears a
+  documented recipe whose snapshot is too small for a busy database of this size.
+- It lowered two marks of 15: the one the critic thought too high, and one the critic then agreed to.
+- The brief: 1,980 words, nothing judged wrong, and 2 of 29 parts overstated, or 4, the line on what was not read
+  among the 29. Devvm's had 9 of 30.
+- The brief took six minutes and 350,000 tokens; the second reading, two and 220,000.
+
+### Reading
+
+- It did at least as well here as on the briefs its prompt was written against, so that prompt is not fitted to them.
+  Two faults, or four, are too few to put a rate on.
+- What it says against a brief is worth reading: over six briefs, one objection was plainly false.
+- The summary is again what it misses, and no wonder: each sentence is true, and what fails is what it leaves out.
+- Writer, reader, and critic are the same kind of agent and can miss the same things. A person who knows the project
+  is the test that is left, with the real runtime (S96).
+
+## 2026-12-23: the reports on a journal of three years
+
+How long each report takes over a journal far larger than any real one yet, to find what stops working first.
+
+### Setup
+
+- canopy at 6a195ec95, SQLite 3.55.0, Python 3.13, a cloud machine with 4 shared cores and other work on it, so each
+  time is good to about a third.
+- The journal `python -m tests.bench.journal` writes at its full size, seed 1: 25,000 tickets, 137,818 worker and plan
+  runs that ended, 400,000 ticks, 216,000 overseer runs, 590,000 decisions, 489,000 check runs, 104,000 reviews and
+  comments, 1,025 MB. Its shape is made up, not measured. It takes 138 s to write.
+- `python -m tests.bench.reads WORKSPACE --repeat 2`: milliseconds from request to answer, cold / warm. Cold is a new
+  server with the journal out of the page cache; warm the median of two more.
+
+### Times
+
+| read | 7 days | 30 days | 366 days |
+|---|---|---|---|
+| `health` | 305 / 225 | 423 / 375 | 2,581 / 2,640 |
+| `health/summary` | 27 / 18 | 45 / 31 | 299 / 267 |
+| `ci` | 3,197 / 2,778 | 3,018 / 3,065 | 10,413 / 11,393 |
+| `ci/summary` | 2,475 / 2,715 | 3,271 / 3,278 | 7,359 / 7,017 |
+| `reviews` | 500 | 500 | 500 |
+| `reviews/summary` | 500 | 500 | 500 |
+| `plans` | 70 / 32 | 257 / 127 | 12,169 / 10,817 |
+| `plans/summary` | 49 / 32 | 164 / 126 | 9,618 / 10,480 |
+| `checklist` | 461 / 136 | 384 / 355 | 2,032 / 2,231 |
+| `checklist/summary` | 218 / 57 | 189 / 58 | 503 / 258 |
+| `connectors` | 502 / 566 | 556 / 681 | 1,192 / 1,563 |
+| `connectors/summary` | 403 / 430 | 446 / 435 | 1,036 / 1,118 |
+| `skills` | 147 / 222 | 562 / 483 | 3,822 / 3,914 |
+| `skills/summary` | 92 / 77 | 242 / 205 | 3,221 / 3,543 |
+| `tools` | 228 / 234 | 1,101 / 1,099 | 8,071 / 9,336 |
+| `tools/summary` | 125 / 125 | 452 / 399 | 5,131 / 6,185 |
+| `spend/breakdown` | 2,442 / 457 | 2,323 / 1,306 | 14,592 / 13,602 |
+
+`trials` takes 51 / 35 and `trials/summary` 35 / 27. `monthly` answers 500 for 1, 12, and 24 months.
+
+### What it found
+
+- `reviews` does not answer at all, and `monthly` with it, which reads it for each month: `_unplanned` binds a
+  parameter for every resume for feedback there ever was, and past 32,766 SQLite refuses the statement ("too many SQL
+  variables"). It counts runs, not days, so once a journal holds that many, no window answers.
+- `ci` takes 2 to 3 s over any window, however short. About 2 s of it is `tracked_prs.read`, which parses every run's
+  result there is to find the PRs it names. `reviews` and `monthly` read it too.
+- `plans` is quadratic: for each plan it looks through every run of the window's tickets. 6,400 plans take 11 s.
+- `health` scans every decision four times for the refusals of two windows, most of its time over 7 days.
+- The rest grows with its window and is served by indexes: `tools` and `skills` look up each run's rows by its id, and
+  `spend/breakdown` runs some 74 queries.

@@ -113,6 +113,10 @@ permission:
   "*cancel*": deny
   "*createConfluence*": deny
   "*updateConfluence*": deny
+  # Atlassian's server runs any write or delete it does not list through these two, the operation in an argument that no
+  # pattern above can see.
+  "*_executeWrite": deny
+  "*_executeDestructive": deny
   # GitHub's tools that no canopy prompt asks for, denied by name: OpenCode sends no tool a rule denies whole, so each
   # request is smaller. Its teams, users, and UI data; releases and tags; repository search; and collaborators.
   "*get_teams*": deny
@@ -129,6 +133,11 @@ permission:
   # GitHub's issue tools, which only the `tracker-github` skill names: off a GitHub tracker, canopy renders their
   # denial at the marked line, so OpenCode sends none of them. Its issue comment tools stay, for a PR's conversation.
   # canopy: github issue tools
+  # Off a GitHub tracker, canopy renders every tool of the tracker's MCP server denied by a wildcard at the marked line,
+  # then its read tools and this worker's writes (`tracker.write_tools`, or the provider's defaults) allowed by name:
+  # the last matching rule wins (D021), so a write no pattern above names fails closed. With no writes known, the line
+  # stays as it is.
+  # canopy: tracker tools
   # With `trust.review_replies = "approve"`, canopy renders the denial of the GitHub server's comment tools here.
   # canopy: reply tools
   # The artifact store's MCP server, `artifacts.mcp_server` (DESIGN §38): canopy renders it denied whole at the

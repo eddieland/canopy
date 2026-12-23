@@ -7,23 +7,26 @@ from typing import Final
 import pytest
 
 from canopy.core import db
-from canopy.core.vocab import Phase, ResumeReason, RunKind
+from canopy.core.vocab import ResumeReason, RunKind
 from tests.canopy.helpers import (
     KEY,
     LABEL,
     READ_PR,
+    TRACKER_SOURCE,
     WORKER_DONE,
     agent_runs,
+    check_fails,
     commands_run,
     decisions,
     planner_does,
     pool,
     present,
     slot_of,
+    tracker_holds,
     waits,
     worker_does,
 )
-from tests.canopy.scenario_helpers import Ran, Scenario, dispatches, pushes, sets_phase
+from tests.canopy.scenario_helpers import Ran, Scenario, dispatches, pushes
 from tests.conftest import GitPool, git
 
 FIRST: Final = "agent/PROJ-1-first"
@@ -90,9 +93,14 @@ def test_implement_stacked_on_a_blocker_starts_from_its_branch_and_targets_it(
     assert ": branch `agent/PROJ-1-first` from `main`; PR: " in read(first)
 
 
-def test_later_runs_on_a_stacked_ticket_take_the_base_they_are_given(scenario: Scenario, git_pool: GitPool) -> None:
-    # Each PR one the `vcs` source reads, and reads before a dispatch rests on it, so the overseer is listed both
-    # tickets (DESIGN §39).
+def test_later_runs_on_a_stacked_ticket_take_the_base_they_are_given(
+    scenario: Scenario,
+    git_pool: GitPool,
+    github_state: Path,
+) -> None:
+    # Each PR one the `vcs` source reads, a check of it failed, and reads before a dispatch rests on it, so the
+    # overseer is listed both tickets (DESIGN §39).
+    check_fails(github_state, READ_PR, SECOND_PR)
     first = dispatches(slug="first")
     scenario.run(first, worker=pushes(FIRST, "PROJ-1: the blocker", prs={"repo": READ_PR}))
     scenario.tick(*waits("PROJ-1", rationale="PR open"))
@@ -265,24 +273,23 @@ def test_two_linked_tickets_are_worked_in_order(
     git_pool: GitPool,
     treehouse_state: Path,
     github_state: Path,
+    connector_state: Path,
 ) -> None:
     """M4 acceptance, the harness's half, against the fakes.
 
-    The overseer's reading of blockers and PR state is prompt behavior: here a scripted overseer waits on the blocked
-    ticket, then stacks it once the blocker's PR exists.
+    The harness waits on the blocked ticket while its blocker has no PR. Reading that PR's state is prompt behavior:
+    here a scripted overseer stacks the ticket once the PR exists, listed the blocker though its checks are running.
     """
+    blocked = {"kind": "ticket", "key": "PROJ-2", "title": "second", "state": "open", "blockers": ["PROJ-1"]}
+    connector_state.write_text(json.dumps({TRACKER_SOURCE: {"lines": [blocked | {"labels": [{"name": LABEL}]}]}}))
     # The blocker's PR is one the `vcs` source reads, its checks running, so the overseer is listed it (DESIGN §39).
     running = {"name": "build", "status": "in_progress", "run_id": 11}
     github_state.write_text(json.dumps({"prs": {READ_PR: {"checks": [running]}}}))
     # Both tickets' workers run this, so neither pushes: `_run`'s own push puts each branch on origin (DESIGN §8).
     done = json.dumps(json.loads(WORKER_DONE) | {"prs": {"repo": READ_PR}})
     commits = worker_does(["git", "commit", "--quiet", "--allow-empty", "-m", "the change"], result=done)
-    first = scenario.tick(
-        dispatches(slug="first"),
-        *waits("PROJ-2", rationale="blocked_by: PROJ-1"),
-        sets_phase("PROJ-2", Phase.BLOCKED, repo="repo"),
-        worker=commits,
-    )
+    tracker_holds(scenario.conn, "PROJ-1", "PROJ-2")
+    first = scenario.tick(dispatches(slug="first"), worker=commits)
     assert [r.status for r in first.runs] == ["done"]
 
     then = scenario.tick(
@@ -296,7 +303,7 @@ def test_two_linked_tickets_are_worked_in_order(
     ticks = [int(r["id"]) for r in scenario.conn.execute("SELECT id FROM ticks ORDER BY id")]
     assert [[a for a, _ in decisions(scenario.conn, t)] for t in ticks] == [
         # A dispatch's decision is recorded as the tick starts it, after the overseer's run (DESIGN §40).
-        ["queried", "wait", "dispatch:implement"],
+        ["wait", "queried", "dispatch:implement"],
         ["queried", "wait", "dispatch:implement"],
     ]
     assert git("merge-base", "--is-ancestor", FIRST, "agent/PROJ-2-second", cwd=git_pool.origin) == ""

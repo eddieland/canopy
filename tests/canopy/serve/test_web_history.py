@@ -9,7 +9,7 @@ import json
 import random
 import sqlite3
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -33,6 +33,7 @@ from canopy.serve import (
 from canopy.serve import mock as serve_mock
 from canopy.serve.backend import Backend
 from canopy.serve.mock import history as serve_history
+from canopy.serve.mock import insights as mock_insights
 from canopy.serve.mock import splits as mock_splits
 from tests.conftest import Journals
 
@@ -98,12 +99,14 @@ def test_no_read_grows_with_the_history_behind_it(backend: Backend) -> None:
 def test_the_stream_reads_the_same_lists_over_a_long_history(backend: Backend) -> None:
     with backend.open() as ctx:
         add_history(ctx.conn, 0, 1_500)
-        events = [e.root for e in live._Sent().changes(backend, ctx)]  # noqa: SLF001  (the stream's own record)
+        sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     [tickets] = [e for e in events if isinstance(e, live.TicketsUpdated)]
     # The mock's eight of the day, newest first, the two it landed in October, its feedback plans' seven of eight days
     # before, the rest it landed, then the history's newest.
     # The split ticket, from May, among them by when it was last active.
     dated = [(t.done_at, t.key) for t in serve_history.TICKETS] + [(at, k) for k, at in mock_splits.ACTIVE.items()]
+    dated += [(datetime.fromisoformat(t.done_at), t.key) for t in mock_insights.TICKETS]
     landed = [key for _, key in sorted(dated, reverse=True)]
     newest = ["ABC-101", "ABC-104", "ABC-102", "ABC-105", "ABC-099", "ABC-103", "ABC-107", "ABC-100", *landed[:2]]
     newest += ["ABC-136", "ABC-135", "ABC-134", "ABC-133", "ABC-132", "ABC-131", "ABC-130", *landed[2:], "OLD-0"]

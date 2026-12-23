@@ -199,38 +199,105 @@ def test_a_full_pool_names_its_bound(ws: Ws) -> None:
 # The shadow (ROADMAP M45, stage 2)
 
 
-def test_the_shadow_logs_where_canopy_and_treehouse_disagree_and_changes_nothing(
-    canopy_env: CanopyEnv,
-    tmp_path: Path,
-) -> None:
+@pytest.fixture
+def slots(canopy_env: CanopyEnv, tmp_path: Path) -> Iterator[list[pools.Slot]]:
+    """Two of treehouse's slots of the workspace's repository, both clean and available, and one leased."""
     with mock.patch.dict(os.environ, HERMETIC_GIT):
         clone = canopy_env.repo
         with contextlib.suppress(FileNotFoundError):
             (clone / ".git").rmdir()
         git("init", "--quiet", "--initial-branch=main", cwd=clone)
         git("commit", "--quiet", "--allow-empty", "-m", "initial", cwd=clone)
-        clean = tmp_path / "slots" / "1" / REPO
-        dirty = tmp_path / "slots" / "2" / REPO
-        for path in (clean, dirty):
+        made = []
+        for name in ("1", "2"):
+            path = tmp_path / "slots" / name / REPO
             path.parent.mkdir(parents=True)
             git("worktree", "add", "--quiet", "--detach", str(path), cwd=clone)
-        (dirty / "scratch.txt").write_text("left\n")
-        said = {
-            REPO: [
-                pools.Slot(name="1", path=clean, status="available"),
-                pools.Slot(name="2", path=dirty, status="available"),
-                pools.Slot(name="3", path=tmp_path / "held", status="leased", lease_id="x", lease_holder="canopy:P-1"),
-            ],
-        }
-        log = mock.create_autospec(logs.TickAdapter, instance=True)
-        with mock.patch.object(cwds, "table", autospec=True, side_effect=cwds.table) as read:
-            assert reconcile.shadow(procs.SubprocessRunner(), workspace.find(canopy_env.root), log, said) == 1
-        # One read of the process table for every slot: on macOS each read is a full `lsof`.
-        assert read.call_count == 1
-        [call] = log.warning.call_args_list
-        assert call.args == ("pool_shadow_mismatch",)
-        assert call.kwargs["extra"] == {"repo": REPO, "slot": str(dirty), "treehouse": "available", "canopy": "dirty"}
-        assert (dirty / "scratch.txt").exists()
+            made.append(pools.Slot(name=name, path=path, status="available"))
+        held = pools.Slot(name="3", path=tmp_path / "held", status="leased", lease_id="x", lease_holder="canopy:P-1")
+        yield [*made, held]
+
+
+def _shadow(env: CanopyEnv, said: list[pools.Slot], again: list[pools.Slot]) -> list[tuple[str, dict[str, object]]]:
+    """Run the shadow where treehouse says `said` of the pool, then `again`. Returns each line it logged."""
+    log = mock.create_autospec(logs.TickAdapter, instance=True)
+    ws = workspace.find(env.root)
+    found = reconcile.shadow(procs.SubprocessRunner(), ws, log, {REPO: said}, {REPO: again}.__getitem__)
+    lines = [(c.args[0], c.kwargs["extra"]) for c in [*log.warning.call_args_list, *log.info.call_args_list]]
+    assert found == sum(event == "pool_shadow_mismatch" for event, _ in lines)
+    return lines
+
+
+def _reread(name: str) -> list[pools.Slot]:
+    """What `reconcile.shadow` asks treehouse again with, for a mock's shape."""
+    raise NotImplementedError(name)
+
+
+def test_the_shadow_logs_where_canopy_and_treehouse_disagree_twice_and_changes_nothing(
+    canopy_env: CanopyEnv,
+    slots: list[pools.Slot],
+) -> None:
+    dirty = slots[1].path
+    (dirty / "scratch.txt").write_text("left\n")
+    [(event, extra)] = _shadow(canopy_env, slots, slots)
+    assert event == "pool_shadow_mismatch"
+    assert extra == {
+        "repo": REPO,
+        "slot": str(dirty),
+        "treehouse": "available",
+        "canopy": "dirty",
+        "treehouse_processes": [],
+        "canopy_processes": [],
+    }
+    assert (dirty / "scratch.txt").exists()
+
+
+def test_a_process_that_left_between_the_two_reads_is_no_mismatch(
+    canopy_env: CanopyEnv,
+    slots: list[pools.Slot],
+) -> None:
+    """It was treehouse's to see and gone a moment later, so read again, both find the slot free (M45)."""
+    busy = slots[0].model_copy(update={"status": "in-use", "processes": [pools.Process(pid=4242, name="git")]})
+    [(event, extra)] = _shadow(canopy_env, [busy, *slots[1:]], slots)
+    assert event == "pool_shadow_settled"
+    assert (extra["treehouse"], extra["canopy"]) == ("in-use", "available")
+    assert (extra["treehouse_processes"], extra["canopy_processes"]) == (["git (4242)"], [])
+
+
+def test_a_process_that_came_between_the_two_reads_is_no_mismatch(
+    canopy_env: CanopyEnv,
+    slots: list[pools.Slot],
+) -> None:
+    came = cwds.Table(((cwds.Found(4242, "git"), slots[0].path),))
+    with mock.patch.object(cwds, "table", autospec=True, side_effect=[came, cwds.Table(())]):
+        [(event, extra)] = _shadow(canopy_env, slots, slots)
+    assert event == "pool_shadow_settled"
+    assert (extra["treehouse"], extra["canopy"]) == ("available", "in-use")
+    assert (extra["treehouse_processes"], extra["canopy_processes"]) == ([], ["git (4242)"])
+
+
+def test_the_shadow_reads_once_where_they_agree(canopy_env: CanopyEnv, slots: list[pools.Slot]) -> None:
+    # One read of the process table for every slot: on macOS each read is a full `lsof`.
+    log = mock.create_autospec(logs.TickAdapter, instance=True)
+    ws = workspace.find(canopy_env.root)
+    with mock.patch.object(cwds, "table", autospec=True, side_effect=cwds.table) as read:
+        assert reconcile.shadow(procs.SubprocessRunner(), ws, log, {REPO: slots}, {}.__getitem__) == 0
+    assert read.call_count == 1
+
+
+def test_a_pool_that_cannot_be_read_again_leaves_the_mismatch_and_the_tick_goes_on(
+    canopy_env: CanopyEnv,
+    slots: list[pools.Slot],
+) -> None:
+    # The process is gone by a second look at the table, which counts for nothing with no second word of treehouse's.
+    came = cwds.Table(((cwds.Found(4242, "git"), slots[0].path),))
+    log = mock.create_autospec(logs.TickAdapter, instance=True)
+    reread = mock.create_autospec(_reread, side_effect=pools.PoolError("treehouse timed out"))
+    ws = workspace.find(canopy_env.root)
+    with mock.patch.object(cwds, "table", autospec=True, side_effect=[came, cwds.Table(())]):
+        assert reconcile.shadow(procs.SubprocessRunner(), ws, log, {REPO: slots}, reread) == 1
+    log.info.assert_not_called()
+    assert [c.args[0] for c in log.warning.call_args_list] == ["pool_shadow_unread", "pool_shadow_mismatch"]
 
 
 def test_a_lease_prunes_a_branch_origin_dropped_and_the_checkout_after_it_fetches_nothing(ws: Ws) -> None:
