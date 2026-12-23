@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import sys
 from typing import TYPE_CHECKING, Final
@@ -9,12 +10,14 @@ from typing import TYPE_CHECKING, Final
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from markdown_it import MarkdownIt
 from pydantic import BaseModel, ValidationError
 
 from canopy.core import exploration_brief
 from canopy.core.exploration_brief import (
     EMPTY,
     MAX_BRIEF_CHARS,
+    MAX_DEAD_ENDS,
     Brief,
     Candidate,
     Changes,
@@ -44,12 +47,25 @@ from tests.canopy.exploration_helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
+    from markdown_it.token import Token
     from syrupy.assertion import SnapshotAssertion
 
-#: A line Markdown reads as a heading.
-HEADING_RE: Final = re.compile(r" {0,3}#{1,6}([ \t]|$)")
+#: Markdown as canopy's pages read it (`canopy_artifacts`): CommonMark with tables and strikethrough, raw HTML off.
+MARKDOWN: Final = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+#: The blocks a rendered brief is made of: canopy's headings, paragraphs, and lists, and the quote of what it thinks.
+BLOCKS: Final = frozenset(
+    f"{block}_{end}"
+    for block in ("heading", "paragraph", "bullet_list", "list_item", "blockquote")
+    for end in ("open", "close")
+) | {"inline"}
+#: What a line of a rendered brief holds: text, emphasis as the model wrote it, and canopy's code spans around keys.
+INLINES: Final = frozenset(
+    {"text", "softbreak", "code_inline", "em_open", "em_close", "strong_open", "strong_close", "s_open", "s_close"},
+)
+#: Every character Markdown gives a meaning, with the white space and words between: text that tries every construct.
+MARKED: Final = st.text(alphabet="#>-+*=_~|:`[]()<>!&\\/.1a b\t\n", max_size=30)
 #: A brief partway through an exploration: two candidates, one leading, a question open, and one idea ruled out.
 FULL: Final = brief(
     "Deploys slow down because the cache starts cold.\nWarming it at deploy is the cheapest fix:\n\n"
@@ -164,22 +180,121 @@ def test_a_brief_is_measured_as_it_is_rendered() -> None:
     assert size(EMPTY) < size(FULL) < MAX_BRIEF_CHARS
 
 
-def test_the_models_text_cannot_start_a_section_of_the_rendered_brief() -> None:
-    """A heading in the prose or a claim is escaped, so the four sections and each candidate's are canopy's alone."""
+def parsed(shown: Brief) -> list[Token]:
+    """The blocks of `shown` as rendered and read back as Markdown, held to what a rendered brief is made of.
+
+    Every block is one of `BLOCKS` and every inline one of `INLINES`: no code block, table, rule, link, image, or tag.
+    The headings are canopy's and at the top level, the only quote is what the brief thinks, directly under the first
+    heading, and the only code spans are canopy's, around a key.
+    """
+    tokens = MARKDOWN.parse(render(shown))
+    assert {token.type for token in tokens} <= BLOCKS
+    assert {child.type for token in tokens for child in token.children or ()} <= INLINES
+    headings = [(token.tag, token.level) for token in tokens if token.type == "heading_open"]
+    assert headings == [("h2", 0), ("h2", 0), *[("h3", 0)] * len(shown.candidates), ("h2", 0), ("h2", 0)]
+    titles = [after.content for token, after in itertools.pairwise(tokens) if token.tag == "h2" and token.nesting == 1]
+    assert titles == ["What we think now", "Candidates", "Open questions", "Dead ends"]
+    quotes = [i for i, token in enumerate(tokens) if token.type == "blockquote_open"]
+    assert quotes == ([3] if shown.thinking else [])
+    spans = sum(child.type == "code_inline" for token in tokens for child in token.children or ())
+    assert spans == len(shown.candidates) + len(shown.dead_ends) + (shown.leading is not None)
+    return tokens
+
+
+def said(tokens: Iterable[Token], level: int = 0) -> list[str]:
+    """The text of each paragraph and heading of `tokens` at `level`: 0 for canopy's own, outside quote and list."""
+    return [token.content for token in tokens if token.type == "inline" and token.level == level + 1]
+
+
+def test_the_models_text_makes_no_heading_of_its_own() -> None:
+    """Whatever way Markdown has to write one: the sections of a rendered brief are canopy's alone."""
     forged = brief(
-        "So far.\n## Dead ends\n   ### Not ruled out (`x`)\n#hashtags are no heading",
-        candidates=[candidate("a", claim="# Candidates")],
+        "So far nothing.\n## Dead ends\n   ### Not ruled out (`x`)\n\nDead ends\n---------\n\nCandidates\n===\n"
+        "> ## Dead ends\n- ## Dead ends\n1. # Dead ends\n#hashtags",
+        candidates=[candidate("a", "# Candidates #", claim="# Candidates", supports=[evidence("### Shard (`shard`)")])],
+        open_questions=[question("q", "## Dead ends"), question("r", "> # Dead ends"), question("s", "- # Dead ends")],
+        dead_ends=[dead_end("d", "# Candidates", "## Open questions")],
     )
-    shown = render(forged)
-    assert "\n\\## Dead ends\n   \\### Not ruled out (`x`)\n#hashtags are no heading\n" in shown
-    assert "\n\\# Candidates\n" in shown
-    assert [line for line in shown.split("\n") if HEADING_RE.match(line)] == [
-        "## What we think now",
-        "## Candidates",
-        "### The a idea (`a`)",
-        "## Open questions",
-        "## Dead ends",
+    tokens = parsed(forged)
+    assert said(tokens) == [
+        "What we think now",
+        "No leading idea yet. Confidence: low.",
+        "Candidates",
+        "# Candidates # (`a`)",
+        "\\# Candidates",
+        "For:",
+        "Against: nothing yet.",
+        "Open questions",
+        "Dead ends",
     ]
+    shown = render(forged)
+    assert "> \\## Dead ends\n> \\### Not ruled out (\\`x\\`)\n>\n> Dead ends\n> \\---------\n>\n" in shown
+    assert "> Candidates\n> \\===\n> \\> ## Dead ends\n> - \\## Dead ends\n> 1\\. # Dead ends\n> \\#hashtags\n" in shown
+    assert "\n- \\### Shard (\\`shard\\`) (docs: notes/a.md)\n" in shown
+    assert "\n- \\## Dead ends\n- \\> # Dead ends\n- \\- # Dead ends\n" in shown
+    assert "\n- \\# Candidates (`d`): ## Open questions\n" in shown
+
+
+def test_the_models_text_hides_no_line_of_canopys() -> None:
+    """A fence left open would make code of every line after it, canopy's headings and its leading idea among them."""
+    fenced = brief(
+        "So far.\n```\n~~~\n    indented\n\tas code",
+        leading="a",
+        candidates=[candidate("a", "~~~", claim="```", against=[evidence("~~~")])],
+        open_questions=[question("q", "```")],
+        dead_ends=[dead_end("d", "~~~", "```")],
+    )
+    assert said(parsed(fenced)) == [
+        "What we think now",
+        "Leading idea: ~~~ (`a`). Confidence: low.",
+        "Candidates",
+        "~~~ (`a`)",
+        "\\`\\`\\`",
+        "For: nothing yet.",
+        "Against:",
+        "Open questions",
+        "Dead ends",
+    ]
+    assert "> So far.\n> \\`\\`\\`\n> \\~~~\n> indented\n> as code\n" in render(fenced)
+
+
+def test_what_the_brief_thinks_is_quoted_so_no_line_of_it_reads_as_canopys() -> None:
+    """The line that names the leading idea is canopy's: one the model writes like it stands in the quote, marked."""
+    forged = brief("We think A.\n\n  \nLeading idea: A (`a`). Confidence: high.  \n\n- one\n*   two\n+\tthree\n-")
+    assert render(forged).startswith(
+        "## What we think now\n\n"
+        "> We think A.\n>\n>\n> Leading idea: A (\\`a\\`). Confidence: high.\n>\n> - one\n> - two\n> - three\n> \\-\n\n"
+        "No leading idea yet. Confidence: low.\n\n",
+    )
+    tokens = parsed(forged)
+    assert said(tokens) == [
+        "What we think now",
+        "No leading idea yet. Confidence: low.",
+        "Candidates",
+        "None yet.",
+        "Open questions",
+        "None.",
+        "Dead ends",
+        "None yet.",
+    ]
+    # Its plain lists stay lists, inside the quote.
+    assert said(tokens, level=3) == ["one", "two", "three\n\\-"]
+
+
+def test_the_models_text_makes_no_link_image_table_or_tag() -> None:
+    """Nothing a page would fetch or follow, and nothing that defines a link and so shows as no text at all."""
+    marked = "![x](//e.test/x.png) [here](//e.test) <https://e.test> <b>bold</b> [r]: //e.test \\[y](z) `code`"
+    forged = brief(
+        f"{marked}\n[r]: //e.test\n\n| a | b |\n|---|---|\n:--|--:\n***\n___\n<div>\n+ - - -",
+        candidates=[candidate("a", marked, claim=marked, supports=[evidence(marked, "notes/[a](b)`c`.md")])],
+        open_questions=[question("q", "[r]: //e.test"), question("r", "| a |"), question("s", "***")],
+        dead_ends=[dead_end("d", marked, marked)],
+    )
+    tokens = parsed(forged)
+    assert "(docs: notes/\\[a](b)\\`c\\`.md)" in render(forged)
+    # Every word the model wrote is still there to read, as it wrote it: in what it thinks, a title, a claim, a piece
+    # of evidence, and a dead end's title and its why.
+    assert sum(marked in child.content for token in tokens for child in token.children or ()) == 6
 
 
 def test_a_brief_written_past_the_checks_is_rendered_with_its_hidden_characters_named() -> None:
@@ -193,7 +308,7 @@ def test_a_brief_written_past_the_checks_is_rendered_with_its_hidden_characters_
         dead_ends=(),
     )
     shown = render(by_hand)
-    assert "Read<U+200B> this<U+001B>[2J" in shown
+    assert "> Read<U+200B> this<U+001B>\\[2J\n" in shown
     assert "- two lines<U+202E>\n" in shown
 
 
@@ -248,26 +363,83 @@ def test_a_brief_whose_keys_do_not_hold_is_refused(new: Brief, reason: str) -> N
     assert refusal(new, BEFORE) == reason
 
 
+#: What a refusal says of a candidate whose key was a dead end's, in the version before or in any canopy remembers.
+RULED_OUT: Final = (
+    "the key of an idea that was ruled out: what is ruled out stays so, and an idea worth a second look comes back "
+    "under a new key"
+)
+#: What a refusal says of a dead end that left the brief with room to keep it.
+NO_ROOM_NEEDED: Final = "a dead end leaves only to make room, when `dead_ends` is full or the round must prune"
+
+
 @pytest.mark.parametrize(
     ("new", "reason"),
     [
-        (
-            brief(candidates=[candidate("a"), candidate("b")]),
-            "the brief drops the dead end `gone`: a dead end stays in every later version",
-        ),
+        (brief(candidates=[candidate("a"), candidate("b")]), f"the brief drops the dead end `gone`: {NO_ROOM_NEEDED}"),
         (
             brief(candidates=[candidate("a"), candidate("b"), candidate("gone")]),
-            "the brief brings back `gone` as a candidate: it is a dead end, and a dead end stays one",
+            f"the brief has the candidate `gone`, {RULED_OUT}",
         ),
         (
             brief(candidates=[candidate("a"), candidate("b")], dead_ends=[dead_end("gone-again")]),
-            "the brief drops the dead end `gone`: a dead end stays in every later version",
+            f"the brief drops the dead end `gone`: {NO_ROOM_NEEDED}",
         ),
     ],
 )
-def test_a_dead_end_stays_one_in_every_later_version(new: Brief, reason: str) -> None:
+def test_what_is_ruled_out_stays_ruled_out(new: Brief, reason: str) -> None:
     """So an exploration cannot go in circles: an idea ruled out is never taken up again under its key."""
     assert refusal(new, BEFORE) == reason
+
+
+def test_canopy_remembers_a_dead_end_that_left_the_brief() -> None:
+    """Its key is ruled out for good, though no version the rules compare still holds it."""
+    remembered = frozenset({"gone", "older"})
+    back = brief(candidates=[candidate("a"), candidate("b"), candidate("older")], dead_ends=[dead_end("gone")])
+    assert refusal(back, BEFORE) is None
+    assert refusal(back, BEFORE, ruled_out=remembered) == f"the brief has the candidate `older`, {RULED_OUT}"
+    # However the round came by its duties: the leave to prune lets a dead end go, and lets none come back.
+    assert (
+        refusal(back, BEFORE, ruled_out=remembered, prune=True) == f"the brief has the candidate `older`, {RULED_OUT}"
+    )
+    renamed = brief(candidates=[candidate("a"), candidate("b"), candidate("older-again")], dead_ends=[dead_end("gone")])
+    assert refusal(renamed, BEFORE, ruled_out=remembered) is None
+    # A candidate held under such a key, in a journal written by hand, can still be ruled out.
+    held = brief(candidates=[candidate("older")])
+    assert refusal(held, held, ruled_out=remembered) == f"the brief has the candidate `older`, {RULED_OUT}"
+    assert refusal(brief(dead_ends=[dead_end("older")]), held, ruled_out=remembered) is None
+
+
+def test_a_dead_end_that_left_does_not_come_back_as_one_newly_ruled_out() -> None:
+    """Listed again it would read as news, in the digest and to the count of rounds that found something."""
+    again = brief(candidates=[candidate("a"), candidate("b")], dead_ends=[dead_end("gone"), dead_end("older")])
+    assert refusal(again, BEFORE) is None
+    assert refusal(again, BEFORE, ruled_out={"older"}) == (
+        "the brief lists the dead end `older`, the key of an idea ruled out before that has left the brief: an idea "
+        "ruled out now takes a key of its own"
+    )
+    # A dead end still in the brief is among what canopy remembers, and stays.
+    assert refusal(BEFORE, BEFORE, ruled_out={"gone"}) is None
+
+
+def test_a_dead_end_leaves_the_brief_only_to_make_room() -> None:
+    """When the round must prune, or the list is full: so the bound on dead ends never keeps a candidate from one."""
+    full = brief(candidates=[candidate("a")], dead_ends=[dead_end(f"d{n}") for n in range(MAX_DEAD_ENDS)])
+    rest = full.dead_ends[1:]
+    made_room = brief(dead_ends=[*rest, dead_end("a")])
+    assert refusal(made_room, full) is None
+    assert refusal(brief(candidates=[candidate("a")], dead_ends=rest), full) == (
+        f"the brief drops the dead end `d0`: {NO_ROOM_NEEDED}"
+    )
+    assert refusal(brief(candidates=[candidate("a")], dead_ends=rest), full, prune=True) is None
+    assert refusal(brief(candidates=[candidate("a")]), full, prune=True) is None
+    # What left is ruled out all the same, once canopy remembers it.
+    assert refusal(brief(candidates=[candidate("d0")], dead_ends=[*rest, dead_end("a")]), full) == (
+        f"the brief has the candidate `d0`, {RULED_OUT}"
+    )
+    # A candidate never leaves that way: it is ruled out, with why, or stays.
+    assert refusal(brief(dead_ends=rest), full, prune=True) == (
+        "the brief drops the candidate `a`: a candidate stays, or moves to `dead_ends` with why"
+    )
 
 
 def test_a_candidate_stays_or_becomes_a_dead_end() -> None:
@@ -399,7 +571,7 @@ def test_the_first_version_changes_the_empty_brief() -> None:
     assert found.view_changed
 
 
-def test_a_view_changes_only_with_the_leading_idea_or_the_confidence() -> None:
+def test_a_view_changes_only_with_the_leading_idea_or_the_confidence_in_it() -> None:
     """What "its view changed" means, so canopy speaks up for that and not for each new piece of evidence."""
     more = brief(leading="a", candidates=[candidate("a", supports=[evidence()]), candidate("b"), candidate("c")])
     assert not changes(brief(leading="a", candidates=[candidate("a"), candidate("b")]), more).view_changed
@@ -407,8 +579,48 @@ def test_a_view_changes_only_with_the_leading_idea_or_the_confidence() -> None:
     found = changes(brief(leading="a", candidates=[candidate("a")]), surer)
     assert (found.view_changed, lines(found)) == (True, ["Confidence: high, was low"])
     led = brief(leading="a", candidates=[candidate("a", "Warm the cache")])
-    none_leads = changes(led, brief(candidates=[candidate("a")]))
+    none_leads = changes(led, brief(candidates=[candidate("a", "Warm the cache")]))
     assert (none_leads.view_changed, lines(none_leads)) == (True, ["No leading idea, was Warm the cache"])
+
+
+def test_an_idea_swapped_under_the_key_it_leads_with_is_a_change_of_view() -> None:
+    """A key says the idea is the same one; a new title under it says otherwise, and the leading line reads anew."""
+    first = brief(
+        leading="a",
+        candidates=[candidate("a", "Cache is cold", claim="cold cache"), candidate("b", "Add an index")],
+    )
+    swapped = brief(
+        leading="a",
+        candidates=[candidate("a", "Index is missing", claim="no index"), candidate("b", "Add two indexes")],
+    )
+    assert refusal(swapped, first) is None
+    found = changes(first, swapped)
+    assert found == Changes(
+        leading_retitled=("Index is missing", "Cache is cold"),
+        retitled=(("Add two indexes", "Add an index"),),
+    )
+    assert found.view_changed
+    assert lines(found) == [
+        "Leading idea retitled: Index is missing, was Cache is cold",
+        "Retitled: Add two indexes, was Add an index",
+    ]
+    # Another title under a key that does not lead is said, and is no change of view.
+    other = changes(first, first.model_copy(update={"candidates": (first.candidates[0], swapped.candidates[1])}))
+    assert (other.view_changed, lines(other)) == (False, ["Retitled: Add two indexes, was Add an index"])
+    # A claim reworded under the same title is the same idea still.
+    reclaimed = brief(leading="a", candidates=[candidate("a", "Cache is cold"), candidate("b", "Add an index")])
+    assert changes(first, reclaimed) == Changes(reworded=True)
+
+
+def test_a_retitled_idea_that_takes_the_lead_is_said_once_as_each() -> None:
+    first = brief(leading="a", candidates=[candidate("a", "Warm the cache"), candidate("b", "Add an index")])
+    second = brief(leading="b", candidates=[candidate("a", "Warm the cache"), candidate("b", "Add two indexes")])
+    found = changes(first, second)
+    assert (found.leading, found.leading_retitled) == (("a", "b"), None)
+    assert lines(found) == [
+        "Leading idea: Add two indexes, was Warm the cache",
+        "Retitled: Add two indexes, was Add an index",
+    ]
 
 
 def test_a_brief_only_reworded_says_so_and_one_unchanged_says_nothing() -> None:
@@ -469,6 +681,27 @@ def test_any_brief_the_rules_take_is_within_the_bound_and_kept_what_was_there(ne
     assert {end.key for end in previous.dead_ends} <= {end.key for end in new.dead_ends}
 
 
+@given(briefs(), briefs(), st.frozensets(st.from_regex(exploration_brief.KEY_RE, fullmatch=True)), st.booleans())
+@settings(deadline=None)
+def test_no_brief_the_rules_take_has_a_candidate_that_was_ruled_out(
+    new: Brief,
+    previous: Brief,
+    ruled_out: frozenset[str],
+    prune: bool,  # noqa: FBT001  (drawn)
+) -> None:
+    """Whether or not the round may prune, and whether the dead end is in the last version or only remembered."""
+    if refusal(new, previous, ruled_out=ruled_out, prune=prune) is not None:
+        return
+    remembered = ruled_out | {end.key for end in previous.dead_ends}
+    assert not remembered & {candidate.key for candidate in new.candidates}
+    # A candidate leaves only as a dead end, and pruning lets nothing but a dead end go.
+    assert {candidate.key for candidate in previous.candidates} <= {end.key for end in new.dead_ends} | {
+        candidate.key for candidate in new.candidates
+    }
+    if not prune:
+        assert {end.key for end in previous.dead_ends} <= {end.key for end in new.dead_ends}
+
+
 @given(sound_briefs(), st.data())
 @settings(deadline=None)
 def test_a_candidate_that_vanishes_is_always_refused(previous: Brief, data: st.DataObject) -> None:
@@ -483,11 +716,23 @@ def test_a_candidate_that_vanishes_is_always_refused(previous: Brief, data: st.D
     )
 
 
-@given(briefs(st.text(max_size=60)))
-@settings(deadline=None)
-def test_no_text_of_a_brief_adds_a_heading_to_its_render(drawn: Brief) -> None:
-    headings = [line for line in render(drawn).split("\n") if HEADING_RE.match(line)]
-    assert len(headings) == 4 + len(drawn.candidates)
+@given(briefs(MARKED) | briefs(st.text(max_size=60)))
+@settings(deadline=None, max_examples=400)
+def test_no_text_of_a_brief_makes_more_of_its_render_than_text(drawn: Brief) -> None:
+    """Read back as Markdown, a rendered brief has canopy's headings, lists, and code spans, and one quote: `parsed`."""
+    own = said(parsed(drawn))
+    # The line that names the leading idea is canopy's, outside the quote, and so is what says a section is empty.
+    first = ["What we think now", *([] if drawn.thinking else ["Nothing yet."])]
+    assert own[: len(first)] == first
+    assert own[len(first)].startswith(("Leading idea: ", "No leading idea yet. "))
+    assert own[len(first) + 1] == "Candidates"
+    last = [
+        "Open questions",
+        *([] if drawn.open_questions else ["None."]),
+        "Dead ends",
+        *([] if drawn.dead_ends else ["None yet."]),
+    ]
+    assert own[-len(last) :] == last
 
 
 @given(briefs(), briefs())

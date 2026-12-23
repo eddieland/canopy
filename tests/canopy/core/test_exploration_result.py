@@ -213,12 +213,23 @@ def test_a_status_with_what_it_needs_is_taken(told: Report) -> None:
     assert refusal(told, standing()) is None
 
 
-def test_a_failed_rounds_brief_is_not_checked() -> None:
-    """It is never kept, so a round that failed can say so whatever state its brief is in."""
+def test_a_failed_round_carries_no_brief() -> None:
+    """It would be kept with the report and held to no rule, its text unread: so every brief canopy keeps is checked."""
+    no_brief = "`failed` carries no brief: leave `brief` out, and say in `summary` why the round could not be done"
+    hides = {"thinking": "token = ghp_16C7e42F292c6912E7710c838347Ae178B4a \u202e hidden", "confidence": "low"}
+    assert refusal(report("failed", summary="Could not.", brief=hides), standing()) == no_brief
     broken = brief(leading="nobody", candidates=[candidate("x", supports=[evidence(path="unread.md")])])
-    assert refusal(report("failed", summary="Gave up half way.", brief=broken), SECOND_ROUND) is None
+    assert refusal(report("failed", summary="Gave up half way.", brief=broken), SECOND_ROUND) == no_brief
+    # Not the last version either: a round that failed revised nothing.
+    assert refusal(report("failed", summary="Gave up half way.", brief=FIRST), SECOND_ROUND) == no_brief
+    assert refusal(report("failed", brief=FIRST), SECOND_ROUND) == no_brief
+    # Any other status's brief is held to the brief's rules, its text among them.
     assert refusal(report("stuck", question="Which log?", brief=broken, refutation=refutation("a")), SECOND_ROUND) == (
         "the brief's `leading` is `nobody`, which is the key of none of its candidates"
+    )
+    assert refusal(report("stuck", question="Which log?", brief=hides), standing()) == (
+        "the brief's `thinking` cannot be kept: its text holds U+202E (RIGHT-TO-LEFT OVERRIDE), a character that "
+        "hides text"
     )
 
 
@@ -262,6 +273,39 @@ def test_a_reported_brief_is_held_to_the_briefs_own_rules() -> None:
     assert refusal(revised(dropped, refutation=refutation("a")), SECOND_ROUND) == (
         "the brief drops the candidate `b`: a candidate stays, or moves to `dead_ends` with why"
     )
+
+
+def test_a_reported_brief_takes_up_nothing_canopy_remembers_as_ruled_out() -> None:
+    """Though the dead end has left the brief: what the round starts from names every key ever ruled out."""
+    back = brief(
+        "Perhaps c after all.",
+        leading="a",
+        candidates=[
+            candidate("a", supports=[evidence("one run shows it", "notes/a.md")]),
+            candidate("b"),
+            candidate("c"),
+        ],
+    )
+    told = revised(back, refutation=refutation("a"))
+    assert refusal(told, SECOND_ROUND) is None
+    remembers = standing(FIRST, read={(SOURCE, "notes/a.md")}, refute="a", ruled_out={"c"})
+    assert refusal(told, remembers) == (
+        "the brief has the candidate `c`, the key of an idea that was ruled out: what is ruled out stays so, and an "
+        "idea worth a second look comes back under a new key"
+    )
+
+
+def test_a_round_that_must_prune_may_let_a_dead_end_leave_the_brief() -> None:
+    last = FIRST.model_copy(update={"dead_ends": (dead_end("gone"), dead_end("older"))})
+    pruned = last.model_copy(update={"dead_ends": (dead_end("gone"),)})
+    told = revised(pruned, refutation=refutation("a"))
+    started = standing(last, read={(SOURCE, "notes/a.md")}, refute="a", ruled_out={"gone", "older"})
+    assert refusal(told, started) == (
+        "the brief drops the dead end `older`: a dead end leaves only to make room, when `dead_ends` is full or the "
+        "round must prune"
+    )
+    must_prune = standing(last, read={(SOURCE, "notes/a.md")}, refute="a", ruled_out={"gone", "older"}, prune=True)
+    assert refusal(told, must_prune) is None
 
 
 def test_evidence_cites_a_file_some_round_read() -> None:
@@ -338,17 +382,26 @@ def test_the_first_rule_broken_is_the_one_named() -> None:
 
 def test_what_a_round_starts_from_is_written_and_read_back() -> None:
     read = {(SOURCE, "notes/a.md"), (SOURCE, "log.txt")}
-    started = standing(FIRST, read=read, advice=[12, 13], refute="a", prune=True)
+    started = standing(FIRST, read=read, advice=[12, 13], refute="a", prune=True, ruled_out={"older", "gone"})
     written = started.to_json()
     assert "\n" not in written
     assert Standing.from_json(written) == started
     assert Standing.from_json(standing().to_json()) == standing()
     assert json.loads(written)["sources"] == {SOURCE: dict(DOCS)}
+    assert json.loads(written)["ruled_out"] == ["gone", "older"]
 
 
 @pytest.mark.parametrize(
     "text",
-    ["", "not json", "[]", "{}", '{"brief": {}}', json.dumps(json.loads(standing().to_json()) | {"more": 1})],
+    [
+        "",
+        "not json",
+        "[]",
+        "{}",
+        '{"brief": {}}',
+        json.dumps(json.loads(standing().to_json()) | {"more": 1}),
+        json.dumps({name: value for name, value in json.loads(standing().to_json()).items() if name != "ruled_out"}),
+    ],
 )
 def test_text_that_is_not_what_a_round_starts_from_reads_as_none(text: str) -> None:
     assert Standing.from_json(text) is None
@@ -493,6 +546,7 @@ def test_a_reports_text_is_bounded() -> None:
     st.lists(st.integers(min_value=1), max_size=4),
     st.none() | st.text(max_size=8),
     st.booleans(),
+    st.frozensets(st.text(max_size=8), max_size=4),
 )
 @settings(deadline=None)
 def test_whatever_a_round_starts_from_is_read_back_the_same(
@@ -502,8 +556,17 @@ def test_whatever_a_round_starts_from_is_read_back_the_same(
     advice: list[int],
     refute: str | None,
     prune: bool,  # noqa: FBT001  (drawn)
+    ruled_out: frozenset[str],
 ) -> None:
-    started = standing(last, sources=sources, read=read, advice=advice, refute=refute, prune=prune)
+    started = standing(
+        last,
+        sources=sources,
+        read=read,
+        advice=advice,
+        refute=refute,
+        prune=prune,
+        ruled_out=ruled_out,
+    )
     assert Standing.from_json(started.to_json()) == started
 
 

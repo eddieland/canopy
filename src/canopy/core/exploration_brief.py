@@ -5,20 +5,23 @@ for and against each, the questions still open, and the dead ends with why each 
 file: it reports the whole revised brief as a field of its result (`core.exploration_result`), and canopy validates it,
 keeps it as a version (`stored`), and renders the Markdown the operator reads (`render`). All of it is a model's text,
 written after reading sources nobody vetted, so it is untrusted (TRUST_MODEL T1): every field is bounded, a one-line
-field is made one line, and the brief as rendered is held to `MAX_BRIEF_CHARS`.
+field is made one line, the brief as rendered is held to `MAX_BRIEF_CHARS`, and the render shows the text as text, so
+the headings and the structure the operator reads are canopy's alone.
 
 A revision is held to rules in code (`refusal`), against the version before it, so an exploration cannot go in circles,
 lose what it learned, or grow without end:
 
 - each candidate and dead end has a key of its own, and the leading idea is one of the candidates;
-- a dead end stays one in every later version, so an idea ruled out is not taken up again under its key;
+- what is ruled out stays ruled out: no candidate takes the key of a dead end, one of the version before or of any
+  version canopy remembers (`ruled_out`), and a dead end leaves the brief only to make room, its key still remembered;
 - a candidate stays, or becomes a dead end that says why: nothing falls out silently;
 - no text holds a character that hides text from a person, or anything that looks like a secret (`memory_text`);
 - the brief as rendered fits the bound.
 
 Evidence names the file it came from, and `uncited` finds the evidence whose file no round read. `changes` says what one
 version changed from another, from its structure alone, never by reading its prose: canopy's digest for the operator is
-built from it, and `Changes.view_changed`, a different leading idea or confidence, is what "its view changed" means.
+built from it, and `Changes.view_changed`, a different leading idea, title, or confidence, is what "its view changed"
+means.
 
 This module is pure: it reads no journal and no file.
 """
@@ -61,8 +64,16 @@ MAX_WHY_SHOWN: Final = 120
 #: A key: a lowercase slug that starts with a letter, at most 40 characters. It names a candidate, a dead end, or an
 #: open question from one version to the next, so the rules below are held by key, never by comparing text.
 KEY_RE: Final = re.compile(r"[a-z][a-z0-9-]{0,39}")
-#: A line of the model's prose that Markdown would read as a heading: the headings of a rendered brief are canopy's own.
-_HEADING_RE: Final = re.compile(r"^( {0,3})(#{1,6})(?=[ \t]|$)", re.MULTILINE)
+#: What Markdown reads as more than text wherever it stands, each escaped in the model's text (`render`): a backslash,
+#: which would undo an escape; a backtick, which opens a code span or a fence; an opening bracket, which a link, an
+#: image, and a link's definition start with; and the start of a tag or of an address in angle brackets.
+_INLINE_RE: Final = re.compile(r"[\\`\[]|<(?=[A-Za-z/!?])")
+#: What opens a block of Markdown's at the start of a line: a heading, a quote, a list's item, a rule, a fence, a
+#: table's row, or the line under a heading. One alternative finds the place before such a character, the other a
+#: numbered item's digits, and `_text` puts the backslash after either.
+_OPENS_RE: Final = re.compile(r"(\s*)(?=[#>+*=_~|:-])|(\s*[0-9]{1,9})(?=[.)](?:[ \t]|$))")
+#: A line of the model's prose that is one item of a plain list, which `render` keeps as one: its marker.
+_BULLET_RE: Final = re.compile(r"[-+*][ \t]+(?=\S)")
 
 
 def _key(value: str) -> str:
@@ -168,7 +179,7 @@ class OpenQuestion(BaseModel):
 
 
 class DeadEnd(BaseModel):
-    """One idea an exploration ruled out, and why, kept so no later round takes it up again."""
+    """One idea an exploration ruled out, and why, so no later round takes it up again under its key."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
 
@@ -189,7 +200,8 @@ class Brief(BaseModel):
 
     thinking: Annotated[StrictStr, AfterValidator(str.strip), bounded(MAX_THINKING)] = Field(
         description="What you think now, in plain prose the operator can read cold: the answer as it stands, what it "
-        f"rests on, and what would change it. At most {MAX_THINKING:,} characters; the rest is cut.",
+        "rests on, and what would change it. Plain text: but for a plain list, Markdown is shown as you wrote it, not "
+        f"rendered. At most {MAX_THINKING:,} characters; the rest is cut.",
     )
     leading: Key | None = Field(
         default=None,
@@ -216,7 +228,9 @@ class Brief(BaseModel):
         default=(),
         max_length=MAX_DEAD_ENDS,
         description=f"Every idea ruled out, with why, at most {MAX_DEAD_ENDS}. Keep every dead end of the last "
-        "version under its `key`: a brief that drops one, or brings one back as a candidate, is refused.",
+        "version under its `key`. One may leave only to make room, the oldest first: when this list is full, or when "
+        "your message says the round must prune. Its key stays ruled out all the same: no candidate takes the key of "
+        "an idea ever ruled out, so an idea worth a second look comes back under a new key.",
     )
 
 
@@ -271,9 +285,12 @@ def size(brief: Brief) -> int:
 def render(brief: Brief) -> str:
     """Render `brief` as the Markdown the operator reads, the same text for the same brief.
 
-    The headings, the labels, and each `(source: path)` are canopy's; everything else is the model's text, shown as
-    text: a one-line field on one line, every hidden character named (`memory_text.visible`), and a line of it that
-    would be a heading escaped. Each candidate and dead end shows its key, which canopy's refusals name.
+    The headings, the labels, the lists, and each `(source: path)` are canopy's; everything else is the model's text,
+    shown as text, so it makes no heading, code block, quote, table, link, image, or tag of its own, and hides no
+    line of canopy's. A one-line field is on one line; what the model thinks now is a block quote, so no line of it
+    reads as one of canopy's, and keeps its line breaks and its plain lists. Every hidden character is named
+    (`memory_text.visible`), and what Markdown would read as more than text is escaped with a backslash (`_text`);
+    only emphasis is left as written. Each candidate and dead end shows its key, which canopy's refusals name.
 
     Returns:
         Four sections, `What we think now`, `Candidates`, `Open questions`, and `Dead ends`, each saying so in one
@@ -286,26 +303,47 @@ def render(brief: Brief) -> str:
         "## Candidates",
         *([part for candidate in brief.candidates for part in _candidate(candidate)] or ["None yet."]),
         "## Open questions",
-        "\n".join(f"- {_shown(question.text)}" for question in brief.open_questions) or "None.",
+        "\n".join(f"- {_shown(question.text, opens=True)}" for question in brief.open_questions) or "None.",
         "## Dead ends",
-        "\n".join(f"- {_shown(end.title)} (`{_shown(end.key)}`): {_shown(end.why)}" for end in brief.dead_ends)
+        "\n".join(
+            f"- {_shown(end.title, opens=True)} (`{_shown(end.key)}`): {_shown(end.why)}" for end in brief.dead_ends
+        )
         or "None yet.",
     ]
     return "\n\n".join(parts) + "\n"
 
 
-def refusal(new: Brief, previous: Brief) -> str | None:
+def refusal(
+    new: Brief,
+    previous: Brief,
+    *,
+    ruled_out: AbstractSet[str] = frozenset(),
+    prune: bool = False,
+) -> str | None:
     """Why `new` may not follow `previous` as the brief's next version; None when it may.
 
-    The rules, first failure first: keys are not repeated and `leading` names a candidate; every dead end of
-    `previous` is still one, and none came back as a candidate; every candidate of `previous` is still one or is now
-    a dead end; no text holds a hidden character or looks like a secret; the brief as rendered is within
-    `MAX_BRIEF_CHARS`. `EMPTY` is the version before the first.
+    The rules, first failure first: keys are not repeated and `leading` names a candidate; no candidate has a key
+    that was ruled out, and no new dead end takes one; a dead end of `previous` is still one, unless it left to make
+    room; every candidate of `previous` is still one or is now a dead end; no text holds a hidden character or looks
+    like a secret; the brief as rendered is within `MAX_BRIEF_CHARS`. `EMPTY` is the version before the first.
+
+    Args:
+        new: The revision.
+        previous: The version it would follow.
+        ruled_out: The key of every dead end any earlier version held, which canopy remembers after the dead end
+            left the brief. The dead ends of `previous` count whether or not they are among them.
+        prune: Whether the round had to leave the brief smaller. A dead end may leave the brief then, or when `new`
+            holds `MAX_DEAD_ENDS` of them, and at no other time.
 
     Returns:
         The reason, in canopy's words: it names the key and the rule, and never quotes the brief's text.
     """
-    return _keys_refusal(new) or _kept_refusal(new, previous) or _text_refusal(new) or _size_refusal(new)
+    return (
+        _keys_refusal(new)
+        or _kept_refusal(new, previous, ruled_out, prune=prune)
+        or _text_refusal(new)
+        or _size_refusal(new)
+    )
 
 
 def text_problem(value: str) -> str | None:
@@ -346,10 +384,15 @@ class Changes:
     leading: tuple[str | None, str | None] | None = None
     #: Those two ideas' titles when the leading idea differs, for a person: None beside a None key. Model text.
     leading_titles: tuple[str | None, str | None] = (None, None)
+    #: The leading idea's title now and before, when it leads under the same key with another title: the idea canopy
+    #: names as leading reads as another, which no key shows. Model text, compared and never read.
+    leading_retitled: tuple[str, str] | None = None
     #: The confidence before and now, when they differ.
     confidence: tuple[Confidence, Confidence] | None = None
     #: The titles of the candidates added.
     added: Sequence[str] = ()
+    #: Each other candidate kept under its key with another title: its title now, and before.
+    retitled: Sequence[tuple[str, str]] = ()
     #: Each idea ruled out, a candidate that became a dead end or an idea that came up and went: its title and why.
     ruled_out: Sequence[tuple[str, str]] = ()
     #: How many pieces of evidence were added for candidates, and against them.
@@ -363,8 +406,13 @@ class Changes:
 
     @property
     def view_changed(self) -> bool:
-        """Whether the exploration's view changed: it leads with another idea, or is more or less sure of it."""
-        return self.leading is not None or self.confidence is not None
+        """Whether the exploration's view changed.
+
+        Returns:
+            True when it leads with another idea, the idea it leads with has another title, or it is more or less
+            sure of it.
+        """
+        return self.leading is not None or self.leading_retitled is not None or self.confidence is not None
 
 
 def changes(old: Brief, new: Brief) -> Changes:
@@ -381,11 +429,16 @@ def changes(old: Brief, new: Brief) -> Changes:
     asked = {question.key for question in old.open_questions}
     asks = {question.key for question in new.open_questions}
     leads = old.leading != new.leading
+    retitled = {
+        c.key: (c.title, was[c.key].title) for c in new.candidates if c.key in was and c.title != was[c.key].title
+    }
     found = Changes(
         leading=(old.leading, new.leading) if leads else None,
         leading_titles=(_title(was, old.leading), _title(now, new.leading)) if leads else (None, None),
+        leading_retitled=retitled.get(new.leading) if new.leading is not None and not leads else None,
         confidence=(old.confidence, new.confidence) if old.confidence != new.confidence else None,
         added=tuple(candidate.title for candidate in new.candidates if candidate.key not in was),
+        retitled=tuple(titles for key, titles in retitled.items() if leads or key != new.leading),
         ruled_out=tuple((end.title, end.why) for end in new.dead_ends if end.key not in dead),
         supports_added=sum(_new(c.supports, was[c.key].supports if c.key in was else ()) for c in new.candidates),
         against_added=sum(_new(c.against, was[c.key].against if c.key in was else ()) for c in new.candidates),
@@ -406,10 +459,14 @@ def lines(changed: Changes) -> list[str]:
     found: list[str] = []
     if changed.leading is not None:
         found.append(_leading_change(changed.leading, changed.leading_titles))
+    if changed.leading_retitled is not None:
+        now, was = changed.leading_retitled
+        found.append(f"Leading idea retitled: {now}, was {was}")
     if changed.confidence is not None:
         was, now = changed.confidence
         found.append(f"Confidence: {now}, was {was}")
     found += [f"New candidate: {title}" for title in changed.added]
+    found += [f"Retitled: {now}, was {was}" for now, was in changed.retitled]
     found += [f"Ruled out: {title} ({contract.cut(why, MAX_WHY_SHOWN)})" for title, why in changed.ruled_out]
     if changed.supports_added or changed.against_added:
         found.append(f"Evidence: {changed.supports_added} for, {changed.against_added} against, added")
@@ -421,17 +478,36 @@ def lines(changed: Changes) -> list[str]:
 
 
 def _prose(text: str) -> str:
-    """The model's prose of several lines, as `render` shows it.
+    """The model's prose of several lines, as `render` shows it: a block quote, so every line of it is marked as said.
 
     Returns:
-        Its lines as written, each hidden character but a tab named, and no line of it a heading.
+        Its lines after `> `, each as text (`_text`), its hidden characters but a tab named. A line that is an item
+        of a plain list stays one, its marker canopy's `- `; nothing else of it is more than a paragraph. Empty for
+        blank text.
     """
-    return _unheaded(memory_text.quoted(text.strip(), ""))
+    said = text.strip()
+    return "\n".join(f"> {_line(line.strip(' \t'))}".rstrip() for line in said.split("\n")) if said else ""
 
 
-def _unheaded(text: str) -> str:
-    # Each line Markdown would read as a heading, escaped: no text of the model's starts a section of the brief.
-    return _HEADING_RE.sub(r"\1\\\2", text)
+def _line(line: str) -> str:
+    bullet = _BULLET_RE.match(line)
+    rest = memory_text.quoted(_text(line[bullet.end() :] if bullet is not None else line, opens=True), "")
+    return f"- {rest}" if bullet is not None else rest
+
+
+def _text(text: str, *, opens: bool) -> str:
+    """One line of the model's text as Markdown that shows it as text.
+
+    Args:
+        text: The line, with no line feed in it.
+        opens: Whether it stands at the start of a paragraph or of a list's item, where a first character can open a
+            block: after canopy's own words on a line it cannot.
+
+    Returns:
+        `text` with a backslash before each match of `_INLINE_RE`, and before what `_OPENS_RE` finds at its start.
+    """
+    escaped = _INLINE_RE.sub(r"\\\g<0>", text)
+    return _OPENS_RE.sub(r"\1\2\\", escaped, count=1) if opens and _OPENS_RE.match(escaped) is not None else escaped
 
 
 def _leading(brief: Brief) -> str:
@@ -450,7 +526,7 @@ def _title(candidates: Mapping[str, Candidate], key: str | None) -> str | None:
 def _candidate(candidate: Candidate) -> list[str]:
     return [
         f"### {_shown(candidate.title)} (`{_shown(candidate.key)}`)",
-        _unheaded(_shown(candidate.claim)),
+        _shown(candidate.claim, opens=True),
         *_evidence("For", candidate.supports),
         *_evidence("Against", candidate.against),
     ]
@@ -459,13 +535,13 @@ def _candidate(candidate: Candidate) -> list[str]:
 def _evidence(label: str, evidence: Sequence[Evidence]) -> list[str]:
     if not evidence:
         return [f"{label}: nothing yet."]
-    listed = "\n".join(f"- {_shown(e.text)} ({_shown(e.source)}: {_shown(e.path)})" for e in evidence)
+    listed = "\n".join(f"- {_shown(e.text, opens=True)} ({_shown(e.source)}: {_shown(e.path)})" for e in evidence)
     return [f"{label}:", listed]
 
 
-def _shown(text: str) -> str:
-    # A one-line field as `render` shows it: its whitespace collapsed, every hidden character named.
-    return memory_text.visible(" ".join(text.split()))
+def _shown(text: str, *, opens: bool = False) -> str:
+    # A one-line field as `render` shows it: its whitespace collapsed, as text (`_text`), every hidden character named.
+    return memory_text.visible(_text(" ".join(text.split()), opens=opens))
 
 
 def _keys_refusal(new: Brief) -> str | None:
@@ -489,14 +565,31 @@ def _repeated(keys: Iterable[str]) -> str | None:
     return None
 
 
-def _kept_refusal(new: Brief, previous: Brief) -> str | None:
+def _kept_refusal(new: Brief, previous: Brief, ruled_out: AbstractSet[str], *, prune: bool) -> str | None:
     candidates = {candidate.key for candidate in new.candidates}
     dead = {end.key for end in new.dead_ends}
+    was_dead = {end.key for end in previous.dead_ends}
+    held = was_dead | {candidate.key for candidate in previous.candidates}
+    for candidate in new.candidates:
+        if candidate.key in was_dead or candidate.key in ruled_out:
+            return (
+                f"the brief has the candidate `{candidate.key}`, the key of an idea that was ruled out: what is ruled "
+                "out stays so, and an idea worth a second look comes back under a new key"
+            )
+    for end in new.dead_ends:
+        # A dead end that left comes back as nothing: listed again, it would read as an idea newly ruled out.
+        if end.key in ruled_out and end.key not in held:
+            return (
+                f"the brief lists the dead end `{end.key}`, the key of an idea ruled out before that has left the "
+                "brief: an idea ruled out now takes a key of its own"
+            )
+    may_leave = prune or len(new.dead_ends) == MAX_DEAD_ENDS
     for end in previous.dead_ends:
-        if end.key in candidates:
-            return f"the brief brings back `{end.key}` as a candidate: it is a dead end, and a dead end stays one"
-        if end.key not in dead:
-            return f"the brief drops the dead end `{end.key}`: a dead end stays in every later version"
+        if end.key not in dead and not may_leave:
+            return (
+                f"the brief drops the dead end `{end.key}`: a dead end leaves only to make room, when `dead_ends` is "
+                "full or the round must prune"
+            )
     for candidate in previous.candidates:
         if candidate.key not in candidates and candidate.key not in dead:
             return (

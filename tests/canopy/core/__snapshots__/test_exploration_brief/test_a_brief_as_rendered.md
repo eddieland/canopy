@@ -1,10 +1,10 @@
 ## What we think now
 
-Deploys slow down because the cache starts cold.
-Warming it at deploy is the cheapest fix:
-
-- it needs no schema change
-- the index only helps the slowest query
+> Deploys slow down because the cache starts cold.
+> Warming it at deploy is the cheapest fix:
+>
+> - it needs no schema change
+> - the index only helps the slowest query
 
 Leading idea: Warm the cache at deploy (`warm-cache`). Confidence: medium.
 

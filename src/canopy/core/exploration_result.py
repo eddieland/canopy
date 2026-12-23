@@ -6,17 +6,18 @@ brief as it revised it (`core.exploration_brief`). The report is the round's onl
 after reading sources nobody vetted, so it is untrusted (TRUST_MODEL T1): bounded field by field, and changing nothing
 until it passes `refusal`.
 
-`Standing` is what the round started from, which canopy fixed before the agent ran: the brief's last version, each named
-source's files as canopy copied them for the round, the files earlier rounds read, and the round's duties (`duties`).
+`Standing` is what the round started from, which canopy fixed before the agent ran: the brief's last version, the key of
+every idea ruled out so far, each named source's files as canopy copied them for the round, the files earlier rounds
+read, and the round's duties (`duties`).
 `refusal` holds a report to it, first failure first:
 
 - no text of it holds a character that hides text from a person, or anything that looks like a secret;
 - each read names a file that is there, so the record of reads holds only real files;
 - each piece of the operator's advice that waits is answered, and nothing else is;
-- its status carries what that status needs;
+- its status carries what that status needs, and `failed` no brief, so canopy keeps no brief it did not check;
 - the idea that led was put to a refutation, and one refuted no longer leads;
-- its brief may follow the last version (`exploration_brief.refusal`), cites only files some round read, and is
-  smaller than the last when the round had to prune.
+- its brief may follow the last version (`exploration_brief.refusal`, with what canopy remembers as ruled out), cites
+  only files some round read, and is smaller than the last when the round had to prune.
 
 The check runs twice. While the agent runs, its `result` tool refuses with the reason, so the agent can put the report
 right (`check`, which reads `Standing` from the file the run's environment names). Once the run ends, the harness holds
@@ -165,7 +166,7 @@ class Report(BaseModel):
     brief: Brief | None = Field(
         default=None,
         description="The whole brief as it stands after this round, not only what changed. Needed with `revised`; "
-        "leave it out when nothing changed.",
+        "leave it out when nothing changed, and with `failed`.",
     )
     question: Question | None = Field(
         default=None,
@@ -196,6 +197,9 @@ class Standing:
     refute: str | None
     #: Whether the round must leave the brief smaller than it found it.
     prune: bool
+    #: The key of every dead end any version of the brief held, which canopy remembers once the dead end has left the
+    #: brief: no candidate takes one (`exploration_brief.refusal`).
+    ruled_out: AbstractSet[str]
 
     def to_json(self) -> str:
         """Write it as the file `STANDING_ENV` names holds it.
@@ -210,6 +214,7 @@ class Standing:
             "advice": list(self.advice),
             "refute": self.refute,
             "prune": self.prune,
+            "ruled_out": sorted(self.ruled_out),
         }
         return json.dumps(whole, sort_keys=True)
 
@@ -231,6 +236,7 @@ class Standing:
             advice=found.advice,
             refute=found.refute,
             prune=found.prune,
+            ruled_out=frozenset(found.ruled_out),
         )
 
 
@@ -273,8 +279,8 @@ def refusal(report: Report, standing: Standing) -> str | None:
     """Why the round that started from `standing` may not report `report`; None when it may.
 
     The rules are the module's, in its order, and the first one broken is the one named. A `failed` report is held to
-    less: its text, its reads, answering nothing that does not wait, and saying why in `summary`. Its brief is not
-    checked, and is never to be kept.
+    less: its text, its reads, answering nothing that does not wait, and saying why in `summary`. It carries no brief:
+    a failed round's never follows the last version, so canopy takes none that it would keep without checking.
 
     Returns:
         The reason, in canopy's words: it names the field or the key and the rule, and never quotes the report's text.
@@ -354,6 +360,7 @@ class _StandingFile(BaseModel):
     advice: tuple[int, ...]
     refute: str | None
     prune: bool
+    ruled_out: tuple[str, ...]
 
 
 def _text_refusal(report: Report) -> str | None:
@@ -427,7 +434,7 @@ def _status_refusal(report: Report, standing: Standing) -> str | None:
         case "done":
             return None if report.conclusion else "`done` gives the answer in `conclusion`"
         case "failed":
-            return None if report.summary else "`failed` says why in `summary`"
+            return _failed_refusal(report)
         case _:
             assert_never(report.status)
 
@@ -444,6 +451,12 @@ def _revised_refusal(report: Report, standing: Standing) -> str | None:
             "`revised` carries a brief that differs from the last version: this one is the same, so report `unchanged`"
         )
     return None
+
+
+def _failed_refusal(report: Report) -> str | None:
+    if report.brief is not None:
+        return "`failed` carries no brief: leave `brief` out, and say in `summary` why the round could not be done"
+    return None if report.summary else "`failed` says why in `summary`"
 
 
 def _refutation_refusal(report: Report, standing: Standing) -> str | None:
@@ -469,10 +482,10 @@ def _refutation_refusal(report: Report, standing: Standing) -> str | None:
 
 def _brief_refusal(report: Report, standing: Standing) -> str | None:
     new = report.brief
-    # The last version again is no revision, and a failed round's brief is never kept: neither has anything to hold.
-    if new is None or new == standing.brief or report.status == "failed":
+    # The last version again is no revision, so it has nothing to hold: it was held when canopy took it.
+    if new is None or new == standing.brief:
         return None
-    refused = exploration_brief.refusal(new, standing.brief)
+    refused = exploration_brief.refusal(new, standing.brief, ruled_out=standing.ruled_out, prune=standing.prune)
     if refused is not None:
         return refused
     read = standing.read | {(read.source, read.path) for read in report.reads}

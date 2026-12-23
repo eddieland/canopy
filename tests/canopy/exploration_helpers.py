@@ -206,6 +206,7 @@ def standing(
     advice: Sequence[int] = (),
     refute: str | None = None,
     prune: bool = False,
+    ruled_out: AbstractSet[str] = frozenset(),
 ) -> Standing:
     """What a round starts from: the brief `last`, `docs` as `DOCS` unless `sources` says otherwise, and its duties."""
     return Standing(
@@ -215,6 +216,7 @@ def standing(
         advice=tuple(advice),
         refute=refute,
         prune=prune,
+        ruled_out=ruled_out,
     )
 
 
