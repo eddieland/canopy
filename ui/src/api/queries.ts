@@ -129,6 +129,10 @@ export const keys = {
     reportRuns: (query: ReportRunsQuery) => ['spend', 'breakdown', 'runs', query] as const,
     // Under the breakdowns' key too: a run's end, or a ticket's, may move a figure.
     reportInsights: (days: InsightDays | undefined) => ['spend', 'breakdown', 'insights', days ?? 'fitted'] as const,
+    // Under it too: a tick may carry a change, and a run's end move a figure.
+    reportChanges: ['spend', 'breakdown', 'changes'] as const,
+    reportComparison: (at: string | undefined, days: InsightDays) =>
+        ['spend', 'breakdown', 'compare', at ?? 'fitted', days] as const,
     // A report's summary, for its card: under the breakdowns' key too, so whatever marks its report stale marks it.
     reportSummary: (report: string, days: number) => ['spend', 'breakdown', 'summary', report, days] as const,
     tick: ['tick'] as const,
@@ -140,6 +144,8 @@ export const keys = {
     // marks them all stale.
     reviews: ['reviews'] as const,
     reviewRequests: ['reviews', 'requested'] as const,
+    // The review queue: under `reviews`, so every tick, which reads the watch again, marks it stale.
+    reviewQueue: ['reviews', 'queue'] as const,
     review: (id: number) => ['reviews', id] as const,
     // A review's transcript, and its log's end under it: read again only when the stream says its row moved.
     reviewTranscript: (id: number) => ['transcript', 'review', id] as const,
@@ -903,6 +909,15 @@ export const reviewRequestsQuery = queryOptions({
 })
 
 /**
+ * The review queue (DESIGN §21): the PRs `[review.watch]` returned, ranked from facts. Not on the stream: each tick
+ * reads the watch again, and marks it stale with the reviews.
+ */
+export const reviewQueueQuery = queryOptions({
+    queryKey: keys.reviewQueue,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/review-queue', { signal })),
+})
+
+/**
  * Every persona a run could get, as `canopy personas` lists them: what a review request may choose from. Not on the
  * stream, since it is files in the operator's directories; read again when a page that shows it mounts.
  */
@@ -1134,5 +1149,24 @@ export function reportInsightsQuery(days: InsightDays | undefined) {
         queryKey: keys.reportInsights(days),
         queryFn: async ({ signal }) =>
             unwrap(await api.GET('/api/reports/insights', { params: { query: { days } }, signal })),
+    })
+}
+
+/** What changed of the workspace's setup over the last year, the newest first. Marked stale with the breakdowns. */
+export const reportChangesQuery = queryOptions({
+    queryKey: keys.reportChanges,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/reports/changes', { signal })),
+})
+
+/**
+ * The figures of the `days` local days from `at` on, `2026-10-08`, against as many before it, each tested; with no
+ * `at`, around the newest change with that many days since. Another day's figures are never shown while it reads.
+ */
+export function reportComparisonQuery(at: string | undefined, days: InsightDays) {
+    return queryOptions({
+        queryKey: keys.reportComparison(at, days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/compare', { params: { query: { at, days } }, signal })),
+        placeholderData: undefined,
     })
 }

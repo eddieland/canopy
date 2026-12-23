@@ -331,7 +331,8 @@ def vcs_request(ctx: Context) -> observe.Request:
     open unread once its ticket is done or forgotten. A PR with the operator's open review request is
     watched too, so its review knows the branch it merges into (§21). The overseer reads no GitHub itself (§39), so
     each PR the review query last found is watched too, which it reviews from the read. A PR that is not a PR's URL
-    cannot be read, so it is not asked about.
+    cannot be read, so it is not asked about. With `review.watch`, its search is asked too, whose PRs are read as
+    facts alone (DESIGN §21).
 
     Returns:
         The request.
@@ -366,6 +367,7 @@ def vcs_request(ctx: Context) -> observe.Request:
         ],
         branch_prefix=ctx.config.trust.branch_prefix,
         review_query=query or None,
+        watch=None if ctx.config.review.watch is None else ctx.config.review.watch.query,
     )
 
 

@@ -247,6 +247,13 @@ export const GHOST_TIPS = {
         'Scanning... six failed calls. Some are denies doing their job. Some are just Tuesday.',
         'Dear Traveler, a tool nobody calls still rides in every call. The Darkness loves a free ride.',
     ],
+    '/reports/changes': [
+        'Eyes up, Guardian. Something changed, then something else did. I only promise the order.',
+        'Field report: two weeks before, two weeks after. The Vex do this with centuries.',
+        'Grimoire: after is not because of. Print that on a shell.',
+        'Scanning... one setting, one line, forty runs. The runs remember. The setting does not.',
+        'Dear Traveler, the Guardian changed three things on one day and asks which one helped.',
+    ],
     '/reports/runs': [
         'Eyes up, Guardian. You asked the number for its sources. Bold. It had some.',
         'Field report: three runs behind the three. The count holds. The Vex would be impressed.',

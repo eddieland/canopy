@@ -144,6 +144,11 @@ export function startedSpan(range: StartedRange | undefined): { started_from?: s
 
 const dayWords = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
+/** A day as a sentence names it: `Oct 8, 2026`. */
+export function dayText(day: string): string {
+    return dayWords.format(dayStart(day))
+}
+
 /** A range as what the sessions within it did: `started from Oct 1, 2026 to Oct 8, 2026`, or `started on` one day. */
 export function startedWords(range: StartedRange): string {
     const from = range.from === undefined ? undefined : dayWords.format(dayStart(range.from))
