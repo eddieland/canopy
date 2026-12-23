@@ -1485,7 +1485,8 @@ def prompt_task_conversation(conn: sqlite3.Connection, task_id: int, up_to: int 
     """Return a task prompt's `{{CONVERSATION}}`: its messages up to message `up_to`, oldest first, bounded (§36).
 
     They are its earlier runs' reports and questions, data, and the operator's replies, instructions; the task's own
-    text is the prompt's `{{TASK}}`.
+    text is the prompt's `{{TASK}}`. The bound drops no reply that no earlier run reported on: this run takes them all,
+    so one left out would start no other.
 
     Returns:
         The messages; None, which leaves the prompt's section out, when there are none, as for a task's first run.
@@ -1498,7 +1499,23 @@ def prompt_task_conversation(conn: sqlite3.Connection, task_id: int, up_to: int 
         .order_by("id")
         .all(conn)
     )
-    return _bounded(rows)
+    return _bounded(rows, new=_unreported_replies(conn, task_id))
+
+
+def _unreported_replies(conn: sqlite3.Connection, task_id: int) -> set[int]:
+    # The operator's messages to a task past the newest its last run that ended with a report was given, but for those
+    # that a run fetched as it worked and then reported on.
+    reported = records.select(records.TaskRun).where("task_id = ?", task_id)
+    reported = reported.where("status IN (?, ?)", RunStatus.DONE, RunStatus.BLOCKED).order_by("id DESC").limit(1)
+    last = reported.one(conn)
+    replies = (
+        records.select(records.Message)
+        .where("subject_kind = ? AND subject_id = ? AND source = 'operator'", TASK, str(task_id))
+        .where("id > ?", (last.message_id or 0) if last is not None else 0)
+        .where("id NOT IN ({})", run_inbox.HEARD)
+        .all(conn)
+    )
+    return {m.id for m in replies}
 
 
 def chore_notes(conn: sqlite3.Connection, name: str) -> list[ChoreNote]:
