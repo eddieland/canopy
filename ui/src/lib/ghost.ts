@@ -240,6 +240,13 @@ export const GHOST_TIPS = {
         'Scanning... six failed calls. Some are denies doing their job. Some are just Tuesday.',
         'Dear Traveler, a tool nobody calls still rides in every call. The Darkness loves a free ride.',
     ],
+    '/reports/runs': [
+        'Eyes up, Guardian. You asked the number for its sources. Bold. It had some.',
+        'Field report: three runs behind the three. The count holds. The Vex would be impressed.',
+        'Grimoire: a filter is a sight. Narrow it too far and there is nothing left to shoot at.',
+        'Scanning... every run in this figure, newest first. One timed out. I will not say which.',
+        'Dear Traveler, the Guardian removed every filter. We now see everything. Please advise.',
+    ],
     '/workspace/ticks/': [
         "Eyes up, Guardian. Between two ticks there's a tock. Nobody has survived seeing one.",
         'Grimoire: an idle tick is the overseer looking at everything and choosing a nap.',
