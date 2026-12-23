@@ -4,8 +4,9 @@ An `implement` or `resume` worker names in its result's `remaining` each part of
 worker's claim, model text, which authorizes nothing). The newest such run of a ticket not done, since its last forget,
 holds the ticket open until the operator answers: a reply on the ticket after the run ended, closing it in the tracker,
 forgetting its work, or stopping it. While it holds, the harness raises `work_remains` each tick, naming the run and
-what remains, and the overseer's `done` on the ticket is refused (`loop.tools`), so a merged PR that did a part of the
-work never marks the whole ticket done. A later run that names nothing remaining ends nothing: only the operator does.
+what remains, and the overseer's `done` on the ticket is refused (`loop.tools`), as a decision and as the mark itself,
+so a merged PR that did a part of the work never marks the whole ticket done. A later run that names nothing remaining
+ends nothing: only the operator does.
 """
 
 from __future__ import annotations

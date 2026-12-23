@@ -994,9 +994,9 @@ def ticket_set(ctx: Context, request: TicketSets) -> Outcome[TicketsUpdated]:
     Raises:
         Refused: CANOPY_TICK_ID names no running tick, or a setting is refused: its `repo` is not a repository in this
             workspace, it is about a ticket the journal has no record of, it sets a unit's phase or cursor with no
-            `repo` and the ticket has no one unit, it is inside a tick the harness decided the ticket in, or a cursor
-            names no item observed or passes one the state block left out, each of which is recorded. Nothing else in
-            the call is then recorded.
+            `repo` and the ticket has no one unit, it is inside a tick the harness decided the ticket in, it marks done
+            a ticket whose run said work remains, or a cursor names no item observed or passes one the state block left
+            out, each of which is recorded. Nothing else in the call is then recorded.
     """
     current = running_tick(ctx)
     several = len(request.tickets) > 1
@@ -1054,6 +1054,9 @@ def _check_setting(ctx: Context, current: records.Tick, setting: TicketSet) -> _
     if unit is None and (unit_cursor is not None or unit_phase is not None):
         unit = _only_unit(ctx, key, f"a {unit_cursor} cursor" if unit_cursor else f"the {unit_phase} phase")
     _refuse_decided(ctx, current.id, key, "ticket-set")
+    # This call is what marks a ticket done (§7's `merged` row), so the guard on `decide`'s `done` holds here too.
+    if setting.done and (remains := _work_remains(ctx, current.id, [key])):
+        raise Refused(f"ticket-set refused ({WORK_REMAINS}): {'; '.join(remains)}; the refusal was recorded")
     reasons = {number: vocab.PassReason(reason) for number, reason in setting.passed.items()}
     passed = _check_cursors(ctx, current.id, key, unit, cursors, passed=reasons) if cursors else []
     return _Checked(setting, unit, unit_phase, passed)

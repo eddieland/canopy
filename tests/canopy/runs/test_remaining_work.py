@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Final
 
 import pydantic
 import pytest
 
-from canopy.core import records
-from canopy.core.vocab import TicketState
+from canopy.core import db, records
+from canopy.core.vocab import Phase, TicketState
 from canopy.loop import attention
 from canopy.runs import remaining_work, worker
-from tests.canopy.helpers import KEY, decides, waits
+from tests.canopy.helpers import KEY, READ_PR, decides, present, ticket_sets, waits
 from tests.canopy.scenario_helpers import Scenario, pushes
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.conftest import GitPool
 
 #: What the worker said its PR does not do.
@@ -24,6 +27,11 @@ LEFT: Final = ["migrate the other four tables", "drop the old columns"]
 def items_of(scenario: Scenario) -> list[attention.Item]:
     """The `work_remains` items on the attention list."""
     return [i for i in attention.current(scenario.conn) if i.reason == remaining_work.REASON]
+
+
+def is_done(scenario: Scenario, key: str = KEY) -> bool:
+    """Whether the journal has ticket `key` marked done."""
+    return present(db.get_ticket(scenario.conn, key)).done
 
 
 def test_a_run_that_said_work_remains_holds_its_ticket_open_until_the_operator_answers(
@@ -42,9 +50,7 @@ def test_a_run_that_said_work_remains_holds_its_ticket_open_until_the_operator_a
     # The overseer cannot mark it done, merged PR or not, while the operator has not answered.
     refused = scenario.overseer(decides(KEY, "done", "its PR merged"), error=True)
     assert f"decide refused (work_remains): {KEY} is not done: run:{run.id} said work remains" in refused.text
-    ticket = records.select(records.Ticket).where("key = ?", KEY).one(scenario.conn)
-    assert ticket is not None
-    assert not ticket.done
+    assert not is_done(scenario)
 
     # Their reply on the ticket answers it: the item goes, and the overseer may decide.
     scenario.operator("reply", KEY, "File the rest as follow-ups; this one is done.")
@@ -54,11 +60,52 @@ def test_a_run_that_said_work_remains_holds_its_ticket_open_until_the_operator_a
     assert items_of(scenario) == []
 
 
+def test_a_ticket_whose_pr_merged_with_work_remaining_is_not_marked_done(
+    scenario: Scenario,
+    git_pool: GitPool,
+    github_state: Path,
+) -> None:
+    # The worker did a part of the ticket and said so, and its PR merged (#2626).
+    run = scenario.run(worker=pushes(prs={"repo": READ_PR}, remaining=LEFT))
+    github_state.write_text(json.dumps({"prs": {READ_PR: {"pr": {"state": "merged"}}}}))
+
+    # The overseer does what the `merged` row says, whose `ticket-set` is the call that marks the ticket done (§7).
+    ticked = scenario.tick(
+        ticket_sets(KEY, phase=Phase.MERGED, repo="repo"),
+        ticket_sets(KEY, done=True),
+        decides(KEY, "done", f"merged: {READ_PR}"),
+        *waits(KEY),
+    )
+    assert not is_done(scenario)
+    assert ticked.actions.count("refused:work_remains") == 2
+    [item] = items_of(scenario)
+    assert item.detail.startswith(f"run:{run.id} said work remains")
+
+    # It holds from tick to tick, with no new run, until the operator answers.
+    scenario.tick(ticket_sets(KEY, done=True), *waits(KEY))
+    assert not is_done(scenario)
+    assert [r.id for r in records.select(records.Run).all(scenario.conn)] == [run.id]
+    scenario.operator("reply", KEY, "File the rest as follow-ups; this one is done.")
+    scenario.tick(ticket_sets(KEY, done=True), decides(KEY, "done", "the operator says it is done"))
+    assert is_done(scenario)
+
+
+def test_a_refused_done_mark_leaves_the_rest_of_its_call_unrecorded(scenario: Scenario, git_pool: GitPool) -> None:
+    scenario.run(worker=pushes(remaining=LEFT))
+    scenario.seen("PROJ-2")
+    refused = scenario.overseer(ticket_sets(KEY, "PROJ-2", done=True), error=True)
+    assert f"{KEY}: ticket-set refused (work_remains): {KEY} is not done" in refused.text
+    assert not is_done(scenario)
+    assert not is_done(scenario, "PROJ-2")
+
+
 def test_a_ticket_the_tracker_says_is_closed_may_be_marked_done(scenario: Scenario, git_pool: GitPool) -> None:
     scenario.run(worker=pushes(remaining=LEFT))
     with scenario.ticking():
         records.update(records.ObservedTicket).set(state=TicketState.CLOSED).where("key = ?", KEY).run(scenario.conn)
+        scenario.overseer(ticket_sets(KEY, done=True))
         scenario.overseer(decides(KEY, "done", "closed in the tracker"))
+    assert is_done(scenario)
 
 
 def test_a_run_whose_pr_does_the_whole_ticket_holds_nothing(scenario: Scenario, git_pool: GitPool) -> None:
