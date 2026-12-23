@@ -2062,6 +2062,7 @@ def forget_ticket(conn: sqlite3.Connection, key: str, *, channel: str, branch: s
     columns = ("ticket_key", "at", "channel", "run_id", "message_id", "branch", "prs")
     records.insert_from(records.Forget, columns, forgotten).run(conn)
     records.delete(records.TicketUnit).where("ticket_key = ?", key).run(conn)
+    records.delete(records.OverseerWait).where("ticket_key = ?", key).run(conn)
     (
         records.update(records.Plan)
         .set(status=PlanStatus.SUPERSEDED)
@@ -2101,12 +2102,13 @@ def holds_nothing_of(conn: sqlite3.Connection, key: str) -> bool:
 
 
 def remove_ticket(conn: sqlite3.Connection, key: str) -> None:
-    """Delete ticket `key`'s row and its forgets, keeping its decisions, which name it by key alone (DESIGN §22).
+    """Delete ticket `key`'s row, its forgets, and its kept wait, but not its decisions, which name it by key (§22).
 
     Call inside a transaction, on a ticket `holds_nothing_of`. Any other row that references the ticket fails the
     delete with `sqlite3.IntegrityError`, and the transaction rolls back.
     """
     records.delete(records.Forget).where("ticket_key = ?", key).run(conn)
+    records.delete(records.OverseerWait).where("ticket_key = ?", key).run(conn)
     records.delete(records.Ticket).where("key = ?", key).run(conn)
 
 

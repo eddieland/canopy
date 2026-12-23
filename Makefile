@@ -111,9 +111,9 @@ prompt-sizes: ## Print each bundled prompt, agent definition, and skill's size i
 # run a small cycle of each event in CI. Compare a change by running it on the change's base, then on the change, at
 # the default scale, which takes a few minutes: SCALE=0.01 is a quick look, where canopy's own work, which no scale
 # shortens, and the noise in it outweigh the fakes' waits.
-BENCH_LOOP_PARAMETERS := RUNS REPOS TICKETS PRS SCALE EVENT
+BENCH_LOOP_PARAMETERS := RUNS REPOS TICKETS PRS SCALE EVENT WHEN GAP
 .PHONY: bench-loop
-bench-loop: ## Print the loop's latency over the fakes: a tick by step, an event to its run (RUNS, SCALE, EVENT, ...)
+bench-loop: ## Print the loop's latency over the fakes: a tick by step, an event to its run (EVENT, WHEN, GAP, ...)
 	CANOPY_BENCH_LOOP=1 $(foreach v,$(BENCH_LOOP_PARAMETERS),$(if $($(v)),CANOPY_BENCH_$(v)=$($(v)))) \
 		uv run pytest -q tests/canopy/loop/test_loop_bench.py::test_bench_loop
 
