@@ -6,7 +6,8 @@ or weeks, round by round, in a brief it keeps and revises. Sections are numbered
 
 ## 47. Explorations
 
-Proposed (REQUIREMENTS R31, ROADMAP M78): stage 1, off until the operator raises `capacity.max_explorations`.
+REQUIREMENTS R31, ROADMAP M78: stage 1 is built, off until the operator raises `capacity.max_explorations`, and
+waits for their live check.
 
 An **exploration** is a question the operator opens in their own words, with the sources to read, how often to work,
 a budget, and when to stop. canopy works it in **rounds**, one agent run each, and keeps a **brief**: what it thinks
