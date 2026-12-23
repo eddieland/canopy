@@ -720,7 +720,8 @@ count, each status, and each kind's failure rate, which opens the runs that fail
 
 The line under the title says which runs these are, in one sentence, days included. Under it, how many matched, how
 many failed, what they cost, and a failure rate once ten have ended; before that it says `too few to say` and how many
-there are, because one failure out of two is an anecdote with a percent sign.
+there are, because one failure out of two is an anecdote with a percent sign. Filter by status and the rate goes away:
+failed runs fail 100% of the time.
 
 - **Which runs**: every filter that's on, each with an X to take it off, then the whole match by status and by kind.
   Press `failed 2` to keep those two. Take off a filter, or press a chip, and you've left the figure you came from, so

@@ -108,6 +108,12 @@ describe('the run explorer', () => {
         expect((await screen.findByTestId('evidence-rate')).textContent).toBe('too few to say (9)')
     })
 
+    it('gives no failure rate to runs filtered by how they ended, whose rate would only echo the filter', async () => {
+        await renderPage(`?${WEEK}&status=timeout`, FOUND)
+        expect((await screen.findByTestId('evidence-failed')).textContent).toBe('2')
+        expect(screen.queryByTestId('evidence-rate')).toBeNull()
+    })
+
     it("lists each run with its ticket, and a dash for what the journal doesn't say", async () => {
         await renderPage(`?${WEEK}`, FOUND)
         const failed = await screen.findByTestId('evidence-run-8')
