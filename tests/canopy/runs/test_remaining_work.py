@@ -44,7 +44,8 @@ def test_a_run_that_said_work_remains_holds_its_ticket_open_until_the_operator_a
     [item] = items_of(scenario)
     assert item.ticket_key == KEY
     assert item.detail.startswith(
-        f"run:{run.id} said work remains: migrate the other four tables; drop the old columns.",
+        f"run:{run.id} said work remains beyond https://example.test/pr/1: migrate the other four tables; drop the old "
+        "columns.",
     )
 
     # The overseer cannot mark it done, merged PR or not, while the operator has not answered.
@@ -79,7 +80,8 @@ def test_a_ticket_whose_pr_merged_with_work_remaining_is_not_marked_done(
     assert not is_done(scenario)
     assert ticked.actions.count("refused:work_remains") == 2
     [item] = items_of(scenario)
-    assert item.detail.startswith(f"run:{run.id} said work remains")
+    # The item names the PR that merged, and what it left.
+    assert item.detail.startswith(f"run:{run.id} said work remains beyond {READ_PR} (merged): {'; '.join(LEFT)}. ")
 
     # It holds from tick to tick, with no new run, until the operator answers.
     scenario.tick(ticket_sets(KEY, done=True), *waits(KEY))

@@ -3,10 +3,10 @@
 An `implement` or `resume` worker names in its result's `remaining` each part of the ticket its PR does not do (the
 worker's claim, model text, which authorizes nothing). The newest such run of a ticket not done, since its last forget,
 holds the ticket open until the operator answers: a reply on the ticket after the run ended, closing it in the tracker,
-forgetting its work, or stopping it. While it holds, the harness raises `work_remains` each tick, naming the run and
-what remains, and the overseer's `done` on the ticket is refused (`loop.tools`), as a decision and as the mark itself,
-so a merged PR that did a part of the work never marks the whole ticket done. A later run that names nothing remaining
-ends nothing: only the operator does.
+forgetting its work, or stopping it. While it holds, the harness raises `work_remains` each tick, naming the run, the
+ticket's PRs, each merged or not, and what remains, and the overseer's `done` on the ticket is refused (`loop.tools`),
+as a decision and as the mark itself, so a merged PR that did a part of the work never marks the whole ticket done. A
+later run that names nothing remaining ends nothing: only the operator does.
 """
 
 from __future__ import annotations
@@ -42,6 +42,8 @@ class Remains:
     run_id: int
     #: Each part of the ticket the run said its PR does not do, as the worker worded it.
     lines: Sequence[str]
+    #: The PR of each of its units that has one, by repository, with its state where the `vcs` source has read it.
+    prs: Sequence[str] = ()
 
     @property
     def reason(self) -> str:
@@ -50,11 +52,13 @@ class Remains:
 
     @property
     def detail(self) -> str:
-        """The attention item's detail: the run, each part it said remains, and how the operator answers."""
+        """The attention item's detail: the run, its ticket's PRs, each part that remains, and how to answer."""
+        # The PRs come first, so no cut of the worker's words, as a sink makes, loses them.
+        beyond = f" beyond {', '.join(self.prs)}" if self.prs else ""
         parts = "; ".join(self.lines)
         detail = (
-            f"run:{self.run_id} said work remains: {parts}. canopy does not mark {self.ticket_key} done until you "
-            "answer on it (`canopy reply`), close it in the tracker, or forget its work"
+            f"run:{self.run_id} said work remains{beyond}: {parts}. canopy does not mark {self.ticket_key} done "
+            "until you answer on it (`canopy reply`), close it in the tracker, or forget its work"
         )
         return detail[:MAX_DETAIL]
 
@@ -118,7 +122,7 @@ def outstanding(conn: sqlite3.Connection, keys: Collection[str] | None = None) -
             continue
         lines = lines_of(contract.stored_object(run.result_json).get(FIELD))
         if lines:
-            found.append(Remains(key, run.id, lines))
+            found.append(Remains(key, run.id, lines, _prs(conn, key)))
     return found
 
 
@@ -130,3 +134,18 @@ class _SaidRun(records.View):
     ticket_key: str
     ended_at: str | None
     result_json: str
+
+
+def _prs(conn: sqlite3.Connection, key: str) -> list[str]:
+    """The PR of each of ticket `key`'s units, as the item names it.
+
+    Returns:
+        Each such as `https://github.com/acme/api/pull/4 (merged)`, or its URL alone where no source has read it.
+    """
+    found: list[str] = []
+    for unit in db.units(conn, key):
+        if unit.pr_url is None:
+            continue
+        seen = records.select(records.ObservedPr).where("url = ?", unit.pr_url).one(conn)
+        found.append(unit.pr_url if seen is None else f"{unit.pr_url} ({seen.state})")
+    return found
