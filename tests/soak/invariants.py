@@ -358,8 +358,8 @@ def no_slot_is_leaked(world: World) -> Iterator[str]:
         if slot.get("lease_id") in world.untidied.values():
             continue
         if holder.startswith("canopy:") and slot.get("lease_id") not in held:
-            # A run that ended after the tick's reconcile returns its own slot; one that died leaves it one tick.
-            if _ended_since(world, str(slot["path"]), last.tick_id):
+            # One the tick started and that died as it closed leaves its slot one tick, for the next's reconcile.
+            if _started_by(world, str(slot["path"]), last.tick_id):
                 continue
             yield f"slot {slot['path']} is leased to {holder} ({slot.get('lease_id')}), and no running run holds it"
 
@@ -379,12 +379,10 @@ _HELD: Final = """
 """
 
 
-def _ended_since(world: World, slot_path: str, tick_id: int | None) -> bool:
-    """Whether a run in `slot_path` was started by tick `tick_id` or stopped being alive after its reconcile."""
-    query = (
-        "SELECT r.id, r.status, r.tick_id, r.pid FROM run_slots s JOIN runs r ON r.id = s.run_id WHERE s.slot_path = ?"
-    )
-    found = rows(world, f"{query} ORDER BY r.id DESC LIMIT 1", slot_path)
+def _started_by(world: World, slot_path: str, tick_id: int | None) -> bool:
+    """Whether the last run to have slot `slot_path` was started by tick `tick_id`."""
+    query = "SELECT r.tick_id FROM run_slots s JOIN runs r ON r.id = s.run_id WHERE s.slot_path = ? ORDER BY r.id DESC"
+    found = rows(world, f"{query} LIMIT 1", slot_path)
     return bool(found) and found[0]["tick_id"] == tick_id
 
 
