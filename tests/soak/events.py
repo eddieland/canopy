@@ -14,8 +14,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
+from tests.soak import deaths
+from tests.soak.detached import STAGES
+
 if TYPE_CHECKING:
-    from tests.soak.world import DiesAt, Fate, Overseer, World
+    from tests.soak.deaths import DiesAt
+    from tests.soak.detached import Stage
+    from tests.soak.world import Fate, Overseer, World
 
 #: Who comments on tickets and reviews PRs: a person the config trusts, and one it does not.
 REPLIER: Final = "alice"
@@ -186,10 +191,32 @@ def abandons(world: World, index: int) -> None:
 # The agents
 
 
-@event(10, one_of("fails", "asks", "silent", "times_out", "crashes", "dies", "slow", "slow"))
+@event(10, one_of("fails", "asks", "silent", "times_out", "crashes", "slow", "slow", "slow", "waits"))
 def worker(world: World, fate: Fate) -> None:
     """The runs this step's tick starts have workers that do `fate`."""
     world.now.fate = fate
+
+
+@event(4, one_of(*STAGES))
+def run_dies(world: World, stage: Stage) -> None:
+    """The runs this step's tick starts are killed at `stage` of their own work, an agent at work outliving its run."""
+    world.now.fate = "dies"
+    world.now.run_dies_at = stage
+
+
+@event(3)
+def sandboxed(world: World) -> None:
+    """The workers of the runs this step's tick starts commit into their run's own object directory."""
+    world.now.sandboxed = world.sandboxed = True
+
+
+@event(0)
+def untidy(world: World) -> None:
+    """The workers of the runs this step's tick starts leave their slots so canopy cannot tidy them.
+
+    Drawn in no plan while finding R3 stands: the next tick returns such a slot.
+    """
+    world.now.untidy = True
 
 
 @event(5, one_of("greedy", "greedy", "idle", "fails", "silent"))
@@ -211,6 +238,13 @@ def finishes(world: World) -> None:
         world.slow[pid] = world.steps
 
 
+@event(1.5, numbers(4))
+def kills(world: World, index: int) -> None:
+    """The machine kills a run held at work, as it does when it runs out of memory; its agent goes on."""
+    if world.slow:
+        world.kill(world.runner.children[sorted(world.slow)[index % len(world.slow)]])
+
+
 # What goes wrong
 
 
@@ -226,10 +260,19 @@ def disk_low(world: World) -> None:
     world.now.disk_low = True
 
 
-@event(3, one_of("gc", "reconcile", "observe", "state", "overseer", "spawn", "spawn"))
+@event(4, one_of(*deaths.TICK))
 def tick_dies(world: World, where: DiesAt) -> None:
-    """This step's tick is killed `where`: at a step of `tick.Step` by name, or `spawn`."""
+    """This step's tick is killed `where`: see `deaths.DiesAt`."""
     world.now.dies_at = where
+
+
+@event(0)
+def interrupted(world: World) -> None:
+    """The operator aborts this step's tick with a second Ctrl-C just after its main thread started a run.
+
+    Drawn in no plan while finding R1 stands: the tick returns the slot the run it started is at work in.
+    """
+    world.now.dies_at = "interrupt"
 
 
 @event(1.5, one_of(-90, -5, 45, 600, 2880, 20160))
@@ -253,11 +296,23 @@ def resumes(world: World) -> None:
     world.operator("resume")
 
 
-@event(1, numbers(12))
-def stops(world: World, index: int) -> None:
-    """The operator stops a ticket's work."""
+@event(1, lambda rng: (rng.randrange(12), rng.choice(("", "--wrap-up"))))
+def stops(world: World, index: int, how: str = "") -> None:
+    """The operator stops a ticket's work, its run left to finish or asked to wrap up."""
     if ticket := world.ticket(index):
-        world.operator("stop", ticket.key)
+        world.operator("stop", ticket.key, *([how] if how else []))
+
+
+@event(3, lambda rng: (rng.randrange(4), rng.choice(deaths.STOP)))
+def ends(world: World, index: int, dies_at: DiesAt = "") -> None:
+    """The operator ends a running run now, its ticket started in canopy first, as only such a ticket can be stopped.
+
+    The command itself is killed at `dies_at`, if given (`deaths.DiesAt`).
+    """
+    if running := world.running():
+        key = running[index % len(running)]
+        world.operator("start", key)
+        world.operator("stop", key, "--now", dies_at=dies_at or None)
 
 
 @event(1, numbers(12))

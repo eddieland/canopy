@@ -6,7 +6,8 @@ working directory canopy gave the process, and what it printed comes back as the
 git above all, runs for real.
 
 A detached child, `canopy _run` and its like, is not started: `spawn` records it as a `Proc` that holds its lifelock,
-as the child would, and the world decides when it runs, in this process, or that it dies.
+as the child would, and the world decides when it runs, in this process or part-way in a fork of it (`detached.py`),
+or that it dies.
 """
 
 from __future__ import annotations
@@ -23,13 +24,16 @@ from dataclasses import dataclass, field
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 from unittest import mock
 
 from canopy.cli.main import main
 from canopy.core import cards, conversation, run_inbox, run_result
 from canopy.infra import lock, procs
 from canopy.loop import mcp
+
+if TYPE_CHECKING:
+    from tests.soak.detached import Stopped
 
 FAKES_DIR: Final = Path(__file__).resolve().parents[1] / "fakes"
 #: No process has a pid this high (Linux's `pid_max` is at most 2**22), so a signal to one reaches nothing.
@@ -41,7 +45,9 @@ INLINE: Final = frozenset({"connector", "canopy-connect-github", "canopy-post-gi
 class Died(BaseException):
     """A simulated process was killed where it stood: nothing it had left to do happens, not even its `finally`s' work.
 
-    A `BaseException`, so no `except Exception` of canopy's catches it, as none catches a SIGKILL.
+    A `BaseException`, so no `except Exception` of canopy's catches it, as none catches a SIGKILL. What an `except
+    BaseException` or a `finally` still runs starts no process (`InlineRunner.dead`) and reaches no journal
+    (`deaths.py`).
     """
 
 
@@ -57,6 +63,8 @@ class Proc:
     environ: dict[str, str]
     #: The fd holding its lifelock, or None once it has exited or died.
     held: int | None
+    #: The process it runs in while it is stopped part-way (`detached.start`), or None.
+    stopped: Stopped | None = None
 
     @property
     def alive(self) -> bool:
@@ -85,6 +93,8 @@ class InlineRunner:
     on_call: Callable[[], None] | None = None
     #: How many processes it ran in this process, and how many for real, by program.
     counts: dict[str, int] = field(default_factory=dict)
+    #: Where the process running now was killed, if it was: a dead process starts no other, so each start raises `Died`.
+    dead: str | None = None
     _fakes: dict[str, ModuleType] = field(default_factory=dict)
     _next_pid: int = FIRST_PID
     #: Held while a program runs here: it changes the process's own argv, stdin, stdout, environment, and directory,
@@ -112,6 +122,7 @@ class InlineRunner:
         Returns:
             What the program printed and how it exited.
         """
+        self._check_alive()
         extra, argv = _without_env(args)
         program = Path(argv[0]).name
         self.counts[program] = self.counts.get(program, 0) + 1
@@ -158,6 +169,7 @@ class InlineRunner:
         Raises:
             ProcError: Another process holds its lifelock.
         """
+        self._check_alive()
         try:
             held = lock.take(procs.lifelock(log_path))
         except lock.LockBusyError as e:
@@ -174,7 +186,8 @@ class InlineRunner:
         Returns:
             Its exit code, or None if it died on the way (`Died`), its lifelock gone either way.
         """
-        self.pending.remove(proc)
+        if proc in self.pending:
+            self.pending.remove(proc)
         out = io.StringIO()
         try:
             with (
@@ -193,15 +206,26 @@ class InlineRunner:
             proc.release()
 
     def kill(self, proc: Proc) -> None:
-        """End the detached child `proc` before it ran anything, as a SIGKILL would: its lifelock goes, nothing else."""
+        """End the detached child `proc` where it is, not started or stopped part-way: its lifelock goes, no more."""
         if proc in self.pending:
             self.pending.remove(proc)
+        if proc.stopped is not None:
+            proc.stopped.kill()
+            proc.stopped = None
         proc.release()
 
     def close(self) -> None:
-        """Let go of every lifelock still held, as the world ends."""
+        """End every detached child still held, as the world ends."""
         for proc in self.children.values():
-            proc.release()
+            self.kill(proc)
+
+    def skip_pids(self, count: int) -> None:
+        """Give none of the next `count` pids: a fork of this process gives them."""
+        self._next_pid += count
+
+    def _check_alive(self) -> None:
+        if self.dead is not None:
+            raise Died(self.dead)
 
     def _pid(self) -> int:
         self._next_pid += 1
