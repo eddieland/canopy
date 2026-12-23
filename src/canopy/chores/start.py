@@ -151,8 +151,8 @@ def start(ctx: Context, *, tick_id: int, name: str, context: str | None, spawnin
     """Check the guards, record the chore run, render its prompt, and spawn `canopy _chore` for it.
 
     Serialized with dispatches by the dispatch lock, so two cannot both pass the capacity check. `spawning` is the
-    recorded run this spawns, which the guards then do not count as running, closed as started with the lock still held
-    (DESIGN §40).
+    recorded run this spawns, which the guards then do not count as running, and which names the run from before its
+    process is spawned; the caller closes it with the run's decision (DESIGN §40).
 
     Returns:
         The new chore run's id and the pid of its `canopy _chore`.
@@ -170,16 +170,23 @@ def start(ctx: Context, *, tick_id: int, name: str, context: str | None, spawnin
         except prompts.PromptError as e:
             raise Refusal("bad_prompt", str(e)) from e
         state = next(s for s in view.states(ctx.conn, ctx.config, ctx.workspace) if s.name == name)
-        started = launch(ctx, tick_id=tick_id, state=state, body=body, context=context)
-        recorded_runs.started(ctx.conn, spawning, started.run_id)
-        return started
+        return launch(ctx, tick_id=tick_id, state=state, body=body, context=context, spawning=spawning)
 
 
-def launch(ctx: Context, *, tick_id: int | None, state: view.ChoreState, body: str, context: str | None) -> Started:
+def launch(
+    ctx: Context,
+    *,
+    tick_id: int | None,
+    state: view.ChoreState,
+    body: str,
+    context: str | None,
+    spawning: int | None = None,
+) -> Started:
     """Record a run of the chore `state` is, render its prompt from `body`, and spawn `canopy _chore` for it.
 
     The caller holds the dispatch lock and has checked whatever guards apply. `tick_id` is None for an operator's try
-    the web UI started, which `_chore` then runs as `canopy chore try` would (DESIGN §19).
+    the web UI started, which `_chore` then runs as `canopy chore try` would (DESIGN §19). `spawning` is the recorded
+    run this spawns, if any, as `start` says.
 
     Returns:
         The new chore run's id and the pid of its `canopy _chore`.
@@ -213,6 +220,7 @@ def launch(ctx: Context, *, tick_id: int | None, state: view.ChoreState, body: s
         logs.write_private(prompt_file(Path(run.log_path)), prompt)
         # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
         argv = [sys.executable, "-m", "canopy", "_chore", str(run_id)]
+        recorded_runs.starting(ctx.conn, spawning, run_id)
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=Path(run.log_path))
     except (OSError, procs.ProcError) as e:
         note = json.dumps({"harness": f"could not start the chore: {e}"})
