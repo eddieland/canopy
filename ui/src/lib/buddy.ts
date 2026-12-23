@@ -60,6 +60,14 @@ export const TIPS = {
         'Haiku: needs you, needs you too / the list scrolls on like a stream / I am just a clip',
         'Unhelpful tip: nothing needs you if you never look. That is how I handle my own inbox.',
     ],
+    '/work': [
+        "It looks like you're looking for something you handed over. Good news: there is one list now.",
+        'Fun fact: a ticket standing still burns no tokens. Our greenest feature.',
+        'Hot take: a ticket, a task, and an epic walk into a list. The list sorts them by whose move it is.',
+        'Unhelpful tip: work you never hand over never stands still.',
+        'Dear diary, opened a failed task today. The red number went away. The task did not.',
+        'Riddle: what is yours, waits on you, and gets older every time you look? Row one.',
+    ],
     '/tickets/': [
         'It looks like you\'re starting a ticket. Would you like me to write "fix it" in the title?',
         'Fun fact: "should be quick" is the longest phrase in any ticket.',
@@ -317,6 +325,13 @@ export const TIPS = {
         'Dear diary, today I was offered a server. I did not call. It did not call either.',
         'Hot take: grep is a personality. Some agents have it. Some just read the whole file.',
         'Haiku: offered every run / schema riding every call / never once picked up',
+    ],
+    '/reports/runs': [
+        "It looks like you're checking the math. I checked it too. I ran out of leaves at five.",
+        'Unhelpful tip: if a number looks wrong, stand further away from it.',
+        'Dear diary, clicked a three. There were three runs in it. I do not know what I expected.',
+        'Hot take: a figure you can open is a figure that has to behave.',
+        'Haiku: remove one filter / then remove another one / now it is all runs',
     ],
     '/workspace/ticks/': [
         "It looks like you're counting ticks. I counted one, then lost my place.",

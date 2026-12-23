@@ -822,7 +822,7 @@ class RecordedStatus(StrEnum):
 
     #: Recorded at the ask, and not yet spawned: it counts as running.
     RECORDED = "recorded"
-    #: The tick spawned it, as `recorded_runs.run_id`.
+    #: The tick spawned it, as `recorded_runs.run_id`, and recorded its decision.
     STARTED = "started"
     #: A guard refused it at the spawn, a refusal recorded as any other.
     REFUSED = "refused"

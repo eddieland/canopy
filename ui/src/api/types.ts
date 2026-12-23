@@ -1,5 +1,5 @@
 // Names for the generated API types. Import from here, not from schema.gen.ts, so call sites read as the domain.
-import type { components } from './schema.gen'
+import type { components, paths } from './schema.gen'
 
 type Schemas = components['schemas']
 
@@ -718,3 +718,29 @@ export type ConfigKey = Schemas['ConfigKey']
 export type ConfigValue = Schemas['ConfigValue']
 /** What a save from the settings page wrote, apart from what the reload it asked for found. */
 export type ConfigSaved = Schemas['ConfigSaved']
+/** What a worker or plan run does. */
+export type WorkerRunKind = Schemas['WorkerRunKind']
+/** How a worker or plan run ended, or `running`. */
+export type WorkerRunStatus = Schemas['WorkerRunStatus']
+/** Why a resume ran. */
+export type RunReason = Schemas['RunReason']
+/** How much work a planner judged its plan. */
+export type RunEffort = Schemas['RunEffort']
+/** One of the runs behind a figure, as the run explorer lists it. */
+export type ReportRun = Schemas['ReportRun']
+/** The runs behind a figure: every one counted, and one page of them. */
+export type ReportRuns = Schemas['ReportRuns']
+/** What the run explorer asks of the server: its filters, each list comma-separated, and which page of the match. */
+export type ReportRunsQuery = NonNullable<paths['/api/reports/runs']['get']['parameters']['query']>
+/** What changed: the last days' figures against the days before. */
+export type InsightsReport = Schemas['InsightsReport']
+/** One figure in both windows, and what may be said of the difference. */
+export type Insight = Schemas['Insight']
+/** A figure in one of the two windows. */
+export type InsightSide = Schemas['InsightSide']
+/** The runs behind a figure of What changed. */
+export type InsightRuns = Schemas['InsightRuns']
+/** A window of whole local days, both ends included. */
+export type InsightSpan = Schemas['InsightSpan']
+/** The days a read of what changed may ask for: the last week, fortnight, or month. */
+export type InsightDays = 7 | 14 | 30

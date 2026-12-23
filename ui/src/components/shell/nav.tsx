@@ -1,16 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useMatchRoute } from '@tanstack/react-router'
-import {
-    Activity,
-    Brain,
-    CalendarClock,
-    ChartColumn,
-    GitPullRequest,
-    Inbox,
-    MessagesSquare,
-    Sprout,
-    Waypoints,
-} from 'lucide-react'
+import { Activity, Brain, ChartColumn, GitPullRequest, Inbox, Layers } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Fragment } from 'react'
 import type { CSSProperties } from 'react'
@@ -19,6 +9,7 @@ import { loopQuery, reviewsQuery, unsentDraftsQuery } from '@/api/queries'
 import type { ReviewSummary } from '@/api/types'
 import { useAttention } from '@/hooks/use-attention'
 import { useSection } from '@/hooks/use-section'
+import { useWork } from '@/hooks/use-work'
 import { breakdown, breakdownText, countBySeverity } from '@/lib/attention'
 import type { BreakdownPart, Severity } from '@/lib/attention'
 import { counted } from '@/lib/descriptions'
@@ -29,6 +20,7 @@ import { SECTION_FILL, SECTION_LABEL, SECTION_TEXT, SECTION_TINT } from '@/lib/s
 import type { Section } from '@/lib/sections'
 import { unseenOf, unseenText, worstOf } from '@/lib/seen-reviews'
 import { cn } from '@/lib/utils'
+import type { WorkRow } from '@/lib/work'
 
 // Each part of the attention count's color: broken in the failure color, waiting on the operator's answer in theirs.
 const TONE: Record<BreakdownPart['kind'], string> = {
@@ -55,7 +47,11 @@ const ON_BLOCK = {
 // A page under a section, which opens under its item while the section is shown.
 interface SubPage {
     to:
+        | '/tickets'
+        | '/tasks'
         | '/tasks/explorations'
+        | '/epics'
+        | '/chores'
         | '/workspace/runs'
         | '/workspace/ticks'
         | '/workspace/worktrees'
@@ -83,26 +79,32 @@ interface SubPage {
 const ITEMS: { to: Section; icon: LucideIcon; hint: string; pages?: SubPage[] }[] = [
     { to: '/attention', icon: Inbox, hint: 'What needs you, most severe first' },
     {
-        to: '/tickets',
-        icon: MessagesSquare,
-        hint: 'Every ticket canopy has worked, and a form to start one',
-    },
-    {
-        to: '/tasks',
-        icon: Sprout,
-        hint: 'One-off work you handed canopy in your own words, about no ticket, and a form to submit one',
+        to: '/work',
+        icon: Layers,
+        hint: 'Every ticket, task, and epic you handed canopy, in one list: what failed and what waits on you first',
         pages: [
+            {
+                to: '/tickets',
+                label: 'Tickets',
+                hint: 'Every ticket canopy has worked, and a form to start one',
+            },
+            {
+                to: '/tasks',
+                label: 'Tasks',
+                hint: 'One-off work you handed canopy in your own words, about no ticket, and a form to submit one',
+            },
             {
                 to: '/tasks/explorations',
                 label: 'Explorations',
                 hint: 'Questions canopy works on for weeks from files you name, each with the brief its rounds revise',
             },
+            {
+                to: '/epics',
+                label: 'Epics',
+                hint: 'Goals that span tickets: each epic, where its plan stands, and how many entries are filed',
+            },
+            { to: '/chores', label: 'Chores', hint: 'Scheduled chores, their runs, and their findings' },
         ],
-    },
-    {
-        to: '/epics',
-        icon: Waypoints,
-        hint: 'Goals that span tickets: each epic, where its plan stands, and how many of its entries are filed',
     },
     {
         to: '/pull-requests',
@@ -155,7 +157,6 @@ const ITEMS: { to: Section; icon: LucideIcon; hint: string; pages?: SubPage[] }[
             },
         ],
     },
-    { to: '/chores', icon: CalendarClock, hint: 'Scheduled chores, their runs, and their findings' },
     {
         to: '/reports',
         icon: ChartColumn,
@@ -177,6 +178,7 @@ const ITEMS: { to: Section; icon: LucideIcon; hint: string; pages?: SubPage[] }[
 // out, so Tailwind finds each.
 const SECTION_ACTIVE_INK: Record<Section, string> = {
     '/attention': 'data-[status=active]:text-[color:var(--nav-on-ink,var(--nav-label-attention))]',
+    '/work': 'data-[status=active]:text-[color:var(--nav-on-ink,var(--nav-label-tickets))]',
     '/workspace': 'data-[status=active]:text-[color:var(--nav-on-ink,var(--nav-label-workspace))]',
     '/tickets': 'data-[status=active]:text-[color:var(--nav-on-ink,var(--nav-label-tickets))]',
     '/tasks': 'data-[status=active]:text-[color:var(--nav-on-ink,var(--nav-label-tasks))]',
@@ -193,13 +195,14 @@ const SECTION_ACTIVE_INK: Record<Section, string> = {
  * and a bar down its left edge in that color, which slides to the item a navigation lands on and takes on its color as
  * it goes, and its label is in that color too. A palette may draw the highlight as a solid block instead, inking the
  * active item in the canvas's color, drop the bar, or light the active icon (`--nav-block`, `--nav-hairline`,
- * `--nav-on-ink`, `--nav-on-glow` in `tokens.css`); a ticket's page keeps Tickets active, a PR's Pull requests, a
- * chore's Chores, and a run's Runs, under Workspace.
- * While the section shown has pages under it (Workspace: Runs, Ticks, Worktrees, and Checklists; Pull requests:
- * Reviews; Reports: Spend, Checklist, and Health), they open under its item, indented to its label, on a hairline in
- * its color; elsewhere they stay folded. On one of them, or a page under it, such as a tick's, the highlight is on
- * that page's item, and the section's label stays in `foreground`, untinted.
- * Attention shows how many items it lists, on every page, split by severity, Pull requests how many review results the
+ * `--nav-on-ink`, `--nav-on-glow` in `tokens.css`); a ticket's page keeps Tickets active and a chore's
+ * Chores, under Work, a PR's Pull requests, and a run's Runs, under Workspace.
+ * While the section shown has pages under it (Work: Tickets, Tasks, Explorations, Epics, and Chores; Workspace: Runs,
+ * Ticks, Worktrees, and Checklists; Pull requests: Reviews; Reports: Spend, Checklist, and Health), they open under its
+ * item, indented to its label, on a hairline in its color; elsewhere they stay folded. On one of them, or a page under
+ * it, such as a tick's, the highlight is on that page's item, and the section's label stays in `foreground`, untinted.
+ * Attention shows how many items it lists, on every page, split by severity, Work what failed unseen and what stands
+ * still, Pull requests how many review results the
  * operator has not opened, and Memory how many proposals wait on the operator, while proposals are on. Hovering an item
  * says what its page holds.
  *
@@ -213,11 +216,19 @@ export function Nav({ compact = false }: { compact?: boolean }) {
     const waiting = useQuery(loopQuery).data?.memory?.proposals_waiting ?? 0
     const unseen = unseenOf(useQuery(reviewsQuery).data)
     const unsent = unsentCount(useQuery(unsentDraftsQuery).data ?? [])
-    const section = useSection()
+    const shown = useSection()
+    // A ticket's page is in Tickets, which opens under Work: the nav's section is the item the page's own is under.
+    const section = ITEMS.find(({ to, pages }) => to === shown || pages?.some((page) => page.to === shown))?.to
     const matchRoute = useMatchRoute()
+    const { rows: work } = useWork()
     // The pages open under the section shown, and the one of them shown, if any.
     const pages = compact ? [] : (ITEMS.find(({ to }) => to === section)?.pages ?? [])
-    const page = pages.findIndex(({ to }) => matchRoute({ to, fuzzy: true }) !== false)
+    // Explorations sits under Tasks' path, so of the pages whose path matches, the one shown has the longest.
+    const page = pages.reduce(
+        (best, { to }, at) =>
+            matchRoute({ to, fuzzy: true }) !== false && to.length > (pages[best]?.to.length ?? 0) ? at : best,
+        -1,
+    )
     const active = ITEMS.findIndex(({ to }) => to === section)
     // With no section active the highlight is hidden; it keeps a color so it fades rather than flashes.
     const tone = section ?? '/attention'
@@ -254,12 +265,16 @@ export function Nav({ compact = false }: { compact?: boolean }) {
             {ITEMS.map(({ to, icon: Icon, hint }) => {
                 // On a page under it, the section's item is not the page shown, that page's is, but it stays bright.
                 const above = to === section && page !== -1
+                // In a compact nav a page such as Tickets, whose path is not under Work's, still marks Work.
+                const holds = to === section && page === -1
                 return (
                     <Fragment key={to}>
                         <Link
                             to={to}
                             title={compact ? `${SECTION_LABEL[to]}: ${hint}` : hint}
                             activeOptions={{ exact: above }}
+                            data-status={holds ? 'active' : undefined}
+                            aria-current={holds ? 'page' : undefined}
                             className={cn(
                                 'group relative flex h-8 items-center gap-2.5 rounded-sm px-2.5 text-sm',
                                 above ? 'text-foreground' : 'text-muted-foreground',
@@ -283,12 +298,15 @@ export function Nav({ compact = false }: { compact?: boolean }) {
                             {to === '/attention' && counts !== undefined && (
                                 <AttentionCount counts={counts} compact={compact} />
                             )}
+                            {to === '/work' && work !== undefined && <WorkCount rows={work} compact={compact} />}
                             {to === '/pull-requests' && unseen.length > 0 && (
                                 <ReviewCount unseen={unseen} compact={compact} />
                             )}
                             {to === '/memory' && waiting > 0 && <ProposalCount waiting={waiting} compact={compact} />}
                         </Link>
-                        {to === section && pages.length > 0 && <SubPages section={to} pages={pages} unsent={unsent} />}
+                        {to === section && pages.length > 0 && (
+                            <SubPages section={to} pages={pages} shown={pages[page]?.to} unsent={unsent} />
+                        )}
                     </Fragment>
                 )
             })}
@@ -322,7 +340,17 @@ function highlightAt(item: number, page: number): CSSProperties {
  * hairline in the section's color down the middle of its icon. The one shown, or the one a page shown is under, is
  * active, as a section's item is.
  */
-function SubPages({ section, pages, unsent }: { section: Section; pages: SubPage[]; unsent: number }) {
+function SubPages({
+    section,
+    pages,
+    shown,
+    unsent,
+}: {
+    section: Section
+    pages: SubPage[]
+    shown: SubPage['to'] | undefined
+    unsent: number
+}) {
     return (
         <div className="relative flex flex-col gap-0.5">
             <span
@@ -334,7 +362,8 @@ function SubPages({ section, pages, unsent }: { section: Section; pages: SubPage
                     key={to}
                     to={to}
                     title={hint}
-                    activeOptions={{ exact: false }}
+                    // Tasks stays lit on a task's page, and not on Explorations, whose path is under its own.
+                    activeOptions={{ exact: to !== shown }}
                     className={cn(
                         'group relative ml-6.5 flex h-7 items-center rounded-sm px-2.5 text-sm text-muted-foreground',
                         'transition-colors hover:bg-surface-raised hover:text-foreground',
@@ -391,6 +420,49 @@ function AttentionCount({ counts, compact }: { counts: Record<Severity, number>;
                     {count}
                 </span>
             ))}
+            <span className="sr-only">{said}</span>
+        </span>
+    )
+}
+
+/**
+ * What the Work page lists that Attention does not, beside its nav item: the tasks that failed and the operator has
+ * not opened, in the failure color, and the tickets nothing has moved for a week, muted; each only when there is one,
+ * and said in words on hover and to a screen reader. What waits on the operator is Attention's count already.
+ * `compact`, the total on the icon's corner.
+ */
+function WorkCount({ rows, compact }: { rows: readonly WorkRow[]; compact: boolean }) {
+    const failed = rows.filter((row) => row.group === 'failed').length
+    const still = rows.filter((row) => row.group === 'still').length
+    const parts = [
+        { count: failed, said: `${String(failed)} failed, not opened yet`, tone: TONE.failed },
+        { count: still, said: `${String(still)} standing still`, tone: TONE.other },
+    ].filter(({ count }) => count > 0)
+    const [first] = parts
+    if (first === undefined) {
+        return null
+    }
+    const said = parts.map((part) => part.said).join(', ')
+    return (
+        <span
+            className={cn(
+                'readout',
+                compact
+                    ? ['absolute top-0 right-0.5 text-2xs', ON_BLOCK.compact, first.tone]
+                    : ['ml-auto flex gap-1.5 text-xs', ON_BLOCK.wide],
+            )}
+            title={said}
+            data-testid="nav-work-count"
+        >
+            {compact ? (
+                <span aria-hidden>{failed + still}</span>
+            ) : (
+                parts.map(({ count, tone }) => (
+                    <span key={tone} aria-hidden className={tone}>
+                        {count}
+                    </span>
+                ))
+            )}
             <span className="sr-only">{said}</span>
         </span>
     )

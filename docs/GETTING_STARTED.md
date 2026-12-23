@@ -254,8 +254,8 @@ clones under `repos/` stay current when you read them. One on another branch, or
 is left as it is, and sync says why.
 
 `canopy workspace slots` lists each pool's slots, what holds each, and what frees one that waits on you.
-`canopy workspace release REPO SLOT` frees a slot nothing running holds, and `canopy workspace remove-slot REPO SLOT`
-removes an idle one, keeping it when anything in it could be lost.
+`canopy workspace release REPO SLOT` frees a slot nothing running holds, once canopy can tidy it, and
+`canopy workspace remove-slot REPO SLOT` removes an idle one, keeping it when anything in it could be lost.
 
 To make a small change to a ticket's branch yourself, `canopy desk KEY` leases a slot of each repository the ticket has
 a unit in, checks the branch out in each, and links them from `checkouts/KEY/`, with a `KEY.code-workspace` that opens

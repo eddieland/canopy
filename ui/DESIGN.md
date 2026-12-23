@@ -83,18 +83,18 @@ Rules:
   pulse; the run it names does, on the runs page), `held` is `status-stopped`, `dirty` is `status-blocked`, `broken`
   is `status-failed`. An `idle` slot is a hollow ring in `muted-foreground`: nothing holds it, so no status color
   claims it.
-- **Section colors**, one per section, each taken from something its page is about, so the color says what the page
-  is for (`src/lib/sections.ts`): Attention rose, an alarm light; Tickets sky, a message bubble; Tasks chartreuse, a
-  new shoot, yellow-green before it is `status-running`'s emerald; Epics fuchsia, a transit map's route line, one line
-  tying many stops together; Pull requests violet, the purple a merged PR turns; Workspace indigo, the night shift;
-  Chores orange, a hi-vis vest; Reports gold, coins; Memory pale azure, the forget-me-not, which shares done's hue at
-  no cost since its page shows no run state; Settings slate, the machinery, worn on its trail alone since it sits in
-  the rail's footer. A new section takes a color the same way, and stays apart
-  from its neighbours in the nav and from the status colors on its own page; nine nav hues, five statuses, and the
-  accent leave the wheel full, so a new one may mean moving another. They go on the nav's icons, highlight, and active
-  label, the hairline beside the pages open under a section, the first step of the page header's trail, and the
-  header's aurora and name, and nowhere in a page's data: there a color is a state's. A page in no section (the 404)
-  takes the accent.
+- **Section colors**, one per section, each taken from something its page is about, so the color says what the page is
+  for (`src/lib/sections.ts`): Attention rose, an alarm light; Tickets sky, a message bubble; Tasks chartreuse, a new
+  shoot, yellow-green before it is `status-running`'s emerald; Epics fuchsia, a transit map's route line, one line tying
+  many stops together; Pull requests violet, the purple a merged PR turns; Workspace indigo, the night shift; Chores
+  orange, a hi-vis vest; Reports gold, coins; Memory pale azure, the forget-me-not, which shares done's hue at no cost
+  since its page shows no run state; Settings slate, the machinery, worn on its trail alone since it sits in the rail's
+  footer. A new section takes a color the same way, and stays apart from its neighbours in the nav and from the status
+  colors on its own page; nine section hues, five statuses, and the accent leave the wheel full, so a new one may mean
+  moving another. Work wears Tickets' color, and the pages under it wear their own on their trail. They go on the nav's
+  icons, highlight, and active label, the hairline beside the pages open under a section, the first step of the page
+  header's trail, and the header's aurora and name, and nowhere in a page's data: there a color is a state's. A page in
+  no section (the 404) takes the accent.
 - **Fills** color a chart's series and nothing else, in the report pages' charts and their legends, and are fills,
   never text, so a legend's words are `muted-foreground` beside a swatch. Each reaches 3:1 on `surface` in both themes
   and every palette, WCAG's bar for a graphic, which `tokens.test.ts` measures. The spend series (`src/lib/spend.ts`)
@@ -207,20 +207,22 @@ Rules:
   path would be another page's address.
 - **The rail** (`src/components/shell/rail.tsx`) holds two groups: at its top, the search box, the nav, and what is
   working now; at its foot, the spend, then a footer with the version, the guide, and Settings. The nav lists the
-  sections by how often the operator opens them (`SECTIONS` in `src/lib/sections.ts`), what they work in first;
-  Settings, opened least, is in the footer, since each nav item is height the sticky part has none to spare of in an
-  800px window. The pages under a section open under its item while it is the section shown, `muted-foreground` rows
-  on a hairline in the section's color, so the rail says where a page is; elsewhere they stay folded, so the nav keeps
-  its nine rows. Each nav item says on hover what its page holds, and each spend window what it covers. What is
-  working is every agent run running, then the worker runs waiting on the operator's answer, each oldest first, a
-  ticket's latest run alone: its state's dot, what it works on, how long it has run (or `waiting on you` in
-  `status-blocked`, the whole row on a question's tint so it shows from across the room), and under it what names it,
-  opening the run's page; at most three, then `+N more` to the page of the rest, so the sticky part fits an 800px
-  window. The spend is the last 24 hours and the last 30 days, from the stream, two rows set alike so neither reads as
-  a different kind of figure, the figures right-aligned readouts so they line up at four digits as at one; the 30 days
-  is shown nowhere else but what Fun buys with the lifetime total. The foot sits at the foot of the sticky column, so
-  at the window's foot however long the page; in a window too short for the rest, the top scrolls on its own. The room
-  left between the two groups is one gap, and Sprig's slot (Fun, below).
+  sections by how often the operator opens them (`SECTIONS` in `src/lib/sections.ts`), what they work in first, with
+  Tickets, Tasks, Epics, and Chores under Work, each keeping its own color, trail, and address, and Explorations beside
+  them, in Tasks' color and trail, as its path is under Tasks'; Settings, opened least, is in the footer, since each nav
+  item is height the sticky part has none to spare of in an 800px window. The pages under a section open under its item
+  while it is the section shown, `muted-foreground` rows on a hairline in the section's color, so the rail says where a
+  page is; elsewhere they stay folded, so the nav keeps its six rows. A new kind of work the operator hands over is a
+  kind in Work's list, not a row. Each nav item says on hover what its page
+  holds, and each spend window what it covers. What is working is every agent run running, then the worker runs waiting
+  on the operator's answer, each oldest first, a ticket's latest run alone: its state's dot, what it works on, how long
+  it has run (or `waiting on you` in `status-blocked`, the whole row on a question's tint so it shows from across the
+  room), and under it what names it, opening the run's page; at most three, then `+N more` to the page of the rest, so
+  the sticky part fits an 800px window. The spend is the last 24 hours and the last 30 days, from the stream, two rows
+  set alike so neither reads as a different kind of figure, the figures right-aligned readouts so they line up at four
+  digits as at one; the 30 days is shown nowhere else but what Fun buys with the lifetime total. The foot sits at the
+  foot of the sticky column, so at the window's foot however long the page; in a window too short for the rest, the top
+  scrolls on its own. The room left between the two groups is one gap, and Sprig's slot (Fun, below).
 - **Narrower than `lg`, the rail is a strip** (`useRailMode`) of the nav's icons, each named on hover and to a screen
   reader, each count one number on its icon's corner, Attention's in its most severe item's color, since a narrow
   window is under it and a whole rail there left a list too little room. A button atop the strip opens the whole rail,
@@ -257,8 +259,9 @@ Rules:
 - **The nav's counts.** The Attention item shows how many items it lists, on every page, split by severity: broken in
   `status-failed`, waiting on the operator's answer in `status-blocked`, the rest muted, each only when there is one;
   never in the section's rose, too near the failure color to tell apart at that size. Since color alone tells the
-  numbers apart, they are said in words on hover and to a screen reader. That split is the nav's alone: the list's
-  panel header gives the whole and does not say it again. The Memory item counts the proposals waiting on the operator,
+  numbers apart, they are said in words on hover and to a screen reader. That split is the nav's alone: the list's panel
+  header gives the whole and does not say it again. The Work item counts the failed tasks not opened in this browser, in
+  `status-failed`, and the tickets standing still, muted. The Memory item counts the proposals waiting on the operator,
   in `status-blocked`, and the Reviews item the reviews with a result the operator has not seen, in the color of the
   worst finding among them; each is said in words, and shows nothing while none waits. What they have seen is the
   journal's (DESIGN §22): a review's page marks it as it shows the result, and a new review's row, wherever a list shows
@@ -401,8 +404,8 @@ Rules:
   near 4.5:1 on the bare canvas, so on their tint the label is shaded toward black (`nav-label-shade`). In a page,
   **selected is the accent's tint**: the selected inbox row and the runs page's chosen filter. Hover stays
   `surface-raised`, so selected and hovered differ.
-- **The aurora**: a hairline along the header's foot, over its border, fading through the nav's colors in the nav's
-  order. It is static.
+- **The aurora**: a hairline along the header's foot, over its border, fading through the sections' colors in
+  `SECTIONS`' order. It is static.
 
 ## Fun
 
@@ -622,6 +625,13 @@ whole either side.
   failure rate; never rising spend). A kind that spent nothing is no tile of a dash but a muted line under the grid, so
   the tiles hold what was spent. A figure still being read holds its place. A `Counter` stays a page's count of the
   present, with its state's color.
+- **What changed** (`WhatChanged`, `src/components/what-changed.tsx`) heads the Reports page: at most six figures that
+  moved, each one sentence in `text-foreground` after its arrow and one word for which way that is, `better`, `worse`,
+  or `changed` where the page takes no side, as for spend. Only `worse`, and a `new` failure, is in `status-failed`;
+  better gets no color of its own, as on a readout tile. The two sides' counts are links to the runs behind them. When
+  nothing moved it is one line, and when too little could be told it says that instead: never an empty table, nor a
+  move the server did not test, but for a `new` failure, which is a count and is said to be one. Every figure it read is
+  folded under it, so its quiet can be checked.
 - **A bar in a cell** (`CellBar`, `src/components/cell-bar.tsx`) draws a column's figure as a share of its largest,
   where comparing the rows is the point: the figure in a cell of its own, which the table sizes to the column's widest
   so the bars start at one edge and no figure wraps, whatever the journal holds, then a rounded bar in the next cell,
@@ -753,6 +763,11 @@ reader, so no table repeats them.
   `done`'s for one closed done, `stopped`'s for one closed otherwise), its key, its repository, and where it stands in
   words at the right. While any piece is left, `Start the N left` under the rows asks once, saying what it does, then
   starts each privately in order. A ticket never split has no such section.
+- **The Work list** (`src/lib/work.ts`): the tickets, tasks, and epics in groups by whose move each is: a task that
+  failed and was not opened in this browser, what waits on the operator, a ticket nothing has moved for a week, the rest
+  of what is open, and what ended. A waiting row leads with what to do; any other, with where it stands, in its own
+  list's word and color. Then its reference, its kind with what its agent may do, its name over the last thing said,
+  and its age. The nav counts only what Attention does not list. It is made from the lists the server already sends.
 - **The tickets list**: where the ticket stands (`TicketState`), the key, the phase, the `public` or `private` chip,
   the title in the free column, and the age. Where it stands is the running run or `waiting on you`, each with its
   run's dot, else `done` or `open` with the dot of a run that ended so, so every row has a dot and the column is never

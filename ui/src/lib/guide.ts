@@ -144,6 +144,7 @@ const SOURCES: readonly { title: string; pages: readonly (readonly [string, stri
  */
 export const PAGE_GUIDES = {
     '/attention': 'attention',
+    '/work': 'overview#work',
     '/tickets/': 'tickets',
     '/tickets/$key': 'tickets#a-tickets-page',
     '/tickets/$key_/plan': 'plans',
@@ -185,6 +186,7 @@ export const PAGE_GUIDES = {
     '/reports/trials': 'reports#the-trials-page',
     '/reports/skills': 'reports#the-skills-page',
     '/reports/tools': 'reports#the-tools-page',
+    '/reports/runs': 'reports#the-runs-behind-a-figure',
     '/memory': 'memory',
     '/search': 'overview#search',
     '/system': 'overview#system-resources',

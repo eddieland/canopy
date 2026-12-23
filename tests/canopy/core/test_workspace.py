@@ -341,6 +341,14 @@ def test_only_a_github_clone_url_implies_a_branch_url(url: str, expected: str) -
     assert workspace.github_branch_url(url) == expected
 
 
+def test_a_line_of_a_file_has_a_github_page_at_its_commit() -> None:
+    page = "https://github.com/acme/api/blob/abc123/docs/a%20b.md"
+    url = "git@github.com:acme/api.git"
+    assert workspace.github_lines_url(url, "abc123", "docs/a b.md", 3, 3) == f"{page}#L3"
+    assert workspace.github_lines_url(url, "abc123", "docs/a b.md", 3, 5) == f"{page}#L3-L5"
+    assert not workspace.github_lines_url("/srv/git/api.git", "abc123", "docs/a b.md", 3, 3)
+
+
 def test_canopy_runs_only_in_a_workspace_and_reads_no_repository_file(tmp_path: Path) -> None:
     """D016: a code repository is never a workspace, and a `canopy.toml` left in one is named, not read."""
     checkout = tmp_path / "code"

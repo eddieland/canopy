@@ -71,6 +71,7 @@ from canopy.serve.mock import (
     feedback_plans,
     history,
     host,
+    insights,
     memory,
     personas,
     plan_approvals,
@@ -493,6 +494,8 @@ def seed(directory: Path) -> Backend:  # noqa: PLR0915  (a list of the fixtures,
             tool_use.seed(ctx.conn)
             # After every other fixture's runs, so its own take ids after theirs.
             splits.seed(ctx.conn, root)
+            # After every other fixture's runs and messages, so its own take ids after theirs.
+            insights.seed(ctx.conn, root)
             # Last of all, so its rounds' runs and its advice take ids after every other fixture's.
             explorations.seed(ctx.conn, ws.state_dir, at)
         reviews.drafts(ctx.conn, at)

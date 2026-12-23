@@ -26,13 +26,13 @@ page somebody would eventually find a creative use for. The shell is also where 
 (`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
 
 Explorations are off until you turn them on. While `capacity.max_explorations` is 0, opening one records it and no
-round starts; the Explorations page, under [Tasks](/tasks) in the rail, says so in the panel at its top.
+round starts; the Explorations page, under [Work](/work) in the rail, says so in the panel at its top.
 
 ## The list
 
-**Explorations**, under [Tasks](/tasks), lists every one, newest first: where it stands, the question, how many
-rounds of its budget it has used, and the leading idea of its brief. A row says **new since you last read** when the
-brief has a version you haven't read. Where one stands is one of five words:
+**Explorations**, under [Work](/work) in the rail, lists every one, newest first: where it stands, the question, how
+many rounds of its budget it has used, and the leading idea of its brief. A row says **new since you last read** when
+the brief has a version you haven't read. Where one stands is one of five words:
 
 - **open**: a round starts when one is due.
 - **stuck**: its rounds stopped finding anything new, or one asked you something. No round starts until you advise it.

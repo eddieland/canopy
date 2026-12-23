@@ -25,6 +25,7 @@ export const ROUTES = [
     'workspace/worktrees',
     'workspace/checklists',
     'workspace/sessions',
+    'work',
     'tickets',
     'tickets?view=board',
     'tickets/ABC-101',
@@ -80,6 +81,7 @@ export const ROUTES = [
     'memory',
     'system',
     'guide/overview',
+    'reports/runs?from=2026-09-09&to=2026-10-08&kind=implement,resume',
 ] as const
 /** A page in ROUTES. */
 export type Route = (typeof ROUTES)[number]

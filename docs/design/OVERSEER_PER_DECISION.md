@@ -83,7 +83,8 @@ first.
   ask, so starting it then changes when a worker starts, not which.
 - A recorded run belongs to its tick. One the tick did not spawn, because it ended early or its process died, is
   closed unstarted when the tick closes or when step 2 closes the tick abandoned, and counts toward no limit; no later
-  tick spawns it, since that tick decides again from what it reads. A dry run records and spawns none (D036).
+  tick spawns it, since that tick decides again from what it reads. One it did spawn, its process dying before it
+  recorded that, started: step 2 records its decision and moves its cursors. A dry run records and spawns none (D036).
 
 Why: with no run in the overseer's process tree, nothing it asked for dies when it ends, whether the runtime kills its
 server's descendants (§27) or a sandbox around the overseer ends what it holds, and no run, its setup, or the harness's
