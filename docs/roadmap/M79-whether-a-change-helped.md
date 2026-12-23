@@ -1,4 +1,4 @@
-# M78. Whether a change to a model, prompt, or persona helped
+# M79. Whether a change to a model, prompt, or persona helped
 
 REQUIREMENTS R23 and R24, DESIGN §13, §21, §25, §28, §31, §37, §42, and §47, TRUST_MODEL T1, T2, T3, and T7, D003, D020,
 D026, D036, D114, D125. Asked for by the operator (2026-12-23), from
