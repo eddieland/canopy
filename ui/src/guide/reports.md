@@ -770,7 +770,8 @@ Mostly, it should say **nothing moved**, because mostly nothing has. To make the
 
 A **new** failure is counted rather than tested, so it's outside that 1 in 20. It makes the list by turning up on at
 least 3 tickets, and never in the days before, when there were at least as many runs to turn up in. That's a fact, not
-proof: a failure that was always rare may just have had its bad month.
+proof: a failure that was always rare may just have had its bad month. One seen before is tested, once it came at
+least 5 times over both sides; with fewer it isn't listed at all.
 
 Until you pick, it reads the shortest of the three windows that has enough to say something, so a quiet workspace
 opens on 30 days. **Show 15 figures checked** has every figure it read, moved or not. It tells you what is different,
