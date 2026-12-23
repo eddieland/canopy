@@ -28,7 +28,8 @@ changes the fake's state.
 
 What it cannot show is in the table's last lines (`LIMITS`): above all, canopy's own work does not scale, so at a
 small scale it weighs more against the fakes' waits than it does live. The same queue at two scales tells the two
-apart: what a number grows by is the model's time, and what is left is canopy's own.
+apart: what a number grows by is the model's time, and what is left is canopy's own. That work is also as slow as the
+machine is busy, so the table prints the machine's load, and the tick at rest is the control between two runs.
 
 Opt-in with `CANOPY_BENCH_LOOP=1`, since it measures and asserts nothing; `make bench-loop` sets it, and takes
 `RUNS` (3), `REPOS` (7), `TICKETS` (45), `PRS` (90), `SCALE` (0.01), and `EVENT` (`check`). The test beside it runs one
@@ -117,6 +118,11 @@ LIMITS: Final = (
         "canopy's own work (git, the journal, the state block, starting each process) is real time and does not scale: "
         "at a small scale it weighs more against the fakes' waits than it does live. SCALE=0.1 is nearer the live "
         "proportions, and the same queue at two scales tells the two apart"
+    ),
+    (
+        "these are times by the clock on this machine, and whatever else runs on it lengthens them all: take a before "
+        "and an after back to back, and hold them to the tick at rest, which a change to an event's path leaves as it "
+        "was; where it differs, the machine did"
     ),
     (
         "the fakes take the time they are told: a change to what a real read, model, or pool takes shows only in a "
@@ -285,11 +291,12 @@ def test_a_cycle_over_a_small_queue_is_measured(bench: Bench, event: Event) -> N
 def test_bench_loop(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
     """Print the loop's latency over the fakes: the medians of `RUNS` cycles over the queue the parameters give."""
     runs, shape = parameters(GIVEN)
+    before = os.getloadavg()[0]
 
     cycles = [measure(bench, shape, n) for n in range(runs)]
 
     with capsys.disabled():
-        sys.stdout.write(f"\n{table(shape, cycles)}\n")
+        sys.stdout.write(f"\n{table(shape, cycles, load=(before, os.getloadavg()[0]))}\n")
 
 
 def parameters(environ: Mapping[str, str]) -> tuple[int, Shape]:
@@ -343,8 +350,13 @@ def measure(bench: Bench, shape: Shape, n: int = 0) -> Cycle:
         return _read(queue, watch, ending)
 
 
-def table(shape: Shape, cycles: Sequence[Cycle]) -> str:
+def table(shape: Shape, cycles: Sequence[Cycle], load: tuple[float, float] | None = None) -> str:
     """The benchmark's table: the medians of `cycles`, each of `shape`, with the model's times and what it cannot show.
+
+    Args:
+        shape: The queue and the event of every cycle.
+        cycles: What each cycle measured.
+        load: The machine's load average over a minute as the cycles began and as they ended, to print with them.
 
     Returns:
         The lines to print.
@@ -369,9 +381,14 @@ def table(shape: Shape, cycles: Sequence[Cycle]) -> str:
         f"medians of {len(cycles)} runs, in ms; scale {shape.scale:g}: a second of the model is {ms(1)} ms",
         fakes,
         loop,
-        "",
-        f"{'one tick, by step':<34}{'at rest':>10}{'acting':>10}",
     ]
+    if load is not None:
+        machine = (
+            f"the machine: {os.cpu_count()} cores, its load {load[0]:.1f} as this began and {load[1]:.1f} as it ended; "
+            "much above 1, something else was running, and every time here is longer for it"
+        )
+        lines.append(machine)
+    lines += ["", f"{'one tick, by step':<34}{'at rest':>10}{'acting':>10}"]
     lines += [
         f"{label:<34}{_median(read(c.rest) for c in cycles):>10}{_median(read(c.acting) for c in cycles):>10}"
         for label, read in TICK_ROWS
