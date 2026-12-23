@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Final
 import canopy_mcp
 from pydantic import BaseModel, ValidationError
 
+from canopy.briefs import result as brief_result
 from canopy.chores import history
 from canopy.core import (
     cards,
@@ -633,7 +634,7 @@ def run_stdio(
 CONTRACTS: Final[Mapping[str, run_result.Contract]] = {
     **worker.CONTRACTS,
     **review_result.CONTRACTS,
-    **{c.name: c for c in (task_run.CONTRACT, epic_run.CONTRACT, chore_result.CHORE)},
+    **{c.name: c for c in (task_run.CONTRACT, epic_run.CONTRACT, chore_result.CHORE, brief_result.CONTRACT)},
 }
 #: What the tool answers a result it takes.
 _TAKEN: Final = "Taken as your result when your run ends; a later call replaces it. End your run now."

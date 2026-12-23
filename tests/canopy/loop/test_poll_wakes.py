@@ -207,6 +207,48 @@ def test_feedback_that_waited_out_its_time_on_pending_checks_ends_the_wait(
     assert (looped.woken_by, looped.started) == (woken_by, started)
 
 
+@pytest.mark.parametrize(
+    ("every", "gap", "read_at", "ticked_at"),
+    [
+        # A poll takes longer than the time between two, so another is due as the one from minute 1 ends.
+        pytest.param(1, 1, [1], 2.5, id="past the gap"),
+        # The next poll is due as the gap that held the wake ends, half a minute after the one that found the change.
+        pytest.param(2, 4, [2], 4, id="held by the gap"),
+    ],
+)
+def test_a_wake_whose_time_has_come_starts_the_tick_without_another_poll(
+    scenario: Scenario,
+    polled: Path,
+    every: int,
+    gap: int,
+    read_at: list[float],
+    ticked_at: float,
+) -> None:
+    scenario.configures("private", connect={"every_minutes": every, "reuse_poll_seconds": 60})
+    scenario.configures(loop={"min_gap_minutes": gap})
+    tracker_shows(polled, labeled())
+    looped = loops(
+        scenario,
+        *waits(KEY),
+        at={0: lambda: tracker_shows(polled, labeled(), REPLY)},
+        poll_seconds=90,
+    )
+    assert looped.woken_by == ["start", "poll"]
+    assert (looped.polled, looped.started) == (read_at, [0, ticked_at])
+    # The tick takes the read of the poll that woke it, so the sources are read once for the change, not twice.
+    taken = scenario.conn.execute("SELECT tick_id, reused_by FROM connector_runs ORDER BY id").fetchall()
+    first, second = (t.id for t in looped.ticks)
+    assert [tuple(r) for r in taken] == [(first, None), (first, None), (None, second), (None, second)]
+
+
+def test_a_timer_that_runs_out_starts_the_tick_without_another_poll(scenario: Scenario, polled: Path) -> None:
+    scenario.configures(loop={"interval_minutes": 6, "idle_max_minutes": 6})
+    tracker_shows(polled, labeled())
+    looped = loops(scenario, *waits(KEY), poll_seconds=90)
+    # The poll due at minute 6, as the wait ends, is not run: the tick reads the sources itself.
+    assert (looped.woken_by, looped.polled, looped.started) == (["start", "timer"], [2, 4], [0, 6])
+
+
 def tracker_shows(state: Path, *lines: dict[str, object]) -> None:
     """Have the `tracker` source read `lines` whole, its query finding KEY; the `vcs` source reads all it is asked."""
     state.write_text(json.dumps({"jira": {"lines": list(lines), "query": [KEY]}}))

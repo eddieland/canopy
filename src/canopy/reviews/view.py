@@ -13,12 +13,12 @@ from canopy.reviews import start as review_start
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from collections.abc import Set as AbstractSet
 
     from canopy.core.config import Config
 
-#: PRs reviewed this recently are in the state block, newest first, at most this many.
+#: PRs reviewed this recently are in the state block, newest first, at most this many, besides those acted on.
 RECENT: Final = timedelta(days=14)
 MAX_PRS: Final = 50
 
@@ -76,7 +76,7 @@ class SettlingHead(TypedDict):
 
 
 class ReviewedPR(TypedDict):
-    """A PR reviewed recently. Only one the operator granted more reviews has `granted`."""
+    """A PR canopy has reviewed. Only one the operator granted more reviews has `granted`."""
 
     url: str
     ticket: str | None
@@ -148,11 +148,13 @@ def state_section(
     now: datetime,
     *,
     taken: AbstractSet[str] = frozenset(),
+    acted_on: Collection[str] = (),
 ) -> ReviewsSection | None:
     """Return the state block's `reviews`, or None when reviews are off: then the block has no such key.
 
     A revision the operator's note asks for keeps the key, with reviews otherwise off (DESIGN §34). `taken` are the
-    PRs whose requests the harness answers this tick, which `requests` leaves out (DESIGN §37).
+    PRs whose requests the harness answers this tick, which `requests` leaves out (DESIGN §37). `acted_on` are the PRs
+    the overseer may ask to review, which `prs` holds however long ago canopy reviewed them.
     """
     if not review_requests.reviews_on(conn, config) and not review_revisions.on(conn, config):
         return None
@@ -160,7 +162,12 @@ def state_section(
     by_pr: dict[str, list[records.ReviewRun]] = {}
     for run in runs:
         by_pr.setdefault(run.pr_url, []).append(run)
-    prs = [_pr_summary(conn, config, url) for url in list(by_pr)[:MAX_PRS]]
+    urls = list(by_pr)[:MAX_PRS]
+    # A head may wait weeks on a person, and the guard refuses it another review all that time. The block says for as
+    # long that it had one, or the overseer has reason to ask (#2681).
+    older = review_runs.review_runs_of_prs(conn, [url for url in acted_on if url not in urls])
+    urls.extend(sorted(older, key=lambda url: older[url][0].id, reverse=True))
+    prs = [_pr_summary(conn, config, url) for url in urls]
     # The daily limit counts revisions too: each is a review run.
     started_today = len(review_runs.review_runs_since(conn, db.format_time(now - timedelta(hours=24)), revisions=True))
     revisions = [_wanted(w) for w in review_revisions.wanted(conn, config)]

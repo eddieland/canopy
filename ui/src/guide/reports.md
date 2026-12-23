@@ -738,3 +738,42 @@ today, or on `to`.
 
 It holds worker and plan runs alone. A tick's, a chore's, a review's, and a task's runs have pages of their own, so
 their figures don't open here. It isn't in the nav either: you get to it by doubting something.
+
+## What changed
+
+The first thing on [Reports](/reports) is the panel that has already read the rest for you. It takes the last 7, 14,
+or 30 days, sets them against the four times as many days before, and says what is different, in sentences: `Tickets
+resumed for CI rose to 67% in 30 days, from 17% in the 120 before`. The surest come first, six at most until you press
+`show all`. Each says whether that is **better** or **worse**, or just **changed** where it's yours to say, as with
+what a ticket costs, what a reply sends back, the share of runs that were resumes, which rises by itself in a week you
+start fewer tickets, and the failed share of all worker runs, which rises with more of the kind that fails most. Each
+kind's own share does take a side.
+
+The counts beside a sentence open [the runs behind them](#the-runs-behind-a-figure), for either side. Where more than
+500 runs would have to be named one by one, it opens the latest 500, and says so. **More on** opens the report with
+the detail.
+
+It reads the share of worker and plan runs that failed, all together and by kind; the share of runs that were resumes;
+the tickets that landed in one run, and those that needed a resume for CI, for review, or for each other reason; what
+a landed ticket cost, and how long it took to merge; and how long a worker's question waited for your answer. Then the
+failures the harness explained, those it put the same way counted as one: a **new** one, and one seen before that
+comes far more often, or stopped. A run counts on the day it started, a landed ticket on the day it landed, and a
+question on the day you answered it.
+
+Mostly, it should say **nothing moved**, because mostly nothing has. To make the list, a difference has to:
+
+- have at least 10 samples on both sides. With fewer it's `too few to say`, which is not the same as fine.
+- be bigger than chance would make it. The figures are held together to 1 chance in 20 of a false alarm, not each, or
+  a panel that checks a dozen would find something every other week. One ticket that failed eight times counts as one
+  ticket's trouble, not eight signs of a trend.
+- be big enough to care: 3 points of a share, a fifth of a median, or twice as many of a failure.
+
+A **new** failure is counted rather than tested, so it's outside that 1 in 20. It makes the list by turning up on at
+least 3 tickets, and never in the days before, when there were at least as many runs to turn up in. That's a fact, not
+proof: a failure that was always rare may just have had its bad month. One seen before is tested, once it came at
+least 5 times over both sides; with fewer it isn't listed at all.
+
+Until you pick, it reads the shortest of the three windows that has enough to say something, so a quiet workspace
+opens on 30 days. **Show 15 figures checked** has every figure it read, moved or not. It tells you what is different,
+never why: the days your resumes doubled may be the days CI broke, or the days you were on holiday. It has no way to
+know.

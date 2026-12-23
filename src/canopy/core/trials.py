@@ -26,7 +26,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import db, plans, records
+from canopy.core import db, plans, records, stats
 from canopy.core.vocab import RunKind, RunStatus
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ UNSIZED: Final = "unsized"
 #: The arm the control is reported as.
 CONTROL: Final = "control"
 #: Fewer tickets than this in an arm and size, and its rates are marked too few to read.
-TOO_FEW: Final = 10
+TOO_FEW: Final = stats.TOO_FEW
 #: How a worker run ended that the report counts as a failed run: it pushed nothing a reviewer could read.
 FAILED_RUNS: Final[frozenset[RunStatus]] = frozenset(
     {RunStatus.FAILED, RunStatus.CRASHED, RunStatus.TIMEOUT, RunStatus.UNPUSHED, RunStatus.UNKNOWN},

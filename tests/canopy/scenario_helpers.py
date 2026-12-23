@@ -148,7 +148,7 @@ from typing import Any, Final, Literal, Self, Unpack, assert_never
 from unittest import mock
 
 from canopy.cli.main import main
-from canopy.core import db, records, review_runs, run_inbox
+from canopy.core import db, observe, records, review_runs, run_inbox
 from canopy.core.context import Context
 from canopy.core.vocab import Phase, ResumeReason, ReviewRunStatus, RunKind, RunStatus, TickStatus
 from canopy.infra import logs, procs
@@ -545,6 +545,8 @@ class Looped:
     ticks: Sequence[records.Tick]
     #: The minute of the loop's clock each tick started at, the first at 0: a tick takes none of it.
     started: Sequence[float]
+    #: The minute of the loop's clock each poll of the connectors started at.
+    polled: Sequence[float]
     #: What the loop printed, a logfmt line for each event, as to the daemon's file.
     printed: str
 
@@ -1205,20 +1207,22 @@ def loops(
     *moves: Called | list[str],
     ticks: int = 2,
     at: Mapping[float, Callable[[], None]] | None = None,
+    poll_seconds: float = 0,
 ) -> Looped:
     """Run `canopy loop` in `scenario`, dry, for `ticks` ticks on a fake clock, its overseer making `moves`.
 
     `at` acts during the waits: each action runs once, as the loop's clock reaches that many minutes, such as a
-    source that answers otherwise from then on. The clock starts at 0 and only a wait moves it. The overseer records
-    no query: a `tracker` source's read is the harness's to record.
+    source that answers otherwise from then on. The clock starts at 0 and only a wait moves it, and each poll in one,
+    by `poll_seconds`. The overseer records no query: a `tracker` source's read is the harness's to record.
 
     Returns:
-        The ticks the loop ran, and the minute each started at.
+        The ticks the loop ran, and the minute each started at, and each poll.
     """
     clock = FakeTime()
     pending = sorted((at or {}).items())
     started: list[float] = []
-    ran = tick.run
+    polled: list[float] = []
+    ran, read = tick.run, poll.run
 
     def acts() -> None:
         while pending and clock.now >= pending[0][0] * 60:
@@ -1234,6 +1238,17 @@ def loops(
         started.append(clock.now / 60)
         return ran(ctx, dry_run=dry_run, woken_by=woken_by, ui=ui)
 
+    def polls_at(
+        ctx: Context,
+        log: logs.TickAdapter,
+        *,
+        dry_run: bool = False,
+    ) -> Mapping[str, observe.Observed] | None:
+        polled.append(clock.now / 60)
+        observed = read(ctx, log, dry_run=dry_run)
+        clock.now += poll_seconds
+        return observed
+
     clock.on_sleep = acts
     before = int(scenario.conn.execute("SELECT coalesce(max(id), 0) FROM ticks").fetchone()[0])
     term, out = log_file()
@@ -1245,6 +1260,7 @@ def loops(
             autospec=True,
             side_effect=ticks_at,
         ),
+        mock.patch.object(poll, "run", autospec=True, side_effect=polls_at),
         # The wait looks for what ends it every half second of the fake clock, reading the journal each time: a wait of
         # hours is tens of thousands of looks, past the tests' timeout on a busy runner. A wait still ends at its
         # deadline, which its last sleep is cut to; an `at` action runs up to one step late.
@@ -1261,7 +1277,7 @@ def loops(
             clock=clock.clock,
         )
     rows = scenario.conn.execute("SELECT id FROM ticks WHERE id > ? ORDER BY id", (before,)).fetchall()
-    looped = Looped([present(db.get_tick(scenario.conn, int(r["id"]))) for r in rows], started, out.getvalue())
+    looped = Looped([present(db.get_tick(scenario.conn, int(r["id"]))) for r in rows], started, polled, out.getvalue())
     scenario.story.append(f"the loop runs {len(looped.ticks)} ticks\n{looped}")
     return looped
 
