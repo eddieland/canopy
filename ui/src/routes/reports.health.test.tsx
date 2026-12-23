@@ -180,6 +180,28 @@ describe('the health page', () => {
         ).toEqual([['task', 'failed1stopped1', '2', '$0.25']])
     })
 
+    it("opens the runs behind each of a worker's counts, over the window's days, and no other kind's", async () => {
+        await renderPage(REPORT)
+        const workers = await screen.findByTestId('health-kind-workers')
+        const asked = within(workers)
+            .getAllByTestId('evidence')
+            .map((link) => {
+                const { searchParams } = new URL(link.getAttribute('href') ?? '', 'http://canopy.test')
+                searchParams.delete('label')
+                return [link.textContent, Object.fromEntries(searchParams)]
+            })
+        const days = { from: '2026-10-07', to: '2026-10-08', kind: 'implement' }
+        expect(asked).toEqual([
+            ['50%', { ...days, status: 'failed' }],
+            ['4', { ...days, status: 'done,failed' }],
+            ['done2', { ...days, status: 'done' }],
+            ['failed2', { ...days, status: 'failed' }],
+            ['4', { ...days, status: 'done,failed' }],
+        ])
+        expect(within(screen.getByTestId('health-kind-overseer')).queryAllByTestId('evidence')).toEqual([])
+        expect(within(screen.getByTestId('health-kind-tasks')).queryAllByTestId('evidence')).toEqual([])
+    })
+
     it('gives each day of the folded table its failure rate', async () => {
         await renderPage(REPORT)
         expect(await screen.findByRole('button', { name: 'Show 2 days as a table' })).toBeTruthy()

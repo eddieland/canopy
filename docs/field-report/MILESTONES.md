@@ -2,9 +2,9 @@
 
 Drafted 2026-12-23 from the [field report](README.md), in the roadmap's format. **All four are proposed.** They are here
 and not in `docs/roadmap/`, so that no agent working the roadmap in order starts one before you accept it. They start at
-M82 because open PRs take the four before it: M78, explorations
-([#2815](https://github.com/eddieland/canopy/pull/2815)); M79, evals
-([#2816](https://github.com/eddieland/canopy/pull/2816)); and M80 and M81, derisking briefs and a reading guide
+M82 because the four before it are taken: M78, explorations, by an open PR
+([#2815](https://github.com/eddieland/canopy/pull/2815)); and on the roadmap, M79, evals
+([#2816](https://github.com/eddieland/canopy/pull/2816)), and M80 and M81, derisking briefs and a reading guide
 ([#2819](https://github.com/eddieland/canopy/pull/2819)). None of those covers a proposal here. Where one touches it,
 the proposal says so.
 
@@ -30,7 +30,8 @@ Each stage is its own PR, and each is useful alone.
 - **Stage 1, an outage holds new runs.** As designed in
   [#2618](https://github.com/eddieland/canopy/issues/2618): when the last few runs, across at least two tickets, all
   failed before the agent did anything, dispatch is refused for a set time, and one run is then let through as a probe.
-  One attention item covers the outage. No attempt is given back.
+  One attention item covers the outage. No attempt is given back. Built, off by default, in
+  [#2655](https://github.com/eddieland/canopy/pull/2655), which is open.
 - **Stage 2, a run that did nothing says so.** An `implement` that reports `done` with no branch on origin and no commit
   is recorded apart from `done` and raises attention, instead of starting again. A `resume` may rightly commit nothing.
 - **Stage 3, a repeated CI failure at one commit is one failure.** The same check failing again at a commit already

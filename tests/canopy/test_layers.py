@@ -26,7 +26,7 @@ LAYERS: Final[tuple[frozenset[str], ...]] = (
     frozenset({"cli"}),
     frozenset({"loop"}),
     frozenset({"serve"}),
-    frozenset({"runs", "setup", "chores", "notify", "reviews", "memory"}),
+    frozenset({"runs", "setup", "chores", "notify", "reviews", "memory", "briefs"}),
     frozenset({"core"}),
     frozenset({"runtime"}),
     frozenset({"infra"}),

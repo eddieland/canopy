@@ -30,7 +30,8 @@ release about every two days.
 **What to take first:**
 
 1. **Hold new runs when the model provider is down.** Today an outage can use up the attempts of ticket after ticket.
-   Several tools wait it out instead. [#2618](https://github.com/eddieland/canopy/issues/2618) already has the design.
+   Several tools wait it out instead. [#2618](https://github.com/eddieland/canopy/issues/2618) has the design, and
+   [#2655](https://github.com/eddieland/canopy/pull/2655), open, builds it.
 2. **Record what is thrown away when a worktree goes back to the pool.** canopy discards uncommitted work and says
    nothing. Four other tools save it, or refuse to delete it.
 3. **Stop re-running an `implement` that pushed nothing.** canopy records it as `done` and starts it again.

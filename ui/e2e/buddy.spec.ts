@@ -337,7 +337,7 @@ test.describe('turned on', () => {
     }) => {
         // Tall enough for the figure alone over the mock's rail, whose three working rows end in `+2 more`, and short
         // enough that it rises over their foot.
-        await page.setViewportSize({ width: 1280, height: 850 })
+        await page.setViewportSize({ width: 1280, height: 744 })
         await page.goto('attention')
         await settled(page)
         // Its three rows and `+2 more`, all come in from the stream before Sprig is measured against them.
@@ -368,7 +368,7 @@ test.describe('turned on', () => {
             await page.addInitScript((picked) => {
                 globalThis.localStorage.setItem('canopy-companion', picked)
             }, companion)
-            await page.setViewportSize({ width: 1280, height: 850 })
+            await page.setViewportSize({ width: 1280, height: 744 })
             await page.goto('attention')
             await settled(page)
             await expect(page.getByTestId('buddy')).toHaveAttribute('data-room', 'tight')
@@ -401,7 +401,7 @@ test.describe('turned on', () => {
 
     test('a tight rail lets the tips Sprig would offer unasked pass, and a roomy one shows them', async ({ page }) => {
         await page.clock.install()
-        await page.setViewportSize({ width: 1280, height: 980 })
+        await page.setViewportSize({ width: 1280, height: 874 })
         await page.goto('attention')
         await settled(page)
         const tip = page.getByTestId('buddy-tip')
@@ -506,11 +506,11 @@ test.describe('turned on', () => {
     test('the mock has spent enough for a party hat and nothing dearer', async ({ page }) => {
         await page.goto('settings')
         await settled(page)
-        await expect(page.getByTestId('hats-wallet')).toContainText('$85.58')
+        await expect(page.getByTestId('hats-wallet')).toContainText('$119.47')
         await page.getByTestId('hats-toggle').click()
         await expect(page.getByTestId('hat-party-buy')).toBeEnabled()
         await expect(page.getByTestId('hat-beanie-buy')).toBeDisabled()
-        await expect(page.getByTestId('hat-beanie-buy')).toHaveAttribute('title', '$164.42 short')
+        await expect(page.getByTestId('hat-beanie-buy')).toHaveAttribute('title', '$130.53 short')
     })
 
     for (const theme of THEMES) {

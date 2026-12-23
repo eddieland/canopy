@@ -11,7 +11,8 @@ session check them first.
 
 ## 1. Hold new runs while the provider is down
 
-**Your decision.** Size M. Milestone M82, stage 1.
+**Your decision.** Size M. Milestone M82, stage 1. [#2655](https://github.com/eddieland/canopy/pull/2655) is open and
+builds this: decide on that one first, and paste the prompt only if you close it.
 
 ```text
 Build issue #2618 in eddieland/canopy, "Hold new runs while the runtime is failing every run the same way". I am the

@@ -38,6 +38,7 @@ export const REASON_MEANINGS: Readonly<Record<string, string>> = {
         'You override the retired fix-ci prompt, so every resume is refused until you remove the override.',
     repo_missing: 'A repository in the workspace map has no clone: sync the workspace.',
     auto_maintenance_on: 'A clone leaves git’s automatic maintenance on: sync the workspace to turn it off.',
+    slot_kept: 'canopy could not tidy or return a slot after its run, so no run can use it: canopy.log says why.',
     multi_repo: 'Independent pieces in several repositories: decide, or ask for a split.',
     follow_up_unrecorded: 'The ticket’s runs reported follow-up tickets the journal did not record.',
     archive_unpushed: 'The plan archive is not all pushed to its upstream: the detail says why.',

@@ -31,6 +31,7 @@ import { Clipped, Hinted, Tip } from '@/components/tip'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { UnnamedModel } from '@/components/unnamed-model'
+import { WhatChanged } from '@/components/what-changed'
 import { barPercent } from '@/lib/chart'
 import { checklistSummaryLine } from '@/lib/checklist'
 import { ciLine } from '@/lib/ci'
@@ -38,6 +39,7 @@ import { useClock } from '@/lib/clock'
 import { connectorsLine, shortSum } from '@/lib/connectors'
 import { counted } from '@/lib/descriptions'
 import { countSum, healthLine } from '@/lib/health'
+import { insightDays } from '@/lib/insights'
 import { unnamedHint } from '@/lib/models'
 import { plansLine } from '@/lib/plan-report'
 import { REPORT_PAGES } from '@/lib/report-pages'
@@ -80,6 +82,7 @@ import { trialsLine } from '@/lib/trial-report'
 import { cn } from '@/lib/utils'
 
 interface ReportsSearch {
+    days?: number | undefined
     months?: number | undefined
     month?: string | undefined
 }
@@ -150,14 +153,15 @@ interface KindRow {
 type ModelShare = ReportModel & { cost: number | null }
 
 /**
- * The reports' home: a card for each report page, its last 30 days at a glance, then what each local calendar month
- * cost, in dollars and tokens, by kind and by model, and what it got done: the tickets the loop landed, with their
- * worker runs, PR comments, reviews, and how long they took. With no `?months=`, it opens on the months from the first
- * that holds anything, a year at most (`fittedMonths`); `?months=` is a span of 6, 12, or 24 months, each drawn whole,
- * and `?month=` the month shown in detail, the latest when absent.
+ * The reports' home: what changed over the last days (`WhatChanged`, `?days=`), a card for each report page, its last
+ * 30 days at a glance, then what each local calendar month cost, in dollars and tokens, by kind and by model, and what
+ * it got done: the tickets the loop landed, with their worker runs, PR comments, reviews, and how long they took. With
+ * no `?months=`, it opens on the months from the first that holds anything, a year at most (`fittedMonths`); `?months=`
+ * is a span of 6, 12, or 24 months, each drawn whole, and `?month=` the month shown in detail, the latest when absent.
  */
 export const Route = createFileRoute('/reports/')({
     validateSearch: (search: Record<string, unknown>): ReportsSearch => ({
+        days: insightDays(search['days']),
         months: reportSpan(search['months']),
         month: reportMonth(search['month']),
     }),
@@ -204,6 +208,12 @@ function ReportsPage() {
             >
                 {months === undefined ? (query.isPending ? 'reading the months' : null) : reportLine(months)}
             </PageHeader>
+            <WhatChanged
+                days={search.days}
+                onPick={(days) => {
+                    void navigate({ search: (prev) => ({ ...prev, days }), resetScroll: false })
+                }}
+            />
             <ReportCards />
             <Panel data-testid="reports-months">
                 <PanelHeader label="Month by month">

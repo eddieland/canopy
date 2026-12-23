@@ -29,15 +29,13 @@ from canopy.core import (
     agent_env,
     agent_models,
     cards,
-    conversation,
     db,
-    definitions,
-    git_tools,
     hostgit,
     outbox,
     plans,
     pools,
     progress,
+    readers,
     review_answers,
     review_diff,
     review_drafts,
@@ -46,15 +44,13 @@ from canopy.core import (
     run_models,
     run_offers,
     run_result,
-    sandboxing,
 )
 from canopy.core import review_result as result
 from canopy.core.checklists import SEVERITIES
-from canopy.core.config import render_command
 from canopy.core.vocab import HoldKind, ReviewRunStatus
 from canopy.infra import logs, procs, stopping
 from canopy.reviews import impact, late, start
-from canopy.runtime import project_config, servers, stdout
+from canopy.runtime import stdout
 
 if TYPE_CHECKING:
     from canopy.core import records
@@ -66,14 +62,6 @@ _GIT_TIMEOUT_SECONDS: Final = 300
 
 class ReviewError(Exception):
     """`_review` cannot start this run at all: it does not exist or is not waiting to start."""
-
-
-class Unreviewable(Exception):  # noqa: N818  (a run that ends `failed`, with a note)
-    """The commit could not be checked out, so the reviewer never ran."""
-
-
-class SetupError(Exception):
-    """Something before the reviewer ran failed: the run is `crashed`."""
 
 
 @dataclass(frozen=True)
@@ -93,18 +81,6 @@ class Outcome:
         if self.note:
             data["harness"] = self.note
         return json.dumps(data)
-
-
-@dataclass(frozen=True)
-class Reviewer:
-    """The reviewer's process as a review starts it: argv, stdin, environment, and the definitions it loads."""
-
-    argv: Sequence[str]
-    #: The prompt, when the command template places none in `argv`.
-    stdin: str | None
-    env: Mapping[str, str]
-    #: The snapshot of canopy's agent definitions the command names (D040).
-    snapshot: Path
 
 
 def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
@@ -130,9 +106,9 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
             outcome = _work(ctx, run, out, log)
         except stopping.Stopped as e:
             outcome = Outcome(ReviewRunStatus.CRASHED, None, str(e))
-        except Unreviewable as e:
+        except readers.Unreadable as e:
             outcome = Outcome(ReviewRunStatus.FAILED, None, str(e))
-        except SetupError as e:
+        except readers.SetupError as e:
             outcome = Outcome(ReviewRunStatus.CRASHED, None, str(e))
             log.error("review run not started", extra={**fields, "error": str(e)})  # noqa: TRY400
         except Exception as e:
@@ -280,100 +256,6 @@ def clean_up(ctx: Context, run: records.ReviewRun, log: logs.TickAdapter) -> Non
     log.info("review slot returned", extra={**fields, "outcome": outcome.value})
 
 
-def check_out(runner: procs.Runner, slot: Path, sha: str) -> list[str]:
-    """Check `sha` out in `slot`, detached, and remove the commit's links that resolve outside the checkout.
-
-    Returns:
-        The removed links' paths, relative to the checkout.
-
-    Raises:
-        Unreviewable: git could not fetch or check out `sha`.
-        SetupError: git could not be run.
-    """
-    _check_out(runner, slot, sha)
-    return _drop_escaping_links(runner, slot)
-
-
-def reviewer_dir(ctx: Context, cwd: Path, slot: Path) -> None:
-    """Make `cwd`, the reviewer's own directory outside the checkout, private, with a link to the checkout in `slot`.
-
-    Raises:
-        SetupError: a git checkout encloses `cwd`, or the runtime would read config of its own from `cwd` or above it,
-            in the workspace.
-    """
-    checkout = project_config.enclosing_checkout(cwd)
-    if checkout is not None:
-        raise SetupError(project_config.enclosed_message(cwd, checkout, "a review"))
-    cwd.mkdir(mode=0o700)
-    (cwd / start.CHECKOUT_LINK).symlink_to(slot, target_is_directory=True)
-    # The reviewer's own directory is canopy's, but the runtime may read config above it, as in a workspace's checkout.
-    refused = project_config.refusal((cwd, ctx.workspace.root), version=ctx.config.runtime.version)
-    if refused is not None:
-        raise SetupError(refused)
-
-
-def reviewer(
-    ctx: Context,
-    prompt: str,
-    slot: Path,
-    *,
-    models: Mapping[str, Model] | None,
-    title: str,
-    repo: str | None,
-    run: str,
-    reports: run_result.Asked | None = None,
-) -> Reviewer:
-    """The reviewer's process for a review of the checkout in `slot`, named `run` to the agent, on `models`.
-
-    Makes a review run's answers directory, where the operator's answer to its card's question reaches it (DESIGN §41).
-    `reports` is what it reports with canopy's `result` tool: a review if None, or a draft's new version (DESIGN §13).
-
-    Returns:
-        Its argv behind the sandbox, if `repo` is sandboxed, its stdin, its environment, and its definitions.
-    """
-    # The prompt's fixed instructions are the reviewer's body, in a snapshot every review shares (DESIGN §13).
-    bodies, message = definitions.run_prompt(prompt, ctx.config.runtime.review_cmd)
-    snapshot = definitions.ensure(ctx.state_dir, ctx.config, models, bodies)
-    command = render_command(ctx.config.runtime.review_cmd, message, snapshot, title)
-    argv = sandboxing.wrap(ctx.config.runtime, [repo], "review", command.argv, snapshot)
-    # The operator's commands refuse inside canopy's own runs (DESIGN §22). The reviewer reads its checkout's history
-    # through canopy's read-only git tools, over that checkout alone, named as its link is (DESIGN §27), and says
-    # where its review stands through the `status` tool (§41).
-    served = {git_tools.SERVER: git_tools.command({start.CHECKOUT_LINK: slot}), cards.SERVER: cards.SERVER_COMMAND}
-    # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
-    env = {
-        **agent_env.ENV,
-        conversation.RUN_ID_ENV: run,
-        **servers.env(
-            served,
-            version=ctx.config.runtime.version,
-            cwd=ctx.ws.root.absolute(),
-            disabled=ctx.config.runtime.mcp_servers.disabled_for("reviewer"),
-            cache_ttl=ctx.config.runtime.cache_ttl,
-        ),
-        **(reports or result.REVIEW.asked()).env(),
-    }
-    # An eval's review keeps no card, so it is asked nothing (DESIGN §21).
-    if cards.may_ask(run):
-        answers = cards.answers_dir(ctx.state_dir, run)
-        cards.make_answers(answers)
-        env[cards.ANSWERS_ENV] = str(answers)
-        env |= cards.hold_env(ctx.config.runtime.question_hold_minutes)
-    return Reviewer(argv, command.stdin, env, snapshot)
-
-
-def reported(ctx: Context, done: procs.Result, reports: run_result.Asked | None = None) -> str:
-    """The result a reviewer's finished process reported: its last `result` call its server took (DESIGN §13).
-
-    `reports` is what it was told to report: a review if None.
-
-    Returns:
-        The result as one line of JSON; "" when it reported none.
-    """
-    asked = reports or result.REVIEW.asked()
-    return run_result.reported(done.stdout, asked, server=cards.SERVER, version=ctx.config.runtime.version)
-
-
 def reviewed(
     ctx: Context,
     done: procs.Result,
@@ -401,7 +283,7 @@ def reviewed(
             stall_minutes=runtime.stall_minutes,
         )
         return Outcome(ReviewRunStatus.TIMEOUT, None, note)
-    parsed = result.parse(reported(ctx, done))
+    parsed = result.parse(readers.reported(ctx, done, result.REVIEW.asked()))
     if parsed is None:
         return Outcome(ReviewRunStatus.UNKNOWN, None, f"the reviewer {run_result.MISSING}")
     return judged(ctx, parsed, changed, repo)
@@ -409,7 +291,7 @@ def reviewed(
 
 def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapter) -> Outcome:
     slot = Path(str(run.slot_path))
-    dropped = check_out(ctx.runner, slot, run.sha)
+    dropped = readers.check_out(ctx.runner, slot, run.sha)
     if dropped:
         log.warning("removed links that leave the checkout", extra={"review_run_id": run.id, "links": dropped})
     changed = None
@@ -417,13 +299,13 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
         # A revision's comments sit on the diff its review kept, never one of its own.
         changed = _save_diff(ctx.runner, slot, run, log)
     cwd = start.run_dir(ctx, run.id)
-    reviewer_dir(ctx, cwd, slot)
+    readers.own_dir(ctx, cwd, slot, "a review")
     _copy_plan(ctx, run, cwd, log)
     prompt = start.prompt_file(ctx, run.id).read_text(encoding="utf-8")
     title = f"{'revise' if run.revises is not None else 'review'} {run.pr_url}"
     run_id = run.id
     reports = (result.REVIEW if run.revises is None else result.REVISION).asked()
-    process = reviewer(
+    process = readers.reader(
         ctx,
         prompt,
         slot,
@@ -494,7 +376,7 @@ def _work(ctx: Context, run: records.ReviewRun, out: TextIO, log: logs.TickAdapt
         spent = output.usage.spent() if output.usage else {}
         log.info("reviewer reported", extra={"review_run_id": run_id, "session_id": output.session_id, **spent})
     if run.revises is not None and not done.timed_out:
-        return _revised(ctx, run, result.parse_revision(reported(ctx, done, reports)))
+        return _revised(ctx, run, result.parse_revision(readers.reported(ctx, done, reports)))
     outcome = reviewed(ctx, done, changed=changed, repo=run.repo)
     parsed = outcome.result
     if outcome.status is ReviewRunStatus.DONE and isinstance(parsed, result.ReviewResult) and parsed.findings:
@@ -531,40 +413,6 @@ def _models(ctx: Context, run: records.ReviewRun) -> dict[str, Model]:
         Each agent with a model, by its name, for the runtime to write into the run's definitions.
     """
     return agent_models.of_run(ctx.config, ctx.config.runtime.review_cmd, run.model)
-
-
-def _check_out(runner: procs.Runner, slot: Path, sha: str) -> None:
-    """Fetch `sha` from origin and check it out, detached. A commit origin does not have fails the run.
-
-    Raises:
-        Unreviewable: git failed to fetch or check out `sha`, or HEAD is not `sha` afterwards.
-    """
-    for args in (("fetch", "--quiet", "origin", sha), ("checkout", "--quiet", "--detach", sha)):
-        _git(runner, slot, *args)
-    head = _git(runner, slot, "rev-parse", "HEAD")
-    if head != sha:
-        raise Unreviewable(f"HEAD is {head} after checking out {sha}")
-
-
-def _drop_escaping_links(runner: procs.Runner, slot: Path) -> list[str]:
-    """Remove the commit's symlinks that resolve outside the checkout, and return their paths (DESIGN §21).
-
-    A PR can commit a link to any path, such as one of the operator's files, and the reviewer reads through links.
-
-    Returns:
-        The removed links' paths, relative to the checkout.
-    """
-    root = slot.resolve()
-    dropped: list[str] = []
-    for entry in _git(runner, slot, "ls-files", "--stage", "-z").split("\0"):
-        mode, _, name = entry.partition("\t")
-        if not mode.startswith("120000 "):
-            continue
-        link = slot / name
-        if not link.resolve().is_relative_to(root):
-            link.unlink(missing_ok=True)
-            dropped.append(name)
-    return dropped
 
 
 def _save_diff(
@@ -621,15 +469,3 @@ def _git_or_none(
         log.warning("review diff not saved", extra={**fields, "step": args[0], "error": done.stderr[:500]})
         return None
     return done.stdout
-
-
-def _git(runner: procs.Runner, slot: Path, *args: str) -> str:
-    try:
-        done = runner.run(hostgit.argv(*args), cwd=slot, env=hostgit.ENV, timeout=_GIT_TIMEOUT_SECONDS)
-    except procs.ProcError as e:
-        raise SetupError(f"git {args[0]}: {e}") from e
-    if not done.ok:
-        detail = (done.stderr.strip() or done.stdout.strip())[:500]
-        # A PR of another repository fails here: its commit is not on this origin (DESIGN §21).
-        raise Unreviewable(f"git {args[0]} failed: {detail}")
-    return done.stdout.strip()
