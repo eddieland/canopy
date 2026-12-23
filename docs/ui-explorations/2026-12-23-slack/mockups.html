@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>canopy in Slack: today beside four designs</title>
+<style>
+  :root {
+    --page: #ecebe7; --ink: #1c1d1f; --soft: #5c5d61; --rule: #cfcdc6; --pick: #14532d;
+    --bg: #fff; --text: #1d1c1d; --dim: #616061; --link: #1264a3; --line: #dddddd; --hover: #f8f8f8;
+    --rail: #3f0e40; --railtext: #cfc3cf; --me: #fdf0cc; --mecolor: #1264a3; --code: #c01343; --codebg: #f6f6f6;
+  }
+  body.dark {
+    --bg: #1a1d21; --text: #d1d2d3; --dim: #ababad; --link: #4fb0e8; --line: #3a3d42; --hover: #222529;
+    --rail: #19171d; --railtext: #ababad; --me: #4b3f1b; --mecolor: #7cc7f2; --code: #e8912d; --codebg: #222529;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 Lato, "Helvetica Neue", Arial, sans-serif; }
+  header.page { position: sticky; top: 0; z-index: 5; background: var(--page); border-bottom: 1px solid var(--rule);
+    padding: 14px 28px; display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; }
+  h1 { font-size: 18px; margin: 0; }
+  .pick { display: flex; gap: 4px; flex-wrap: wrap; }
+  .pick button { font: inherit; font-size: 14px; padding: 5px 11px; border: 1px solid var(--rule); background: transparent;
+    color: var(--ink); border-radius: 6px; cursor: pointer; }
+  .pick button[aria-pressed="true"] { background: var(--pick); border-color: var(--pick); color: #fff; }
+  label.time { display: flex; gap: 10px; align-items: center; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 260px; accent-color: var(--pick); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; padding: 22px 28px 40px; }
+  @media (max-width: 1250px) { main { grid-template-columns: 1fr; } }
+  .side { min-width: 0; }
+  .side h2 { font-size: 20px; margin: 0; }
+  .side p.idea { margin: 2px 0 10px; color: var(--soft); min-height: 46px; max-width: 74ch; }
+  dl.counts { display: flex; gap: 26px; margin: 0 0 14px; }
+  dl.counts div { display: flex; flex-direction: column-reverse; }
+  dl.counts dt { font-size: 13px; color: var(--soft); }
+  dl.counts dd { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .desktop { height: 700px; display: flex; background: var(--bg); color: var(--text); border-radius: 10px; overflow: hidden;
+    box-shadow: 0 1px 2px #0003, 0 10px 30px #0002; }
+  .rail { width: 128px; flex: none; background: var(--rail); color: var(--railtext); font-size: 14px; padding: 14px 8px; }
+  .rail b { display: block; color: #fff; padding: 0 8px 12px; font-size: 15px; }
+  .rail span { display: block; padding: 3px 8px; border-radius: 6px; }
+  .rail .on { background: #1164a3; color: #fff; font-weight: 700; }
+  .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .pane + .pane { flex: 0 0 38%; border-left: 1px solid var(--line); }
+  .pane > h3 { margin: 0; padding: 11px 16px; font-size: 16px; border-bottom: 1px solid var(--line); }
+  .scroll { flex: 1; overflow-y: auto; padding: 10px 0 14px; }
+  .day { display: flex; justify-content: center; margin: 4px 0 8px; border-top: 1px solid var(--line); height: 14px; }
+  .day span { background: var(--bg); border: 1px solid var(--line); border-radius: 20px; font-size: 13px; font-weight: 700;
+    padding: 2px 13px; height: 27px; transform: translateY(-14px); }
+  .msg { display: grid; grid-template-columns: 36px 1fr; gap: 0 9px; padding: 6px 16px; }
+  .msg.more { padding-top: 3px; padding-bottom: 3px; }
+  .face { width: 36px; height: 36px; border-radius: 7px; background: #14532d; display: grid; place-items: center; font-size: 21px; }
+  .who { font-weight: 900; font-size: 15px; line-height: 1.35; }
+  .who i { font: 700 10px/1 Lato, Arial, sans-serif; background: #8883; color: var(--dim); padding: 2px 4px; border-radius: 3px;
+    margin: 0 5px; vertical-align: 2px; }
+  .who time { font-weight: 400; font-size: 12px; color: var(--dim); }
+  .body { min-width: 0; font-size: 15px; line-height: 1.47; overflow-wrap: anywhere; }
+  .body .s { margin: 3px 0 5px; }
+  .body .c { font-size: 13px; color: var(--dim); margin: 3px 0 5px; line-height: 1.4; }
+  .body .h { font-size: 18px; font-weight: 700; margin: 3px 0; }
+  .body hr { border: 0; border-top: 1px solid var(--line); margin: 9px 0; }
+  .body q { display: block; quotes: none; border-left: 4px solid var(--line); padding-left: 11px; margin: 3px 0; }
+  .body a { color: var(--link); text-decoration: none; }
+  .body code { font: 12px/1.4 Menlo, Consolas, monospace; color: var(--code); background: var(--codebg);
+    border: 1px solid var(--line); border-radius: 3px; padding: 1px 3px; }
+  .me { background: var(--me); color: var(--mecolor); border-radius: 3px; padding: 0 2px; }
+  .from { font-size: 13px; color: var(--dim); }
+  .replies { font-size: 13px; font-weight: 700; color: var(--link); margin-top: 2px; }
+  .replies em { font-style: normal; font-weight: 400; color: var(--dim); margin-left: 7px; }
+  .phones { display: flex; gap: 22px; margin-top: 18px; flex-wrap: wrap; }
+  .phone { width: 340px; height: 660px; border-radius: 42px; border: 9px solid #111; overflow: hidden; background: var(--bg);
+    color: var(--text); display: flex; flex-direction: column; }
+  .phone .bar { padding: 15px 18px 10px; border-bottom: 1px solid var(--line); font-weight: 900; font-size: 17px; }
+  .phone .msg { padding-left: 12px; padding-right: 12px; }
+  .lock { background: linear-gradient(170deg, #33415c, #1b2436 70%); color: #fff; padding: 30px 9px 12px; }
+  .lock .clock { text-align: center; font-size: 62px; font-weight: 300; line-height: 1; letter-spacing: -1px; }
+  .lock .date { text-align: center; font-size: 16px; margin-bottom: 18px; }
+  .note { background: #f4f4f6e8; color: #111; border-radius: 17px; padding: 9px 12px; margin-bottom: 7px; font-size: 14px;
+    line-height: 1.32; display: grid; grid-template-columns: 34px 1fr; gap: 10px; }
+  .note .app { width: 34px; height: 34px; border-radius: 8px; background: #4a154b; color: #fff; display: grid; place-items: center;
+    font-weight: 900; }
+  .note b { display: flex; justify-content: space-between; font-size: 14px; }
+  .note b time { font-weight: 400; color: #666; font-size: 12px; }
+  .note p { margin: 0; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .lock .none { text-align: center; margin-top: 60px; color: #ffffffb0; font-size: 15px; }
+  .rest { text-align: center; font-size: 14px; color: #ffffffc4; }
+  .cap { font-size: 13px; color: var(--soft); margin: 7px 4px 0; max-width: 340px; }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>canopy in Slack</h1>
+  <div class="pick" id="stretch" role="group" aria-label="Which day"></div>
+  <label class="time"><input type="range" id="time" min="32" max="80" step="1"><span id="clock"></span></label>
+  <div class="pick" id="design" role="group" aria-label="Which design"></div>
+  <div class="pick"><button id="dark" aria-pressed="false">Dark</button></div>
+</header>
+<main>
+  <section class="side" id="left"></section>
+  <section class="side" id="right"></section>
+</main>
+<script src="replay.js"></script>
+<script>
+const { posts, counts } = window.REPLAY
+const EMOJI = { arrow_forward: '▶️', bell: '🔔', heavy_check_mark: '✔️', white_check_mark: '✅', raising_hand: '🙋', x: '❌',
+  boom: '💥', clipboard: '📋', ballot_box_with_check: '☑️', seedling: '🌱', repeat: '🔁', warning: '⚠️', rotating_light: '🚨',
+  hourglass: '⏳', grey_question: '❔', red_circle: '🔴', large_green_circle: '🟢', large_blue_circle: '🔵', white_circle: '⚪' }
+const IDEAS = {
+  'today, threads': 'The guide’s bot token setup: a thread per ticket per day, everything about it a silent reply.',
+  'today, one post per delivery': 'The guide’s webhook setup, or a token without threads: a post each time anything happens.',
+  '1 · asks only': 'A post for each thing you have to do. Nothing else, and nothing is ever edited. A webhook can do it.',
+  '2 · a card per ticket': 'One post per ticket for its whole life, edited as it moves. A reply under it pings you when it is stuck.',
+  '3 · the day’s board': 'One post a day, edited in place: what needs you, what is ready to merge, the rest in small type. An ask pings as a reply under it.',
+  '3 · the day’s board, patient': 'The same board. A ping waits ten minutes, or for morning, gathers what else came, and is taken back if you dealt with it first.',
+  '4 · two digests': 'The board posted at nine and at four, never edited. Only a question or something broken comes apart from it.',
+}
+const DAYS = { 'busy week': 'Busy week', 'quiet week': 'Quiet week', 'bad day': 'Bad day' }
+const state = { stretch: 'busy week', design: "3 · the day's board, patient", quarter: 58, dark: false, left: 'today, threads' }
+for (const [k, v] of new URLSearchParams(location.hash.slice(1))) state[k] = k === 'quarter' ? Number(v) : v === 'true' ? true : v
+const nice = (name) => name.replace("day's", 'day’s')
+const hm = (iso) => iso.slice(11, 16)
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e }
+
+// Slack's mrkdwn. The text comes escaped, as the sink sends it.
+function inline(text) {
+  return text
+    .replace(/<!date\^(\d+)\^[^|]*\|[^>]*>/g, (_, t) => 'Today at ' + new Date(t * 1000).toISOString().slice(11, 16))
+    .replace(/<@U0OPERATOR>/g, '\u0001').replace(/<(https?:[^|>]+)\|([^>]+)>/g, '\u0002$2\u0003').replace(/<(https?:[^>]+)>/g, '\u0002$1\u0003')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/(^|[\s(~])\*([^*\n]+)\*/g, '$1<strong>$2</strong>').replace(/~([^~\n]+)~/g, '<s>$1</s>').replace(/(^|\s)_([^_\n]+)_/g, '$1<em>$2</em>')
+    .replace(/:([a-z_]+):/g, (m, n) => EMOJI[n] ?? m)
+    .replace(/\u0001/g, '<span class="me">@you</span>').replace(/\u0002/g, '<a>').replace(/\u0003/g, '</a>')
+}
+const mrkdwn = (text) => text.split('\n').map((l) => l.startsWith('> ') ? `<q>${inline(l.slice(2))}</q>` : `<div>${inline(l)}</div>`).join('')
+function block(b) {
+  if (b.type === 'divider') return '<hr>'
+  if (b.type === 'header') return `<div class="h">${inline(b.text.text.replace(/[&<>]/g, (c) => `&#${c.charCodeAt()};`))}</div>`
+  if (b.type === 'context') return `<div class="c">${b.elements.map((e) => mrkdwn(e.text)).join('')}</div>`
+  return `<div class="s">${mrkdwn(b.text.text)}</div>`
+}
+function read(post, now) {
+  let last = post.versions[0]
+  for (const v of post.versions) if (v[0].slice(0, 16) <= now) last = v
+  return last
+}
+function message(post, now, replies, compact) {
+  const [, , blocks] = read(post, now)
+  const m = el('div', compact ? 'msg more' : 'msg')
+  m.append(compact ? el('div') : el('div', 'face', '🌲'))
+  const body = el('div', 'body')
+  if (!compact) body.append(el('div', 'who', `canopy<i>APP</i><time>${hm(post.at)}</time>`))
+  if (post.thread && post.broadcast) body.append(el('div', 'from', 'replied to a thread'))
+  body.insertAdjacentHTML('beforeend', blocks.map(block).join(''))
+  if (replies?.length) body.append(el('div', 'replies', `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}<em>Last reply today at ${hm(replies.at(-1).at)}</em>`))
+  m.append(body)
+  return m
+}
+function list(into, shown, now, threads) {
+  let before
+  for (const p of shown) {
+    const compact = before && (Date.parse(p.at) - Date.parse(before.at)) < 300000 && !threads?.get(before.ts)?.length
+    into.append(message(p, now, threads?.get(p.ts), compact))
+    before = p
+  }
+}
+function pushes(all, setting, now) {
+  const heard = all.filter((p) => setting === 'all' ? !p.thread || p.broadcast || p.mentions : p.mentions).toReversed()
+  const lock = el('div', 'phone lock')
+  lock.append(el('div', 'clock', now.slice(11)), el('div', 'date', new Date(now + 'Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })))
+  for (const p of heard.slice(0, 4)) {
+    const plain = inline(p.versions[0][1].split('\n').filter((l) => l).join('\n')).replace(/<span class="me">@you<\/span>/g, '@you').replace(/<(?!\/?(?:br))[^>]+>/g, '')
+    lock.append(el('div', 'note', `<div class="app">#</div><div><b>#canopy<time>${hm(p.at)}</time></b><p>canopy: ${plain}</p></div>`))
+  }
+  if (heard.length > 4) lock.append(el('div', 'rest', `and ${heard.length - 4} more since midnight`))
+  if (!heard.length) lock.append(el('div', 'none', 'No notifications'))
+  return lock
+}
+function side(root, name) {
+  const day = posts[state.stretch][name]
+  const date = { 'bad day': '2026-10-07' }[state.stretch] ?? '2026-10-06'
+  const now = `${date}T${String(Math.floor(state.quarter / 4)).padStart(2, '0')}:${String(state.quarter % 4 * 15).padStart(2, '0')}`
+  const upto = day.filter((p) => p.at.slice(0, 16) <= now)
+  const threads = Map.groupBy(upto.filter((p) => p.thread), (p) => p.thread)
+  const channel = upto.filter((p) => !p.thread || p.broadcast)
+  const c = counts[state.stretch][name]
+  const today = name.startsWith('today')
+  root.replaceChildren(el('h2', '', nice(name).replace('today, ', 'Today: ')), el('p', 'idea', IDEAS[nice(name)]))
+  const setting = today ? 'all' : 'mentions'
+  const span = state.stretch === 'bad day' ? 'that day' : 'that week'
+  const stats = [['posts in the channel ' + span, c.channel], ['replies in threads', c.replies], ['edits, all silent', c.edits], ['pings', setting === 'all' ? c.pings_all : c.pings_mentions]]
+  root.append(el('dl', 'counts', stats.map(([t, d]) => `<div><dt>${t}</dt><dd>${d.toLocaleString('en-US')}</dd></div>`).join('')))
+  const desktop = el('div', 'desktop')
+  desktop.append(el('div', 'rail', '<b>Acme</b><span># general</span><span># web</span><span class="on"># canopy</span><span># deploys</span>'))
+  const pane = el('div', 'pane', '<h3># canopy</h3>'), scroll = el('div', 'scroll')
+  const label = new Date(now + 'Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
+  scroll.append(el('div', 'day', `<span>${label}</span>`))
+  list(scroll, channel, now, threads)
+  pane.append(scroll); desktop.append(pane)
+  const open = channel.findLast((p) => threads.get(p.ts)?.length)
+  if (open) {
+    const thread = el('div', 'pane', '<h3>Thread</h3>'), s2 = el('div', 'scroll')
+    list(s2, threads.get(open.ts), now)
+    thread.append(s2); desktop.append(thread)
+  }
+  root.append(desktop)
+  const phones = el('div', 'phones'), first = el('div'), second = el('div')
+  first.append(pushes(upto, setting, now), el('p', 'cap', today
+    ? 'With the channel set to All new posts. On Slack’s default, Mentions, today’s sink never reaches this screen.'
+    : 'With the channel on Slack’s default, Mentions.'))
+  const app = el('div', 'phone', '<div class="bar"># canopy</div>'), s3 = el('div', 'scroll')
+  list(s3, channel.slice(-14), now, threads)
+  app.append(s3); second.append(app, el('p', 'cap', 'The channel in the phone’s Slack.'))
+  phones.append(first, second); root.append(phones)
+  for (const s of root.querySelectorAll('.scroll')) s.scrollTop = s.scrollHeight
+}
+function buttons(id, names, key, label) {
+  document.getElementById(id).replaceChildren(...names.map((n) => {
+    const b = el('button', '', label(n)); b.setAttribute('aria-pressed', state[key] === n)
+    b.onclick = () => { state[key] = n; draw() }
+    return b
+  }))
+}
+function draw() {
+  document.body.classList.toggle('dark', state.dark)
+  document.getElementById('dark').setAttribute('aria-pressed', state.dark)
+  buttons('stretch', Object.keys(DAYS), 'stretch', (n) => DAYS[n])
+  buttons('design', Object.keys(posts[state.stretch]).filter((n) => n !== 'today, threads'), 'design', (n) => nice(n).replace('today, ', 'Today: '))
+  document.getElementById('time').value = state.quarter
+  document.getElementById('clock').textContent = `${Math.floor(state.quarter / 4)}:${String(state.quarter % 4 * 15).padStart(2, '0')}`
+  side(document.getElementById('left'), state.left)
+  side(document.getElementById('right'), state.design)
+  history.replaceState(null, '', '#' + new URLSearchParams({ stretch: state.stretch, design: state.design, quarter: state.quarter, dark: state.dark }))
+}
+document.getElementById('time').oninput = (e) => { state.quarter = Number(e.target.value); draw() }
+document.getElementById('dark').onclick = () => { state.dark = !state.dark; draw() }
+draw()
+</script>
+</body>
+</html>
