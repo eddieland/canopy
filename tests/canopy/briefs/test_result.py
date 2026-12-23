@@ -41,6 +41,8 @@ def test_a_briefs_items_are_named_by_section_and_place() -> None:
             "marked `inferred` says what makes you",
         ),
         ({"conflicts": [conflict(sources=[source()])]}, "a conflict cites both sides"),
+        ({"summary": ""}, "a brief has a `summary`"),
+        ({"status": "failed", "summary": ""}, "a brief has a `summary`"),
         ({"unread": ""}, "a done brief has"),
         ({"assumptions": []}, "a done brief has"),
         ({"questions": [{"text": "Why?", "whom": "Them", "about": ["A2"]}]}, "about A2, and the brief has no such"),
