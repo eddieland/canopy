@@ -157,6 +157,10 @@ class Landed:
     awaiting_review_at: str | None = None
     #: Its PRs, by URL, in order: those its units hold and those its runs named.
     pull_requests: Sequence[str] = ()
+    #: The worker and plan runs of its cost, by id, the earliest first; a review run is not of the `runs` table.
+    run_ids: Sequence[int] = ()
+    #: Of those, the `iterations`.
+    work_run_ids: Sequence[int] = ()
 
 
 @dataclass(frozen=True)
@@ -345,6 +349,18 @@ def months_of(conn: sqlite3.Connection, found: Sequence[Span], *, state_dir: Pat
         )
         for span in found
     ]
+
+
+def landed_in(conn: sqlite3.Connection, since: str, until: str) -> list[Landed]:
+    """The tickets the loop marked done as merged in `[since, until)`, each a journal time, as a month counts them.
+
+    Returns:
+        Each ticket, the earliest landed first.
+    """
+    with db.read_snapshot(conn):
+        done = done_in(conn, since, until)
+        found = _landed(conn, {key: at for key, (how, at) in done.items() if how == "merged"})
+    return sorted(found, key=lambda t: (t.landed_at, t.key))
 
 
 def stamps(conn: sqlite3.Connection, found: Iterable[Span]) -> dict[str, Stamp]:
@@ -585,6 +601,8 @@ def _costliest(models: Mapping[_ModelKey, ModelMonth]) -> list[ModelMonth]:
 class _Run:
     """A run on a landed ticket, or a review run of it."""
 
+    #: None for a review run, which is another table's.
+    id: int | None
     kind: str | None
     started_at: datetime
     ended_at: datetime | None
@@ -603,7 +621,7 @@ def _landed(conn: sqlite3.Connection, landed: Mapping[str, str]) -> list[Landed]
     of_runs = records.view(_Ran).from_("runs")
     of_reviews = records.view(
         _Ran,
-        "ticket_key, NULL AS kind, started_at, ended_at, status, cost_usd, NULL AS result_json",
+        "NULL AS id, ticket_key, NULL AS kind, started_at, ended_at, status, cost_usd, NULL AS result_json",
     ).from_("review_runs")
     for select in (of_runs.where("{}", in_keys), of_reviews.where("{}", in_keys)):
         for ran in select.all(conn):
@@ -611,6 +629,7 @@ def _landed(conn: sqlite3.Connection, landed: Mapping[str, str]) -> list[Landed]
             named = () if result is None else tuple(contract.stored_prs(contract.stored_object(result)))
             runs.setdefault(ran.ticket_key, []).append(
                 _Run(
+                    id=ran.id,
                     kind=ran.kind,
                     started_at=db.parse_time(ran.started_at),
                     ended_at=None if ran.ended_at is None else db.parse_time(ran.ended_at),
@@ -654,6 +673,8 @@ class _Titled(records.View):
 class _Ran(records.View):
     """A run on a ticket, or a review run naming it, as the journal holds it."""
 
+    #: None for a review run.
+    id: int | None
     ticket_key: str
     #: None for a review run.
     kind: str | None
@@ -713,6 +734,8 @@ def _ticket(
         merged_at=None if merged is None else db.format_time(merged),
         awaiting_review_at=None if awaiting is None else db.format_time(awaiting),
         pull_requests=tuple(urls),
+        run_ids=tuple(r.id for r in before if r.id is not None),
+        work_run_ids=tuple(r.id for r in work if r.id is not None),
     )
 
 

@@ -25,7 +25,7 @@ from canopy.runs import tasks
 from canopy.runtime.report import SessionPage, SessionSpend
 from canopy.serve import monthly
 from canopy.serve.backend import Backend
-from canopy.serve.mock import T0, history
+from canopy.serve.mock import T0, history, insights
 from tests.canopy.helpers import (
     answered,
     check_ran,
@@ -66,8 +66,11 @@ def test_the_monthly_report_reads_local_months_oldest_first(backend: Backend) ->
     # The months before hold the history's worker runs and the tickets they landed, the latest first.
     august = found[0]
     assert [k["kind"] for k in august["kinds"] if k["runs"]] == ["workers"]
-    landed = [t for t in history.TICKETS if t.done_at.month == 8 and not t.closed]
-    assert [t["key"] for t in august["landed"]] == [t.key for t in reversed(landed)]
+    landed = [(t.done_at, t.key) for t in history.TICKETS if not t.closed]
+    landed += [(datetime.fromisoformat(t.done_at), t.key) for t in insights.TICKETS]
+    assert [t["key"] for t in august["landed"]] == [
+        key for done_at, key in sorted(landed, reverse=True) if done_at.month == 8
+    ]
     # The mock's reader kept none of GitHub's times, so each figure is its proxy's.
     assert {(t["merged_at"], t["awaiting_review_at"]) for t in august["landed"]} == {(None, None)}
     year = c.get("/api/reports/monthly").json()["months"]
