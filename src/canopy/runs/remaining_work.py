@@ -30,7 +30,7 @@ FIELD: Final = "remaining"
 MAX_LINES: Final = 10
 #: How long one part may be: a line, as an attention item carries it.
 MAX_LINE: Final = 300
-#: How long an attention item's detail may be.
+#: How long an attention item's detail may be, past which the worker's words are cut.
 MAX_DETAIL: Final = 2000
 
 
@@ -52,15 +52,18 @@ class Remains:
 
     @property
     def detail(self) -> str:
-        """The attention item's detail: the run, its ticket's PRs, each part that remains, and how to answer."""
-        # The PRs come first, so no cut of the worker's words, as a sink makes, loses them.
-        beyond = f" beyond {', '.join(self.prs)}" if self.prs else ""
-        parts = "; ".join(self.lines)
-        detail = (
-            f"run:{self.run_id} said work remains{beyond}: {parts}. canopy does not mark {self.ticket_key} done "
-            "until you answer on it (`canopy reply`), close it in the tracker, or forget its work"
+        """The attention item's detail: its ticket's PRs, the run and each part it said remains, and how to answer."""
+        # The PRs are the ticket's, whichever run opened them, so they are no part of what the run said. They come
+        # first, and only the worker's words are cut, to a line's length at the least, so no cut here loses the PRs or
+        # how to answer.
+        prs = f"PRs: {', '.join(self.prs)}. " if self.prs else ""
+        said = f"{prs}run:{self.run_id} said work remains: "
+        answer = (
+            f". canopy does not mark {self.ticket_key} done until you answer on it (`canopy reply`), close it in the "
+            "tracker, or forget its work"
         )
-        return detail[:MAX_DETAIL]
+        room = max(MAX_DETAIL - len(said) - len(answer), MAX_LINE)
+        return said + contract.cut("; ".join(self.lines), room) + answer
 
 
 def lines_of(value: object) -> tuple[str, ...]:
@@ -140,12 +143,12 @@ def _prs(conn: sqlite3.Connection, key: str) -> list[str]:
     """The PR of each of ticket `key`'s units, as the item names it.
 
     Returns:
-        Each such as `https://github.com/acme/api/pull/4 (merged)`, or its URL alone where no source has read it.
+        Each such as `https://github.com/acme/api/pull/4 (merged)`, or its URL alone where no source has read its state.
     """
     found: list[str] = []
     for unit in db.units(conn, key):
         if unit.pr_url is None:
             continue
         seen = records.select(records.ObservedPr).where("url = ?", unit.pr_url).one(conn)
-        found.append(unit.pr_url if seen is None else f"{unit.pr_url} ({seen.state})")
+        found.append(unit.pr_url if seen is None or seen.state is None else f"{unit.pr_url} ({seen.state})")
     return found
