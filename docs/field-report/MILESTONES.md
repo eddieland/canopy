@@ -1,20 +1,24 @@
 # Proposed milestones
 
 Drafted 2026-12-23 from the [field report](README.md), in the roadmap's format. **All four are proposed.** They are here
-and not in `docs/roadmap/`, so that no agent working the roadmap in order starts one before you accept it. Their numbers
-assume nothing else takes M78 first.
+and not in `docs/roadmap/`, so that no agent working the roadmap in order starts one before you accept it. They start at
+M82 because open PRs take the four before it: M78, explorations
+([#2815](https://github.com/eddieland/canopy/pull/2815)); M79, evals
+([#2816](https://github.com/eddieland/canopy/pull/2816)); and M80 and M81, derisking briefs and a reading guide
+([#2819](https://github.com/eddieland/canopy/pull/2819)). None of those covers a proposal here. Where one touches it,
+the proposal says so.
 
 To accept one, move it to its own file in `docs/roadmap/`, add its line to that directory's `README.md`, and change its
-status to `not started.` I suggest this order: M78, M79, M80, then M81 only if its measurement supports it.
+status to `not started.` I suggest this order: M82, M83, M84, then M85 only if its measurement supports it.
 
 | Milestone | What it gets you | Ideas |
 | --- | --- | --- |
-| M78 | A bad night at the provider no longer uses up your tickets' attempts | 1, 3, 14, 15 |
-| M79 | Work left in a worktree is never lost without a record | 2, 9 |
-| M80 | You see which merged work was reverted or fixed again | 7 |
-| M81 | The loop stops opening PRs faster than you can read them | 12, 13 |
+| M82 | A bad night at the provider no longer uses up your tickets' attempts | 1, 3, 14, 15 |
+| M83 | Work left in a worktree is never lost without a record | 2, 9 |
+| M84 | You see which merged work was reverted or fixed again | 7 |
+| M85 | The loop stops opening PRs faster than you can read them | 12, 13 |
 
-## M78. Failures that are not the ticket's (proposed)
+## M82. Failures that are not the ticket's (proposed)
 
 REQUIREMENTS R1 and R4, DESIGN §7, §8, §14, and §15, TRUST_MODEL T3, D030.
 
@@ -47,7 +51,7 @@ ticket whose work is already on the base branch ends with an attention item and 
 
 Status: proposed 2026-12-23, not accepted.
 
-## M79. Nothing lost with a worktree (proposed)
+## M83. Nothing lost with a worktree (proposed)
 
 REQUIREMENTS R2, DESIGN §8, §18, and §23, TRUST_MODEL T1, T3, and T4, D002, D107. Beside M45, which replaces the pool.
 
@@ -78,7 +82,7 @@ Accept: live, a worker stopped in the middle of an edit leaves a note naming the
 
 Status: proposed 2026-12-23, not accepted.
 
-## M80. After the merge (proposed)
+## M84. After the merge (proposed)
 
 REQUIREMENTS R5, DESIGN §13, §22, and §30, TRUST_MODEL T1 and T2, D003.
 
@@ -97,6 +101,10 @@ canopy can do it from facts, because it knows which commits its own runs made.
 canopy only reports: it reopens no ticket and starts no run. A commit's message is someone else's text, so only the
 commit id in it is read, and it is matched against commits canopy already knows (T1).
 
+**Beside M79** ([#2816](https://github.com/eddieland/canopy/pull/2816)): its eval set scores the reviewer on PRs that
+were later reverted. A revert found here, on a PR canopy's reviewer had called clean, is a case to offer it. The scoring
+stays there.
+
 **Rejected:** a model that judges whether a later change was a fix; tracking each line's survival, which needs far more
 data than the question is worth to one operator.
 
@@ -108,7 +116,7 @@ next tick that fetches.
 
 Status: proposed 2026-12-23, not accepted.
 
-## M81. The operator's time is the limit (proposed)
+## M85. The operator's time is the limit (proposed)
 
 REQUIREMENTS R3 and R5, DESIGN §8 and §14, TRUST_MODEL T3 and T7.
 
@@ -124,6 +132,9 @@ many workers run, not how much finished work waits.
 - **Stage 2, a limit, off by default.** `policy.max_prs_waiting`, private: at the limit no new `implement` starts.
   Resumes and reviews go on, since they finish work. The refusal is recorded, and the state is shown once, not per
   ticket.
+
+**Beside M81** ([#2819](https://github.com/eddieland/canopy/pull/2819)): its reading guide makes each review quicker to
+read. This limits how many wait. If the guide is built first, run stage 0 after it.
 
 **Rejected:** a daily allowance by a PR's risk, until M77 has shown that risk can be read from facts.
 

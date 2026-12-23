@@ -11,7 +11,7 @@ session check them first.
 
 ## 1. Hold new runs while the provider is down
 
-**Your decision.** Size M. Milestone M78, stage 1.
+**Your decision.** Size M. Milestone M82, stage 1.
 
 ```text
 Build issue #2618 in eddieland/canopy, "Hold new runs while the runtime is failing every run the same way". I am the
@@ -32,7 +32,7 @@ Mark the matching open question in docs/PRIOR_ART.md as answered. Open one draft
 
 ## 2. Record what a returned worktree threw away
 
-Size S. Milestone M79, stage 1.
+Size S. Milestone M83, stage 1.
 
 ```text
 In eddieland/canopy, a slot goes back to the pool with `return --force`, which discards whatever the run did not commit,
@@ -59,7 +59,7 @@ a control character; a run that times out in the middle of an edit. Open one dra
 
 ## 3. Stop re-running an `implement` that pushed nothing
 
-Size S. Milestone M78, stage 2.
+Size S. Milestone M82, stage 2.
 
 ```text
 In eddieland/canopy, an `implement` run whose worker reports done, but which made no commit and has no branch on origin,
@@ -143,7 +143,9 @@ Change only that file: build nothing. Follow AGENTS.md.
    lacks: the PR is up to date with its base, and the review covered the whole diff.
    https://github.com/qodo-ai/pr-agent/blob/main/docs/docs/commands/review.md
 3. Facts about the shape of the diff, worked out in code, as a fourth answer to M77's open question on whether a model
-   must sort: only formatting changed, only a rename, or a sensitive path touched. Add it to stage 0's comparison.
+   must sort: only formatting changed, only a rename, or a sensitive path touched. Add it to stage 0's comparison. The
+   reading guide in PR #2819 (M81) plans to list generated files, pure moves, and deletions worked out in code: point to
+   it for those, and do not define them twice.
 
 Say for each whether the journal already has the data. Keep the milestone's order, its trust paragraph, and "canopy
 approves nothing". Keep it as short as it is now by tightening other lines. List the choices that are mine under Open.
@@ -152,10 +154,10 @@ Open one draft PR and do not merge it.
 
 ## 7. Watch merged work for reverts and follow-up fixes
 
-Size M. Milestone M80. Start with the count.
+Size M. Milestone M84. Start with the count.
 
 ```text
-I want to know whether work canopy merged held up. Read "M80. After the merge" in docs/field-report/MILESTONES.md in
+I want to know whether work canopy merged held up. Read "M84. After the merge" in docs/field-report/MILESTONES.md in
 eddieland/canopy, and do only its stage 0. Follow AGENTS.md. Build no feature yet.
 
 Write a read-only script or a few commands I can run on my own machine. For the loop's PRs merged in the last 90 days,
@@ -265,10 +267,10 @@ Open one draft PR and do not merge it.
 
 ## 12. Hold new tickets while many PRs wait on you
 
-**Your decision.** Size M. Milestone M81, stages 0 and 2.
+**Your decision.** Size M. Milestone M85, stages 0 and 2.
 
 ```text
-I may be the bottleneck in my own loop. Read "M81. The operator's time is the limit" in docs/field-report/MILESTONES.md
+I may be the bottleneck in my own loop. Read "M85. The operator's time is the limit" in docs/field-report/MILESTONES.md
 in eddieland/canopy, and do only its stage 0. Follow AGENTS.md. Build nothing yet.
 
 Write read-only queries, tested on a journal built from the migrations, that I can run on mine. For each day of the last
@@ -285,7 +287,7 @@ draft PR and do not merge it.
 
 ## 13. Order attention by what one answer releases
 
-Size M. Milestone M81, stage 1.
+Size M. Milestone M85, stage 1.
 
 ```text
 In eddieland/canopy, the attention list shows what needs me, but not which answer would release the most work. Add that.
@@ -306,7 +308,7 @@ a screenshot, and do not merge it.
 
 ## 14. Wrap up a run whose ticket closed
 
-**Your decision:** it gives the loop a new action. Size M. Milestone M78, stage 4.
+**Your decision:** it gives the loop a new action. Size M. Milestone M82, stage 4.
 
 ```text
 In eddieland/canopy, a run keeps going, and still pushes, after its ticket is closed or loses its queue label. Have the
@@ -327,7 +329,7 @@ do not merge it.
 
 ## 15. Do not count a repeated CI failure at the same commit as new
 
-Size S to M. Milestone M78, stage 3.
+Size S to M. Milestone M82, stage 3.
 
 ```text
 In eddieland/canopy, each CI check run has its own number, so when someone re-runs a failed check and it fails again at
