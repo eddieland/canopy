@@ -225,7 +225,10 @@ def commondir_moved(worktree: Path, link: bytes) -> bool:
     if content is None:
         return True
     named = own / os.fsdecode(content.rstrip(b"\n"))
-    return named.resolve() != own.parent.parent.resolve()
+    try:
+        return named.resolve() != own.parent.parent.resolve()
+    except (OSError, ValueError, RuntimeError):  # what a worker may write, as in `named_by_git_dir`
+        return True
 
 
 def restore_commondir(worktree: Path, link: bytes) -> None:
@@ -255,8 +258,11 @@ def own_git_dir(worktree: Path, link: bytes) -> Path | None:
     if not named:
         return None
     own = worktree / os.fsdecode(named)
-    # Resolved as git does, through any symlink on the way, which taking out each `..` from the text would not be.
-    return Path(os.path.realpath(own.parent)) / own.name
+    try:
+        # Resolved as git does, through any symlink on the way, which taking out each `..` from the text would not be.
+        return Path(os.path.realpath(own.parent)) / own.name
+    except ValueError:  # a NUL, which a worker may write there
+        return None
 
 
 def named_by_git_dir(worktree: Path, link: bytes) -> Path | None:

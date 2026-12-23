@@ -56,8 +56,8 @@ class Reconciled:
 
     capacity: Capacity
     leased: Mapping[str, Sequence[pools.Slot]] = field(default_factory=dict[str, list[pools.Slot]])
-    #: Each repository's slots an ended run still leases because canopy could not tidy them, by its name: they wait on
-    #: the operator, so the tick raises `slot_kept` for each repository here (DESIGN §14).
+    #: Each repository's slots an ended run still leases because canopy could not tidy or return them, by its name: they
+    #: wait on the operator, so the tick raises `slot_kept` for each repository here (DESIGN §14).
     kept: Mapping[str, Sequence[pools.Slot]] = field(default_factory=dict[str, list[pools.Slot]])
 
 
@@ -391,10 +391,11 @@ def _return_stale(
     One a run that has ended took is tidied first, and stays leased while it cannot be, for the operator (DESIGN §8
     step 6). Slots are leased under the dispatch lock, so it is held while a lease is confirmed, tidied, and returned.
 
-    `returned` holds the leases of the runs reconcile just closed, each returned, or kept as one that cannot be tidied.
+    `returned` holds the leases of the runs reconcile just closed, each returned, or still leased as one that could not
+    be.
 
     Returns:
-        The slots still leased, and the slots kept because canopy could not tidy them.
+        The slots still leased, and those of them canopy could not tidy or return.
     """
     leased: list[pools.Slot] = []
     kept: list[pools.Slot] = []
@@ -402,6 +403,7 @@ def _return_stale(
     if closed:
         now = {s.lease_id for s in pool_.status()}
         kept += [s for s in closed if s.lease_id in now]
+        leased += kept
     for slot in slots:
         if not slot.lease_id or slot.lease_id in returned:
             continue
@@ -421,6 +423,9 @@ def _return_stale(
             outcome = pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
             if ended is not None:
                 ended_slots.remove_objects(ctx, ended, log)
+            if outcome is not pools.ReturnOutcome.RETURNED and any(s.lease_id == slot.lease_id for s in pool_.status()):
+                leased.append(slot)
+                kept.append(slot)
         log.warning(
             "canopy lease with no running worker; returned",
             extra={
