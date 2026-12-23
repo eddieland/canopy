@@ -85,8 +85,9 @@ MIRROR_ACTION: Final = "mirror"
 COMMENT_ID_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}")
 MAX_AUTHOR: Final = 200
 MAX_TIME: Final = 64
-#: How much of a conversation a worker's prompt carries: its latest messages, oldest first, and every message of the
-#: operator's that is new to the ticket's runs, however many those are.
+#: How much of a conversation a worker's prompt carries: its latest messages, oldest first, and every message with
+#: authority that is new to the ticket's runs, the operator's or an authorized author's, however many those are
+#: (`_bounded`).
 PROMPT_MESSAGES: Final = 20
 PROMPT_CHARS: Final = 30_000
 #: How many of a ticket's latest runs a public worker's prompt reports (`prompt_previous_runs`).
@@ -1518,10 +1519,12 @@ def _bounded(
     new: AbstractSet[int] = frozenset(),
     authority: AbstractSet[int] = frozenset(),
 ) -> str | None:
-    # Of `messages`, oldest first: every one in `new`, which no later prompt is sure to carry, whatever its size, then
-    # the newest others while all of them fit in PROMPT_MESSAGES and PROMPT_CHARS. They stay oldest first, under a note
-    # of how many were left out.
-    kept = {m.id: _prompt_message(m, authority=m.id in authority) for m in messages if m.id in new}
+    # Of `messages`, oldest first: every one in `new`, which no later prompt is sure to carry, whatever its size, each
+    # with the message it answers, which it may make no sense without, and the newest message; then the newest others
+    # while all of them fit in PROMPT_MESSAGES and PROMPT_CHARS. They stay oldest first, under a note of how many were
+    # left out, which may be from between those kept.
+    always = new | {m.answers for m in messages if m.id in new} | {m.id for m in messages[-1:]}
+    kept = {m.id: _prompt_message(m, authority=m.id in authority) for m in messages if m.id in always}
     total = sum(len(block) for block in kept.values())
     for m in reversed(messages):
         if m.id in kept:
@@ -1534,7 +1537,7 @@ def _bounded(
     if not kept:
         return None
     left_out = len(messages) - len(kept)
-    note = [f"[{left_out} older messages are left out.]"] if left_out else []
+    note = [f"[{left_out} other messages are left out.]"] if left_out else []
     return "\n\n".join([*note, *(kept[i] for i in sorted(kept))])
 
 
