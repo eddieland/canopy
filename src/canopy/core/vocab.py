@@ -584,6 +584,14 @@ class PrState(StrEnum):
     CLOSED = "closed"
 
 
+class ReviewDecision(StrEnum):
+    """GitHub's review decision on a watched PR, `watched_prs.review_decision` (DESIGN §21), from its reviews."""
+
+    APPROVED = "approved"
+    CHANGES_REQUESTED = "changes_requested"
+    REVIEW_REQUIRED = "review_required"
+
+
 class ReviewItem(StrEnum):
     """What an observed review row is, `observed_reviews.item` (DESIGN §29)."""
 

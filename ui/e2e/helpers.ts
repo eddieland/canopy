@@ -80,6 +80,7 @@ export const ROUTES = [
     'system',
     'guide/overview',
     'reports/runs?from=2026-09-09&to=2026-10-08&kind=implement,resume',
+    'reports/changes?at=2026-09-14&days=30',
 ] as const
 /** A page in ROUTES. */
 export type Route = (typeof ROUTES)[number]

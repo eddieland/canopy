@@ -68,6 +68,7 @@ interface SubPage {
         | '/reports/trials'
         | '/reports/skills'
         | '/reports/tools'
+        | '/reports/changes'
     label: string
     hint: string
 }

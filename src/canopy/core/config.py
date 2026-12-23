@@ -1324,6 +1324,86 @@ def _distinct_cases(value: tuple[EvalCase, ...]) -> tuple[EvalCase, ...]:
     return value
 
 
+def impact_path(value: str) -> str:
+    """Check `value` as a path or pattern from a repository's root, as `high_impact_paths` and a checklist take them.
+
+    Returns:
+        `value`, unchanged.
+
+    Raises:
+        ValueError: it is not one.
+    """
+    # Compared with the paths git names, which are from the root, by whole components (`canopy.reviews.impact`). A part
+    # may hold `*` and `?`, or be `**`. `[`, `]`, and `\` are refused, so no entry is read as a class or an escape its
+    # author did not mean, or meant one this does not read.
+    parts = value.removesuffix("/").split("/")
+    if (
+        not value.isprintable()
+        or value.startswith("/")
+        or any(c in value for c in "[]\\")
+        or any(p in {"", ".", ".."} or ("**" in p and p != "**") for p in parts)
+    ):
+        raise ValueError(
+            "must be a path from the repository's root, such as '.agents/' or 'docs/TRUST_MODEL.md', or a pattern, "
+            "such as '**/OWNERS' or 'services/*/migrations/': no leading '/', empty part, '.', or '..'; '*' and '?' "
+            "within a part, '**' only as a whole part, and no '[', ']', or '\\'",
+        )
+    return value
+
+
+#: The most entries each list of `[review.watch]` holds.
+MAX_WATCH_ENTRIES: Final = 100
+#: A team as the VCS host names one in a review request: `ORG/SLUG`.
+_TEAM_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")
+
+
+def _team(value: str) -> str:
+    if len(value) > MAX_REVIEWER or not _TEAM_RE.fullmatch(value):
+        raise ValueError(f"must be a team as ORG/SLUG, such as 'acme/maps', of at most {MAX_REVIEWER} characters")
+    return value
+
+
+def _login(value: str) -> str:
+    # A VCS host account, as a review request or a review names it.
+    if value == CANOPY_REVIEWER:
+        raise ValueError(f"{CANOPY_REVIEWER!r} is canopy's own reviewer, not an account")
+    return _reviewer(value)
+
+
+Login = Annotated[StrictStr, AfterValidator(_login)]
+WatchPath = Annotated[StrictStr, AfterValidator(impact_path)]
+
+
+class Watch(Section):
+    """The `[review.watch]` table: a search whose PRs canopy observes and ranks for the operator (DESIGN §21, M77).
+
+    It authorizes no review: a PR in the queue is reviewed only when the operator asks, as any other is. Private as
+    `review.query` is, since it aims the operator's attention, and later their spend, at other people's PRs (T7).
+    """
+
+    #: The PRs to watch, in the VCS host's own search syntax, such as `is:pr is:open review-requested:@me`.
+    query: NonBlank
+    #: The operator's own accounts on the host: a review asked of one is theirs, and a review by one at a PR's head
+    #: takes it out of the queue until its head moves.
+    accounts: Annotated[tuple[Login, ...], Field(min_length=1, max_length=MAX_WATCH_ENTRIES)]
+    #: The teams, as `ORG/SLUG`, whose review requests are the operator's too.
+    teams: Annotated[tuple[Annotated[StrictStr, AfterValidator(_team)], ...], Field(max_length=MAX_WATCH_ENTRIES)] = ()
+    #: Authors whose PRs are worth the operator's review first, such as a new teammate's.
+    authors: Annotated[tuple[Login, ...], Field(max_length=MAX_WATCH_ENTRIES)] = ()
+    #: Paths the operator owns, from a repository's root, as `high_impact_paths` takes them: a PR touching one is
+    #: theirs to review whoever was asked.
+    paths: Annotated[tuple[WatchPath, ...], Field(max_length=MAX_WATCH_ENTRIES)] = ()
+    #: Paths the operator counts as risky, beside each repository's `high_impact_paths` and CI's workflows.
+    risky_paths: Annotated[tuple[WatchPath, ...], Field(max_length=MAX_WATCH_ENTRIES)] = ()
+    #: Lines changed, added and deleted, at which a PR counts as large.
+    large_lines: Annotated[StrictInt, Field(ge=1)] = 400
+    #: Paths that hold migrations: a PR touching one and other code counts as risky.
+    migration_paths: Annotated[tuple[WatchPath, ...], Field(max_length=MAX_WATCH_ENTRIES)] = (
+        "**/migrations/",
+        "**/alembic/",
+    )
+
+
 class Review(Section):
     """The `[review]` table: which PRs get an adversarial review (DESIGN §21). Every key is private."""
 
@@ -1343,6 +1423,8 @@ class Review(Section):
     #: `canopy:review` is trusted, and waits as `untrusted_review` where it is not. canopy holds a lesser finding for
     #: the operator, with no worker and no item, until they send it. `minor` holds none.
     min_severity: Annotated[Literal["blocking", "major", "minor"], Scope.PRIVATE] = "minor"
+    #: The PRs canopy observes and ranks for the operator, reviewing none unasked (M77 stage 1); None watches none.
+    watch: Annotated[Watch | None, Scope.PRIVATE] = None
 
 
 class Memory(Section):

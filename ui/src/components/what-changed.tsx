@@ -18,6 +18,7 @@ import {
     detailPage,
     evidenceOfSome,
     figureHint,
+    figureKey,
     figureName,
     INSIGHT_WINDOWS,
     insightDays,
@@ -144,9 +145,20 @@ function Changes({ report }: { report: InsightsReport }) {
     )
 }
 
-// What tells one figure from the rest: what it is of, and for a new failure, what it said.
-function figureKey({ metric, kind, reason, status, note }: Insight): string {
-    return [metric, kind, reason, status, note].join('|')
+/** What a figure is of, with how it counts on its tip; of a failure, what the harness said of it below. */
+export function FigureName({ insight }: { insight: Insight }) {
+    return (
+        <>
+            <Hinted hint={figureHint(insight)}>{figureName(insight)}</Hinted>
+            {insight.note !== null && (
+                <Clipped
+                    text={`${insight.status}: ${insight.note}`}
+                    mono
+                    className="block max-w-80 font-mono text-xs text-muted-foreground"
+                />
+            )}
+        </>
+    )
 }
 
 function movedColumns(report: InsightsReport): ReportColumn<Insight>[] {
@@ -189,18 +201,7 @@ function checkedColumns(report: InsightsReport): ReportColumn<Insight>[] {
             key: 'name',
             kind: 'name',
             label: 'figure',
-            cell: (insight) => (
-                <>
-                    <Hinted hint={figureHint(insight)}>{figureName(insight)}</Hinted>
-                    {insight.note !== null && (
-                        <Clipped
-                            text={`${insight.status}: ${insight.note}`}
-                            mono
-                            className="block max-w-80 font-mono text-xs text-muted-foreground"
-                        />
-                    )}
-                </>
-            ),
+            cell: (insight) => <FigureName insight={insight} />,
         },
         ...sideColumns(report, true),
         {
@@ -255,17 +256,22 @@ function MoveIcon({ insight: { metric, before, after } }: { insight: Insight }) 
     return (after.value ?? 0) > (before.value ?? 0) ? <ArrowUp {...drawn} /> : <ArrowDown {...drawn} />
 }
 
-/** One side's samples, each count a link to the runs behind it: `21 of 60 runs`, or `19 tickets` for a median's. */
-function Samples({
+/**
+ * One side's samples, each count a link to the runs behind it: `21 of 60 runs`, or `19 tickets` for a median's, after
+ * the figure itself when `valued`. `page` is the report the link says it came from.
+ */
+export function Samples({
     insight,
     side: key,
     span,
     valued,
+    page = 'Reports',
 }: {
     insight: Insight
     side: 'before' | 'after'
     span: InsightSpan
     valued: boolean
+    page?: string
 }) {
     const noun = sampleNoun(insight)
     const side = key === 'before' ? insight.before : insight.after
@@ -276,13 +282,13 @@ function Samples({
             <span>
                 {side.hits !== null && (
                     <>
-                        <Behind runs={side.counted} span={span} label={`${figureName(insight)}, on Reports`}>
+                        <Behind runs={side.counted} span={span} label={`${figureName(insight)}, on ${page}`}>
                             {side.hits}
                         </Behind>
                         {' of '}
                     </>
                 )}
-                <Behind runs={side.of} span={span} label={samplesLabel(insight)}>
+                <Behind runs={side.of} span={span} label={samplesLabel(insight, page)}>
                     {side.n}
                 </Behind>
                 {` ${side.n === 1 ? noun : `${noun}s`}`}
