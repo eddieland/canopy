@@ -25,6 +25,7 @@ other reasons; the detail says what it wants.
 | `notice_rerun` | A check failed during an outage your notice named, and the notice has ended: rerun the check. |
 | `flaky_rerun` | A worker judged a failed check flaky and changed nothing for it: rerun the check, or `canopy reply` that it is real. |
 | `repo_missing` | A repository in the workspace map has no clone: `canopy workspace sync`. |
+| `slot_kept` | canopy could not tidy or return a slot after its run, so it stays leased and the pool is smaller: `canopy.log` says why. Put that right, and the next tick returns it, or `canopy workspace release REPO SLOT` says how to give it up. |
 | `check_stuck` | One check has held a PR at `ci_running` an hour past every other: if it is not CI (a merge queue, a sign-off), give it a role under `[repos.REPO.checks]` in the workspace map, as the detail says. |
 | `unobserved_pr` | A unit's PR URL names no PR, so no source reads it and the ticket waits for good: `canopy forget KEY`, and its next implement starts over. |
 | `memory_proposal` | A done ticket's runs proposed lessons: `canopy memory proposals`, then `promote` or `reject` each. |

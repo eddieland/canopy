@@ -22,24 +22,27 @@ in order:
    tags all logs. Migrations wait while any detached run's own process is alive, since it writes the old schema; a
    journal with migrations this canopy does not know is refused (D068).
 
-3. **Reconcile local state.** A run of any kind whose own process is gone is marked `crashed`, what is left of its
-   agent killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every
-   pool (§18). Memory proposals expire (§28). A live tick starts the operator's queued tasks (§36). Each source that
-   reads runs its connector once, and what it read whole replaces what the journal held; a source that fails changes
-   nothing and the tick goes on (§30). A source whose newest run is the loop's poll that read all the tick would ask,
-   ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once, and records which;
-   the claims check still holds each dispatch to the read's age (§35). Drafts are checked against what the `vcs` run
-   read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the pool cannot be read
-   or a return fails, the tick fails and the overseer does not run. The tick records the newest journal message it
-   could read, which marks what was acknowledged (§22) and what idle pacing compares against, and records the
-   harness's own attention items (§14).
+3. **Reconcile local state.** A run of any kind whose own process is gone is marked `crashed`, what is left of its agent
+   killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every pool
+   (§18), once it is tidied (§8 step 6). Memory proposals expire (§28). A live tick starts the operator's queued tasks
+   (§36). Each source that reads runs its connector once, and what it read whole replaces what the journal held; a
+   source that fails changes nothing and the tick goes on (§30). A source whose newest run is the loop's poll that read
+   all the tick would ask, ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once,
+   and records which; the claims check still holds each dispatch to the read's age (§35). Drafts are checked against
+   what the `vcs` run read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the
+   pool cannot be read or a return fails, the tick fails and the overseer does not run. The tick records the newest
+   journal message it could read, which marks what was acknowledged (§22) and what idle pacing compares against, and
+   records the harness's own attention items (§14).
 
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can
    cache it. After its fixed sections come the observations (§30): what the connectors last read of each ticket and
    its units, each fresh, stale, or unobserved. The overseer's prompt is its agent definition's system prompt (§13),
    not part of the block. The block lists the overseer's own open attention items with what each names, not their
-   detail, which may quote a comment, so none is recorded twice (§37).
+   detail, which may quote a comment, so none is recorded twice (§37). On a tick a change woke, the harness first
+   records the overseer's last `wait` again on each ticket nothing changed on, so the overseer is left what changed.
+   It repeats only a wait of an `ok` tick at most `loop.idle_max_minutes` old, while all the block would show of the
+   ticket and what it waits on, and what is free to start, is as it was then; a doubt leaves the ticket to the overseer.
 
 5. **Check the disk and the overseer's tools, then run the overseer.** If the state directory's or the workspace's
    filesystem has less than `loop.min_free_disk_mib` free, the tick records `attention:disk_low` and closes
@@ -96,7 +99,7 @@ Every kind of detached run shares this lifecycle and crash rule; a new kind join
 4. Print what the tick did and what the overseer cost (§13).
 5. Wait the configured interval, lengthened after idle ticks and ended at a gate (Idle pacing, below). An operator
    message (§22), a review request (§21), a run ending, or a poll that sees something new (below) ends the wait early,
-   but never sooner than `loop.min_gap_minutes` after the tick ended, which bounds how often the overseer runs. The
+   but never sooner than `loop.min_gap_minutes` after the tick started, which bounds how often the overseer runs. The
    operator can end the wait by hand. During the wait the loop polls the connectors (Ticks and polls, below).
 6. Repeat from 3 until the operator stops the loop or a set number of ticks has run.
 
@@ -146,7 +149,8 @@ operator did nothing. Rejected: idle as a tick that changed nothing, since recor
 any tick from counting (MEASUREMENTS 2026-10-14).
 
 After each idle tick in a row that ran the overseer the wait doubles, up to `loop.idle_max_minutes` and never below the
-base wait; one that ran none cost nothing and leaves the count as it was. The timer is the overseer's second look at
+base wait; one that ran none cost nothing and leaves the count as it was, unless it repeated a wait of the overseer's
+(step 4), which starts the count again as the overseer's run would have. The timer is the overseer's second look at
 what it was left and waited on, since the polls see the rest; its runs on a quiet queue then come cold (§40). Whatever
 pacing chose, the wait ends at the earliest harness gate ahead: the CI cooldown's end (§8), a chore coming due (§19), a
 PR head settling (§21), or a notice lapsing (§8); a gate already open sets no deadline, so it cannot make the loop
@@ -332,6 +336,8 @@ run. A `plan` writes the ticket's plan before its first `implement`, with guards
    Then what the run changed in each slot is recorded and its diffs kept (§45).
    A `resume` for `ci` that left a check flaky and pushed nothing may then be kicked (§23).
 6. Always tidy and return each slot, except after SIGKILL, which reconcile handles (§6 step 3); an untidy one is kept.
+   It stays leased, for the operator, and its run's objects with it, until a tick or `release` (§18) can tidy it; each
+   tick until then raises `slot_kept` about its repository (§14).
 7. Close the run with its status and validated result, noting where the harness's status differs from the worker's,
    and in the same transaction its report and question (§22), memory (§28), and drafts (§29).
 

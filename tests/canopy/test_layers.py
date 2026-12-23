@@ -28,7 +28,7 @@ LAYERS: Final[tuple[frozenset[str], ...]] = (
     frozenset({"serve"}),
     # Above the features because it is made of them: a round is a chore's run (DESIGN §47).
     frozenset({"explorations"}),
-    frozenset({"runs", "setup", "chores", "notify", "reviews", "memory"}),
+    frozenset({"runs", "setup", "chores", "notify", "reviews", "memory", "briefs"}),
     frozenset({"core"}),
     frozenset({"runtime"}),
     frozenset({"infra"}),

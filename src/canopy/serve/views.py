@@ -13,7 +13,7 @@ import functools
 import json
 from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, assert_never
+from typing import TYPE_CHECKING, Final, Protocol, assert_never
 
 from canopy.core import (
     agent_models,
@@ -448,7 +448,26 @@ def runs(ctx: Context) -> list[Run]:
     ]
 
 
-def runs_served(conn: sqlite3.Connection, rows: Sequence[records.Run]) -> list[ModelsServed]:
+class SessionRow(Protocol):
+    """A row of the `runs` table, whole or some of its columns, by what tells whether its session has been read."""
+
+    @property
+    def id(self) -> int:
+        """The run's id."""
+        ...
+
+    @property
+    def ended_at(self) -> str | None:
+        """When it ended, None while it runs."""
+        ...
+
+    @property
+    def session_id(self) -> str | None:
+        """The runtime's session, None for a run that made none."""
+        ...
+
+
+def runs_served(conn: sqlite3.Connection, rows: Sequence[SessionRow]) -> list[ModelsServed]:
     """Which models served each of the `runs` table's `rows`, as `models_served` says for one, in one read.
 
     Returns:

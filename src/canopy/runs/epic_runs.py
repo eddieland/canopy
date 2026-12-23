@@ -445,7 +445,8 @@ def _close(ctx: Context, run: records.EpicRun, status: RunStatus, note: str, log
     if not close_run(ctx.conn, run.id, status, json.dumps({"harness": note})):
         # Its own process closed it first, and returned its slots.
         return None
-    procs.drop_lifelock(Path(run.log_path))
     released = release(ctx, run, log)
+    # Last, so reconcile finds a run whose close was cut short here.
+    procs.drop_lifelock(Path(run.log_path))
     log.warning("epic plan run closed without its process", extra={**fields, "status": status, "note": note})
     return released
