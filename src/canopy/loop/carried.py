@@ -1,0 +1,265 @@
+"""What the overseer was shown of each ticket it waited on, as a digest (issue #2709).
+
+Most of what the overseer decides is the `wait` it recorded a tick before, on a ticket nothing has changed on. To tell
+such a ticket from one that changed, each live tick that closes `ok` keeps, for each ticket its overseer waited on, a
+digest of what the state block showed of it, and of what a wait can hang on besides. Two ticks whose digests of a
+ticket are the same put the same question to the overseer. Nothing reads what is kept yet: no decision rests on it.
+
+A digest holds the ticket's part of the block, as a run given it alone would read it (`state.subject_part`), and the
+same part of each ticket it waits on; what the whole block says of the workspace, the policy, and the notices; whether a
+worker and a review are free to start, and a slot in each of its repositories; the runs the operator granted it; and the
+settings and the definitions the overseer runs under. It leaves out only when each thing was read, which every tick
+changes. A ticket the block shows something stale of, or whose blocker it does not show, has none: what it waits on is
+not all there to compare.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final, cast
+
+from canopy.core import db, definitions, pool, recorded_runs, records, review_runs
+from canopy.core.items import ACTION_PREFIX
+from canopy.core.vocab import Decider, TicketState
+from canopy.loop import harness_reviews
+from canopy.loop.state import SUBJECT_KEYS, subject_part
+from canopy.runs import epic_runs, policy
+
+if TYPE_CHECKING:
+    import sqlite3
+    from collections.abc import Iterable
+    from collections.abc import Set as AbstractSet
+
+    from canopy.core.context import Context
+    from canopy.loop.observations import TicketObservation
+    from canopy.loop.state import OverseerState
+
+#: The keys of the block that no digest holds, at any depth: when a thing was last read or seen, which moves with every
+#: read of the same thing, and the day's count of reviews, which `Room` holds as whether one more may start.
+_MOVING: Final = frozenset({"observed_at", "last_seen_at", "started_last_24h"})
+#: The keys of the whole block that name the tick, not the world.
+_OF_THE_TICK: Final = frozenset({"tick_id", "now", "dry_run"})
+#: The overseer's decision this keeps.
+_WAIT: Final = "wait"
+
+
+@dataclass(frozen=True)
+class Room:
+    """Whether there is room to start something, each as a yes or no: how much is free changes no wait."""
+
+    #: Whether a worker is free, past those the harness's own dispatches to come hold.
+    worker: bool
+    #: Whether a review run is, within the day's limit too.
+    review: bool
+    #: The repositories whose pool has a slot free.
+    slots: AbstractSet[str]
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What a tick's state block showed, before its overseer ran."""
+
+    #: Each listed ticket's digest, by key; none for one whose wait may hang on what the block does not show.
+    digests: Mapping[str, str]
+    room: Room
+
+
+def shown(ctx: Context, tick_id: int, state: OverseerState) -> Shown:
+    """Digest each ticket that tick `tick_id`'s block `state` lists.
+
+    Args:
+        ctx: The tick's context.
+        tick_id: The tick, whose settings and harness's dispatches to come the digests hold.
+        state: The block's JSON, as built, before any ticket is left out of it for having a digest that stands.
+
+    Returns:
+        Their digests, and the room there was.
+    """
+    to_come = state.get("dispatches_to_come")
+    room = room_now(
+        ctx,
+        workers=to_come["holds_workers"] if to_come is not None else 0,
+        reviews=harness_reviews.holds(ctx, tick_id),
+    )
+    tick = db.get_tick(ctx.conn, tick_id)
+    everywhere: dict[str, object] = {
+        "block": {k: v for k, v in state.items() if k not in SUBJECT_KEYS | _OF_THE_TICK | {"repositories"}},
+        # Which slots are leased changes with every run; whether one is free is the ticket's own, below.
+        "repositories": [{k: v for k, v in r.items() if k != "leased_slots"} for r in state["repositories"]],
+        "config": tick.config_digest if tick is not None else None,
+        "definitions": definitions.digest(ctx.config),
+        "worker": room.worker,
+        "review": room.review,
+    }
+    parts = _Parts(state, ctx.config.trust.branch_prefix)
+    grants = policy.grants(ctx.conn)
+    planned = policy.ticket_grants(ctx.conn, policy.PLAN)
+    digests: dict[str, str] = {}
+    for ticket in state["tickets"]:
+        key = ticket["key"]
+        waited_on = parts.waited_on(key)
+        if waited_on is None:
+            continue
+        # A ticket with no unit yet may start in any repository.
+        repos = {u["repo"] for u in ticket["units"]} or {r["name"] for r in state["repositories"]}
+        whole = {
+            **everywhere,
+            "ticket": parts.of(key),
+            "waited_on": [parts.of(other) for other in sorted(waited_on)],
+            "slots": {repo: repo in room.slots for repo in repos},
+            "granted": {str(repo): kinds for (granted, repo), kinds in grants.items() if granted == key},
+            "plans_granted": planned.get(key, 0),
+        }
+        digests[key] = hashlib.sha256(json.dumps(_still(whole), sort_keys=True).encode()).hexdigest()
+    return Shown(digests, room)
+
+
+def remember(ctx: Context, tick_id: int, block: Shown) -> None:
+    """Keep the digest, in `block`, of each ticket tick `tick_id`'s overseer waited on, and drop that of any other.
+
+    Call it as a live tick closes `ok`. A ticket the overseer recorded anything else about, a dispatch, a review, a
+    refusal of either, or `done`, is not one it left waiting; an attention item beside its `wait` says why it waits. A
+    ticket it recorded nothing about it was not shown, so what is kept of that one stands. Nothing is kept when the room
+    to start something is not what the block said: a wait may then hang on what the tick itself took or let go.
+    """
+    conn = ctx.conn
+    waits: dict[str, str] = {}
+    other = {r.ticket_key for r in recorded_runs.asked_in(conn, tick_id)}
+    decided: set[str] = set()
+    for d in db.decisions_for_tick(conn, tick_id):
+        if d.ticket_key is None or d.decider is not Decider.OVERSEER:
+            continue
+        decided.add(d.ticket_key)
+        if d.action == _WAIT:
+            # A wait on a review of its PR says nothing of the ticket's own next step.
+            if d.pr is None:
+                waits[d.ticket_key] = d.created_at
+        elif not d.action.startswith(ACTION_PREFIX):
+            other.add(d.ticket_key)
+    same_room = room_now(ctx) == block.room
+    for key in sorted(decided):
+        records.delete(records.OverseerWait).where("ticket_key = ?", key).run(conn)
+        digest = block.digests.get(key)
+        # The operator may have removed the ticket while the overseer ran.
+        if key not in waits or key in other or digest is None or not same_room or db.get_ticket(conn, key) is None:
+            continue
+        records.insert(
+            records.OverseerWait,
+            ticket_key=key,
+            tick_id=tick_id,
+            digest=digest,
+            decided_at=waits[key],
+        ).run(conn)
+
+
+def room_now(ctx: Context, *, workers: int = 0, reviews: int = 0) -> Room:
+    """Read from the journal whether anything may start now, past the `workers` and `reviews` held for others.
+
+    Returns:
+        The room there is.
+    """
+    conn, capacity = ctx.conn, ctx.config.capacity
+    since = db.format_time(datetime.now(UTC) - timedelta(days=1))
+    today = len(review_runs.review_runs_since(conn, since, revisions=True)) + reviews
+    running = len(db.running_runs(conn, "review_runs")) + reviews
+    worker = db.busy_workers(conn) + workers < capacity.max_workers
+    held = _slots_held(conn)
+    return Room(
+        worker=worker,
+        review=worker and running < capacity.max_reviews and today < capacity.max_reviews_per_day,
+        slots=frozenset(
+            r.name for r in ctx.workspace.repos if held.get(r.name, 0) < (capacity.slots_for(r.name) or pool.MAX_SLOTS)
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class _Parts:
+    """The block, read a ticket at a time."""
+
+    state: OverseerState
+    #: What the loop's own branches start with (`trust.branch_prefix`).
+    prefix: str
+
+    def of(self, key: str) -> dict[str, object]:
+        """What the block says of ticket `key`, as a run given it alone would read it.
+
+        Returns:
+            Its part.
+        """
+        prs = {u["pr_url"] for t in self.state["tickets"] if t["key"] == key for u in t["units"] if u["pr_url"]}
+        return subject_part(self.state, ticket=key, prs=prs)
+
+    def waited_on(self, key: str) -> frozenset[str] | None:
+        """The tickets whose change could end a wait on `key`: its open blockers, and those its PRs are stacked on.
+
+        Returns:
+            Their keys; None when the block does not show `key`, or one of them, whole and fresh, so a change could go
+            unseen.
+        """
+        seen = self._fresh(key)
+        if seen is None:
+            return None
+        found = {b["key"] for b in seen.get("blockers", []) if b["state"] == TicketState.OPEN}
+        for unit in seen.get("units", []):
+            pr = unit.get("pr")
+            if pr is None or (pr["base"] is not None and not pr["base"].startswith(self.prefix)):
+                continue
+            owners = {t["key"] for t in self.state["tickets"] if pr["base"] in {t["branch"], *_branches(t["units"])}}
+            if pr["base"] is None or not owners:
+                return None
+            found |= owners
+        return frozenset(found) if all(self._fresh(other) is not None for other in found) else None
+
+    def _fresh(self, key: str) -> TicketObservation | None:
+        """Ticket `key`'s observation, when the block lists it and nothing of it is stale or unobserved.
+
+        Returns:
+            It, or None.
+        """
+        if not any(t["key"] == key for t in self.state["tickets"]):
+            return None
+        for seen in self.state["observations"]["tickets"]:
+            if seen["key"] == key and all(o == "fresh" for o in _ages(seen)):
+                return seen
+        return None
+
+
+def _still(value: object) -> object:
+    """`value` without the keys that move from tick to tick while nothing changes, at any depth.
+
+    Returns:
+        A copy of `value`.
+    """
+    if isinstance(value, Mapping):
+        items = cast("Mapping[object, object]", value).items()
+        return {str(k): _still(v) for k, v in items if k not in _MOVING}
+    if isinstance(value, Sequence) and not isinstance(value, str):
+        return [_still(v) for v in cast("Sequence[object]", value)]
+    return value
+
+
+def _ages(seen: TicketObservation) -> Iterable[str]:
+    return [seen["observed"], *(u["observed"] for u in seen.get("units", []))]
+
+
+def _branches(units: Iterable[Mapping[str, object]]) -> list[object]:
+    return [u["branch"] for u in units if u["branch"] is not None]
+
+
+def _slots_held(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many slots of each repository's pool the running runs hold, a slot leased by anything else not counted.
+
+    Returns:
+        The count by repository, one with none left out.
+    """
+    workers = db.all_run_slots(conn, [r.id for r in db.running_runs(conn, "runs")])
+    held = [s.repo for slots in workers.values() for s in slots]
+    held += [r.repo for r in db.running_runs(conn, "review_runs")]
+    held += [r.repo for r in db.running_runs(conn, "task_runs")]
+    held += [s.repo for r in epic_runs.running(conn) for s in epic_runs.slots_of(conn, r.id)]
+    return {repo: held.count(repo) for repo in set(held) if repo is not None}

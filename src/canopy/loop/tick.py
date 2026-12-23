@@ -61,6 +61,7 @@ from canopy.loop import (
     acknowledge,
     archive,
     attention,
+    carried,
     connectors,
     done_comments,
     duties,
@@ -635,6 +636,7 @@ def _steps(
             if ctx.config.loop.overseer_per_subject
             else None
         )
+        block = _digested(ctx, tick_id, rendered, log) if rendered.left and not dry_run else None
         traced.set(left=len(rendered.left))
     # With nothing left to judge, the overseer would be handed an empty block: the tick runs none, and owes nothing.
     # The disk check still holds the harness's dispatches, which fill a disk as the overseer's do (DESIGN §39).
@@ -689,10 +691,27 @@ def _steps(
     # The review items whose text the block showed are marked so with them (DESIGN §30).
     with db.transaction(ctx.conn):
         if not dry_run:
-            acknowledge.note(ctx.conn, tick_id)
-            if overseer:
-                _mark_shown(ctx, tick_id, rendered.shown_bodies)
+            _note(ctx, tick_id, rendered, block, overseer=overseer)
         return finish(TickStatus.OK, f"{prefix}{actions.total()} decisions: {counts}", usage)
+
+
+# What the block showed of each ticket, to keep of those the overseer waits on (`carried`). A failure is logged, and the
+# tick goes on: it keeps nothing.
+def _digested(ctx: Context, tick_id: int, rendered: _Rendered, log: logs.TickAdapter) -> carried.Shown | None:
+    try:
+        return carried.shown(ctx, tick_id, rendered.state)
+    except Exception as e:
+        log.exception("state block not digested", extra={"error": str(e)})
+        return None
+
+
+# What a live tick keeps as it closes `ok`: what it did about the operator's messages, and what its overseer was shown.
+def _note(ctx: Context, tick_id: int, rendered: _Rendered, block: carried.Shown | None, *, overseer: bool) -> None:
+    acknowledge.note(ctx.conn, tick_id)
+    if overseer:
+        _mark_shown(ctx, tick_id, rendered.shown_bodies)
+    if block is not None:
+        carried.remember(ctx, tick_id, block)
 
 
 class Step(StrEnum):
