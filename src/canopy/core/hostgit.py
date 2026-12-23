@@ -74,6 +74,8 @@ ENV: Final = {
 UNSIGNED: Final = ("-c", "commit.gpgsign=false")
 LINK: Final = ".git"
 COMMONDIR: Final = "commondir"
+#: The file in a worktree's own git directory that names the worktree's `.git`.
+GITDIR: Final = "gitdir"
 #: What `git worktree add` writes in `commondir`: the common directory is the one that holds `worktrees/<slot>/`.
 COMMONDIR_CONTENT: Final = b"../..\n"
 _LINK_PREFIX: Final = b"gitdir:"
@@ -242,13 +244,54 @@ def restore_commondir(worktree: Path, link: bytes) -> None:
 def own_git_dir(worktree: Path, link: bytes) -> Path | None:
     """Return the git directory a worktree's `.git` file holding `link` names, relative to `worktree` if it is.
 
+    A relative one is found though `worktree` is gone.
+
     Returns:
         The directory, or None when `link` does not name one.
     """
     if not link.startswith(_LINK_PREFIX):
         return None
     named = link.removeprefix(_LINK_PREFIX).strip()
-    return worktree / os.fsdecode(named) if named else None
+    if not named:
+        return None
+    own = worktree / os.fsdecode(named)
+    # Resolved as git does, through any symlink on the way, which taking out each `..` from the text would not be.
+    return Path(os.path.realpath(own.parent)) / own.name
+
+
+def named_by_git_dir(worktree: Path, link: bytes) -> Path | None:
+    """Return the worktree that the git directory `link` names is for, by its `gitdir`: `worktree`, or another.
+
+    git gives the name of a worktree it pruned to the next one it makes, so a link from before then names the git
+    directory of another worktree. `link` is what the `.git` file of `worktree` held.
+
+    Returns:
+        `worktree` itself when the directory is still its own, else the other's path, or None when `link` names no git
+        directory of a worktree, or one whose `gitdir` holds no path that can be read.
+    """
+    try:
+        own = own_git_dir(worktree, link)
+        content = _read_file(own / GITDIR) if own is not None else None
+        if own is None or content is None:
+            return None
+        named = (own / os.fsdecode(content.rstrip(b"\n"))).parent
+        return worktree if named.resolve() == worktree.resolve() else named
+    except (OSError, ValueError, RuntimeError):  # too long, a NUL, or, before Python 3.13, a loop of symlinks
+        return None
+
+
+def forget_gone(worktree: Path, link: bytes) -> None:
+    """Remove the git directory of `worktree`, whose own directory is gone, as `git worktree prune` would.
+
+    `link` is what its `.git` file held, which says where that git directory is. One that is another worktree's by now
+    is left.
+
+    Raises:
+        OSError: it could not be removed.
+    """
+    own = own_git_dir(worktree, link)
+    if own is not None and named_by_git_dir(worktree, link) == worktree:
+        shutil.rmtree(own)
 
 
 def _read_file(path: Path) -> bytes | None:
