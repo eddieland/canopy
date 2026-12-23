@@ -10,10 +10,11 @@ import shutil
 import sqlite3
 from pathlib import Path
 from typing import Final
+from unittest import mock
 
 import pytest
 
-from canopy.core import cards, db, hostgit
+from canopy.core import cards, db, hostgit, pools, treehouse
 from canopy.core.items import Item
 from canopy.core.vocab import RunStatus, TickStatus
 from canopy.infra.procs import SubprocessRunner
@@ -271,6 +272,49 @@ def test_a_kept_slot_whose_directory_is_gone_goes_back(
     assert not objects_of(scenario.env, run.id).exists()
     assert not own.exists()
     git("gc", "--quiet", cwd=primary)
+
+
+def test_a_kept_slot_whose_pool_is_not_there_now_is_kept(
+    scenario: Scenario,
+    worktree_pool: tuple[Path, list[Path]],
+    treehouse_state: Path,
+) -> None:
+    """A pool on a volume not mounted for a moment: what is left of the slot may be all that holds its commits."""
+    assert worktree_pool
+    run = scenario.run(dispatches(slug="work"), worker=worker_does(["sh", "-c", LOCKED]))
+    slot = slot_of(scenario.conn, run.id)
+    path = Path(slot.slot_path)
+    own = own_dir(path)
+    away = path.parent.with_name("away")
+    path.parent.rename(away)
+    scenario.tick(*waits("PROJ-1"))
+    assert [s["lease_id"] for s in pool(treehouse_state) if s["status"] == "leased"] == [slot.lease_id]
+    assert own.is_dir()
+    assert objects_of(scenario.env, run.id).is_dir()
+    assert len(kept_items(scenario)) == 1
+
+    away.rename(path.parent)
+    (own / "index.lock").unlink()
+    scenario.tick(*waits("PROJ-1"))
+    assert all(s["status"] == "available" for s in pool(treehouse_state))
+
+
+def test_a_tidied_slot_whose_return_fails_is_raised_while_it_stays_leased(
+    scenario: Scenario,
+    worktree_pool: tuple[Path, list[Path]],
+) -> None:
+    """As one a process of the run's that outlived its signals is still at work in."""
+    assert worktree_pool
+    run = scenario.run(dispatches(slug="work"), worker=worker_does(["sh", "-c", LOCKED]))
+    path = Path(slot_of(scenario.conn, run.id).slot_path)
+    (own_dir(path) / "index.lock").unlink()
+    with mock.patch.object(treehouse, "return_slot", autospec=True, return_value=pools.ReturnOutcome.FAILED):
+        for _ in range(2):
+            scenario.tick(*waits("PROJ-1"))
+            [item] = kept_items(scenario)
+            assert str(path) in item.detail
+    scenario.tick(*waits("PROJ-1"))
+    assert kept_items(scenario) == []
 
 
 def test_a_joint_run_s_objects_stay_while_one_of_its_slots_is_kept(
