@@ -125,6 +125,13 @@ def test_the_world_ignores_the_canopy_run_it_is_played_in(settings: Settings) ->
     assert played.ok, played
 
 
+def test_no_trouble_asked_for_outlasts_the_plan(settings: Settings) -> None:
+    """Runs that were to fail and leave their slots untidy, and never started, do neither once all is well again."""
+    trouble = (Event("overseer", ("idle",)), Event("untidy"), Event("worker", ("fails",)))
+    played = machine.play([Step((*[Event("files")] * 5, *trouble))], settings)
+    assert played.ok, played
+
+
 def test_a_ticket_goes_from_filed_to_merged(settings: Settings) -> None:
     """The world works: a plan nothing goes wrong in takes a ticket the whole way, so a held plan means something."""
     steps = [

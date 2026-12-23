@@ -330,7 +330,11 @@ def restarts(world: World, index: int) -> None:
 
 @event(0)
 def calms(world: World) -> None:
-    """The loop is resumed, the kept slots put right, and a ticket filed that nothing is wrong with, over any limit."""
+    """The loop is resumed, the kept slots put right, and a ticket filed that nothing is wrong with, over any limit.
+
+    No run that starts from now on is to go wrong, as an event may have asked of the next ones.
+    """
+    world.coming = type(world.coming)()
     world.operator("resume")
     world.put_slots_right()
     world.last_filed = world.file_ticket(over=True)
