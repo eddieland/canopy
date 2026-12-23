@@ -917,6 +917,8 @@ export async function refreshReviewRequests(client: QueryClient): Promise<void> 
     await Promise.all([
         client.invalidateQueries({ queryKey: keys.pullRequests }),
         client.invalidateQueries({ queryKey: keys.reviewRequests }),
+        // A queued PR says it has a request open.
+        client.invalidateQueries({ queryKey: keys.reviewQueue }),
     ])
 }
 

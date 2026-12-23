@@ -135,6 +135,66 @@ class RequestedReview(Model):
     """The PR's author, as canopy's reader last read the PR; None until it has."""
 
 
+class QueuedPr(Model):
+    """A PR in the review queue (DESIGN §21, ROADMAP M77): a watch returned it, and the harness ranked it from facts."""
+
+    url: str
+    """The PR's URL, as the watch returned it: an opaque https:// string."""
+    repo: str
+    """Its repository, as the workspace names it."""
+    number: int
+    """Its number there."""
+    author: str | None = None
+    """Who opened it, as the reader last read it: untrusted text."""
+    draft: bool = False
+    """Whether it is a draft."""
+    waiting_since: datetime | None = None
+    """When it last became ready for review, or was opened."""
+    ownership: int
+    """Whether the review is the operator's: 2 asked of them or their team, 1 a path of theirs, 0 neither."""
+    risk: int
+    """What a miss would cost: 2 for a high-impact or risky path, 1 each for a migration beside code and its size."""
+    value: int
+    """What a review now would buy: 1 each for an author the operator named, no review at its head, passing checks."""
+    reasons: list[str]
+    """The facts behind its place, in the order of the signals, such as `requested of you`."""
+    review_id: int | None = None
+    """canopy's latest review of its head; None when it has none."""
+    review_status: str | None = None
+    """That review's status in the journal: running, done, failed, unknown, timeout, crashed."""
+    verdict: ReviewVerdict | None = None
+    """That review's verdict, once it reported one."""
+    impact: ReviewImpact | None = None
+    """That review's impact, once it reported one."""
+    requested: bool = False
+    """Whether the operator's request for a review of it is open."""
+    observed_at: datetime
+    """When the reader last read it."""
+
+
+class LeftOut(Model):
+    """How many of a watch's PRs the queue leaves out, for one reason."""
+
+    why: str
+    """Why: `reviewed by you at its head`, `approved`, `the loop's own`, `merged or closed`, or `in no repository of the
+    workspace`."""
+    count: int
+    """How many."""
+
+
+class ReviewQueue(Model):
+    """The review queue: the PRs `[review.watch]` returned, in rank order, and those it leaves out (DESIGN §21)."""
+
+    watching: bool
+    """Whether `[review.watch]` is set; with none, the queue is empty and nothing is read."""
+    entries: list[QueuedPr] = []
+    """The PRs, highest rank first: ownership, then risk, then value, then the longest wait."""
+    left_out: list[LeftOut] = []
+    """The PRs left out, by why."""
+    observed_at: datetime | None = None
+    """The oldest read of a PR in the queue; None when it is empty."""
+
+
 class ReviewFinding(Model):
     """One finding, with where it falls in the diff: `file` indexes the diff's files, `line` is on the new side.
 

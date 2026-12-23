@@ -553,6 +553,10 @@ export type SessionsProgress = Schemas['SessionsProgress']
 export type SessionsWhose = Schemas['SessionsWhose']
 /** A PR the operator asked canopy to review that no review of is running yet: it waits on a tick (DESIGN §21). */
 export type RequestedReview = Schemas['RequestedReview']
+/** The review queue (DESIGN §21): the PRs `[review.watch]` returned, ranked from facts, and those it leaves out. */
+export type ReviewQueue = Schemas['ReviewQueue']
+/** One PR in the review queue, with the facts behind its place. */
+export type QueuedPr = Schemas['QueuedPr']
 /** One review run of a PR at a commit (DESIGN §21): canopy's own review, never on the PR (D114). */
 export type ReviewSummary = Schemas['ReviewSummary']
 /** A PR the journal knows (DESIGN §22): one of the loop's own, by its ticket's unit, or one canopy reviewed. */

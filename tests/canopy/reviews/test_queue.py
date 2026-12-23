@@ -290,7 +290,10 @@ def test_only_the_operators_own_views_read_a_watched_pr() -> None:
         "reviews/queue.py",
     }
     imported = re.compile(r"from canopy\.reviews import [^\n]*\bqueue\b|canopy\.reviews\.queue\b")
-    assert {name for name, text in modules.items() if imported.search(text)} == {"cli/reviews.py"}
+    assert {name for name, text in modules.items() if imported.search(text)} == {
+        "cli/reviews.py",
+        "serve/reviews.py",
+    }
 
 
 def test_a_prs_file_names_are_compared_and_never_shown(ranked: Context) -> None:
