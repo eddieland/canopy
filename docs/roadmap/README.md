@@ -116,6 +116,9 @@ and each check still unrun goes to `docs/SCENARIOS.md`, the live checks worth ru
 - [M76. An epic's plan revised as it is built](M76-an-epics-plan-revised-as-it-is-built.md): in progress.
 - [M77. A review queue: watched PRs, ranked, with a review prepared for the ones worth it](M77-a-review-queue.md):
   in progress.
+- [M79. Whether a change to a model, prompt, or persona helped](M79-whether-a-change-helped.md): in progress.
+- [M80. Derisking briefs: a project you do not know, in ten minutes](M80-derisking-briefs.md): in progress.
+- [M81. A reading guide for each prepared review](M81-a-reading-guide.md): not started.
 
 ## Deferred, with the trigger that would unblock each
 

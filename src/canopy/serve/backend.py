@@ -39,6 +39,7 @@ from canopy.runtime.agents import Skills
 from canopy.serve import host
 from canopy.serve.closed_months import ClosedMonths
 from canopy.serve.host import Samples
+from canopy.serve.paced_read import PacedRead
 from canopy.serve.processes import ProcessWatch
 from canopy.serve.single_flight import SingleFlight
 
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
     from canopy.core.items import Item
     from canopy.core.workspace import Workspace
     from canopy.runtime.report import ModelList
+    from canopy.serve.live import Lists
     from canopy.serve.schema.host import HostProcesses, HostResources
 
 #: Seconds the server serves a model list the runtime gave before it asks the runtime again: long enough that opening
@@ -223,7 +225,7 @@ class Backend:
     #: The mock's are a fixed list, as its machine is.
     processes: Callable[[], HostProcesses] = field(default_factory=lambda: ProcessWatch().read)
     #: Seconds on a clock that only moves forward, for how long a model list read from the runtime, and a month the
-    #: monthly report read, are served.
+    #: monthly report read, are served, and for when the event streams' lists may be read again.
     monotonic: Callable[[], float] = field(default=time.monotonic)
     #: Held while a recording is transcribed (dictation.py), so a second is refused rather than started beside it: a
     #: speech model is the heaviest thing the server runs, and the operator records one field at a time.
@@ -235,6 +237,8 @@ class Backend:
         repr=False,
         compare=False,
     )
+    #: The lists the event streams send, read once for every stream that waits for them, and spaced by their cost.
+    lists: PacedRead[Lists] = field(default_factory=PacedRead, init=False, repr=False, compare=False)
     #: The months the monthly report read that had ended, each served again while nothing it was read from changed.
     closed_months: ClosedMonths = field(default_factory=ClosedMonths, init=False, repr=False, compare=False)
     #: Held while `config` and `workspace` are read or replaced, so a request never gets one of each.

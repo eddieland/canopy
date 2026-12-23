@@ -96,3 +96,43 @@ def test_one_read_answers_each_window_as_tracked_does(tmp_path: Path, journals: 
     # A window ending past the read is not answered from it: the runs after the read are not in it.
     with pytest.raises(ValueError, match="read to"):
         read.tracked(earlier(NOW, 7), earlier(NOW, -3))
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "",
+        "not json",
+        "null",
+        json.dumps([{"pr": PR_1}]),
+        json.dumps({"summary": "s"}),
+        json.dumps({"pr": PR_1, "prs": None}),
+        json.dumps({"pr": PR_1, "prs": [PR_2]}),
+        json.dumps({"pr": PR_1, "prs": {}}),
+        json.dumps({"prs": {"web": PR_1, "api": 3, "docs": "http://github.com/acme/docs/pull/1", "ui": PR_2}}),
+        json.dumps({"prs": {"web": f"{PR_1}\u00e9", "api": f"{PR_1}\ud800", "docs": f"{PR_1}\0", "ui": f"{PR_1} "}}),
+        json.dumps({"pr": PR_1, "cost": float("nan")}),
+    ],
+)
+def test_a_window_reads_the_whole_history_of_the_prs_it_names(
+    tmp_path: Path,
+    journals: Journals,
+    stored: str,
+) -> None:
+    """SQLite finds the runs before a window that named its PRs, whatever shape their results have, as `read` does."""
+    conn = journals.open(tmp_path / "canopy.db")
+    ran(conn, "PROJ-1", earlier(NOW, 9), {})
+    records.update(records.Run).set(result_json=stored).where("ticket_key = ?", "PROJ-1").run(conn)
+    ran(conn, "PROJ-2", earlier(NOW, 8), {"prs": {"web": PR_1, "api": PR_2}})
+    ran(conn, "PROJ-2", earlier(NOW, 8), {"pr": PR_3})
+    ran(conn, "PROJ-3", earlier(NOW, 1), {"pr": PR_1})
+    since, until = earlier(NOW, 7), earlier(NOW, 0)
+    every = tracked_prs.read(conn, until)
+    window = tracked_prs.read_from(conn, since, until)
+    assert window.tracked(since, until) == every.tracked(since, until)
+    # The runs it holds are those that named the window's PR, and a PR asked for beside it comes with its history too.
+    held = [run for run in every.runs if PR_1 in run.prs]
+    assert [run for run in window.runs if PR_1 in run.prs] == held
+    also = tracked_prs.read_from(conn, since, until, [PR_3]).tracked("", until)
+    assert {url: also[url] for url in (PR_1, PR_3)} == {url: every.tracked("", until)[url] for url in (PR_1, PR_3)}
+    assert PR_3 not in window.tracked("", until)

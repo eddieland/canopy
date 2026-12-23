@@ -1572,6 +1572,7 @@ def test_canopy_records_a_watchs_prs_and_drops_one_the_watch_no_longer_returns(
     fake.pulls["acme", "api", 8] = Pull(node="PR_8", draft=True)
     fake.searches["is:pr"] = [PR, other]
     conn = canopy_env.journal()
+    canopy_env.append_user('[review.watch]\nquery = "is:pr"\naccounts = ["me"]\n')
     loaded = config.load(canopy_env.root, canopy_env.user_file)
 
     def watching() -> observe.Observed:

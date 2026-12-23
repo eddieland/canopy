@@ -88,10 +88,17 @@ def tidy(
     worker started and a sandboxed worker cannot move. Its own refs, `ORIG_HEAD`, `FETCH_HEAD`, and its HEAD reflog,
     which may name the worker's objects, are dropped. Nothing shared is touched: not a branch, not another reflog.
 
+    A slot whose git directory `link` names is gone, or another worktree's by now, is left as it is: with the link put
+    back, git in it would change that worktree, which a run may be using.
+
     Returns:
         Whether the slot may be returned. treehouse runs git in a slot it takes back, so one this could not put back
         is left leased, and the object directory kept, for the operator.
     """
+    if link is not None and (named := hostgit.named_by_git_dir(slot, link)) != slot:
+        named_another = {**fields, "names": str(named) if named is not None else None}
+        log.error("slot's git directory is gone or another worktree's; slot kept", extra=named_another)
+        return False
     _drop_copy(slot, log, fields)
     _drop_attachments(slot, log, fields)
     if link is not None and hostgit.read_link(slot) != link:

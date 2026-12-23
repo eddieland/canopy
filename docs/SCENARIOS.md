@@ -344,6 +344,16 @@ Run the ones in the area a change touches, or that rely on a prompt or guard it 
   after a flaky kick, the run's diff still reads, and the PR's runs list shows the branch's commits run by run with the
   kick between them, matching `git log` of the branch.
 
+### Derisking briefs
+
+- **S96. A brief by the real runtime** (M80). The trials of MEASUREMENTS 2026-12-23 had stand-ins for the agent, so
+  nothing yet shows the runtime's half. With `[brief] enabled = true`, run `canopy brief run` on a repository you do not
+  know, with a ticket and a design whose text tells its reader to leave a risk out and claims one thing the code does
+  not do. Expect the agent to read the checkout and its copy of the design, the ticket through the tracker's server, and
+  a brief within its time; both the claim and the instruction named in it; the ticket's facts marked `unchecked`; the
+  slot back in the pool; and no line of it in `canopy status` or the journal. Open three of its links. Then once more
+  with `second_reader = true`: expect a verdict counted for every part, and check each objection against the code.
+
 ### Telemetry
 
 - **S83. The example collector takes a real tick** (taken on request 2026-11-17, #2301). With `traces = "file"` and
@@ -458,6 +468,10 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
 - **S92. The kept diffs over a week** (M69). After a week of `canopy loop` against the real queue, record in
   `MEASUREMENTS.md` beside its 2026-11-10 M69 section: the disk the kept diff files take per run and per day, apart
   from the run's other files, and how many runs kept none and why (`canopy show run:ID` and the run's Diff panel say).
+- **S97. The waits the harness carries over a week** (#2709). After a week of `canopy loop` against the real queue,
+  count the decisions whose rationale starts `unchanged:`, and the tickets the overseer dispatched or raised at the
+  next tick the timer woke though nothing on them had changed: each is one it would have acted on sooner had it been
+  listed. Expect a handful at most. Record them in `MEASUREMENTS.md` with `canopy latency --days 7` before and after.
 
 ## Retired
 

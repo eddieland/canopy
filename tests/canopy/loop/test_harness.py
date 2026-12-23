@@ -15,7 +15,7 @@ import pytest
 
 from canopy.core import db
 from canopy.core.vocab import Decider, Phase, RunStatus, TickStatus
-from canopy.loop import attention, harness, phases
+from canopy.loop import attention, harness, outlook, phases
 from tests.canopy.helpers import (
     KEY,
     LABEL,
@@ -47,6 +47,7 @@ from tests.canopy.observation_helpers import (
     observe_pr,
     observe_ticket,
     query_read,
+    review,
 )
 from tests.canopy.scenario_helpers import (
     dispatches,
@@ -62,6 +63,30 @@ if TYPE_CHECKING:
 
 #: What the harness records for a ticket a worker of which is running.
 RUNNING: Final = harness.Decision(KEY, Phase.RUNNING, "wait", "running: a worker of it is running")
+#: What the harness records for a ticket whose PR's checks are running, the row its unit's.
+CI_RUNNING: Final = harness.Decision(
+    KEY,
+    Phase.CI_RUNNING,
+    "wait",
+    "ci_running: its PR's checks are still running",
+    ("repo",),
+)
+#: What the harness records for a ticket whose PR a person approved.
+APPROVED: Final = harness.Decision(
+    KEY,
+    Phase.APPROVED,
+    "wait",
+    "approved: a person approved its PR, which waits to be merged",
+    ("repo",),
+)
+#: What the harness records for a ticket whose green PR no person has approved.
+GREEN: Final = harness.Decision(
+    KEY,
+    Phase.GREEN_UNREVIEWED,
+    "wait",
+    "green_unreviewed: its PR passes its checks and waits for a person to approve it",
+    ("repo",),
+)
 #: What the harness records for a ticket the tracker says is closed.
 CLOSED: Final = harness.Decision(KEY, None, "done", "closed: the tracker says it is closed")
 #: What the harness records for an open ticket with no queue label that the query returned.
@@ -305,6 +330,140 @@ def test_a_closed_ticket_whose_pr_holds_a_row_is_left_to_the_overseer(
     observed.commit()
     assert held_rows(canopy_env)[KEY, "repo"] == (Phase.MERGED,)
     assert decided(canopy_env) == []
+
+
+def test_a_ticket_whose_prs_checks_are_running_is_the_harnesss_wait(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-12-22, M38). The phase is the unit's, not the ticket's."""
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    observed.commit()
+    assert held_rows(canopy_env) == {(KEY, None): (), (KEY, "repo"): (Phase.CI_RUNNING,)}
+    assert decided(canopy_env) == [CI_RUNNING]
+    with in_tick(observed) as tick_id:
+        harness.record(observed, tick_id, str(canopy_env.root), [CI_RUNNING])
+    ticket = db.get_ticket(observed, KEY)
+    assert ticket is not None
+    assert ticket.phase is None
+    assert [(u.repo, u.phase) for u in db.units(observed, KEY)] == [("repo", Phase.CI_RUNNING)]
+
+
+def test_a_ticket_whose_pr_is_approved_is_the_harnesss_wait(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-12-22, M38), and `ready_to_merge` is raised from its cause."""
+    pr_open(canopy_env, observed)
+    check(observed, "build", "completed", "success")
+    review(observed, 41, "octocat", "approved", FRESH)
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.APPROVED,)
+    assert decided(canopy_env) == [APPROVED]
+
+
+def test_a_ticket_whose_green_pr_no_person_approved_is_the_harnesss_wait_once_its_head_is_reviewed(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    """Its row was measured right (MEASUREMENTS 2026-12-22, M38). A head owed canopy's review is the overseer's."""
+    pr_open(canopy_env, observed)
+    check(observed, "build", "completed", "success")
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.GREEN_UNREVIEWED,)
+    assert decided(canopy_env) == [GREEN]
+    canopy_env.append_user("[review]\nagent_prs = true\n")
+    assert Phase.REVIEW_PENDING in held_rows(canopy_env)[KEY, "repo"]
+    assert decided(canopy_env) == []
+
+
+def test_a_ticket_whose_pr_the_operator_asked_to_have_reviewed_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # Asked before the PR was the ticket's: the overseer answers the request, as the ticket's (DESIGN §21).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "completed", "success")
+    observed.commit()
+    assert decided(canopy_env) == [GREEN]
+    observed.execute("INSERT INTO review_requests (pr_url, created_at, channel) VALUES (?, ?, 'cli')", (PR, FRESH))
+    observed.commit()
+    assert decided(canopy_env) == []
+
+
+def test_an_approval_that_ends_the_wait_on_checks_wakes_the_loop(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # The harness records `wait` before and after, but the ticket has a `ready_to_merge` to raise (DESIGN §39).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    observed.commit()
+    before = outlook.read(context(canopy_env), NOW)
+    assert outlook.news(before, outlook.read(context(canopy_env), NOW)) == []
+    check(observed, "build", "completed", "success")
+    review(observed, 41, "octocat", "approved", FRESH)
+    observed.commit()
+    assert outlook.news(before, outlook.read(context(canopy_env), NOW)) == [("decision", KEY, "wait", "approved")]
+
+
+@pytest.mark.parametrize("base", ["agent/PROJ-9-base", None])
+def test_a_ticket_whose_pr_is_stacked_or_may_be_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    base: str | None,
+) -> None:
+    # Once its blocker merges it wants a `resume` for `retarget`, which no row says (DESIGN §10).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    observed.execute("UPDATE observed_prs SET base_ref = ?", (base,))
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.CI_RUNNING,)
+    assert decided(canopy_env) == []
+
+
+def test_a_ticket_that_blocks_an_open_one_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # The overseer stacks the other ticket on it only where the state block lists it (DESIGN §10).
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    held(canopy_env, observed, "PROJ-2")
+    observe_ticket(observed, "PROJ-2")
+    observed.commit()
+    assert CI_RUNNING in decided(canopy_env)
+    observed.execute("UPDATE observed_tickets SET blockers = ? WHERE key = 'PROJ-2'", (f'["{KEY}"]',))
+    observed.commit()
+    assert KEY not in {d.key for d in decided(canopy_env)}
+
+
+def test_a_ticket_whose_pr_holds_another_row_beside_it_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    pr_open(canopy_env, observed)
+    check(observed, "build", "in_progress", None)
+    check(observed, "lint", "completed", "failure", run_id=12)
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.CI_RUNNING, Phase.CI_RED)
+    assert decided(canopy_env) == []
+
+
+@pytest.mark.parametrize("rows", [(), (Phase.MERGED,), (Phase.CI_RUNNING,)])
+def test_a_ticket_of_several_units_is_the_harnesss_only_when_each_holds_the_same_row(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    rows: tuple[Phase, ...],
+) -> None:
+    subjects = [
+        phases.Derived(KEY, None, candidate=True, closed=False),
+        phases.Derived(KEY, "api", (Phase.CI_RUNNING,)),
+        phases.Derived(KEY, "web", rows),
+    ]
+    found = [d.repos for d in harness.decide(context(canopy_env), subjects)]
+    assert found == ([("api", "web")] if rows == (Phase.CI_RUNNING,) else [])
 
 
 def test_an_unlabeled_ticket_the_query_returned_is_the_harnesss_skip(
@@ -732,6 +891,12 @@ def several_blockers(conn: sqlite3.Connection) -> None:
         (f'["{BLOCKER}", "{OTHER_BLOCKER}"]', KEY),
     )
     observe_ticket(conn, OTHER_BLOCKER, labels={})
+
+
+def pr_open(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Give KEY a unit in `repo` whose PR is observed open, on the repository's base branch."""
+    db.set_unit(conn, KEY, str(env.root), "repo", pr_url=PR)
+    observe_pr(conn)
 
 
 def decided(env: CanopyEnv) -> list[harness.Decision]:

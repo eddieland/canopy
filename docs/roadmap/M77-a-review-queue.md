@@ -154,7 +154,7 @@ they need the operator's last four weeks of PRs, so stage 0 stays theirs, and it
 Built: `[review.watch]` (private: a search, the operator's accounts, and teams, authors, owned and risky paths, the
 line count that is large, and migration paths); the GitHub reader prints each PR the search returns as a `watched` line
 of facts, never its title, text, or diff, with its first 100 paths; the journal keeps them in `watched_prs` (migration
-0056), dropping one the search no longer returns; the harness ranks them in code, ownership, then risk, then value,
+0058), dropping one the search no longer returns; the harness ranks them in code, ownership, then risk, then value,
 then the longest wait, each PR with its reasons; and `canopy review queue` and the reviews page list the queue, each
 PR with canopy's review of its head or **Review**, M42's request. Chosen conservatively, for the operator to change:
 ownership is a request of one of `accounts` or `teams` (2) or an owned path (1); risk adds a high-impact or risky path

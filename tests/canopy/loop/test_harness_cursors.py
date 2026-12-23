@@ -248,7 +248,8 @@ def test_a_tick_moves_the_review_cursor_past_a_workers_reply_and_shows_it(
     assert [d.decider for d in ticked.decisions if d.ticket_key == KEY and d.action == "wait"] == [Decider.OVERSEER]
     assert "[harness] review cursor in repo from unset to" in scenario.operator("decisions").out
     # A person's comment after it needs handling: it stays new, and the cursor where it was.
-    github_state.write_text(json.dumps({"prs": {PR: {"reviews": [*WORKED, review_comment(502, "octocat", "Why?")]}}}))
+    asked = review_comment(502, "octocat", "Why?")
+    github_state.write_text(json.dumps({"prs": {PR: {"pr": CONFLICTED, "reviews": [*WORKED, asked]}}}))
     later = scenario.tick(*waits(KEY))
     assert [d.action for d in later.decisions if d.action == harness.CURSOR_ACTION] == []
     assert cursors(scenario.conn) == (None, passed)
@@ -279,6 +280,10 @@ WORKED: Final = [
 ]
 
 
+#: What the fake GitHub says of a PR that conflicts with its base, so its ticket is the overseer's to decide.
+CONFLICTED: Final = {"mergeable": "conflicting"}
+
+
 def moves(env: CanopyEnv) -> list[harness_cursors.Move]:
     """The cursors the harness would move over `env`'s journal at NOW."""
     return harness_cursors.moves(context(env), NOW)
@@ -292,11 +297,14 @@ def cursors(conn: sqlite3.Connection) -> tuple[int | None, int | None]:
 
 
 def worked_pr(scenario: Scenario, github_state: Path) -> None:
-    """KEY seen, with no tracker source, its unit's PR on the fake GitHub holding a worker's reply, `WORKED`."""
+    """KEY seen, with no tracker source, its unit's PR on the fake GitHub holding a worker's reply, `WORKED`.
+
+    The PR conflicts with its base, so the overseer is listed the ticket.
+    """
     scenario.seen(KEY)
     db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=PR)
     scenario.conn.commit()
-    github_state.write_text(json.dumps({"prs": {PR: {"reviews": WORKED}}}))
+    github_state.write_text(json.dumps({"prs": {PR: {"pr": CONFLICTED, "reviews": WORKED}}}))
 
 
 def units(scenario: Scenario) -> list[dict[str, Any]]:

@@ -631,14 +631,14 @@ def test_the_stream_reads_every_list_from_one_snapshot(backend: Backend) -> None
 
     with backend.open() as ctx:
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         with mock.patch.object(db, "recent_tickets", autospec=True, side_effect=then_a_reply):
             # The reply commits after the tickets' order is read: the rest of this read does not see it either, so no
             # ticket's summary changes beside an order from before it.
-            assert sent.changes(backend, ctx) == []
+            assert sent.changes(live.read_lists(backend, ctx)) == []
             assert replied == [True]
             # The next read sees it whole: the order and the summary.
-            events = [e.root for e in sent.changes(backend, ctx)]
+            events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     [tickets] = [e for e in events if isinstance(e, TicketsUpdated)]
     assert tickets.tickets[0].key == "ABC-103"
     assert [e.key for e in events if isinstance(e, TicketChanged)] == ["ABC-103"]
@@ -647,9 +647,9 @@ def test_the_stream_reads_every_list_from_one_snapshot(backend: Backend) -> None
 def test_a_task_submitted_sends_the_tasks_again(backend: Backend) -> None:
     with backend.open() as ctx:
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         task = tasks.submit(ctx.conn, ctx.workspace, "Tidy the README.", repo="web", project=None, channel="cli")
-        events = [e.root for e in sent.changes(backend, ctx)]
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     [tasks_event] = [e for e in events if isinstance(e, TasksUpdated)]
     assert [(t.id, t.standing) for t in tasks_event.tasks[:1]] == [(task.id, "queued")]
 
@@ -658,14 +658,14 @@ def test_a_message_about_a_task_names_the_task_though_its_summary_holds(backend:
     with backend.open() as ctx:
         task = tasks.submit(ctx.conn, ctx.workspace, "Tidy the README.", repo="web", project=None, channel="cli")
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        first = [e.root for e in sent.changes(backend, ctx)]
+        first = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
         # A reply while its run still runs queues nothing: the list is as it was, but its page shows the reply.
         ctx.conn.execute(
             "INSERT INTO messages (subject_kind, subject_id, at, source, kind, channel, body) "
             "VALUES ('task', ?, '2026-10-08T13:00:00.000Z', 'operator', 'reply', 'cli', 'later')",
             (str(task.id),),
         )
-        events = [e.root for e in sent.changes(backend, ctx)]
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     # The first read names no task: there was nothing sent before it to differ from.
     assert not any(isinstance(e, TaskChanged) for e in first)
     assert not any(isinstance(e, TasksUpdated) for e in events)
@@ -675,9 +675,9 @@ def test_a_message_about_a_task_names_the_task_though_its_summary_holds(backend:
 def test_an_epic_stopped_sends_the_epics_again_and_names_it(backend: Backend) -> None:
     with backend.open() as ctx:
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         epics.stop(ctx.conn, mock_epics.PROPOSED)
-        events = [e.root for e in sent.changes(backend, ctx)]
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     [epics_event] = [e for e in events if isinstance(e, EpicsUpdated)]
     stopped = next(e for e in epics_event.epics if e.id == mock_epics.PROPOSED)
     assert stopped.standing == "stopped"
@@ -687,14 +687,14 @@ def test_an_epic_stopped_sends_the_epics_again_and_names_it(backend: Backend) ->
 def test_a_reply_to_an_epic_names_the_epic_though_its_summary_holds(backend: Backend) -> None:
     with backend.open() as ctx:
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        first = [e.root for e in sent.changes(backend, ctx)]
+        first = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
         # A reply while its plan run still works starts none: the list is as it was, but its page shows the reply.
         ctx.conn.execute(
             "INSERT INTO messages (subject_kind, subject_id, at, source, kind, channel, body) "
             "VALUES ('epic', ?, '2026-10-08T13:00:00.000Z', 'operator', 'reply', 'cli', 'later')",
             (str(mock_epics.PLANNING),),
         )
-        events = [e.root for e in sent.changes(backend, ctx)]
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     # The first read names no epic: there was nothing sent before it to differ from.
     assert not any(isinstance(e, EpicChanged) for e in first)
     assert not any(isinstance(e, EpicsUpdated) for e in events)
@@ -704,7 +704,7 @@ def test_a_reply_to_an_epic_names_the_epic_though_its_summary_holds(backend: Bac
 def test_a_review_run_starting_sends_the_reviews_again(backend: Backend, tmp_path: Path) -> None:
     with backend.open() as ctx:
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         run_id = review_runs.insert_review_run(
             ctx.conn,
             tick_id=1,
@@ -715,7 +715,7 @@ def test_a_review_run_starting_sends_the_reviews_again(backend: Backend, tmp_pat
             purpose="own",
             logs_dir=tmp_path,
         )
-        events = [e.root for e in sent.changes(backend, ctx)]
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     [reviewed] = [e for e in events if isinstance(e, ReviewsUpdated)]
     assert (reviewed.reviews[0].id, reviewed.reviews[0].state) == (run_id, "running")
 
@@ -726,7 +726,7 @@ def test_a_review_of_a_requested_pr_starting_takes_it_off_the_requests_waiting(
 ) -> None:
     with backend.open() as ctx:
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         review_runs.insert_review_run(
             ctx.conn,
             tick_id=1,
@@ -737,7 +737,7 @@ def test_a_review_of_a_requested_pr_starting_takes_it_off_the_requests_waiting(
             purpose="request",
             logs_dir=tmp_path,
         )
-        events = [e.root for e in sent.changes(backend, ctx)]
+        events = [e.root for e in sent.changes(live.read_lists(backend, ctx))]
     [requested] = [e for e in events if isinstance(e, ReviewRequestsUpdated)]
     assert requested.requests == []
 
@@ -745,11 +745,11 @@ def test_a_review_of_a_requested_pr_starting_takes_it_off_the_requests_waiting(
 def test_a_budget_changed_sends_the_spend_again_though_no_cost_did(backend: Backend) -> None:
     with backend.open() as ctx:
         sent = live._Sent()  # noqa: SLF001  (the stream's own record of what it sent)
-        sent.changes(backend, ctx)
+        sent.changes(live.read_lists(backend, ctx))
         # Read again on the same journal, no cost has moved: nothing about the spend is sent.
-        assert not any(isinstance(e.root, SpendUpdated) for e in sent.changes(backend, ctx))
+        assert not any(isinstance(e.root, SpendUpdated) for e in sent.changes(live.read_lists(backend, ctx)))
         raised = ctx.config.model_copy(update={"spend": ctx.config.spend.model_copy(update={"monthly_budget_usd": 80})})
-        events = [e.root for e in sent.changes(backend, dataclasses.replace(ctx, config=raised))]
+        events = [e.root for e in sent.changes(live.read_lists(backend, dataclasses.replace(ctx, config=raised)))]
     [spent] = [e for e in events if isinstance(e, SpendUpdated)]
     assert spent.spend.budget is not None
     assert spent.spend.budget.budget_usd == 80
@@ -1199,6 +1199,8 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/reports/tools/summary",
         "/api/reports/trials",
         "/api/reports/trials/summary",
+        "/api/reports/runs",
+        "/api/reports/insights",
         "/api/tick",
         "/api/tickets",
         "/api/tickets/{key}",

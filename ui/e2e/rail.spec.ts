@@ -60,12 +60,9 @@ test('the nav lists the sections by how often the operator opens them, and the f
     await settled(page)
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveText([
         /^Attention/u,
-        'Tickets',
-        'Tasks',
-        'Epics',
+        /^Work(?!space|trees)/u,
         /^Pull requests/u,
         'Workspace',
-        'Chores',
         'Reports',
         /^Memory/u,
     ])

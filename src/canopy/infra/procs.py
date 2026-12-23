@@ -547,7 +547,8 @@ def lifelock(log_path: Path) -> Path:
 def drop_lifelock(log_path: Path) -> None:
     """Remove the lifelock of the run logging to `log_path`, so the file does not outlive the run.
 
-    Only once the run's row is closed, or its process never started: nothing asks whether it is `running` then. A row
+    Only once the run's row is closed, or its process never started: nothing asks whether it is `running` then. It is
+    the last thing a close removes, so a file beside a closed row tells reconcile the close was cut short. A row
     still `running` with no lock file is asked after by its pid, which may since name another process. Removing the
     file does not release the lock; its holder's exit does. A file that cannot be removed is left, as it does no harm.
     """

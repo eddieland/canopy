@@ -27,6 +27,7 @@ from tests.canopy.helpers import (
     Called,
     InlineRunner,
     Script,
+    check_fails,
     chore_reports,
     chore_runs,
     chore_waits,
@@ -605,13 +606,15 @@ def test_a_json_digest_names_each_ticket_by_its_title(
 def test_a_digest_says_what_its_runs_cost_by_kind(
     scenario: Scenario,
     git_pool: GitPool,
+    github_state: Path,
     sink_script: Path,
     tmp_path: Path,
 ) -> None:
     out = tmp_path / "digest.txt"
     add_sink(scenario, sink_script, "daily", out, events=[], digest_every_minutes=60)
     with_events(scenario.env, "canopy-worker")
-    # Two model calls at 0.125, and a PR the `vcs` source reads, so the overseer is listed the ticket (DESIGN §39).
+    # Two model calls at 0.125, and a PR with a failed check, so the overseer is listed the ticket (DESIGN §39).
+    check_fails(github_state, READ_PR)
     scenario.run(worker=worker_does(result=json.dumps(json.loads(WORKER_DONE) | {"prs": {"repo": READ_PR}})))
     scenario.tick(*waits("PROJ-1"))
 

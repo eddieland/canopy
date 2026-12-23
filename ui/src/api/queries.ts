@@ -1,7 +1,7 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 
 import { api, unwrap } from './client'
-import type { InstructionsAgent, SessionsWhose } from './types'
+import type { InsightDays, InstructionsAgent, ReportRunsQuery, SessionsWhose } from './types'
 
 /** The window a spend breakdown reads: local days, by the day, or clock hours, by the hour. */
 export type SpendBreakdownRange = { days: number; hours?: undefined } | { hours: number; days?: undefined }
@@ -125,6 +125,10 @@ export const keys = {
     toolsReport: (days: number) => ['spend', 'breakdown', 'tools', days] as const,
     // Under the breakdowns' key too: a run's start draws its ticket, and its end changes its arm's figures.
     trialsReport: (until: string | undefined) => ['spend', 'breakdown', 'trials', until ?? 'newest'] as const,
+    // Under the breakdowns' key too: a run's start or end changes which runs a figure counts.
+    reportRuns: (query: ReportRunsQuery) => ['spend', 'breakdown', 'runs', query] as const,
+    // Under the breakdowns' key too: a run's end, or a ticket's, may move a figure.
+    reportInsights: (days: InsightDays | undefined) => ['spend', 'breakdown', 'insights', days ?? 'fitted'] as const,
     // A report's summary, for its card: under the breakdowns' key too, so whatever marks its report stale marks it.
     reportSummary: (report: string, days: number) => ['spend', 'breakdown', 'summary', report, days] as const,
     tick: ['tick'] as const,
@@ -1116,5 +1120,30 @@ export function runMemoryQuery(id: number) {
         queryFn: async ({ signal }) =>
             unwrap(await api.GET('/api/runs/{run_id}/memory', { params: { path: { run_id: id } }, signal })),
         placeholderData: undefined,
+    })
+}
+
+/**
+ * The worker and plan runs that pass every filter given, the whole match counted and one page of it: the runs behind a
+ * report's figure. Marked stale with the spend breakdowns. Another filter's runs never stand in while these are read:
+ * the page says of them what the filters are.
+ */
+export function reportRunsQuery(query: ReportRunsQuery) {
+    return queryOptions({
+        queryKey: keys.reportRuns(query),
+        queryFn: async ({ signal }) => unwrap(await api.GET('/api/reports/runs', { params: { query }, signal })),
+        placeholderData: undefined,
+    })
+}
+
+/**
+ * What changed: the last `days` local days' figures against the days before them, each tested, with the runs behind
+ * both sides; with no `days`, over the shortest window with enough samples. Marked stale with the spend breakdowns.
+ */
+export function reportInsightsQuery(days: InsightDays | undefined) {
+    return queryOptions({
+        queryKey: keys.reportInsights(days),
+        queryFn: async ({ signal }) =>
+            unwrap(await api.GET('/api/reports/insights', { params: { query: { days } }, signal })),
     })
 }
