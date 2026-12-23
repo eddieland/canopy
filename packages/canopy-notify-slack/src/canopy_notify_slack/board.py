@@ -83,6 +83,7 @@ _SLOTS: Final[Mapping[str, str]] = {
             "epic_changed",
             "epic_drift",
             "epic_plan_failed",
+            "exploration_stuck",
             "model_list_failed",
             "model_missing",
             "review_failed",
