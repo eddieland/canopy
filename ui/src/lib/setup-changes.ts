@@ -13,8 +13,6 @@ export const DEFAULT_COMPARE_DAYS: InsightDays = 14
 /** How many of a change's settings its sentence names before it counts the rest. */
 export const SETTINGS_NAMED = 3
 
-const list = new Intl.ListFormat('en-US', { type: 'conjunction' })
-
 /**
  * The page's one line: how many figures moved, over which days, and how many have too few samples to say:
  * `1 of 11 figures moved in the 30 days from Aug 28, 2026, against the 30 before · 7 have too few samples`.
@@ -65,24 +63,15 @@ export function settingText({ key, before, after }: SettingChange): string {
 }
 
 /** What a change was, in one sentence, with no period: its first settings, and how many more. */
-export function changeText({ kind, settings, digests, model, served, agents }: SetupChange): string {
+export function changeText({ kind, settings, before, after }: SetupChange): string {
     if (settings.length > 0) {
         const named = settings.slice(0, SETTINGS_NAMED).map((setting) => settingText(setting))
         const more = settings.length - named.length
         return `${named.join('; ')}${more > 0 ? `; and ${counted(more, 'more setting')}` : ''}`
     }
-    const kinds = agents.filter((agent) => agent !== 'overseer')
-    const who = [
-        ...(agents.length > kinds.length ? ['the overseer'] : []),
-        ...(kinds.length > 0 ? [`${list.format(kinds)} runs`] : []),
-    ]
-    const subject = capital(list.format(who))
-    if (kind === 'definitions') {
-        const snapshots = digests.length === 1 ? 'a new definitions snapshot' : `${digests.length} new snapshots`
-        return `${subject} first loaded ${snapshots}, ${digests.map((digest) => digest.slice(0, 8)).join(', ')}`
-    }
-    const asked = served ? 'first ran on' : 'first asked for'
-    return `${subject} ${asked} ${model ?? 'another model'}`
+    return kind === 'definitions'
+        ? `The overseer loaded another definitions snapshot, ${after?.slice(0, 8)}, after ${before?.slice(0, 8)}`
+        : `The overseer asked for ${after}, after ${before}`
 }
 
 /** Every setting a change names, one a line, for the hover of a sentence that leaves some out; undefined for none. */
@@ -91,10 +80,20 @@ export function settingsTip({ settings }: Pick<SetupChange, 'settings'>): string
 }
 
 /** What tells one change from the rest. */
-export function changeKey({ kind, at, tick_id, run_id, model, served }: SetupChange): string {
-    return [kind, at, tick_id, run_id, model, served].join('|')
+export function changeKey({ kind, tick_id }: SetupChange): string {
+    return `${kind}|${tick_id}`
 }
 
-function capital(words: string): string {
-    return words.charAt(0).toUpperCase() + words.slice(1)
+/**
+ * What the page says when nothing moved: how many figures there was enough to compare, so none of them is read as proof
+ * that nothing changed.
+ */
+export function quietComparison(report: Pick<ComparisonReport, 'figures'>): string {
+    const all = report.figures.length
+    const compared = all - ofVerdict(report, 'thin').length
+    if (compared === 0) {
+        return `Too few to say: none of ${counted(all, 'figure')} has enough samples on both sides.`
+    }
+    const did = compared === 1 ? 'it did not move' : 'none moved'
+    return `${compared} of ${counted(all, 'figure')} could be compared, and ${did} by more than chance would move it.`
 }

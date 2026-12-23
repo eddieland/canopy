@@ -66,10 +66,11 @@ many before them, each side with the runs it was read from. One is said to have 
 side, when the difference passes a test that all of them are held to together, and by enough to matter; a failure never
 seen in the days before is counted instead, on 3 tickets or more, and said to be untested. It says how many figures it
 read, and how many had too few samples, and never why one moved.
-The changes page dates what changed of the setup itself, from what ticks and runs recorded of it: the settings kept
-once per digest, the models asked for and served, and the definitions snapshots, never a text, command, or path of the
-config. It compares those figures, a new failure aside, over as many days on each side of any day, by the same tests,
-and lists every other change in either window, since a comparison is not proof of cause.
+The changes page dates what changed of the setup itself, each tick against the one before it: the settings kept once per
+digest, the models a role or a chore asks for, and the overseer's definitions snapshot, never a text, command, or path of
+the config, even where the journal holds one. It compares those figures over as many days on each side of any day, by the
+same tests, a failure on one side alone included, and lists what else changed in either window, since a comparison is
+not proof of cause.
 The spend page, by day, sits under it, and the health page, `canopy health`'s report over the same local days
 with each day's failed runs by kind, and the CI page: each check's red runs from the check runs canopy keeps (§35),
 whether a `resume` for `ci` turned them green on the next head, whether a rerun on the same head did, which tells a

@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest'
 
 import type { ComparisonReport, Insight, InsightSide, SetupChange } from '@/api/types'
 
-import { changeText, comparisonLine, differenceText, settingsTip, settingText, sideOf } from './setup-changes'
+import {
+    changeText,
+    comparisonLine,
+    differenceText,
+    quietComparison,
+    settingsTip,
+    settingText,
+    sideOf,
+} from './setup-changes'
 
 function side(value: number | null): InsightSide {
     return { n: 20, value, hits: null, counted: null, of: null }
@@ -13,13 +21,10 @@ function change(over: Partial<SetupChange>): SetupChange {
         kind: 'settings',
         at: '2026-10-08T11:00:00Z',
         day: '2026-10-08',
-        tick_id: null,
-        run_id: null,
+        tick_id: 2,
         settings: [],
-        digests: [],
-        model: null,
-        served: false,
-        agents: [],
+        before: null,
+        after: null,
         ...over,
     }
 }
@@ -101,18 +106,26 @@ describe('changeText', () => {
         expect(settingText({ key: 'a', before: 'off', after: null })).toBe('a is gone, was off')
     })
 
-    it('says who first loaded a snapshot, asked for a model, or ran on one', () => {
-        expect(
-            changeText(change({ kind: 'definitions', digests: ['a81d2c4e9f306b17'], agents: ['overseer', 'plan'] })),
-        ).toBe('The overseer and plan runs first loaded a new definitions snapshot, a81d2c4e')
-        expect(changeText(change({ kind: 'definitions', digests: ['1', '2'], agents: ['implement'] }))).toBe(
-            'Implement runs first loaded 2 new snapshots, 1, 2',
+    it('says what the overseer loaded or asked for, and what it had', () => {
+        expect(changeText(change({ kind: 'definitions', before: '5b0f6d1e77aa2c90', after: 'a81d2c4e9f306b17' }))).toBe(
+            'The overseer loaded another definitions snapshot, a81d2c4e, after 5b0f6d1e',
         )
-        expect(changeText(change({ kind: 'models', model: 'a/b', agents: ['implement', 'resume'] }))).toBe(
-            'Implement and resume runs first asked for a/b',
+        expect(changeText(change({ kind: 'models', before: 'a/b', after: 'a/c' }))).toBe(
+            'The overseer asked for a/c, after a/b',
         )
-        expect(changeText(change({ kind: 'models', model: 'a/b', served: true, agents: ['resume'] }))).toBe(
-            'Resume runs first ran on a/b',
+    })
+})
+
+describe('quietComparison', () => {
+    it('says how many figures there was enough to compare', () => {
+        expect(quietComparison(report({}, ['steady', 'thin', 'thin']))).toBe(
+            '1 of 3 figures could be compared, and it did not move by more than chance would move it.',
+        )
+        expect(quietComparison(report({}, ['steady', 'steady']))).toBe(
+            '2 of 2 figures could be compared, and none moved by more than chance would move it.',
+        )
+        expect(quietComparison(report({}, ['thin']))).toBe(
+            'Too few to say: none of 1 figure has enough samples on both sides.',
         )
     })
 })

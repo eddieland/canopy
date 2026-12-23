@@ -18,6 +18,7 @@ from tests.canopy.helpers import in_zone, present, worker_ran
 NOW: Final = datetime(2026, 11, 30, 12, tzinfo=UTC)
 OPUS: Final = "anthropic/claude-opus-4-5"
 SONNET: Final = "anthropic/claude-sonnet-4-5"
+TOKEN: Final = "ghp_" + "a1B2" * 9
 
 
 @pytest.fixture(autouse=True)
@@ -110,25 +111,24 @@ def test_a_change_names_each_key_that_differs_and_sets_the_models_apart(conn: sq
     ticked(
         conn,
         at(1),
-        {"runtime": {"models": {"worker": OPUS}, "version": 2}, "review": {"agent_prs": False}, "loop": {"gap": None}},
+        {"runtime": {"models": {"worker": OPUS}}, "policy": {"plan": "off"}, "capacity": {"max_reviews": None}},
     )
     tick = ticked(
         conn,
         at(2),
         {
-            "runtime": {"models": {"worker": SONNET}, "version": 2},
-            "review": {"agent_prs": True},
-            "loop": {"gap": 5, "days": ["mon", "tue"]},
-            "chores": {"deps": {"model": OPUS, "every_minutes": 60}},
+            "runtime": {"models": {"worker": SONNET}},
+            "policy": {"plan": "required"},
+            "capacity": {"max_reviews": 5},
+            "chores": {"deps": {"model": OPUS, "timeout_minutes": 60}},
         },
     )
     settings, models = logged(conn)
     assert (settings.kind, settings.tick_id, models.kind, models.tick_id) == ("settings", tick, "models", tick)
     assert list(settings.settings) == [
-        SettingChange("chores.deps.every_minutes", None, "60"),
-        SettingChange("loop.days", None, '["mon", "tue"]'),
-        SettingChange("loop.gap", "unset", "5"),
-        SettingChange("review.agent_prs", "false", "true"),
+        SettingChange("capacity.max_reviews", "unset", "5"),
+        SettingChange("chores.deps.timeout_minutes", None, "60"),
+        SettingChange("policy.plan", "off", "required"),
     ]
     assert list(models.settings) == [
         SettingChange("chores.deps.model", None, OPUS),
@@ -137,56 +137,72 @@ def test_a_change_names_each_key_that_differs_and_sets_the_models_apart(conn: sq
 
 
 def test_a_value_that_looks_like_a_credential_is_never_shown(conn: sqlite3.Connection) -> None:
-    """The journal records none; a value a hand put there all the same is hidden on both sides."""
-    ticked(conn, at(1), {"trust": {"trusted_reviewers": ["carol"]}})
-    ticked(conn, at(2), {"trust": {"trusted_reviewers": ["ghp_" + "a1B2" * 9]}})
-    [change] = logged(conn)
-    assert list(change.settings) == [SettingChange("trust.trusted_reviewers", '["carol"]', HIDDEN)]
-
-
-def test_a_snapshot_no_agent_had_loaded_is_new_once_and_a_journal_s_first_is_not(conn: sqlite3.Connection) -> None:
-    """Two kinds that load one the same day are one change; a kind that loads it later is none."""
-    ran(conn, at(1), digest="one")
-    ran(conn, at(1, 10), kind=RunKind.RESUME, digest="one")
-    ticked(conn, at(1, 11), digest="other")
-    ran(conn, at(2), kind=RunKind.PLAN, digest="one")
-    new = ran(conn, at(3), digest="two")
-    ran(conn, at(3, 10), kind=RunKind.RESUME, digest="two")
-    ran(conn, at(3, 11), digest="three")
-    ran(conn, at(4), kind=RunKind.PLAN, digest="two")
-    ran(conn, at(5), digest="one")
-    ran(conn, at(6), digest=None)
-    [change] = logged(conn)
-    assert (change.kind, change.run_id, change.day) == (ChangeKind.DEFINITIONS, new, date(2026, 11, 3))
-    assert (list(change.digests), list(change.agents)) == (["two", "three"], [RunKind.IMPLEMENT, RunKind.RESUME])
-
-
-def test_a_model_is_new_to_a_kind_that_had_asked_for_another(conn: sqlite3.Connection) -> None:
-    """The first a journal names is no change, nor is one that a listed setting set, nor one only served as asked."""
-    ran(conn, at(1), asked=None, served=OPUS)
-    ran(conn, at(2), asked=OPUS, served=OPUS)
-    ran(conn, at(3), kind=RunKind.PLAN, asked=SONNET, served=SONNET)
-    moved = ran(conn, at(4), asked=SONNET, served=SONNET)
-    routed = ran(conn, at(5), asked=SONNET, served="github-copilot/gpt-5")
-    ticked(conn, at(6), {"runtime": {"models": {"worker": SONNET}}})
-    set_to = ticked(conn, at(7), {"runtime": {"models": {"worker": "openai/gpt-5"}}})
-    ran(conn, at(8), asked="openai/gpt-5", served="openai/gpt-5")
-    assert [(c.kind, c.tick_id, c.run_id, c.model, c.served) for c in logged(conn)] == [
-        (ChangeKind.MODELS, set_to, None, None, False),
-        (ChangeKind.MODELS, None, routed, "github-copilot/gpt-5", True),
-        (ChangeKind.MODELS, None, moved, SONNET, False),
+    """Neither a setting's nor a model's, whoever put it in the journal."""
+    ticked(conn, at(1), {"policy": {"plan": "off"}, "runtime": {"models": {"worker": OPUS}}}, model=OPUS)
+    ticked(conn, at(2), {"policy": {"plan": TOKEN}, "runtime": {"models": {"worker": TOKEN}}}, model=TOKEN)
+    found = logged(conn)
+    assert [list(c.settings) for c in found if c.settings] == [
+        [SettingChange("policy.plan", "off", HIDDEN)],
+        [SettingChange("runtime.models.worker", OPUS, HIDDEN)],
     ]
+    assert [(c.before, c.after) for c in found if not c.settings] == [(OPUS, HIDDEN)]
+    assert TOKEN not in str(found)
 
 
-def test_the_overseer_s_model_and_snapshot_are_its_ticks(conn: sqlite3.Connection) -> None:
-    ticked(conn, at(1), digest="one", model=OPUS)
+def test_a_key_canopy_does_not_keep_is_not_read_back(conn: sqlite3.Connection) -> None:
+    """A command, a path, or a key no release knows says nothing here, though a row in the journal holds it."""
+    ticked(conn, at(1), {"capacity": {"max_workers": 2}})
+    ticked(
+        conn,
+        at(2),
+        {
+            "capacity": {"max_workers": 2, "cmd": "deploy /home/carol"},
+            "runtime": {"cmd": "run /home/carol", "models": {"nobody": "x"}},
+            "chores": {"deps": {"cmd": "run /home/carol", "prompt": "x"}, "timeout_minutes": 5},
+            "home": "/home/carol",
+        },
+    )
+    assert logged(conn) == []
+
+
+def test_the_overseer_s_model_and_snapshot_change_each_time_they_differ_from_the_last(
+    conn: sqlite3.Connection,
+) -> None:
+    """Set back is a change too. A model its setting names on the same tick is told once."""
+    ticked(conn, at(1), {"runtime": {"models": {"overseer": OPUS}}}, digest="one", model=OPUS)
     # An idle tick loads and asks for nothing.
     ticked(conn, at(2))
-    tick = ticked(conn, at(3), digest="two", model=SONNET)
-    assert [(c.kind, c.tick_id, c.run_id, c.agents) for c in logged(conn)] == [
-        (ChangeKind.MODELS, tick, None, ("overseer",)),
-        (ChangeKind.DEFINITIONS, tick, None, ("overseer",)),
+    there = ticked(conn, at(3), digest="two", model=SONNET)
+    back = ticked(conn, at(4), digest="one", model=OPUS)
+    ticked(conn, at(5), digest="one", model=OPUS)
+    set_to = ticked(conn, at(6), {"runtime": {"models": {"overseer": SONNET}}}, digest="one", model=SONNET)
+    assert [(c.kind, c.tick_id, c.before, c.after) for c in logged(conn)] == [
+        (ChangeKind.MODELS, set_to, None, None),
+        (ChangeKind.MODELS, back, SONNET, OPUS),
+        (ChangeKind.DEFINITIONS, back, "two", "one"),
+        (ChangeKind.MODELS, there, OPUS, SONNET),
+        (ChangeKind.DEFINITIONS, there, "one", "two"),
     ]
+
+
+def test_runs_whose_snapshots_and_models_differ_under_one_setup_are_no_change(conn: sqlite3.Connection) -> None:
+    """Each kind of run has a digest of its own, and a ticket's own model another."""
+    ticked(conn, at(1), digest="overseer", model=OPUS)
+    for hour, kind in enumerate(RunKind):
+        ran(conn, at(2, hour), kind=kind, digest=f"of {kind}", asked=OPUS)
+    ran(conn, at(3), digest="of a ticket's own model", asked=SONNET)
+    ran(conn, at(4), digest="of implement", asked=OPUS)
+    ticked(conn, at(5), digest="overseer", model=OPUS)
+    assert logged(conn) == []
+
+
+def test_the_log_and_a_comparison_list_the_same_change(conn: sqlite3.Connection) -> None:
+    """However long ago the tick before it was, as far back as the log looks."""
+    ticked(conn, at(1, month=2), {"capacity": {"max_workers": 1}})
+    ticked(conn, at(10), {"capacity": {"max_workers": 2}})
+    found = setup_changes.comparison(conn, NOW, date(2026, 11, 10), 7)
+    assert list(found.changes) == logged(conn)
+    assert len(found.changes) == 1
 
 
 def test_what_a_change_is_from_is_read_before_the_days_and_a_change_there_is_not_listed(
@@ -219,7 +235,7 @@ def test_a_comparison_s_sides_meet_at_the_day_s_first_moment(conn: sqlite3.Conne
 def test_what_differs_on_each_side_of_the_day_has_moved(conn: sqlite3.Connection) -> None:
     """Runs of twelve tickets that did well, then of twelve that failed alike: the share moved, tested as ever.
 
-    That failure was in none of the days before, which is counted, not tested, so it is no figure of its own here.
+    That failure was in none of the days before, and is tested as one that stopped would be.
     """
     for i in range(12):
         worker_ran(conn, RunKind.IMPLEMENT, at(4, i), key=f"A-{i}")
@@ -228,8 +244,12 @@ def test_what_differs_on_each_side_of_the_day_has_moved(conn: sqlite3.Connection
         records.update(records.Run).set(result_json=noted).where("id = ?", failed).run(conn)
     found = setup_changes.comparison(conn, NOW, date(2026, 11, 10), 7)
     moved = [f for f in found.figures if f.verdict is Verdict.MOVED]
-    assert {(f.metric, f.kind) for f in moved} == {(Metric.FAILED, None), (Metric.FAILED, RunKind.IMPLEMENT)}
-    assert [(f.before.hits, f.after.hits, f.good) for f in moved] == [(0, 12, False)] * 2
+    assert {(f.metric, f.kind) for f in moved} == {
+        (Metric.FAILED, None),
+        (Metric.FAILED, RunKind.IMPLEMENT),
+        (Metric.KNOWN_FAILURE, None),
+    }
+    assert [(f.before.hits, f.after.hits) for f in moved] == [(0, 12)] * 3
     assert Metric.NEW_FAILURE not in {f.metric for f in found.figures}
 
 

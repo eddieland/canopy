@@ -1,8 +1,7 @@
 """The mock journal's change of settings (DESIGN §11): what its second tick ran under and its first did not.
 
 An hour before T0 the operator let the loop run three workers instead of two, and moved its overseer to a smaller
-model, so Changes has a change of settings and one of models to list beside those the runs show on their own: the move
-to Sonnet in May, the router tried in September, and that month's new definitions snapshot. Each value it changed to is
+model, and canopy's definitions changed with it, so Changes has one of each kind to list. Each value it changed to is
 the mock's config's, as the settings page shows it, and it adds no tick and no run.
 """
 
@@ -13,6 +12,7 @@ import json
 from typing import TYPE_CHECKING, Final, cast
 
 from canopy.core import effective_config, records
+from canopy.serve.mock import history
 
 if TYPE_CHECKING:
     import sqlite3
@@ -36,8 +36,9 @@ def seed(conn: sqlite3.Connection, config: Config, at: str) -> None:
     before = effective_config.kept(config)
     for table, key, value in _BEFORE:
         cast("Tree", before[table])[key] = value
-    for tick_id, settings in ((1, before), (2, now)):
+    for tick_id, settings, loaded in ((1, before, history.FIRST_SNAPSHOT), (2, now, history.SNAPSHOT)):
         text = json.dumps(settings, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(text.encode()).hexdigest()
         records.insert(records.EffectiveConfig, digest=digest, settings=text, recorded_at=at).run(conn)
-        records.update(records.Tick).set(config_digest=digest).where("id = ?", tick_id).run(conn)
+        ran_under = records.update(records.Tick).set(config_digest=digest, definitions_digest=loaded)
+        ran_under.where("id = ?", tick_id).run(conn)

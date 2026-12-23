@@ -234,7 +234,7 @@ def compared(
     before: Span,
     after: Span,
     *,
-    new_failures: bool = True,
+    count_new: bool = True,
 ) -> Sequence[Figure]:
     """Read every figure in two windows that meet, and test them all together.
 
@@ -242,7 +242,8 @@ def compared(
         conn: The journal, in a snapshot.
         before: The earlier window, which ends where `after` starts.
         after: The later window.
-        new_failures: Whether to look for failures the days before had none of, which are counted, not tested.
+        count_new: Whether a failure the days before had none of is counted, by the rule for a new one, rather than
+            tested as one seen before is: right where the days before are many more, not where both sides are as long.
 
     Returns:
         Those that moved, the surest first, then those that did not, then those too thin to say.
@@ -251,7 +252,7 @@ def compared(
         *_from_runs(conn, before, after),
         *_from_landed(conn, before, after),
         _answer_wait(conn, before, after),
-        *(f for f in _failures(conn, before, after) if new_failures or f.metric is not Metric.NEW_FAILURE),
+        *_failures(conn, before, after, count_new=count_new),
     ]
     # A kind or a reason with no run on either side is nothing to compare, such as plans where the policy asks for none.
     drawn = [f for f in drawn if (f.kind is None and f.reason is None) or _seen(f)]
@@ -586,15 +587,17 @@ class _Noted:
 # each new one, counted and not tested: the days before have none of it, and the window has it on at least
 # `SIGNATURE_TICKETS` tickets, since one ticket fails the same way over again.
 # An agent's own words are left out, as the health report's causes leave them: no two of them are alike.
-def _failures(conn: sqlite3.Connection, before: Span, after: Span) -> Iterable[Figure]:
+def _failures(conn: sqlite3.Connection, before: Span, after: Span, *, count_new: bool) -> Iterable[Figure]:
     was, now = _signatures(conn, before), _signatures(conn, after)
     ended = [_ended(conn, span) for span in (before, after)]
     n, m = (sum(side.values()) for side in ended)
     sides = [Side(n=count, of=Behind(count, statuses=ENDED) if count else None, hits=0) for count in (n, m)]
-    for key, earlier in was.items():
-        lately = now.get(key, ())
+    for key in was if count_new else dict.fromkeys((*was, *now)):
+        earlier, lately = was.get(key, ()), now.get(key, ())
         if len(earlier) + len(lately) >= KNOWN_RUNS:
             yield _known_failure(earlier, lately, ended, key[0])
+    if not count_new:
+        return
     none = Figure(metric=Metric.NEW_FAILURE, before=sides[0], after=sides[1], lower_better=True)
     new = {
         key: runs

@@ -4,8 +4,8 @@ from typing import Any, get_args
 
 import pytest
 
-from canopy.core.vocab import RunKind
 from canopy.serve.backend import Backend
+from canopy.serve.mock.history import FIRST_SNAPSHOT, SNAPSHOT
 from canopy.serve.schema import setup_changes as schema
 from canopy.serve.setup_changes import WINDOWS, ChangeKind
 from tests.canopy.web_helpers import client
@@ -20,23 +20,21 @@ def compared(backend: Backend, **params: str | int) -> dict[str, Any]:
 
 def test_the_api_s_words_are_the_log_s_own() -> None:
     assert set(get_args(get_args(schema.SetupChangeKind.__value__)[0])) == {k.value for k in ChangeKind}
-    assert set(get_args(get_args(schema.SetupAgent.__value__)[0])) == {"overseer", *(k.value for k in RunKind)}
 
 
 def test_the_mock_s_log_has_a_change_of_each_kind(backend: Backend) -> None:
     report = client(None, backend).get("/api/reports/changes").json()
     assert report["total"] == len(report["changes"])
     assert report["window"] == {"first": "2025-10-09", "last": "2026-10-08"}
-    settings, models, *_ = report["changes"]
+    settings, models, snapshot = report["changes"]
     assert (settings["kind"], settings["tick_id"], settings["settings"][0]) == (
         "settings",
         2,
         {"key": "capacity.max_workers", "before": "2", "after": "3"},
     )
     assert [s["key"] for s in models["settings"]] == ["runtime.models.overseer"]
-    [snapshot] = [c for c in report["changes"] if c["kind"] == "definitions"]
-    assert (snapshot["day"], snapshot["agents"]) == ("2026-09-24", ["implement"])
-    assert [c["at"] for c in report["changes"]] == sorted((c["at"] for c in report["changes"]), reverse=True)
+    assert (snapshot["kind"], snapshot["before"], snapshot["after"]) == ("definitions", FIRST_SNAPSHOT, SNAPSHOT)
+    assert {c["day"] for c in report["changes"]} == {"2026-10-08"}
 
 
 def test_a_day_compares_its_figures_and_what_else_changed_is_beside_them(backend: Backend) -> None:
@@ -50,12 +48,13 @@ def test_a_day_compares_its_figures_and_what_else_changed_is_beside_them(backend
     assert [(ended[s]["hits"], ended[s]["n"]) for s in ("before", "after")] == [(1, 30), (4, 37)]
     assert {f["verdict"] for f in month["figures"]} == {"steady", "thin"}
     assert "new_failure" not in {f["metric"] for f in month["figures"]}
-    assert month["total"] == len(month["changes"]) == 8
+    assert month["total"] == len(month["changes"]) == 3
 
 
-def test_with_no_day_it_opens_on_the_newest_change_with_a_fortnight_since(backend: Backend) -> None:
+def test_with_no_change_old_enough_it_opens_on_the_last_fortnight(backend: Backend) -> None:
+    """The mock's changes are of its last day, with no days since to compare."""
     found = compared(backend)
-    assert (found["at"], found["picked"], found["days"], found["days_after"]) == ("2026-09-24", False, 14, 14)
+    assert (found["at"], found["picked"], found["days"], found["days_after"]) == ("2026-09-25", False, 14, 14)
 
 
 @pytest.mark.parametrize("days", WINDOWS)

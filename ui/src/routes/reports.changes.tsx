@@ -8,13 +8,12 @@ import { DateField } from '@/components/input'
 import { Empty, PageHeader, Panel, PanelHeader, PanelLoading, PanelSkeleton } from '@/components/panel'
 import { ReportTable } from '@/components/report-table'
 import type { ReportColumn } from '@/components/report-table'
-import { RunLink } from '@/components/run-link'
 import { TickLink } from '@/components/tick-link'
 import { Tipped } from '@/components/tip'
 import { FigureName, Samples } from '@/components/what-changed'
 import { WindowToggle } from '@/components/window-toggle'
 import { counted } from '@/lib/descriptions'
-import { figureKey, INSIGHT_WINDOWS, insightDays, insightSentence, ofVerdict, quietText, toneOf } from '@/lib/insights'
+import { figureKey, INSIGHT_WINDOWS, insightDays, insightSentence, ofVerdict, toneOf } from '@/lib/insights'
 import { dayOf, dayText } from '@/lib/sessions'
 import {
     changeKey,
@@ -22,6 +21,7 @@ import {
     comparisonLine,
     DEFAULT_COMPARE_DAYS,
     differenceText,
+    quietComparison,
     settingsTip,
     sideOf,
 } from '@/lib/setup-changes'
@@ -117,7 +117,7 @@ function ChangesPage() {
                 </Panel>
             )}
             <Panel data-testid="changes-log">
-                <PanelHeader label="Every change">
+                <PanelHeader label="Changes on record">
                     <span className="readout text-xs text-muted-foreground">
                         {logged.data === undefined ? '' : `since ${dayText(logged.data.window.first)}`}
                     </span>
@@ -181,7 +181,7 @@ function Compared({ report }: { report: ComparisonReport }) {
     return (
         <div className="flex flex-col gap-3 p-3">
             {moved.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{quietText(report)}</p>
+                <p className="text-sm text-muted-foreground">{quietComparison(report)}</p>
             ) : (
                 <ul className="flex flex-col gap-1 text-sm text-foreground" data-testid="changes-moved">
                     {moved.map((figure) => (
@@ -209,7 +209,7 @@ function Compared({ report }: { report: ComparisonReport }) {
                 <p>
                     A figure moved when the difference passes a test that holds all of these together to 1 chance in 20
                     of a false alarm, and is at least 3 points of a share, a fifth of a median, or twice as many of a
-                    failure seen before. A failure seen only after is not tested, so it is not here.
+                    failure the harness explained, one seen on one side alone included.
                 </p>
             </div>
         </div>
@@ -260,13 +260,16 @@ function figureColumns(report: ComparisonReport): ReportColumn<Insight>[] {
     ]
 }
 
-/** Every change in either window: any of them may be behind what moved. */
+/** Each change on record in either window: any of them may be behind what moved. */
 function Within({ report, days }: { report: ComparisonReport; days: InsightDays }) {
     if (report.changes.length === 0) {
         return (
-            <Empty size="panel">
-                the journal recorded no change from {dayText(report.before.first)} to {dayText(report.after.last)}
-            </Empty>
+            <div className="flex flex-col gap-2 p-3">
+                <Empty size="panel">
+                    no change on record from {dayText(report.before.first)} to {dayText(report.after.last)}
+                </Empty>
+                <Unrecorded />
+            </div>
         )
     }
     return (
@@ -290,6 +293,7 @@ function Within({ report, days }: { report: ComparisonReport; days: InsightDays 
                 rowTestId="changes-within-change"
             />
             <Left total={report.total} shown={report.changes.length} />
+            <Unrecorded />
         </div>
     )
 }
@@ -299,8 +303,7 @@ function Logged({ report, days }: { report: ChangesReport; days: InsightDays }) 
     if (report.changes.length === 0) {
         return (
             <Empty size="panel">
-                the journal recorded no change since {dayText(report.window.first)}: pick a day to compare around it all
-                the same
+                no change on record since {dayText(report.window.first)}: pick a day to compare around it all the same
             </Empty>
         )
     }
@@ -310,13 +313,23 @@ function Logged({ report, days }: { report: ChangesReport; days: InsightDays }) 
                 rows={report.changes}
                 columns={changeColumns(days)}
                 rowKey={changeKey}
-                label="Every change"
+                label="Changes on record"
                 className="max-h-[28rem]"
                 testId="changes-log-table"
                 rowTestId="changes-log-change"
             />
             <Left total={report.total} shown={report.changes.length} />
         </div>
+    )
+}
+
+/** What may have changed with no line here, so an empty list is not read as nothing having changed. */
+function Unrecorded() {
+    return (
+        <p className="max-w-prose text-xs text-muted-foreground">
+            Not on record here: a worker&apos;s own prompt, a ticket&apos;s own model, model rules, trials,
+            canopy&apos;s version, and any text, command, or path of the config.
+        </p>
     )
 }
 
@@ -335,7 +348,7 @@ function changeColumns(days: InsightDays): ReportColumn<SetupChange>[] {
             key: 'day',
             kind: 'name',
             label: 'day',
-            hint: 'The day the first tick or run with it started. Click one to compare the days around it',
+            hint: 'The day the first tick with it started. Click one to compare the days around it',
             cell: ({ day }) => (
                 <Link
                     to="/reports/changes"
@@ -351,8 +364,8 @@ function changeColumns(days: InsightDays): ReportColumn<SetupChange>[] {
             kind: 'word',
             label: 'of',
             hint:
-                'Settings a tick ran under; models, asked for or served; or definitions, the prompts and agents a ' +
-                'run loads. A model or a snapshot is new against the 90 days before the ones listed',
+                'Settings a tick ran under; models, those a role or a chore asks for; or definitions, the snapshot ' +
+                'of prompts and agents the overseer loaded. Each is against the last tick before that recorded one',
             cell: ({ kind }) => kind,
         },
         {
@@ -369,9 +382,8 @@ function changeColumns(days: InsightDays): ReportColumn<SetupChange>[] {
             key: 'by',
             kind: 'word',
             label: 'first in',
-            hint: 'The first tick or run that carried it',
-            cell: ({ tick_id: tick, run_id: run }) =>
-                tick === null ? run === null ? null : <RunLink id={run} /> : <TickLink id={tick} />,
+            hint: 'The first tick that ran under it',
+            cell: ({ tick_id: tick }) => <TickLink id={tick} />,
         },
     ]
 }

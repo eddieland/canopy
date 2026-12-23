@@ -784,7 +784,7 @@ what else changed on Tuesday, and better than what?
 
 It sets the 7, 14, or 30 days before a day against as many from that day on, and compares the figures of [What
 changed](#what-changed) by the same rules: 10 samples on both sides, a difference bigger than chance would make it,
-and big enough to care. A failure that only turned up after isn't among them, since those are counted, not tested. The
+and big enough to care. Both sides are as long here, so a failure that only turned up after is tested like the rest. The
 top right holds the day and the window. Until you pick a day, it's the newest change with
 that many days behind it, since yesterday's change has nothing to show for itself yet. Pick one all the same and the
 page says how many days it has so far.
@@ -792,16 +792,18 @@ page says how many days it has so far.
 - **Before and after**: what moved, in sentences, then every figure: both sides with the counts that open [the runs
   behind them](#the-runs-behind-a-figure), the difference, and whether it **moved**. A share's difference is in
   points; a median's is in its unit and as a percent of what it was.
-- **What changed in these days**: every change in either window, the one you came for included, and which side it fell
-  on. Two changes in one week means the figures can't tell you which one to thank.
-- **Every change**: the last year of them, newest first. Press a day to compare the days around it.
+- **What changed in these days**: each change on record in either window, the one you came for included, and which side
+  it fell on. Two changes in one week means the figures can't tell you which one to thank.
+- **Changes on record**: the last year of them, newest first. Press a day to compare the days around it.
 
-A change is one of three things. **settings** are the keys `canopy config show` lists, with the old value and the new,
-as the ticks recorded running under them. **models** are the model a role or a chore asks for, set in the config, or
-the first time a kind of run asked for, or ran on, one it hadn't. **definitions** is a new snapshot of canopy's agent
-definitions and prompts: something in them changed, and the journal kept a digest, not what. Commands, paths, and any
-other text of your config are never recorded, since that's where tokens live, so changing one leaves no trace here. The
-first setup a journal recorded isn't a change either; it has to have been something else before.
+A change is one of three things, each against the last tick before it, so setting something back is a change too.
+**settings** are the keys `canopy config show` lists, with the old value and the new. **models** are the model a role or
+a chore asks for. **definitions** is the snapshot of canopy's agent definitions and prompts the overseer loaded:
+something in it changed, and the journal kept a digest, not what.
+
+Some changes leave no line here: a worker's own prompt, a model you picked for one ticket, model rules, trials, canopy's
+version, and the commands, paths, and other text of your config, since that's where tokens live. The first setup a
+journal recorded isn't a change either; it has to have been something else before.
 
 Now the small print, which the page prints large. The day itself counts as after, the hours before you touched anything
 included. A ticket that landed after the change may have been planned, written, and argued over before it. And a

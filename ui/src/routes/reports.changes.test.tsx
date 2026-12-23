@@ -55,12 +55,9 @@ function change(over: Partial<SetupChange> & Pick<SetupChange, 'day'>): SetupCha
         kind: 'settings',
         at: `${over.day}T11:00:00Z`,
         tick_id: 2,
-        run_id: null,
         settings: [{ key: 'capacity.max_workers', before: '2', after: '3' }],
-        digests: [],
-        model: null,
-        served: false,
-        agents: [],
+        before: null,
+        after: null,
         ...over,
     }
 }
@@ -174,8 +171,12 @@ describe('the changes page', () => {
     it('says nothing moved, and that nothing changed, rather than an empty table', async () => {
         const quiet = comparison({ figures: [{ ...FAILED, verdict: 'steady', good: null }], total: 0, changes: [] })
         await renderPage('', [[undefined, 14, quiet]], { ...LOG, total: 0, changes: [] })
-        expect(await screen.findByText('Nothing moved by more than chance would move it.')).toBeTruthy()
-        expect(screen.getByText('the journal recorded no change from Sep 10, 2026 to Oct 7, 2026')).toBeTruthy()
+        expect(
+            await screen.findByText(
+                '1 of 1 figure could be compared, and it did not move by more than chance would move it.',
+            ),
+        ).toBeTruthy()
+        expect(screen.getByText('no change on record from Sep 10, 2026 to Oct 7, 2026')).toBeTruthy()
         expect(screen.queryByTestId('changes-log-table')).toBeNull()
     })
 })

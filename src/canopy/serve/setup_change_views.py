@@ -57,10 +57,7 @@ def _change(of: Change) -> SetupChange:
         at=of.at,
         day=of.day,
         tick_id=of.tick_id,
-        run_id=of.run_id,
         settings=[SettingChange(key=s.key, before=s.before, after=s.after) for s in of.settings],
-        digests=list(of.digests),
-        model=of.model,
-        served=of.served,
-        agents=["overseer" if a == "overseer" else a.value for a in of.agents],
+        before=of.before,
+        after=of.after,
     )

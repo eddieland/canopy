@@ -50,7 +50,12 @@ const FOR_REASON: Record<RunReason, string> = {
 }
 
 /** What a figure is of, as the table of every figure names it: `tickets resumed for CI`, `resume runs that failed`. */
-export function figureName({ metric, kind, reason }: Pick<Insight, 'metric' | 'kind' | 'reason'>): string {
+export function figureName({
+    metric,
+    kind,
+    reason,
+    before,
+}: Pick<Insight, 'metric' | 'kind' | 'reason' | 'before'>): string {
     switch (metric) {
         case 'failed': {
             return `${kind ?? 'worker'} runs that failed`
@@ -77,7 +82,8 @@ export function figureName({ metric, kind, reason }: Pick<Insight, 'metric' | 'k
             return 'new failures'
         }
         case 'known_failure': {
-            return 'a failure seen before'
+            // Changes tests one on the later side alone too, where What changed counts it as new.
+            return before.hits === 0 ? 'a failure not seen before' : 'a failure seen before'
         }
         default: {
             return metric satisfies never
@@ -210,7 +216,7 @@ export function insightSentence(insight: Insight, report: Pick<InsightsReport, '
     }
     if (insight.metric === 'known_failure') {
         const [was, is] = [insight.before, insight.after]
-        return `A failure seen before ended ${ofRuns(is)} runs ${now}, from ${ofRuns(was)} ${before}`
+        return `${capital(figureName(insight))} ended ${ofRuns(is)} runs ${now}, from ${ofRuns(was)} ${before}`
     }
     const to = valueText(insight, 'after') ?? ''
     const from = valueText(insight, 'before') ?? ''
@@ -317,7 +323,7 @@ export function sampleNoun({ metric }: Pick<Insight, 'metric'>): string {
 }
 
 /** What a side's samples are, for the page of the runs behind them: `the runs behind cost of a landed ticket`. */
-export function samplesLabel(insight: Pick<Insight, 'metric' | 'kind' | 'reason'>, page = 'Reports'): string {
+export function samplesLabel(insight: Parameters<typeof figureName>[0], page = 'Reports'): string {
     const runs = sampleNoun(insight) === 'run' ? 'the runs counted for' : 'the runs behind'
     return `${runs} ${figureName(insight)}, on ${page}`
 }

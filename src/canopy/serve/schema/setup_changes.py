@@ -16,14 +16,9 @@ from canopy.serve.schema.insights import Insight, InsightSpan
 type SetupChangeKind = Annotated[
     Literal["settings", "models", "definitions"],
     Field(
-        description="What changed: `settings` a tick ran under; `models`, the model a role or a chore asks for, or one "
-        "a kind of run had not run on before; `definitions`, a snapshot of canopy's agent definitions and prompts that "
-        "a kind of agent had not loaded before.",
+        description="What changed: `settings` a tick ran under; `models`, the model a role or a chore asks for; "
+        "`definitions`, the snapshot of canopy's agent definitions and prompts that the overseer loaded.",
     ),
-]
-type SetupAgent = Annotated[
-    Literal["overseer", "implement", "fix-ci", "resume", "split", "plan", "needs-plan", "feedback-plan"],
-    Field(description="Whose snapshot or model it is: the overseer's, or a kind of worker or plan run's."),
 ]
 
 
@@ -39,28 +34,22 @@ class SettingChange(Model):
 
 
 class SetupChange(Model):
-    """One change of the workspace's setup, and the tick or run that first carried it."""
+    """One change of the workspace's setup, and the tick that first ran under it."""
 
     kind: SetupChangeKind
     """What changed."""
     at: str
-    """When the tick or run that first carried it started."""
+    """When that tick started."""
     day: date
     """The local day that was: the one to compare the days around."""
-    tick_id: int | None = None
-    """The tick that first carried it; None where a run did."""
-    run_id: int | None = None
-    """The worker or plan run that first carried it; None where a tick did."""
+    tick_id: int
+    """The tick."""
     settings: list[SettingChange] = []
-    """Which settings changed, by key; empty where a run or a tick's agent alone shows the change."""
-    digests: list[str] = []
-    """The definitions snapshots first loaded that day, by digest."""
-    model: str | None = None
-    """The model first asked for, or first served, that day."""
-    served: bool = False
-    """Whether `model` only served the runs, which had asked for another or for none."""
-    agents: list[SetupAgent] = []
-    """The kinds of agent that the snapshots or the model were new to."""
+    """Which settings changed, by key; empty where it is the overseer's own model or snapshot."""
+    before: str | None = None
+    """The model the overseer had asked for, or the digest of the snapshot it had loaded; None for settings."""
+    after: str | None = None
+    """The model it asked for from that tick on, or the digest it loaded; None for settings."""
 
 
 class ChangesReport(Model):

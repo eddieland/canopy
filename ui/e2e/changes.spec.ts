@@ -25,7 +25,7 @@ test('the log has what changed, and a day in it opens its own comparison', async
     await page.goto('reports/changes')
     await settled(page)
     const day = page.getByLabel('The day to compare around')
-    await expect(day).toHaveValue('2026-09-24')
+    await expect(day).toHaveValue('2026-09-25')
     const newest = page.getByTestId('changes-log-change').first()
     await expect(newest).toContainText('capacity.max_workers went from 2 to 3')
     await newest.getByRole('link', { name: 'Oct 8, 2026' }).click()
