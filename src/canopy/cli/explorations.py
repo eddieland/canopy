@@ -229,11 +229,11 @@ def stop(ctx: Context, exploration_id: int, *, now: bool) -> int:
         0, once it has said what it did.
 
     Raises:
-        UsageError: `now` was asked: a round that is running finishes.
+        UsageError: `now` was asked: a stop ends a round that is running as it is.
         CliError: the stop was refused.
     """
     if now:
-        raise click.UsageError("--now is for a run; an exploration's running round finishes")
+        raise click.UsageError("--now is for a run; a stop ends an exploration's running round as it is")
     try:
         stopped = explorations.stop(ctx.conn, exploration_id)
     except conversation.Refused as r:
@@ -246,8 +246,8 @@ def stop(ctx: Context, exploration_id: int, *, now: bool) -> int:
         click.echo(f"{_ref(exploration_id)} was already stopped.")
     else:
         click.echo(f"{_ref(exploration_id)} is stopped; no round of it starts again. Its brief stays to read.")
-    if stopped.running is not None:
-        click.echo(f"Its round {stopped.running.n} is still running and will finish.")
+    if stopped.running is not None and exploration_round.stop_running(ctx, exploration_id) is not None:
+        click.echo(f"Its round {stopped.running.n} was running, and is ended.")
     return 0
 
 

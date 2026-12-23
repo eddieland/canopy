@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 ROUND_TIMEOUT_MINUTES: Final = 30
 #: What a settled round says when its process was gone before it reported.
 GONE: Final = "the round's process is gone"
+#: What a settled round says when the operator's stop ended it.
+STOPPED: Final = "the operator stopped the exploration while the round ran"
 
 
 class RoundError(Exception):
@@ -137,6 +139,28 @@ def settle_dead(ctx: Context, log: logs.TickAdapter) -> list[int]:
     return settled
 
 
+def stop_running(ctx: Context, exploration_id: int) -> records.ExplorationRound | None:
+    """End the running round of exploration `exploration_id` now, as the operator's stop asks (DESIGN §47).
+
+    Its processes are killed as a task's are at a stop: its `_explore` first, so it starts no agent after this, then
+    the agent its run names now. The round is then settled `failed`, its run closed `crashed`, a chore run having no
+    `stopped`, and its copies of the sources removed.
+
+    Returns:
+        The round as settled, or None when none was running.
+    """
+    found = explorations.running_round(ctx.conn, exploration_id)
+    run = chore_runs.get_chore_run(ctx.conn, found.run_id) if found is not None else None
+    if found is None or run is None:
+        return None
+    _kill(run.pid)
+    now = chore_runs.get_chore_run(ctx.conn, run.id)
+    _kill((now if now is not None else run).agent_pid)
+    settled = settle(ctx, found.id, None, note=STOPPED, status=ChoreRunStatus.CRASHED)
+    procs.drop_lifelock(Path(run.log_path))
+    return settled
+
+
 def run_env(ctx: Context, run_id: int, standing_path: Path) -> dict[str, str]:
     """The environment a round's agent runs with: a chore's, less canopy's reports, with its own result (§47).
 
@@ -161,6 +185,12 @@ def run_env(ctx: Context, run_id: int, standing_path: Path) -> dict[str, str]:
         **exploration_result.CONTRACT.asked().env(),
         exploration_result.STANDING_ENV: str(standing_path),
     }
+
+
+def _kill(pid: int | None) -> None:
+    """Kill process group `pid`, if any, but never this process's own, as an `_explore` run in-process by tests has."""
+    if pid is not None and pid not in (os.getpid(), os.getpgid(0)):
+        procs.kill_group(pid)
 
 
 def _work(

@@ -15,6 +15,7 @@ import pytest
 
 from canopy.core import explorations
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from canopy.explorations import round as exploration_round
 from tests.canopy.exploration_helpers import FLAT, QUESTION, a_round, a_version, answered
 from tests.canopy.helpers import in_run, present
 from tests.canopy.scenario_helpers import Scenario
@@ -313,16 +314,18 @@ def test_a_reply_reads_the_advice_from_stdin(scenario: Scenario, notes: Path) ->
 # Stopping
 
 
-def test_a_stop_ends_an_exploration_and_a_running_round_finishes(scenario: Scenario, notes: Path) -> None:
-    """A stopped exploration takes no advice; --now is refused, since a running round finishes."""
+def test_a_stop_ends_an_exploration_and_its_running_round(scenario: Scenario, notes: Path) -> None:
+    """A stopped exploration takes no advice, and its running round is ended; --now is refused, as it adds nothing."""
     open_one(scenario, notes)
     a_round(scenario.conn, 1, outcome=None)
     assert "--now is for a run" in scenario.operator("stop", REF, "--now", code=2).err
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
     assert scenario.operator("stop", REF).out == (
         f"{REF} is stopped; no round of it starts again. Its brief stays to read.\n"
-        "Its round 1 is still running and will finish.\n"
+        "Its round 1 was running, and is ended.\n"
     )
+    [ended] = explorations.rounds_of(scenario.conn, 1)
+    assert (ended.outcome, ended.summary) == (RoundOutcome.FAILED, exploration_round.STOPPED)
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.STOPPED
     assert scenario.operator("stop", REF).out.startswith(f"{REF} was already stopped.\n")
     refused = scenario.operator("reply", REF, ADVICE, code=1).err
