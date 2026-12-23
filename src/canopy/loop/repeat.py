@@ -63,6 +63,7 @@ from canopy.core import config, connector_runs, db, notice, pause, records
 from canopy.core.vocab import ConnectorRunStatus
 from canopy.infra import lock, logs, procs, resources
 from canopy.loop import (
+    carried,
     flush,
     loop_view,
     models,
@@ -557,7 +558,8 @@ def _ticks(
         idle = pacing.idle(ctx, outcome, woken_by=woken_by)
         # Measured for the prompt, not acted on (ROADMAP M28): what the tick changed with nothing new to see.
         churn = pacing.churn(ctx, outcome, before)
-        idle_count = pacing.count(ctx, outcome, idle_count, idle=idle, on=pace.on)
+        repeated = outcome.tick_id is not None and carried.carried_in(ctx.conn, outcome.tick_id)
+        idle_count = pacing.count(ctx, outcome, idle_count, idle=idle, on=pace.on, carried=repeated)
         if outcome.tick_id is not None:
             db.set_tick_loop(ctx.conn, outcome.tick_id, idle=idle, woken_by=woken_by)
         last = max_ticks is not None and statuses.total() >= max_ticks

@@ -1392,6 +1392,7 @@ class Loop(Section):
 
     interval_minutes: Annotated[Minutes, Scope.PRIVATE] = 15
     # The longest wait after idle ticks in a row (DESIGN §6, Idle pacing). Not above the interval, idle pacing is off.
+    # It is also how long the harness repeats the overseer's wait on a ticket nothing changed on (`loop.carried`).
     idle_max_minutes: Annotated[Minutes, Scope.PRIVATE] = 120
     # The least time from one tick's end to the next's start, whatever ends the wait, but `TICK_NOW_KEY` (DESIGN §6).
     min_gap_minutes: Annotated[Minutes, Scope.PRIVATE] = 1
