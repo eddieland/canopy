@@ -38,9 +38,9 @@ release about every two days.
 **What to refuse:** merging, one overall score, agents that can raise their own limits, and settings read from the
 repository.
 
-**How far to trust this.** Paseo's code was read closely. IBM's site was blocked, so everything on Bob comes from search
-excerpts. About 30 other tools are marked **unchecked**. You asked for no more checking rounds, so
-[what is unchecked](#what-is-checked-and-what-is-not) lists the gaps.
+**How far to trust this.** Paseo's code and IBM's documentation for Bob's dashboard were read closely, though neither
+product was run. About 30 other tools are marked **unchecked**. You asked for no more checking rounds, so [what is
+unchecked](#what-is-checked-and-what-is-not) lists the gaps.
 
 **Your decisions:** whether to run the Paseo trial, and which proposed milestones to accept.
 
@@ -168,20 +168,23 @@ to first review, and merge rate by model, which Robin has.
 
 ### IBM Bob
 
-Bob's dashboard, Bobalytics, is for managers. All of this is from search excerpts, since IBM's site was blocked.
+Bob's dashboard, Bobalytics, is mostly for managers. This comes from [IBM's documentation][bob], read 2026-12-23; the
+product itself was not seen.
 
 - It needs the Enterprise plan. It shows spend against a budget, tasks done, AI-written lines, and active users against
   seats, for a person, a team, or the organization.
 - Its headline "Bob factor" mixes the share of lines Bob wrote with tasks per person. It has no term for cost, tests, or
   merges. In canopy, where agents write nearly every line, it would sit near 100% and tell you nothing.
-- In an outside test (Vals AI, 2026-12-17), 15 of Bob's first attempts failed the target tests, and in 14 of them Bob
-  reported a pass. That suggests a better question for canopy: did "passes" mean passes? (idea 11 below).
-- For one operator, canopy already has the useful parts: budget, daily spend, and task history. Bob has a weekly
-  highlights digest and a time-of-day view that canopy lacks. No figure per landed ticket, review round, or plan was
-  found.
+- In an outside test (Vals AI, 2026-12-17, secondary), 15 of Bob's first attempts failed the target tests, and in 14 of
+  them Bob reported a pass. That suggests a better question for canopy: did "passes" mean passes? (idea 11 below).
+- For one operator, canopy already has the useful parts: budget, daily spend, and task history.
+- Bob has four things canopy lacks: a landing page about your own day, a written digest of what changed, a personal
+  time-of-day view, and boards you pin yourself. Its editor can also turn your PRs and tasks into a weekly update or a
+  self-review ([changelog][bob-log]).
+- Nothing in the documentation ties spend to a merged PR or a ticket, or reports on review rounds, CI, or plans.
 
-So on the evidence I could reach, canopy's reports suit one operator better than Bob's. Reading IBM's own pages could
-still change that.
+So canopy's reports suit one operator better than Bob's: Bob measures use, and canopy measures what the work led to.
+Your claim holds against Bob.
 
 ## The ranked list
 
@@ -247,18 +250,20 @@ The ten in [REPORT_IDEAS.md](REPORT_IDEAS.md) are ranked there. Its first three 
 | Mark | What it covers |
 | --- | --- |
 | Checked by a second agent | The first pass on Paseo, desktop apps, cloud agents, worktree tools, tracker loops, and review queues. Of 194 claims, 136 held, 47 were corrected, and 11 could not be verified. This report uses the corrected ones. |
-| Read once, in source | The deeper notes on Paseo and Hub, and on Copilot (GitHub's own docs), Robin, emdash, worktrunk, and the Symphony family. I read paseo-orchestrator's README myself; its code had one partial reading. |
-| Search excerpts only (secondary) | Everything on IBM Bob, Waydev, Jellyfish, Larridin, Conductor, and most prices, dates, and user complaints. |
+| Read once, in source | The deeper notes on Paseo and Hub, and on Copilot (GitHub's own docs), Bob's dashboard (IBM's own docs), Robin, emdash, worktrunk, and the Symphony family. I read paseo-orchestrator's README myself; its code had one partial reading. |
+| Search excerpts only (secondary) | Waydev, Jellyfish, Larridin, Conductor, the Vals AI test, Bob's rows in the comparison table other than cost and reports, and most prices, dates, and user complaints. |
 | **Unchecked** | Every tool in the "Others" list, though some first-pass claims about them were checked, and every report comparison outside GitHub, GitLab, and agentsview. |
 
-- **Sites that were blocked:** IBM, GitHub's hosted docs (read from their repository instead), Hacker News, Reddit, and
-  most vendors. IBM's pages are the ones most worth opening.
+- **Sites that were blocked during the research:** Hacker News, Reddit, and most vendors. You have since allowed IBM,
+  whose pages were then read, and Hacker News and Amp, whose pages were not.
 - **Not tried:** no tool was installed or run, Paseo included. "None found" means a search came up empty, not that a
   feature is missing.
 - **canopy's own data was not available here,** so no figure in this report comes from your journal. Ideas marked
   "measure first" need it.
 
 [autofix]: https://github.com/RoryDotGG/paseo-auto-fix
+[bob]: https://bob.ibm.com/docs/ide/features/bobalytics
+[bob-log]: https://bob.ibm.com/docs/ide/changelog
 [gh-spend]: https://github.com/github/docs/blob/736ba06071b5d2c8f5fb6e1309cf69c1947bb98e/content/copilot/how-tos/manage-and-track-spending/monitor-ai-usage.md
 [hub]: https://github.com/getpaseo/hub/tree/cdfc2cf
 [hub-ci]: https://github.com/getpaseo/hub/blob/cdfc2cf/src/integrations/github/internal/wait-ci.ts
