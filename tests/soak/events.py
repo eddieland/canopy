@@ -14,8 +14,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
+from tests.soak import deaths
+from tests.soak.detached import STAGES
+
 if TYPE_CHECKING:
-    from tests.soak.world import DiesAt, Fate, Overseer, World
+    from tests.soak.deaths import DiesAt
+    from tests.soak.detached import Stage
+    from tests.soak.world import Fate, Overseer, World
 
 #: Who comments on tickets and reviews PRs: a person the config trusts, and one it does not.
 REPLIER: Final = "alice"
@@ -186,10 +191,35 @@ def abandons(world: World, index: int) -> None:
 # The agents
 
 
-@event(10, one_of("fails", "asks", "silent", "times_out", "crashes", "dies", "slow", "slow"))
+@event(10, one_of("forgets", "fails", "asks", "silent", "times_out", "crashes", "slow", "slow", "slow", "waits"))
 def worker(world: World, fate: Fate) -> None:
-    """The runs this step's tick starts have workers that do `fate`."""
-    world.now.fate = fate
+    """The next runs to start have workers that do `fate`."""
+    world.coming.fate = fate
+
+
+@event(4, one_of(*STAGES))
+def run_dies(world: World, stage: Stage) -> None:
+    """The next runs to start are killed at `stage` of their own work, an agent at work outliving its run."""
+    world.coming.fate = "dies"
+    world.coming.dies_at = stage
+
+
+@event(3)
+def sandboxed(world: World) -> None:
+    """The workers of the next runs to start commit into their run's own object directory."""
+    world.coming.sandboxed = world.sandboxed = True
+
+
+@event(1)
+def untidy(world: World) -> None:
+    """The workers of the next runs to start leave their slots so canopy cannot tidy them."""
+    world.coming.untidy = True
+
+
+@event(1)
+def puts_right(world: World) -> None:
+    """The operator puts every slot canopy kept right, so the next tick can tidy and return it."""
+    world.put_slots_right()
 
 
 @event(5, one_of("greedy", "greedy", "idle", "fails", "silent"))
@@ -211,6 +241,13 @@ def finishes(world: World) -> None:
         world.slow[pid] = world.steps
 
 
+@event(1.5, numbers(4))
+def kills(world: World, index: int) -> None:
+    """The machine kills a run held at work, as it does when it runs out of memory; its agent goes on."""
+    if world.slow:
+        world.kill(world.runner.children[sorted(world.slow)[index % len(world.slow)]])
+
+
 # What goes wrong
 
 
@@ -226,10 +263,19 @@ def disk_low(world: World) -> None:
     world.now.disk_low = True
 
 
-@event(3, one_of("gc", "reconcile", "connectors", "state", "overseer", "spawn", "spawn"))
+@event(4, one_of(*deaths.TICK))
 def tick_dies(world: World, where: DiesAt) -> None:
-    """This step's tick is killed `where`: at a step of `tick.Step` by name, or `spawn`."""
-    world.now.dies_at = where
+    """This step's tick is killed `where` (`deaths.DiesAt`); for one of `ENDING`, the next to end a dead run is."""
+    if where in deaths.ENDING:
+        world.ending = where
+    else:
+        world.now.dies_at = where
+
+
+@event(1)
+def interrupted(world: World) -> None:
+    """The operator aborts this step's tick with a second Ctrl-C just after its main thread started a run."""
+    world.now.dies_at = "interrupt"
 
 
 @event(1.5, one_of(-90, -5, 45, 600, 2880, 20160))
@@ -253,11 +299,23 @@ def resumes(world: World) -> None:
     world.operator("resume")
 
 
-@event(1, numbers(12))
-def stops(world: World, index: int) -> None:
-    """The operator stops a ticket's work."""
+@event(1, lambda rng: (rng.randrange(12), rng.choice(("", "--wrap-up"))))
+def stops(world: World, index: int, how: str = "") -> None:
+    """The operator stops a ticket's work, its run left to finish or asked to wrap up."""
     if ticket := world.ticket(index):
-        world.operator("stop", ticket.key)
+        world.operator("stop", ticket.key, *([how] if how else []))
+
+
+@event(3, lambda rng: (rng.randrange(4), rng.choice(deaths.STOP)))
+def ends(world: World, index: int, dies_at: DiesAt = "") -> None:
+    """The operator ends a running run now, its ticket started in canopy first, as only such a ticket can be stopped.
+
+    The command itself is killed at `dies_at`, if given (`deaths.DiesAt`).
+    """
+    if running := world.running():
+        key = running[index % len(running)]
+        world.operator("start", key)
+        world.operator("stop", key, "--now", dies_at=dies_at or None)
 
 
 @event(1, numbers(12))
@@ -272,6 +330,11 @@ def restarts(world: World, index: int) -> None:
 
 @event(0)
 def calms(world: World) -> None:
-    """The loop is resumed, and a ticket is filed that nothing is wrong with, however many there are."""
+    """The loop is resumed, the kept slots put right, and a ticket filed that nothing is wrong with, over any limit.
+
+    No run that starts from now on is to go wrong, as an event may have asked of the next ones.
+    """
+    world.coming = type(world.coming)()
     world.operator("resume")
+    world.put_slots_right()
     world.last_filed = world.file_ticket(over=True)

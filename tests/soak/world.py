@@ -29,9 +29,9 @@ from unittest import mock
 
 from canopy.cli.main import main
 from canopy.core import context, db, pause
-from canopy.core.vocab import ResumeReason, RunKind
+from canopy.core.vocab import ResumeReason, RunKind, RunStatus
 from canopy.infra import logs, procs
-from canopy.loop import spawns, tick
+from canopy.loop import spawns
 from canopy.runtime.implementation import Version
 from tests.canopy.helpers import (
     LABEL,
@@ -45,23 +45,52 @@ from tests.canopy.helpers import (
     worker_does,
 )
 from tests.canopy.scenario_helpers import asks, dispatches, fails, pushes
-from tests.conftest import HERMETIC_GIT, SHARED_TOML, CanopyEnv, GitPool, Journals, git, pool_state, user_toml
-from tests.soak import events
+from tests.conftest import (
+    HERMETIC_GIT,
+    RECORDED_ENV_PREFIXES,
+    SHARED_TOML,
+    CanopyEnv,
+    GitPool,
+    Journals,
+    git,
+    pool_state,
+    user_toml,
+)
+from tests.soak import deaths, detached, events
 from tests.soak.clock import Clock
 from tests.soak.events import REPLIER, Step
-from tests.soak.inline import FAKES_DIR, FIRST_PID, Died, InlineRunner, canopy_args
+from tests.soak.inline import FAKES_DIR, FIRST_PID, Died, InlineRunner, Proc, canopy_args
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
+    from tests.soak.deaths import DiesAt
+    from tests.soak.detached import Stage
 
 #: The repository every ticket is worked in.
 REPO: Final = "repo"
 #: What the next runs' workers do, by name: see `World._script`.
-type Fate = Literal["pushes", "fails", "asks", "silent", "times_out", "crashes", "dies", "slow"]
+type Fate = Literal["pushes", "forgets", "fails", "asks", "silent", "times_out", "crashes", "dies", "slow", "waits"]
 #: How the overseer plays a tick it is run in, by name: see `World._overseer`.
 type Overseer = Literal["sane", "greedy", "idle", "fails", "silent"]
-#: Where a tick dies, by name: a step of `tick.Step`, or `spawn`, just after it started its first detached run.
-type DiesAt = str
+#: Notes the commit a worker just made, in a file named for its run in the directory given: `work_reached_origin` asks
+#: for each once its run is done.
+NOTE_COMMIT: Final = 'git rev-parse HEAD >> "$1/$CANOPY_RUN_ID"'
+#: Leaves a slot as a sandboxed worker killed inside a git command would: an object in the run's own directory, and the
+#: index's lock, so the git that would move the slot off those objects fails.
+UNTIDY: Final = 'touch "$CANOPY_GIT_OBJECTS/left" "$(git rev-parse --absolute-git-dir)/index.lock"'
+#: Runs a git command as a sandbox has a worker's git run: what it writes goes to the run's own object directory. The
+#: clone's shared refs are read-only there, so they stay as they were, and a push moves no tracking ref.
+SANDBOXED: Final = """
+export GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --absolute-git-dir)/objects"
+export GIT_OBJECT_DIRECTORY="$CANOPY_GIT_OBJECTS"
+shared=refs/remotes/origin/agent
+had=$(git for-each-ref --format='update %(refname) %(objectname)' $shared)
+"$@"
+code=$?
+git for-each-ref --format='delete %(refname)' $shared | git update-ref --stdin
+[ -z "$had" ] || echo "$had" | git update-ref --stdin
+exit $code
+"""
 
 
 @dataclass
@@ -116,11 +145,23 @@ class Settings:
 
 
 @dataclass
+class Runs:
+    """What the next runs do, all those one tick starts: set by events, and spent once a tick has started any."""
+
+    #: What their workers do.
+    fate: Fate = "pushes"
+    #: The stage each is killed at, when their fate is `dies`.
+    dies_at: Stage = "working"
+    #: Whether their workers' commits go to their run's own object directory, as a sandbox has them.
+    sandboxed: bool = False
+    #: Whether their workers leave their slots so canopy cannot tidy them (`UNTIDY`).
+    untidy: bool = False
+
+
+@dataclass
 class Now:
     """What one step's events set, for that step alone (`events.py`)."""
 
-    #: What the workers of the runs its tick starts do.
-    fate: Fate = "pushes"
     #: How the overseer plays its tick, if the tick runs one.
     overseer: Overseer = "sane"
     #: Whether its tick starts no run its overseer asks for until the overseer's run has ended.
@@ -150,10 +191,28 @@ class World:
     story: list[str] = field(default_factory=list)
     #: Each tick as it ended, in order.
     ticks: list[Ticked] = field(default_factory=list)
-    #: Detached runs held at work, by pid, and the step each goes on at.
+    #: Detached runs held at work, or not yet scheduled by the machine, by pid, and the step each goes on at.
     slow: dict[int, int] = field(default_factory=dict)
+    #: The run of each worker's agent at work now, by the agent's pid. An agent outlives a killed `_run`.
+    agents: dict[int, int] = field(default_factory=dict)
+    #: The runs whose end was cut short once their rows were closed: what they left goes with the next tick.
+    cut: set[int] = field(default_factory=set)
+    #: The lease of each slot a run left so it cannot be tidied, by the slot's path, until the operator puts it right.
+    untidied: dict[str, str] = field(default_factory=dict)
+    #: Whether a worker's git has ever written to its run's own object directory.
+    sandboxed: bool = False
+    #: Each run that has ended, as its row was first seen closed.
+    ended: dict[int, tuple[object, ...]] = field(default_factory=dict)
+    #: Each cursor the last tick moved: its ticket's key, its name, and what it was and is.
+    moved: list[tuple[str, str, object, object]] = field(default_factory=list)
+    #: Whether the start of a run going on now is the tick's own thread's, which no interrupt reaches.
+    on_watch: bool = False
     #: What this step's events set, for this step alone.
     now: Now = field(default_factory=Now)
+    #: What the events so far have set for the next runs.
+    coming: Runs = field(default_factory=Runs)
+    #: Which of `deaths.ENDING` the next tick to end a dead run is killed at; None for none.
+    ending: DiesAt | None = None
     #: The ticket filed once everything is well again, which the loop must then take up (`events.calms`).
     last_filed: str | None = None
     _conn: sqlite3.Connection | None = None
@@ -175,14 +234,20 @@ class World:
         """The workspace's state directory."""
         return self.env.state_dir
 
-    def operator(self, *args: str) -> tuple[int, str]:
-        """Run `canopy ARGS` as the operator, here. Returns its exit code and what it printed."""
+    def operator(self, *args: str, dies_at: DiesAt | None = None) -> tuple[int | None, str]:
+        """Run `canopy ARGS` as the operator, here, killed at `dies_at` if given.
+
+        Returns:
+            Its exit code, None if it was killed, and what it printed.
+        """
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), deaths.dying(self, dies_at):
             try:
-                code = main(list(args), runner=self.runner)
+                code: int | None = main(list(args), runner=self.runner)
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else 1
+            except Died:
+                code = None
         return code, out.getvalue()
 
     # A step
@@ -200,8 +265,11 @@ class World:
         for event in step.events:
             events.happens(self, event)
         self._publish()
+        cursors = self._cursors()
         ticked = self._tick()
         self.ticks.append(ticked)
+        moved = self._cursors()
+        self.moved = [(*at, cursors.get(at), now) for at, now in moved.items() if now != cursors.get(at)]
         between()
         ran = self._run_detached()
         self._adopt()
@@ -225,8 +293,7 @@ class World:
             if self.now.disk_low:
                 usage = shutil.disk_usage(self.state_dir)._replace(free=1024)
                 stack.enter_context(mock.patch.object(shutil, "disk_usage", return_value=usage))
-            if self.now.dies_at is not None:
-                stack.enter_context(self._dying(self.now.dies_at))
+            stack.enter_context(deaths.dying(self, self.now.dies_at or self.ending))
             out = io.StringIO()
             stack.enter_context(contextlib.redirect_stdout(out))
             stack.enter_context(contextlib.redirect_stderr(out))
@@ -234,6 +301,8 @@ class World:
                 main(["tick"], runner=self.runner)
             except Died as e:
                 died = str(e)
+        if "Aborted!" in out.getvalue():
+            died = "interrupted"
         after = self._last_tick()
         seconds = time.monotonic() - began
         if after is None or (before is not None and after["id"] == before["id"]):
@@ -244,28 +313,16 @@ class World:
         found: sqlite3.Row | None = self.conn.execute("SELECT * FROM ticks ORDER BY id DESC LIMIT 1").fetchone()
         return found
 
-    @contextlib.contextmanager
-    def _dying(self, where: DiesAt) -> Generator[None]:
-        """Until the block ends, the tick is killed `where`: nothing it had left to do runs but its `finally`s."""
-        assert where in set(tick.Step), f"no step of a tick is named {where}"
-        real_step = tick._step  # noqa: SLF001  (the one seam every step of a tick goes through)
-        real_spawn = self.runner.spawn
-
-        @contextlib.contextmanager
-        def step(name: tick.Step) -> Generator[object]:
-            if str(name) == where:
-                raise Died(f"at {where}")
-            with real_step(name) as span:
-                yield span
-
-        def spawn(args: Sequence[str], *, cwd: Path, log_path: Path) -> int:
-            pid = real_spawn(args, cwd=cwd, log_path=log_path)
-            if where == "spawn":
-                raise Died("after a spawn")
-            return pid
-
-        with mock.patch.object(tick, "_step", step), mock.patch.object(self.runner, "spawn", spawn):
-            yield
+    def _cursors(self) -> dict[tuple[str, str], object]:
+        """Every cursor the journal holds, by its ticket's key and its name."""
+        found: dict[tuple[str, str], object] = {}
+        for key, comment, message in self.conn.execute("SELECT key, comment_cursor, last_message_id FROM tickets"):
+            found |= {(key, "comment"): comment, (key, "message"): message}
+        for key, repo, review, ci in self.conn.execute(
+            "SELECT ticket_key, repo, review_cursor, ci_cursor FROM ticket_units",
+        ):
+            found |= {(key, f"{repo} review"): review, (key, f"{repo} ci"): ci}
+        return {at: cursor for at, cursor in found.items() if cursor is not None}
 
     def _starts_asked(self) -> None:
         """Start the runs the overseer has asked for so far, as the tick's own thread does while the overseer runs."""
@@ -276,7 +333,11 @@ class World:
         # The tick's process does it, not the agent whose environment this is.
         with contextlib.closing(conn), mock.patch.dict(os.environ):
             os.environ.pop("CANOPY_TICK_ID", None)
-            watch._start_asked(replace(watch.ctx, conn=conn))  # noqa: SLF001
+            self.on_watch = True
+            try:
+                watch._start_asked(replace(watch.ctx, conn=conn))  # noqa: SLF001
+            finally:
+                self.on_watch = False
 
     # The agents
 
@@ -294,7 +355,7 @@ class World:
         title = next((a.removeprefix("--title=") for a in argv if a.startswith("--title=")), "")
         key = title.split()[0] if title.split() else "PROJ-0"
         number = key.rpartition("-")[2]
-        match self.now.fate:
+        match self.coming.fate:
             case "fails":
                 script = fails()
             case "asks":
@@ -303,13 +364,24 @@ class World:
                 script = worker_does(result="not json")
             case "times_out":
                 return procs.Result(tuple(argv), -9, "fake agent: starting\n", "", timed_out=True)
-            case "dies":
-                raise Died("its worker's run was killed")
             case _:
                 url = f"https://github.com/acme/{REPO}/pull/{number}"
                 script = pushes(prs={REPO: url}).for_ticket(key)
+        settings = dict(script.settings)
+        commands: list[list[str]] = json.loads(settings.get("COMMANDS", "[]"))
+        if commands:
+            commits, *pushing = commands
+            self.made.mkdir(exist_ok=True)
+            # One that forgets to push leaves it to canopy (DESIGN §8, the checkpoint invariant).
+            noted = ["sh", "-c", NOTE_COMMIT, "sh", str(self.made)]
+            commands = [commits, noted, *([] if self.coming.fate == "forgets" else pushing)]
+        if self.coming.sandboxed:
+            commands = [["sh", "-c", SANDBOXED, "sh", *command] for command in commands]
+        if self.coming.untidy:
+            commands.append(["sh", "-c", UNTIDY])
+        settings["COMMANDS"] = json.dumps(commands)
         prefix = "FAKE_WORKER_PRIVATE_" if "private" in argv[argv.index("--agent") + 1] else "FAKE_WORKER_"
-        return {f"{prefix}{name}": value for name, value in script.settings.items()}
+        return {f"{prefix}{name}": value for name, value in settings.items()}
 
     def _overseer_script(self, prompt: str) -> Mapping[str, str]:
         """The overseer's script for the tick whose state block `prompt` carries, as this step's overseer plays."""
@@ -341,27 +413,98 @@ class World:
     def _run_detached(self) -> str:
         """Run, hold, or kill each detached run that is due. Returns what became of them, for the story."""
         told: list[str] = []
-        for proc in list(self.runner.pending):
-            if proc.pid in self.slow:
-                if self.slow[proc.pid] > self.steps:
-                    continue
-                del self.slow[proc.pid]
-                fate: Fate = "pushes"
-            else:
-                fate = self.now.fate
+        started = False
+        for proc in [p for p in self.runner.children.values() if p.alive]:
             what = " ".join(canopy_args(proc.args))
-            if fate == "slow":
-                self.slow[proc.pid] = self.steps + 3
-                told.append(f"{what} held")
-            elif fate == "crashes":
-                self.runner.kill(proc)
-                told.append(f"{what} killed")
-            else:
-                self.now.fate, kept = fate, self.now.fate
-                code = self.runner.execute(proc)
-                self.now.fate = kept
-                told.append(f"{what} {'died' if code is None else f'exits {code}'} ({fate})")
+            if proc.pid in self.slow:
+                if self.slow[proc.pid] <= self.steps:
+                    told.append(f"{what} {self._goes_on(proc)}")
+                continue
+            told.append(f"{what} {self._plays_out(proc)}")
+            started = True
+        if started:
+            self.coming = Runs()
+        self._note_untidied()
         return f"; {', '.join(told)}" if told else ""
+
+    def _plays_out(self, proc: Proc) -> str:
+        """What becomes of the detached run `proc`, just started, as this step has it. Returns it, for the story."""
+        fate = self.coming.fate
+        match fate:
+            case "crashes":
+                self.runner.kill(proc)
+                became = "killed"
+            case "waits":
+                self.slow[proc.pid] = self.steps + 3
+                became = "not scheduled yet"
+            case "slow":
+                became = "ended before its agent started"
+                if self._reaches(proc, "working"):
+                    self.slow[proc.pid] = self.steps + 3
+                    became = "held at work"
+            case "dies":
+                at = self.coming.dies_at
+                became = f"ended and was never {at}"
+                if self._reaches(proc, at):
+                    self.kill(proc)
+                    became = f"killed once {at}"
+                    if at == "closed":
+                        self.cut.add(int(proc.log_path.stem))
+            case _:
+                became = f"exits {self.runner.execute(proc)} ({fate})"
+        return became
+
+    def _note_untidied(self) -> None:
+        """Note each slot a worker left locked (`UNTIDY`), with the lease of the run that left it so."""
+        for slot in self.pool.slots:
+            if (slot / ".git" / "index.lock").exists() and str(slot) not in self.untidied:
+                query = "SELECT lease_id FROM run_slots WHERE slot_path = ? ORDER BY run_id DESC LIMIT 1"
+                [lease_id] = self.conn.execute(query, (str(slot),)).fetchone()
+                self.untidied[str(slot)] = lease_id
+
+    def put_slots_right(self) -> None:
+        """Take away what keeps canopy from tidying each slot noted as left so."""
+        for slot in self.untidied:
+            (Path(slot) / ".git" / "index.lock").unlink()
+        self.untidied.clear()
+
+    @property
+    def made(self) -> Path:
+        """The directory of the commits workers made, a file for each run (`NOTE_COMMIT`)."""
+        return self.tmp / "made"
+
+    def _reaches(self, proc: Proc, stage: Stage) -> bool:
+        """Run `proc` up to `stage` and hold it there. Returns whether it got there, its agent at work if so."""
+        if self._conn is not None:
+            # SQLite's connections do not survive a fork; the next read opens another.
+            self._conn.close()
+            self._conn = None
+        if not detached.start(self.runner, proc, stage, self.clock):
+            return False
+        if stage == "working":
+            found = self.conn.execute("SELECT id, worker_pid FROM runs WHERE pid = ?", (proc.pid,)).fetchone()
+            assert found is not None, "an agent is at work for a run whose process never claimed it"
+            # Without it nothing could end the agent once its run is gone, and no invariant would know of it.
+            assert found["worker_pid"] is not None, f"run {found['id']} has an agent at work, and no pid of it"
+            self.agents[found["worker_pid"]] = found["id"]
+        return True
+
+    def _goes_on(self, proc: Proc) -> str:
+        """Let the held run `proc` go on to its end. Returns how it ended, for the story."""
+        del self.slow[proc.pid]
+        if proc.stopped is None:
+            kept, self.coming = self.coming, Runs()
+            code = self.runner.execute(proc)
+            self.coming = kept
+            return f"starts at last, and exits {code}"
+        code = detached.goes_on(proc, self.clock)
+        self.agents = {pid: run for pid, run in self.agents.items() if run != int(proc.log_path.stem)}
+        return f"goes on, and exits {code}"
+
+    def kill(self, proc: Proc) -> None:
+        """Kill the detached run `proc` where it is. Its agent, if it is at work, goes on."""
+        self.runner.kill(proc)
+        self.slow.pop(proc.pid, None)
 
     # The world outside, written for the fakes
 
@@ -433,6 +576,11 @@ class World:
         ticket = self.ticket(index)
         return ticket.pr if ticket is not None and ticket.pr is not None and ticket.pr.state == "open" else None
 
+    def running(self) -> list[str]:
+        """The tickets with a run the journal holds as running, by key, the oldest run's first."""
+        query = "SELECT ticket_key FROM runs WHERE status = ? ORDER BY id"
+        return [str(row["ticket_key"]) for row in self.conn.execute(query, (RunStatus.RUNNING,))]
+
     def raised(self) -> list[dict[str, Any]]:
         """Each line canopy logged with a traceback since this was last asked: what it raised, and went on from."""
         log = self.state_dir / logs.LOG_FILE_NAME
@@ -455,16 +603,17 @@ class World:
         return db.format_time(self.clock.now())
 
     def _kill_group(self, pgid: int, *, timed_out: bool = False) -> bool:
-        """`procs.kill_group` for a world whose processes are not real: a detached run it holds dies; no other does."""
+        """`procs.kill_group` for a world whose pids are not real: a detached run it holds dies, or a run's agent."""
         del timed_out
         proc = self.runner.children.get(pgid)
         if proc is not None and proc.alive:
-            self.runner.kill(proc)
-            self.slow.pop(pgid, None)
+            self.kill(proc)
             return True
-        return False
+        return self.agents.pop(pgid, None) is not None
 
     def _alive(self, pid: int) -> bool:
+        if pid in self.agents:
+            return True
         proc = self.runner.children.get(pid)
         return proc.alive if proc is not None else pid < FIRST_PID and _REAL_ALIVE(pid)
 
@@ -541,7 +690,9 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
     clock = Clock()
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.dict(os.environ, variables))
-        os.environ.pop("CANOPY_TICK_ID", None)
+        # As the tests' own fixture does: `make soak` may itself run in a canopy worker, whose variables name its run.
+        for name in [k for k in os.environ if k.startswith(RECORDED_ENV_PREFIXES)]:
+            os.environ.pop(name)
         stack.enter_context(contextlib.chdir(root))
         titled_workers(env)
         titled_overseer(env)
