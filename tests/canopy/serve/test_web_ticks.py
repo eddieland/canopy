@@ -16,7 +16,7 @@ from canopy.loop import attention
 from canopy.runtime.report import ModelUse, SessionPage, SessionSpend
 from canopy.serve import tick_views
 from canopy.serve.backend import Backend
-from canopy.serve.mock import T0, history
+from canopy.serve.mock import T0, history, insights
 from tests.canopy.helpers import present, worker_ran
 from tests.canopy.web_helpers import client, signed_in_client
 
@@ -27,10 +27,10 @@ def test_the_ticks_list_is_the_latest_newest_first_with_how_many_decisions_each(
     assert (latest["id"], latest["status"], latest["dry_run"], latest["decisions"]) == (2, "ok", False, 5)
     assert (latest["session_id"], latest["cost_usd"], latest["summary"]) == ("ses_tick2", 0.31, "mock tick")
     assert latest["canopy_version"] == "0.3.1"
-    # Tick 1 also records the history's `done` decisions, which no older tick can.
+    # Tick 1 also records the history's and the small tickets' `done` decisions, which no older tick can.
     assert (first["id"], first["decisions"], first["summary"]) == (
         1,
-        5 + len(history.TICKETS),
+        5 + len(history.TICKETS) + len(insights.TICKETS),
         "dispatched 2, waiting on 1:\n- ABC-099 implement\n- ABC-103 implement",
     )
     # The header's tick carries the count too, so the stream sends it again as a running tick records decisions.
@@ -66,7 +66,7 @@ def test_a_tick_page_is_what_canopy_decisions_prints(backend: Backend) -> None:
 
     first = c.get("/api/ticks/1").json()["decisions"]
     assert [d["subject"] for d in first[:5]] == ["ABC-102", "ABC-100 (web)", "ABC-099 (web)", "chore:deps", "api"]
-    assert [d["action"] for d in first[5:]] == ["done"] * len(history.TICKETS)
+    assert [d["action"] for d in first[5:]] == ["done"] * (len(history.TICKETS) + len(insights.TICKETS))
 
 
 def test_a_tick_page_names_the_ticks_either_side_dry_runs_included_and_steps_over_a_gap(ctx: Context) -> None:
@@ -329,7 +329,7 @@ def test_the_spend_breakdown_is_what_canopy_spend_prints_over_the_mock_journal(b
     assert today == found["totals"]
     with backend.open() as ctx:
         # Everything the mock journal holds but its months before T0, beside the sessions outside canopy.
-        before = sum(r.cost_usd for t in history.TICKETS for r in t.runs)
+        before = sum(r.cost_usd for t in history.TICKETS for r in t.runs) + sum(t.cost_usd for t in insights.TICKETS)
         assert today["total"] - today["outside"] + before == pytest.approx(db.spent_ever(ctx.conn))
     groups = {g["group"]: (g["ticks"], g["cost_usd"]) for g in found["ticks"]}
     assert (groups["idle"], groups["busy"], groups["hand_run"]) == ((1, 0.31), (1, 0.28), (0, None))
@@ -390,12 +390,12 @@ def test_a_tickets_spend_by_model_is_its_own_runs_beside_the_workspaces(backend:
     # Its workers' and reviews' runs alone, each beside the workspace's runs of its kind on its model.
     assert [(m["kind"], m["model"], m["unread"], m["runs"], m["workspace_runs"]) for m in found["models"]] == [
         ("workers", "anthropic/claude-opus-4-1", False, 1, 1),
-        ("workers", "anthropic/claude-sonnet-4-5", False, 1, 6),
+        ("workers", "anthropic/claude-sonnet-4-5", False, 1, 39),
         ("workers", None, True, 1, 5),
         ("workers", None, False, 2, 10),
         ("reviews", "openai/gpt-5", False, 2, 4),
     ]
-    assert (found["models"][1]["cost_usd"], found["models"][1]["workspace_cost_usd"]) == (0.66, pytest.approx(10.16))
+    assert (found["models"][1]["cost_usd"], found["models"][1]["workspace_cost_usd"]) == (0.66, pytest.approx(22.13))
     # Every other figure is the workspace's still, and the workspace's own rows have nothing beside them.
     assert (found["totals"], found["tickets"]) == (workspace["totals"], workspace["tickets"])
     assert {m["workspace_runs"] for m in workspace["models"]} == {None}

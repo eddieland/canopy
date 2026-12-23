@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import db
+from canopy.core import db, recorded_runs
 from canopy.core.context import Context
 from canopy.core.vocab import ResumeReason, RunKind, RunStatus
 from canopy.infra import procs
@@ -290,6 +290,33 @@ def test_spawn_failure_returns_the_slot_and_closes_the_run(
         assert run.status == "crashed"
         assert json.loads(present(run.result_json)) == {"harness": "could not start the worker: no processes left"}
         assert all(s["status"] == "available" for s in pool(treehouse_state))
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), sqlite3.OperationalError("database is locked")])
+def test_a_run_whose_process_started_keeps_its_slot_whatever_is_raised_after(
+    canopy_env: CanopyEnv,
+    git_pool: GitPool,
+    treehouse_state: Path,
+    conn: sqlite3.Connection,
+    error: BaseException,
+) -> None:
+    """A second Ctrl-C, or a journal that fails, just after the spawn: no other ticket is leased the live run's slot."""
+    tracker_holds(conn, "PROJ-1", "PROJ-2")
+    with in_tick(conn):
+        runner = InlineRunner()
+        assert not overseer_calls(dispatches("PROJ-1"), runner=runner).error
+        with mock.patch.object(db, "claim_run", autospec=True, side_effect=error), pytest.raises(type(error)):
+            tick_starts(runner)
+        assert runner.spawned == [(sys.executable, "-m", "canopy", "_run", "1")]
+        assert present(db.get_run(conn, 1)).status == "running"
+        held = slot_of(conn, 1)
+        assert [s["lease_id"] for s in pool(treehouse_state) if s["status"] == "leased"] == [held.lease_id]
+    recorded_runs.close_unstarted(conn)  # as the next tick does first
+    with in_tick(conn):
+        said = overseer_calls(dispatches("PROJ-2"), runner=runner)
+        assert not said.error, said.text
+        tick_starts(runner)
+        assert slot_of(conn, 2).slot_path != held.slot_path
 
 
 def test_dry_run_still_starts_nothing(canopy_env: CanopyEnv, treehouse_state: Path, conn: sqlite3.Connection) -> None:

@@ -4,7 +4,11 @@ Reads only.
 """
 
 import json
+import sqlite3
 from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from typing import Final
+from unittest import mock
 
 import pytest
 
@@ -25,7 +29,7 @@ from canopy.runs import tasks
 from canopy.runtime.report import SessionPage, SessionSpend
 from canopy.serve import monthly
 from canopy.serve.backend import Backend
-from canopy.serve.mock import T0, history
+from canopy.serve.mock import T0, history, insights
 from tests.canopy.helpers import (
     answered,
     check_ran,
@@ -42,6 +46,9 @@ from tests.canopy.helpers import (
 )
 from tests.canopy.web_helpers import client, signed_in_client
 from tests.conftest import REPO_NAME, CanopyEnv
+
+#: The most parameters a statement takes in the test that stands in for a journal past SQLite's own limit.
+PARAMETERS: Final = 40
 
 
 def test_the_monthly_report_reads_local_months_oldest_first(backend: Backend) -> None:
@@ -66,8 +73,11 @@ def test_the_monthly_report_reads_local_months_oldest_first(backend: Backend) ->
     # The months before hold the history's worker runs and the tickets they landed, the latest first.
     august = found[0]
     assert [k["kind"] for k in august["kinds"] if k["runs"]] == ["workers"]
-    landed = [t for t in history.TICKETS if t.done_at.month == 8 and not t.closed]
-    assert [t["key"] for t in august["landed"]] == [t.key for t in reversed(landed)]
+    landed = [(t.done_at, t.key) for t in history.TICKETS if not t.closed]
+    landed += [(datetime.fromisoformat(t.done_at), t.key) for t in insights.TICKETS]
+    assert [t["key"] for t in august["landed"]] == [
+        key for done_at, key in sorted(landed, reverse=True) if done_at.month == 8
+    ]
     # The mock's reader kept none of GitHub's times, so each figure is its proxy's.
     assert {(t["merged_at"], t["awaiting_review_at"]) for t in august["landed"]} == {(None, None)}
     year = c.get("/api/reports/monthly").json()["months"]
@@ -584,3 +594,22 @@ def test_the_ci_report_reads_reruns_heads_by_day_and_time_to_green(canopy_env: C
     )
     assert found["median_hours_to_green"] == pytest.approx(12.5)
     assert [(f["run_id"], f["hours_to_green"]) for f in found["fixes"]] == [(fix, pytest.approx(24))]
+
+
+@pytest.mark.parametrize("path", ["reviews?days=366", "plans?days=366", "monthly?months=12"])
+def test_a_report_binds_no_parameter_for_each_row_it_reads(backend: Backend, path: str) -> None:
+    """A statement takes only so many parameters, 32,766 as SQLite is built, and years of runs are more than that."""
+    with backend.open() as ctx:
+        for n in range(PARAMETERS):
+            # On a planned ticket whose PR a run named, for feedback no plan covers.
+            worker_ran(ctx.conn, RunKind.RESUME, earlier(T0, 0, 1 + n), key="ABC-085", reasons=[ResumeReason.REVIEW])
+    read = client(None, backend).get(f"/api/reports/{path}").json()
+    connect = db.connect
+
+    def limited(journal: Path) -> sqlite3.Connection:
+        conn = connect(journal)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, PARAMETERS)
+        return conn
+
+    with mock.patch.object(db, "connect", autospec=True, side_effect=limited):
+        assert client(None, backend).get(f"/api/reports/{path}").json() == read

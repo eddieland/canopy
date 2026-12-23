@@ -425,7 +425,11 @@ def _window(
         .order_by("created_at DESC, id DESC")
         .all(conn)
     )
-    plan_prs = records.select(records.FeedbackPlanPr).where_in("plan_id", [p.id for p in plans]).all(conn)
+    plan_prs = (
+        records.select(records.FeedbackPlanPr)
+        .where("plan_id IN (SELECT value FROM json_each(?))", json.dumps([p.id for p in plans]))
+        .all(conn)
+    )
     plan_runs = _plan_runs(conn, plans)
     review_runs = _review_runs(conn, since, until)
     dismissals = _dismissals(conn, since, until)
@@ -445,25 +449,26 @@ def _window(
     for found in gone_ahead.values():
         found.sort(key=lambda a: db.parse_time(a.at))
     answering = [u for u in unplanned if _within(u.run.started_at, since, until)]
+    read = {row.pr_url for row in plan_prs} | {url for u in answering for url in u.prs}
     checks: dict[str, list[records.ObservedCheckRun]] = {}
     for run in (
         records.select(records.ObservedCheckRun)
-        .where_in("pr_url", sorted({row.pr_url for row in plan_prs} | {url for u in answering for url in u.prs}))
+        .where("pr_url IN (SELECT value FROM json_each(?))", json.dumps(sorted(read)))
         .order_by("observed_at, run_id")
         .all(conn)
     ):
         checks.setdefault(run.pr_url, []).append(run)
     reads = _Reads(said=said, gone_ahead=gone_ahead, checks=checks)
-    rounds = [_round(p, read_by.get(p.id, []), plan_runs, reads) for p in plans]
-    rounds += [_unplanned_round(u, reads) for u in answering]
+    rounds = [*_rounds(plans, read_by, plan_runs, reads), *(_unplanned_round(u, reads) for u in answering)]
     rounds.sort(key=lambda r: (db.parse_time(r.created_at), r.run_id), reverse=True)
+    of_pr = _by_pr(rounds)
     prs = [
         _pr(
             tracked[url],
             pr,
             said.get(url, []),
             in_window.get(url, []),
-            [r for r in rounds if url in r.prs],
+            of_pr.get(url, []),
             gone_ahead=gone_ahead.get(url, []),
         )
         for url, pr in observed.items()
@@ -502,6 +507,15 @@ def _window(
 
 def _within(stamp: str | None, since: str, until: str) -> bool:
     return stamp is not None and since <= db.format_time(db.parse_time(stamp)) < until
+
+
+# The rounds that read each PR, by its URL, in the order of `rounds`.
+def _by_pr(rounds: Iterable[Round]) -> dict[str, list[Round]]:
+    found: dict[str, list[Round]] = {}
+    for r in rounds:
+        for url in set(r.prs):
+            found.setdefault(url, []).append(r)
+    return found
 
 
 # Whether a PR saw something in the window: a run that named it, feedback, becoming ready, a review asked, or a merge.
@@ -561,11 +575,13 @@ def _reviewers(prs: Mapping[str, ReviewedPr], said: Mapping[str, Sequence[pr_fee
     found: list[Reviewer] = []
     for author, theirs in by_author.items():
         judged = [f for f in theirs if f.judged]
-        reviewed = sorted({f.pr_url for f in judged})
+        by_pr: dict[str, list[pr_feedback.Feedback]] = {}
+        for f in judged:
+            by_pr.setdefault(f.pr_url, []).append(f)
         waits: list[timedelta] = []
-        for url in reviewed:
+        for url, on_pr in sorted(by_pr.items()):
             start = prs[url].waiting_since
-            first = None if start is None else pr_feedback.first_review([f for f in judged if f.pr_url == url], start)
+            first = None if start is None else pr_feedback.first_review(on_pr, start)
             if start is not None and first is not None and first.created_at is not None:
                 waits.append(db.parse_time(first.created_at) - db.parse_time(start))
         found.append(
@@ -575,7 +591,7 @@ def _reviewers(prs: Mapping[str, ReviewedPr], said: Mapping[str, Sequence[pr_fee
                 changes_requested=sum(1 for f in judged if f.state is ReviewState.CHANGES_REQUESTED),
                 approved=sum(1 for f in judged if f.state is ReviewState.APPROVED),
                 comments=len(theirs) - len(judged),
-                prs=len(reviewed),
+                prs=len(by_pr),
                 median_wait=_median(waits),
             ),
         )
@@ -726,7 +742,12 @@ def _unplanned(
     )
     runs = records.fetch_all(conn, _Resume, query)
     leased: dict[int, set[str]] = {}
-    for slot in records.select(records.RunSlot).where_in("run_id", [r.id for r in runs]).all(conn):
+    # Every such run there ever was, which may be many: one parameter, not one each.
+    slots = records.select(records.RunSlot).where(
+        "run_id IN (SELECT value FROM json_each(?))",
+        json.dumps([r.id for r in runs]),
+    )
+    for slot in slots.all(conn):
         if slot.repo is not None:
             leased.setdefault(slot.run_id, set()).add(slot.repo)
     by_ticket: dict[str, list[tracked_prs.TrackedPr]] = {}
@@ -772,16 +793,33 @@ class _Reads:
     checks: Mapping[str, Sequence[records.ObservedCheckRun]]
 
 
+# Each plan's round, in the order of `plans`; `read` is the PRs each plan read, by its id.
+def _rounds(
+    plans: Iterable[records.FeedbackPlan],
+    read: Mapping[int, Sequence[records.FeedbackPlanPr]],
+    runs: Iterable[_PlanRun],
+    reads: _Reads,
+) -> list[Round]:
+    by_id = {r.id: r for r in runs}
+    named: dict[int, list[_PlanRun]] = {}
+    for run in by_id.values():
+        if run.feedback_plan_id is not None:
+            named.setdefault(run.feedback_plan_id, []).append(run)
+    return [_round(p, read.get(p.id, []), by_id, named.get(p.id, []), reads) for p in plans]
+
+
 def _round(
     plan: records.FeedbackPlan,
     prs: Sequence[records.FeedbackPlanPr],
-    runs: Sequence[_PlanRun],
+    runs: Mapping[int, _PlanRun],
+    named: Iterable[_PlanRun],
     reads: _Reads,
 ) -> Round:
-    resumes = [
-        r for r in runs if r.kind is RunKind.RESUME and (r.feedback_plan_id == plan.id or r.id == plan.spent_run_id)
-    ]
-    wrote = next((r for r in runs if r.id == plan.run_id), None)
+    # The runs that name the plan and the one that spent its approval, which may be one of them, by id.
+    spent = None if plan.spent_run_id is None else runs.get(plan.spent_run_id)
+    went = {r.id: r for r in (*named, *(() if spent is None else (spent,)))}
+    resumes = [r for _, r in sorted(went.items()) if r.kind is RunKind.RESUME]
+    wrote = None if plan.run_id is None else runs.get(plan.run_id)
     resume = next((r for r in resumes if r.id == plan.spent_run_id), resumes[0] if resumes else None)
     return Round(
         plan_id=plan.id,
