@@ -51,6 +51,11 @@ and `public-docs/`, which its site serves. The Hub's own repository, [getpaseo/h
 was read by its README alone, and the issues by their opening text. Nothing was run. The canopy comparisons are as of
 that date.
 
+Read again 2026-12-23, with other tools, in the [field report](field-report/README.md#paseo), which corrects three
+points below. Hub's unreleased main branch can wait for CI, loop a fixing agent up to a limit, and merge. Paseo shows
+cost per turn and session for some providers, though it stores no figure. Archiving now refuses to delete uncommitted
+work unless forced.
+
 ### What it is
 
 - **A daemon and its clients.** The daemon runs on the operator's machine, starts agent CLIs (Claude Code, Codex,

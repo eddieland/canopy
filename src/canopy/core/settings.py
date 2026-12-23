@@ -76,6 +76,22 @@ def settings(cfg: Config, origin: Mapping[str, Path], files: tuple[Path, Path, P
     return _settings(cfg, {name: layers[path] for name, path in origin.items()})
 
 
+def lists(key: str) -> bool:
+    """Whether `values` can hold `key`: a number, a switch, a choice, or one of `TEXT_LISTS`, a chore's of any name.
+
+    Returns:
+        False for text, a command, or a path, and for a key this release does not know.
+    """
+    if key in TEXT_LISTS:
+        return True
+    section, _, rest = key.partition(".")
+    if section in config.TABLE_SECTIONS:
+        field = config.Chore.model_fields.get(rest.rpartition(".")[2])
+        return "." in rest and field is not None and _kind(field.annotation) is not None
+    spec = config.SPECS.get(key)
+    return spec is not None and _kind(spec.field.annotation) is not None
+
+
 def values(cfg: Config) -> dict[str, Value]:
     """Return the value of each key `settings` shows, without the file that set it.
 

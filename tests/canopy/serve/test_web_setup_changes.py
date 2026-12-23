@@ -1,0 +1,92 @@
+"""Changes on the web (DESIGN §11): the API over the mock journal, and each figure against the runs it was read from."""
+
+from typing import Any, get_args
+
+import pytest
+
+from canopy.serve.backend import Backend
+from canopy.serve.mock.history import FIRST_SNAPSHOT, SNAPSHOT
+from canopy.serve.schema import setup_changes as schema
+from canopy.serve.setup_changes import WINDOWS, ChangeKind
+from tests.canopy.web_helpers import client
+
+
+def compared(backend: Backend, **params: str | int) -> dict[str, Any]:
+    """What the API answers for a comparison."""
+    response = client(None, backend).get("/api/reports/compare", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_the_api_s_words_are_the_log_s_own() -> None:
+    assert set(get_args(get_args(schema.SetupChangeKind.__value__)[0])) == {k.value for k in ChangeKind}
+
+
+def test_the_mock_s_log_has_a_change_of_each_kind(backend: Backend) -> None:
+    report = client(None, backend).get("/api/reports/changes").json()
+    assert report["total"] == len(report["changes"])
+    assert report["window"] == {"first": "2025-10-09", "last": "2026-10-08"}
+    settings, models, snapshot = report["changes"]
+    assert (settings["kind"], settings["tick_id"], settings["settings"][0]) == (
+        "settings",
+        2,
+        {"key": "capacity.max_workers", "before": "2", "after": "3"},
+    )
+    assert [s["key"] for s in models["settings"]] == ["runtime.models.overseer"]
+    assert (snapshot["kind"], snapshot["before"], snapshot["after"]) == ("definitions", FIRST_SNAPSHOT, SNAPSHOT)
+    assert {c["day"] for c in report["changes"]} == {"2026-10-08"}
+
+
+def test_a_day_compares_its_figures_and_what_else_changed_is_beside_them(backend: Backend) -> None:
+    month = compared(backend, at="2026-09-14", days=30)
+    assert (month["picked"], month["days_after"]) == (True, 25)
+    assert (month["before"], month["after"]) == (
+        {"first": "2026-08-15", "last": "2026-09-13"},
+        {"first": "2026-09-14", "last": "2026-10-08"},
+    )
+    [ended] = [f for f in month["figures"] if (f["metric"], f["kind"]) == ("failed", None)]
+    assert [(ended[s]["hits"], ended[s]["n"]) for s in ("before", "after")] == [(1, 30), (4, 37)]
+    assert {f["verdict"] for f in month["figures"]} == {"steady", "thin"}
+    assert "new_failure" not in {f["metric"] for f in month["figures"]}
+    assert month["total"] == len(month["changes"]) == 3
+
+
+def test_with_no_change_old_enough_it_opens_on_the_last_fortnight(backend: Backend) -> None:
+    """The mock's changes are of its last day, with no days since to compare."""
+    found = compared(backend)
+    assert (found["at"], found["picked"], found["days"], found["days_after"]) == ("2026-09-25", False, 14, 14)
+
+
+@pytest.mark.parametrize("days", WINDOWS)
+@pytest.mark.parametrize("at", ["2026-05-13", "2026-09-14", "2026-10-08"])
+def test_each_figure_opens_exactly_the_runs_it_counted(backend: Backend, at: str, days: int) -> None:
+    """Every share's hits and samples, and every median's runs, are the run explorer's total for the same search."""
+    c = client(None, backend)
+    report = compared(backend, at=at, days=days)
+    opened = 0
+    for figure in report["figures"]:
+        for name in ("before", "after"):
+            side = figure[name]
+            for behind, count in ((side["counted"], side["hits"]), (side["of"], side["n"])):
+                if behind is None:
+                    assert not count
+                    continue
+                if behind["ids"] is not None:
+                    search = {"ids": ",".join(map(str, behind["ids"]))}
+                else:
+                    search = {"from": report[name]["first"], "to": report[name]["last"]}
+                    search |= {"kind": ",".join(behind["kinds"])} if behind["kinds"] else {}
+                    search |= {"status": ",".join(behind["statuses"])} if behind["statuses"] else {}
+                total = c.get("/api/reports/runs", params=search).json()["total"]
+                assert total == behind["total"], (figure["metric"], figure["kind"], figure["reason"], name)
+                assert total >= count if side["hits"] is None else total == count
+                opened += 1
+    assert opened > 5
+
+
+def test_a_day_to_come_and_a_window_not_offered_are_refused(backend: Backend) -> None:
+    c = client(None, backend)
+    refused = c.get("/api/reports/compare", params={"at": "2026-10-09"})
+    assert (refused.status_code, refused.json()["detail"]) == (422, "at must be today or before")
+    for params in ({"days": 8}, {"at": "yesterday"}, {"at": "1999-12-31"}):
+        assert c.get("/api/reports/compare", params=params).status_code == 422
