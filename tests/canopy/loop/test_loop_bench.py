@@ -27,7 +27,8 @@ transcript. The one time the journal cannot hold is when a source's event happen
 changes the fake's state.
 
 What it cannot show is in the table's last lines (`LIMITS`): above all, canopy's own work does not scale, so at a
-small scale it weighs more against the fakes' waits than it does live.
+small scale it weighs more against the fakes' waits than it does live. The same queue at two scales tells the two
+apart: what a number grows by is the model's time, and what is left is canopy's own.
 
 Opt-in with `CANOPY_BENCH_LOOP=1`, since it measures and asserts nothing; `make bench-loop` sets it, and takes
 `RUNS` (3), `REPOS` (7), `TICKETS` (45), `PRS` (90), `SCALE` (0.01), and `EVENT` (`check`). The test beside it runs one
@@ -114,8 +115,8 @@ GIVE_UP_SECONDS: Final = 120.0
 LIMITS: Final = (
     (
         "canopy's own work (git, the journal, the state block, starting each process) is real time and does not scale: "
-        "at a small scale it weighs more against the fakes' waits than it does live; SCALE=0.1 is nearer the live "
-        "proportions"
+        "at a small scale it weighs more against the fakes' waits than it does live. SCALE=0.1 is nearer the live "
+        "proportions, and the same queue at two scales tells the two apart"
     ),
     (
         "the fakes take the time they are told: a change to what a real read, model, or pool takes shows only in a "
@@ -375,7 +376,8 @@ def table(shape: Shape, cycles: Sequence[Cycle]) -> str:
         f"{label:<34}{_median(read(c.rest) for c in cycles):>10}{_median(read(c.acting) for c in cycles):>10}"
         for label, read in TICK_ROWS
     ]
-    lines += ["", f"{'one ' + shape.event + ', to its run':<34}{'median':>10}{'least':>10}{'most':>10}"]
+    to = "one run's end, to the next run" if shape.event == "run" else f"one {shape.event}, to its run"
+    lines += ["", f"{to:<34}{'median':>10}{'least':>10}{'most':>10}"]
     lines += [
         f"{label:<34}{_median(read(c) for c in cycles):>10}{_of(min, (read(c) for c in cycles)):>10}"
         f"{_of(max, (read(c) for c in cycles)):>10}"
