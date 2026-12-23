@@ -15,17 +15,21 @@ never waits for, or gives back, a whole report.
 
 from __future__ import annotations
 
-from typing import Annotated, Final
+from datetime import date
+from typing import TYPE_CHECKING, Annotated, Final
 
 from fastapi import APIRouter, Query
+from pydantic import AfterValidator
 
-from canopy.core import config
+from canopy.core import config, evidence
 from canopy.core import spend as spending
-from canopy.serve import checklist_views, monthly, report_views, trial_views
+from canopy.core.vocab import PlanEffort, ResumeReason, RunKind, RunStatus
+from canopy.serve import checklist_views, evidence_views, monthly, report_views, trial_views
 from canopy.serve.api.deps import BackendDep
 from canopy.serve.schema.checklist import ChecklistCounts, ChecklistSummary
 from canopy.serve.schema.ci import CiReport, CiSummary
 from canopy.serve.schema.connector_report import ConnectorsReport, ConnectorsSummary
+from canopy.serve.schema.evidence import ReportRuns, RunEffort, RunReason
 from canopy.serve.schema.health import HealthReport, HealthSummary
 from canopy.serve.schema.plan_report import PlansReport, PlansSummary
 from canopy.serve.schema.reports import MonthlyReport
@@ -34,7 +38,28 @@ from canopy.serve.schema.skill_report import SkillsReport, SkillsSummary
 from canopy.serve.schema.tool_report import ToolsReport, ToolsSummary
 from canopy.serve.schema.trial_report import TrialsReport, TrialsSummary
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 TAG: Final = "reports"
+#: The days the run explorer reads between: no journal is older, and the day after the last is still a day.
+_FIRST_DAY: Final = date(2000, 1, 1)
+_LAST_DAY: Final = date(2999, 12, 31)
+#: A comma-separated list of a vocabulary's values, each any number of times.
+_KINDS: Final = "|".join(RunKind)
+_STATUSES: Final = "|".join(RunStatus)
+
+
+def _at_most(count: int) -> Callable[[str | None], str | None]:
+    def checked(listed: str | None) -> str | None:
+        if listed is not None and listed.count(",") >= count:
+            msg = f"names more than {count}"
+            raise ValueError(msg)
+        return listed
+
+    return checked
+
+
 router = APIRouter(tags=[TAG])
 
 
@@ -432,3 +457,116 @@ def trials_summary(backend: BackendDep) -> TrialsSummary:
     """The trial that drew most recently, its tickets counted, and the trial configured now, and no run read."""
     with backend.open() as ctx:
         return trial_views.trials_summary(ctx)
+
+
+@router.get("/reports/runs", operation_id="getReportRuns", summary="Get the runs behind a figure")
+def report_runs(
+    backend: BackendDep,
+    *,
+    ids: Annotated[
+        str | None,
+        Query(
+            pattern=r"^\d{1,18}(,\d{1,18})*$",
+            description=f"Only these runs: worker or plan run ids, comma-separated, {evidence.MAX_IDS} at most.",
+        ),
+        AfterValidator(_at_most(evidence.MAX_IDS)),
+    ] = None,
+    tickets: Annotated[
+        str | None,
+        Query(
+            pattern=r"^[^,]+(,[^,]+)*$",
+            description=f"Only runs of these tickets: keys, comma-separated, {evidence.MAX_TICKETS} at most.",
+        ),
+        AfterValidator(_at_most(evidence.MAX_TICKETS)),
+    ] = None,
+    first: Annotated[
+        date | None,
+        Query(
+            alias="from",
+            ge=_FIRST_DAY,
+            le=_LAST_DAY,
+            description="Only runs that started on this local day or after it. With no `ids`, `tickets`, or `from`, "
+            f"the {evidence.DEFAULT_DAYS} days ending with `to`, or with today.",
+        ),
+    ] = None,
+    last: Annotated[
+        date | None,
+        Query(
+            alias="to",
+            ge=_FIRST_DAY,
+            le=_LAST_DAY,
+            description="Only runs that started on this local day or before it. One before `from` matches no run.",
+        ),
+    ] = None,
+    kind: Annotated[
+        str | None,
+        Query(
+            pattern=rf"^({_KINDS})(,({_KINDS}))*$",
+            max_length=200,
+            description="Only runs of these kinds, comma-separated.",
+        ),
+    ] = None,
+    status: Annotated[
+        str | None,
+        Query(
+            pattern=rf"^({_STATUSES})(,({_STATUSES}))*$",
+            max_length=200,
+            description="Only runs in these statuses, comma-separated: how each ended, or `running`.",
+        ),
+    ] = None,
+    repo: Annotated[
+        str | None,
+        Query(min_length=1, max_length=200, description="Only runs that leased a worktree in this repository."),
+    ] = None,
+    model: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=300,
+            description="Only runs this model served, as their sessions say, as `provider/model`; while a session "
+            "names none, runs that asked for exactly it.",
+        ),
+    ] = None,
+    reason: Annotated[
+        RunReason | None,
+        Query(description="Only resumes that ran for this reason; for `ci`, the retired `fix-ci` runs too."),
+    ] = None,
+    effort: Annotated[
+        RunEffort | None,
+        Query(description="Only runs that followed, or wrote, a plan its planner judged to be this much work."),
+    ] = None,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=evidence.MAX_LISTED, description="How many runs to list at most, newest first."),
+    ] = evidence.LISTED,
+    offset: Annotated[
+        int,
+        Query(ge=0, le=10_000_000, description="How many of the newest matching runs to pass over first."),
+    ] = 0,
+) -> ReportRuns:
+    """Every worker and plan run that passes every filter given, counted by status and by kind, and one page of them.
+
+    What a report's figure opens: the same filters the figure counted by, so `total` equals it. A tick's, a chore's, a
+    review's, and a task's runs are not among them.
+    """
+    filters = evidence.Filters(
+        ids=tuple(int(i) for i in _each(ids)),
+        tickets=_each(tickets),
+        first=first,
+        last=last,
+        kinds=tuple(RunKind(k) for k in _each(kind)),
+        statuses=tuple(RunStatus(s) for s in _each(status)),
+        repo=repo,
+        model=model,
+        reason=None if reason is None else ResumeReason(reason),
+        effort=None if effort is None else PlanEffort(effort),
+    )
+    return backend.heavy_read(
+        ("report_runs", filters, limit, offset),
+        lambda ctx: evidence_views.runs(backend, ctx, filters, limit=limit, offset=offset),
+    )
+
+
+# The values a comma-separated parameter names, each once, in order: tuples, so the filters they make are hashable.
+def _each(listed: str | None) -> tuple[str, ...]:
+    return () if listed is None else tuple(dict.fromkeys(listed.split(",")))
