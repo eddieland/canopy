@@ -216,6 +216,21 @@ def test_three_failed_rounds_leave_it_stuck_with_the_last_reason(
     assert now.status_reason == "3 rounds in a row failed or were refused: the round timed out after 30 minutes"
 
 
+def test_a_failure_after_quiet_rounds_is_named_when_they_leave_it_stuck(
+    ctx: Context,
+    exploration: records.Exploration,
+) -> None:
+    run_round(ctx, exploration.id, first())
+    for _ in range(2):
+        run_round(ctx, exploration.id, report("unchanged", refutation=refutation("cache"), reads=reads("a.md")))
+    run_round(ctx, exploration.id, None, note="the round reported no result")
+    now = standing_now(ctx, exploration.id)
+    assert (now.status, now.status_reason) == (
+        ExplorationStatus.STUCK,
+        "3 rounds in a row brought nothing new, 1 of them failed or refused: the round reported no result",
+    )
+
+
 def test_a_leading_idea_that_goes_back_and_forth_leaves_it_stuck(
     ctx: Context,
     exploration: records.Exploration,

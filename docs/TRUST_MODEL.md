@@ -644,7 +644,8 @@ Controls in code, not prompts:
 - `policy.outage_runs`, off by default: while that many of the newest runs to end ended with an error the runtime
   reported before their agent made a tool call or spent anything, on two tickets or more, every dispatch is refused
   until `policy.outage_hold_minutes` after the newest, and until the one run let through after it gets to work, its first
-  tool call or cost. It only refuses; `canopy grant` does not lift it.
+  tool call or cost. It only refuses; `canopy grant` does not lift it. It holds no review, chore, task, epic plan, or
+  exploration's round: three rounds in a row that fail leave the exploration stuck until the operator replies.
 - Resumes: one limit per unit, `policy.max_resume_attempts` (6 by default), counts every `resume`, whatever its
   reasons, and every `fix-ci` run from before a resume fixed CI, with their grants (DESIGN §8, D030). The CI cooldown
   holds a `resume` whose only reason is `ci`, so a PR that keeps going red still gets one run per cooldown window; one
