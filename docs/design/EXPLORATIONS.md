@@ -126,5 +126,6 @@ read first is T6: a round has the chore's residual, which weighs more where it r
 
 ### Open
 
-ROADMAP M78 holds the stages after this one, and what the operator has yet to settle. The one that bears on trust:
-an agent definition of the round's own, closed to every tool but its result, in place of the chore's.
+ROADMAP M78 holds the stages after this one, and what the operator has yet to settle. One comes before anybody raises
+`capacity.max_explorations`: an agent definition of the round's own, closed to every tool but its result, in place of
+the chore's.
