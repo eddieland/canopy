@@ -2,10 +2,10 @@
 
 The primary operator's requirements, written down 2026-10-06 (R11 to R13 on 2026-10-08, R14 on 2026-10-09, R15 to R17 on
 2026-10-14, R18 on 2026-10-15, R19 on 2026-10-16, R20 to R22 and R26 on 2026-10-17, R23 and R24 on 2026-10-19, R25 on
-2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01, R30 on 2026-12-20, R32 and R33 on 2026-12-23), and where canopy stands
-on each. The design (`design/`) is how canopy meets them; this file is what it must meet. Where the two disagree, the
-conflict is listed under [Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the design doc stays
-normative until then (AGENTS.md).
+2026-10-21, R28 on 2026-11-02, R29 on 2026-12-01, R30 on 2026-12-20, R31 on 2026-12-22, R32 and R33 on 2026-12-23), and
+where canopy stands on each. The design (`design/`) is how canopy meets them; this file is what it must meet. Where the
+two disagree, the conflict is listed under [Conflicts](#conflicts) until a `DECISIONS.md` entry settles it, and the
+design doc stays normative until then (AGENTS.md).
 
 A bare § is a section of the design (`design/`). Status words:
 
@@ -392,6 +392,15 @@ would buy, and whether the review is theirs to give. A prepared review is what a
 read, edit, and publish, posted nowhere before that (D114). Where it should end: a list of PRs ready for the operator to
 approve, because each is low risk or high value, the approval still theirs. What value means is not yet settled (M77,
 Open).
+
+### R31. Long-running explorations: a question researched in rounds, with the operator dropping in
+
+Planned (M78, §47). Written down 2026-12-22. The operator wants an agent researching specific sources and continually
+refining an idea, or candidate solutions to a problem, over the long term. They drop in now and then with advice; for
+the most part it works alone and lets them know what is up. They expect to use it at work a lot. An earlier attempt of
+their own, outside canopy, left them not quite satisfied. Stage 1 is the core loop over files the operator names; the
+rest, a sink's event of its own, handing a conclusion on as tickets or an epic, and pages, tracker searches, and git
+history as sources, is M78's later stages.
 
 ### R32. Learn an unfamiliar project fast enough to derisk it
 

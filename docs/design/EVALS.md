@@ -2,7 +2,7 @@
 
 Part of the canopy design, normative like all of it: how the operator learns whether a new model, prompt, or persona
 made an agent better, before or while it does live work. Sections are numbered across the whole design; the
-[README](README.md) has the map. Previous: [The comment on a done ticket](DONE_COMMENTS.md).
+[README](README.md) has the map. Previous: [Explorations](EXPLORATIONS.md).
 
 ## 48. Whether a change helped
 
