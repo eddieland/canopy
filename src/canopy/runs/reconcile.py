@@ -70,8 +70,8 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
         The capacity left, and each cloned repository's slots still leased, for the state block.
 
     Raises:
-        pools.PoolError: the configured backend's pool could not be read or a slot could not be returned. The tick
-            stops.
+        pools.PoolError: the configured backend's pool could not be read, or the slot of a run closed here could not be
+            returned. The tick stops.
     """
     ws = ctx.workspace
     found: list[tuple[str, pools.Pool, Sequence[pools.Slot]]] = []
@@ -422,7 +422,7 @@ def _return_stale(
                     leased.append(slot)
                     kept.append(slot)
                     continue
-            outcome = pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+            outcome = _give_back(pool_, slot, name, log)
             if ended is not None:
                 ended_slots.remove_objects(ctx, ended, log)
             if outcome is not pools.ReturnOutcome.RETURNED and any(s.lease_id == slot.lease_id for s in pool_.status()):
@@ -439,6 +439,23 @@ def _return_stale(
             },
         )
     return leased, kept
+
+
+def _give_back(pool_: pools.Pool, slot: pools.Slot, name: str, log: logs.TickAdapter) -> pools.ReturnOutcome:
+    """Return `slot`, which nothing holds, to repository `name`'s pool; one that cannot be is logged, never raised.
+
+    The pool itself was read, so only this slot is wrong, and no other repository, nor the rest of this one's slots,
+    waits for it: the next tick tries it again.
+
+    Returns:
+        What the pool said, `FAILED` for a slot it could not put back.
+    """
+    try:
+        return pool_.return_slot(slot.path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+    except pools.PoolError as e:
+        failed = {"slot": str(slot.path), "repo": name, "lease_id": slot.lease_id, "error": str(e)}
+        log.error("canopy lease with no running worker was not returned; slot kept", extra=failed)  # noqa: TRY400
+        return pools.ReturnOutcome.FAILED
 
 
 def _other_pools(ctx: Context, log: logs.TickAdapter) -> list[tuple[str, pools.Pool, Sequence[pools.Slot]]]:

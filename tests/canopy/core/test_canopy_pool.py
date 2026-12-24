@@ -162,6 +162,18 @@ def test_a_slot_whose_git_link_was_rewritten_is_never_touched(ws: Ws, tmp_path: 
     assert lease.path.is_dir()
 
 
+@pytest.mark.parametrize("left", ["index.lock", "HEAD.lock"])
+def test_an_idle_slot_with_a_lock_a_killed_git_left_is_leased_again(ws: Ws, left: str) -> None:
+    lease = ws.pool().lease("PROJ-1")
+    ws.pool().return_slot(lease.path, lease_id=lease.lease_id, lease_holder=lease.lease_holder)
+    lock_ = Path(git("rev-parse", "--absolute-git-dir", cwd=lease.path)) / left
+    lock_.touch()
+    git("commit", "--quiet", "--allow-empty", "-m", "moves on", cwd=ws.clone)
+    assert ws.pool().lease("PROJ-2").path == lease.path
+    assert git("rev-parse", "HEAD", cwd=lease.path) == git("rev-parse", "main", cwd=ws.clone)
+    assert not lock_.exists()
+
+
 def test_seeding_never_writes_through_a_link_in_the_slot(ws: Ws, tmp_path: Path) -> None:
     lease = ws.pool().lease("PROJ-1")
     outside = tmp_path / "outside"
