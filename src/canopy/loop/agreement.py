@@ -1,12 +1,13 @@
 """How the derivation agreed with the overseer over a window, per row of §7's table (DESIGN §30, §37; ROADMAP M38).
 
-A row of the phase table moves into the harness only on a measurement showing the derivation right on it: a day of the
-loop in shadow, each disagreement read and attributed (§37, SCENARIOS S68). Each tick already records what it derived
-and the phase the overseer left each subject at, and `phases.compare` reads one tick's agreement from them; this reads
-every tick of a window so, per row, and lists each disagreement with the overseer's own rationale beside it, so the
-operator can say which side was right. The operator's review requests are one more row, `review_request`, compared by
-`requested_reviews.compare` from what each tick derived for them (§21), each counted as a ticket is, by its PR's URL.
-It also counts what the connectors cost, in runs and seconds, which S68 records beside the agreement.
+A row of the phase table moves into the harness only on a measurement showing the derivation right on it: at least
+three situations, and every pattern of its disagreements ruled on or fixed (§37, SCENARIOS S68). Each tick already
+records what it derived and the phase the overseer left each subject at, and `phases.compare` reads one tick's
+agreement from them; this reads every tick of a window so, per row, and lists each disagreement with the overseer's own
+rationale beside it, so the operator can say which side was right. The operator's review requests are one more row,
+`review_request`, compared by `requested_reviews.compare` from what each tick derived for them (§21), each counted as a
+ticket is, by its PR's URL. It also counts what the connectors cost, in runs and seconds, which S68 records beside the
+agreement.
 
 Only live ticks that closed `ok` and ran their overseer are read: a failed run's decisions may stop partway, a dry run
 moves no phase, and a tick that ran no overseer left it nothing to compare. A ticket counts under every row that held
@@ -16,13 +17,15 @@ decided it (MEASUREMENTS 2026-10-15 F26), so the count is a floor. A disagreemen
 comparison's words, with the ticks it held across and the overseer's latest rationale.
 
 Judging each disagreement alone does not scale, so each row's are grouped again into patterns, for the operator to rule
-on once each: what they share, the decision the overseer took that the rows did not allow and the phase it left a
-subject at that no row held for, with their count, their distinct tickets, and a few of the overseer's rationales.
+on once each: what they share, the decision the overseer took that the rows did not allow, or what a guard refused it
+when it took none, and the phase it left a subject at that no row held for, with their count, their distinct tickets,
+and a few of the overseer's rationales. A pattern already ruled on carries its ruling (`rulings`).
 
 Two things make a row's count read for what the harness would take. A ticket under several rows counts against each,
 whichever the disagreement was about, so each row is counted again over the tickets it alone held for, the only ones
 the harness takes whole (§37). And a disagreement about the phase alone, the overseer's decision one the rows that held
-allow, is counted apart from one about what it did (`phases.Mismatch`).
+allow, is counted apart from one about what it did (`phases.Mismatch`), and never against the row. What is left, neither
+that nor of a pattern ruled on, is what the operator has yet to rule on.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 
 from canopy.core import db, records, spend, sql
 from canopy.core.vocab import ConnectorRunStatus, Decider, Phase, TickStatus
-from canopy.loop import phases, requested_reviews
+from canopy.loop import phases, requested_reviews, rulings
 
 if TYPE_CHECKING:
     import sqlite3
@@ -65,6 +68,8 @@ class RowCounts:
     disagrees: int
     #: Of `disagrees`, those about the phase alone: the overseer's decision was one the rows that held allow.
     phase_only: int
+    #: Of `disagrees`, those neither about the phase alone nor of a pattern ruled on: what still counts against the row.
+    to_rule: int
     #: The distinct tickets the row held for, and those of them that disagreed in some tick.
     situations: int
     disagreeing: int
@@ -111,7 +116,8 @@ class Pattern:
     """What some of one row's disagreements share, for the operator to rule on once.
 
     Two disagreements share a pattern when they are about the same thing (`phases.Mismatch`), the overseer took the
-    same decision the rows did not allow, and it left a subject at the same phases no row held for.
+    same decision the rows did not allow, or took none and was refused the same, and it left a subject at the same
+    phases no row held for.
     """
 
     row: str
@@ -122,6 +128,10 @@ class Pattern:
     #: The phases it left a subject at that no row held for, distinct and sorted (`phases.NO_PHASE` for none); empty
     #: when the disagreement is about the decision alone.
     left: Sequence[str]
+    #: What guards refused the overseer when it decided nothing, distinct and sorted (`phases.Compared.refused`).
+    refused: Sequence[str]
+    #: The operator's ruling on it; None while it waits on one, or needs none, being about the phase alone.
+    ruling: rulings.Ruling | None
     #: Each subject in each tick that disagreed so, as a row counts its `disagrees`.
     decisions: int
     #: The distinct tickets, or for a review request PRs' URLs, sorted: its situations.
@@ -180,7 +190,8 @@ class Agreement:
         Returns:
             `since`, `until`, `days`, `ticks`, `decisions`, `stale`, `stale_tickets`, `stale_requests`, then `rows`,
             `alone`, `patterns`, `disagreements`, and `sources`, each a list of objects with its dataclass's fields,
-            each of their sequences a list: a pattern's `examples` too, each an object.
+            each of their sequences a list: a pattern's `examples` too, each an object, and its `ruling` an object of
+            the day it was `ruled` and its MEASUREMENTS `section`, or null.
         """
         return {
             "since": self.since,
@@ -198,6 +209,8 @@ class Agreement:
                     **vars(p),
                     "decided": list(p.decided),
                     "left": list(p.left),
+                    "refused": list(p.refused),
+                    "ruling": None if p.ruling is None else {"ruled": p.ruling.ruled, "section": p.ruling.section},
                     "tickets": list(p.tickets),
                     "examples": [vars(e) for e in p.examples],
                 }
@@ -258,6 +271,7 @@ class _Counts:
 
     verdicts: Counter[tuple[str, phases.Verdict]] = field(default_factory=Counter[tuple[str, phases.Verdict]])
     phase_only: Counter[str] = field(default_factory=Counter[str])
+    to_rule: Counter[str] = field(default_factory=Counter[str])
     situations: dict[str, set[str]] = field(default_factory=dict[str, set[str]])
     disagreeing: dict[str, set[str]] = field(default_factory=dict[str, set[str]])
     #: Of the disagreeing, those with a disagreement about what the overseer did, not its phase alone.
@@ -275,6 +289,7 @@ class _Counts:
                 self.phase_only[row] += 1
             else:
                 self.acted.setdefault(row, set()).add(key)
+                self.to_rule[row] += _shared(row, compared.mismatch, compared).ruling() is None
 
     def rows(self) -> list[RowCounts]:
         """Return the counts of each row that held, in `ROW_ORDER`."""
@@ -285,6 +300,7 @@ class _Counts:
                 agrees=self.verdicts[row, "agrees"],
                 disagrees=self.verdicts[row, "disagrees"],
                 phase_only=self.phase_only[row],
+                to_rule=self.to_rule[row],
                 situations=len(self.situations[row]),
                 disagreeing=len(self.disagreeing.get(row, ())),
                 disagreeing_phase_only=len(self.disagreeing.get(row, set()) - self.acted.get(row, set())),
@@ -301,6 +317,19 @@ class _Shared(NamedTuple):
     mismatch: phases.Mismatch
     decided: tuple[str, ...]
     left: tuple[str, ...]
+    refused: tuple[str, ...]
+
+    def ruling(self) -> rulings.Ruling | None:
+        """Return the operator's ruling on the pattern; None for one about the phase alone, which needs none."""
+        if self.mismatch == "phase":
+            return None
+        return rulings.ruling(self.row, decided=self.decided, refused=self.refused, left=self.left)
+
+
+def _shared(row: str, mismatch: phases.Mismatch, compared: phases.Compared) -> _Shared:
+    # A decision the rows allow is not part of what a phase's disagreement shares: any of them would do.
+    decided = () if mismatch == "phase" else tuple(sorted(set(compared.decided)))
+    return _Shared(row, mismatch, decided, tuple(sorted(set(compared.left))), tuple(compared.refused))
 
 
 @dataclass
@@ -366,11 +395,8 @@ class _Tally:
             said = compared.why or ""
             _, seen, _, _ = self.found.get((key, said), ((), [], "", compared))
             self.found[key, said] = (rows, [*seen, tick_id], rationale, compared)
-            # A decision the rows allow is not part of what a phase's disagreement shares: any of them would do.
-            decided = () if compared.mismatch == "phase" else tuple(sorted(set(compared.decided)))
-            left = tuple(sorted(set(compared.left)))
             for row in rows:
-                self.share(_Shared(row, compared.mismatch, decided, left), tick_id, key, rationale)
+                self.share(_shared(row, compared.mismatch, compared), tick_id, key, rationale)
 
     def share(self, shared: _Shared, tick_id: int, key: str, rationale: str) -> None:
         """Count subject `key`'s disagreement in tick `tick_id` under the pattern it `shared`."""
@@ -386,6 +412,8 @@ class _Tally:
                 mismatch=shared.mismatch,
                 decided=shared.decided,
                 left=shared.left,
+                refused=shared.refused,
+                ruling=shared.ruling(),
                 decisions=count,
                 tickets=tuple(sorted(latest)),
                 examples=tuple(
@@ -400,7 +428,7 @@ class _Tally:
         ]
         return sorted(
             found,
-            key=lambda p: (ROW_ORDER.index(p.row), p.mismatch == "phase", -p.decisions, p.decided, p.left),
+            key=lambda p: (ROW_ORDER.index(p.row), p.mismatch == "phase", -p.decisions, p.decided, p.left, p.refused),
         )
 
     def grouped(self) -> list[Disagreement]:

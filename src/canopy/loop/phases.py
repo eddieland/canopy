@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 
 _DISPATCH: Final = "dispatch:"
 _ATTENTION: Final = attention.ACTION_PREFIX
+_REFUSED: Final = "refused:"
 _RESUME: Final = f"{_DISPATCH}resume"
 _FEEDBACK_PLAN: Final = f"{_DISPATCH}feedback-plan"
 _ATTEMPT_LIMIT: Final = f"{_ATTENTION}attempt_limit"
@@ -262,6 +263,9 @@ class Compared:
     #: On a disagreement about the phase, the phase the overseer left each subject at that no row held for, in the
     #: subjects' order, `no phase` where it set none; empty otherwise.
     left: Sequence[str] = ()
+    #: On a disagreement where it decided nothing, what a guard refused it: each guard, after the kind of run asked for
+    #: where the journal says it (`resume:unauthorized`), distinct and sorted; empty otherwise.
+    refused: Sequence[str] = ()
 
 
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
@@ -293,6 +297,7 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     for row in rows:
         by_ticket.setdefault(row.ticket_key, []).append(row)
     decided: dict[str, list[str]] = {}
+    refused: dict[str, set[str]] = {}
     by_harness: set[str] = set()
     raised: set[str] = set()
     for d in db.decisions_for_tick(conn, tick_id):
@@ -304,10 +309,13 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
             raised.add(d.ticket_key)
         elif _overseers(d):
             decided.setdefault(d.ticket_key, []).append(d.action)
+        elif d.action.startswith(_REFUSED):
+            guard = d.action.removeprefix(_REFUSED)
+            refused.setdefault(d.ticket_key, set()).add(guard if d.kind is None else f"{d.kind}:{guard}")
     compared = [key for key, subjects in by_ticket.items() if key in decided or not _unlisted(subjects)]
     may_wait = raised | _kept(conn, tick_id, [key for key in compared if key not in by_harness])
     return [
-        _compared(key, by_ticket[key], decided.get(key, []), may_wait=key in may_wait)
+        _compared(key, by_ticket[key], decided.get(key, []), refused.get(key, ()), may_wait=key in may_wait)
         for key in compared
         if key not in by_harness
     ]
@@ -421,7 +429,7 @@ def _overseers(decision: records.Decision) -> bool:
         a refusal, or an older tick's mirror.
     """
     action = decision.action
-    if decision.decider is Decider.HARNESS or action.startswith("refused:") or action == conversation.MIRROR_ACTION:
+    if decision.decider is Decider.HARNESS or action.startswith(_REFUSED) or action == conversation.MIRROR_ACTION:
         return False
     return not (action.startswith(_ATTENTION) and action.removeprefix(_ATTENTION) in attention.ALWAYS_HARNESS)
 
@@ -507,6 +515,7 @@ def _compared(
     key: str,
     subjects: Sequence[records.Derivation],
     actions: Sequence[str],
+    refused: Iterable[str],
     *,
     may_wait: bool,
 ) -> Compared:
@@ -533,6 +542,7 @@ def _compared(
         decided=tuple(chosen),
         allowed=allows,
         left=tuple(left),
+        refused=() if chosen else tuple(sorted(refused)),
     )
 
 

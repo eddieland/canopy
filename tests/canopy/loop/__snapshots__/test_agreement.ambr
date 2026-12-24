@@ -2,19 +2,19 @@
 # name: test_the_agreement_is_printed_as_tables
   '''
   
-  row     decisions  agree  disagree  phase only  situations  disagreeing  phase only
-  ready           3      2         1           0           1            1           0
-  ci_red          2      2         0           0           1            0           0
-  closed          1      1         0           0           1            0           0
+  row     decisions  agree  disagree  phase only  to rule  situations  disagreeing  phase only
+  ready           3      2         1           0        1           1            1           0
+  ci_red          2      2         0           0        0           1            0           0
+  closed          1      1         0           0        0           1            0           0
   
   Alone: each row over the tickets no other row held for.
-  row     decisions  agree  disagree  phase only  situations  disagreeing  phase only
-  ready           3      2         1           0           1            1           0
-  ci_red          2      2         0           0           1            0           0
-  closed          1      1         0           0           1            0           0
+  row     decisions  agree  disagree  phase only  to rule  situations  disagreeing  phase only
+  ready           3      2         1           0        1           1            1           0
+  ci_red          2      2         0           0        0           1            0           0
+  closed          1      1         0           0        0           1            0           0
   Stale, counted apart: 1 decision on 1 ticket.
   
-  Disagreements by pattern, per row: what the overseer decided that no row allowed, or the phase it left that none held; a few rationales below.
+  Disagreements to rule on, by pattern, per row: what the overseer decided that no row allowed, what a guard refused it when it decided nothing, and the phase it left that none held; a few rationales below.
     ready  [action]  decided wait: 1 decision, 1 situation (PROJ-1)
         PROJ-1, tick N: no capacity
   

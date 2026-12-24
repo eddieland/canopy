@@ -19,9 +19,18 @@ if TYPE_CHECKING:
 
     from canopy.loop.agreement import Agreement, Pattern, RowCounts
 
-#: The rows tables' count columns after the row. `phase only` is of the count before it: the decisions that disagreed,
-#: then the situations that did, about the phase alone.
-_ROW_COUNTS: Final = ("decisions", "agree", "disagree", "phase only", "situations", "disagreeing", "phase only")
+#: The rows tables' count columns after the row. `phase only` is of the disagreements: the decisions, then the
+#: situations. `to rule` is the decisions that still count against the row: neither phase only nor ruled on.
+_ROW_COUNTS: Final = (
+    "decisions",
+    "agree",
+    "disagree",
+    "phase only",
+    "to rule",
+    "situations",
+    "disagreeing",
+    "phase only",
+)
 #: The sources table's columns after the source.
 _SOURCE_COLUMNS: Final = ("kind", "tick runs", "poll runs", "failed", "median s", "s per tick")
 #: How many of the sources table's columns are words, the source's name and its kind, aligned left.
@@ -44,18 +53,22 @@ _TICKETS: Final = 5
 def cmd_agreement(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     """Count, per row of the phase table, how the derivation agreed with the overseer over the last days.
 
-    A row moves into the harness only on a day of the loop that shows the derivation right on it, each disagreement
-    read and attributed. This reads the live ticks of the window that closed ok and ran their overseer: per row, the
-    tickets compared, how many agreed and disagreed, and the distinct tickets (situations), a floor, since one PR
-    decided each tick is one. The operator's review requests are one more row, review_request, each counted by its
-    PR. A ticket under several rows counts against each, so a second table counts each row over the tickets it alone
-    held for, the only ones the harness would take. "phase only" counts the disagreements where the overseer's
-    decision was one the rows allow and only the phase it left differs. Each row's disagreements are grouped into
-    patterns, for the operator to rule on once each, marked phase, action, or both: what the overseer decided that the
-    rows did not allow, the phase it left that none held, how many decisions, the distinct tickets, and a few of the
-    overseer's rationales; those about the phase alone come last. A ticket or request with a stale subject is counted
-    apart. Then each connector source's runs and seconds. --json gives each pattern, and each disagreement once per
-    ticket or PR and reason, with the ticks it held across and the overseer's rationale.
+    A row moves into the harness only on a measurement that shows the derivation right on it: over the tickets the row
+    alone held for, at least three situations and no disagreement left to rule on. This reads the live ticks of the
+    window that closed ok and ran their overseer: per row, the tickets compared, how many agreed and disagreed, and the
+    distinct tickets (situations), a floor, since one PR decided each tick is one. The operator's review requests are
+    one more row, review_request, each counted by its PR. A ticket under several rows counts against each, so a second
+    table counts each row over the tickets it alone held for, the only ones the harness would take. "phase only" counts
+    the disagreements where the overseer's decision was one the rows allow and only the phase it left differs, which
+    never counts against a row. Each row's disagreements are grouped into patterns, for the operator to rule on once
+    each, marked action or both: what the overseer decided that the rows did not allow, or what a guard refused it when
+    it decided nothing, the phase it left that none held, how many decisions, the distinct tickets, and a few of the
+    overseer's rationales. "to rule" counts the decisions of the patterns not yet ruled on. A pattern ruled on is one
+    line with the day of its ruling, and those about the phase alone are only counted. The patterns are over every
+    ticket, so a row with none to rule on in the second table may still have some listed. A ticket or request with a
+    stale subject is counted apart. Then each connector source's runs and seconds. --json gives every pattern, with its
+    ruling, and each disagreement once per ticket or PR and reason, with the ticks it held across and the overseer's
+    rationale.
     """
     ctx = open_context(click_ctx)
     found = agreement.agreement(ctx.conn, datetime.now(UTC), days)
@@ -107,6 +120,7 @@ def _rows(rows: Sequence[RowCounts]) -> list[str]:
             r.agrees,
             r.disagrees,
             r.phase_only,
+            r.to_rule,
             r.situations,
             r.disagreeing,
             r.disagreeing_phase_only,
@@ -120,28 +134,43 @@ def _rows(rows: Sequence[RowCounts]) -> list[str]:
 def _patterns(patterns: Sequence[Pattern]) -> list[str]:
     if not patterns:
         return ["No disagreement."]
+    phase_only = [p for p in patterns if p.mismatch == "phase"]
+    ruled = [(p, p.ruling.ruled) for p in patterns if p.ruling is not None]
+    to_rule = [p for p in patterns if p.mismatch != "phase" and p.ruling is None]
     head = (
-        "Disagreements by pattern, per row: what the overseer decided that no row allowed, or the phase it left that "
-        "none held; a few rationales below."
+        "Disagreements to rule on, by pattern, per row: what the overseer decided that no row allowed, what a guard "
+        "refused it when it decided nothing, and the phase it left that none held; a few rationales below."
     )
-    lines = [head]
-    for p in patterns:
-        shared: list[str] = []
-        if p.mismatch != "phase":
-            shared.append(f"decided {', '.join(p.decided) or 'nothing'}")
-        if p.mismatch != "action":
-            shared.append(f"left {', '.join(p.left)}")
+    lines = [head if to_rule else "No disagreement to rule on."]
+    for p in to_rule:
         tickets = ", ".join(p.tickets[:_TICKETS])
         if len(p.tickets) > _TICKETS:
             tickets += f" and {len(p.tickets) - _TICKETS} more"
-        lines.append(
-            f"  {p.row}  [{p.mismatch}]  {', '.join(shared)}: {_counted(p.decisions, 'decision')}, "
-            f"{_counted(len(p.tickets), 'situation')} ({tickets})",
-        )
+        lines.append(f"{_pattern(p)} ({tickets})")
         for e in p.examples:
             rationale = " ".join(text.printable(e.rationale).split()) or "(no rationale)"
             lines.append(f"      {e.ticket_key}, tick {e.tick}: {rationale}")
+    if ruled:
+        lines.append("Already ruled the overseer's mistake, so not counted against the row:")
+        lines.extend(f"{_pattern(p)}, ruled {day}" for p, day in ruled)
+    if phase_only:
+        lines.append(
+            f"About the phase alone, never counted against a row: {_counted(len(phase_only), 'pattern')}, "
+            f"{_counted(sum(p.decisions for p in phase_only), 'decision')}; --json lists them.",
+        )
     return lines
+
+
+def _pattern(p: Pattern) -> str:
+    shared = [f"decided {', '.join(p.decided) or 'nothing'}"]
+    if p.refused:
+        shared.append(f"refused {', '.join(p.refused)}")
+    if p.left:
+        shared.append(f"left {', '.join(p.left)}")
+    return (
+        f"  {p.row}  [{p.mismatch}]  {', '.join(shared)}: {_counted(p.decisions, 'decision')}, "
+        f"{_counted(len(p.tickets), 'situation')}"
+    )
 
 
 def _sources(found: Agreement) -> list[str]:

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
 from canopy.cli import agreement as agreement_cli
 from canopy.cli.main import main
 from canopy.core import db
-from canopy.core.vocab import Decider, Phase, TickStatus
-from canopy.loop import agreement, phases
+from canopy.core.vocab import Decider, Phase, RunKind, TickStatus
+from canopy.loop import agreement, phases, rulings
 from tests.canopy.helpers import in_tick, in_zone
 
 if TYPE_CHECKING:
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
 #: Who decided what about each ticket in one tick: the action, its rationale, and who recorded it.
 type Decided = Mapping[str, Sequence[tuple[str, str, Decider]]]
 
+#: Where the rulings' sections are.
+MEASUREMENTS: Final = Path(__file__).parents[3] / "docs" / "MEASUREMENTS.md"
+
 
 def ticked(
     env: CanopyEnv,
@@ -36,8 +40,11 @@ def ticked(
     status: TickStatus = TickStatus.OK,
     dry_run: bool = False,
     ran: bool = True,
+    refused: Mapping[str, Sequence[tuple[str, RunKind | None]]] | None = None,
 ) -> int:
     """A tick that derived `derived`, recorded `decided`, and closed `status` with each ticket at its phase in `left`.
+
+    `refused` is the guards' refusals of what the overseer asked for each ticket: the guard, and the run's kind.
 
     Returns:
         The tick's id.
@@ -48,6 +55,9 @@ def ticked(
         for key, decisions in decided.items():
             for action, rationale, by in decisions:
                 db.record_decision(conn, tick_id, key, action, rationale, decider=by)
+        for key, refusals in (refused or {}).items():
+            for guard, kind in refusals:
+                db.record_decision(conn, tick_id, key, f"refused:{guard}", f"{guard} it", kind=kind)
         for key, phase in (left or {}).items():
             db.set_ticket(conn, key, str(env.root), phase=phase)
         phases.record_overseer(conn, tick_id)
@@ -242,8 +252,9 @@ def test_a_rows_disagreements_are_grouped_by_what_they_share(
     ]
     [ready] = found.rows
     assert ready.disagrees == sum(p.decisions for p in found.patterns)
+    assert (ready.phase_only, ready.to_rule) == (1, 8)
     patterns = agreement_cli.render(found)
-    start = patterns.index(next(line for line in patterns if line.startswith("Disagreements by pattern")))
+    start = patterns.index(next(line for line in patterns if line.startswith("Disagreements to rule on")))
     waited = "PROJ-1, PROJ-2, PROJ-3, PROJ-4, PROJ-7 and 1 more"
     assert patterns[start + 1 : start + 9] == [
         f"  ready  [action]  decided wait: 7 decisions, 6 situations ({waited})",
@@ -252,8 +263,8 @@ def test_a_rows_disagreements_are_grouped_by_what_they_share(
         f"      PROJ-4, tick {first}: later",
         "  ready  [action]  decided done: 1 decision, 1 situation (PROJ-6)",
         f"      PROJ-6, tick {second}: shipped",
-        "  ready  [phase]  left blocked: 1 decision, 1 situation (PROJ-5)",
-        f"      PROJ-5, tick {second}: go",
+        "About the phase alone, never counted against a row: 1 pattern, 1 decision; --json lists them.",
+        "",
     ]
     as_json = found.as_json()["patterns"]
     assert isinstance(as_json, list)
@@ -262,10 +273,69 @@ def test_a_rows_disagreements_are_grouped_by_what_they_share(
         "mismatch": "phase",
         "decided": [],
         "left": ["blocked"],
+        "refused": [],
+        "ruling": None,
         "decisions": 1,
         "tickets": ["PROJ-5"],
         "examples": [{"ticket_key": "PROJ-5", "tick": second, "rationale": "go"}],
     }
+
+
+def test_a_pattern_ruled_on_is_not_asked_about_again(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Only the refusal ruled on: a ticket left out, or one refused something else too, is still asked about.
+
+    The pattern ruled on is one line, with the day of the ruling and no rationale. A refusal beside a decision the row
+    does not allow is no part of its pattern.
+    """
+    held = Phase.GREEN_UNREVIEWED
+    keys = ("PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4")
+    derived = [phases.Derived(key, None, (held,), candidate=True, closed=False) for key in keys]
+    left = dict.fromkeys(keys, held)
+    reviewed = ("reviewed", None)
+    refused = {"PROJ-1": [reviewed], "PROJ-3": [reviewed, ("stale", RunKind.RESUME)], "PROJ-4": [reviewed]}
+    done = {"PROJ-4": [("done", "shipped", Decider.OVERSEER)]}
+    ticked(canopy_env, conn, derived, done, left=left, refused=refused)
+    ticked(canopy_env, conn, derived[:1], {}, left=left, refused={"PROJ-1": [reviewed]})
+    found = agreement.agreement(conn, datetime.now(UTC), 1)
+    [ruled] = rulings.RULINGS
+    assert [(p.tickets, p.decided, p.refused, p.ruling, p.decisions) for p in found.patterns] == [
+        (("PROJ-1",), (), ("reviewed",), ruled, 2),
+        (("PROJ-2",), (), (), None, 1),
+        (("PROJ-3",), (), ("resume:stale", "reviewed"), None, 1),
+        (("PROJ-4",), ("done",), (), None, 1),
+    ]
+    [row] = found.alone
+    assert (row.disagrees, row.phase_only, row.to_rule) == (5, 0, 3)
+    lines = agreement_cli.render(found)
+    start = next(i for i, line in enumerate(lines) if line.startswith("Disagreements to rule on"))
+    end = lines.index("", start)
+    assert [line for line in lines[start + 1 : end] if not line.startswith("      ")] == [
+        f"  {held}  [action]  decided nothing: 1 decision, 1 situation (PROJ-2)",
+        f"  {held}  [action]  decided nothing, refused resume:stale, reviewed: 1 decision, 1 situation (PROJ-3)",
+        f"  {held}  [action]  decided done: 1 decision, 1 situation (PROJ-4)",
+        "Already ruled the overseer's mistake, so not counted against the row:",
+        f"  {held}  [action]  decided nothing, refused reviewed: 2 decisions, 1 situation, ruled 2026-12-16",
+    ]
+    as_json = found.as_json()["patterns"]
+    assert isinstance(as_json, list)
+    assert as_json[0]["ruling"] == {"ruled": ruled.ruled, "section": ruled.section}
+
+
+def test_a_ruling_is_no_wider_than_its_pattern() -> None:
+    """The same refusal on another row, with a decision, beside another, or with a phase left is not ruled on."""
+    [ruled] = rulings.RULINGS
+    row, refused = ruled.row, ruled.refused
+    assert rulings.ruling(row, decided=(), refused=refused, left=()) is ruled
+    assert rulings.ruling(Phase.CI_RED, decided=(), refused=refused, left=()) is None
+    assert rulings.ruling(row, decided=("wait",), refused=refused, left=()) is None
+    assert rulings.ruling(row, decided=(), refused=("resume:stale", *refused), left=()) is None
+    assert rulings.ruling(row, decided=(), refused=refused, left=("approved",)) is None
+
+
+def test_every_ruling_cites_a_section_of_the_measurements() -> None:
+    """A ruling is kept on record beside its measurement, so its section is one the file has."""
+    titles = {line.removeprefix("## ") for line in MEASUREMENTS.read_text(encoding="utf-8").splitlines()}
+    assert {r.section for r in rulings.RULINGS} <= titles
 
 
 def test_a_ticket_under_two_rows_shares_a_pattern_in_each(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
@@ -305,7 +375,7 @@ def test_a_window_of_only_stale_tickets_prints_no_row(canopy_env: CanopyEnv, con
     found = agreement.agreement(conn, datetime.now(UTC), 1)
     assert (list(found.rows), found.stale) == ([], 1)
     assert agreement_cli.render(found)[2:4] == [
-        "row  decisions  agree  disagree  phase only  situations  disagreeing  phase only",
+        "row  decisions  agree  disagree  phase only  to rule  situations  disagreeing  phase only",
         "Stale, counted apart: 1 decision on 1 ticket.",
     ]
 
@@ -357,6 +427,7 @@ def test_canopy_agreement_prints_the_last_days(canopy_env: CanopyEnv, capsys: py
         "agrees": 2,
         "disagrees": 1,
         "phase_only": 0,
+        "to_rule": 1,
         "situations": 1,
         "disagreeing": 1,
         "disagreeing_phase_only": 0,
