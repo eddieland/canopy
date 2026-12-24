@@ -57,6 +57,8 @@ class Violation:
 
 #: Succeeds in a slot whose repository holds the commit its HEAD names.
 HEAD_THERE: Final = ("git", "cat-file", "-e", "HEAD^{commit}")
+#: Succeeds in a slot whose repository holds what each of origin's remote-tracking refs names.
+REFS_THERE: Final = ("git", "for-each-ref", "--format=%(objecttype)", "refs/remotes/origin")
 #: Every invariant, in the order they were declared.
 INVARIANTS: Final[list[Invariant]] = []
 
@@ -331,6 +333,14 @@ def no_slot_goes_back_on_lost_objects(world: World) -> Iterator[str]:
             query = "SELECT max(run_id) AS run FROM run_slots WHERE slot_path = ?"
             [row] = rows(world, query, str(slot["path"]))
             yield f"slot {slot['path']} was returned on a commit only run {row['run']}'s own objects held"
+
+
+@invariant("DESIGN §8: no ref a pool's slots share names a commit only a run's own objects held")
+def no_shared_ref_names_lost_objects(world: World) -> Iterator[str]:
+    for slot in slots(world) if world.sandboxed else []:
+        listed = procs.SubprocessRunner().run([*REFS_THERE], cwd=Path(slot["path"]))
+        if not listed.ok:
+            yield f"a ref in slot {slot['path']} names a commit that is not there: {listed.stderr.strip()}"
 
 
 @invariant("DESIGN §8 step 6: a slot that could not be tidied is kept, for the operator")
