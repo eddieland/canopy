@@ -136,8 +136,9 @@ Controls:
   cursor, a tick's `ticket-set` included, must name an item observed and shown (`unobserved`). A `resume`'s
   cursors the overseer leaves out default in code to the newest items shown that these checks let it cover (DESIGN §37).
   A dispatch resting on a public ticket or a PR observed longer ago than `connect.max_age_minutes` is refused `stale`. A
-  private ticket and a subject no source covers keep their claims, checked by the worker as before. Config requires a
-  `tracker` source, and the `vcs` source always runs, so the overseer reads neither world live (DESIGN §37): a candidate
+  private ticket's `message` cursor is checked as a public one's is; its other claims, and those of a subject no source
+  covers, stay claims, checked by the worker as before. Config requires a `tracker` source, and the `vcs` source always
+  runs, so the overseer reads neither world live (DESIGN §37): a candidate
   whose ticket, comments, PR, branches, or open blocker's PR a source left stale, or whose PR no source reads, is the
   harness's `wait`, the PRs its reviews ask about are shown as the `vcs` source read them, and its definition denies
   every MCP server's tools but canopy's, so it skips no tick over an outage. Residual: the guards trust what a connector

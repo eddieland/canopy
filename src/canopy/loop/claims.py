@@ -44,11 +44,11 @@ worker or the operator replied to on its thread, needs no name; the harness name
 
 This holds on a private ticket too, since it records what was decided rather than authorizing a run.
 
-A private ticket, which its start record authorizes (§22), is not otherwise checked; nor is a subject no source can
-read, such as a unit whose PR is not a PR's URL: its claims stay claims, checked again by the worker (D051). Neither,
-nor a stale subject, gets a default cursor, since none can be read from a fresh observation. A cursor is a journal
-number (§35): it names an item by the number it took when first observed, or a review run by the one it took
-when it ended.
+A private ticket, which its start record authorizes (§22), is not otherwise checked but for its `message` cursor, which
+the journal answers for as it does a public one's; nor is a subject no source can read, such as a unit whose PR is not
+a PR's URL: its claims stay claims, checked again by the worker (D051). Neither, nor a stale subject, gets a default
+cursor, since none can be read from a fresh observation. A cursor is a journal number (§35): it names an item by the
+number it took when first observed, or a review run by the one it took when it ended.
 """
 
 from __future__ import annotations
@@ -98,11 +98,14 @@ def check(
     Raises:
         Refusal: `stale`, `unauthorized`, `unobserved`, or `handled`, as the module says.
     """
-    if conversation.start_of(ctx.conn, key) is not None:
-        # Private, or stopped, which the dispatch guard refuses: its start record, not an observation, authorizes it.
-        return label
     record = db.get_ticket(ctx.conn, key)
     if record is None:
+        return label
+    start = conversation.start_of(ctx.conn, key)
+    if start is not None:
+        # Private, or stopped, which the dispatch guard refuses: its start record, not an observation, authorizes it.
+        if conversation.is_started(start):
+            _check_message(ctx, tick_id, record, cursors.get("message"))
         return label
     reader = observations.Reader.read(ctx, phases.recorded(ctx.conn, tick_id), now, [record])
     units = {u["repo"]: u for u in reader.units(key)}
@@ -145,10 +148,11 @@ def check_cursors(
     Raises:
         Refusal: `unobserved`, as the module says.
     """
-    if conversation.start_of(ctx.conn, key) is not None:
-        return
     record = db.get_ticket(ctx.conn, key)
     if record is None:
+        return
+    if conversation.start_of(ctx.conn, key) is not None:
+        _check_message(ctx, tick_id, record, cursors.get("message"))
         return
     reader = observations.Reader.read(ctx, phases.recorded(ctx.conn, tick_id), now, [record])
     _check_comment(reader, record, cursors.get("comment"))

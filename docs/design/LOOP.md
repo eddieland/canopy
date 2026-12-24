@@ -227,7 +227,8 @@ a review bot's comment never starts a fixup on its own.
 **What the harness checks.** Only the operator's channels write operator messages, and cursors advance only with a run
 that starts. What a dispatch claims of a public ticket's subjects a source observes (§30) is a reference to what the
 block showed, checked in code before §8's other guards; a private ticket, which its start record authorizes (§22), and
-a subject no source observes keep their claims, checked again by the worker (D051). A refusal is a decision:
+a subject no source observes keep their claims, checked again by the worker (D051), but for a private ticket's
+`message` cursor, checked as a public one's. A refusal is a decision:
 
 - `unauthorized`: a ticket observed with no queue label, or a `label` not observed on it (a dispatch that names none
   takes the one observed); a `resume` for `reply` covering no new authorized reply, operator message, or artifact
@@ -237,6 +238,7 @@ a subject no source observes keep their claims, checked again by the worker (D05
 - `unobserved`: a cursor naming no item observed for its subject, or passing one the block left out for its bound, or
   a `message` cursor moving back. A tick's `ticket-set` is checked so too, and moves no stale subject's cursor past what
   it already passed.
+- `not_started`: a `ticket-set` moving a cursor to or past the one a dispatch of its ticket not started yet carries.
 - `stale`: the ticket, the PR of a unit a `resume` names, or a stacked dispatch's blocker's PR (§10), not observed
   within `connect.max_age_minutes`. One whose source keeps failing waits for it to recover (§30).
 - `handled`: a `resume` for CI alone whose every failure at the head is behind the `ci` cursor or repeats, at the same
