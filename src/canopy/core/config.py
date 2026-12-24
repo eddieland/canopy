@@ -875,7 +875,7 @@ class Capacity(Section):
     #: Task runs at once, within max_workers; 0 starts none (DESIGN §36). The workspace file may only lower it.
     max_tasks: Annotated[Count, Scope.SHARED, Tighten.LOWER] = 1
     #: Rounds of explorations at once, each a chore run, within max_chores; 0, the default, starts none (DESIGN §47).
-    #: It stays 0 until a round has an agent definition of its own, closed to every tool but its result (ROADMAP M78).
+    #: Leave it 0 until a round has an agent definition of its own, closed to every tool but its result (ROADMAP M78).
     max_explorations: Annotated[Count, Scope.PRIVATE] = 0
     # Slots in each repository's pool, in a workspace: `canopy workspace sync` creates and removes slots to match, and
     # no lease grows a pool past it. None leaves the pools unmanaged, as treehouse's own `max_trees` has them. Names in
