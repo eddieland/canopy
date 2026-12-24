@@ -533,6 +533,8 @@ such as a shipped migration, may still cite one, and git history has its text.
 
 ## D125. Every journal query is built with `core/sql.py`, from literal SQL and bound values
 
+- The builder and the typed rows on it are the workspace member `canopy-sql`, which knows nothing of canopy, so another
+  program can use them; `core/sql.py` and `core/orm.py` are canopy's names for them.
 - Each clause's text is a `LiteralString` and each value a `?`, so the type checker refuses SQL built from data; a
   name chosen at run time comes from a `Literal` or `sql.name`. Clauses stay written in SQL, so a query still reads
   as one. Settled by the operator (2026-10-20), in place of f-strings and their `noqa: S608`.

@@ -1,5 +1,7 @@
 """Every query canopy runs is built with `core/sql.py` (D125), checked on every module in `src/canopy`.
 
+And on `canopy_sql.orm`, the workspace member's typed rows, which build theirs with the same builder, `canopy_sql.sql`.
+
 No SQL run but through `sql.execute` and `sql.execute_many`, no fragment made but by that module, and no `noqa: S608`
 left to vouch for SQL built some other way.
 """
@@ -8,9 +10,14 @@ import ast
 from pathlib import Path
 from typing import Final
 
-PACKAGE: Final = Path(__file__).resolve().parents[2] / "src" / "canopy"
-#: The builder itself, which alone runs SQL on a connection and makes fragments.
+ROOT: Final = Path(__file__).resolve().parents[2]
+PACKAGE: Final = ROOT / "src" / "canopy"
+#: The typed rows every record of canopy's is read and written through.
+ORM: Final = ROOT / "packages" / "canopy-sql" / "src" / "canopy_sql" / "orm.py"
+#: canopy's names for the builder, and the connection it runs on, which alone may run SQL and make fragments.
 BUILDER: Final = "core/sql.py"
+#: The packages whose modules may have a function named `execute` that runs no SQL of its own.
+OURS: Final = frozenset({"canopy", "canopy_sql"})
 #: What runs SQL on a sqlite3 connection or cursor.
 RUNS_SQL: Final = frozenset({"execute", "executemany", "executescript"})
 #: Calls that run SQL the builder does not make, with why: each is the only one of its kind.
@@ -62,6 +69,7 @@ def test_every_query_is_built_with_the_builder() -> None:
         for offence in offences(path.read_text(), path.relative_to(PACKAGE).as_posix())
     ]
     assert found == []
+    assert offences(ORM.read_text(), "canopy_sql/orm.py") == []
 
 
 def test_sql_run_or_made_outside_the_builder_is_found() -> None:
@@ -112,13 +120,13 @@ def foreign(conn):
 
 
 def _canopy_modules(tree: ast.Module) -> set[str]:
-    """The names a module imports from canopy itself, less any it also binds, as a parameter or a variable."""
+    """The names a module imports from `OURS`, less any it also binds, as a parameter or a variable."""
     names: set[str] = set()
     bound: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            names |= {a.asname or a.name for a in node.names if a.name.split(".")[0] == "canopy" and a.asname}
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "canopy":
+            names |= {a.asname or a.name for a in node.names if a.name.split(".")[0] in OURS and a.asname}
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in OURS:
             names |= {a.asname or a.name for a in node.names}
         elif isinstance(node, ast.arg):
             bound.add(node.arg)
