@@ -2,18 +2,31 @@
 
 import json
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, override
 from unittest import mock
 
 from canopy.core import contract, records
 from canopy.core.vocab import ResumeReason, RunKind
+from canopy.infra import procs
 from canopy.infra.procs import SubprocessRunner
 from canopy.notify import message
 from canopy.runs import checkpoint
-from tests.canopy.helpers import KEY, READ_PR, WORKER_DONE, Called, main_moves, messages, raises, waits, worker_does
+from tests.canopy.helpers import (
+    KEY,
+    READ_PR,
+    WORKER_DONE,
+    Called,
+    InlineRunner,
+    main_moves,
+    messages,
+    raises,
+    waits,
+    worker_does,
+)
 from tests.canopy.scenario_helpers import Ran, Scenario, dispatches, pushes
 from tests.conftest import GitPool, git
 
@@ -35,14 +48,15 @@ def leaves_flaky(
     scenario: Scenario,
     reason: ResumeReason = ResumeReason.CI,
     adds: Mapping[str, object] | None = None,
+    runner: InlineRunner | None = None,
 ) -> Ran:
     """A `resume` for `reason`, past the CI cooldown, whose worker leaves a failed check as flaky and pushes nothing.
 
-    `adds` adds to the worker's result, such as the `flaky_cause` it names.
+    `adds` adds to the worker's result, such as the `flaky_cause` it names, and `runner` runs the run's processes.
     """
     scenario.time_passes(minutes=31)
     said = json.dumps(json.loads(LEAVES_FLAKY) | dict(adds or {}))
-    return scenario.run(resumes(reason), worker=worker_does(result=said))
+    return scenario.run(resumes(reason), worker=worker_does(result=said), runner=runner)
 
 
 @contextmanager
@@ -211,6 +225,61 @@ def test_a_kick_whose_push_fails_is_not_counted(scenario: Scenario, git_pool: Gi
     assert harness_note(refused).startswith("repo: not kicked: the push failed: "), harness_note(refused)
     assert scenario.conn.execute("SELECT count(*) FROM flaky_kicks").fetchone()[0] == 0
     assert "kicked" not in contract.stored_object(refused.row.result_json)
+
+
+@dataclass
+class LosesTheAnswer(InlineRunner):
+    """A kick's push lands, and git never hears so: it times out. With `offline`, origin answers nothing after it."""
+
+    offline: bool = False
+    lost: bool = False
+
+    @override
+    def run(self, args: Sequence[str], **kwargs: Any) -> procs.Result:
+        if self.offline and self.lost and "ls-remote" in args:
+            return procs.Result(tuple(args), 128, "", "fatal: unable to access origin", timed_out=False)
+        ran = super().run(args, **kwargs)
+        if any(a.startswith("--force-with-lease") for a in args):
+            assert ran.ok, ran.stderr
+            self.lost = True
+            return replace(ran, returncode=-9, timed_out=True)
+        return ran
+
+
+def test_a_kick_that_landed_though_its_push_timed_out_is_counted_and_told(
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    scenario.configures(notify={"sinks": {"phone": {"cmd": "true"}}}, trust={"max_flaky_kicks": 1})
+    scenario.run(worker=pushes())
+    before = git_pool.remote_head(BRANCH)
+    main_moves(git_pool, "m1")
+    kicked = leaves_flaky(scenario, runner=LosesTheAnswer())
+    head = git_pool.remote_head(BRANCH)
+    assert head != before
+    assert contract.stored_object(kicked.row.result_json)["kicked"] == ["repo"]
+    assert [fields["to_head"] for fields in told(scenario, "ci.kicked")] == [head]
+
+    # The head has had its one kick, so the next run makes no other.
+    main_moves(git_pool, "m2")
+    assert f"{BRANCH} has had 1 kick(s)" in harness_note(leaves_flaky(scenario, runner=LosesTheAnswer()))
+    assert git_pool.remote_head(BRANCH) == head
+
+
+def test_a_kick_canopy_cannot_tell_landed_is_counted(scenario: Scenario, git_pool: GitPool) -> None:
+    scenario.configures(trust={"max_flaky_kicks": 1})
+    scenario.run(worker=pushes())
+    main_moves(git_pool, "m1")
+    unsure = leaves_flaky(scenario, runner=LosesTheAnswer(offline=True))
+    head = git_pool.remote_head(BRANCH)
+    assert harness_note(unsure) == (
+        "repo: not kicked: git push timed out; whether it landed is unknown, so it counts as a kick"
+    )
+    assert "kicked" not in contract.stored_object(unsure.row.result_json)
+
+    main_moves(git_pool, "m2")
+    assert f"{BRANCH} has had 1 kick(s)" in harness_note(leaves_flaky(scenario))
+    assert git_pool.remote_head(BRANCH) == head
 
 
 def test_only_a_resume_for_ci_is_kicked(scenario: Scenario, git_pool: GitPool) -> None:
