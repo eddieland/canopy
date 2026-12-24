@@ -38,6 +38,7 @@ from canopy.core import (
     contract,
     conversation,
     db,
+    dead_runs,
     definitions,
     hostgit,
     plans,
@@ -51,7 +52,7 @@ from canopy.core import (
 )
 from canopy.core.config import render_command
 from canopy.core.vocab import PoolKind, RunStatus
-from canopy.infra import logs, procs, stopping
+from canopy.infra import lock, logs, procs, stopping
 from canopy.runs import (
     attachments,
     changes,
@@ -361,12 +362,27 @@ def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log
     # `_task` is gone, but a worker it started may not be. Stop it before its slot goes back to its pool.
     if run.agent_pid is not None and procs.kill_group(run.agent_pid):
         log.warning("killed the agent a gone process left behind", extra={**fields, "agent_pid": run.agent_pid})
-    if not tasks.close_run(ctx.conn, ctx.config, run.id, status, json.dumps({"harness": note}), head=None):
-        # Its own `_task` closed it first, and returned its slot.
-        return None
-    # A report the worker wrote is kept however its run ended; why one was not is in the log alone.
-    keep_report(ctx, run, log)
-    returned = release(ctx, run, run.git_link, log)
+    # A tick returns an ended run's slots, and leases them to others, under the same lock, so none of them changes hands
+    # between the close and the last return. One its own process had returned already may be another run's now.
+    with lock.hold(ctx.dispatch_lock_path, wait=True):
+        dead_runs.kill_started_since(ctx.conn, "task_runs", run, log, fields)
+        if not tasks.close_run(ctx.conn, ctx.config, run.id, status, json.dumps({"harness": note}), head=None):
+            # Its own `_task` closed it first, and returned its slot.
+            return None
+        # Again: a `_task` that started while this waited for the lock recorded its slot's `.git` file since.
+        run = tasks.get_run(ctx.conn, run.id) or run
+        if pools.held_by_another(ctx.pool_of(run.pool, run.repo), Path(run.slot_path), run.lease_id):
+            # `_task` returned its slot, and died before it closed the run, or the operator did.
+            cards.remove_answers(starts.answers_dir(Path(run.log_path)))
+            tidy.restore_git_file(Path(run.slot_path), run.git_link, log, fields)
+            objects = starts.objects_dir(Path(run.log_path))
+            if not tidy.keep_objects(objects, log, fields):
+                tidy.remove_objects(objects, log)
+            returned = True
+        else:
+            # A report the worker wrote is kept however its run ended; why one was not is in the log alone.
+            keep_report(ctx, run, log)
+            returned = release(ctx, run, run.git_link, log)
     # Last, so reconcile finds a run whose close was cut short here.
     procs.drop_lifelock(Path(run.log_path))
     log.warning("task run closed without its `_task`", extra={**fields, "status": status, "note": note})
