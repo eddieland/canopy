@@ -310,20 +310,28 @@ def check(ctx: Context, *, tick_id: int, request: Request, reserved: Reserved = 
         return repo
 
 
-def room_for(ctx: Context, requests: Iterable[Request]) -> int:
-    """How many of `requests` the guards would let start now, each leaving room for those counted before it.
+def room_for(ctx: Context, prs: Iterable[Iterable[Request]], *, planned: Collection[records.Decision] = ()) -> int:
+    """How many reviews the guards would let start now, of those due on each of `prs`, counted one after another.
+
+    A PR's stop at its first refusal, as when they start (`harness_reviews.make_review`). One refused for `capacity`
+    counts: it is next for a worker, and while none is free, it keeps none from a ticket.
 
     A look, not a promise: nothing is recorded or locked, and each is checked again as it starts. The model is left to
-    that check, since looking one up runs the runtime.
+    that check, since looking one up runs the runtime. `planned` is a dry run's decisions this tick (`_guard`).
 
     Returns:
         The number.
     """
     starting = 0
-    for request in requests:
-        with contextlib.suppress(Refusal):
-            _guard(ctx, request, dry_run=True, reserved=Reserved(workers=starting, reviews=starting))
-            _persona(ctx, request)
+    for due in prs:
+        for request in due:
+            try:
+                ahead = Reserved(workers=starting, reviews=starting)
+                _guard(ctx, request, planned=planned, dry_run=True, reserved=ahead)
+                _persona(ctx, request)
+            except Refusal as r:
+                if r.guard != "capacity":
+                    break
             starting += 1
     return starting
 

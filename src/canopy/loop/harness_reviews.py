@@ -96,11 +96,13 @@ def holds(ctx: Context, tick_id: int) -> int:
     Returns:
         How many.
     """
-    asked: list[review_start.Request] = []
+    due: list[list[review_start.Request]] = []
     for row in starts(ctx.conn, tick_id):
         with contextlib.suppress(review_start.Refusal):
-            asked += review_start.due(ctx, _asked(ctx, row))
-    return review_start.room_for(ctx, asked)
+            due.append(review_start.due(ctx, _asked(ctx, row)))
+    tick = db.get_tick(ctx.conn, tick_id)
+    planned = db.decisions_for_tick(ctx.conn, tick_id) if tick is not None and tick.dry_run else []
+    return review_start.room_for(ctx, due, planned=planned)
 
 
 def make_review(

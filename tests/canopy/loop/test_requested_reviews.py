@@ -18,7 +18,7 @@ from canopy.loop import agreement, harness_dispatches, harness_reviews, outlook,
 from canopy.reviews import review_requests
 from canopy.reviews import start as review_start
 from canopy.reviews import view as review_view
-from tests.canopy.helpers import KEY, context, in_tick, present, sources, waits
+from tests.canopy.helpers import KEY, context, in_tick, personas_dir, present, sources, waits
 from tests.canopy.scenario_helpers import Scenario, dispatches, review_ends, review_waits, reviews
 from tests.conftest import SHARED_TOML
 
@@ -333,14 +333,45 @@ def test_a_second_requested_review_holds_no_worker_while_the_first_has_the_only_
     assert "refused:review_capacity" in [d.action for d in ticked.decisions if d.pr == OWN]
 
 
-def test_two_requested_reviews_hold_one_worker_with_one_review_run_free(ctx: Context) -> None:
-    for url in (PR, OWN):
+@pytest.mark.usefixtures("watching", "git_pool")
+def test_a_request_whose_first_persona_is_gone_holds_no_worker_for_the_next(scenario: Scenario) -> None:
+    """Its reviews start in order and stop at a refusal, so the second persona's does not start either."""
+    scenario.configures(capacity={"max_workers": 1})
+    yours = personas_dir(scenario.env)
+    (yours / "terse.md").write_text("Be terse.\n")
+    scenario.operator("start", PR, "--review", "--persona", "terse", "--persona", "skeptic")
+    (yours / "terse.md").unlink()
+    ticked = scenario.tick(dispatches())
+    assert [r.status for r in ticked.runs] == [RunStatus.DONE]
+    assert review_start.DISPATCH_ACTION not in [d.action for d in ticked.decisions]
+
+
+def holds_for(ctx: Context, *urls: str, reviewed: str | None = None) -> int:
+    """The reviews the harness's requests on `urls` hold, in a dry run that has decided to review `reviewed`."""
+    for url in urls:
         requested(ctx.conn, url)
         observed(ctx.conn, url)
-    with in_tick(ctx.conn) as tick_id:
+    with in_tick(ctx.conn, dry_run=True) as tick_id:
         requested_reviews.record(ctx.conn, tick_id, requested_reviews.derive(ctx, datetime.now(UTC)))
-    assert len(harness_reviews.starts(ctx.conn, tick_id)) == 2
-    assert harness_reviews.holds(ctx, tick_id) == 1
+        if reviewed is not None:
+            db.record_decision(ctx.conn, tick_id, None, review_start.DISPATCH_ACTION, "dry run", pr=reviewed)
+        assert len(harness_reviews.starts(ctx.conn, tick_id)) == len(urls)
+        return harness_reviews.holds(ctx, tick_id)
+
+
+def test_two_requested_reviews_hold_one_worker_with_one_review_run_free(ctx: Context) -> None:
+    assert holds_for(ctx, PR, OWN) == 1
+
+
+def test_a_requested_review_holds_its_place_while_every_worker_is_busy(scenario: Scenario) -> None:
+    """A run may end between this look and the ticket's own check, and the review is still first."""
+    scenario.configures(capacity={"max_workers": 1, "max_reviews": 2})
+    review_ran(context(scenario.env), ReviewRunStatus.RUNNING)
+    assert holds_for(context(scenario.env), OWN) == 1
+
+
+def test_a_dry_run_counts_the_review_it_would_have_started(ctx: Context) -> None:
+    assert holds_for(ctx, PR, reviewed=OWN) == 0
 
 
 @pytest.mark.usefixtures("watching")
