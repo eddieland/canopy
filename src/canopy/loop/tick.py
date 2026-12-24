@@ -818,7 +818,7 @@ def _start_tasks(
 ) -> reconcile.Reconciled:
     """Start the operator's queued tasks, each taking a slot from the capacity the overseer is shown.
 
-    A dry tick starts none (D036), nor does one with too little free disk, which `_halt` then closes `disk_low`.
+    A dry tick starts none (D036), nor does one with too little free disk, which `_halt` closes `disk_low` if still so.
 
     Returns:
         What reconcile left, less the capacity the tasks started now hold.
@@ -844,7 +844,7 @@ def _start_epic_plans(
 ) -> reconcile.Reconciled:
     """Start the plan runs epics are due, each taking a slot from the capacity the overseer is shown (§43).
 
-    A dry tick starts none (D036), nor does one with too little free disk, which `_halt` then closes `disk_low`.
+    A dry tick starts none (D036), nor does one with too little free disk, which `_halt` closes `disk_low` if still so.
 
     Returns:
         What reconcile left, less the capacity the plan runs started now hold.
@@ -1412,7 +1412,7 @@ def _check_disk(ctx: Context, log: logs.TickAdapter) -> str | None:
         free = shutil.disk_usage(path).free // MIB
         if free < least:
             failure = f"{free} MiB free on {path}, under loop.min_free_disk_mib ({least})"
-            log.error("nothing started: too little free disk", extra={"reason": failure})
+            log.error("too little free disk to start a run", extra={"reason": failure})
             return failure
     return None
 

@@ -749,6 +749,10 @@ def test_too_little_free_disk_starts_no_task_and_no_epic_plan(scenario: Scenario
     scenario.configures(loop={"min_free_disk_mib": 0})
     scenario.tick(*waits(KEY))
     assert started() == (1, 1)
+    deadline = time.monotonic() + 30
+    while db.running_runs(scenario.conn, "task_runs") or db.running_runs(scenario.conn, "epic_runs"):
+        assert time.monotonic() < deadline, "the runs it started are still at work"
+        time.sleep(0.05)
 
 
 def test_an_overseers_model_the_runtime_does_not_list_closes_the_tick_without_it(
