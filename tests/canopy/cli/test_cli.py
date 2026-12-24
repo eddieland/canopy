@@ -20,7 +20,7 @@ from tests.canopy.helpers import present
 from tests.conftest import CanopyEnv
 
 #: Top-level commands the skill's command reference need not name: canopy's own, which its runs call.
-UNLISTED_COMMANDS: Final = frozenset({"_run", "_task", "_epic", "_chore", "_review", "_mcp"})
+UNLISTED_COMMANDS: Final = frozenset({"_run", "_task", "_epic", "_chore", "_explore", "_review", "_mcp"})
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:

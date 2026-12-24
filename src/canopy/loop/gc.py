@@ -24,6 +24,8 @@ from canopy.chores import start as chore_start
 from canopy.core import checklist_answers, db, hostgit, memory_manage, records, run_changes, session_index, sql
 from canopy.core.context import db_path
 from canopy.core.vocab import Decider, PrState, TickStatus
+from canopy.explorations import sources as exploration_sources
+from canopy.explorations import start as exploration_start
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention, gc_branches
 from canopy.reviews import start as review_start
@@ -237,7 +239,11 @@ def file_kinds(ctx: Context, now: datetime) -> list[FileKind]:
             _tick_files(ctx.conn, files.root, retention_cutoff(now, retention.tick_files_days), runs),
             f"tick_files_days = {retention.tick_files_days}, not ok: run_files_days",
         ),
-        files.kind("chore run files", _logged(ctx.conn, "chore_runs", runs, ".prompt"), by_runs),
+        files.kind(
+            "chore run files",
+            _logged(ctx.conn, "chore_runs", runs, ".prompt", exploration_start.STANDING_SUFFIX),
+            by_runs,
+        ),
         files.kind("review files", _logged(ctx.conn, "review_runs", runs, ".prompt", ".diff"), by_runs),
         # Last: a file is unrecorded only once every row's files have been read.
         files.unrecorded(now),
@@ -506,6 +512,9 @@ class _Files:
         chores = self.root / chore_start.RUNS_DIR
         if _is_dir(chores):
             dirs.extend(sorted(chores.iterdir()))
+        explorations = self.root / exploration_sources.EXPLORATIONS_DIR
+        if _is_dir(explorations):
+            dirs.extend(d / exploration_sources.RUNS_DIR for d in sorted(explorations.iterdir()))
         return [d for d in dirs if _is_dir(d)]
 
     def _inside(self, path: Path) -> bool:

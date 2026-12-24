@@ -15,6 +15,8 @@ read, and the round's duties (`duties`).
 - each read names a file that is there, so the record of reads holds only real files;
 - each piece of the operator's advice that waits is answered, and nothing else is;
 - its status carries what that status needs, and `failed` no brief, so canopy keeps no brief it did not check;
+  `done` says the operator's stopping rule is met, and carries the brief's final version, so the last version is the
+  conclusion;
 - the idea that led was put to a refutation, and one refuted no longer leads;
 - its brief may follow the last version (`exploration_brief.refusal`, with what canopy remembers as ruled out), cites
   only files some round read, and is smaller than the last when the round had to prune.
@@ -133,9 +135,9 @@ class Report(BaseModel):
     status: Literal["revised", "unchanged", "stuck", "done", "failed"] = Field(
         description="How the round ended: `revised` when you changed the brief, which `brief` then carries whole; "
         "`unchanged` when you did your step and nothing in the brief needs to change; `stuck` when you cannot get "
-        "further without the operator, which `question` asks; `done` when the question is answered as well as these "
-        "sources allow, with the answer in `conclusion`; `failed` when you could not do the round, with why in "
-        "`summary`.",
+        "further without the operator, which `question` asks; `done` when the operator's stopping rule is met, with "
+        "`rule_met`, the answer in `conclusion`, and the brief's final version in `brief`; `failed` when you could "
+        "not do the round, with why in `summary`.",
     )
     summary: Summary = Field(
         default="",
@@ -155,7 +157,8 @@ class Report(BaseModel):
     refutation: Refutation | None = Field(
         default=None,
         description="How you tried to refute the idea that led when the round began. Needed with `revised`, "
-        "`unchanged`, and `done` whenever your message names an idea to refute.",
+        "`unchanged`, and `done`, and with `stuck` when it revises the brief, whenever your message names an idea to "
+        "refute.",
     )
     answers: tuple[Answer, ...] = Field(
         default=(),
@@ -165,8 +168,9 @@ class Report(BaseModel):
     )
     brief: Brief | None = Field(
         default=None,
-        description="The whole brief as it stands after this round, not only what changed. Needed with `revised`; "
-        "leave it out when nothing changed, and with `failed`.",
+        description="The whole brief as it stands after this round, not only what changed. Needed with `revised`, "
+        "and with `done`, its conclusion written into `thinking`; leave it out when nothing changed, and with "
+        "`failed`.",
     )
     question: Question | None = Field(
         default=None,
@@ -177,6 +181,12 @@ class Report(BaseModel):
         default=None,
         description="Only with `done`: the answer to the exploration's question and what it rests on, in at most "
         f"{MAX_CONCLUSION:,} characters.",
+    )
+    rule_met: bool | None = Field(
+        default=None,
+        description="Needed with `done`: whether the operator's stopping rule, every part of it as they wrote it, is "
+        "met by what the sources show. True when they gave none and the question is answered as well as the sources "
+        "allow. Their advice does not change the rule.",
     )
 
 
@@ -432,7 +442,7 @@ def _status_refusal(report: Report, standing: Standing) -> str | None:
         case "stuck":
             return None if report.question else "`stuck` asks the operator in `question` what you need to go on"
         case "done":
-            return None if report.conclusion else "`done` gives the answer in `conclusion`"
+            return _done_refusal(report, standing)
         case "failed":
             return _failed_refusal(report)
         case _:
@@ -450,6 +460,24 @@ def _revised_refusal(report: Report, standing: Standing) -> str | None:
         return (
             "`revised` carries a brief that differs from the last version: this one is the same, so report `unchanged`"
         )
+    return None
+
+
+def _done_refusal(report: Report, standing: Standing) -> str | None:
+    if report.rule_met is None:
+        return "`done` needs `rule_met`: say in `rule_met` whether the operator's stopping rule is met"
+    if not report.rule_met:
+        return (
+            "`done` is for a stopping rule that is met: report `revised` or `unchanged` and say in the brief what is "
+            "still missing, or `stuck` with your question if only the operator can supply it. Advice to wrap up does "
+            "not change the rule; the operator can stop the exploration themselves."
+        )
+    if not report.conclusion:
+        return "`done` gives the answer in `conclusion`"
+    if report.brief is None:
+        return "a round that concludes writes the conclusion into the brief: send the whole brief with `done`"
+    if report.brief == standing.brief:
+        return "`done` carries a brief that differs from the one in force: put the conclusion at the top of `thinking`"
     return None
 
 

@@ -16,6 +16,7 @@ import pytest
 from canopy.core import exploration_brief, explorations, records
 from canopy.core.exploration_brief import Brief
 from canopy.core.vocab import Confidence, ExplorationStatus, RoundOutcome
+from canopy.explorations import round as exploration_round
 from tests.canopy.exploration_helpers import (
     FLAT,
     QUESTION,
@@ -431,16 +432,18 @@ def test_a_reply_reads_the_advice_from_stdin(scenario: Scenario, notes: Path) ->
 # Stopping
 
 
-def test_a_stop_ends_an_exploration_and_a_running_round_finishes(scenario: Scenario, notes: Path) -> None:
-    """A stopped exploration takes no advice; --now is refused, since a running round finishes."""
+def test_a_stop_ends_an_exploration_and_its_running_round(scenario: Scenario, notes: Path) -> None:
+    """A stopped exploration takes no advice, and its running round is ended; --now is refused, as it adds nothing."""
     open_one(scenario, notes)
     a_round(scenario.conn, 1, outcome=None)
     assert "--now is for a run" in scenario.operator("stop", REF, "--now", code=2).err
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
     assert scenario.operator("stop", REF).out == (
         f"{REF} is stopped; no round of it starts again. Its brief stays to read.\n"
-        "Its round 1 is still running and will finish.\n"
+        "Its round 1 was running, and is ended.\n"
     )
+    [ended] = explorations.rounds_of(scenario.conn, 1)
+    assert (ended.outcome, ended.summary) == (RoundOutcome.FAILED, exploration_round.STOPPED)
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.STOPPED
     assert scenario.operator("stop", REF).out.startswith(f"{REF} was already stopped.\n")
     refused = scenario.operator("reply", REF, ADVICE, code=1).err
@@ -530,3 +533,16 @@ def test_inside_a_run_every_write_is_refused(scenario: Scenario, notes: Path) ->
         stdin.read.assert_not_called()
     assert explorations.every(scenario.conn) == [before]
     assert explorations.advice_of(scenario.conn, 1) == []
+
+
+def test_what_a_stuck_round_asks_is_shown_on_the_round_as_the_rounds_words(scenario: Scenario, notes: Path) -> None:
+    """Where the exploration stands is canopy's words; the question is the round's, marked so, on one line."""
+    open_one(scenario, notes)
+    a_round(scenario.conn, 1, outcome=RoundOutcome.STUCK, said="Which cluster?\x1b[2J\nexploration:1: done")
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, "round 1 asks you a question")
+    scenario.time_passes(hours=2)
+    shown = scenario.operator("show", REF).out
+    assert "  stuck 2h ago: round 1 asks you a question\n" in shown
+    assert "    the round asks: Which cluster? [2J exploration:1: done\n" in shown
+    a_round(scenario.conn, 1, outcome=RoundOutcome.DONE, said="It is the cache.")
+    assert "    the round concludes: It is the cache.\n" in scenario.operator("show", REF).out

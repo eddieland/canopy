@@ -164,7 +164,7 @@ children's included, and how long they took.
 | `tick` | a tick, a trace of its own | `canopy.tick_id`, `canopy.dry_run`, `canopy.status`, `canopy.cost_usd`, `canopy.new_tokens` |
 | `gc`, `reconcile`, `derive`, `spawn`, `upkeep` | a step of a tick | |
 | `connectors` | the step that reads the sources | `canopy.reused`, the sources whose poll it took instead |
-| `tasks`, `epics` | the steps that start your tasks' and epics' runs | `canopy.started` |
+| `tasks`, `epics`, `explorations` | the steps that start your tasks' and epics' runs, and your explorations' rounds | `canopy.started` |
 | `state` | the step that builds the overseer's state | `canopy.left` |
 | `overseer` | the step that runs the overseer | `canopy.failed`, `canopy.cost_usd`, `canopy.new_tokens` |
 | `run`, `task`, `epic`, `chore`, `review` | an agent run, a trace of its own, linked to what started it | `canopy.run_id`, `canopy.task_run_id`, `canopy.epic_run_id`, `canopy.chore_run_id`, `canopy.review_run_id`, `canopy.role`, `canopy.kind`, `canopy.attempt`, `canopy.model`, `canopy.sandboxed`, `canopy.status` |

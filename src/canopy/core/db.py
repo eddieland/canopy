@@ -554,6 +554,13 @@ def get_tick(conn: sqlite3.Connection, tick_id: int) -> records.Tick | None:
     return records.select(records.Tick).where("id = ?", tick_id).one(conn)
 
 
+def tick_started_before(conn: sqlite3.Connection, at: str) -> str | None:
+    """Return when the newest tick started at or before `at` started, or None when none had."""
+    newest = records.select(records.Tick).where("started_at <= ?", at).order_by("started_at DESC, id DESC").limit(1)
+    found = newest.one(conn)
+    return None if found is None else found.started_at
+
+
 def tick_neighbours(conn: sqlite3.Connection, tick_id: int) -> tuple[int | None, int | None]:
     """Return the ids of the ticks just before and just after `tick_id`, dry runs included, each None at an end.
 

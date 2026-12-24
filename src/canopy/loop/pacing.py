@@ -7,7 +7,7 @@ or a chore's `due_at` still ahead, a PR head's settle time, the lapse of the ope
 the hold while the agent's runtime fails, ends it sooner (`gate`). While the loop waits, a run that ends after the tick
 read the journal (`read_at`) wakes it, as the operator's own acts do. With the cap not above `base`, idle pacing is off:
 the wait is `base`, no gate shortens it, and only the operator's acts wake it: a message, a start or stop, a grant, a
-task, a review requested, or a notice set or cleared.
+task, a review requested, a notice set or cleared, or an exploration opened, reopened, or advised.
 
 The count lives in the loop, not the journal, so a restarted loop starts at `base`.
 """
@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import chore_view, db, notice
+from canopy.core import chore_view, db, exploration_rounds, notice
 from canopy.core.items import subject
 from canopy.core.vocab import TickStatus
 from canopy.loop import attention
@@ -174,8 +174,23 @@ def _nothing_since(ctx: Context, read_at: str, message_id: int) -> bool:
         and not db.granted_after(ctx.conn, read_at)
         and not notice.moved_after(ctx.conn, read_at)
         and not tasks.moved_after(ctx.conn, read_at)
+        and not explorations_moved(ctx, read_at)
         and not review_requests.made_after(ctx.conn, read_at)
     )
+
+
+def explorations_moved(ctx: Context, since: str) -> bool:
+    """Whether the operator asked for a round of an exploration, while rounds may start at all (§47).
+
+    `since` is when a tick read the journal. That tick started its rounds before it, so what they asked is counted from
+    the tick's start: a round it began since took the ask with it, and one it did not is due.
+
+    Returns:
+        True if they did, as `exploration_rounds.asked_after` tells it; False with `capacity.max_explorations` 0.
+    """
+    if ctx.config.capacity.max_explorations <= 0:
+        return False
+    return exploration_rounds.asked_after(ctx.conn, db.tick_started_before(ctx.conn, since) or since)
 
 
 def gate(ctx: Context, now: datetime) -> datetime | None:
@@ -194,7 +209,9 @@ def gate(ctx: Context, now: datetime) -> datetime | None:
     settles = settle.next_settle(ctx.conn, ctx.config, now)
     outage = policy.outage(ctx.conn, ctx.config, now)
     held = None if outage is None else outage.until
-    later = [t for t in (lapse, settles, held) if t is not None]
+    # An open exploration's next round, only while rounds may start at all (DESIGN §47).
+    rounds = exploration_rounds.next_due(ctx.conn, now) if ctx.config.capacity.max_explorations > 0 else None
+    later = [t for t in (lapse, settles, held, rounds) if t is not None]
     return min((t for t in (*cooldowns, *dues, *later) if t > now), default=None)
 
 

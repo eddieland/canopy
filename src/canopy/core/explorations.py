@@ -220,7 +220,7 @@ class Stopped:
 
     exploration: records.Exploration
     already: bool
-    #: The round still running, which finishes; None when none runs.
+    #: The round running when it was stopped, which whoever stopped it ends; None when none ran.
     running: records.ExplorationRound | None
 
 
@@ -369,24 +369,6 @@ def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
             update = records.update(records.Exploration).set(seen_version=version, seen_at=db.now())
             update.where("id = ?", exploration_id).run(conn)
     return version
-
-
-def moved_after(conn: sqlite3.Connection, since: str) -> bool:
-    """Whether an exploration was opened, advised, or changed where it stands after `since`, a time the journal wrote.
-
-    A stop, and a budget that opens a spent one again or leaves an open one spent, change where it stands.
-
-    Returns:
-        True if one was: it ends the loop's wait (§6), so the round it asks for starts at the next tick, not the one
-        after the wait.
-    """
-    changed = records.select(records.Exploration).where("opened_at > ? OR status_at > ?", since, since)
-    advised = records.select(records.Message).where(
-        "subject_kind = ? AND source = 'operator' AND at > ?",
-        conversation.EXPLORATION,
-        since,
-    )
-    return changed.exists(conn) or advised.exists(conn)
 
 
 def _text(value: str, limit: int, guard: str, what: str) -> str:

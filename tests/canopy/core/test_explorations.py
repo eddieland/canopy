@@ -4,16 +4,14 @@ import inspect
 import math
 import sqlite3
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 import pytest
 
-from canopy.core import conversation, db, exploration_budget, explorations, records
+from canopy.core import conversation, exploration_budget, explorations, records
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from tests.canopy.exploration_helpers import FLAT, NOTES, QUESTION, a_round, a_version, advised, answered, opened
 from tests.canopy.helpers import in_run, in_tick, present
-from tests.canopy.scenario_helpers import Scenario
 
 REF: Final = conversation.Ref(conversation.EXPLORATION, "1")
 #: A character that hides text from a person who reads it: a zero-width space.
@@ -543,31 +541,3 @@ def test_marking_a_brief_read_records_its_newest_version(conn: sqlite3.Connectio
     assert present(explorations.get(conn, 1)).seen_version == 1
     with pytest.raises(conversation.Refused, match="unknown: canopy has no exploration:2"):
         explorations.mark_read(conn, 2)
-
-
-# The loop's wait
-
-
-def test_the_operator_s_moves_end_the_loop_s_wait(scenario: Scenario) -> None:
-    """Opening one, advising it, a budget that opens it again, and stopping it each count; a read of it does not."""
-    conn = scenario.conn
-    assert not explorations.moved_after(conn, a_moment_ago())
-    opened(conn, max_rounds=1)
-    assert explorations.moved_after(conn, a_moment_ago())
-    a_round(conn, 1)
-    explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
-    for move in (
-        lambda: advised(conn, 1, "Look at the cache first."),
-        lambda: explorations.set_budget(conn, 1, max_rounds=2),
-        lambda: explorations.stop(conn, 1),
-    ):
-        scenario.time_passes(minutes=1)
-        explorations.mark_read(conn, 1)
-        assert not explorations.moved_after(conn, a_moment_ago())
-        move()
-        assert explorations.moved_after(conn, a_moment_ago())
-
-
-def a_moment_ago() -> str:
-    """A time the journal could have written, half a minute before now: past what a minute ago held, before now."""
-    return db.format_time(datetime.now(UTC) - timedelta(seconds=30))

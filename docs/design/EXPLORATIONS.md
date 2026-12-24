@@ -84,12 +84,12 @@ Each rule answers one way an exploration goes wrong:
   out; an idea refuted no longer leads. canopy checks that the attempt is there, not that it was a good one: that
   is the operator's reading, and later a critic's (Open).
 
-What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts,
-no file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as
-they were, leaves the exploration stuck, and the reason says which it was: rounds that failed or were refused, or
-rounds that found nothing new. So a broken setup is never heard as quiet. An exploration is **stuck** when it
-cannot go on without the operator: a round said so, with its question; no source could be read; or a rule above
-stopped it.
+What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts, no
+file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as they
+were, leaves the exploration stuck, and the reason says which it was: rounds that failed or were refused, or rounds
+that found nothing new, and how many were which when both. So a broken setup is never heard as quiet. An exploration
+is **stuck** when it cannot go on without the operator: a round said so, with its question; no source could be read;
+or a rule above stopped it.
 
 ### Advice
 
@@ -112,9 +112,11 @@ writes it (D035), and no round decides whether to speak.
 
 ### Ending
 
-A round may report that the stopping rule is met, with its conclusion, or that it is stuck. Either can only end
-rounds sooner: nothing a round reports starts one, extends the budget, or reopens an exploration. A stop is the
-operator's and final; nothing is deleted, so the versions, the rounds, and what they cost stay to read.
+A round may report that the stopping rule is met, with its conclusion, or that it is stuck. It reports done only
+saying the rule is met, with the brief's final version, so the last version is the conclusion; the operator's advice
+steers a round and never relaxes the rule. Either can only end rounds sooner: nothing a round reports starts one,
+extends the budget, or reopens an exploration. A stop is the operator's and final; nothing is deleted, so the
+versions, the rounds, and what they cost stay to read.
 
 ### Trust model changes
 

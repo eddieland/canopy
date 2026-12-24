@@ -354,7 +354,15 @@ def reports_by_tool(cfg: Config, chore: Chore) -> bool:
         events, in which canopy reads the call; False for a chore that runs the operator's own command or agent,
         whose result is its last line.
     """
-    template = chore.cmd if chore.cmd is not None else cfg.runtime.chore_cmd
+    return runs_chore_agent(chore.cmd if chore.cmd is not None else cfg.runtime.chore_cmd)
+
+
+def runs_chore_agent(template: str) -> bool:
+    """Whether the command `template` runs canopy's chore agent and prints the runtime's events.
+
+    Returns:
+        True when it does; False for another agent or command, and for a template no shell could split.
+    """
     try:
         words = shlex.split(template)
     except ValueError:

@@ -55,6 +55,7 @@ from canopy.core import (
     context,
     conversation,
     db,
+    exploration_result,
     git_tools,
     reports,
     review_result,
@@ -635,7 +636,7 @@ def run_stdio(
 CONTRACTS: Final[Mapping[str, run_result.Contract]] = {
     **worker.CONTRACTS,
     **review_result.CONTRACTS,
-    **{c.name: c for c in (task_run.CONTRACT, epic_run.CONTRACT, chore_result.CHORE)},
+    **{c.name: c for c in (task_run.CONTRACT, epic_run.CONTRACT, chore_result.CHORE, exploration_result.CONTRACT)},
     **{c.name: c for c in (brief_result.CONTRACT, brief_second.CONTRACT)},
 }
 #: What the tool answers a result it takes.
