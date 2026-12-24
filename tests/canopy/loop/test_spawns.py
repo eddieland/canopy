@@ -53,7 +53,8 @@ if TYPE_CHECKING:
 #: A chore with no `when`, which the harness runs (DESIGN §37), and one with a `when`, which the overseer decides.
 MINE, THEIRS = "deps", "build-health"
 #: Starts the runs a tick recorded, as `tick_starts` does, in a process of its own that a SIGKILL ends at the point its
-#: second argument names: before the run's process is spawned, just after, or as the run's decision is recorded.
+#: second argument names: before the run's process is spawned, just after, just after with that process killed first,
+#: before it claims its run, or as the run's decision is recorded.
 DIES_STARTING: Final = """
 import os, signal, sys
 from unittest import mock
@@ -67,6 +68,9 @@ spawn = procs.SubprocessRunner.spawn
 def dies(*args, **kwargs):
     if point == "after_spawn":
         spawn(*args, **kwargs)
+    if point == "both":
+        # Its interpreter has barely started, so it has claimed nothing.
+        os.kill(spawn(*args, **kwargs), signal.SIGKILL)
     os.kill(os.getpid(), signal.SIGKILL)
 
 owner, name = (db, "record_decision") if point == "at_decision" else (procs.SubprocessRunner, "spawn")
@@ -287,6 +291,24 @@ def test_a_run_a_dead_tick_started_has_its_decision_and_cursors_recorded_by_the_
 
 
 @pytest.mark.usefixtures("git_pool")
+def test_a_run_that_died_with_its_tick_before_it_claimed_its_row_has_its_decision(scenario: Scenario) -> None:
+    answer = answered(scenario)
+    with in_tick(scenario.conn) as dead:
+        dispatch_reply(answer)
+        dies_starting(dead, "both")
+    died = present(db.get_run(scenario.conn, 2))
+    assert (died.status, died.pid) == (RunStatus.RUNNING, None)
+    scenario.tick(*waits(KEY))
+    # It started, so it is on the record and handled what it was for, as any run that crashes did.
+    assert present(db.get_run(scenario.conn, 2)).status is RunStatus.CRASHED
+    assert [d.action for d in db.decisions_for_tick(scenario.conn, dead)] == ["dispatch:resume"]
+    [recorded] = recorded_of(scenario.conn, dead)
+    assert (recorded.status, recorded.run_id) == (RecordedStatus.STARTED, 2)
+    assert present(db.get_ticket(scenario.conn, KEY)).last_message_id == answer
+    assert not procs.lifelock(Path(died.log_path)).exists()
+
+
+@pytest.mark.usefixtures("git_pool")
 def test_a_run_a_dead_tick_never_spawned_leaves_what_it_was_for_new(scenario: Scenario) -> None:
     answer = answered(scenario)
     with in_tick(scenario.conn) as dead:
@@ -298,6 +320,30 @@ def test_a_run_a_dead_tick_never_spawned_leaves_what_it_was_for_new(scenario: Sc
     [recorded] = recorded_of(scenario.conn, dead)
     assert (recorded.status, recorded.run_id) == (RecordedStatus.UNSTARTED, None)
     assert present(db.get_ticket(scenario.conn, KEY)).last_message_id is None
+
+
+@pytest.mark.usefixtures("git_pool")
+@pytest.mark.parametrize("spawned", [True, False], ids=["spawned", "never spawned"])
+def test_a_dead_ticks_run_the_operator_stopped_handled_its_reply_only_if_it_was_spawned(
+    scenario: Scenario,
+    *,
+    spawned: bool,
+) -> None:
+    answer = answered(scenario)
+    scenario.operator("start", KEY)
+    with in_tick(scenario.conn) as dead:
+        dispatch_reply(answer)
+        dies_starting(dead, "both" if spawned else "before_spawn")
+    scenario.operator("stop", KEY, "--now")
+    assert present(db.get_run(scenario.conn, 2)).status is RunStatus.STOPPED
+    scenario.tick()
+    [recorded] = recorded_of(scenario.conn, dead)
+    actions = [d.action for d in db.decisions_for_tick(scenario.conn, dead)]
+    moved = present(db.get_ticket(scenario.conn, KEY)).last_message_id
+    if spawned:
+        assert (recorded.status, actions, moved) == (RecordedStatus.STARTED, ["dispatch:resume"], answer)
+    else:
+        assert (recorded.status, actions, moved) == (RecordedStatus.UNSTARTED, [], None)
 
 
 def test_a_review_and_a_chore_a_dead_tick_started_have_their_decisions_recorded_by_the_next(
@@ -320,6 +366,23 @@ def test_a_review_and_a_chore_a_dead_tick_started_have_their_decisions_recorded_
     review, chore = (db.decisions_for_tick(scenario.conn, tick_id) for tick_id in dead)
     assert [(d.pr, d.action, d.rationale.split(":")[0]) for d in review] == [(PR, "dispatch:review", "review run 1")]
     assert [(d.chore, d.action, d.rationale) for d in chore] == [(THEIRS, "dispatch:chore", "chore run 1")]
+
+
+def test_a_review_and_a_chore_that_died_with_their_ticks_have_their_decisions(
+    reviewing: CanopyEnv,
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
+    due_chore(scenario, THEIRS, when="Weekdays only.")
+    dead: list[int] = []
+    for move in (reviews(head(git_pool), ticket=KEY), chore_runs(THEIRS)):
+        with in_tick(scenario.conn) as tick_id:
+            assert not overseer_calls(move).error
+            dies_starting(tick_id, "both")
+        dead.append(tick_id)
+    scenario.tick(*waits(KEY))
+    made = [[d.action for d in db.decisions_for_tick(scenario.conn, tick_id)] for tick_id in dead]
+    assert made == [["dispatch:review"], ["dispatch:chore"]]
 
 
 def test_a_run_its_tick_did_not_start_is_closed_unstarted_as_the_tick_closes(scenario: Scenario) -> None:

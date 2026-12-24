@@ -17,10 +17,11 @@ from typing import Any, Final
 from unittest import mock
 
 import pytest
+from _pytest.mark import ParameterSet
 
 from canopy.core import conversation, db, dead_runs, recorded_runs
 from canopy.core.context import Context
-from canopy.infra import procs
+from canopy.infra import logs, procs
 from canopy.loop import phases, tick
 from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tidy, worker
 from canopy.runtime.implementation import Version
@@ -74,6 +75,22 @@ def test_a_tick_interrupted_after_a_spawn_leaves_the_run_its_slot(settings: Sett
 def test_a_run_whose_tick_was_killed_after_its_spawn_gets_its_decision(settings: Settings) -> None:
     held = machine.play([Step((FILES,)), Step((Event("tick_dies", ("spawn",)),)), Step()], settings)
     assert held.ok, str(held)
+
+
+@pytest.mark.parametrize("since", [(), (Event("ends", (0, "")),)], ids=["left alone", "stopped before the next tick"])
+def test_a_run_that_died_with_its_tick_before_it_claimed_its_row_gets_its_decision(
+    since: tuple[Event, ...],
+    settings: Settings,
+) -> None:
+    both = Step((Event("worker", ("crashes",)), Event("tick_dies", ("spawn",))))
+    held = machine.play([Step((FILES,)), both, Step(since), Step()], settings)
+    assert held.ok, str(held)
+
+
+def test_a_played_plan_leaves_canopy_logging_to_no_file_of_its_world(settings: Settings) -> None:
+    """The world's directory is gone by then, so the next test of the process to log would fail."""
+    assert machine.play([Step()], settings).ok
+    assert logs.current_file() is None
 
 
 def test_a_slot_that_cannot_be_tidied_is_kept_and_raised_until_the_operator_puts_it_right(settings: Settings) -> None:
@@ -519,13 +536,7 @@ def test_the_machine_sees_a_guard_taken_out(
 
 #: The shortest plan that shows each open finding, by its issue. Fixed, its test passes, which fails it here: the
 #: invariant then joins the rest (`invariants.py`), and the plan the tests above.
-FINDINGS: Final = [
-    pytest.param(
-        2876,
-        [Step((FILES,)), Step((Event("worker", ("crashes",)), Event("tick_dies", ("spawn",)))), Step()],
-        id="a run that died with its tick, before it claimed its row, has no decision",
-    ),
-]
+FINDINGS: Final[list[ParameterSet]] = []
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="an open finding")
