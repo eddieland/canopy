@@ -3,7 +3,8 @@
 And on `canopy_sql.orm`, the workspace member's typed rows, which build theirs with the same builder, `canopy_sql.sql`.
 
 No SQL run but through `sql.execute` and `sql.execute_many`, no fragment made but by that module, and no `noqa: S608`
-left to vouch for SQL built some other way.
+left to vouch for SQL built some other way. And no connection opened but as `sql.Connection`, which times what it runs
+while traces are on (D132).
 """
 
 import ast
@@ -28,6 +29,8 @@ EXEMPT: Final = {
     # queries and bound values alone, through one function (`canopy.runtime.opencode.sessions`).
     ("runtime/opencode/sessions.py", "each", "execute"),
 }
+#: The module that opens a connection of sqlite3's own: it reads the runtime's databases, without the builder, as above.
+UNTIMED: Final = "runtime/opencode/sessions.py"
 
 
 def offences(source: str, module: str) -> list[str]:
@@ -62,6 +65,16 @@ def offences(source: str, module: str) -> list[str]:
     return found
 
 
+def untimed(source: str, module: str) -> list[str]:
+    """Each connection `source`, the module at `module` under `src/canopy`, opens that times no statement."""
+    return [
+        f"{module}:{node.lineno}: a connection opened without `factory=sql.Connection` times no statement"
+        for _, node in _calls(ast.parse(source))
+        if ast.unparse(node.func) == "sqlite3.connect"
+        and not any(k.arg == "factory" and ast.unparse(k.value) == "sql.Connection" for k in node.keywords)
+    ]
+
+
 def test_every_query_is_built_with_the_builder() -> None:
     found = [
         offence
@@ -70,6 +83,26 @@ def test_every_query_is_built_with_the_builder() -> None:
     ]
     assert found == []
     assert offences(ORM.read_text(), "canopy_sql/orm.py") == []
+
+
+def test_every_connection_times_its_statements() -> None:
+    opened = {p.relative_to(PACKAGE).as_posix(): p.read_text() for p in sorted(PACKAGE.rglob("*.py"))}
+    assert [found for module, source in opened.items() if module != UNTIMED for found in untimed(source, module)] == []
+
+
+def test_a_connection_that_times_nothing_is_found() -> None:
+    source = """
+import sqlite3
+from canopy.core import sql
+
+timed = sqlite3.connect("a.db", factory=sql.Connection)
+bare = sqlite3.connect("a.db")
+other = sqlite3.connect("a.db", factory=sqlite3.Connection)
+"""
+    assert [found.split(": ", 1)[0] for found in untimed(source, "loop/sneaky.py")] == [
+        "loop/sneaky.py:6",
+        "loop/sneaky.py:7",
+    ]
 
 
 def test_sql_run_or_made_outside_the_builder_is_found() -> None:
