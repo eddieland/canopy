@@ -12,22 +12,22 @@ import pytest
 
 from canopy.cli import agreement as agreement_cli
 from canopy.core import db, records, review_runs
-from canopy.core.vocab import Decider, PrState, RequestAction, ReviewRunStatus, TickStatus
+from canopy.core.vocab import Decider, PrState, RequestAction, ReviewRunStatus, RunStatus, TickStatus
 from canopy.infra import logs, resources
 from canopy.loop import agreement, harness_dispatches, harness_reviews, outlook, requested_reviews, review_tools, tools
 from canopy.reviews import review_requests
 from canopy.reviews import start as review_start
 from canopy.reviews import view as review_view
-from tests.canopy.helpers import KEY, context, in_tick, sources, waits
+from tests.canopy.helpers import KEY, context, in_tick, present, sources, waits
 from tests.canopy.scenario_helpers import Scenario, dispatches, review_ends, review_waits, reviews
 from tests.conftest import SHARED_TOML
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from canopy.core.context import Context
-    from tests.conftest import CanopyEnv
+    from tests.conftest import CanopyEnv, GitPool
 
 #: A PR of the workspace's one repository, whose clone URL is `https://example.test/acme/repo.git`.
 PR: Final = "https://example.test/acme/repo/pull/12"
@@ -257,10 +257,11 @@ def watching(scenario: Scenario, connector_state: Path) -> Path:
     return connector_state
 
 
-def github_has(state: Path, pr_state: str = "open") -> None:
-    """GitHub's PR at HEAD, in `pr_state`, as the fake connector reads it."""
-    line = {"kind": "pr", "url": PR, "repository": "acme/repo", "number": 12, "head_sha": HEAD, "state": pr_state}
-    state.write_text(json.dumps({"github": {"lines": [line]}}))
+def github_has(state: Path, pr_state: str = "open", *, urls: Sequence[str] = (PR,)) -> None:
+    """GitHub's PRs `urls` at HEAD, in `pr_state`, as the fake connector reads them."""
+    pr = {"kind": "pr", "repository": "acme/repo", "head_sha": HEAD, "state": pr_state}
+    lines = [{**pr, "url": url, "number": int(url.rsplit("/", 1)[-1])} for url in urls]
+    state.write_text(json.dumps({"github": {"lines": lines}}))
 
 
 @pytest.mark.usefixtures("watching")
@@ -293,6 +294,53 @@ def test_the_harnesss_review_holds_its_worker_from_the_overseers_dispatch(scenar
         (None, PR, "dispatch:review", Decider.HARNESS),
     ]
     assert scenario.state()["dispatches_to_come"] == {"reviews": [PR], "holds_workers": 1, "runs": [], "chores": []}
+
+
+@pytest.mark.usefixtures("watching", "git_pool")
+@pytest.mark.parametrize(
+    ("capacity", "failed", "guard"),
+    [
+        ({"max_workers": 1}, 3, "review_limit"),
+        ({"max_workers": 1, "max_reviews_per_day": 1}, 1, "daily_limit"),
+    ],
+)
+def test_a_requested_review_a_limit_refuses_holds_no_worker_from_a_ticket(
+    scenario: Scenario,
+    capacity: Mapping[str, int],
+    failed: int,
+    guard: str,
+) -> None:
+    """The only worker goes to the ticket: held for a review that cannot start, no ticket would start on any tick."""
+    scenario.configures(capacity=capacity)
+    for _ in range(failed):
+        review_ran(context(scenario.env), ReviewRunStatus.FAILED)
+    ticked = scenario.tick(dispatches())
+    assert [r.status for r in ticked.runs] == [RunStatus.DONE]
+    assert [d.action for d in ticked.decisions if d.pr == PR and d.action.startswith(STARTS)] == [f"refused:{guard}"]
+
+
+def test_a_second_requested_review_holds_no_worker_while_the_first_has_the_only_review_run(
+    scenario: Scenario,
+    watching: Path,
+    git_pool: GitPool,
+) -> None:
+    at_work = scenario.starts_review(reviews(present(git_pool.remote_head("main")), PR))
+    scenario.operator("start", OWN, "--review")
+    github_has(watching, urls=[PR, OWN])
+    ticked = scenario.tick(dispatches())
+    at_work.finishes()
+    assert [r.status for r in ticked.runs] == [RunStatus.DONE]
+    assert "refused:review_capacity" in [d.action for d in ticked.decisions if d.pr == OWN]
+
+
+def test_two_requested_reviews_hold_one_worker_with_one_review_run_free(ctx: Context) -> None:
+    for url in (PR, OWN):
+        requested(ctx.conn, url)
+        observed(ctx.conn, url)
+    with in_tick(ctx.conn) as tick_id:
+        requested_reviews.record(ctx.conn, tick_id, requested_reviews.derive(ctx, datetime.now(UTC)))
+    assert len(harness_reviews.starts(ctx.conn, tick_id)) == 2
+    assert harness_reviews.holds(ctx, tick_id) == 1
 
 
 @pytest.mark.usefixtures("watching")

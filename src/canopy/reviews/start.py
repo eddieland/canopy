@@ -310,6 +310,24 @@ def check(ctx: Context, *, tick_id: int, request: Request, reserved: Reserved = 
         return repo
 
 
+def room_for(ctx: Context, requests: Iterable[Request]) -> int:
+    """How many of `requests` the guards would let start now, each leaving room for those counted before it.
+
+    A look, not a promise: nothing is recorded or locked, and each is checked again as it starts. The model is left to
+    that check, since looking one up runs the runtime.
+
+    Returns:
+        The number.
+    """
+    starting = 0
+    for request in requests:
+        with contextlib.suppress(Refusal):
+            _guard(ctx, request, dry_run=True, reserved=Reserved(workers=starting, reviews=starting))
+            _persona(ctx, request)
+            starting += 1
+    return starting
+
+
 def start(
     ctx: Context,
     *,
