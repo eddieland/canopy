@@ -37,7 +37,7 @@ def test_advice_from_the_web_is_the_operators_on_channel_web_and_waits_for_a_rou
     )
 
 
-def test_advice_opens_a_stuck_exploration_again_and_marks_its_brief_read(ctx: Context) -> None:
+def test_advice_opens_a_stuck_exploration_again_and_marks_no_brief_read(ctx: Context) -> None:
     found = opened(ctx.conn)
     a_version(ctx.conn, a_round(ctx.conn, found.id, outcome=RoundOutcome.REVISED))
     explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, FLAT)
@@ -48,7 +48,9 @@ def test_advice_opens_a_stuck_exploration_again_and_marks_its_brief_read(ctx: Co
     assert c.post(f"/api/explorations/{found.id}/replies", json=ADVICE, headers=headers).status_code == 200
     after = c.get(f"/api/explorations/{found.id}").json()
     assert (after["exploration"]["standing"], after["status_reason"]) == ("open", None)
-    assert (after["exploration"]["unread"], after["digest"]["lines"]) == (False, [])
+    # They may not have seen the newest version, so what it changed is still told.
+    assert after["exploration"]["unread"] is True
+    assert after["digest"] == before["digest"]
 
 
 def test_advice_says_the_round_that_runs_without_it_and_a_budget_that_is_spent(ctx: Context) -> None:

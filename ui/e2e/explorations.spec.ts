@@ -34,7 +34,7 @@ test('the list opens an exploration, whose advice waits for an answer and whose 
                 answer: null,
             })
         }
-        if (read || advised !== null) {
+        if (read) {
             detail.exploration.unread = false
             detail.digest = { since: 6, version: 6, lines: [] }
         }

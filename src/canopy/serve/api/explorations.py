@@ -90,7 +90,7 @@ def brief(exploration_id: ExplorationId, version: BriefVersion, backend: Backend
 def reply(exploration_id: ExplorationId, body: ReplyRequest, backend: BackendDep) -> ExplorationReplied:
     """`canopy reply exploration:N`: the operator's advice, which its next round reads and answers.
 
-    It opens a stuck or done one again and marks its brief read. Refused `stopped` for one the operator stopped, and
+    It opens a stuck or done one again, and marks no brief read. Refused `stopped` for one the operator stopped, and
     `unknown` for one canopy has no record of. Idempotent on the submission id.
     """
     ref = conversation.Ref(conversation.EXPLORATION, str(exploration_id))

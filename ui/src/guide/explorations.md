@@ -53,8 +53,8 @@ last read: a new leading idea, a change of confidence, candidates added or ruled
 and closed, advice answered, then how many rounds ran. canopy builds those lines by comparing two versions, so they're
 counted, not summarized by a model. **Mark as read** clears them, for the version the page shows: if a round made a
 newer one while the page sat open, canopy refuses the mark and shows what that one changed instead. The page reads
-again at each tick, so that is rare. Giving advice marks it read too, on the theory that you read the thing before
-you argued with it.
+again at each tick, so that is rare. Giving advice marks nothing read: you may not have seen the newest version, and
+you should still hear that it changed its mind.
 
 **The brief** is what the exploration thinks now: the answer as it stands, each candidate with the evidence for and
 against it, the open questions, and the dead ends. canopy renders it from a structure it checked, and it holds every

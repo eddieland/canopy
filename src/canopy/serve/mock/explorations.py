@@ -387,7 +387,7 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
             (-9 * _DAY, "web", "Split the drop by device before you trust the address form."),
             (-2 * _DAY + 5, "web", "Check whether the drop is the same in the regions still on the old gateway."),
         ),
-        # The newest advice came while round 9 ran, when the brief was at version 5: advice marks the brief read.
+        # They read version 5 and advised while round 9 ran, which made version 6: that one they have not read.
         seen_version=OPEN_VERSIONS - 1,
         copied={"notes": (38, 2, None), "tickets": (4, 0, None)},
     ),
