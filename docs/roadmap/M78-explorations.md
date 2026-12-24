@@ -111,8 +111,9 @@ checks, for a lifecycle the chore's run already has.
 **The next step, before anybody turns explorations on:** an agent definition of the round's own, closed to every tool
 but its result, as the overseer's is closed, in place of the chore's. It ends T6's residual, which matters most here,
 where a round reads the operator's own notes. Until it is merged, `capacity.max_explorations` stays 0 everywhere, the
-live check below included. The operator approved the rounds on 2026-12-24 with the feature left off, and not this: it
-is a new file under `.agents/agents/`, so its PR waits for the operator's word.
+live check below included. A round reads the copies of its sources with the agent's own read tools today, so that PR
+says how one reads them then, and the operator settles it there. The operator approved the rounds on 2026-12-24 with
+the feature left off, and not this: it is a new file under `.agents/agents/`, so its PR waits for the operator's word.
 
 **Open, the operator's to settle:**
 

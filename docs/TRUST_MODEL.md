@@ -1152,7 +1152,8 @@ Controls:
   offers, which the definition does not deny, is in a steered round's reach. What it reads can come back in the brief,
   and what the round read of the sources can leave in a tool's arguments, a search's query or an address, to that tool's
   server. `runtime.mcp_servers.chore` keeps a server out of every chore's run and every round's, and a sandbox (T4)
-  holds the hosts; a definition of the round's own, closed to every tool but its result, is ROADMAP M78's to settle.
+  holds the hosts; a definition of the round's own, closed to every tool but its result, comes before anybody raises
+  `capacity.max_explorations` (ROADMAP M78).
 - Every session's title (DESIGN §13): while the private `sessions.search` is `titles`, the journal keeps the title of
   every session the runtime keeps, as it keeps their spend: private tickets' runs' and the operator's own, in any
   directory, among them. Only the operator reads them: `canopy sessions` refuses inside a tick or a run, the web UI
@@ -1609,8 +1610,9 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   assume chore tools only read.
 - Name as an exploration's sources only files you would have an agent read and quote back to you, and that you would
   send to your model provider: a round sends what it reads there, as every run does. What those files say can shape
-  the brief; read a brief as a model's reading of them, never as their author's word or yours. Before a round reads
-  notes you would not paste into a search box, keep the servers it has no use for out of it with
+  the brief; read a brief as a model's reading of them, never as their author's word or yours. Leave
+  `capacity.max_explorations` at 0 until a round has an agent definition of its own (T6). After that too, before a round
+  reads notes you would not paste into a search box, keep the servers it has no use for out of it with
   `runtime.mcp_servers.chore`.
 - If you sandbox runs (T4), set `runtime.sandbox`, or prefix every command docs/SANDBOX.md lists,
   `private_worker_cmd` included, or name the repositories in `runtime.sandbox_repos`, and run its check. Keep each
