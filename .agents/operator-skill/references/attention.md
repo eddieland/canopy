@@ -36,7 +36,7 @@ other reasons; the detail says what it wants.
 | `review_unsettled` | A review you staged waits for you to submit or delete it on GitHub, or a publish's outcome is unknown. |
 | `review_rebuttal`, `review_late` | canopy holds a review's finding for you: a rebuttal of a worker's decline, or one on code unchanged since the PR's first review. `canopy send review:ID N`, or `canopy dismiss review:ID N --reason R`. |
 | `canopy_unavailable` | The server of the overseer's tools, `canopy _mcp`, did not answer where the loop runs, so the overseer did not run: fix the install. |
-| `runtime_failing` | The newest runs ended with an error from the agent's runtime before their agents did anything, on two tickets or more, so canopy holds every dispatch (`policy.outage_runs`): read one's note with `canopy show`, and fix the runtime, its login, or its limit. The hold ends by itself, and one run then tries it; the item goes once a run gets to work, so with nothing to dispatch it stays: `canopy start` a ticket to try, or set `policy.outage_runs` to 0. |
+| `runtime_failing` | The newest runs ended with an error from the agent's runtime before their agents did anything, on two tickets or more, so canopy holds every dispatch (`policy.outage_runs`): read one's note with `canopy show`, and fix the runtime, its login, or its limit. The hold ends by itself, and one run then tries it; the item goes once a run gets to work, so with nothing to dispatch it stays until the next ticket is worked; `policy.outage_runs` 0 turns the hold and the item off. |
 | `disk_low` | `.canopy/` or the workspace has under `loop.min_free_disk_mib` free, so the overseer did not run: free space. |
 | `multi_repo` | Independent pieces in several repositories: decide, or ask for a split (below). |
 
