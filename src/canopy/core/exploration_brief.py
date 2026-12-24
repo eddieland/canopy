@@ -95,7 +95,7 @@ def _path(value: str) -> str:
     # Refused, where other text is cut: a path cut short names another file.
     if not value or len(value) > MAX_PATH:
         raise ValueError(f"must be 1 to {MAX_PATH} characters")
-    if any(memory_text.hidden_char(c) for c in value):
+    if memory_text.first_hidden(value) is not None:
         raise ValueError("holds a character that hides text")
     if value.startswith("/") or ".." in value.split("/"):
         raise ValueError("must be a file's path inside its source, as your message lists it")

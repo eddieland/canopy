@@ -4,9 +4,21 @@ import { age } from '@/lib/time'
 /**
  * Every character a memory's text may not hold (DESIGN §28, Bounds): Unicode's control, format, surrogate,
  * private-use, unassigned, and line and paragraph separator categories, which take in the zero-width, bidi, and tag
- * characters. Each hides text from a person that a model still reads. The same set as `canopy.core.memory_text`.
+ * characters, and the variation selectors. Each hides text from a person that a model still reads. The same set as
+ * `canopy.core.memory_text`.
  */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Variation_Selector}]/u
+
+/** A character that may be an emoji: a symbol, or one of the few that are punctuation, a letter, or mathematical. */
+const EMOJI = /[\p{So}‼⁉ℹ↔⤴⤵◻◼◽◾〰〽]/u
+
+/** Whether `char` is the variation selector of the emoji `before` it, as in ❤️, or of a keycap, as in 1️⃣. */
+function emojiSelector(char: string, before: string, after: string): boolean {
+    if (char !== '\uFE0E' && char !== '\uFE0F') {
+        return false
+    }
+    return /[0-9#*]/u.test(before) ? char === '\uFE0F' && after === '\u20E3' : EMOJI.test(before)
+}
 
 /** A run of what a memory says: text as written, or one hidden character, named by its code point. */
 export interface MemorySegment {
@@ -26,8 +38,17 @@ export interface MemorySegment {
 export function memorySegments(text: string, { lines = false }: { lines?: boolean } = {}): MemorySegment[] {
     const segments: MemorySegment[] = []
     let plain = ''
-    for (const char of lines ? text.replaceAll('\r\n', '\n') : text) {
-        if (!HIDDEN.test(char) || (lines && (char === '\n' || char === '\t'))) {
+    let before = ''
+    let at = 0
+    const whole = lines ? text.replaceAll('\r\n', '\n') : text
+    for (const char of whole) {
+        at += char.length
+        const kept =
+            !HIDDEN.test(char) ||
+            (lines && (char === '\n' || char === '\t')) ||
+            emojiSelector(char, before, whole.charAt(at))
+        before = char
+        if (kept) {
             plain += char
             continue
         }

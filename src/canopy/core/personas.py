@@ -441,7 +441,7 @@ def _read(name: str, path: Path) -> _File:
 
     Raises:
         PersonaError: (`BAD`) the file cannot be read, is not UTF-8, is over `MAX_BYTES`, holds a character that hides
-            text: one `memory_text.hidden_char` names, but a line feed or a tab, or opens a front matter `_front`
+            text: one `memory_text.first_hidden` finds, but a line feed or a tab, or opens a front matter `_front`
             refuses.
     """
     try:
@@ -451,7 +451,7 @@ def _read(name: str, path: Path) -> _File:
         raise PersonaError(BAD, f"persona {name} at {path} cannot be read: {e}") from e
     if len(data) > MAX_BYTES:
         raise PersonaError(BAD, f"persona {name} at {path} is {len(data)} bytes, over {MAX_BYTES}")
-    hidden = next((c for c in text if memory_text.hidden_char(c) and c not in "\n\t"), None)
+    hidden = memory_text.first_hidden(text, allowed="\n\t")
     if hidden is not None:
         raise PersonaError(BAD, f"persona {name} at {path} holds U+{ord(hidden):04X}, a character that hides text")
     body, described = _front(f"persona {name} at {path}", text)

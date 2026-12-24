@@ -67,7 +67,10 @@ def test_what_is_chosen_is_within_the_bound_as_the_message_writes_it(tmp_path: P
     assert found.too_large == {("docs", "hidden.md")}
 
 
-@pytest.mark.parametrize("raw", ["", "é one\ttwo\n\nthree", "a\r\nb\n", "\u200b\u00a0\n", "\n\n"])
+@pytest.mark.parametrize(
+    "raw",
+    ["", "é one\ttwo\n\nthree", "a\r\nb\n", "\u200b\u00a0\n", "a\U000e0101\n", "\u2764\ufe0f", "\n\n"],
+)
 def test_a_file_fits_to_the_byte(tmp_path: Path, raw: str) -> None:
     """The size a file is chosen by is the size it takes, marked or only counted."""
     snapshot = copied(tmp_path, {"docs": {"ü.md": raw.encode()}})

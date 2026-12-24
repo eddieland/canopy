@@ -436,4 +436,4 @@ def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes
 
 def _citable(rel: str) -> bool:
     """Return whether a brief's evidence could cite the path `rel`: within its bound, hiding no text."""
-    return len(rel) <= exploration_brief.MAX_PATH and not any(memory_text.hidden_char(c) for c in rel)
+    return len(rel) <= exploration_brief.MAX_PATH and memory_text.first_hidden(rel) is None
