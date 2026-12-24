@@ -381,8 +381,8 @@ Controls:
   and only within its budget: one whose rounds have used the budget up is left spent until the operator raises it.
   The `act` tool (above) reaches the advice and the stop, as it does any reply and stop, and neither the opening nor
   the budget; its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
-  advise one as the operator, which opens it again within its budget and marks its brief read. An exploration never
-  reaches the overseer, so no tracker or PR text reaches one through it.
+  advise one as the operator, which opens it again within its budget. An exploration never reaches the overseer, so
+  no tracker or PR text reaches one through it.
 - Ticket notes (DESIGN §28, ROADMAP M50), with `memory.ticket_notes` at `use`: a worker may write notes its own
   ticket's later `implement` and `resume` runs read as data, the same exposure as its reports in
   `{{PREVIOUS_RUNS}}`, with one new property: a note outlives the tracker comment that steered it, bounded by the
