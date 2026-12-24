@@ -28,6 +28,10 @@ page somebody would eventually find a creative use for. The shell is also where 
 Explorations are off until you turn them on. While `capacity.max_explorations` is 0, opening one records it and no
 round starts; the Explorations page, under [Work](/work) in the rail, says so in the panel at its top.
 
+Leave it at 0 for now. A round still runs as the agent your chores use, which can call the read tools of your MCP
+servers, so a line planted in a file could talk it into sending what it read to one of them. An agent of the rounds'
+own, with no tool but the one that reports, comes first.
+
 ## The list
 
 **Explorations**, under [Work](/work) in the rail, lists every one, newest first: where it stands, the question, how
