@@ -701,19 +701,21 @@ Controls in code, not prompts:
   `capacity.max_workers`, which counts plan runs with every other run holding a slot; each with the worker's timeout. A
   member's `implement` on a ticket with no branch, whose approved plan a change of its epic's plan reached, is refused
   (`epic_changed`), whatever the overseer asks for, until the operator approves the plan again or asks for a new one.
-- Explorations (DESIGN §47): one round per exploration at a time, started only by a live tick, in code, never by a
-  dry run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private,
-  T7, so no repository's file sets it), within `capacity.max_chores`; each with a timeout in code and
-  `runtime.max_run_cost_usd`. A round starts no sooner than the exploration's time between rounds after the last one
-  started, which has a floor in code, unless the operator advised since; and never once its rounds reach its bound
-  in rounds or their recorded cost its bound in dollars. The bounds are checked when a round would start, so spend
-  passes the dollar bound by at most one round's; a round that reported no cost still counts as a round, so the
-  bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new, a failed
-  or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
-  replies, so a source that makes every round fail costs a few rounds a reply. Before a round canopy copies its
-  sources in code: regular files of UTF-8 text only, never through a link, never a hidden file or one the runtime
-  would read as its config or instructions, each file, each source, and the round bounded in files and bytes, and
-  what is left out counted. The brief is bounded in each part and whole, and a revision past a bound is refused.
+- Explorations (DESIGN §47): one round per exploration at a time, started only by a live tick, in code, never by a dry
+  run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private, T7, so
+  no repository's file sets it), within `capacity.max_chores`; each with a timeout in code and within
+  `runtime.max_run_cost_usd` where the operator set it (unset by default). A round starts no sooner than the
+  exploration's time between rounds after the last one started, which has a floor in code, unless the operator advised
+  since; and never once its rounds reach its bound in rounds (20 unless the operator says, 500 at most) or their
+  recorded cost its bound in dollars, which holds only where the operator gave one. The bounds are checked when a round
+  would start, so spend passes the dollar bound by at most one round's; a round that reported no cost still counts as a
+  round, so the bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new,
+  a failed or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
+  replies, so a source that makes every round fail costs a few rounds a reply. Before a round canopy copies its sources
+  in code: regular files of UTF-8 text only, never through a link, in a source or on the way to it, never a hidden file
+  or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files
+  and bytes, and what is left out counted. The brief is bounded in each part and whole, and a revision past a bound is
+  refused.
 - Attachments (DESIGN §22): only UTF-8 text with no NUL, at most `policy.max_attachments` files on one ticket, task,
   or epic (5 by default), each at most `policy.max_attachment_kib` (512) and all together at most
   `policy.max_attachments_total_kib` (1024), each under a ceiling in code (20 files, 1024 and 4096 KiB), and the
@@ -1129,24 +1131,23 @@ Controls:
   the reports their prompts read allowed: health, spend, decisions, a run's and a chore's page, the config's settings,
   and what each agent is offered for `canopy-introspect`, and memory's listings for `canopy-memory-tickets`. Neither
   has a shell.
-- An exploration's round (DESIGN §47) is a chore's run by the same definition, `canopy-chore`, unchanged, so the
-  chore's line above is its reach: no edit, subagent, shell, or web tool, and MCP write tools denied by name. Its
-  model is the chore's. It starts in a directory of the exploration's own, in the operator-only state directory,
-  which canopy empties before each round and which then holds only canopy's copies of the sources, each under a
-  directory named for its source, so no copied file is where the runtime reads config from, and the shadowing check
-  covers that directory as it does a chore's; no round starts where a git checkout encloses that directory, as no
-  joint run does (T4); the copies are removed when the round ends. Its result tool takes an exploration's report in
-  place of a chore's, chosen by the round's environment, and writes nothing; it is given the chore's history server
-  and not canopy's reports.
-  canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink, and an
+- An exploration's round (DESIGN §47) is a chore's run by the same definition, `canopy-chore`, unchanged, and none
+  starts while `runtime.chore_cmd` runs another agent, so the chore's line above is its reach: no edit, subagent, shell,
+  or web tool, and MCP write tools denied by name. Its model is the chore's. It starts in a directory of the
+  exploration's own, in the operator-only state directory, which canopy empties before each round and which then holds
+  only canopy's copies of the sources, each under a directory named for its source, so no copied file is where the
+  runtime reads config from, and the shadowing check covers that directory as it does a chore's; no round starts where a
+  git checkout encloses that directory, as no joint run does (T4); the copies are removed before the round is recorded
+  as ended, and a tick removes what one that died left. Its result tool takes an exploration's report in place of a
+  chore's, chosen by the round's environment, and writes nothing; it is given the chore's history server and not
+  canopy's reports. canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink, and an
   attention item names the exploration and what canopy counted, never its question or a round's words. A chore the
   operator lets read canopy's reports reads a round's page as it does any run's. The chore's residual is the round's
   too, and weighs more here, since a round reads the operator's own files: an MCP read tool the operator's runtime
-  offers, which the definition does not deny, is in a steered round's reach. What it reads can come back in the
-  brief, and what the round read of the sources can leave in a tool's arguments, a search's query or an address, to
-  that tool's server. `runtime.mcp_servers.chore` keeps a server out of every chore's run and every round's, and a
-  sandbox (T4) holds the hosts; a definition of the round's own, closed to every tool but its result, is ROADMAP
-  M78's to settle.
+  offers, which the definition does not deny, is in a steered round's reach. What it reads can come back in the brief,
+  and what the round read of the sources can leave in a tool's arguments, a search's query or an address, to that tool's
+  server. `runtime.mcp_servers.chore` keeps a server out of every chore's run and every round's, and a sandbox (T4)
+  holds the hosts; a definition of the round's own, closed to every tool but its result, is ROADMAP M78's to settle.
 - Every session's title (DESIGN §13): while the private `sessions.search` is `titles`, the journal keeps the title of
   every session the runtime keeps, as it keeps their spend: private tickets' runs' and the operator's own, in any
   directory, among them. Only the operator reads them: `canopy sessions` refuses inside a tick or a run, the web UI

@@ -126,6 +126,14 @@ def desk_of(state_dir: Path, exploration_id: int) -> Path:
     return state_dir / EXPLORATIONS_DIR / str(exploration_id) / "desk"
 
 
+def copied(state_dir: Path) -> list[tuple[int, Path]]:
+    """Return each exploration whose desk holds copies of its sources, with the desk, by id."""
+    desks = (
+        (path.parent, path.parent.parent.name) for path in (state_dir / EXPLORATIONS_DIR).glob(f"*/desk/{SOURCES_DIR}")
+    )
+    return sorted((int(name), desk) for desk, name in desks if name.isdecimal())
+
+
 def runs_dir(state_dir: Path, exploration_id: int) -> Path:
     """Return where exploration `exploration_id`'s rounds log, made mode 0700 with its parents if it was missing."""
     path = state_dir / EXPLORATIONS_DIR / str(exploration_id) / RUNS_DIR
@@ -248,6 +256,9 @@ def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | 
     if stat.S_ISLNK(found.st_mode):
         # Resolved when the exploration was opened: a link here was put in its place since.
         return "it is a link, which canopy does not follow"
+    if os.path.realpath(path) != str(path):
+        # Likewise a directory on the way to it: a pull can turn one in a clone into a link to anywhere.
+        return "a directory on the way to it is a link, which canopy does not follow"
     if stat.S_ISREG(found.st_mode):
         try:
             parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)

@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, assert_never
 
-from canopy.core import exploration_brief, exploration_versions, records
+from canopy.core import exploration_brief, exploration_versions, explorations, records
 from canopy.core.exploration_brief import EMPTY
 from canopy.core.explorations import PREFIX
 from canopy.core.items import Item
@@ -81,7 +81,34 @@ def standing(conn: sqlite3.Connection) -> Standing:
         open=sum(e.status is ExplorationStatus.OPEN for e in live),
         stuck=sum(e.status is ExplorationStatus.STUCK for e in live),
         ended=len(ended),
-        unread=sum(_unread(e) for e in ended),
+        unread=sum(unread_since(conn, e) is not None for e in ended),
+    )
+
+
+def unread_since(conn: sqlite3.Connection, exploration: records.Exploration) -> str | None:
+    """Say since when `exploration`, which concluded or spent its budget, holds an end the operator has not read.
+
+    They have not read it since it came to stand so, or a round that ran on after that made a version of its brief
+    newer than the one they read.
+
+    Returns:
+        When it came to stand so, or when the oldest such version was made; None once they have read it, and for one
+        that has not ended.
+    """
+    if exploration.status not in {ExplorationStatus.DONE, ExplorationStatus.SPENT}:
+        return None
+    if exploration.seen_at is None or exploration.seen_at < exploration.status_at:
+        return exploration.status_at
+    after = _versions_after(exploration).order_by("version").limit(1).one(conn)
+    return after.created_at if after is not None else None
+
+
+def _versions_after(exploration: records.Exploration) -> records.Query[records.ExplorationBrief]:
+    # The versions of its brief newer than the one the operator last read.
+    return records.select(records.ExplorationBrief).where(
+        "exploration_id = ? AND version > ?",
+        exploration.id,
+        exploration.seen_version,
     )
 
 
@@ -97,16 +124,12 @@ def _item(conn: sqlite3.Connection, exploration: records.Exploration) -> Item | 
         case ExplorationStatus.STUCK:
             return _stuck(conn, exploration)
         case ExplorationStatus.DONE | ExplorationStatus.SPENT:
-            return _ended(conn, exploration) if _unread(exploration) else None
+            since = unread_since(conn, exploration)
+            return _ended(conn, exploration, since) if since is not None else None
         case ExplorationStatus.STOPPED:
             return None
         case _:
             assert_never(exploration.status)
-
-
-def _unread(exploration: records.Exploration) -> bool:
-    # Whether the operator has not read it since it came to stand as it does.
-    return exploration.seen_at is None or exploration.seen_at < exploration.status_at
 
 
 def _changed(conn: sqlite3.Connection, exploration: records.Exploration) -> Item | None:
@@ -119,12 +142,7 @@ def _changed(conn: sqlite3.Connection, exploration: records.Exploration) -> Item
     Returns:
         The item, or None while its view is the one the operator read.
     """
-    after = records.select(records.ExplorationBrief).where(
-        "exploration_id = ? AND version > ?",
-        exploration.id,
-        exploration.seen_version,
-    )
-    unread = after.order_by("version DESC").all(conn)
+    unread = _versions_after(exploration).order_by("version DESC").all(conn)
     now = exploration_brief.parse(unread[0].brief_json) if unread else None
     if now is None:
         return None
@@ -190,16 +208,19 @@ def _stuck(conn: sqlite3.Connection, exploration: records.Exploration) -> Item:
     return Item(ref, STUCK, detail, exploration.status_at)
 
 
-def _ended(conn: sqlite3.Connection, exploration: records.Exploration) -> Item:
+def _ended(conn: sqlite3.Connection, exploration: records.Exploration, since: str) -> Item:
     # How it ended and after how many rounds, never its conclusion, a round's words.
     ref = _ref(exploration)
     rounds = _rounds(conn, exploration)
-    read = f"read its brief with `canopy exploration brief {ref}`"
+    if explorations.newest_version(conn, exploration.id):
+        read = f"read its brief with `canopy exploration brief {ref}`"
+    else:
+        read = f"it made no brief, and `canopy exploration brief {ref}` marks that read"
     if exploration.status is ExplorationStatus.SPENT:
         detail = f"{ref} spent its budget after {rounds}: {read}; `canopy exploration budget {ref}` gives it more"
     else:
         detail = f"{ref} concluded after {rounds}: {read}"
-    return Item(ref, ENDED, detail, exploration.status_at)
+    return Item(ref, ENDED, detail, since)
 
 
 def _rounds(conn: sqlite3.Connection, exploration: records.Exploration) -> str:

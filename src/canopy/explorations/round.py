@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
 from canopy.chores import history
+from canopy.chores import start as chore_start
 from canopy.core import (
     agent_env,
     chore_runs,
@@ -105,8 +106,10 @@ def settle(
 ) -> records.ExplorationRound:
     """Settle round `round_id` given what its agent reported, and remove its copies of the sources (DESIGN §47).
 
-    The whole of what follows a round's run: `exploration_rounds.settle` holds `report` to the rules, records what
-    canopy keeps of it and where the exploration stands, and closes the round's chore run; then the desk's copies go.
+    The whole of what follows a round's run: the desk's copies go, then `exploration_rounds.settle` holds `report` to
+    the rules, records what canopy keeps of it and where the exploration stands, and closes the round's chore run. The
+    copies go first, so a process that dies between the two leaves a round to settle, and only while the round has no
+    outcome, in the transaction that gives it one: once settled, the desk is the next round's.
 
     Args:
         ctx: The workspace.
@@ -118,16 +121,19 @@ def settle(
     Returns:
         The round as recorded.
     """
-    settled = exploration_rounds.settle(ctx.conn, round_id, report, note=note, status=status)
-    sources.clear(sources.desk_of(ctx.state_dir, settled.exploration_id))
-    return settled
+    with db.transaction(ctx.conn):
+        found = exploration_rounds.get(ctx.conn, round_id)
+        if found is not None and found.outcome is None:
+            sources.clear(sources.desk_of(ctx.state_dir, found.exploration_id))
+        return exploration_rounds.settle(ctx.conn, round_id, report, note=note, status=status)
 
 
 def settle_dead(ctx: Context, log: logs.TickAdapter) -> list[int]:
     """Settle `failed` every round whose chore run is no longer running, as reconcile leaves one whose process died.
 
-    A process that died between settling its round and leaving left its lifelock's file, and perhaps its copies of the
-    sources: both go here, the copies only while no other round of the exploration runs on them.
+    Called by a tick before it starts a round, so nothing prepares one meanwhile. A process that died between settling
+    its round and leaving left its lifelock's file, and a tick that died while it prepared a round left copies of the
+    sources no round runs on: both go here, whatever the exploration's standing.
 
     Returns:
         The ids of the rounds this call settled.
@@ -136,9 +142,6 @@ def settle_dead(ctx: Context, log: logs.TickAdapter) -> list[int]:
     lifelocks = (ctx.state_dir / sources.EXPLORATIONS_DIR).glob(f"*/{sources.RUNS_DIR}/*.lock")
     for left in dead_runs.unfinished(ctx.conn, "chore_runs", lifelocks):
         procs.drop_lifelock(Path(left.log_path))
-        ended = exploration_rounds.of_run(ctx.conn, left.id)
-        if ended is not None and explorations.running_round(ctx.conn, ended.exploration_id) is None:
-            sources.clear(sources.desk_of(ctx.state_dir, ended.exploration_id))
     for found in exploration_rounds.dead(ctx.conn):
         settle(ctx, found.id, None, note=GONE)
         settled.append(found.id)
@@ -146,6 +149,9 @@ def settle_dead(ctx: Context, log: logs.TickAdapter) -> list[int]:
             "exploration round's process is gone; round settled failed",
             extra={"exploration": found.exploration_id, "round": found.n, "chore_run_id": found.run_id},
         )
+    for exploration_id, desk in sources.copied(ctx.state_dir):
+        if explorations.running_round(ctx.conn, exploration_id) is None:
+            sources.clear(desk)
     return settled
 
 
@@ -153,8 +159,9 @@ def stop_running(ctx: Context, exploration_id: int) -> records.ExplorationRound 
     """End the running round of exploration `exploration_id` now, as the operator's stop asks (DESIGN §47).
 
     Its processes are killed as a task's are at a stop: its `_explore` first, so it starts no agent after this, then
-    the agent its run names now, read again for one recorded meanwhile. The round is then settled `failed`, its run
-    closed `crashed`, a chore run having no `stopped`, and its copies of the sources removed.
+    the agent. The run is read again for one of either recorded meanwhile, and once more after the round is settled
+    `failed`, its run closed `crashed`, a chore run having no `stopped`, and its copies of the sources removed: a
+    closed run takes no process, so one that claimed it just before is the last there can be.
 
     Returns:
         The round as settled, or None when none was running.
@@ -163,16 +170,11 @@ def stop_running(ctx: Context, exploration_id: int) -> records.ExplorationRound 
     run = chore_runs.get_chore_run(ctx.conn, found.run_id) if found is not None else None
     if found is None or run is None:
         return None
-    _kill(run.pid)
-    killed: int | None = None
+    killed = _kill_run(ctx, run.id, frozenset())
     # Read twice: an `_explore` killed just as it started its agent may record that agent after the first read.
-    for _ in range(2):
-        now = chore_runs.get_chore_run(ctx.conn, run.id)
-        agent = (now if now is not None else run).agent_pid
-        if agent != killed:
-            _kill(agent)
-            killed = agent
+    killed = _kill_run(ctx, run.id, killed)
     settled = settle(ctx, found.id, None, note=STOPPED, status=ChoreRunStatus.CRASHED)
+    _kill_run(ctx, run.id, killed)
     procs.drop_lifelock(Path(run.log_path))
     return settled
 
@@ -203,10 +205,20 @@ def run_env(ctx: Context, run_id: int, standing_path: Path) -> dict[str, str]:
     }
 
 
-def _kill(pid: int | None) -> None:
-    """Kill process group `pid`, if any, but never this process's own, as an `_explore` run in-process by tests has."""
-    if pid is not None and pid not in (os.getpid(), os.getpgid(0)):
-        procs.kill_group(pid)
+def _kill_run(ctx: Context, run_id: int, killed: frozenset[int]) -> frozenset[int]:
+    """Kill the processes chore run `run_id` names now, its own first, but for those `killed` already.
+
+    Never this process's own, as an `_explore` run in-process by tests has.
+
+    Returns:
+        `killed` and what this killed.
+    """
+    now = chore_runs.get_chore_run(ctx.conn, run_id)
+    named = [pid for pid in (now.pid, now.agent_pid) if pid is not None] if now is not None else []
+    for pid in named:
+        if pid not in killed and pid not in (os.getpid(), os.getpgid(0)):
+            procs.kill_group(pid)
+    return killed | frozenset(named)
 
 
 def _work(
@@ -223,8 +235,8 @@ def _work(
         when the harness decided it, a timeout.
 
     Raises:
-        SetupError: runtime config at the desk or above it shadows one of canopy's agents, or a git checkout encloses
-            the desk.
+        SetupError: the chores' command runs another agent, runtime config at the desk or above it shadows one of
+            canopy's agents, or a git checkout encloses the desk.
     """
     run_id = run.id
     log_path = Path(run.log_path)
@@ -237,7 +249,9 @@ def _work(
     refused = project_config.refusal((here, *here.parents), version=runtime.version)
     if refused is not None:
         raise SetupError(refused)
-    # `start.prepare` refuses this first and leaves the exploration stuck; here it holds whoever started the round.
+    # `start.prepare` refuses these two first and leaves the exploration stuck; here they hold whoever started it.
+    if not chore_start.runs_chore_agent(runtime.chore_cmd):
+        raise SetupError(start.OTHER_AGENT)
     checkout = project_config.enclosing_checkout(desk)
     if checkout is not None:
         raise SetupError(project_config.enclosed_message(desk, checkout, "an exploration's round"))
